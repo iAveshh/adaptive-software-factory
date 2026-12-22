@@ -7,12 +7,13 @@ import { isDeepStrictEqual } from 'node:util';
 import { parse as parseYaml } from 'yaml';
 import { PRELUDE_PATH } from '../ci/script.js';
 import type { FullRunner } from '../cli/runner.js';
-import { plain, shellArg, shown, shownProblem } from '../cli/settings.js';
+import { plain, shellArg, shownProblem, shownWritten } from '../cli/settings.js';
 import { modelWarnings, validateConfigProblems } from '../cli/stage.js';
 import { ConfigError, parseConfig } from '../config/load.js';
-import type { FactoryConfig } from '../config/schema.js';
+import type { FactoryConfig, Tier } from '../config/schema.js';
 import { compareVersions } from '../harness/index.js';
 import { installFactory, type InstallResult } from '../install/install.js';
+import { levelModel, reviewLevel, secondLookLevel } from '../review/level.js';
 import type { Setting } from '../settings/catalog.js';
 import { SETTINGS } from '../settings/catalog.js';
 import { catalogEntry, EditError, getSetting, readValue, segmentsOf, setSetting, unsetSetting } from '../settings/edit.js';
@@ -27,7 +28,7 @@ export const FIRST_WITH_COMMANDS = '1.2.0';
  * Release 1.1.0 has no command of its own, so yours changes its factory.yaml: only these settings (a change of them
  * needs no file written again), and only models its Claude Code knows.
  */
-const V1_1_0 = {
+export const V1_1_0 = {
   claudeCode: '2.1.354',
   settings: `pullRequest.titleStyle client codeHost.kind codeHost.defaultBranch model agents[].model localModel stack.testRetries
     stack.baselineTests tiers.default tiers.rules[].tier tiers.rules[].paths tiers.rules[].labels gates.low gates.medium
@@ -39,7 +40,12 @@ const V1_1_0 = {
 };
 /** An edited one of these would leave the workflow and the tool not matching, which stops every run. */
 const GUARDED = [WORKFLOW, PRELUDE_PATH, CLI_PATH];
+/** Where the factory's own files are: what `--replace` may name. */
+const FACTORY_FILES = /^\.(claude|agents|github|factory)\//;
 const MAX_DIFF = 60;
+const MAX_TITLE = 200;
+/** A value on the terminal and in the pull request: whole, unless it is huge. */
+const MAX_SHOWN = 4000;
 
 export const SET_USAGE = 'usage: factory settings set <name> <value> [<name> <value> ...] | unset <name> ... [--repo <owner>/<name>] [--dry-run] [--replace <file>]';
 
@@ -77,6 +83,11 @@ const nearest = (name: string): string => {
 
 interface Args { repo?: string; replace: string[]; dryRun: boolean; changes: Change[] }
 
+const isSecret = (s: string): boolean => shownProblem(s) !== plain(s);
+/** A secret in any string of a parsed value, keys too. */
+const holdsSecret = (v: unknown): boolean =>
+  typeof v === 'string' ? isSecret(v) : typeof v === 'object' && v !== null && Object.entries(v).some(([k, x]) => isSecret(k) || holdsSecret(x));
+
 /** Only the three options are options: a value may start with a dash. */
 function parseArgs(argv: string[], unset: boolean): Args {
   const out: Args = { replace: [], dryRun: false, changes: [] };
@@ -98,24 +109,30 @@ function parseArgs(argv: string[], unset: boolean): Args {
     } else words.push(a);
   }
   if (words.length === 0) throw new WrongUse(SET_USAGE);
-  for (const file of out.replace) if (!GUARDED.includes(file)) throw new WrongUse(`--replace takes one of ${GUARDED.join(', ')}`);
+  for (const file of out.replace) {
+    if (!GUARDED.includes(file) && (!FACTORY_FILES.test(file) || file.split('/').includes('..'))) throw new WrongUse(`--replace takes one of ${GUARDED.join(', ')}, or another factory file that a warning names`);
+  }
   for (let i = 0; i < words.length; i += unset ? 1 : 2) {
     const name = words[i]!;
+    const typed = unset ? undefined : words[i + 1];
+    // First of all, and never repeated: a name or a value may be a secret.
+    if (isSecret(name) || (segmentsOf(name) ?? []).some((s) => isSecret(String(s)))) {
+      throw new ProjectError('a setting name looks like a secret, and secrets do not belong in factory.yaml: set it with gh secret set');
+    }
+    const secretValue = (): ProjectError => new ProjectError(`the value of ${plain(name)} looks like a secret, and secrets do not belong in factory.yaml: set it with gh secret set`);
+    if (typed !== undefined && isSecret(typed)) throw secretValue();
     const entry = catalogEntry(name);
     if (entry === undefined) throw new WrongUse(name === '--help' || name === '-h' ? SET_USAGE : `there is no setting \`${shownProblem(name.slice(0, 100))}\`; did you mean ${nearest(name.slice(0, 100))}?`);
     if (out.changes.some((c) => c.name === name)) throw new WrongUse(`name ${name} once`);
-    const typed = unset ? undefined : words[i + 1];
     if (!unset && typed === undefined) throw new WrongUse(`${name} has no value: ${SET_USAGE}`);
-    // Never repeated: what was typed may be a secret.
-    if (typed !== undefined && shownProblem(typed) !== plain(typed)) {
-      throw new ProjectError(`the value of ${name} looks like a secret, and secrets do not belong in factory.yaml: set it with gh secret set`);
-    }
     let value: unknown;
     try {
       value = typed === undefined ? undefined : readValue(name, typed);
     } catch (e) {
       throw new WrongUse((e as Error).message);
     }
+    // YAML escapes may hide in the typed text what the value then holds.
+    if (holdsSecret(value)) throw secretValue();
     out.changes.push({ name, entry, typed, value });
   }
   return out;
@@ -175,6 +192,29 @@ interface Plan {
   before: unknown;
   after: unknown;
   warnings: string[];
+  /** What else a change of `model` reaches. */
+  reach: string[];
+}
+
+/**
+ * The AI reviewer and the advisor, when the change moves the model they run on because they have none of their own. The
+ * reviewer takes `aiReview.levels.<level>.model`, else `aiReview.model`, else the model of the run (`agents[0].model` in
+ * CI, `localModel` locally; `model` fills both). The advisor takes `advisor.model`; without it, its fallback is the
+ * `reviewer` subagent, which has no model of its own and runs on the model of the run.
+ */
+function alsoReached(before: FactoryConfig | undefined, after: FactoryConfig | undefined): string[] {
+  const reviewer = 'the AI reviewer';
+  const advisor = 'the advisor';
+  // A file that cannot be read in full: no way to tell, so both.
+  if (before === undefined || after === undefined) return [reviewer, advisor];
+  if (before.agents[0]?.model === after.agents[0]?.model && before.localModel === after.localModel) return [];
+  const ai = after.aiReview;
+  const tiers: Tier[] = ['low', 'medium', 'high'];
+  const levels = tiers.flatMap((t) => [reviewLevel(ai, t), ...(ai.secondLook?.enabled === true ? [secondLookLevel(ai, t)] : [])]);
+  return [
+    ...(ai.enabled && levels.some((l) => levelModel(ai, l) === undefined) ? [reviewer] : []),
+    ...(after.advisor.enabled && after.advisor.model === undefined ? [advisor] : []),
+  ];
 }
 
 /** Reads the default branch and checks the change. */
@@ -189,11 +229,11 @@ async function plan(p: Project, a: Args, d: Deps, now: Date): Promise<Plan> {
   const text = apply(yaml, a.changes);
   const before = yamlOf(yaml);
   const after = yamlOf(text);
-  if (isDeepStrictEqual(before, after)) return { render: false, text: undefined, before, after, warnings: [] };
+  if (isDeepStrictEqual(before, after)) return { render: false, text: undefined, before, after, warnings: [], reach: [] };
   const pin = old ? V1_1_0.claudeCode : undefined;
-  const had = judge(yaml, now, pin).problems;
+  const had = judge(yaml, now, pin);
   const next = judge(text, now, pin);
-  const added = next.problems.filter((x) => !had.includes(x));
+  const added = next.problems.filter((x) => !had.problems.includes(x));
   if (added.length > 0) throw new ProjectError(`factory.yaml would not be valid, so nothing was changed: ${added.map(shownProblem).join('; ')}`);
   const render = a.changes.some((c) => needsRender(c.entry, [before, after]));
   if (old) {
@@ -201,7 +241,8 @@ async function plan(p: Project, a: Args, d: Deps, now: Date): Promise<Plan> {
     if (render || no.length > 0) throw new ProjectError(`${p.repo} has factory ${manifest.factoryVersion}, and this change needs more than factory.yaml: run \`factory update\` first`);
   }
   if (!render && a.replace.length > 0) throw new WrongUse('--replace has no use here: this change does not write the workflow again');
-  return { render, text, before, after, warnings: next.cfg === undefined ? [] : modelWarnings(next.cfg) };
+  const reach = a.changes.some((c) => c.entry.path === 'model') ? alsoReached(had.cfg, next.cfg) : [];
+  return { render, text, before, after, warnings: next.cfg === undefined ? [] : modelWarnings(next.cfg), reach };
 }
 
 /** The lines of a diff, with no password and no control character. */
@@ -213,6 +254,12 @@ async function diffOf(c: Clone, files: string[], run: FullRunner): Promise<strin
   await git(run, c.dir, ['add', '-f', '-N', '--', ...files]);
   return (await git(run, c.dir, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--', ...files])).stdout;
 }
+
+/** The installer's warnings speak of its own `--force`, which this command does not have. */
+const forThisCommand = (warning: string): string =>
+  warning
+    .replace(/^([^:]+)(: .*)re-run with --force to overwrite$/s, '$1$2run this again with --replace $1 to overwrite it')
+    .replace(/; --pins shipped with --force, .*$/s, '; `factory install --pins shipped --force` takes the reviewed ones');
 
 /** Writes the workflow and the other factory files again; the files that changed. */
 async function render(c: Clone, a: Args, d: Deps, now: Date, old: string): Promise<{ files: string[]; warnings: string[] }> {
@@ -239,7 +286,7 @@ async function render(c: Clone, a: Args, d: Deps, now: Date, old: string): Promi
   }
   // What a rewrite takes away from the workflow, and the files that were left alone.
   const warnings = first.warnings.filter((w) => w.startsWith(`${WORKFLOW}: `) || first.skipped.some((f) => w.startsWith(`${f}: `)));
-  return { files: first.written, warnings };
+  return { files: first.written, warnings: warnings.map(forThisCommand) };
 }
 
 // ---------- the pull request ----------
@@ -254,7 +301,7 @@ function code(s: string): string {
 
 const valueOf = (data: unknown, name: string): string => {
   const v = getSetting(data, segmentsOf(name)!);
-  return v === undefined ? 'not set' : shown(v);
+  return v === undefined ? 'not set' : shownWritten(v, MAX_SHOWN);
 };
 
 /** Whether changes are being built; undefined when GitHub does not say. */
@@ -269,8 +316,9 @@ async function openChanges(p: Project, run: FullRunner): Promise<boolean | undef
 }
 
 function body(a: Args, pl: Plan, files: string[], warnings: string[], open: boolean | undefined): string {
-  const unsafe = a.changes.filter((c) => c.entry.safe !== true);
+  const unsafe = a.changes.filter((c) => c.entry.safe !== true || (c.entry.path === 'model' && pl.reach.length > 0));
   const lines = unsafe.length === 0 ? [] : [`**This can lower a protection:** ${unsafe.map((c) => code(plain(c.name))).join(', ')}`, ''];
+  if (pl.reach.length > 0) lines.push(`This change of \`model\` also changes the model of ${pl.reach.join(' and of ')}, which ${pl.reach.length > 1 ? 'have none of their own' : 'has none of its own'}.`, '');
   lines.push(`\`factory settings ${a.changes[0]!.typed === undefined ? 'unset' : 'set'}\` changes \`factory.yaml\`.`, '');
   for (const c of a.changes) {
     lines.push(`- ${code(plain(c.name))}: ${c.entry.what}`, `  - Old: ${code(valueOf(pl.before, c.name))}`, `  - New: ${code(valueOf(pl.after, c.name))}`);
@@ -288,6 +336,15 @@ function body(a: Args, pl: Plan, files: string[], warnings: string[], open: bool
 }
 
 const slug = (names: string[]): string => names.join('-').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 60).replace(/^-+|-+$/g, '');
+
+/** `factory: set <first name> and N more`, at most MAX_TITLE characters. */
+function titleOf(verb: string, names: string[]): string {
+  const head = `factory: ${verb} `;
+  const more = names.length > 1 ? ` and ${names.length - 1} more` : '';
+  const first = plain(names[0]!);
+  const room = MAX_TITLE - head.length - more.length;
+  return `${head}${first.length > room ? `${first.slice(0, room - 3)}...` : first}${more}`;
+}
 
 /** The open pull request of this branch, if there is one. */
 async function existing(p: Project, branch: string, run: FullRunner): Promise<{ number: number; url: string } | undefined> {
@@ -339,7 +396,7 @@ export async function changeSettings(argv: string[], unset: boolean, d: Deps, no
         return 0;
       }
       const text = body(a, pl, files, warnings, pl.render ? await openChanges(p, d.run) : undefined);
-      const url = await propose(p, c, { branch, title: plain(`factory: ${unset ? 'unset' : 'set'} ${names.join(', ')}`), body: text, files }, d.run);
+      const url = await propose(p, c, { branch, title: titleOf(unset ? 'unset' : 'set', names), body: text, files }, d.run);
       const number = /\/(\d+)$/.exec(url)?.[1];
       say(`Opened pull request${number === undefined ? '' : ` #${number}`}: ${url}`);
       say(`The change applies after you merge it into ${shellArg(plain(p.defaultBranch))}.`);

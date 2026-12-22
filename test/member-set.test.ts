@@ -10,6 +10,7 @@ import { fullRunner, type FullRunner } from '../src/cli/runner.js';
 import { installFactory } from '../src/install/install.js';
 import { memberMain } from '../src/member/main.js';
 import { SETTINGS } from '../src/settings/catalog.js';
+import { V1_1_0 } from '../src/member/set.js';
 import { FACTORY_VERSION } from '../src/version.js';
 import { freshRegistry } from './helpers/fresh-fixture.js';
 
@@ -182,6 +183,8 @@ describe('factory settings set', () => {
     expect(git(s.origin, 'log', '-1', '--format=%an <%ae> %cn <%ce>', branch)).toBe('Mem Ber <member@example.com> Mem Ber <member@example.com>');
     expect(s.posted()).toMatchObject({ title: 'factory: set model', head: branch, base: 'main' });
     expect(s.posted().body).toBe([
+      '**This can lower a protection:** `model`', '',
+      'This change of `model` also changes the model of the AI reviewer and of the advisor, which have none of their own.', '',
       '`factory settings set` changes `factory.yaml`.', '',
       '- `model`: The model every agent uses, unless a setting below names another.', '  - Old: `not set`', '  - New: `"claude-sonnet-5-6"`', '',
       'The workflow was not written again: this change needs only `factory.yaml`.',
@@ -389,7 +392,7 @@ describe('factory settings set', () => {
     const r = await factory(s, ['set', 'client', '-a ``b`` $(touch pwned)\n@someone']);
     expect(r.code, r.err).toBe(0);
     expect(s.posted().base).toBe('x`$(y)');
-    expect(s.posted().body).toContain('  - New: ```"-a ``b`` $(touch pwned)@someone"```');
+    expect(s.posted().body).toContain('  - New: ```"-a ``b`` $(touch pwned)\\n@someone"```');
     expect(parse(s.show(s.posted().head, 'factory.yaml')).client).toBe('-a ``b`` $(touch pwned)\n@someone');
     for (const d of [s.work, s.dir, process.cwd()]) expect(existsSync(join(d, 'pwned'))).toBe(false);
   });
@@ -400,7 +403,7 @@ describe('factory settings set', () => {
     const r = await factory(s, ['set', 'model', 'claude-sonnet-5-6']);
     expect(r.code).toBe(1);
     expect(r.err).toContain(`the branch ${added(s)} is on GitHub, but the pull request was not opened (Validation Failed): open it with \`gh pr create --repo o/r --base main --head ${added(s)} --fill\``);
-    expect(git(s.origin, 'log', '-1', '--format=%B', added(s))).toContain('factory: set model\n\n`factory settings set`');
+    expect(git(s.origin, 'log', '-1', '--format=%B', added(s))).toContain('factory: set model\n\n**This can lower a protection:** `model`');
     // Again, without a pull request: the branch is there with another commit.
     await new Promise((done) => setTimeout(done, 1100));
     s.mode({});
@@ -458,6 +461,263 @@ await memberMain(['settings', 'set', 'model', 'claude-sonnet-5-6'], ${JSON.strin
   }, 60_000);
 });
 
+/** A runner that looks at, or changes, what a command does. */
+const spy = (seen: (cmd: string, args: string[], env: Record<string, string | undefined> | undefined) => void | Promise<void>, after?: (args: string[]) => void): FullRunner => async (cmd, args, env) => {
+  await seen(cmd, args, env);
+  const r = await fullRunner(cmd, args, env);
+  after?.(args);
+  return r;
+};
+const append = (file: string, text: string) => (d: string): void => writeFileSync(join(d, file), readFileSync(join(d, file), 'utf8') + text);
+const swap = (file: string, from: string | RegExp, to: string) => (d: string): void => {
+  const was = readFileSync(join(d, file), 'utf8');
+  const is = was.replace(from, to);
+  expect(is, `${file}: ${from}`).not.toBe(was);
+  writeFileSync(join(d, file), is);
+};
+
+describe('line endings of the clone', () => {
+  it('a text=auto project and a global core.eol=crlf are not taken for hand edits', async () => {
+    const s = scene((d) => writeFileSync(join(d, '.gitattributes'), '* text=auto\n'));
+    writeFileSync(s.global, '[core]\n\teol = crlf\n');
+    const r = await factory(s, ['set', 'stack.testCommand', 'pnpm test']);
+    expect(r.code, r.err).toBe(0);
+    expect(changed(s).sort()).toEqual([MANIFEST, WF, 'factory.yaml'].sort());
+  });
+
+  it('the files of the clone have no CRLF, also with a global core.autocrlf=true, and the clone says so itself', async () => {
+    const s = scene();
+    writeFileSync(s.global, '[core]\n\tautocrlf = true\n\teol = crlf\n');
+    const seen: string[] = [];
+    const run = spy((cmd, args) => {
+      if (cmd !== 'git' || !args.includes('commit')) return;
+      const dir = args[1]!;
+      for (const f of ['factory.yaml', WF, '.factory/prelude.sh']) if (readFileSync(join(dir, f), 'utf8').includes('\r')) seen.push(`CRLF in ${f}`);
+      const local = (key: string): string => spawnSync('git', ['-C', dir, 'config', '--local', key], { encoding: 'utf8' }).stdout.trim();
+      seen.push(`${local('core.autocrlf')} ${local('core.eol')}`);
+    });
+    const r = await factory(s, ['set', 'stack.testCommand', 'pnpm test'], { settingsRun: run });
+    expect(r.code, r.err).toBe(0);
+    expect(seen).toEqual(['false lf']);
+  });
+});
+
+describe('comments', () => {
+  it('refuses to replace a list with a comment inside, and pushes nothing', async () => {
+    const s = scene(swap('factory.yaml', 'reviewers: []', 'reviewers:\n  # security team must stay\n  - alice # lead'));
+    refused(s, await factory(s, ['set', 'reviewers', '["bob","alice"]']), 1, /comment.*change line \d+ of factory\.yaml by hand/);
+    refused(s, await factory(s, ['unset', 'reviewers']), 1, /comment.*line \d+ /);
+  });
+});
+
+describe('the title of the pull request', () => {
+  it('names the first setting and counts the others', async () => {
+    const s = scene();
+    const r = await factory(s, ['set', 'ci.waitMinutes', '5', 'stack.testRetries', '0', 'telemetry.optIn', 'true']);
+    expect(r.code, r.err).toBe(0);
+    expect(s.posted().title).toBe('factory: set ci.waitMinutes and 2 more');
+  });
+
+  // A list index may be written with any number of zeros: a name of any length.
+  const long = `tiers.rules[${'0'.repeat(300)}].paths`;
+  it.each([[[] as string[], /^factory: set tiers\.rules\[0+\.\.\.$/], [['ci.waitMinutes', '5'], /^factory: set tiers\.rules\[0+\.\.\. and 1 more$/]])('is at most 200 characters with a very long name (%j)', async (more, title) => {
+    const s = scene();
+    s.mode({ scopes: 'repo, workflow' });
+    const r = await factory(s, ['set', long, '["x/**"]', ...more]);
+    expect(r.code, r.err).toBe(0);
+    expect(s.posted().title).toHaveLength(200);
+    expect(s.posted().title).toMatch(title);
+  });
+});
+
+describe('the sign-in and the checks around git', () => {
+  it('git signs in through gh, with its path quoted, on clone and push only, and no token is an argument', async () => {
+    const s = scene();
+    const gh = join(s.dir, 'Program Files', 'gh');
+    mkdirSync(join(s.dir, 'Program Files'));
+    writeFileSync(gh, GH);
+    chmodSync(gh, 0o755);
+    Object.assign(process.env, { FACTORY_GH: gh, GH_TOKEN: 'ghp_abcdefghijklmnopqrstuvwxyz123456', GITHUB_TOKEN: 'ghp_abcdefghijklmnopqrstuvwxyz123456' });
+    const calls: string[][] = [];
+    const prompts = new Set<string | undefined>();
+    const run = spy((cmd, args, env) => {
+      calls.push([cmd, ...args]);
+      if (cmd === 'git' && env !== undefined) prompts.add(env['GIT_TERMINAL_PROMPT']);
+    });
+    const r = await factory(s, ['set', 'model', 'claude-sonnet-5-6'], { settingsRun: run });
+    expect(r.code, r.err).toBe(0);
+    const helper = ['-c', 'credential.helper=', '-c', `credential.helper=!'${gh}' auth git-credential`];
+    for (const command of ['clone', 'push']) {
+      const args = calls.find((c) => c[0] === 'git' && c.includes(command))!;
+      expect(args.slice(args.indexOf(command) - 4, args.indexOf(command)), command).toEqual(helper);
+    }
+    expect(calls.filter((c) => c.some((a) => a.startsWith('credential.')))).toHaveLength(2);
+    expect(calls.flat().join('\n')).not.toMatch(/ghp_|x-access-token|\/\/[^/\n]*@github/);
+    // git never asks on the terminal.
+    expect([...prompts]).toEqual(['0']);
+    expect(calls.find((c) => c.includes('clone'))!.join(' ')).toContain(' clone -q -o origin ');
+  });
+
+  it('variables that point git at another repository do not reach the clone', async () => {
+    const s = scene();
+    Object.assign(process.env, { GIT_DIR: join(s.work, '.git'), GIT_WORK_TREE: s.work, GIT_INDEX_FILE: join(s.work, '.git', 'index') });
+    const r = await factory(s, ['set', 'model', 'claude-sonnet-5-6']);
+    for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE']) delete process.env[k];
+    expect(r.code, r.err).toBe(0);
+    expect(changed(s)).toEqual(['factory.yaml']);
+  });
+
+  it('pushes nothing when the commit does not hold exactly the files written', async () => {
+    const s = scene();
+    const run = spy((cmd, args) => {
+      if (cmd !== 'git' || !args.includes('commit')) return;
+      writeFileSync(join(args[1]!, 'extra'), 'x');
+      git(args[1]!, 'add', 'extra');
+    });
+    refused(s, await factory(s, ['set', 'model', 'claude-sonnet-5-6'], { settingsRun: run }), 1, /does not hold exactly the files.*nothing was pushed/);
+  });
+
+  it('does not write through a factory.yaml that is a link in the clone only', async () => {
+    const s = scene();
+    const outside = join(s.dir, 'outside.yaml');
+    const content = readFileSync(join(s.work, 'factory.yaml'), 'utf8');
+    writeFileSync(outside, content);
+    const run = spy(() => {}, (args) => {
+      if (!args.includes('clone')) return;
+      const file = join(args[1]!, 'factory.yaml');
+      rmSync(file);
+      symlinkSync(outside, file);
+    });
+    refused(s, await factory(s, ['set', 'model', 'claude-sonnet-5-6'], { settingsRun: run }), 1, /factory\.yaml is a link, which is not followed/);
+    expect(readFileSync(outside, 'utf8')).toBe(content);
+  });
+
+  it('works with a global clone.defaultRemoteName', async () => {
+    const s = scene();
+    writeFileSync(s.global, '[clone]\n\tdefaultRemoteName = upstream\n');
+    const r = await factory(s, ['set', 'model', 'claude-sonnet-5-6']);
+    expect(r.code, r.err).toBe(0);
+  });
+
+  it('says so when a signed push fails', async () => {
+    const s = scene();
+    writeFileSync(s.global, '[push]\n\tgpgSign = true\n');
+    refused(s, await factory(s, ['set', 'model', 'claude-sonnet-5-6']), 1, /^could not push to o\/r: your git setting push\.gpgSign asks for a signed push.*signed push/);
+  });
+
+  it('puts a name with backticks, a newline and $(...) into the title and the body as text', async () => {
+    // The file already has this key, which validate-config refuses: a change of it adds no new problem.
+    const key = 'a``b`\n$(touch pwned)';
+    const s = scene(append('factory.yaml', `jira:\n  site: https://o.atlassian.net\n  projectKey: ABC\n  people:\n    ${JSON.stringify(key)}: octo\n`));
+    s.mode({ scopes: 'repo, workflow' });
+    const name = `jira.people["${key}"]`;
+    const r = await factory(s, ['set', name, 'hubot']);
+    expect(r.code, r.err).toBe(0);
+    const flat = name.replace('\n', '');
+    expect(s.posted().title).toBe(`factory: set ${flat}`);
+    expect(s.posted().body).toContain(`**This can lower a protection:** \`\`\`${flat}\`\`\`\n`);
+    expect(s.posted().body).toContain(`\n- \`\`\`${flat}\`\`\`: `);
+    expect(existsSync(join(s.dir, 'pwned'))).toBe(false);
+  });
+});
+
+describe('secrets in names and values', () => {
+  const TOKEN = 'ghp_abcdefghijklmnopqrstuvwxyz123456';
+  it.each([
+    [['set', `jira.people["${TOKEN}"]`, 'octo']],
+    [['set', `jira.people["${TOKEN}"]`]],
+    [['unset', `jira.people.${TOKEN}`]],
+    [['set', TOKEN, 'x']],
+    [['set', `jira.people["\\${TOKEN}"]`, 'octo']],
+    [['set', 'reviewers', '["\\x67hp_abcdefghijklmnopqrstuvwxyz123456"]']],
+    [['set', 'reviewers', '{"\\x67hp_abcdefghijklmnopqrstuvwxyz123456": "octo"}']],
+  ])('refuses %j before anything is read, and does not repeat it', async (args) => {
+    const s = scene();
+    const r = await factory(s, args);
+    refused(s, r, 1, /looks like a secret/);
+    expect(r.out + r.err).not.toContain('abcdefghijklmnop');
+    expect(s.calls()).toBe('');
+  });
+});
+
+describe('the value shown is the value written', () => {
+  it('shows escapes and no control character', async () => {
+    const s = scene();
+    s.mode({ scopes: 'repo, workflow' });
+    const r = await factory(s, ['set', 'deploy.command', 'a\nb\u001b[31m\u202e']);
+    expect(r.code, r.err).toBe(0);
+    const value = '"a\\nb\\u001b[31m\\u202e"';
+    expect(r.out).toContain(` -> ${value}\n`);
+    expect(s.posted().body).toContain(`  - New: \`${value}\``);
+    expect(r.out + r.err + s.posted().body).not.toMatch(/[\u001b\u202e]/);
+  });
+
+  it('a long value is shown whole', async () => {
+    const s = scene();
+    const long = `node ${'a'.repeat(5)} ${'b c '.repeat(100)}end`;
+    const r = await factory(s, ['set', 'deploy.command', long]);
+    expect(r.out).toContain(JSON.stringify(long));
+  });
+});
+
+describe('the --force text of the installer', () => {
+  it('is said with --replace, and that file is taken', async () => {
+    const skill = '.claude/skills/factory-build/SKILL.md';
+    const s = scene(append(skill, '\nmine\n'));
+    s.mode({ scopes: 'repo, workflow' });
+    const r = await factory(s, ['set', 'stack.testCommand', 'pnpm test']);
+    expect(r.code, r.err).toBe(0);
+    expect(r.err).toContain(`run this again with --replace ${skill}`);
+    expect(r.err + s.posted().body).not.toContain('--force');
+    const s2 = scene(append(skill, '\nmine\n'));
+    s2.mode({ scopes: 'repo, workflow' });
+    const again = await factory(s2, ['set', 'stack.testCommand', 'pnpm test', '--replace', skill]);
+    expect(again.code, again.err).toBe(0);
+    expect(s2.show(added(s2), skill)).not.toContain('mine');
+  });
+});
+
+describe('a change of model that reaches the reviewer or the advisor', () => {
+  const OFF = { advisor: swap('factory.yaml', 'advisor:\n  enabled: true', 'advisor:\n  enabled: false'), review: swap('factory.yaml', /aiReview:\n {2}enabled: true/, 'aiReview:\n  enabled: false') };
+  const own = swap('factory.yaml', 'advisor:\n  enabled: true', 'advisor:\n  enabled: true\n  model: claude-opus-5-5');
+  const review = (line: string) => swap('factory.yaml', /aiReview:\n {2}enabled: true/, `aiReview:\n  enabled: true\n  ${line}`);
+  const ci = swap('factory.yaml', '    auth: anthropic-key\n', '    auth: anthropic-key\n    model: claude-haiku-5-5\n');
+  const local = append('factory.yaml', 'localModel: claude-haiku-5-5\n');
+  const all = (...edits: ((d: string) => void)[]) => (d: string): void => edits.forEach((e) => e(d));
+  const BOTH = 'the AI reviewer and of the advisor, which have none of their own';
+  const REVIEWER = 'the AI reviewer, which has none of its own';
+  const ADVISOR = 'the advisor, which has none of its own';
+
+  it.each([
+    ['the installed file', all(), BOTH],
+    ['both off', all(OFF.advisor, OFF.review), undefined],
+    ['both with a model of their own', all(own, review('model: claude-opus-5-5')), undefined],
+    ['the reviewer with no model', all(OFF.advisor), REVIEWER],
+    ['aiReview.model', all(OFF.advisor, review('model: claude-opus-5-5')), undefined],
+    ['a model for the level in use', all(OFF.advisor, review('levels:\n    balanced:\n      model: claude-opus-5-5')), undefined],
+    ['a model for another level only', all(OFF.advisor, review('levels:\n    max:\n      model: claude-opus-5-5')), REVIEWER],
+    ['a tier whose level has no model', all(OFF.advisor, review('levels:\n    balanced:\n      model: claude-opus-5-5\n  levelByTier:\n    high: max')), REVIEWER],
+    ['a second look whose level has no model', all(OFF.advisor, review('levels:\n    balanced:\n      model: claude-opus-5-5\n  secondLook:\n    enabled: true\n    level: low')), REVIEWER],
+    ['agents[0].model and localModel', all(ci, local), undefined],
+    ['agents[0].model only: local runs still follow model', all(ci), BOTH],
+    ['localModel only: CI still follows model', all(local), BOTH],
+    ['the advisor with no model', all(OFF.review), ADVISOR],
+    ['advisor.model', all(OFF.review, own), undefined],
+  ] as const)('%s', async (_name, edit, reach) => {
+    const s = scene(edit);
+    const r = await factory(s, ['set', 'model', 'claude-sonnet-5-6']);
+    expect(r.code, r.err).toBe(0);
+    const body = s.posted().body;
+    if (reach === undefined) {
+      expect(body).not.toContain('lower a protection');
+      expect(body).not.toContain('also changes the model');
+    } else {
+      expect(body.split('\n')[0]).toBe('**This can lower a protection:** `model`');
+      expect(body).toContain(`This change of \`model\` also changes the model of ${reach}.`);
+    }
+  });
+});
+
 describe('factory settings set in a project of another factory', () => {
   const as = (version: string, hash = 'f'.repeat(64)) => (d: string): void => {
     const path = join(d, MANIFEST);
@@ -477,6 +737,18 @@ describe('factory settings set in a project of another factory', () => {
     const r = await factory(s, ['set', 'model', 'claude-sonnet-5-6']);
     expect(r.code, r.err).toBe(0);
     expect(changed(s)).toEqual(['factory.yaml']);
+  });
+
+  it('for 1.1.0 takes only models that the Claude Code of 1.1.0 knows', async () => {
+    expect(V1_1_0.claudeCode).toBe('2.1.354');
+    const pin = V1_1_0.claudeCode;
+    V1_1_0.claudeCode = '2.1.300';
+    try {
+      const s = scene(as('1.1.0'));
+      refused(s, await factory(s, ['set', 'model', 'claude-sonnet-5-6']), 1, /needs Claude Code 2\.1\.354 or later, and CI installs 2\.1\.300/);
+    } finally {
+      V1_1_0.claudeCode = pin;
+    }
   });
 
   it.each(['1.0.0', '1.0.9'])('asks for an update first below 1.1.0 (%s)', async (v) => {

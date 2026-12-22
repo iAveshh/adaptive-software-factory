@@ -19,7 +19,7 @@ const lastLine = (s: string): string => plain(s.trim().split('\n').filter((l) =>
 
 /** git in a clone: no hook, no line ending conversion, and no question on the terminal. */
 export function git(run: FullRunner, dir: string, args: string[], env: Record<string, string | undefined> = {}): ReturnType<FullRunner> {
-  return run('git', ['-C', dir, '-c', `core.hooksPath=${join(dir, '..', 'hooks')}`, '-c', 'core.autocrlf=false', ...args], { ...OTHER_REPOSITORY, GIT_TERMINAL_PROMPT: '0', ...env });
+  return run('git', ['-C', dir, '-c', `core.hooksPath=${join(dir, '..', 'hooks')}`, '-c', 'core.autocrlf=false', '-c', 'core.eol=lf', ...args], { ...OTHER_REPOSITORY, GIT_TERMINAL_PROMPT: '0', ...env });
 }
 
 /** For clone and push only: git signs in through gh. git runs the helper with a shell, so the path is quoted. */
@@ -47,9 +47,9 @@ export async function cloneDefault(p: Project, run: FullRunner, host: string = G
     mkdirSync(dir);
     const url = `${host}/${p.repo}.git`;
     if ((await git(run, dir, ['ls-remote', '--get-url', url])).stdout.trim() !== url) throw changedAddress(url);
-    const cloned = await git(run, dir, [...signIn(), 'clone', '-q', '--depth', '1', '--branch', p.defaultBranch, '--no-tags', url, '.']);
+    const cloned = await git(run, dir, [...signIn(), 'clone', '-q', '-o', 'origin', '--depth', '1', '--branch', p.defaultBranch, '--no-tags', url, '.']);
     if (cloned.exitCode !== 0) throw new ProjectError(`could not clone ${p.repo}: ${lastLine(cloned.stderr)}`);
-    for (const [key, value] of [['core.autocrlf', 'false'], ['core.hooksPath', join(temp, 'hooks')]]) await git(run, dir, ['config', key!, value!]);
+    for (const [key, value] of [['core.autocrlf', 'false'], ['core.eol', 'lf'], ['core.hooksPath', join(temp, 'hooks')]]) await git(run, dir, ['config', key!, value!]);
     if ((await git(run, dir, ['remote', 'get-url', '--push', 'origin'])).stdout.trim() !== url) throw changedAddress(url);
     const head = await git(run, dir, ['rev-parse', 'HEAD']);
     return { dir, sha: head.stdout.trim(), remove };
@@ -97,6 +97,8 @@ export async function propose(p: Project, c: Clone, o: { branch: string; title: 
   if (pushed.exitCode !== 0) {
     // With --porcelain the reason is on the line that starts with `!`.
     const reason = pushed.stdout.split('\n').find((l) => l.startsWith('!'))?.split('\t').pop() ?? lastLine(pushed.stderr);
+    const unsigned = pushed.stderr.split('\n').find((l) => /signed push|sign the push certificate/i.test(l));
+    if (unsigned !== undefined) throw new ProjectError(`could not push to ${p.repo}: your git setting push.gpgSign asks for a signed push, and it failed: ${plain(unsigned)}`);
     if (/workflow.*(scope|permission)/i.test(`${reason}\n${pushed.stderr}`)) throw new ProjectError(WORKFLOW_ADVICE);
     if (/^\[rejected\]/.test(reason)) throw new ProjectError(`the branch ${o.branch} is already on GitHub with other commits: open its pull request with \`${open}\`, or delete the branch and run this again`);
     throw new ProjectError(`could not push to ${p.repo}: ${reason}`);

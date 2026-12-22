@@ -1,7 +1,7 @@
 // One value of a factory.yaml text: read, set, unset. Only the text of that value changes, or one line is added;
 // comments, order and line endings stay. Where that cannot be done, EditError says which line to change by hand.
 import { isDeepStrictEqual } from 'node:util';
-import { isAlias, isMap, isScalar, isSeq, parse, parseDocument, stringify, visit, type Node, type Pair, type YAMLMap, type YAMLSeq } from 'yaml';
+import { isAlias, isMap, isScalar, isSeq, parse, parseDocument, Parser, stringify, visit, type Node, type Pair, type YAMLMap, type YAMLSeq } from 'yaml';
 import { factoryConfigSchema } from '../config/schema.js';
 import { SETTINGS, type Setting } from './catalog.js';
 
@@ -19,8 +19,8 @@ export function segmentsOf(path: string): Segment[] | undefined {
     if (m === null) return undefined;
     out.push(m[1] ?? (m[2] !== undefined ? Number(m[2]) : m[3]!.replace(/\\(.)/g, '$1')));
   }
-  // A key that would change the object itself and not its data.
-  return out.length === 0 || typeof out[0] !== 'string' || out.includes('__proto__') ? undefined : out;
+  // Names of an object's prototype are no names of settings.
+  return out.length === 0 || typeof out[0] !== 'string' || out.some((s) => s === '__proto__' || s === 'constructor' || s === 'prototype') ? undefined : out;
 }
 
 /** The parts of a catalog path: `[]` for any entry of a list, `<name>` and `<input>` for a key. */
@@ -49,7 +49,7 @@ function schemaAt(segments: Segment[]): Schema | undefined {
   let s = unwrap(factoryConfigSchema as unknown as Schema);
   for (const seg of segments) {
     const def = s?.def;
-    if (def?.type === 'object') s = unwrap(def.shape![String(seg)] ?? def.catchall);
+    if (def?.type === 'object') s = unwrap(Object.hasOwn(def.shape!, seg) ? def.shape![String(seg)] : def.catchall);
     else if (def?.type === 'array') s = unwrap(def.element);
     else if (def?.type === 'record') s = unwrap(def.valueType);
     else return undefined;
@@ -109,6 +109,46 @@ function plainNode(s: Source, node: unknown): void {
   if ((node as { anchor?: string }).anchor !== undefined) throw cannot(s.text, start(node), 'the value has an anchor');
   if (isMap(node) && node.items.some((p) => isScalar(p.key) && p.key.value === '<<')) throw cannot(s.text, start(node), 'the map uses a merge key');
 }
+
+/** The comments of a YAML text, and where each one starts. */
+function commentsOf(text: string): { at: number; text: string }[] {
+  const out: { at: number; text: string }[] = [];
+  const walk = (t: unknown): void => {
+    if (typeof t !== 'object' || t === null) return;
+    const token = t as { type?: unknown; offset?: number; source?: string };
+    if (token.type === 'comment') out.push({ at: token.offset!, text: token.source!.trimEnd() });
+    else Object.values(t).forEach(walk);
+  };
+  walk([...new Parser().parse(text)]);
+  return out;
+}
+
+/** Every comment of `before` is in `after` too, except those that `mayGo` says are on a removed line. */
+function keptComments(before: string, after: string, mayGo: (at: number) => boolean = () => false): void {
+  const left = commentsOf(after).map((c) => c.text);
+  for (const c of commentsOf(before)) {
+    if (mayGo(c.at)) continue;
+    const i = left.indexOf(c.text);
+    if (i < 0) throw cannot(before, c.at, 'a comment would be lost');
+    left.splice(i, 1);
+  }
+}
+
+/** Where the setting is in the file, or the deepest part of it that the file has. */
+function placeOf(text: string, segments: Segment[]): number {
+  let node: unknown = parseDocument(text).contents;
+  let at = 0;
+  for (const seg of segments) {
+    const pair = typeof seg === 'string' && isMap(node) ? node.items.find((p) => isScalar(p.key) && String(p.key.value) === seg) : undefined;
+    const entry = typeof seg === 'number' && isSeq(node) ? node.items[seg] : undefined;
+    if (pair === undefined && entry === undefined) break;
+    at = start(pair === undefined ? entry : pair.key);
+    node = pair === undefined ? entry : pair.value;
+  }
+  return at;
+}
+
+const REWRITE = 'the file cannot be changed without rewriting it';
 
 /** Where the value's own text ends: a block list or map ends at its last value, before the comments that follow. */
 function lastEnd(node: unknown): number | undefined {
@@ -177,6 +217,11 @@ const colon = (s: Source, key: unknown): number => s.text.indexOf(':', (key as N
 /** Replaces the value of `pair`, or of the list entry `node`. */
 function replace(s: Source, node: unknown, value: unknown, pair?: Pair): string {
   const end = lastEnd(node);
+  // A new list or map is written on one line: a comment inside the old one would be lost, or move to another entry.
+  if ((isMap(node) || isSeq(node)) && node.flow !== true && node.items.length > 0) {
+    const inside = commentsOf(s.text).find((c) => c.at >= start(node) && c.at < nextLine(s.text, end!));
+    if (inside !== undefined) throw cannot(s.text, inside.at, 'a comment in the value would be lost');
+  }
   const after = pair === undefined ? undefined : colon(s, pair.key) + 1;
   const sameLine = end !== undefined && (after === undefined || (!s.text.slice(after, start(node)).includes('\n') && !((isMap(node) || isSeq(node)) && node.flow !== true)));
   if (sameLine) {
@@ -242,7 +287,7 @@ function checked(before: string, after: string, segments: Segment[], value: unkn
   const want = parse(before) as unknown;
   let o = want as Record<Segment, unknown>;
   for (const [i, seg] of segments.slice(0, -1).entries()) {
-    o[seg] ??= typeof segments[i + 1] === 'number' ? [] : {};
+    if (!Object.hasOwn(o, seg) || o[seg] === null) o[seg] = typeof segments[i + 1] === 'number' ? [] : {};
     o = o[seg] as Record<Segment, unknown>;
   }
   o[segments[segments.length - 1]!] = value;
@@ -252,7 +297,8 @@ function checked(before: string, after: string, segments: Segment[], value: unkn
   } catch {
     got = undefined;
   }
-  if (!isDeepStrictEqual(got, want)) throw new EditError('the file cannot be changed without rewriting it: change the line by hand');
+  if (!isDeepStrictEqual(got, want)) throw cannot(before, placeOf(before, segments), REWRITE);
+  keptComments(before, after);
   return after;
 }
 
@@ -287,18 +333,26 @@ export function unsetSetting(text: string, path: string): string {
   const head = isMap(parent) ? start((item as Pair).key) : start(item);
   const end = isMap(parent) ? (lastEnd((item as Pair).value) ?? colon(s, (item as Pair).key) + 1) : lastEnd(item)!;
   const lineStart = s.text.lastIndexOf('\n', head - 1) + 1;
-  let out: string;
+  let [from, to] = [isMap(parent) ? lineStart : s.text.lastIndexOf('\n', s.text.lastIndexOf('-', head - 1)) + 1, nextLine(s.text, end)];
   if (isMap(parent) && s.text.slice(lineStart, head).trim() !== '') {
     // The first key of a list entry: the next key moves up to the dash.
-    out = splice(s.text, head, start((parent.items[index + 1] as Pair).key), '');
-  } else {
-    const from = isMap(parent) ? lineStart : s.text.lastIndexOf('\n', s.text.lastIndexOf('-', head - 1)) + 1;
-    out = splice(s.text, from, nextLine(s.text, end), '');
+    [from, to] = [head, start((parent.items[index + 1] as Pair).key)];
   }
+  const out = splice(s.text, from, to, '');
   const want = parse(text) as unknown;
   const holder = getSetting(want, segments.slice(0, depth)) as Record<Segment, unknown>;
   if (Array.isArray(holder)) holder.splice(seg as number, 1);
   else delete holder[seg];
-  if (!isDeepStrictEqual(parse(out), want)) throw new EditError('the file cannot be changed without rewriting it: change the line by hand');
+  let got: unknown;
+  try {
+    // A broken result is refused below; the parser's own warning about it is not printed.
+    got = parse(out, { logLevel: 'error' });
+  } catch {
+    got = undefined;
+  }
+  if (!isDeepStrictEqual(got, want)) throw cannot(text, placeOf(text, segments), REWRITE);
+  // A comment on the one line that goes, goes with it. A removal of more lines may hold no comment at all.
+  const oneLine = !s.text.slice(from, to).trimEnd().includes('\n');
+  keptComments(text, out, (at) => oneLine && at >= from && at < to);
   return out;
 }

@@ -129,3 +129,60 @@ describe('readValue and catalogEntry', () => {
     for (const p of ['nothing', 'agents[].model', 'agents.model', 'stack', 'a..b', 'x.__proto__', 'jira.people.__proto__']) expect(catalogEntry(p), p).toBeUndefined();
   });
 });
+
+describe('comments are never lost', () => {
+  const LIST = 'a: 1\nreviewers:\n  # security team must stay\n  - alice # lead\nb: 2\n';
+
+  it('refuses, with the line, to replace a block list or map that holds a comment', () => {
+    expect(() => setSetting(LIST, 'reviewers', ['bob', 'alice'])).toThrow(/comment.*line [34] /);
+    expect(() => setSetting('r:\n  - alice # lead\n', 'r', ['bob'])).toThrow(/comment.*line 2 /);
+    expect(() => setSetting('r:\n  # must stay\n  - alice\n', 'r', ['bob'])).toThrow(/comment.*line 2 /);
+    expect(() => setSetting('p:\n  a: x\n  # about b\n  b: y\n', 'p', { c: 'd' })).toThrow(/comment.*line 3 /);
+    expect(() => setSetting('r: [\n  a, # first\n  b,\n]\n', 'r', ['c'])).toThrow(/comment.*line 2 /);
+    expect(() => setSetting('a: | # why\n  x\nb: 1\n', 'a', 'z')).toThrow(/comment.*line 1 /);
+  });
+
+  it('refuses, with the line, to unset more than one line that holds a comment', () => {
+    expect(() => unsetSetting(LIST, 'reviewers')).toThrow(/comment.*line 3 /);
+    expect(() => unsetSetting('l:\n  - m: 1\n    # about n\n    n: 2\n', 'l[0].m')).toThrow(/comment.*line 3 /);
+    expect(() => unsetSetting('a: # why\n  b: 1\nc: 2\n', 'a.b')).toThrow(/comment.*line 1 /);
+  });
+
+  it('a comment on the one line that is removed goes with it; every other one stays', () => {
+    expect(unsetSetting('# head\na: 1 # about a\n# tail\nb: 2\n', 'a')).toBe('# head\n# tail\nb: 2\n');
+    expect(unsetSetting('l:\n  - m: 1 # about m\n    n: 2 # about n\n', 'l[0].m')).toBe('l:\n  - n: 2 # about n\n');
+    expect(unsetSetting('a:\n  # about b\n  b: 1\n  c: 2\n', 'a.b')).toBe('a:\n  # about b\n  c: 2\n');
+  });
+});
+
+describe('a path never reaches the prototype of an object', () => {
+  it.each(['__proto__', 'constructor', 'prototype'])('%s is no part of a name', (part) => {
+    for (const path of [`environments.needs.${part}.type`, `jira.people.${part}`, `jira.people["${part}"]`, part]) {
+      expect(segmentsOf(path), path).toBeUndefined();
+      expect(catalogEntry(path), path).toBeUndefined();
+      expect(() => setSetting('a: 1\n', path, 'x')).toThrow('is no setting');
+    }
+    expect(Object.hasOwn(Object, 'type')).toBe(false);
+  });
+
+  it('an inherited name is a key like any other, and nothing is written outside the data', () => {
+    const inherited = Object.prototype.toString as unknown as Record<string, unknown>;
+    try {
+      expect(setSetting('a: 1\n', 'environments.needs.toString.type', 'x')).toBe('a: 1\nenvironments:\n  needs:\n    toString:\n      type: x\n');
+      expect(Object.hasOwn(inherited, 'type')).toBe(false);
+      expect(readValue('environments.resources.db.local.toString', '5')).toBe(5);
+    } finally {
+      delete inherited['type'];
+    }
+  });
+});
+
+describe('a refusal that needs a hand edit names the line', () => {
+  it('when the edit would not give the value', () => {
+    expect(() => setSetting('b: 0\na: !!str 1\n', 'a', 2)).toThrow(/without rewriting it: change line 2 /);
+  });
+
+  it('when a removal would change something else', () => {
+    expect(() => unsetSetting('z: 0\n? a\n: 1\nb: 2\n', 'a')).toThrow(/line [23] /);
+  });
+});
