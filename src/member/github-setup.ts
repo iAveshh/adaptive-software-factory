@@ -1,7 +1,6 @@
 // The GitHub settings a project needs for `factory setup`: what is missing, and making it. It only adds: what is
 // there is never changed or deleted. A secret's value goes from the member's terminal to gh, never through here.
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FullRunner, OnTerminal } from '../cli/runner.js';
 import { cut, needs, plain, type Need } from '../cli/settings.js';
@@ -9,7 +8,7 @@ import type { FactoryConfig } from '../config/schema.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { GhCliClient } from '../github/client.js';
 import { ProjectError, type Project } from './project.js';
-import { withoutInterrupt } from './temp.js';
+import { tempFolder, withoutInterrupt } from './temp.js';
 
 export type { OnTerminal };
 
@@ -64,7 +63,7 @@ interface ErrorBody { status?: unknown; message?: unknown; errors?: { code?: unk
 
 /** `gh api -X <method> <path>` with `body` from a private file; undefined when GitHub took it. */
 async function send(run: FullRunner, method: 'PUT' | 'POST', path: string, body: unknown): Promise<Refusal | undefined> {
-  const dir = mkdtempSync(join(tmpdir(), 'factory-api-'));
+  const { dir, remove } = tempFolder('factory-api-');
   try {
     const file = join(dir, 'input.json');
     writeFileSync(file, JSON.stringify(body), { mode: 0o600, flag: 'wx' });
@@ -82,7 +81,7 @@ async function send(run: FullRunner, method: 'PUT' | 'POST', path: string, body:
       code: String(answer?.errors?.[0]?.code ?? ''),
     };
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    remove();
   }
 }
 
@@ -166,11 +165,11 @@ function secretChange(repo: string, need: Need): Change {
     kind: 'secret',
     name: need.name,
     line: need.how,
-    what: `secret ${need.name} (gh asks you for its value)`,
+    what: `secret ${need.name}${need.environment === undefined ? '' : ` in environment ${plain(need.environment)}`} (gh asks you for its value)`,
     make: async (run, terminal) => {
       // Right before: `gh secret set` replaces a secret that is there.
       const { status } = await need.check(new GhCliClient(run, repo));
-      if (status === 'ok') throw new Skipped(`secret ${need.name} is there now, so gh did not ask for its value`);
+      if (status === 'ok') throw new Skipped(`secret ${need.name} is already there`);
       if (status !== 'missing') throw new Unread();
       // gh asks on the member's terminal; with GH_PROMPT_DISABLED it would not.
       const code = await withoutInterrupt(() => terminal('gh', ['secret', 'set', need.name, '--repo', repo, ...env], { GH_PROMPT_DISABLED: undefined }));
@@ -317,7 +316,7 @@ export async function look(p: Project, cfg: FactoryConfig, run: FullRunner, o: {
     // It needs reviewers and nobody is named: it is not made without them, so its secrets have no place.
     const without = list.filter((n) => n.kind === 'secret' && n.environment === name).map((n) => n.name);
     for (const c of out.changes.filter((c) => c.kind === 'secret' && without.includes(c.name!))) {
-      out.differs.push({ what: `${c.what.replace(/ \(gh asks.*$/, '')} is not asked for: environment ${plain(name)} is not there, and it is not made without reviewers`, link: environments });
+      out.differs.push({ what: `secret ${c.name!} is not asked for: environment ${plain(name)} is not there, and it is not made without reviewers`, link: environments });
     }
     out.changes = out.changes.filter((c) => c.kind !== 'secret' || !without.includes(c.name!));
   }

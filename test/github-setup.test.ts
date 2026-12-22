@@ -196,7 +196,7 @@ describe('factory setup on GitHub: a new repository', () => {
   it('a secret for the deploy goes to the environment, which is made first also with the label approval', async () => {
     const h = hub({ actions: true, labels: new Set([...LABELS, 'factory:deploy-approved']), secrets: new Set(['ANTHROPIC_API_KEY']) });
     const l = await look(P, config({ approval: 'label', secrets: ['DEPLOY_TOKEN'] }), h.run, { rule: false });
-    expect(whats(l.changes)).toEqual(['environment production, for its secrets', 'secret DEPLOY_TOKEN (gh asks you for its value)']);
+    expect(whats(l.changes)).toEqual(['environment production, for its secrets', 'secret DEPLOY_TOKEN in environment production (gh asks you for its value)']);
     await make([...l.changes].reverse(), h.run, h.terminal);
     expect(h.writes()).toEqual([{ method: 'PUT', path: 'repos/o/r/environments/production', body: {} }]);
     expect(h.asked[0]!.args).toEqual(['secret', 'set', 'DEPLOY_TOKEN', '--repo', 'o/r', '--env', 'production']);
@@ -451,7 +451,7 @@ describe('factory setup on GitHub: fix round 1', () => {
     expect(h.asked).toEqual([]);
     expect(done.noSecret).toEqual([]);
     expect(done.made.map((c) => c.kind)).not.toContain('secret');
-    expect(done.notes).toContain('secret ANTHROPIC_API_KEY is there now, so gh did not ask for its value');
+    expect(done.notes).toContain('secret ANTHROPIC_API_KEY is already there');
   });
 
   it('I1: when the secrets cannot be read right before, gh is not asked and the line is given', async () => {

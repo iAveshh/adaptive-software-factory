@@ -29,7 +29,8 @@ export function highRiskPaths(files: readonly string[]): string[] {
     found.set(pattern, RANK[lower[at]!] ?? 0);
   }
   const depth = (p: string): number => p.split('/').length;
-  return [...found.keys()]
-    .sort((a, b) => found.get(a)! - found.get(b)! || depth(a) - depth(b) || (a < b ? -1 : 1))
-    .slice(0, MAX_PATHS);
+  const folders = [...found.keys()].sort((a, b) => found.get(a)! - found.get(b)! || depth(a) - depth(b) || (a < b ? -1 : 1));
+  // Terraform anywhere in the project is infrastructure, whatever its folder is called; it always has a place.
+  const terraform = files.some((f) => f.endsWith('.tf') && !f.split('/').slice(0, -1).some((p) => SKIPPED.has(p.toLowerCase())));
+  return terraform ? [...folders.slice(0, MAX_PATHS - 1), '**/*.tf'] : folders.slice(0, MAX_PATHS);
 }

@@ -57,7 +57,7 @@ if (method === 'PUT' && (m = /^environments\\/([^/]+)$/.exec(p))) {
 if (method === 'POST' && p === 'labels') { put(s.labels, body.name); save(); return answer(body); }
 if (method === 'POST' && p === 'rulesets') { s.rules.push(body); save(); return answer({ id: 1 }); }
 if (method !== 'GET') return no(500, 'unexpected ' + method + ' ' + url);
-if (p === '') return answer({ default_branch: 'main', fork: s.fork, private: s.private, owner: { login: 'o', type: s.organisation ? 'Organization' : 'User' }, permissions: { admin: s.admin, push: s.push } });
+if (p === '') return answer({ default_branch: s.defaultBranch, fork: s.fork, private: s.private, owner: { login: 'o', type: s.organisation ? 'Organization' : 'User' }, permissions: { admin: s.admin, push: s.push } });
 if (p.startsWith('branches/') && p.endsWith('/protection')) return s.admin ? no(404, 'Branch not protected') : missing();
 if (p.startsWith('branches/')) {
   const at = git('rev-parse', '--verify', '-q', 'refs/heads/' + decodeURIComponent(p.slice(9)));
@@ -69,8 +69,15 @@ if ((m = /^git\\/trees\\/([0-9a-f]+)$/.exec(p))) return answer({ tree: git('ls-t
 if ((m = /^git\\/blobs\\/([0-9a-f]+)$/.exec(p))) return answer({ encoding: 'base64', content: git('cat-file', 'blob', m[1]).stdout.toString('base64') });
 if ((m = /^collaborators\\/([^/]+)\\/permission$/.exec(p))) {
   const login = m[1].toLowerCase();
+  if (s.bots.includes(login)) return answer({ permission: 'write', user: { type: 'Bot' } });
   if (s.writers.includes(login)) return answer({ permission: 'write', user: { type: 'User' } });
   return s.readers.includes(login) ? answer({ permission: 'read', user: { type: 'User' } }) : missing();
+}
+if ((m = /^compare\\/(.+)\\.\\.\\.(.+)$/.exec(p))) {
+  const [base, head] = [decodeURIComponent(m[1]), decodeURIComponent(m[2])];
+  const out = (...a) => git(...a).stdout.toString().trim();
+  const files = out('diff-tree', '-r', '--no-renames', out('merge-base', base, head), head).split('\\n').filter(Boolean).map((l) => ({ sha: l.split(' ')[3], filename: l.split('\\t')[1] }));
+  return answer({ ahead_by: Number(out('rev-list', '--count', base + '..' + head)), files });
 }
 if (p === 'collaborators') return answer([s.writers.map((login) => ({ login, type: 'User', permissions: { push: true } }))]);
 if (p === 'actions/secrets') return s.admin ? names(s.secrets) : missing();
@@ -90,5 +97,5 @@ missing();
 
 export const startState = (): Record<string, unknown> => ({
   labels: [], secrets: [], orgSecrets: [], envSecrets: {}, environments: {}, actions: false, rules: [], checks: [], pulls: [],
-  writers: ['octo', 'alice', 'bob'], readers: ['reader'], admin: true, push: true, private: false, fork: false, organisation: false, plan: 'free',
+  writers: ['octo', 'alice', 'bob'], readers: ['reader'], bots: [], defaultBranch: 'main', admin: true, push: true, private: false, fork: false, organisation: false, plan: 'free',
 });

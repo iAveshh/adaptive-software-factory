@@ -4,6 +4,7 @@
 import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
+import picomatch from 'picomatch';
 import { stackCommandPrefixes } from '../ci/prefixes.js';
 import { onTerminal, type FullRunner, type OnTerminal } from '../cli/runner.js';
 import { plain, shownProblem } from '../cli/settings.js';
@@ -17,8 +18,9 @@ import { askLine, Stopped } from './ask.js';
 import { inspect, ownCli, ownCliHash, WORKFLOW } from './check.js';
 import { look, make, ReviewersRefused, type Change, type Look, type Made } from './github-setup.js';
 import { api, findProject, ProjectError, trustedFile, validRepo, WrongUse, type Project } from './project.js';
-import { cloneDefault, git, needWorkflowScope, openPull, propose, type Clone } from './propose.js';
+import { cloneDefault, git, needWorkflowScope, openPull, openRequest, propose, type Clone } from './propose.js';
 import { code, fenced, GUARDED, installedFactory, judge, say } from './rewrite.js';
+import { atStop } from './temp.js';
 
 export const SETUP_USAGE = `usage: factory setup [--repo <owner>/<name>] [--client <name>] [--test <command>] [--install <command|none>] [--build <command|none>] [--agents <key|licence|local>]
   [--deploy <command|none>] [--environment <name>] [--deploy-approval <environment|label>] [--deploy-secret <NAME>]... [--owner <@owner>] [--reviewer <login>]... [--high-risk <path|none>]... [--yes] [--yes-github] [--dry-run]`;
@@ -40,6 +42,8 @@ type Runs = Answers['runs'];
 
 const BRANCH = 'factory-setup/install';
 const TITLE = 'factory: set up';
+const FORM = '.github/ISSUE_TEMPLATE/factory-change.yml';
+const KEY_PAGE = 'https://console.anthropic.com/settings/keys';
 /** GitHub's limit for an environment. */
 const MAX_REVIEWERS = 6;
 const LOGIN = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
@@ -57,6 +61,9 @@ const options = {
 const parse = (args: string[]) => parseArgs({ args, options });
 type Flags = ReturnType<typeof parse>['values'];
 
+/** What is written to GitHub, to tell a person who stops the command in the middle. */
+interface Progress { made: string[]; now?: string; pushed: boolean; release?: () => void }
+
 interface Context {
   p: Project;
   flags: Flags;
@@ -68,6 +75,21 @@ interface Context {
   admin: boolean;
   private: boolean;
   ownerType: string;
+  progress: Progress;
+}
+
+/** From the first write on: a signal says what was made. */
+function writing(x: Context): Progress {
+  const g = x.progress;
+  g.release ??= atStop(() => {
+    process.stderr.write(`\n${[
+      `Stopped while setting up. Made: ${g.made.join(', ') || 'no GitHub setting yet'}.`,
+      ...(g.now === undefined ? [] : [`${g.now} may or may not be made.`]),
+      ...(g.pushed ? [`The branch ${BRANCH} is on GitHub; its pull request may not be open yet.`] : []),
+      'To go on, run `factory setup` again: it does what is still missing.',
+    ].join('\n')}\n`);
+  });
+  return g;
 }
 
 // ---------- questions ----------
@@ -85,7 +107,7 @@ async function suggested(x: Context, question: string, suggestion: string, flag:
     say(`${question}${suggestion} (--yes)`);
     return suggestion;
   }
-  return await ask(x, question, `${flag}, or --yes for the suggested answer`) || suggestion;
+  return await ask(x, question, flag.startsWith('--yes') ? flag : `${flag}, or --yes for the suggested answer`) || suggestion;
 }
 
 async function yesNo(x: Context, question: string, suggestion: 'y' | 'n', flag: string): Promise<boolean> {
@@ -97,8 +119,23 @@ async function yesNo(x: Context, question: string, suggestion: 'y' | 'n', flag: 
   }
 }
 
-/** Why a command cannot be used, or undefined. */
+const NONE = /^(none|no|n|-)$/i;
+/** An answer to a question that asks for the command itself. */
+const NOT_A_COMMAND = /^(y|yes|ok|idk|\?)$/i;
+
+/** Whether the command holds what the factory would hide when it shows it. */
+function hasPassword(command: string): boolean {
+  // `Authorization: Bearer $TOKEN` names a variable, which is no password.
+  const rest = command.replace(/Authorization\s*[:=]\s*(?:(?:Bearer|Basic|token)\s+)?\$\{?\w+\}?/gi, '');
+  return shownProblem(rest) !== plain(rest);
+}
+
+const passwordIn = (what: string): string => `${what} holds what looks like a password or token. factory.yaml is kept in git, where everyone with the code can read it`;
+const DEPLOY_PASSWORD = `${passwordIn('the deploy command')}: add --deploy-secret <NAME> and write $NAME in the command in its place`;
+
+/** Why a command cannot be used, or undefined. The password check comes first, so that none is printed. */
 function notPlain(name: 'testCommand' | 'installCommand' | 'buildCommand', command: string): string | undefined {
+  if (hasPassword(command)) return `${passwordIn(`stack.${name}`)}: leave it out, and have your script read it from the environment`;
   try {
     stackCommandPrefixes({ stack: { testCommand: 'x', [name]: command } } as unknown as FactoryConfig);
     return /[\u0000-\u001f\u007f-\u009f]/.test(command) ? `stack.${name} must be one line` : undefined;
@@ -107,8 +144,6 @@ function notPlain(name: 'testCommand' | 'installCommand' | 'buildCommand', comma
   }
 }
 
-const NONE = /^(none|no|n|-)$/i;
-
 /** A command typed at a question: empty takes `suggestion`, `-` is none. Asked again until it can be used. */
 async function typedCommand(x: Context, label: string, name: 'testCommand' | 'installCommand' | 'buildCommand', suggestion: string | undefined, flag: string): Promise<string | undefined> {
   const optional = name !== 'testCommand';
@@ -116,13 +151,18 @@ async function typedCommand(x: Context, label: string, name: 'testCommand' | 'in
     const hint = suggestion === undefined ? (optional ? ' (press Enter for none)' : '') : ` [${plain(suggestion)}]${optional ? ' (- for none)' : ''}`;
     const answer = await ask(x, `${label}${hint}: `, flag) || suggestion;
     if (answer === undefined || (optional && NONE.test(answer))) return undefined;
-    const why = notPlain(name, answer);
+    const why = NOT_A_COMMAND.test(answer) || NONE.test(answer) ? 'Type the command itself, for example: npm test' : notPlain(name, answer);
     if (why === undefined) return answer;
     say(why);
   }
 }
 
 type Stack = NonNullable<Answers['stack']>;
+
+/** What the project lacks, which makes the first run fail. */
+const lacks = (found: DetectedStack | null): string | undefined => found?.warning?.replace(/, so no commands were written$/, '');
+
+const askInstall = (x: Context): Promise<string | undefined> => typedCommand(x, 'Command that installs its dependencies first', 'installCommand', undefined, '--install <command|none>');
 
 /** The commands: the flags, else what was detected and the member accepted or typed. undefined: the detected ones as they are. */
 async function commands(x: Context, found: DetectedStack | null): Promise<Stack | undefined> {
@@ -136,18 +176,26 @@ async function commands(x: Context, found: DetectedStack | null): Promise<Stack 
     let command = test;
     if (command === undefined) {
       if (x.flags.yes === true) throw new WrongUse("I could not tell how this project's tests are run: add --test <command>");
-      say(`I could not tell how this project's tests are run.${found?.warning === undefined ? '' : ` (${plain(found.warning)})`}`);
+      const why = lacks(found);
+      say(`I could not tell how this project's tests are run.${why === undefined ? '' : `\n  ! ${plain(why)}`}`);
       command = await typedCommand(x, 'Command that runs all its tests', 'testCommand', undefined, '--test <command>');
       if (command === undefined) throw new ProjectError('no test command, so nothing was changed: the factory runs your tests on every change');
     }
-    return stack(command, given(install, undefined), given(build, undefined));
+    const asked = test === undefined && install === undefined && x.flags.yes !== true;
+    return stack(command, asked ? await askInstall(x) : given(install, undefined), given(build, undefined));
   }
   const rows: [string, string | undefined][] = [['Install', given(install, detected.installCommand)], ['Tests', given(test, detected.testCommand)], ['Build', given(build, detected.buildCommand)]];
   say(`Commands for this project, read from ${plain(detected.from)}:`);
   for (const [name, command] of rows) if (command !== undefined) say(`  ${`${name}:`.padEnd(9)}${plain(command)}`);
   if (detected.also.length > 0) say(`Also found: ${plain(detected.also.join(', '))}. These commands do not cover that part: if it has tests, give one command that runs everything.`);
+  const why = lacks(detected);
+  if (why !== undefined) say(`  ! ${plain(why)}`);
   if (flagged) return stack(given(test, detected.testCommand)!, given(install, detected.installCommand), given(build, detected.buildCommand));
-  if (await yesNo(x, 'Use these commands?', 'y', '--test <command>')) return undefined;
+  if (await yesNo(x, 'Use these commands?', 'y', '--test <command>')) {
+    if (detected.installCommand !== undefined || x.flags.yes === true) return undefined;
+    const added = await askInstall(x);
+    return added === undefined ? undefined : stack(detected.testCommand, added, detected.buildCommand);
+  }
   const testCommand = await typedCommand(x, 'Command that runs all the tests', 'testCommand', detected.testCommand, '--test <command>');
   const installCommand = await typedCommand(x, 'Command that installs dependencies first', 'installCommand', detected.installCommand, '--install <command>');
   const buildCommand = await typedCommand(x, 'Command that builds the project', 'buildCommand', detected.buildCommand, '--build <command>');
@@ -161,7 +209,8 @@ async function whoRuns(x: Context): Promise<Runs> {
   say(`\nWho runs the AI agents that write the code?
   1  GitHub, paid with an Anthropic API key
   2  GitHub, paid with one person's Claude subscription
-  3  Each team member's own computer`);
+  3  Each team member's own computer
+For 1 you need an API key (${KEY_PAGE}), for 2 the token of \`claude setup-token\`; no key yet? Ctrl-C when asked for it is fine: run \`factory setup\` again.`);
   for (;;) {
     const answer = await suggested(x, 'Type 1, 2 or 3 [1]: ', '1', '--agents <key|licence|local>');
     const runs = RUNS[Number(answer) - 1];
@@ -176,28 +225,48 @@ async function deployCommand(x: Context): Promise<string | undefined> {
     say('\nCan the factory deploy a change to a place for trying it out (staging or a sandbox) before you merge it?');
     for (;;) {
       answer = await ask(x, 'Type the command that deploys, or press Enter for no: ', '--deploy <command> or --deploy none');
-      if (!/^y(es)?$/i.test(answer)) break;
-      say('Type the command itself, for example: node scripts/deploy.mjs');
+      if (NOT_A_COMMAND.test(answer)) say('Type the command itself, for example: node scripts/deploy.mjs');
+      else if (hasPassword(answer)) say(DEPLOY_PASSWORD);
+      else break;
     }
   }
   return answer === undefined || answer === '' || NONE.test(answer) ? undefined : answer;
 }
 
-/** A typed or flagged path; a folder of the project means everything in it. */
-const pattern = (path: string, files: string[]): string => {
-  const folder = path.replace(/\/+$/, '');
-  return files.some((f) => f.startsWith(`${folder}/`)) ? `${folder}/**` : path;
-};
+/** As a glob of factory.yaml: a file or folder of the project by its name, else the pattern that was given. */
+function pattern(path: string, files: string[]): string {
+  const clean = path.replace(/^(\.?\/)+/, '').replace(/\/+$/, '');
+  const literal = clean.replace(/[\\*?[\]{}()!|]/g, '\\$&');
+  if (files.some((f) => f.startsWith(`${clean}/`))) return `${literal}/**`;
+  return files.includes(clean) ? literal : clean;
+}
+
+/** The patterns of the typed paths, and the paths that match no file: the factory would protect nothing there. */
+function patterns(paths: string[], files: string[]): { found: string[]; unmatched: string[] } {
+  const all = paths.map((path) => ({ path, glob: pattern(path, files) }));
+  // As src/risk/tier.ts matches them. A `!` would match everything else.
+  const matches = (glob: string): boolean => glob !== '' && !glob.startsWith('!') && files.some((f) => picomatch.isMatch(f, glob, { dot: true }));
+  return { found: [...new Set(all.map((a) => a.glob))], unmatched: all.filter((a) => !matches(a.glob)).map((a) => a.path) };
+}
 
 async function highRisk(x: Context, files: string[]): Promise<string[]> {
   const flag = x.flags['high-risk'];
-  if (flag !== undefined) return flag.filter((f) => !NONE.test(f)).map((f) => pattern(f, files));
-  const found = highRiskPaths(files);
-  if (found.length === 0) return [];
-  say(`\nA mistake in these folders would likely be costly:\n${found.map((f) => `  ${plain(f)}`).join('\n')}`);
-  if (await yesNo(x, 'Have a person approve every change in them?', 'y', '--high-risk <path> or --high-risk none')) return found;
-  const typed = await ask(x, 'Folders that need that approval, separated by spaces (press Enter for none): ', '--high-risk <path>');
-  return typed.split(/\s+/).filter((f) => f !== '' && !NONE.test(f)).map((f) => pattern(f, files));
+  if (flag !== undefined) {
+    const { found, unmatched } = patterns(flag.filter((f) => !NONE.test(f)), files);
+    if (unmatched.length > 0) throw new WrongUse(`--high-risk ${unmatched.map(plain).join(', ')} matches no file of the project: give a path from its top folder, such as src/auth`);
+    return found;
+  }
+  const suggestion = highRiskPaths(files);
+  if (suggestion.length === 0) return [];
+  const what = suggestion.every((s) => s.endsWith('/**')) ? 'folders' : 'files';
+  say(`\nA mistake in these ${what} would likely be costly:\n${suggestion.map((f) => `  ${plain(f)}`).join('\n')}`);
+  if (await yesNo(x, 'Have a person approve every change in them?', 'y', '--high-risk <path> or --high-risk none')) return suggestion;
+  for (;;) {
+    const typed = await ask(x, 'Folders that need that approval, separated by spaces (press Enter for none): ', '--high-risk <path>');
+    const { found, unmatched } = patterns(typed.split(/\s+/).filter((f) => f !== '' && !NONE.test(f)), files);
+    if (unmatched.length === 0) return found;
+    say(`No file of the project matches: ${unmatched.map(plain).join(', ')}. Paths start at its top folder, for example src/auth or **/*.sql.`);
+  }
 }
 
 /** The logins as GitHub takes them, and one plain line when one cannot review. */
@@ -226,6 +295,10 @@ async function reviewers(x: Context, me: string, runs: Runs, deploys: boolean, p
     const checked = await checkLogins(x, me, x.flags.reviewer);
     if (checked.why !== undefined) throw new WrongUse(checked.why);
     logins = checked.logins;
+    // Folders named by flag are not dropped without a word.
+    if ((x.flags['high-risk'] ?? []).some((f) => !NONE.test(f)) && (logins.length === 0 || alone(logins))) {
+      throw new WrongUse(`--high-risk needs a reviewer who can approve${local ? ', someone else than you' : ''}: name one with --reviewer <login>`);
+    }
   } else {
     say(local && paths.length > 0
       ? `\nOn your own computer you open a change's pull request yourself, and GitHub does not let you approve your own.\nSomeone else has to approve ${what}.`
@@ -291,32 +364,72 @@ async function noReviewerPlan(x: Context, me: string): Promise<boolean> {
 
 interface Prepared { clone: Clone; cfg: FactoryConfig; yaml: string; installed: InstallResult }
 
-/** A new clone with the factory's files in it, checked as the factory checks them. */
+/** Writes the factory's files into the clone and checks them as the factory checks them. */
+function installInto(x: Context, clone: Clone, owner: string, answers: Answers): Prepared {
+  // The installer's own words for this say that a name git takes is no name.
+  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(x.p.defaultBranch)) {
+    throw new ProjectError(`the factory cannot work with a default branch named ${x.p.defaultBranch}: it takes only letters, digits and . _ / - in that name; nothing was changed`);
+  }
+  const cli = x.deps.cli ?? ownCli();
+  let installed: InstallResult;
+  try {
+    installed = installFactory({
+      target: clone.dir, harness: 'claude-code', client: x.flags.client ?? x.p.repo.split('/')[1]!, owner, defaultBranch: x.p.defaultBranch, answers,
+      ...(cli === undefined ? {} : { cliPath: cli }), ...(x.deps.registry === undefined ? {} : { registryPath: x.deps.registry }),
+    });
+  } catch (e) {
+    throw new ProjectError(`${(e as Error).message.split('\n').map((l) => l.trim()).join(' ')}; nothing was changed`);
+  }
+  const taken = installed.skipped.filter((f) => GUARDED.includes(f));
+  if (taken.length > 0) throw new ProjectError(`${x.p.repo} has its own ${taken.join(', ')}, which the factory needs: move it away on ${x.p.defaultBranch}, then run this again. Nothing was changed`);
+  const file = join(clone.dir, 'factory.yaml');
+  if (!lstatSync(file).isFile()) throw new ProjectError('factory.yaml is a link, which is not followed');
+  const yaml = readFileSync(file, 'utf8');
+  const { cfg, problems } = judge(yaml, new Date(), undefined);
+  if (cfg === undefined || problems.length > 0) throw new ProjectError(`the set-up would not work, so nothing was changed: ${problems.map(shownProblem).join('; ')}`);
+  return { clone, cfg, yaml, installed };
+}
+
+/** A new clone with the factory's files in it. */
 async function prepare(x: Context, owner: string, answers: Answers): Promise<Prepared> {
   const clone = await cloneDefault(x.p, x.run, x.deps.host);
   try {
-    const cli = x.deps.cli ?? ownCli();
-    let installed: InstallResult;
-    try {
-      installed = installFactory({
-        target: clone.dir, harness: 'claude-code', client: x.flags.client ?? x.p.repo.split('/')[1]!, owner, defaultBranch: x.p.defaultBranch, answers,
-        ...(cli === undefined ? {} : { cliPath: cli }), ...(x.deps.registry === undefined ? {} : { registryPath: x.deps.registry }),
-      });
-    } catch (e) {
-      throw new ProjectError(`${(e as Error).message.split('\n').map((l) => l.trim()).join(' ')}; nothing was changed`);
-    }
-    const taken = installed.skipped.filter((f) => GUARDED.includes(f));
-    if (taken.length > 0) throw new ProjectError(`${x.p.repo} has its own ${taken.join(', ')}, which the factory needs: move it away on ${x.p.defaultBranch}, then run this again. Nothing was changed`);
-    const file = join(clone.dir, 'factory.yaml');
-    if (!lstatSync(file).isFile()) throw new ProjectError('factory.yaml is a link, which is not followed');
-    const yaml = readFileSync(file, 'utf8');
-    const { cfg, problems } = judge(yaml, new Date(), undefined);
-    if (cfg === undefined || problems.length > 0) throw new ProjectError(`the set-up would not work, so nothing was changed: ${problems.map(shownProblem).join('; ')}`);
-    return { clone, cfg, yaml, installed };
+    return installInto(x, clone, owner, answers);
   } catch (e) {
     clone.remove();
     throw e;
   }
+}
+
+// ---------- a branch that setup left ----------
+
+interface Held { commits: number; files: Map<string, string> }
+
+/** What the branch adds to the default branch: the commits, and each file's blob. */
+async function held(x: Context): Promise<Held> {
+  const answer = await api(`repos/${x.p.repo}/compare/${encodeURIComponent(x.p.defaultBranch)}...${BRANCH}`, x.p.repo, x.run) as { ahead_by?: unknown; files?: { filename?: unknown; sha?: unknown }[] } | undefined;
+  if (typeof answer?.ahead_by !== 'number' || !Array.isArray(answer.files)) throw new ProjectError(`could not read the branch ${BRANCH} of ${x.p.repo}`);
+  return { commits: answer.ahead_by, files: new Map(answer.files.map((f) => [String(f.filename), String(f.sha)])) };
+}
+
+const deleteBranch = (x: Context): string => `delete it with \`gh api -X DELETE repos/${x.p.repo}/git/refs/heads/${BRANCH}\`, then run this again`;
+
+/** Refuses a branch that is not exactly what would be pushed now, and says what differs. */
+async function sameAsBranch(x: Context, branch: Held, prepared: Prepared): Promise<void> {
+  const written = prepared.installed.written;
+  const ids = (await git(x.run, prepared.clone.dir, ['hash-object', '--', ...written])).stdout.split('\n');
+  const ours = new Map(written.map((f, i) => [f, ids[i]!]));
+  const differs = [...new Set([...ours.keys(), ...branch.files.keys()])].filter((f) => ours.get(f) !== branch.files.get(f));
+  if (differs.length === 0) return;
+  const theirs = branch.files.get('factory.yaml');
+  if (differs.includes('factory.yaml') && theirs !== undefined) {
+    const blob = await api(`repos/${x.p.repo}/git/blobs/${theirs}`, x.p.repo, x.run) as { content?: unknown } | undefined;
+    const lines = Buffer.from(String(blob?.content ?? ''), 'base64').toString('utf8').split('\n');
+    const now = prepared.yaml.split('\n');
+    const only = (a: string[], b: string[], mark: string): string[] => a.filter((l) => !b.includes(l)).slice(0, 8).map((l) => `  ${mark} ${shownProblem(l)}`);
+    say(`\nfactory.yaml, the branch (-) and your answers (+):\n${[...only(lines, now, '-'), ...only(now, lines, '+')].join('\n')}`);
+  }
+  throw new ProjectError(`the branch ${BRANCH} is on GitHub and does not hold what I would push, so nothing was changed. Differs: ${differs.slice(0, 8).map(plain).join(', ')}. Run this again with the answers you gave then, or ${deleteBranch(x)}`);
 }
 
 // ---------- GitHub ----------
@@ -333,29 +446,65 @@ function showLeft(found: Look): void {
   }
 }
 
-const added = (changes: Change[]): string => changes.map((c) => `  + ${c.what}${c.kind === 'secret' && c.line !== undefined ? `\n    ${c.line}` : ''}`).join('\n');
+/** Half a line on why, for a person who does not know the factory. */
+function why(change: Change): string {
+  const labels: Record<string, string> = {
+    'label factory': 'put it on an issue to start the factory',
+    'label factory:spec-approved': 'you add it to approve the spec',
+    'label factory:plan-approved': 'you add it to approve the plan',
+    'label factory:deploy-approved': 'you add it to approve a deploy',
+    'label factory:local': "marks work built on a member's computer",
+    'label factory:ai-review-override': 'you add it to accept the AI review as it is',
+  };
+  if (change.kind === 'actions') return '  (the factory opens its pull requests this way)';
+  if (change.kind === 'environment') return "  (GitHub holds the deploy's approval and secrets there)";
+  return change.kind === 'label' && labels[change.what] !== undefined ? `  (${labels[change.what]!})` : '';
+}
 
-/** Lists the changes and asks once. `then`: what happens after them. */
-async function goAhead(x: Context, found: Look, forAdmin: string, then?: string): Promise<'make' | 'admin' | 'none' | 'no'> {
+const listed = (changes: Change[]): string => changes.map((c) => `  + ${c.what}${why(c)}`).join('\n');
+
+const added = (changes: Change[]): string => changes.map((c) => `  + ${c.what}${why(c)}${c.kind === 'secret' && c.line !== undefined ? `\n    ${c.line}` : ''}`).join('\n');
+
+/** The one question when there is no GitHub setting to change. `--yes` accepts it. */
+async function openIt(x: Context): Promise<boolean> {
+  return await yesNo(x, 'Open the pull request?', 'y', '--yes to open it');
+}
+
+/** Lists the changes and asks once. `pull`: a pull request follows, and the question covers it too. */
+async function goAhead(x: Context, found: Look, forAdmin: string, pull: boolean): Promise<'make' | 'admin' | 'none' | 'no'> {
   showLeft(found);
+  const dry = x.flags['dry-run'] === true;
   if (!x.admin) {
     say(`\nYour login is not an admin of ${x.p.repo}, so I change no GitHub setting. ${forAdmin}`);
     if (found.changes.length > 0) say(added(found.changes));
-    return 'admin';
+    return pull && !dry && !await openIt(x) ? 'no' : 'admin';
   }
-  if (found.changes.length === 0) return 'none';
-  say(`\nI will change these GitHub settings with your login. I only add:\n${found.changes.map((c) => `  + ${c.what}`).join('\n')}`);
-  if (then !== undefined) say(then);
-  if (x.flags['dry-run'] === true) return 'no';
+  if (found.changes.length === 0) return pull && !dry && !await openIt(x) ? 'no' : 'none';
+  say(`\nI will change these GitHub settings with your login. I only add:\n${listed(found.changes)}`);
+  if (dry) return 'no';
   if (x.flags['yes-github'] === true) return 'make';
-  const answer = await ask(x, 'Go ahead? [y/N] ', '--yes-github to accept the GitHub changes listed above');
+  const question = pull ? "Make these changes and open the pull request with the factory's files? [y/N] " : 'Go ahead? [y/N] ';
+  const answer = await ask(x, question, '--yes-github to accept the GitHub changes listed above');
   return /^y(es)?$/i.test(answer) ? 'make' : 'no';
 }
 
 interface Done { made: Change[]; failed?: Made['failed']; left: Change[]; refused: Made['refused']; noSecret: string[] }
 
 /** Makes the changes: everything else first, then each secret, which gh asks for on the member's terminal. */
-async function apply(x: Context, changes: Change[]): Promise<Done> {
+async function apply(x: Context, all: Change[]): Promise<Done> {
+  const progress = writing(x);
+  const changes = all.map((c): Change => ({
+    ...c,
+    make: async (run, terminal) => {
+      progress.now = c.what;
+      try {
+        await c.make(run, terminal);
+        progress.made.push(c.what);
+      } finally {
+        delete progress.now;
+      }
+    },
+  }));
   const secrets = changes.filter((c) => c.kind === 'secret');
   const first = await make(changes.filter((c) => c.kind !== 'secret'), x.run, x.terminal);
   const done: Done = { made: first.made, left: first.left, refused: first.refused, noSecret: [], ...(first.failed === undefined ? {} : { failed: first.failed }) };
@@ -374,8 +523,12 @@ async function apply(x: Context, changes: Change[]): Promise<Done> {
       continue;
     }
     const where = secret.name === 'CLAUDE_CODE_OAUTH_TOKEN' ? 'the token that `claude setup-token` printed' : 'its value';
-    say(`\n${secret.name!}: gh now asks for ${where}. It goes straight to GitHub; I never see it.`);
-    const one = await make([secret], x.run, x.terminal);
+    // Said only when gh is really asked: the secret may be there by now.
+    const asking: OnTerminal = (file, args, env) => {
+      say(`\n${secret.name!}: gh now asks for ${where}. It goes straight to GitHub; I never see it.`);
+      return x.terminal(file, args, env);
+    };
+    const one = await make([secret], x.run, asking);
     done.made.push(...one.made);
     done.noSecret.push(...one.noSecret);
     // gh that was left with Ctrl-C did not end its line.
@@ -398,12 +551,18 @@ async function sayChecks(x: Context): Promise<void> {
   say(`\n${plain(x.p.defaultBranch)} requires checks to pass. GitHub does not start them on pull requests the factory opens: close and reopen such a pull request to start them (${DOCS}/onboarding.md#prerequisites, point 5).`);
 }
 
-function sayTicket(x: Context, local: boolean): void {
-  say(`Start your first ticket: open https://github.com/${x.p.repo}/issues/new?template=factory-change.yml and add the label factory.`);
+/** `ownForm`: the project has its own form of that name, so the factory's form is not there. */
+function sayTicket(x: Context, local: boolean, ownForm: boolean): void {
+  const form = ownForm ? '' : '?template=factory-change.yml';
+  say(`Start your first ticket: open https://github.com/${x.p.repo}/issues/new${form} and add the label factory.`);
   if (local) say('Then, in a clone of the project, run: factory run --issue <its number>');
 }
 
 const missingSecrets = (names: string[]): string => (names.length === 1 ? `The secret ${names[0]!} is not set` : `The secrets ${names.join(' and ')} are not set`);
+
+/** What cannot run without them: without the agent's secret nothing, without a deploy's only the deploy. */
+const stops = (names: string[], cfg: FactoryConfig): string =>
+  (hasCiAgent(cfg) && names.includes(agentSecretName(cfg.agents[0]!) ?? '') ? 'no change can run' : 'no deploy can run');
 
 // ---------- the pull request ----------
 
@@ -413,7 +572,7 @@ const AGENTS: Record<Runs, string> = {
   local: "each team member's own computer",
 };
 
-interface Text { answers: Answers; cfg: FactoryConfig; installed: InstallResult; owner: string; paths: string[]; missing: string[]; unread: boolean; found: Look; done: Done; admin: boolean }
+interface Text { answers: Answers; warning: string | undefined; cfg: FactoryConfig; installed: InstallResult; owner: string; paths: string[]; missing: string[]; unread: boolean; found: Look; done: Done; admin: boolean }
 
 function pullText(t: Text): string {
   const { answers: a, cfg } = t;
@@ -421,7 +580,8 @@ function pullText(t: Text): string {
   const section = (title: string, body: string[]): void => {
     if (body.length > 0) lines.push('', `## ${title}`, '', ...body);
   };
-  if (t.missing.length > 0) lines.push('', `**${missingSecrets(t.missing)}. No change can run until then.** After the merge, \`factory setup\` sets it.`);
+  const until = t.missing.length > 0 ? stops(t.missing, cfg).replace(/^no/, 'No') : '';
+  if (t.missing.length > 0) lines.push('', `**${missingSecrets(t.missing)}. ${until} until then.** After the merge, \`factory setup\` sets it.`);
   if (t.unread) lines.push('', '**Whether the secret is set could not be read.** An admin runs `factory setup` after the merge.');
   const command = (s: string): string => code(shownProblem(s));
   const stack = cfg.stack;
@@ -437,7 +597,7 @@ function pullText(t: Text): string {
     ...(t.paths.length > 0 && (a.highRisk.length === 0 || a.reviewers.length === 0)
       ? [`- ${t.paths.map(command).join(', ')} look risky, but no approval is asked there: it needs a reviewer, who on the members' own computers must be someone else than the member.`] : []),
   ]);
-  const list = (changes: Change[]): string[] => changes.map((c) => `- ${c.kind === 'secret' ? `secret ${c.name!}` : c.what}`);
+  const list = (changes: Change[]): string[] => changes.map((c) => `- ${c.what.replace(/ \(gh asks.*$/, '')}`);
   if (!t.admin) section('GitHub settings an admin still has to make', [...list(t.found.changes), ...t.found.unknown.map((u) => `- check or set: ${u}`)]);
   else {
     section('GitHub settings made', list(t.done.made));
@@ -445,26 +605,38 @@ function pullText(t: Text): string {
   }
   section('Already there and left as it is', t.found.differs.map((d) => `- ${d.what}: ${d.link}`));
   section('Your own files, left alone', t.installed.skipped.map((f) => `- ${code(f)}`));
-  section('Warnings', t.installed.warnings.length === 0 ? [] : fenced(t.installed.warnings.map(shownProblem).join('\n'), 'text'));
+  // The installer speaks of its own --force for a file of the project's own, which is listed above.
+  const warnings = t.installed.warnings.filter((w) => !t.installed.skipped.some((f) => w.startsWith(`${f}: local edits`)));
+  // With answered commands the installer says nothing of the project itself.
+  if (t.warning !== undefined && !warnings.some((w) => w.includes(t.warning!))) warnings.push(t.warning);
+  section('Warnings', warnings.length === 0 ? [] : fenced(warnings.map(shownProblem).join('\n'), 'text'));
   section('Settings your project suggests', t.installed.suggestions.flatMap((s) => [`- ${code(s.setting)}: ${shownProblem(s.why)}`, ...(s.yaml === undefined ? [] : fenced(shownProblem(s.yaml), 'yaml').map((l) => `  ${l}`))]));
-  section('After the merge', ['- Run `factory setup` again: it adds what is still missing, such as the rule that protects the branch.', '- Run `factory check` at any time: it lists what is missing or wrong.']);
+  section('After the merge', [`- ${t.admin ? 'Run `factory setup` again' : 'An admin runs `factory setup`'}: it adds what is still missing, such as the rule that protects the branch.`, '- Run `factory check` at any time: it lists what is missing or wrong.']);
   return lines.join('\n');
 }
 
 // ---------- the two runs ----------
 
+const finish = (x: Context): string => (x.admin ? 'run `factory setup` again to finish' : 'an admin runs `factory setup` to finish');
+
 /** The factory is not installed: the questions, the files, the GitHub changes, the pull request. */
 async function first(x: Context): Promise<number> {
   const { p, flags } = x;
   const dry = flags['dry-run'] === true;
+  /** A branch of an earlier run whose pull request was not opened. */
+  let branch: Held | undefined;
   if (!dry) {
     const pull = await openPull(p, BRANCH, x.run);
     if (pull !== undefined) {
-      say(`Pull request #${pull.number} already sets up the factory: ${pull.url}\nMerge it, then run \`factory setup\` again to finish.`);
+      say(`Pull request #${pull.number} already sets up the factory: ${pull.url}\nMerge it, then ${finish(x)}.`);
       return 0;
     }
     if (await api(`repos/${p.repo}/branches/${encodeURIComponent(BRANCH)}`, p.repo, x.run) !== undefined) {
-      throw new ProjectError(`the branch ${BRANCH} is on GitHub with no open pull request: delete it with \`gh api -X DELETE repos/${p.repo}/git/refs/heads/${BRANCH}\`, then run this again`);
+      branch = await held(x);
+      if (branch.commits !== 1 || !branch.files.has('factory.yaml')) {
+        const what = branch.commits !== 1 ? `it holds ${branch.commits} commits of its own` : 'it has no factory.yaml of its own';
+        throw new ProjectError(`the branch ${BRANCH} is on GitHub with no open pull request, and it is not what setup pushes (${what}): ${deleteBranch(x)}`);
+      }
     }
     await needWorkflowScope(x.run);
   }
@@ -478,10 +650,13 @@ async function first(x: Context): Promise<number> {
   try {
     found = detectStack(look1.dir);
     files = (await git(x.run, look1.dir, ['ls-files', '-z'])).stdout.split('\0').filter((f) => f !== '');
+    // A trial with plain answers: what cannot work at all is refused before the questions.
+    installInto(x, look1, flags.owner ?? `@${me}`, { stack: { testCommand: 'npm test' }, runs: 'key', deploy: null, reviewers: [], highRisk: [] });
   } finally {
     look1.remove();
   }
   say(`Setting up the factory in ${p.repo}, branch ${plain(p.defaultBranch)}.\n`);
+  if (branch !== undefined) say(`The branch ${BRANCH} is on GitHub with no pull request. I open it if it holds what your answers give.\n`);
   const stack = await commands(x, found);
   const runs = await whoRuns(x);
   if (runs === 'licence') say("One person's subscription then pays for every run. Before you go on: run `claude setup-token` in another terminal. At the end gh asks for the token it prints.");
@@ -489,6 +664,7 @@ async function first(x: Context): Promise<number> {
   const environment = flags.environment ?? 'staging';
   const secrets = flags['deploy-secret'] ?? [];
   if (command === undefined && flags['deploy-approval'] !== undefined) throw new WrongUse('--deploy-approval needs a deploy: add --deploy <command>, or leave it out');
+  if (command === undefined && flags.environment !== undefined) throw new WrongUse('--environment needs a deploy: add --deploy <command>, or leave it out');
   if (command === undefined && secrets.length > 0) throw new WrongUse('--deploy-secret needs a deploy: add --deploy <command>, or leave it out');
   const paths = await highRisk(x, files);
   const who = await reviewers(x, me, runs, command !== undefined, paths);
@@ -513,13 +689,14 @@ async function first(x: Context): Promise<number> {
 
   let prepared = await prepare(x, owner, answers);
   try {
+    if (branch !== undefined) await sameAsBranch(x, branch, prepared);
     let settings = await look(p, prepared.cfg, x.run, { rule: false });
     say(`\nI name ${plain(owner)} as the owner of the factory's files (--owner names someone else).`);
     if (answers.deploy !== null) say(`Deploy command: ${shownProblem(answers.deploy.command)} (GitHub environment ${plain(environment)})`);
     const blockers = prepared.installed.warnings.filter((w) => answers.deploy !== null && /^(add|commit) /.test(w));
     for (const w of blockers) say(`Before the first deploy, ${shownProblem(w)}`);
     if (dry) say(`\nfactory.yaml would be:\n\n${prepared.yaml}`);
-    const go = await goAhead(x, settings, 'Send an admin this list: after the merge they run `factory setup` to make these changes.', "Then I open one pull request with the factory's files.");
+    const go = await goAhead(x, settings, 'Send an admin this list: after the merge they run `factory setup` to make these changes.', true);
     if (dry) {
       say('\n--dry-run: nothing was changed, on GitHub or in the repository.');
       return 0;
@@ -546,6 +723,8 @@ async function first(x: Context): Promise<number> {
       answers.deploy.approval = 'label';
       prepared.clone.remove();
       prepared = await prepare(x, owner, answers);
+      // A branch that is there is opened as it is, so it must hold this approval too.
+      if (branch !== undefined) await sameAsBranch(x, branch, prepared);
       settings = await look(p, prepared.cfg, x.run, { rule: false });
       done = await apply(x, settings.changes);
       done.made = [...made, ...done.made];
@@ -556,13 +735,19 @@ async function first(x: Context): Promise<number> {
     const needed = hasCiAgent(prepared.cfg) ? agentSecretName(prepared.cfg.agents[0]!) : null;
     const unread = !x.admin && needed !== null && settings.unknown.some((u) => u.startsWith(`secret ${needed}`));
     const missing = x.admin ? done.noSecret : [];
-    const body = pullText({ answers, cfg: prepared.cfg, installed: prepared.installed, owner, paths, missing, unread, found: settings, done, admin: x.admin });
-    const url = await propose(p, prepared.clone, { branch: BRANCH, title: TITLE, note: '`factory setup` wrote this.', body, files: prepared.installed.written }, x.run);
+    // A warning about the detected install command is not true of another one.
+    const fixed = stack?.installCommand !== undefined && found?.testCommand !== TEST_COMMAND_UNSET && stack.installCommand !== found?.installCommand;
+    const body = pullText({ warning: fixed ? undefined : lacks(found), answers, cfg: prepared.cfg, installed: prepared.installed, owner, paths, missing, unread, found: settings, done, admin: x.admin });
+    const progress = writing(x);
+    const pull = { branch: BRANCH, title: TITLE, body, again: 'run `factory setup` again and give the same answers: it opens it' };
+    const url = branch !== undefined
+      ? await openRequest(p, pull, x.run)
+      : await propose(p, prepared.clone, { ...pull, note: '`factory setup` wrote this.', files: prepared.installed.written, pushed: () => { progress.pushed = true; } }, x.run);
     const number = /\/(\d+)$/.exec(url)?.[1];
     say(`\nOpened pull request${number === undefined ? '' : ` #${number}`}: ${url}`);
     await sayChecks(x);
-    say('\nNext: read the pull request and merge it, then run `factory setup` again to finish.');
-    if (missing.length > 0) say(`${missingSecrets(missing)}, so no change can run yet: \`factory setup\` asks again.`);
+    say(`\nNext: read the pull request and merge it, then ${finish(x)}.`);
+    if (missing.length > 0) say(`${missingSecrets(missing)}, so ${stops(missing, prepared.cfg)} yet: \`factory setup\` asks again.`);
     else if (done.failed !== undefined || done.refused.length > 0) say('That run also tries again what was not done above.');
     return done.failed === undefined && done.refused.length === 0 ? 0 : 1;
   } finally {
@@ -570,10 +755,15 @@ async function first(x: Context): Promise<number> {
   }
 }
 
+/** The flags that say something about the project, which only a first run writes. */
+const PROJECT_FLAGS = ['client', 'test', 'install', 'build', 'agents', 'deploy', 'environment', 'deploy-approval', 'deploy-secret', 'owner', 'reviewer', 'high-risk'] as const;
+
 /** The factory is on the default branch: only what GitHub still lacks, then the branch rule. factory.yaml stays. */
 async function again(x: Context): Promise<number> {
   const { p } = x;
   const { yaml, manifest } = await installedFactory(p, x.run);
+  const ignored = PROJECT_FLAGS.filter((f) => x.flags[f] !== undefined).map((f) => `--${f}`);
+  if (ignored.length > 0) say(`Ignored, because the factory's files are on ${plain(p.defaultBranch)} already: ${ignored.join(', ')}. To change a setting: factory settings set <setting> <value>.\n`);
   if (await trustedFile(p, WORKFLOW, x.run) === undefined) throw new ProjectError(`${p.repo} has factory.yaml but no ${WORKFLOW} on ${p.defaultBranch}: run factory check`);
   const { cfg, problems } = judge(yaml, new Date(), undefined);
   const broken = cfg === undefined || problems.length > 0 || cfg.codeHost.defaultBranch !== p.defaultBranch;
@@ -586,7 +776,7 @@ async function again(x: Context): Promise<number> {
   say(`The factory's files are on ${plain(p.defaultBranch)} of ${p.repo}. Checking what GitHub still needs.`);
   const owner = (manifest as { owner?: string }).owner;
   const settings = await look(p, cfg, x.run, { rule: true, ...(owner === undefined ? {} : { owner }) });
-  const go = await goAhead(x, settings, 'Ask an admin to run `factory setup`.');
+  const go = await goAhead(x, settings, 'Ask an admin to run `factory setup`.', false);
   if (x.flags['dry-run'] === true) {
     say('\n--dry-run: nothing was changed.');
     return 0;
@@ -605,7 +795,7 @@ async function again(x: Context): Promise<number> {
   }
   await sayChecks(x);
   if (done.noSecret.length > 0) {
-    say(`\nNot finished: ${missingSecrets(done.noSecret).replace(/^The/, 'the')}, so no change can run yet. Run \`factory setup\` again to set it.`);
+    say(`\nNot finished: ${missingSecrets(done.noSecret).replace(/^The/, 'the')}, so ${stops(done.noSecret, cfg)} yet. Run \`factory setup\` again to set it.`);
     return 1;
   }
   if (done.refused.length > 0) {
@@ -617,7 +807,8 @@ async function again(x: Context): Promise<number> {
     return 1;
   }
   say(`\nThe factory is set up${settings.differs.length + settings.unknown.length > 0 ? ', but look at the points above' : ''}.`);
-  sayTicket(x, !hasCiAgent(cfg));
+  // The factory records only the files it wrote itself.
+  sayTicket(x, !hasCiAgent(cfg), (manifest as { files?: Record<string, string> }).files?.[FORM] === undefined && await trustedFile(p, FORM, x.run) !== undefined);
   return 0;
 }
 
@@ -629,10 +820,22 @@ function checkFlags(v: Flags): boolean {
   if ((v['deploy-secret'] ?? []).some((s) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(s))) throw new WrongUse('--deploy-secret takes the name of a secret, such as DEPLOY_TOKEN');
   if ((v.reviewer ?? []).length > MAX_REVIEWERS) throw new WrongUse(`name at most six reviewers (you named ${v.reviewer!.length}): GitHub takes no more`);
   for (const [name, value] of [['testCommand', v.test], ['installCommand', v.install], ['buildCommand', v.build]] as const) {
+    const flag = `--${name.replace('Command', '')}`;
+    if (value !== undefined && NOT_A_COMMAND.test(value)) throw new WrongUse(`${flag} takes the command itself`);
+    if (value !== undefined && name === 'testCommand' && (value === '' || NONE.test(value))) throw new WrongUse('--test takes a command: the factory runs your tests on every change');
     const why = value === undefined || value === '' || NONE.test(value) ? undefined : notPlain(name, value);
     if (why !== undefined) throw new WrongUse(why);
   }
   if (/[\r\n]/.test(v.deploy ?? '')) throw new WrongUse('--deploy takes a command of one line');
+  if (NOT_A_COMMAND.test(v.deploy ?? '')) throw new WrongUse('--deploy takes the command itself, or none');
+  if (hasPassword(v.deploy ?? '')) throw new WrongUse(DEPLOY_PASSWORD);
+  if (v.deploy !== undefined && (v.deploy === '' || NONE.test(v.deploy))) {
+    for (const f of ['environment', 'deploy-approval', 'deploy-secret'] as const) if (v[f] !== undefined) throw new WrongUse(`--${f} needs a deploy: add --deploy <command>, or leave it out`);
+  }
+  if (v.client !== undefined && (v.client.trim() === '' || v.client.length > 100 || /[\x00-\x1f\x7f]/.test(v.client))) throw new WrongUse('--client takes a name of 1 to 100 characters');
+  if (v.environment !== undefined && !/^[\p{L}\p{N}_][\p{L}\p{N}_ ./-]*$/u.test(v.environment)) throw new WrongUse('--environment takes letters, digits, spaces and . _ - / only, starting with a letter or digit');
+  const risky = v['high-risk'] ?? [];
+  if (risky.some((f) => NONE.test(f)) && risky.some((f) => !NONE.test(f))) throw new WrongUse('--high-risk takes none or paths, not both');
   return true;
 }
 
@@ -658,7 +861,18 @@ export async function setup(argv: string[], cwd: string, run: FullRunner, deps: 
     admin: info.permissions.admin === true,
     private: info.private === true,
     ownerType: String(info.owner?.type),
+    progress: { made: [], pushed: false },
   };
-  const installed = await trustedFile(p, 'factory.yaml', run) !== undefined || await trustedFile(p, '.factory/MANIFEST.json', run) !== undefined;
-  return installed ? await again(x) : await first(x);
+  const has = async (path: string): Promise<boolean> => await trustedFile(p, path, run) !== undefined;
+  const yaml = await has('factory.yaml');
+  const manifest = await has('.factory/MANIFEST.json');
+  // A file of that name with nothing else of the factory: setup did not write it, and it is not overwritten.
+  if (yaml && !manifest && !await has(WORKFLOW) && !await has('.factory/factory.mjs')) {
+    throw new ProjectError(`${p.repo} has a factory.yaml on ${p.defaultBranch} that \`factory setup\` did not write: move it away on ${p.defaultBranch}, then run this again. Nothing was changed`);
+  }
+  try {
+    return yaml || manifest ? await again(x) : await first(x);
+  } finally {
+    x.progress.release?.();
+  }
 }

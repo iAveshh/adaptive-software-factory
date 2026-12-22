@@ -70,7 +70,7 @@ describe('highRiskPaths', () => {
   it('finds the risky folders at any depth, shallowest first', () => {
     expect(highRiskPaths([
       'src/auth/login.ts', 'src/payments/card.ts', 'billing/a.py', 'db/migrations/001.sql', 'infra/main.tf', 'README.md',
-    ])).toEqual(['billing/**', 'src/auth/**', 'src/payments/**', '**/migrations/**', 'infra/**']);
+    ])).toEqual(['billing/**', 'src/auth/**', 'src/payments/**', '**/migrations/**', 'infra/**', '**/*.tf']);
     expect(highRiskPaths(['a/security/x', 'deploy/terraform/x'])).toEqual(['a/security/**', 'deploy/terraform/**']);
   });
 
@@ -113,7 +113,7 @@ describe('highRiskPaths', () => {
     expect(highRiskPaths([
       'infra/a.tf', 'a/terraform/a.tf', 'b/terraform/a.tf', 'c/terraform/a.tf', 'd/terraform/a.tf', 'e/terraform/a.tf', 'db/migrate/1.rb', 'x/migrations/1.sql',
       'apps/users/auth/a.py', 'apps/core/services/payments/a.py',
-    ])).toEqual(['apps/users/auth/**', 'apps/core/services/payments/**', '**/migrations/**', '**/db/migrate/**', 'infra/**', 'a/terraform/**']);
+    ])).toEqual(['apps/users/auth/**', 'apps/core/services/payments/**', '**/migrations/**', '**/db/migrate/**', 'infra/**', '**/*.tf']);
   });
 
   it('gives at most six', () => {
@@ -132,5 +132,15 @@ describe('highRiskPaths', () => {
 
   it('leaves out a folder whose name has a control character', () => {
     expect(highRiskPaths(['a\nb/auth/x.ts'])).toEqual([]);
+  });
+});
+
+describe('highRiskPaths: Terraform', () => {
+  it('suggests **/*.tf when the project has .tf files, also when there are six folders already', () => {
+    expect(highRiskPaths(['main.tf', 'README.md'])).toEqual(['**/*.tf']);
+    expect(highRiskPaths(['vendor/x/a.tf', 'docs/b.tf'])).toEqual([]);
+    const many = highRiskPaths(['a/auth/x', 'b/auth/x', 'c/auth/x', 'd/auth/x', 'e/auth/x', 'f/auth/x', 'modules/net.tf']);
+    expect(many).toHaveLength(6);
+    expect(many.at(-1)).toBe('**/*.tf');
   });
 });
