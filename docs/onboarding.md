@@ -62,7 +62,7 @@ An existing project first needs a factory version that has this setting, and one
 
 Where the table above says `model` is required, the top-level `model` is enough. Sonnet 5.6 limits which `advisor.model` works: see [Local runs, Set up](#set-up).
 
-**Changing the sign-in.** The workflow fixes the sign-in when it is installed. After a change to the harness, `auth`, `version`, `baseUrl` or `secret` in `agents` (or `harness` / `harnessVersion`) in `factory.yaml`, and with Copilot also after a change of the model, re-run the install and commit the workflow. Until then both jobs that run an agent stop before it starts, with a "re-run the factory install" message.
+**Changing the sign-in.** The workflow fixes the sign-in when it is installed. After a change to the harness, `auth`, `version`, `baseUrl` or `secret` in `agents` (or `harness` / `harnessVersion`) in `factory.yaml`, and with Copilot also after a change of the model, re-run the install and commit the workflow. With Claude Code this is also so when a new factory version installs another Claude Code (a new factory version needs a re-install anyway). Until then both jobs that run an agent stop before it starts, with a "re-run the factory install" message.
 
 **OpenCode is not supported.** Its support was removed on 2026-12-16 (`docs/decisions.md`). A `factory.yaml` that names `opencode` (as `harness`, in `agents` or in `localHarnesses`) fails with "OpenCode support was removed (2026-12-16); use claude-code or copilot".
 
@@ -797,7 +797,7 @@ Pull the factory repo, `npm run bundle`, and run `install --target <client-repo>
 - The workflow now refuses to start the agent when its secret is empty.
 - A deploy in the default `environment` mode is now refused unless the environment is confirmed to have required reviewers. A repository whose plan refuses the reviewer rule must set `deploy.approval: label`.
 - Renaming `deploy.environment` (even only its letter case) needs a re-install, or the deploy is refused.
-- Changing `agents`, `harness` or `harnessVersion` needs a re-install, or the agent is not run. The one exception is a Claude Code `model`. A `claude-code` `version` is ignored by the install but is part of this check too. Like the reviewers check, this one exists only in the new workflow.
+- Changing `agents`, `harness` or `harnessVersion` needs a re-install, or the agent is not run. The one exception is a Claude Code `model`. A `claude-code` `version` is ignored by the install but is part of this check too. So is the Claude Code version the factory installs. Like the reviewers check, this one exists only in the new workflow.
 
 - Changing `stack.testCommand`, `buildCommand` or `installCommand` needs a re-install, or nothing runs.
 - Specs and pull-request descriptions now follow the documentation standard, and the install adds the ticket form. Changes started before the update keep the old format (no `docStandard` marker). A new change blocks at verify until `pr.md` is well-formed.
