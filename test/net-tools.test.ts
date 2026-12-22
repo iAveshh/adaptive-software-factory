@@ -70,8 +70,9 @@ function box() {
     writeFileSync(step, `${script.slice(0, -'net_setup\n'.length)}PATH="${fakes}:/usr/bin:/bin"
 WORKTREE="${fs}/work"
 NET_LOCK_ROOTS=("${fs}")
-NET_LOCK_SKIP=("${fs}/tmp" "${fs}/proc")
+NET_LOCK_SKIP=("${fs}/tmp" "${fs}/proc" "${fs}/run")
 NET_LINK_BAD=("${fs}/tmp" /var/tmp /dev/shm)
+NET_LINK_LOOK=("${fs}/run")
 NET_LOCK_FROM="$(id -u)"
 NET_MOUNTS="${mounts}"
 ${extra}
@@ -223,6 +224,7 @@ describe('net_lock_tools', () => {
     expect(script).toContain('\nNET_LOCK_FROM=0\n');
     expect(script).toContain('\nNET_MOUNTS=/proc/self/mounts\n');
     expect(script).toContain('\nNET_LINK_BAD=(/tmp /var/tmp /dev/shm)\n');
+    expect(script).toContain('\nNET_LINK_LOOK=(/run /dev)\n');
     expect(script).toContain('\nNET_GETFACL=/usr/bin/getfacl\nNET_SETFACL=/usr/bin/setfacl\n');
     const body = script.slice(script.indexOf('\nnet_setup_run() {'));
     const at = body.indexOf('net_lock_tools || return 1');
@@ -421,5 +423,64 @@ describe('net_lock_tools: links on the PATH', () => {
     symlinkSync('loop-a', join(b.fs, 'short/bin/loop-b'));
     const r = b.run({ FACTORY_STACK_PATH: join(b.fs, 'short/bin') });
     expect(r.status, r.out.slice(-3000)).toBe(0);
+  });
+
+  // The lock skips /run, and it holds folders every account may write (/run/lock, mode 1777).
+  it('refuses a hop through a folder or file under /run that every account may write', () => {
+    for (const make of [
+      // a name that is not there yet: the account can make it
+      (b: ReturnType<typeof box>) => symlinkSync(join(b.fs, 'run/lock/planted'), join(b.fs, 'short/bin/env')),
+      // a hop there, pointing back out
+      (b: ReturnType<typeof box>) => {
+        symlinkSync('/usr/bin/env', join(b.fs, 'run/lock/hop'));
+        symlinkSync('../../run/lock/hop', join(b.fs, 'short/bin/env'));
+      },
+      // a file every account may rewrite
+      (b: ReturnType<typeof box>) => {
+        b.file('run/open', 0o777);
+        symlinkSync('../../run/open', join(b.fs, 'short/bin/env'));
+      },
+    ]) {
+      const b = box();
+      b.dirs('short/bin', 'run/lock');
+      b.chmod(0o1777, 'run/lock');
+      make(b);
+      const r = b.run({ FACTORY_STACK_PATH: join(b.fs, 'short/bin') });
+      expect(r.status, r.out.slice(-3000)).not.toBe(0);
+      expect(r.out).toContain(join(b.fs, 'short/bin/env'));
+      expect(r.out).not.toContain('LOCKED');
+    }
+  });
+
+  it('accepts a link into a part of /run that the accounts cannot write', () => {
+    const b = box();
+    b.dirs('short/bin', 'run/system');
+    b.file('run/system/tool', 0o755);
+    symlinkSync('../../run/system/tool', join(b.fs, 'short/bin/tool'));
+    const r = b.run({ FACTORY_STACK_PATH: join(b.fs, 'short/bin') });
+    expect(r.status, r.out.slice(-3000)).toBe(0);
+  });
+});
+
+// bash reads an empty entry of PATH as the current directory: the work tree.
+describe('net_lock_tools: empty and relative PATH entries', () => {
+  it('refuses them in the step PATH and in the trusted, stack and tool paths', () => {
+    for (const name of ['FACTORY_STACK_PATH', 'FACTORY_TOOL_DIRS']) {
+      for (const value of [':/usr/bin', '/usr/bin:', '/usr/bin::/bin', ':']) {
+        const r = box().run({ [name]: value });
+        expect(r.status, `${name}=${value} ${r.out.slice(-3000)}`).not.toBe(0);
+        expect(r.out).toContain(`${name} has an empty entry`);
+        expect(r.out).not.toContain('LOCKED');
+      }
+    }
+    for (const extra of ['PATH=":$PATH"', 'PATH="$PATH:"', 'FACTORY_TRUSTED_PATH="/usr/bin::/bin"']) {
+      const r = box().run({}, extra);
+      expect(r.status, `${extra} ${r.out.slice(-3000)}`).not.toBe(0);
+      expect(r.out).toContain('has an empty entry');
+      expect(r.out).not.toContain('LOCKED');
+    }
+    const rel = box().run({ FACTORY_STACK_PATH: '/usr/bin:bin' });
+    expect(rel.status).not.toBe(0);
+    expect(rel.out).toContain('is not absolute: bin');
   });
 });

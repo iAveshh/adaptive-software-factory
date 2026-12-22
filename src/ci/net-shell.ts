@@ -499,6 +499,8 @@ NET_LOCK_FROM=0
 NET_MOUNTS=/proc/self/mounts
 # A link in a PATH folder may not lead here (nor into an account home or the work tree).
 NET_LINK_BAD=(/tmp /var/tmp /dev/shm)
+# The lock skips these, and they hold places every account may write (/run/lock): a PATH link may not pass through one.
+NET_LINK_LOOK=(/run /dev)
 NET_GETFACL=/usr/bin/getfacl
 NET_SETFACL=/usr/bin/setfacl
 # For bash -c: noise, lines, folders (one per line), then a command that walks the disk. Passes on that many lines of its
@@ -542,6 +544,9 @@ net_path_through() {
     if [ "$c" = "$rest" ]; then rest=""; else rest="\${rest#*/}"; fi
     case "$c" in '' | .) continue ;; ..) at="\${at%/*}"; continue ;; esac
     ! net_within "$at/$c" "$@" || return 0
+    # "other" is all the accounts have. A folder they write holds any name they like, also one that is not there yet.
+    if net_within "$at/$c" "\${NET_OPEN[@]}" && [ ! -L "$at/$c" ] \\
+      && [ -n "$(find -H "$at/$c" -maxdepth 0 \\( -type d -o -type f \\) -perm -o=w 2> /dev/null)" ]; then return 0; fi
     if [ -L "$at/$c" ]; then
       n=$((n + 1))
       [ "$n" -le 40 ] || return 1
@@ -562,7 +567,11 @@ net_path_through() {
 # The places a PATH folder or a link in one may not pass through, into NET_BAD.
 net_bad_places() {
   local b r
-  NET_BAD=()
+  NET_BAD=() NET_OPEN=()
+  for b in "\${NET_LINK_LOOK[@]}"; do
+    r="$(readlink -m -- "$b")" || return 1
+    NET_OPEN+=("$r")
+  done
   for b in "\${NET_LINK_BAD[@]}" "$RUNNER_TEMP/home-factory-agent" "$RUNNER_TEMP/home-factory-code" "$WORKTREE"; do
     r="$(readlink -m -- "$b")" || return 1
     NET_BAD+=("$r")
@@ -613,15 +622,21 @@ net_acl_tools() {
 }
 net_lock_tools() {
   local -A mount=()
-  local list d r mp type opts me a out NET_UNDER NET_BAD
+  local list d r mp type opts me a out n NET_UNDER NET_BAD NET_OPEN
   local -A seen=() NET_TO=()
   local skip=("\${NET_LOCK_SKIP[@]}" "$RUNNER_TEMP/home-factory-agent" "$RUNNER_TEMP/home-factory-code" "$WORKTREE")
   local roots=("\${NET_LOCK_ROOTS[@]}") prune=() at=() dirs=()
   net_acl_tools || return 1
   net_bad_places || return 1
+  # bash reads an empty entry (a colon at either end, or "::") as the current directory: the work tree.
+  for n in PATH FACTORY_TRUSTED_PATH FACTORY_STACK_PATH FACTORY_TOOL_DIRS; do
+    d="\${!n:-}"
+    if [ -n "$d" ] && [[ ":$d:" == *::* ]]; then echo "::error::$n has an empty entry, which is read as the current directory"; return 1; fi
+  done
   # A tool folder where the accounts may write could not be closed: refused. (A missing one outside is closed from above.)
   IFS=: read -r -a list <<< "$(net_tool_folders)"
   for d in "\${list[@]}"; do
+    # The joined string has empty parts where a variable is unset.
     [ -n "$d" ] || continue
     [[ "$d" == /* ]] || { echo "::error::a folder on the PATH is not absolute: $d"; return 1; }
     r="$(readlink -m -- "$d")" || return 1

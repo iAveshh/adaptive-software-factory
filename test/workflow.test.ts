@@ -1496,11 +1496,13 @@ describe('AI review in the workflow', () => {
     // only the prelude's sha256 differs (checked by putting the previous one back).
     // Re-pinned 2026-12-22 (main PRs 35 and 37-39 merged into the network limits branch; the proxy and the self-check also check
     // the trusted copy): with the prelude's sha256 masked, these renders are byte for byte main's (checked for these six configs).
+    // PATH check (empty entries, hops through writable places under /run): with the prelude's sha256 masked, the six renders are
+    // byte for byte those of the commit before.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '444d315f3e8768231bfa9d206b6f5b2f28ebaae4585828153fd4202b0d0af897'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '2779a8f01143b2974514a1973b953bdd7a08fbf054b29fedd8f4cf6f44bf67e0'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '981772e597210581ecc00272d285e3d2b9eed2b191049e10815f3e5231912891'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'e22f3354709304a67de0550e3a588dcdd262abfbf91348a2ed49a68efd95bd29'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '9f01c7f6d3156a3bf12650bde457cdac9a0528b17cd326ea3d11f6d2469e3f82'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'd4938bb74d3b19f7b5827d83d859dd5b8cbaa7a50a3c1ed01eac3c0b9033291e'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1618,11 +1620,13 @@ describe('AI review in the workflow', () => {
     // only the prelude's sha256 differs (checked by putting the previous one back).
     // Re-pinned 2026-12-22 (main PRs 35 and 37-39 merged into the network limits branch; the proxy and the self-check also check
     // the trusted copy): with the prelude's sha256 masked, these renders are byte for byte main's (checked for these six configs).
+    // PATH check (empty entries, hops through writable places under /run): with the prelude's sha256 masked, the six renders are
+    // byte for byte those of the commit before.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'e949f1edf0f2bf7eb67144402195cac13faf92b1c7c89add698883c0eb316e2e'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '13a6b104446cd75a320dbe778032f3c68a955c34916d2eff3e8d1106eb86bf7b'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '206bab3c20fafab87d1a289831682856c1e467bfe4351af0e3059012f927de7b'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '01c78b065d5098b4d5718954da250308ecb79b21548b7cf180a9e8cb42c2cfc3'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '901c9b1d127f67c72ba06ba55101a1579b4c54578a8b1fec3cba770a7859e97c'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '59b65abd3eee3fb965f3791cb710f08329f3a08600d9a919a626b5349b35ea97'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2589,6 +2593,22 @@ describe('network limits in the workflow (Phase 3, Tasks 11 and 12)', () => {
     shipped ? parse(renderWorkflow(mk({ ...WIDE, ...(net === undefined ? {} : { network: net }), ...over }), adapter)) as Obj : render(mk({ ...WIDE, ...(net === undefined ? {} : { network: net }), ...over }));
   const stepOf = (o: Obj, job: string, id: string): Obj | undefined => (o['jobs'][job].steps as Obj[]).find((s) => s['id'] === id);
   const ids = (o: Obj, job: string): string[] => (o['jobs'][job].steps as Obj[]).map((s) => String(s['id'] ?? s['name']));
+
+  // $RUNNER_TEMP/factory-trusted.mjs is one fixed, writable file with no checksum. Every use of it therefore comes before
+  // anything that runs code of the pull request or an agent (later steps make their own checked copy).
+  it('uses the fixed-path CLI copy only before any step that runs PR code or an agent', () => {
+    const trusted = /^(uses:actions\/(checkout|setup-[a-z]+)|tool-[a-z]+|stack-tools|config|harness-setup|review-tools|env-start|resolve|early|ticket|stale|restart|report|Validate factory config|Check the Jira token)$/;
+    for (const net of [undefined, NET]) {
+      const o = w(net, { ci: { enabled: true }, stack: { ...WIDE.stack, tools: { node: '22', python: '3.12' } } }, true);
+      for (const [job, j] of Object.entries(o['jobs'] as Obj)) {
+        const list = j.steps as Obj[];
+        const last = list.map((s) => String(s['run'] ?? '').includes('RUNNER_TEMP/factory-trusted.mjs')).lastIndexOf(true);
+        const before = list.slice(0, last + 1).map((s) => String(s['id'] ?? (s['uses'] ? `uses:${String(s['uses']).split('@')[0]}` : s['name'])));
+        expect(before.filter((n) => !trusted.test(n)), job).toEqual([]);
+        if (job === 'run' || job === 'deploy') expect(before).toContain('config');
+      }
+    }
+  });
 
   it('has no set-up step, no limit text and no FX_NET anywhere without a network section, or with the mode off', () => {
     for (const net of [undefined, { mode: 'off' }, { mode: 'off', deps: ['registry.example'] }]) {
