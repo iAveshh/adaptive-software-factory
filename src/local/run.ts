@@ -586,7 +586,9 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         await blob(`${baseSha}:factory.yaml`),
         (await g(['hash-object', '--no-filters', '--', join(top, 'factory.yaml')])).trim(),
       ];
-      same = cliBase === cliHere && yamlBase === yamlHere;
+      // git on Windows checks factory.yaml out with CRLF line endings; the run reads the default branch's text anyway.
+      same = cliBase === cliHere && (yamlBase === yamlHere
+        || readFileSync(join(top, 'factory.yaml'), 'utf8').replace(/\r\n/g, '\n') === await g(['show', `${baseSha}:factory.yaml`]));
     } catch {
       same = false;
     }

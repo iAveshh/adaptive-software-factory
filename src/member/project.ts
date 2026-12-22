@@ -1,0 +1,88 @@
+// Which project the member is in, and its default branch's files, read through the member's gh. Nothing here runs
+// or trusts a file of the checkout.
+import { repoFromUrl } from '../cli/run.js';
+import { plain } from '../cli/settings.js';
+import { isNotFound, type CommandRunner } from '../github/client.js';
+
+export type Runner = CommandRunner;
+
+export interface Project { root: string; repo: string; defaultBranch: string; sha: string; fork?: boolean }
+
+/** Its message is one plain line for the member. */
+export class ProjectError extends Error {
+  constructor(message: string) {
+    super(plain(message));
+  }
+}
+
+const REPO = /^[\w.-]+\/[\w.-]+$/;
+const OBJECT_ID = /^[0-9a-f]{40,64}$/;
+/** spawnRunner's answer for a command that is not there. */
+const notInstalled = (stdout: string): boolean => stdout.startsWith('spawn failed') && stdout.includes('ENOENT');
+
+/** The top folder of the checkout that holds `cwd`, or undefined. */
+export async function checkoutRoot(cwd: string, run: Runner): Promise<string | undefined> {
+  const r = await run('git', ['-C', cwd, 'rev-parse', '--show-toplevel']);
+  if (notInstalled(r.stdout)) throw new ProjectError('git is not installed: https://git-scm.com');
+  return r.exitCode === 0 ? r.stdout.trim() : undefined;
+}
+
+/** `gh api <path>` as JSON; undefined for a 404. */
+async function api(path: string, repo: string, run: Runner): Promise<unknown> {
+  const { stdout, exitCode } = await run('gh', ['api', path]);
+  type Body = { status?: unknown; message?: unknown } | null;
+  let body: Body = null;
+  try {
+    body = JSON.parse(stdout) as Body;
+  } catch {
+    /* no JSON: handled below */
+  }
+  if (exitCode === 0 && body !== null) return body;
+  if (notInstalled(stdout)) throw new ProjectError('the GitHub command line (gh) is not installed: https://cli.github.com');
+  // gh exits 4 when it has no login, and GitHub answers 401 to a login that no longer works.
+  if (exitCode === 4 || String(body?.status) === '401') throw new ProjectError('sign in first: gh auth login');
+  if (isNotFound(stdout)) return undefined;
+  const why = typeof body?.message === 'string' ? `: ${body.message.slice(0, 200)}` : '';
+  throw new ProjectError(`could not read ${repo} with gh${why}`);
+}
+
+/** From the folder (or a parent) and `git remote get-url origin`, or --repo. Throws ProjectError with one plain line. */
+export async function findProject(o: { cwd: string; repo?: string; run: Runner }): Promise<Project> {
+  if (o.repo !== undefined && (!REPO.test(o.repo) || o.repo.split('/').some((p) => p === '.' || p === '..'))) throw new ProjectError('--repo must be owner/name');
+  const top = await checkoutRoot(o.cwd, o.run);
+  let repo = o.repo;
+  if (repo === undefined) {
+    if (top === undefined) throw new ProjectError('this folder is not in a git repository; go to your project, or pass --repo <owner>/<name>');
+    // The address itself is never printed: it may hold a token.
+    repo = repoFromUrl((await o.run('git', ['-C', top, 'remote', 'get-url', 'origin'])).stdout) ?? undefined;
+    if (repo === undefined) throw new ProjectError('origin is not a GitHub repository: pass --repo <owner>/<name>');
+  }
+  const missing = new ProjectError(`${repo} does not exist or your login cannot read it`);
+  const info = await api(`repos/${repo}`, repo, o.run) as { default_branch?: unknown; fork?: unknown } | undefined;
+  if (info === undefined) throw missing;
+  const defaultBranch = info.default_branch;
+  if (typeof defaultBranch !== 'string' || defaultBranch === '') throw new ProjectError(`could not read the default branch of ${repo}`);
+  const branch = await api(`repos/${repo}/branches/${encodeURIComponent(defaultBranch)}`, repo, o.run) as { commit?: { sha?: unknown } } | undefined;
+  const sha = branch?.commit?.sha;
+  if (typeof sha !== 'string' || !OBJECT_ID.test(sha)) throw new ProjectError(`could not read the branch ${defaultBranch} of ${repo}`);
+  return { root: top ?? o.cwd, repo, defaultBranch, sha, fork: info.fork === true };
+}
+
+/** A file of the default branch at `sha`, read through gh; undefined when it does not exist. */
+export async function trustedFile(p: Project, path: string, run: Runner): Promise<Buffer | undefined> {
+  // Through the trees, to the blob: the contents API stops at 1 MB.
+  const parts = path.split('/');
+  let id = p.sha;
+  for (const [i, part] of parts.entries()) {
+    const tree = await api(`repos/${p.repo}/git/trees/${id}`, p.repo, run) as { tree?: { path?: unknown; type?: unknown; mode?: unknown; sha?: unknown }[] } | undefined;
+    if (!Array.isArray(tree?.tree)) throw new ProjectError(`could not read ${path} of ${p.repo}`);
+    const last = i === parts.length - 1;
+    // A link (mode 120000) is no file.
+    const entry = tree.tree.find((e) => e.path === part && (last ? e.type === 'blob' && e.mode !== '120000' : e.type === 'tree'));
+    if (entry === undefined || typeof entry.sha !== 'string' || !OBJECT_ID.test(entry.sha)) return undefined;
+    id = entry.sha;
+  }
+  const blob = await api(`repos/${p.repo}/git/blobs/${id}`, p.repo, run) as { content?: unknown; encoding?: unknown } | undefined;
+  if (typeof blob?.content !== 'string' || blob.encoding !== 'base64') throw new ProjectError(`could not read ${path} of ${p.repo}`);
+  return Buffer.from(blob.content, 'base64');
+}

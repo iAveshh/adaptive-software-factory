@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import {
   chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync,
 } from 'node:fs';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import path, { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { PINNED_ACTIONS, renderWorkflow, validatePins } from '../ci/workflow.js';
@@ -241,19 +241,25 @@ function readExisting(abs: string, rel: string): Buffer | undefined {
   return readFileSync(abs);
 }
 
+/** Where atomicWrite puts its temporary file: next to the target. `p` is the platform's path functions. */
+export function temporaryFile(abs: string, p: Pick<typeof path, 'basename' | 'dirname' | 'join'> = path): { dir: string; prefix: string; file: string } {
+  const dir = p.dirname(abs);
+  const prefix = `.${p.basename(abs)}.factory-tmp-`;
+  return { dir, prefix, file: p.join(dir, `${prefix}${process.pid}`) };
+}
+
 function atomicWrite(abs: string, content: Buffer, mode: number): void {
-  mkdirSync(dirname(abs), { recursive: true });
-  const name = abs.split('/').pop()!;
-  for (const f of readdirSync(dirname(abs))) {
-    if (f.startsWith(`.${name}.factory-tmp-`)) {
+  const { dir, prefix, file: tmp } = temporaryFile(abs);
+  mkdirSync(dir, { recursive: true });
+  for (const f of readdirSync(dir)) {
+    if (f.startsWith(prefix)) {
       try {
-        unlinkSync(join(dirname(abs), f));
+        unlinkSync(join(dir, f));
       } catch {
         /* best effort */
       }
     }
   }
-  const tmp = join(dirname(abs), `.${name}.factory-tmp-${process.pid}`);
   try {
     writeFileSync(tmp, content, { flag: 'wx', mode });
     chmodSync(tmp, mode);
@@ -265,6 +271,15 @@ function atomicWrite(abs: string, content: Buffer, mode: number): void {
       /* nothing to clean */
     }
     throw e;
+  }
+}
+
+/** True when git checks files out with CRLF line endings and commits them with LF (git's usual setting on Windows). */
+function gitConvertsCrlf(root: string): boolean {
+  try {
+    return execFileSync('git', ['-C', root, 'config', '--get', 'core.autocrlf'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000 }).toString().trim() === 'true';
+  } catch {
+    return false;
   }
 }
 
@@ -1083,7 +1098,10 @@ export function installFactory(opts: InstallOptions): InstallResult {
 
   // 4. workflow
   const wfPath = '.github/workflows/factory.yml';
-  const wfExisting = readExisting(safePath(root, wfPath), wfPath)?.toString('utf8');
+  // The files the install manages, as git has them: a CRLF checkout is no local edit of the team's.
+  const autocrlf = gitConvertsCrlf(root);
+  const asGit = (b: Buffer | undefined): Buffer | undefined => (autocrlf && b !== undefined && isCrlf(b.toString('utf8')) ? Buffer.from(toLf(b.toString('utf8'))) : b);
+  const wfExisting = asGit(readExisting(safePath(root, wfPath), wfPath))?.toString('utf8');
   const wfPrev = prevFiles[wfPath];
   const given = opts.pins;
   if (given !== undefined && given !== 'shipped') validatePins(given);
@@ -1141,7 +1159,8 @@ export function installFactory(opts: InstallOptions): InstallResult {
   let workflowActions: unknown = Object.fromEntries(Object.entries(wfRefs).filter(([name]) => wfText.includes(`uses: ${name}@`)));
   for (const op of ops) {
     const abs = safePath(root, op.path);
-    const existing = readExisting(abs, op.path);
+    const raw = readExisting(abs, op.path);
+    const existing = op.managed ? asGit(raw) : raw;
     const newHash = sha256(op.content);
     let action: 'write' | 'unchanged' | 'skip';
     if (existing === undefined) action = 'write';

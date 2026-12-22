@@ -11,7 +11,7 @@ import { ghClient, validateConfigProblems } from './stage.js';
 const MAX_VALUE = 200;
 /** Control characters, line separators and the characters that reorder text on a terminal. */
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
-const plain = (s: string): string => s.replace(CONTROL, '');
+export const plain = (s: string): string => s.replace(CONTROL, '');
 
 function clean(v: unknown): unknown {
   if (typeof v === 'string') return masked(plain(v));

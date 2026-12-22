@@ -109,6 +109,8 @@ The approval counts only when it was given after the current code was verified. 
 
 Each version has a release on this repository with one package file, so you need no copy of the repository. It needs Node 22 or later. Install it once per computer; the command is then `factory`, which takes the arguments shown below for `node dist/factory.mjs`. Releases start with 1.1.0.
 
+`factory --help` lists the commands. Two of them differ from `node dist/factory.mjs`: `factory settings` reads the `factory.yaml` at the top of your checkout, and `factory run` never runs code from the checkout. It reads `.factory/factory.mjs` from the project's default branch with your `gh`, and runs that. In a clone of a fork it needs `--repo <owner>/<name>` with the fork's name, because a fork's default branch is not the project's trusted code.
+
 Short, which checks nothing:
 
 ```
@@ -146,7 +148,7 @@ agents:
     version: "1.2.3"
 ```
 
-**One file that can install.** `npm pack`, run in the factory repo after `npm ci`, writes `adaptive-software-factory-<version>.tgz`. It holds `dist/factory.mjs` (built fresh by the `prepack` script), `core/`, `third-party.json`, `package.json` and `README.md`. Unpack it anywhere (`tar -xzf <file>.tgz`) and run the install from it; it needs Node 22 and git, and no `node_modules` or factory checkout:
+**One file that can install.** `npm pack`, run in the factory repo after `npm ci`, writes `adaptive-software-factory-<version>.tgz`. It holds `dist/factory.mjs` and `dist/factory-member.mjs` (the `factory` command), both built fresh by the `prepack` script, `core/`, `third-party.json`, `package.json` and `README.md`. Unpack it anywhere (`tar -xzf <file>.tgz`) and run the install from it; it needs Node 22 and git, and no `node_modules` or factory checkout:
 
 ```
 node package/dist/factory.mjs install --harness claude-code --target <client-repo> --client "<client name>" --owner @<org>/<team>

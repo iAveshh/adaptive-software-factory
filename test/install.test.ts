@@ -243,6 +243,27 @@ describe('installFactory: managed files', () => {
   });
 });
 
+describe('installFactory: a checkout with CRLF line endings (git on Windows)', () => {
+  const managed = ['.factory/factory.mjs', '.factory/prelude.sh', '.github/workflows/factory.yml'];
+  const installed = (name: string, autocrlf: boolean): { d: string; skipped: string[]; unchanged: string[] } => {
+    const d = repo(name);
+    installFactory(base(d));
+    if (autocrlf) spawnSync('git', ['-C', d, 'config', 'core.autocrlf', 'true']);
+    for (const p of managed) writeFileSync(join(d, p), read(d, p).replaceAll('\n', '\r\n'));
+    return { d, ...installFactory(base(d)) };
+  };
+
+  it('is not a local edit when git converts them (core.autocrlf)', () => {
+    const r = installed('crlf', true);
+    expect(r.skipped).toEqual([]);
+    expect(r.unchanged).toEqual(expect.arrayContaining(managed));
+  });
+
+  it('stays a local edit when git would keep them', () => {
+    expect(installed('crlf-kept', false).skipped).toEqual(expect.arrayContaining(managed));
+  });
+});
+
 describe('installFactory: refusals', () => {
   it('refuses cursor', () => {
     expect(() => installFactory({ ...base(repo('cursor')), harness: 'cursor' })).toThrow(/adapter not implemented/);

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -38,7 +38,7 @@ afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
 describe('npm pack', () => {
   it('holds only what an install needs', () => {
-    const allowed = ['package.json', 'README.md', 'third-party.json', 'dist/factory.mjs'];
+    const allowed = ['package.json', 'README.md', 'third-party.json', 'dist/factory.mjs', 'dist/factory-member.mjs'];
     expect(paths.filter((p) => !allowed.includes(p) && !p.startsWith('core/'))).toEqual([]);
     expect(paths).toEqual(expect.arrayContaining([...allowed, 'core/AGENTS.md']));
     expect(paths.filter((p) => ['test/', 'docs/', 'src/', 'acceptance/', '.env', 'node_modules'].some((part) => p.includes(part)))).toEqual([]);
@@ -59,15 +59,18 @@ describe('npm pack', () => {
     const target = join(tmp, 'client');
     mkdirSync(target);
     run('git', ['init', '-q'], target);
-    const args = [join(moved, 'dist', 'factory.mjs'), 'install', '--target', target, '--harness', 'claude-code', '--client', 'acme', '--owner', '@acme/leads'];
+    // `factory` is the member's program.
+    const factory = join(moved, 'dist', 'factory-member.mjs');
+    const args = [factory, 'install', '--target', target, '--harness', 'claude-code', '--client', 'acme', '--owner', '@acme/leads'];
 
     const first = run(process.execPath, args, tmp);
     expect(existsSync(join(target, '.github', 'workflows', 'factory.yml'))).toBe(true);
     const written = first.split('\n').filter((l) => l.startsWith('written ')).map((l) => l.slice('written '.length));
     expect(written).toContain('.github/workflows/factory.yml');
+    expect(readFileSync(join(target, '.factory', 'factory.mjs')).equals(readFileSync(join(moved, 'dist', 'factory.mjs')))).toBe(true);
 
     // A re-install needs only the target: the answers are remembered and the pins ship in the package.
-    const second = run(process.execPath, [join(moved, 'dist', 'factory.mjs'), 'install', '--target', target], tmp).split('\n').filter((l) => /^(written|unchanged|skipped) /.test(l));
+    const second = run(process.execPath, [factory, 'install', '--target', target], tmp).split('\n').filter((l) => /^(written|unchanged|skipped) /.test(l));
     expect(second.sort()).toEqual(written.map((p) => `unchanged ${p}`).sort());
   }, 120_000);
 });
