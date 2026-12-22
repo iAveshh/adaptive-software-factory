@@ -1,9 +1,10 @@
-import { spawn as nodeSpawn, spawnSync } from 'node:child_process';
+import { spawn as nodeSpawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { appendFileSync, closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { forwardedEnv, homeFor, minimalEnv, proxyEnv, sudoPath, type RunAs } from '../cli/run-tests.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { projectShell } from '../stack/shell.js';
+import { killTree, releaseChild, stopWindowsApp, type AppContext } from '../stack/win-processes.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { clean, oneLine, PR_DESCRIPTION, type Finding } from './findings.js';
 import { ReviewHttpRefused } from './http.js';
@@ -150,7 +151,7 @@ export async function startApp(o: {
   fetchImpl?: FetchFn; spawnImpl?: AppSpawn; logPath?: string; pollMs?: number; other?: OtherAccount;
   /** Called once the port is found free, right before the app is started. */
   onSpawn?: () => void;
-}): Promise<{ ok: true; pid: number } | { ok: false; finding: Finding; portInUse?: true }> {
+}): Promise<{ ok: true; pid: number; exited?: () => boolean } | { ok: false; finding: Finding; portInUse?: true }> {
   assertLocalReady(o.ready);
   const secrets = secretValuesFrom(o.env);
   const fetchFn: FetchFn = o.fetchImpl ?? ((url, init) => fetch(url, init));
@@ -174,6 +175,7 @@ export async function startApp(o: {
   const fd = other === undefined ? openSync(logPath, 'w') : openOutput(other.out, 'app.log');
   let child: SpawnedApp;
   let exited = false;
+  const startedAt = Date.now();
   let spawnError: string | undefined;
   try {
     const w = other === undefined ? { command: projectShell(), args: ['-c', o.cmd], env } : asSpawn({ as: other.as, tree: other.tree, env, cmd: o.cmd, path: sudoPath(o.env) });
@@ -192,7 +194,7 @@ export async function startApp(o: {
     if (pid !== undefined && !exited) {
       try {
         const res = await fetchFn(o.ready, { redirect: 'manual', signal: AbortSignal.timeout(Math.max(500, Math.min(5000, deadline - Date.now()))) });
-        if (res.status >= 200 && res.status < 400) return { ok: true, pid };
+        if (res.status >= 200 && res.status < 400) return { ok: true, pid, exited: () => exited };
       } catch {
         /* not up yet */
       }
@@ -217,7 +219,10 @@ export async function startApp(o: {
         /* gone */
       }
     }
-  } else if (pid !== undefined) stopApp(pid, 500);
+  } else if (pid !== undefined) {
+    const left = stopApp(pid, 500, { cwd: o.cwd, ready: o.ready, startedAt, exited: () => exited });
+    if (left !== null) process.stderr.write(`${left}\n`);
+  }
   return { ok: false, finding: notReady(o.ready, o.timeoutMs, logTail(logPath, secrets), secrets, why) };
 }
 
@@ -239,9 +244,13 @@ function sessionAlive(sid: number): boolean {
  * Kills the app: SIGTERM to its process group, then, when anything is left after `graceMs` (5 s), SIGKILL to the group
  * and to every process of its session (the app is a session leader: a child that moved to another process group is
  * still in the session).
+ *
+ * Windows has no groups or sessions: see stopWindowsApp, which uses `ctx` and may return a warning to print. Elsewhere
+ * the result is always null.
  */
-export function stopApp(pid: number, graceMs = 5000): void {
-  if (!Number.isInteger(pid) || pid <= 1) return;
+export function stopApp(pid: number, graceMs = 5000, ctx: AppContext = {}): string | null {
+  if (!Number.isInteger(pid) || pid <= 1) return null;
+  if (process.platform === 'win32') return stopWindowsApp(pid, ctx);
   try {
     process.kill(-pid, 'SIGTERM');
   } catch {
@@ -259,6 +268,7 @@ export function stopApp(pid: number, graceMs = 5000): void {
     spawnSync('pkill', ['-KILL', '-s', String(pid)], { stdio: 'ignore' });
     Atomics.wait(cell, 0, 0, 100);
   }
+  return null;
 }
 
 /**
@@ -281,14 +291,14 @@ export function runCheck(cmd: string, cwd: string, env: NodeJS.ProcessEnv, timeo
       resolve({ exitCode, output: text });
     };
     let sessionKilled = false;
-    const kill = (child: { pid?: number }): void => {
+    const kill = (child: ChildProcess): void => {
       // A pid of 0 or 1 would name our own session or init's.
       if (other !== undefined && !sessionKilled && child.pid !== undefined && child.pid > 1) {
         sessionKilled = true;
         killAs(other.as, sudoPath(), child.pid);
       }
       try {
-        if (child.pid) process.kill(-child.pid, 'SIGKILL');
+        killTree(child, 'SIGKILL');
       } catch {
         /* gone */
       }
@@ -316,9 +326,11 @@ export function runCheck(cmd: string, cwd: string, env: NodeJS.ProcessEnv, timeo
     timer = setTimeout(() => {
       kill(child);
       // A process that left the session may still hold the pipes: they must not keep this process running.
-      child.stdout.destroy();
-      child.stderr.destroy();
-      child.unref();
+      if (other !== undefined) {
+        child.stdout.destroy();
+        child.stderr.destroy();
+        child.unref();
+      } else releaseChild(child);
       finish(-1, '\ntimed out');
     }, timeoutMs);
   });

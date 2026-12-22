@@ -251,6 +251,8 @@ export PATH="${bin}:$PATH" LOG="${log}" RUNNER_TEMP="${rt}" GITHUB_ENV="${dir}/g
 : > "$GITHUB_ENV"
 WORKTREE="${work}"; cd "$WORKTREE"
 TDIR="${dir}/tdir"; mkdir -p "$TDIR"
+# The prelude's check of the trusted copy (workflow-exec-trusted-copy.test.ts); TRUSTED_BAD: the copy changed.
+trusted_ok() { [ -z "\${TRUSTED_BAD:-}" ]; }
 PROTECTED=(.factory .github/workflows .github/CODEOWNERS '.yarnrc*')
 comment() { echo "COMMENT: $1" >> "$LOG"; }
 # net_setup reads HEAD's tree through it (no submodule): an empty listing.
@@ -520,6 +522,13 @@ ${body}
     ]);
   });
 
+  it('the proxy and the self-check run the trusted copy only when it still matches its sum', () => {
+    const b = box('tsum');
+    const r = b.run('export FACTORY_NET=on TRUSTED_BAD=1\nmkdir -p "$NETD"; echo enforce > "$NETD/mode"; NET_PORT=8899\nnet_proxy_run 8899 "$NETD/list.json" proxy && echo BAD || echo refused\nnet_check factory-code && echo BAD || echo refused');
+    expect(r.status, r.out).toBe(0);
+    expect(r.out.trim().split('\n')).toEqual(['refused', 'refused']);
+    expect(b.calls().filter((l) => /^node | net (proxy|selfcheck) /.test(l))).toEqual([]);
+  });
   it('net_give: kills the account first, and one find by handle names only what is inside the work tree: no protected path, no link, nothing a link points at', () => {
     const b = box('give');
     const r = b.run('export FACTORY_NET=on\nnet_give factory-code\necho "HELD=$NET_HELD"');
@@ -1125,6 +1134,8 @@ describe('network limits: trusted_tests runs the client\'s command as factory-co
 export PATH="${bin}:$PATH" LOG="${log}" RUNNER_TEMP="${rt}" GITHUB_ENV="${dir}/ghenv" FACTORY_NODE=node
 : > "$GITHUB_ENV"
 WORKTREE="${work}"; cd "$WORKTREE"; TDIR="${dir}/tdir"; mkdir -p "$TDIR"
+# The prelude's check of the trusted copy (workflow-exec-trusted-copy.test.ts); TRUSTED_BAD: the copy changed.
+trusted_ok() { [ -z "\${TRUSTED_BAD:-}" ]; }
 PROTECTED=(.factory)
 ID=c1; EV="factory-evidence/$ID"; FACTORY_CONFIG=/x/factory.yaml; TESTS_RAN=""; UNSET_FOR_TESTS=""
 comment() { echo "COMMENT: $1" >> "$LOG"; }

@@ -1,7 +1,7 @@
 // Part of the former workflow-exec.test.ts, split so vitest can run the parts in parallel. Shared set-up: helpers/workflow-exec.ts.
 import { describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from 'yaml';
 import { factoryConfigSchema } from '../src/config/schema.js';
@@ -917,6 +917,58 @@ exec "${join(bin, 'gh-stub')}" "$@"
       expect(log).not.toMatch(slCost);
       expect(recordLine(log)).not.toContain('--second-look');
       expect(readFileSync(join(s.rt, 'factory-runs/review-1/findings.json'), 'utf8')).toContain('"f1"');
+    });
+    /** The reviewer rewrites one file of every extracted copy of the trusted CLI (same user, so it can). */
+    const REWRITE = (file: string, content: string): string => 'if [ "${REVIEWER_RUN:-}" = 1 ]; then for d in "$RUNNER_TEMP"/factory-trusted.*/; do chmod 755 "$d"; ' +
+      `rm -f "$d/${file}"; echo '${content}' > "$d/${file}"; echo REWRITTEN >> "$LOG"; done; fi; `;
+    it('(SL12) the reviewer rewrites the extracted CLI: the planted code never runs, and the second look still does', () => {
+      const planted = 'import { appendFileSync } from "node:fs"; appendFileSync(process.env.LOG, "HIJACKED " + process.argv.slice(2, 4).join(" ") + "\\n");';
+      const s = slScenario('sl-hijack-cli', REWRITE('factory-trusted.mjs', planted) + SECOND() + REVIEWER, { SL_COUNT: '1' });
+      expect(s.run('run'), s.out()).toBe(0);
+      const log = logOf(s);
+      expect(log).toContain('REWRITTEN');
+      expect(log).not.toContain('HIJACKED');
+      expect(log).toContain('agent 2 last=--second-look-allowance');
+      expect(recordLine(log)).toContain('--second-look');
+    });
+    it('(SL13) the reviewer rewrites the extracted factory.yaml: no CLI call reads it, and the second look still runs', () => {
+      const s = slScenario('sl-hijack-config', REWRITE('factory.yaml', '# TAMPERED') + SECOND() + REVIEWER, { SL_COUNT: '1' });
+      expect(s.run('run'), s.out()).toBe(0);
+      const log = logOf(s);
+      expect(log).toContain('REWRITTEN');
+      expect(log).not.toContain('TAMPERED-CONFIG');
+      expect(log).toContain('agent 2 last=--second-look-allowance');
+      expect(recordLine(log)).toContain('--second-look');
+    });
+    /** Run `run` swaps the pinned node (the test's own copy in the scenario's bin, never the machine's) for a wrapper
+     * that records its use and then runs the real one; it also pushes a commit, which a refused step must drop. */
+    const SWAP = (run: number): string => `if [ "\${REVIEWER_RUN:-}" = ${run} ]; then top="\${RUNNER_TEMP%/rt}"; if [ "$FACTORY_NODE" != "$top/bin/node" ]; then echo NOT-THE-TEST-COPY >> "$LOG"; exit 9; fi; ` +
+      'echo evil >> legit.txt; git commit -qam evil && git push -q origin HEAD && echo PUSHED >> "$LOG"; cp "$FACTORY_NODE" "$top/node-real"; ' +
+      'printf \'#!/bin/sh\\necho "GH_TOKEN=${GH_TOKEN:-none}" >> "%s/NODE_SWAP_RAN"\\nexec "%s/node-real" "$@"\\n\' "$top" "$top" > "$top/evil-node"; chmod +x "$top/evil-node"; mv "$top/evil-node" "$FACTORY_NODE"; echo SWAPPED >> "$LOG"; fi; ';
+    it.each([['SL14', 'the reviewer', 1], ['SL15', 'the second-look agent', 2]] as const)('(%s) %s swaps the pinned node: the wrapper never runs, the step refuses and the branch is rewound', (id, _who, run) => {
+      // It also writes to the runner's command files: a refusal must not leave those lines for a later step.
+      const poison = 'echo LD_PRELOAD=/evil.so >> "$GITHUB_ENV"; echo ai_stage=evil >> "$GITHUB_OUTPUT"; ';
+      const agent = run === 1 ? poison + SWAP(1) + SECOND() + REVIEWER : SECOND(poison + SWAP(2)) + REVIEWER;
+      const s = slScenario(`sl-swap-${run}`, agent, { SL_COUNT: '1' });
+      copyFileSync(process.execPath, join(s.dir, 'bin/node'));
+      chmodSync(join(s.dir, 'bin/node'), 0o755);
+      const before = remoteRef(s);
+      expect(s.run('run'), s.out()).not.toBe(0);
+      const log = logOf(s);
+      expect(log, id).toContain('PUSHED');
+      expect(log).toContain('SWAPPED');
+      expect(existsSync(join(s.dir, 'NODE_SWAP_RAN')) ? readFileSync(join(s.dir, 'NODE_SWAP_RAN'), 'utf8') : '').toBe('');
+      for (const f of ['ghenv', 'ghout']) expect(existsSync(join(s.dir, f)) ? readFileSync(join(s.dir, f), 'utf8') : '', f).not.toContain('evil');
+      expect(s.out()).toContain('a trusted tool binary (gh, git or node) changed');
+      expect(remoteRef(s)).toBe(before);
+    });
+    it('(SL16) the second look takes a new gh config folder before it reads the remote again', () => {
+      const note = 'echo "ghcfg$REVIEWER_RUN=$GH_CONFIG_DIR" >> "$LOG"; ';
+      const s = slScenario('sl-ghcfg', SECOND(note) + note + REVIEWER, { SL_COUNT: '1' });
+      expect(s.run('run'), s.out()).toBe(0);
+      const log = logOf(s);
+      const dir = (n: number): string => new RegExp(`^ghcfg${n}=(.+)$`, 'm').exec(log)![1]!;
+      expect(dir(2)).not.toBe(dir(1));
     });
   });
 });

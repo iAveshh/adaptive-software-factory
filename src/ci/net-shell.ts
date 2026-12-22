@@ -26,7 +26,7 @@ export const NET_LATE_COMMENT = 'Factory stopped: could not set the network limi
 /** A gitlink (mode 160000) on the change: git would look into the folder it names and run what that folder's config says. */
 export const NET_SUBMODULE_STOP = 'Factory stopped: the branch holds a git submodule (a gitlink). The factory does not support submodules while the network limit is on. Remove it, or set network.mode to off.';
 
-export const NET_FUNCTIONS = `# Network limits. Needs the prelude's comment(), PROTECTED, WORKTREE, TDIR and the trusted tool paths.
+export const NET_FUNCTIONS = `# Network limits. Needs the prelude's comment(), PROTECTED, WORKTREE, TDIR, trusted_ok and the trusted tool paths.
 NETD="$RUNNER_TEMP/factory-net"
 NET_PORT=${NET_PORT}
 NET_AGENT_PORT=${NET_AGENT_PORT}
@@ -219,6 +219,7 @@ net_check() {
   [ "$(cat -- "$NETD/mode")" = enforce ] || return 0
   local port="$NET_PORT"
   if [ "$1" = factory-agent ]; then port="$NET_AGENT_PORT"; fi
+  trusted_ok || return 1
   sudo -n -u "$1" -- env -i HOME="$RUNNER_TEMP/home-$1" PATH="$PATH" "$FACTORY_NODE" "$TDIR/factory-trusted.mjs" net selfcheck --proxy "http://127.0.0.1:$port" --refused-host selfcheck.invalid
 }
 # The kernel's reject-log lines of the limit (one line is one call refused by a rule). Its own function so a test can stand in.
@@ -451,6 +452,7 @@ net_proxy_run() {
   local i
   # Only the runner's user reads them (the report step): 600, also when the files were there before.
   : > "$NETD/$3.log" && : > "$NETD/$3.out" && chmod 600 "$NETD/$3.log" "$NETD/$3.out" || return 1
+  trusted_ok || return 1
   env -i PATH="$PATH" HOME="$HOME" setsid "$FACTORY_NODE" "$TDIR/factory-trusted.mjs" net proxy --port "$1" --list "$2" --log "$NETD/$3.log" > "$NETD/$3.out" 2>&1 < /dev/null &
   echo "$!" > "$NETD/$3.pid"
   for i in $(seq 1 50); do

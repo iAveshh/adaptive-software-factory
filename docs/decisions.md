@@ -338,3 +338,15 @@ Decided by Claude, following the owner's rule that the factory drops into any pr
 3. `/bin/sh` runs project commands also under an account (`sudo ... env -i`).
 4. A new install writes `network: { mode: report }` only when the detected stack has a default package registry (TypeScript, JavaScript). Before this merge every new Claude Code install did; with main's stack detection a `python`, `go` or `other` install would then fail `validate-config`. Cost if wrong: those clients start without the report until someone adds the section.
 5. `sudo` for an account's command is found on the step's own PATH, never on the stack PATH the command gets (a tool or user folder there could hold a planted `sudo` that would run as the runner's user). Found by test NA1 during the merge.
+
+## 2026-12-22: a changed copy of the trusted CLI is never run
+
+Decided by Claude under the owner's "decide for yourself". Agents, repository tests, the format command and the reviewed app run as the same user as the factory, so they can rewrite the factory's copy of its CLI and `factory.yaml`. Seen in the code, not on a real run.
+
+1. **One check in front of every trusted command**, not only a new copy at the places known today: a place somebody forgets then stops instead of running planted code. This also covers the deploy step, where planted code would have had the deploy secrets.
+2. **A changed copy stops that command.** In the second look, after the baseline tests, after an install, after the format command and before the deploy the factory first takes a new copy, so honest work goes on.
+3. **Not closed:** a process that outlives its run and swaps the file between the check and its use. That needs another user account for untrusted code.
+
+A client gets this with a fresh install. The agent gets no new right.
+
+With the network limit on (merge of this change into that branch): the proxy and the self-check start the copy without `tcli`, so they make the same check (`trusted_ok`) and do not start a changed one.
