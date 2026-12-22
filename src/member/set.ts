@@ -46,6 +46,8 @@ const MAX_DIFF = 60;
 const MAX_TITLE = 200;
 /** A value on the terminal and in the pull request: whole, unless it is huge. */
 const MAX_SHOWN = 4000;
+/** GitHub takes at most 65536 characters in the text of a pull request. */
+const MAX_BODY = 65_000;
 
 export const SET_USAGE = 'usage: factory settings set <name> <value> [<name> <value> ...] | unset <name> ... [--repo <owner>/<name>] [--dry-run] [--replace <file>]';
 
@@ -323,23 +325,7 @@ async function diffOf(c: Clone, files: string[], run: FullRunner): Promise<strin
 
 /** The installer's warnings speak of its own `--force`, which this command does not have. */
 const forThisCommand = (warning: string): string =>
-  warning
-    .replace(/^([^:]+)(: .*)re-run with --force to overwrite$/s, '$1$2run this again with --replace $1 to overwrite it')
-    .replace(/; --pins shipped with --force, .*$/s, '; `factory install --pins shipped --force` takes the reviewed ones');
-
-/** Of the files an install left alone: those that differ only because .gitattributes checked them out with CRLF. */
-async function crlfOnly(c: Clone, files: string[], run: FullRunner): Promise<string[]> {
-  const out: string[] = [];
-  for (const file of files) {
-    if (!readFileSync(join(c.dir, file)).includes('\r\n')) continue;
-    const attr = await git(run, c.dir, ['check-attr', 'eol', '--', file]);
-    // Unchanged for git: what is different from the commit is the line endings alone.
-    if (attr.stdout.trim().endsWith(': crlf') && (await git(run, c.dir, ['diff', '--quiet', '--', file])).exitCode === 0) out.push(file);
-  }
-  return out;
-}
-
-const eolLines = (files: string[]): string => files.map((f) => `\`${f} text eol=lf\``).join(', ');
+  warning.replace(/^([^:]+)(: .*)re-run with --force to overwrite$/s, '$1$2run this again with --replace $1 to overwrite it');
 
 /** Writes the workflow and the other factory files again; the files that changed. */
 async function render(c: Clone, a: Args, d: Deps, now: Date, old: string): Promise<{ files: string[]; warnings: string[] }> {
@@ -354,10 +340,9 @@ async function render(c: Clone, a: Args, d: Deps, now: Date, old: string): Promi
     }
   };
   const first = install(a.replace);
-  const crlf = await crlfOnly(c, first.skipped, d.run);
-  if (crlf.some((f) => GUARDED.includes(f))) {
-    throw new ProjectError(`.gitattributes gives ${crlf.join(', ')} CRLF line endings, so the factory takes ${crlf.length > 1 ? 'them' : 'it'} for edited by hand, and nothing was changed. Add to the end of .gitattributes, in a pull request of its own, then run this again: ${eolLines(crlf)}`);
-  }
+  const installed = new Set([...first.written, ...first.unchanged, ...first.skipped]);
+  const unknown = a.replace.find((f) => !installed.has(f));
+  if (unknown !== undefined) throw new WrongUse(`--replace ${shownProblem(unknown)}: the factory writes no such file here, so nothing was changed`);
   const edited = first.skipped.filter((f) => GUARDED.includes(f));
   if (edited.length > 0) {
     // With the old factory.yaml, so the diff holds what was edited by hand and not what the setting changes.
@@ -370,14 +355,7 @@ async function render(c: Clone, a: Args, d: Deps, now: Date, old: string): Promi
   }
   // What a rewrite takes away from the workflow, and the files that were left alone.
   const warnings = first.warnings.filter((w) => w.startsWith(`${WORKFLOW}: `) || first.skipped.some((f) => w.startsWith(`${f}: `)));
-  const ofCrlf = (w: string): string | undefined => crlf.find((f) => w.startsWith(`${f}: `));
-  return {
-    files: first.written,
-    warnings: warnings.map((w) => {
-      const file = ofCrlf(w);
-      return file === undefined ? forThisCommand(w) : `${file}: left as is, because .gitattributes gives it CRLF line endings; add ${eolLines([file])} there`;
-    }),
-  };
+  return { files: first.written, warnings: warnings.map(forThisCommand) };
 }
 
 // ---------- the pull request ----------
@@ -390,9 +368,9 @@ function code(s: string): string {
   return `${fence}${pad}${s}${pad}${fence}`;
 }
 
-const valueOf = (data: unknown, name: string): string => {
+const valueOf = (data: unknown, name: string, max = MAX_SHOWN): string => {
   const v = getSetting(data, segmentsOf(name)!);
-  return v === undefined ? 'not set' : shownWritten(v, MAX_SHOWN);
+  return v === undefined ? 'not set' : shownWritten(v, max);
 };
 
 /** Whether changes are being built; undefined when GitHub does not say. */
@@ -406,20 +384,32 @@ async function openChanges(p: Project, run: FullRunner): Promise<boolean | undef
   }
 }
 
+const cut = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 3)}...` : s);
+
+/** The text of the pull request: names, values and warnings are cut further until GitHub takes it. */
 function body(a: Args, pl: Plan, files: string[], warnings: string[], open: boolean | undefined): string {
+  for (let max = MAX_SHOWN; max >= 100; max = Math.floor(max / 2)) {
+    const text = bodyOf(a, pl, files, warnings, open, max);
+    if (text.length <= MAX_BODY) return text;
+  }
+  throw new ProjectError('too many settings for one pull request: change fewer at once');
+}
+
+function bodyOf(a: Args, pl: Plan, files: string[], warnings: string[], open: boolean | undefined, max: number): string {
+  const named = (c: Change): string => code(cut(plain(c.name), max));
   const unsafe = a.changes.filter((c) => c.entry.safe !== true);
-  const lines = unsafe.length === 0 ? [] : [`**This can lower a protection:** ${unsafe.map((c) => code(plain(c.name))).join(', ')}`, ''];
+  const lines = unsafe.length === 0 ? [] : [`**This can lower a protection:** ${unsafe.map(named).join(', ')}`, ''];
   if (pl.reach.length > 0) lines.push(`**${sentence(pl.reach)}**`, '');
   lines.push(`\`factory settings ${a.changes[0]!.typed === undefined ? 'unset' : 'set'}\` changes \`factory.yaml\`.`, '');
   for (const c of a.changes) {
-    lines.push(`- ${code(plain(c.name))}: ${c.entry.what}`, `  - Old: ${code(valueOf(pl.before, c.name))}`, `  - New: ${code(valueOf(pl.after, c.name))}`);
+    lines.push(`- ${named(c)}: ${c.entry.what}`, `  - Old: ${code(valueOf(pl.before, c.name, max))}`, `  - New: ${code(valueOf(pl.after, c.name, max))}`);
   }
   lines.push('', pl.render
     ? `The workflow and the factory files were written again with factory ${FACTORY_VERSION}. Files in this pull request: ${files.map(code).join(', ')}.`
     : 'The workflow was not written again: this change needs only `factory.yaml`.');
   if (pl.render && open !== false) lines.push('', `${open === true ? 'Factory changes are open' : 'If factory changes are open'}: after you merge this, update their branches from the default branch.`);
   if (warnings.length > 0) {
-    const text = warnings.map(shownProblem).join('\n');
+    const text = cut(warnings.map(shownProblem).join('\n'), max * 4);
     const fence = fenceFor(text, 3);
     lines.push('', 'Warnings:', '', fence, text, fence);
   }

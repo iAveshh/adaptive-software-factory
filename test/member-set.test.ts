@@ -643,12 +643,12 @@ describe('the value shown is the value written', () => {
   it('shows escapes and no control character', async () => {
     const s = scene();
     s.mode({ scopes: 'repo, workflow' });
-    const r = await factory(s, ['set', 'deploy.command', 'a\nb\u001b[31m\u202e']);
+    const r = await factory(s, ['set', 'deploy.command', 'a\nb\u001b[31m\u202e\u061c\u200b\u2060\ufeff']);
     expect(r.code, r.err).toBe(0);
-    const value = '"a\\nb\\u001b[31m\\u202e"';
+    const value = '"a\\nb\\u001b[31m\\u202e\\u061c\\u200b\\u2060\\ufeff"';
     expect(r.out).toContain(` -> ${value}\n`);
     expect(s.posted().body).toContain(`  - New: \`${value}\``);
-    expect(r.out + r.err + s.posted().body).not.toMatch(/[\u001b\u202e]/);
+    expect(r.out + r.err + s.posted().body).not.toMatch(/[\u001b\u202e\u061c\u200b\u2060\ufeff]/);
   });
 
   it('a long value is shown whole', async () => {
@@ -674,6 +674,40 @@ describe('the --force text of the installer', () => {
     expect(again.code, again.err).toBe(0);
     expect(s2.show(added(s2), skill)).not.toContain('mine');
   });
+});
+
+describe('what --replace names', () => {
+  it.each(['.claude/mine.md', '.claude//skills/factory-build/SKILL.md'])('refuses %s, which the factory does not write', async (file) => {
+    const s = scene();
+    s.mode({ scopes: 'repo, workflow' });
+    const r = await factory(s, ['set', 'stack.testCommand', 'pnpm test', '--replace', file]);
+    refused(s, r, 2, new RegExp(`^--replace ${file.replaceAll('.', '\\.')}: the factory writes no such file here, so nothing was changed\n$`));
+  });
+});
+
+describe('the size of the pull request text', () => {
+  const long = (c: string): string => `echo ${`${c} `.repeat(2500)}end`;
+  const rules = [0, 1, 2, 3, 4, 5, 6];
+  const seed = (d: string): void => {
+    swap('factory.yaml', /command: 'echo.*'/, `command: ${long('a')}`)(d);
+    append('factory.yaml', `\n`)(d);
+    swap('factory.yaml', /aiReview:\n/, `aiReview:\n  rules:\n${rules.map(() => `    - paths: ["a/**"]\n      check: ${long('a')}\n`).join('')}`)(d);
+  };
+
+  it('shortens long values so GitHub takes the text', async () => {
+    const s = scene(seed);
+    const r = await factory(s, ['set', 'deploy.command', long('b'), ...rules.flatMap((i) => [`aiReview.rules[${i}].check`, long('b')])]);
+    expect(r.code, r.err).toBe(0);
+    expect(s.posted().body.length).toBeLessThanOrEqual(65_000);
+    expect(s.posted().body).toContain('- `aiReview.rules[6].check`: ');
+    expect(s.posted().body).toContain('...`');
+  });
+
+  it('refuses before the push when even short values are too much', async () => {
+    const s = scene(append('factory.yaml', 'jira:\n  site: https://o.atlassian.net\n  projectKey: ABC\n'));
+    const r = await factory(s, ['set', ...Array.from({ length: 450 }, (_, i) => [`jira.people.id${i}`, 'octo']).flat()]);
+    refused(s, r, 1, /^too many settings for one pull request: change fewer at once\n$/);
+  }, 60_000);
 });
 
 describe('a change of model that reaches the reviewer or the advisor', () => {
@@ -744,6 +778,13 @@ describe('a change of model that reaches the reviewer or the advisor', () => {
     expect(s.posted().body.split('\n').slice(0, 4)).toEqual(['**This can lower a protection:** `deploy.timeoutSeconds`', '', '**This also changes the model of the AI reviewer and the advisor.**', '']);
   });
 
+  it('says both when the file cannot be read in full', async () => {
+    const s = scene(all(OFF.advisor, OFF.review, swap('factory.yaml', 'reviewers: []', 'reviewers: 5')));
+    const r = await factory(s, MODEL);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain(`\nThis also changes the model of ${BOTH}.\n`);
+  });
+
   it('--dry-run prints the sentence too', async () => {
     const s = scene();
     const r = await factory(s, ['set', 'model', 'claude-sonnet-5-6', '--dry-run']);
@@ -788,28 +829,19 @@ describe('a setting that needs a neighbour', () => {
 
 describe('a .gitattributes with eol=crlf for factory files', () => {
   const attributes = (text: string) => (d: string): void => writeFileSync(join(d, '.gitattributes'), text);
+  const stored = (s: Scene, path: string): string => git(s.origin, 'cat-file', 'blob', `${added(s)}:${path}`);
 
   it.each([
-    ['.factory/** text eol=crlf\n.github/** text eol=crlf\n', [WF, '.factory/prelude.sh', '.factory/factory.mjs']],
-    ['* text=auto eol=crlf\n', [WF, '.factory/prelude.sh', '.factory/factory.mjs']],
-    [`${WF} text eol=crlf\n`, [WF]],
-  ])('names the line endings and the lines to add (%j)', async (text, files) => {
+    '.factory/** text eol=crlf\n.github/** text eol=crlf\nfactory.yaml text eol=crlf\n',
+    '* text=auto eol=crlf\n',
+    `${WF} text eol=crlf\n`,
+  ])('works with eol=crlf, and commits the line endings that git stores (%j)', async (text) => {
     const s = scene(attributes(text));
     const r = await factory(s, ['set', 'stack.testCommand', 'pnpm test']);
-    refused(s, r, 1, /CRLF line endings/);
-    for (const f of files) expect(r.err).toContain(`\`${f} text eol=lf\``);
-    expect(r.err).toContain('.gitattributes');
-    expect(r.err).not.toContain('edited by hand, so');
-    expect(r.err.trim().split('\n').filter((l) => !l.startsWith('warning: '))).toHaveLength(1);
-  });
-
-  it('works once those lines are added', async () => {
-    const fixed = [WF, '.factory/prelude.sh', '.factory/factory.mjs'].map((f) => `${f} text eol=lf\n`).join('');
-    const s = scene(attributes(`* text=auto eol=crlf\n${fixed}`));
-    const r = await factory(s, ['set', 'stack.testCommand', 'pnpm test']);
     expect(r.code, r.err).toBe(0);
-    expect(changed(s)).toEqual(['.factory/MANIFEST.json', WF, 'factory.yaml']);
-    expect(r.err).not.toContain('local edits');
+    expect(changed(s)).toEqual([MANIFEST, WF, 'factory.yaml']);
+    for (const f of changed(s)) expect(stored(s, f), f).not.toContain('\r');
+    expect(r.err).not.toMatch(/local edits|edited by hand/);
   });
 
   it('a change of factory.yaml alone changes one line', async () => {
@@ -817,6 +849,14 @@ describe('a .gitattributes with eol=crlf for factory files', () => {
     const r = await factory(s, ['set', 'model', 'claude-sonnet-5-6']);
     expect(r.code, r.err).toBe(0);
     expect(lines(s, 'factory.yaml')).toEqual(['+model: claude-sonnet-5-6']);
+  });
+
+  it('a file that is stored with CRLF keeps it', async () => {
+    const s = scene((d) => writeFileSync(join(d, 'factory.yaml'), readFileSync(join(d, 'factory.yaml'), 'utf8').replaceAll('\n', '\r\n')));
+    git(s.work, 'config', 'core.autocrlf', 'false');
+    const r = await factory(s, ['set', 'model', 'claude-sonnet-5-6']);
+    expect(r.code, r.err).toBe(0);
+    expect(lines(s, 'factory.yaml')).toEqual(['+model: claude-sonnet-5-6\r']);
   });
 });
 

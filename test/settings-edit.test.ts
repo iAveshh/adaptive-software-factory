@@ -142,6 +142,11 @@ describe('comments are never lost', () => {
     expect(() => setSetting('a: | # why\n  x\nb: 1\n', 'a', 'z')).toThrow(/comment.*line 1 /);
   });
 
+  it('counts two comments with the same words', () => {
+    // The comment after `|` goes with the value; the one of `b` has the same words and stays.
+    expect(() => setSetting('b: 1 # why\na: | # why\n  x\n', 'a', 'z')).toThrow(/comment would be lost: change line 2 /);
+  });
+
   it('refuses, with the line, to unset more than one line that holds a comment', () => {
     expect(() => unsetSetting(LIST, 'reviewers')).toThrow(/comment.*line 3 /);
     expect(() => unsetSetting('l:\n  - m: 1\n    # about n\n    n: 2\n', 'l[0].m')).toThrow(/comment.*line 3 /);

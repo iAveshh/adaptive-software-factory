@@ -10,7 +10,7 @@ import { ghClient, validateConfigProblems } from './stage.js';
 
 const MAX_VALUE = 200;
 /** Control characters, line separators and the characters that reorder text on a terminal. */
-const CONTROL = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g;
 export const plain = (s: string): string => s.replace(CONTROL, '');
 
 /** `v` with `text` applied to every string and `key` to every key. */

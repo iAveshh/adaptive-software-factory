@@ -1,6 +1,6 @@
 // One change to a project: a clean temporary clone of the default branch, one commit, one push, one pull request, all
 // with the member's own login. The member's checkout is only asked for a name and an e-mail. No hook runs.
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { constants, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stopRunning, toolPath, type FullRunner } from '../cli/runner.js';
@@ -14,6 +14,11 @@ export const WORKFLOW_ADVICE = 'your GitHub login may not change workflow files:
 /** Variables that would point git at another repository than the one named. */
 const OTHER_REPOSITORY = Object.fromEntries(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_COMMON_DIR', 'GIT_NAMESPACE'].map((n) => [n, undefined]));
 const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+/**
+ * Over the project's .gitattributes: files are checked out and committed byte for byte as git stores them. Line endings
+ * turned into CRLF would look like an edit by hand to the installer.
+ */
+const AS_STORED = '* -text -ident !working-tree-encoding\n';
 
 const lastLine = (s: string): string => plain(s.trim().split('\n').filter((l) => !l.startsWith('hint:')).pop() ?? '');
 
@@ -43,11 +48,14 @@ export async function cloneDefault(p: Project, run: FullRunner, host: string = G
   };
   try {
     mkdirSync(join(temp, 'hooks'));
+    // Copied to .git/info before the files are checked out.
+    mkdirSync(join(temp, 'template', 'info'), { recursive: true });
+    writeFileSync(join(temp, 'template', 'info', 'attributes'), AS_STORED);
     const dir = join(temp, 'repo');
     mkdirSync(dir);
     const url = `${host}/${p.repo}.git`;
     if ((await git(run, dir, ['ls-remote', '--get-url', url])).stdout.trim() !== url) throw changedAddress(url);
-    const cloned = await git(run, dir, [...signIn(), 'clone', '-q', '-o', 'origin', '--depth', '1', '--branch', p.defaultBranch, '--no-tags', url, '.']);
+    const cloned = await git(run, dir, [...signIn(), 'clone', '-q', '-o', 'origin', `--template=${join(temp, 'template')}`, '--depth', '1', '--branch', p.defaultBranch, '--no-tags', url, '.']);
     if (cloned.exitCode !== 0) throw new ProjectError(`could not clone ${p.repo}: ${lastLine(cloned.stderr)}`);
     for (const [key, value] of [['core.autocrlf', 'false'], ['core.eol', 'lf'], ['core.hooksPath', join(temp, 'hooks')]]) await git(run, dir, ['config', key!, value!]);
     if ((await git(run, dir, ['remote', 'get-url', '--push', 'origin'])).stdout.trim() !== url) throw changedAddress(url);
