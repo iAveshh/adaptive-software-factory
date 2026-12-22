@@ -176,8 +176,11 @@ function linkedPath(realRoot: string, rel: string): string {
   let fromTarget = 0; // how many of the next parts come from a link's target: those must exist
   let links = 0;
   let first: { at: string; to: string } | undefined;
+  const advice = rel === '.claude/settings.json' ? `make ${rel} a real file, with no link above it`
+    : INSTRUCTION_FILES.includes(rel) ? 'point it at one of CLAUDE.md, AGENTS.md or .github/copilot-instructions.md, or replace it with a real file'
+      : 'point it at a protected folder such as .agents/skills, or replace it with a real file or folder';
   const refuse = (): never => {
-    throw new Error(`refusing to write through a symlink: ${rel}: ${first!.at} points to ${first!.to}, which the install does not follow; point it at a protected folder such as .agents/skills, or replace it with a real file or folder`);
+    throw new Error(`refusing to write through a symlink: ${rel}: ${first!.at} points to ${first!.to}, which the install does not follow; ${advice}`);
   };
   while (todo.length > 0) {
     const part = todo.shift()!;
@@ -213,7 +216,7 @@ function linkedPath(realRoot: string, rel: string): string {
   if (first === undefined) return rel;
   const allowed = INSTRUCTION_FILES.includes(rel)
     ? INSTRUCTION_FILES.includes(real) && lstatSync(join(realRoot, real)).isFile()
-    : AGENT_DIRS.some((d) => real.startsWith(d)) && real !== '.claude/settings.json';
+    : AGENT_DIRS.some((d) => real.startsWith(d)) && real.endsWith('.md'); // never settings.json or another config file
   if (!allowed || rel === '.claude/settings.json') refuse();
   return real;
 }
@@ -271,6 +274,16 @@ function findBlock(lines: string[], begin: string, end: string, label: string): 
     throw new Error(`${label}: malformed adaptive-factory managed block (need exactly one BEGIN followed by one END marker); fix it by hand`);
   }
   return [bs[0]!, es[0]!];
+}
+
+/** `text` without the lines that are exactly one of `drop`, outside the managed block; line endings are kept. */
+function withoutLines(text: string, drop: readonly string[]): string {
+  let inBlock = false;
+  return text.split(/(?<=\n)/).filter((l) => {
+    if (l.trim() === BEGIN_MD) inBlock = true;
+    else if (l.trim() === END_MD) inBlock = false;
+    return inBlock || !drop.includes(l.replace(/\r?\n$/, ''));
+  }).join('');
 }
 
 /** Replaces the managed block in `existing` (between begin/end marker lines) in place, or appends one. CRLF files stay CRLF. */
@@ -875,11 +888,22 @@ export function installFactory(opts: InstallOptions): InstallResult {
   const managedPaths: string[] = [];
   const isPointer = (p: string): boolean => p === 'CLAUDE.md' || p === '.github/copilot-instructions.md';
   const withBlock = installFiles.find((f) => f.link === 'AGENTS.md')?.path;
+  // Claude Code may resolve the import from the folder of the real file, where there is no AGENTS.md.
+  const copilotFile = '.github/copilot-instructions.md';
+  if (installFiles.some((f) => f.link === 'CLAUDE.md' && f.path === copilotFile) && withBlock !== copilotFile) {
+    throw new Error(`refusing to install: CLAUDE.md is a link to ${copilotFile} but AGENTS.md is not that file, and an @AGENTS.md import there may resolve from .github/; link CLAUDE.md to AGENTS.md, or link AGENTS.md to ${copilotFile}`);
+  }
+  // Pointer lines an earlier install left in the file that is now AGENTS.md too.
+  const selfImports = installFiles.filter((f) => isPointer(f.link) && f.path === withBlock).map((f) => f.content.trim());
   for (const f of installFiles) {
     // One real file gets one write. A pointer that is AGENTS.md itself would import itself: the block is enough.
     if (isPointer(f.link) && f.path === withBlock) continue;
     const prior = ops.findIndex((o) => o.path === f.path);
-    if (prior >= 0 && !isPointer(f.link)) continue;
+    if (prior >= 0 && !isPointer(f.link)) {
+      const other = installFiles.find((g) => g.path === f.path)!;
+      if (other.content === f.content) continue;
+      throw new Error(`refusing to install: ${other.link} and ${f.link} are one file (${f.path}) but their text differs; make one of them a real file or folder`);
+    }
     const abs = safePath(root, f.path);
     const existing = readExisting(abs, f.path);
     if (f.link === '.claude/settings.json') {
@@ -911,7 +935,8 @@ export function installFactory(opts: InstallOptions): InstallResult {
       }
       ops.push({ path: f.path, content: Buffer.from(content), managed: false });
     } else if (f.link === 'AGENTS.md') {
-      const content = applyBlock(existing?.toString('utf8'), BEGIN_MD, END_MD, f.content.replace(/\n+$/, '').split('\n'), f.path);
+      const text = existing === undefined ? undefined : withoutLines(existing.toString('utf8'), selfImports);
+      const content = applyBlock(text, BEGIN_MD, END_MD, f.content.replace(/\n+$/, '').split('\n'), f.path);
       ops.push({ path: f.path, content: Buffer.from(content), managed: false });
     } else {
       ops.push({ path: f.path, content: Buffer.from(f.content), managed: true, prevHash: prevFiles[f.path] ?? prevFiles[f.link] });

@@ -105,15 +105,55 @@ describe('installFactory: instruction files that are links', () => {
   });
 
   it('two pointer files that are one file get both lines, once each', () => {
-    const links = { 'CLAUDE.md': '.github/copilot-instructions.md' };
-    const d = repo({ '.github/copilot-instructions.md': 'Client rules.\n' }, links);
+    const links = { '.github/copilot-instructions.md': '../CLAUDE.md' };
+    const d = repo({ 'CLAUDE.md': 'Client rules.\n' }, links);
     installFactory(base(d));
     writeFileSync(join(d, 'factory.yaml'), `${read(d, 'factory.yaml')}localHarnesses: [claude-code, copilot]\n`);
     installTwice(d, links);
-    const text = read(d, '.github/copilot-instructions.md');
+    const text = read(d, 'CLAUDE.md');
     expect(text.startsWith('Client rules.\n')).toBe(true);
     expect(importLines(text)).toBe(1);
     expect(count(text, 'Follow the instructions in AGENTS.md')).toBe(1);
+  });
+
+  it.each([['\n'], ['\r\n']])('a normal install later linked AGENTS.md to CLAUDE.md loses the old @AGENTS.md line only (%j)', (eol) => {
+    const mine = ['# Mine', 'See @AGENTS.md too.', ''].join(eol);
+    const d = repo({ 'CLAUDE.md': mine });
+    installFactory(base(d));
+    expect(read(d, 'CLAUDE.md')).toBe(`${mine}@AGENTS.md${eol}`);
+    writeFileSync(join(d, 'CLAUDE.md'), `${read(d, 'CLAUDE.md')}  @AGENTS.md${eol}`); // indented: the client's own
+    rmSync(join(d, 'AGENTS.md'));
+    link(d, 'AGENTS.md', 'CLAUDE.md');
+    installTwice(d, { 'AGENTS.md': 'CLAUDE.md' });
+    const text = read(d, 'CLAUDE.md');
+    expect(text.startsWith(`${mine}  @AGENTS.md${eol}${eol}${BEGIN_MD}${eol}`)).toBe(true);
+    expect(count(text, BEGIN_MD)).toBe(1);
+    expect(text.split(eol).filter((l) => l === '@AGENTS.md')).toEqual([]);
+  });
+
+  it('copilot: a normal install later linked AGENTS.md to copilot-instructions.md loses the old pointer sentence', () => {
+    const real = '.github/copilot-instructions.md';
+    const d = repo({ [real]: 'Client rules.\n' });
+    installTwice(d, {}, { harness: 'copilot' });
+    expect(read(d, real)).toContain('Follow the instructions in AGENTS.md');
+    rmSync(join(d, 'AGENTS.md'));
+    link(d, 'AGENTS.md', real);
+    installTwice(d, { 'AGENTS.md': real }, { harness: 'copilot' });
+    const text = read(d, real);
+    expect(text.startsWith(`Client rules.\n\n${BEGIN_MD}\n`)).toBe(true);
+    expect(text).not.toContain('Follow the instructions in AGENTS.md at the repository root.');
+  });
+
+  it.each([
+    ['a separate AGENTS.md', { 'AGENTS.md': 'a\n' }],
+    ['no AGENTS.md', {}],
+  ] as [string, Record<string, string>][])('stops on CLAUDE.md linked to copilot-instructions.md with %s', (_n, files) => {
+    const real = '.github/copilot-instructions.md';
+    const d = repo({ [real]: 'c\n', ...files }, { 'CLAUDE.md': real });
+    const before = list(d);
+    expect(() => installFactory(base(d))).toThrow(/link CLAUDE\.md to AGENTS\.md, or link AGENTS\.md to \.github\/copilot-instructions\.md/);
+    expect(list(d)).toEqual(before);
+    expect(read(d, real)).toBe('c\n');
   });
 });
 
@@ -178,6 +218,39 @@ describe('installFactory: skill folders that are links', () => {
     expect(r.warnings.join('\n')).not.toContain('local edits');
   });
 
+  it('two factory files with different text on one real file stop the install, naming both', () => {
+    const links = { '.claude/skills/factory-build': 'factory-plan' };
+    const d = repo({ '.claude/skills/factory-plan/mine.md': 'm' }, links);
+    const before = list(d);
+    expect(() => installFactory(base(d))).toThrow(/\.claude\/skills\/factory-build\/SKILL\.md and \.claude\/skills\/factory-plan\/SKILL\.md/);
+    expect(list(d)).toEqual(before);
+  });
+
+  /** .claude/skills reaching a real folder through `n` links. */
+  const chain = (n: number): Record<string, string> => Object.fromEntries(Array.from({ length: n }, (_v, i) => [
+    i === 0 ? '.claude/skills' : `.agents/l${i}`,
+    i === n - 1 ? (i === 0 ? '../.agents/real' : 'real') : (i === 0 ? '../.agents/l1' : `l${i + 1}`),
+  ]));
+
+  it('follows 8 links and stops at 9', () => {
+    const d = repo({ '.agents/real/x': 'x' }, chain(8));
+    expect(installFactory(base(d)).written).toContain(`.agents/real/${SKILL}`);
+    const e = repo({ '.agents/real/x': 'x' }, chain(9));
+    expect(() => installFactory(base(e))).toThrow(/symlink/);
+    expect(existsSync(join(e, 'factory.yaml'))).toBe(false);
+  });
+
+  it('validate-config passes on a linked layout', () => {
+    const d = repo(
+      { '.agents/skills/mine/SKILL.md': 'mine\n', 'CLAUDE.md': 'c\n', 'package.json': '{"scripts":{"test":"vitest run"}}', 'package-lock.json': '{}' },
+      { '.claude/skills': '../.agents/skills', 'AGENTS.md': 'CLAUDE.md' },
+    );
+    installFactory(base(d));
+    writeFileSync(join(d, 'factory.yaml'), read(d, 'factory.yaml').replace('reviewers: []', 'reviewers: [alice]'));
+    const r = spawnSync(process.execPath, [cli, 'validate-config'], { cwd: d, encoding: 'utf8' });
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+  });
+
   it('the local run sees a change behind the link as a protected change', async () => {
     const d = repo({ '.agents/skills/mine/SKILL.md': 'mine\n' }, { '.claude/skills': '../.agents/skills' });
     installFactory(base(d));
@@ -202,9 +275,11 @@ describe('installFactory: links that stop the install', () => {
     ['CLAUDE.md to README.md', { 'README.md': 'r' }, () => ({ 'CLAUDE.md': 'README.md' }), ['CLAUDE.md', 'README.md']],
     ['AGENTS.md to a folder', { 'CLAUDE.md/x': 'x' }, () => ({ 'AGENTS.md': 'CLAUDE.md' }), ['AGENTS.md']],
     ['.claude/skills to src/', { 'src/x': 'x' }, () => ({ '.claude/skills': '../src' }), ['.claude/skills', '../src']],
-    ['through a folder an agent may change', { '.agents/skills/x': 'x' }, () => ({ '.claude/skills': '../docs/skills', 'docs/skills': '../.agents/skills' }), ['docs/skills']],
+    ['through a folder an agent may change', { '.agents/skills/x': 'x' }, () => ({ '.claude/skills': '../docs/skills', 'docs/skills': '../.agents/skills' }), ['.claude/skills', 'docs/skills']],
     ['a target that goes through .. after a folder', { '.agents/skills/x': 'x', 'docs/x': 'x' }, () => ({ '.claude/skills': '../docs/../.agents/skills' }), ['.claude/skills']],
     ['a skill file to .claude/settings.json', { '.claude/settings.json': '{}' }, () => ({ '.claude/agents/reviewer.md': '../settings.json' }), ['.claude/agents/reviewer.md']],
+    ['a skill file to a settings file of the client', { '.claude/settings.local.json': '{}' }, () => ({ '.claude/agents/reviewer.md': '../settings.local.json' }), ['.claude/agents/reviewer.md']],
+    ['a skill file to a .MD file', { '.agents/R.MD': 'r' }, () => ({ '.claude/agents/reviewer.md': '../../.agents/R.MD' }), ['.claude/agents/reviewer.md']],
     ['.claude/settings.json linked', { '.claude/other.json': '{}' }, () => ({ '.claude/settings.json': 'other.json' }), ['.claude/settings.json', 'other.json']],
   ];
 
@@ -218,7 +293,12 @@ describe('installFactory: links that stop the install', () => {
     } catch (e) {
       message = (e as Error).message;
     }
-    for (const part of [...named, 'symlink', 'replace it with a real file or folder', '.agents/skills']) expect(message).toContain(part);
+    // The advice fits what is linked.
+    const advice = named[0] === '.claude/settings.json' ? ['make .claude/settings.json a real file']
+      : ['CLAUDE.md', 'AGENTS.md'].includes(named[0]!) ? ['one of CLAUDE.md, AGENTS.md or .github/copilot-instructions.md, or replace it with a real file']
+        : ['.agents/skills', 'replace it with a real file or folder'];
+    for (const part of [...named, 'symlink', ...advice]) expect(message).toContain(part);
+    if (advice.length === 1) expect(message).not.toContain('.agents/skills');
     expect(list(d)).toEqual(before);
     for (const [p, text] of Object.entries(files)) expect(read(d, p)).toBe(text);
   });
