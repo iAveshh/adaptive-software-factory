@@ -9,6 +9,7 @@ import { renderWorkflow } from '../src/ci/workflow.js';
 import { PRELUDE_CORE, PRELUDE_SHA256 } from '../src/ci/script.js';
 import { createHash } from 'node:crypto';
 import { ConfigError, loadConfig } from '../src/config/load.js';
+import { validateConfigProblems } from '../src/cli/stage.js';
 import { getAdapter } from '../src/harness/index.js';
 import { addProfile, installFactory, keptShaPins } from '../src/install/install.js';
 import { freshRegistry } from './helpers/fresh-fixture.js';
@@ -2095,5 +2096,153 @@ describe('installFactory: what the guessed install command leaves that git does 
     const d = project({ 'package.json': '{}' });
     installFactory(base(d));
     expect(left(d)).toEqual([]);
+  });
+});
+
+describe('installFactory: factory.yaml without answers', () => {
+  // The third-party entries carry dates that the fixture sets to today, so they are left out.
+  const scaffolded = (d: string): string => read(d, 'factory.yaml').split('\nthirdParty:\n')[0]!;
+
+  it('is written byte for byte as before answers existed', () => {
+    const node = repo('same-node');
+    writeFileSync(join(node, 'package.json'), JSON.stringify({ scripts: { build: 'tsc' } }));
+    writeFileSync(join(node, '.nvmrc'), '22\n');
+    installFactory({ ...base(node), defaultBranch: 'main' });
+    expect(scaffolded(node)).toMatchSnapshot('claude-code, a node project');
+    const empty = repo('same-empty');
+    installFactory({ ...base(empty), harness: 'copilot', model: 'gpt-5', defaultBranch: 'trunk' });
+    expect(scaffolded(empty)).toMatchSnapshot('copilot, nothing detected');
+  });
+});
+
+describe('installFactory: a first factory.yaml from a person’s answers', () => {
+  type Answers = NonNullable<Parameters<typeof installFactory>[0]['answers']>;
+  const DEPLOY = { command: 'node scripts/deploy.mjs', environment: 'production', approval: 'environment' as const, secrets: [] };
+  const answers = (over: Partial<Answers> = {}): Answers => ({
+    stack: { testCommand: 'npm test', installCommand: 'npm ci', buildCommand: 'npm run build' },
+    runs: 'key', deploy: null, reviewers: [], highRisk: [], ...over,
+  });
+  const first = (a: Answers, name = 'answers') => {
+    const d = repo(name);
+    const r = installFactory({ ...base(d), defaultBranch: 'main', answers: a });
+    return { d, r, text: read(d, 'factory.yaml'), cfg: loadConfig(join(d, 'factory.yaml')) };
+  };
+
+  for (const runs of ['key', 'licence', 'local'] as const) {
+    for (const deploy of [null, DEPLOY]) {
+      for (const [reviewers, highRisk] of [[[], []], [['octocat'], ['src/auth/**']], [['octocat'], []]]) {
+        it(`${runs}, ${deploy === null ? 'no deploy' : 'deploy'}, reviewers ${reviewers!.length}, paths ${highRisk!.length}: valid, no TODO`, () => {
+          const { text, cfg } = first(answers({ runs, deploy, reviewers: reviewers!, highRisk: highRisk! }));
+          expect(validateConfigProblems(cfg)).toEqual([]);
+          // The stand-in command of a factory that does not deploy is no TODO either.
+          expect(text).not.toContain('TODO');
+          expect(cfg.reviewers).toEqual(reviewers);
+          expect(cfg.tiers.rules).toEqual(highRisk!.length > 0 ? [{ tier: 'high', paths: highRisk }] : []);
+        });
+      }
+    }
+  }
+
+  it('writes how the agents sign in', () => {
+    expect(first(answers()).cfg.agents).toEqual([{ harness: 'claude-code', auth: 'anthropic-key' }]);
+    expect(first(answers({ runs: 'licence' })).cfg.agents).toEqual([{ harness: 'claude-code', auth: 'claude-licence' }]);
+  });
+
+  it('writes no CI agent for the members’ own computers, and asks for no secret', () => {
+    const { text, cfg, r } = first(answers({ runs: 'local' }));
+    expect(text).toContain('\nagents: []\n');
+    expect(text).toContain('\nlocalHarnesses: [claude-code]\n');
+    expect(cfg.agents).toEqual([]);
+    expect(cfg.localHarnesses).toEqual(['claude-code']);
+    expect(r.next.join('\n')).toContain('no secret to set');
+    expect(r.next.join('\n')).not.toContain('gh secret set');
+  });
+
+  it('writes the answered commands, and says nothing about guessed ones', () => {
+    const d = repo('answered-stack');
+    writeFileSync(join(d, 'package.json'), '{"scripts":{"build":"tsc"}}');
+    const r = installFactory({ ...base(d), defaultBranch: 'main', answers: answers({ stack: { testCommand: 'make test' } }) });
+    const cfg = loadConfig(join(d, 'factory.yaml'));
+    expect(cfg.stack).toMatchObject({ language: 'javascript', testCommand: 'make test' });
+    expect(cfg.stack.installCommand).toBeUndefined();
+    expect(cfg.stack.buildCommand).toBeUndefined();
+    expect(r.warnings.join('\n')).not.toMatch(/guessed|could not tell|\.gitignore/);
+  });
+
+  it('writes a deploy with its environment, approval and secrets', () => {
+    const { cfg } = first(answers({ deploy: { ...DEPLOY, approval: 'label', secrets: ['DEPLOY_TOKEN'] } }));
+    expect(cfg.deploy).toMatchObject({ command: 'node scripts/deploy.mjs', environment: 'production', approval: 'label', secrets: ['DEPLOY_TOKEN'] });
+    expect(cfg.gates.medium).toEqual(['spec', 'plan', 'deploy']);
+  });
+
+  it('takes deploy out of the gates when the factory does not deploy, and keeps a command that fails', () => {
+    const { cfg, text } = first(answers());
+    expect(cfg.gates).toEqual({ low: ['spec'], medium: ['spec', 'plan'], high: ['spec', 'plan'] });
+    expect(cfg.deploy.command).toContain('exit 1');
+    expect(cfg.deploy.environment).toBe('staging');
+    expect(text).toContain('does not deploy');
+  });
+
+  it('keeps a commented example when no path is high risk', () => {
+    expect(first(answers()).text).toContain('  # rules:\n  #   - tier: high\n  #     paths:\n  #       - "src/payments/**"\n');
+  });
+
+  it('writes no high-risk rule without a reviewer, and says why', () => {
+    const { cfg, text, r } = first(answers({ highRisk: ['src/auth/**'] }));
+    expect(cfg.tiers.rules).toEqual([]);
+    expect(text).toContain('No high-risk rule: a high-risk change needs a reviewer');
+    expect(text).toContain('  #       - "src/auth/**"\n');
+    expect(r.warnings.join('\n')).toContain('needs a reviewer');
+    expect(validateConfigProblems(cfg)).toEqual([]);
+  });
+
+  it('writes a value with quotes, # and ": " as one string', () => {
+    const odd = `sh -c "echo 'a: b' # c"`;
+    const { cfg } = first(answers({
+      stack: { testCommand: 'npm test -- --grep "a: #b"' },
+      deploy: { ...DEPLOY, command: odd, environment: 'eu: "live" #1' },
+      reviewers: ['octocat'], highRisk: ['a: #"b"/**'],
+    }));
+    expect(cfg.stack.testCommand).toBe('npm test -- --grep "a: #b"');
+    expect(cfg.deploy.command).toBe(odd);
+    expect(cfg.deploy.environment).toBe('eu: "live" #1');
+    expect(cfg.tiers.rules[0]!.paths).toEqual(['a: #"b"/**']);
+  });
+
+  for (const [name, over] of Object.entries({
+    'test command with a newline': { stack: { testCommand: 'npm test\nrm -rf x' } },
+    'empty install command': { stack: { testCommand: 'npm test', installCommand: ' ' } },
+    'deploy command with a newline': { deploy: { ...DEPLOY, command: 'a\nb' } },
+    'environment with a line separator': { deploy: { ...DEPLOY, environment: 'a\u2028b' } },
+    'reviewer with a space': { reviewers: ['not a login'] },
+    'path with a control character': { reviewers: ['octocat'], highRisk: ['a\u0085/**'] },
+    'the agent’s secret as a deploy secret': { deploy: { ...DEPLOY, secrets: ['ANTHROPIC_API_KEY'] } },
+  } satisfies Record<string, Partial<Answers>>)) {
+    it(`refuses a ${name} in one line, before anything is written`, () => {
+      const d = repo('refused');
+      let message = '';
+      try {
+        installFactory({ ...base(d), defaultBranch: 'main', answers: answers(over) });
+      } catch (e) {
+        message = (e as Error).message;
+      }
+      expect(message).toMatch(/factory\.yaml/);
+      expect(message).not.toMatch(/[\n\r\u0085\u2028]/);
+      expect(readdirSync(d)).toEqual(['.git']);
+    });
+  }
+
+  it('refuses answers when factory.yaml exists, before anything is written', () => {
+    const d = repo('answers-again');
+    writeFileSync(join(d, 'factory.yaml'), 'client: x\n# mine\n');
+    expect(() => installFactory({ ...base(d), answers: answers() })).toThrow(/factory\.yaml exists/);
+    expect(readdirSync(d).sort()).toEqual(['.git', 'factory.yaml']);
+    expect(read(d, 'factory.yaml')).toBe('client: x\n# mine\n');
+  });
+
+  it('refuses --auth beside the answers', () => {
+    const d = repo('answers-auth');
+    expect(() => installFactory({ ...base(d), auth: 'claude-licence', answers: answers() })).toThrow(/--auth/);
+    expect(readdirSync(d)).toEqual(['.git']);
   });
 });

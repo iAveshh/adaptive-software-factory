@@ -95,7 +95,20 @@ export interface InstallOptions {
   registryPath?: string;
   /** `owner/repo@tag` -> 40-hex commit SHA for the workflow's actions (see renderWorkflow); 'shipped' drops the team's own. */
   pins?: Record<string, string> | 'shipped';
+  /** What a person answered, for a first factory.yaml; refused when factory.yaml exists. */
+  answers?: {
+    /** Instead of the detected commands. */
+    stack?: { testCommand: string; installCommand?: string; buildCommand?: string };
+    /** Who runs the agents, and with what sign-in; `local` is the members' own computers, with no CI agent. */
+    runs: 'key' | 'licence' | 'local';
+    /** null: the factory does not deploy. */
+    deploy: { command: string; environment: string; approval: 'environment' | 'label'; secrets: string[] } | null;
+    reviewers: string[];
+    highRisk: string[];
+  };
 }
+
+type Answers = NonNullable<InstallOptions['answers']>;
 
 export interface InstallResult {
   written: string[];
@@ -632,45 +645,87 @@ function installLeftovers(root: string, command: string | undefined): string[] {
   return [];
 }
 
-/** The `stack:` block: the detected commands, or a placeholder that validate-config refuses. */
-function stackBlock(found: DetectedStack | null): string {
-  const note = found === null ? '' : `  # found from ${oneLine(found.from)}; check it`;
-  const unset = found === null || found.testCommand === TEST_COMMAND_UNSET;
-  const optional = (key: string, value: string | undefined): string => (value === undefined ? '' : `  ${key}: ${value}${note}\n`);
+/** A string that YAML reads back as it is: JSON's quoting is YAML's. */
+const q = (s: string): string => JSON.stringify(s);
+
+/** An answer goes into factory.yaml as one string on one line; anything else is refused. */
+function checkAnswers(answers: Answers): void {
+  const { stack, deploy, reviewers, highRisk } = answers;
+  const values: [string, string | undefined][] = [
+    ['stack.testCommand', stack?.testCommand], ['stack.installCommand', stack?.installCommand], ['stack.buildCommand', stack?.buildCommand],
+    ['deploy.command', deploy?.command], ['deploy.environment', deploy?.environment],
+    ...(deploy?.secrets ?? []).map((v): [string, string] => ['deploy.secrets', v]),
+    ...reviewers.map((v): [string, string] => ['reviewers', v]),
+    ...highRisk.map((v): [string, string] => ['tiers.rules', v]),
+  ];
+  for (const [name, value] of values) {
+    if (value !== undefined && (value.trim() === '' || /[\u0000-\u001f\u007f-\u009f\u2028\u2029\ufeff]|\p{Cs}/u.test(value))) {
+      throw new Error(`cannot write factory.yaml: ${name} must be one line of text, not empty and with no control character`);
+    }
+  }
+}
+
+/** The `stack:` block: the answered or detected commands, or a placeholder that validate-config refuses. */
+function stackBlock(found: DetectedStack | null, answered?: Answers['stack']): string {
+  const commands = answered ?? found;
+  const note = found === null || answered !== undefined ? '' : `  # found from ${oneLine(found.from)}; check it`;
+  const unset = commands === null || commands.testCommand === TEST_COMMAND_UNSET;
+  const value = (v: string): string => (answered === undefined ? v : q(v));
+  const optional = (key: string, v: string | undefined): string => (v === undefined ? '' : `  ${key}: ${value(v)}${note}\n`);
   const tools = Object.entries(found?.tools ?? {}).map(([k, v]) => `    ${k}: ${JSON.stringify(v)}\n`).join('');
   return `stack:
   language: ${found?.language ?? 'other'}   # the project's primary language
-  testCommand: ${unset ? `${TEST_COMMAND_UNSET}  # TODO: the command that runs the full test suite` : `${found.testCommand}${note}`}
+  testCommand: ${unset ? `${TEST_COMMAND_UNSET}  # TODO: the command that runs the full test suite` : `${value(commands.testCommand)}${note}`}
   # formatCommand: <your command>   # optional: the factory formats the agent's changes with it
-${found?.buildCommand === undefined ? '  # buildCommand: <your command>   # TODO: optional build command\n' : optional('buildCommand', found.buildCommand)}  # Dependency install, run by the workflow's trusted deps step with NO secrets (install scripts run repo code).
-${optional('installCommand', found?.installCommand)}${tools === '' ? '' : `  tools:\n${tools}`}`;
+${commands?.buildCommand === undefined ? `  # buildCommand: <your command>   # ${answered === undefined ? 'TODO: ' : ''}optional build command\n` : optional('buildCommand', commands.buildCommand)}  # Dependency install, run by the workflow's trusted deps step with NO secrets (install scripts run repo code).
+${optional('installCommand', commands?.installCommand)}${tools === '' ? '' : `  tools:\n${tools}`}`;
 }
 
-function scaffold(client: string, harness: Harness, auth: AuthKind, model: string | undefined, branch: string, entries: ThirdPartyEntry[], stack: DetectedStack | null): string {
-  const q = (s: string): string => JSON.stringify(s);
-  const tp = stringifyYaml(entries.map((e) => ({ name: e.name, version: e.version, license: e.license, reviewedAt: e.reviewedAt, source: e.source })), { lineWidth: 0 })
-    .trimEnd().split('\n').map((l) => `  ${l}`).join('\n');
-  return `# factory.yaml: generated by \`factory install\`. Resolve every TODO before the first run.
-# This file is protected: the workflow always reads it from the default branch, never from a PR.
-client: ${q(client)}
-# The agent and how it signs in (docs/onboarding.md). The workflow refuses to start while its secret is empty.
-agents:
-  - harness: ${harness}
-    auth: ${auth}
-${harness === 'copilot' ? `    # TODO: pin the Copilot CLI version you tested (exact semver). validate-config fails until you do; then re-run \`factory install\` to refresh the workflow.
-    version: "TODO-pin-the-version"
-` : ''}${model === undefined ? '# model: <model id>   # optional: the model every agent uses; unset, each agent program picks its own' : `model: ${q(model)}   # the model every agent uses`}
-${stackBlock(stack)}codeHost:
-  kind: github
-  defaultBranch: ${q(branch)}
+/** The factory deploys nothing: the schema still wants a command and an environment, and no gate reaches them. */
+const NO_DEPLOY = `# The factory does not deploy this project: no gate below lists deploy, so nothing here runs.
 deploy:
+  adapter: command
+  command: 'echo "the factory does not deploy this project" && exit 1'
+  timeoutSeconds: 600
+  environment: staging
+gates:
+  medium: ["spec", "plan"]
+  high: ["spec", "plan"]
+`;
+
+const APPROVALS = {
+  environment: "The GitHub environment of the deploy job; its required reviewers approve each deploy.",
+  label: 'The GitHub environment of the deploy job; a person approves each deploy with the label factory:deploy-approved (weaker).',
+};
+
+/** The `deploy:` block: the answer, or a placeholder that fails. */
+function deployBlock(answers: Answers | undefined): string {
+  if (answers === undefined) {
+    return `deploy:
   adapter: command
   # TODO: replace with the real deploy command. This placeholder fails on purpose so an unconfigured deploy is loud.
   command: 'echo "TODO: set the deploy command" && exit 1'
   timeoutSeconds: 600
   # TODO: must match a protected GitHub environment with required reviewers (see docs/onboarding.md).
   environment: staging
-# TODO: GitHub logins of the human reviewers requested for high-tier changes. validate-config fails while this is
+`;
+  }
+  const d = answers.deploy;
+  if (d === null) return NO_DEPLOY;
+  return `deploy:
+  adapter: command
+  command: ${q(d.command)}
+  timeoutSeconds: 600
+  # ${APPROVALS[d.approval]}
+  environment: ${q(d.environment)}
+  approval: ${d.approval}
+${d.secrets.length === 0 ? '' : `  secrets: [${d.secrets.map(q).join(', ')}]\n`}`;
+}
+
+/** `reviewers:` and `tiers:`. A high-risk rule needs a reviewer: without one it is only a comment. */
+function reviewBlock(answers: Answers | undefined): string {
+  if (answers === undefined) {
+    return `# TODO: GitHub logins of the human reviewers requested for high-tier changes. validate-config fails while this is
 # empty and a high tier is configured (the example rule below).
 reviewers: []
 tiers:
@@ -680,7 +735,43 @@ tiers:
     - tier: high
       paths:
         - "src/payments/**"
-advisor:
+`;
+  }
+  const { reviewers, highRisk } = answers;
+  const rule = (paths: readonly string[]): string[] => ['rules:', '  - tier: high', '    paths:', ...paths.map((p) => `      - ${q(p)}`)];
+  const commented = (why: string, paths: readonly string[]): string[] => [`# ${why}`, ...rule(paths).map((l) => `# ${l}`)];
+  const rules = highRisk.length === 0 ? commented('No high-risk path is set. An example:', ['src/payments/**'])
+    : reviewers.length === 0 ? commented('No high-risk rule: a high-risk change needs a reviewer. With one in reviewers, use:', highRisk)
+      : rule(highRisk);
+  return `# GitHub logins of the human reviewers of high-tier changes.
+reviewers: [${reviewers.map(q).join(', ')}]
+tiers:
+  default: medium
+${rules.map((l) => `  ${l}\n`).join('')}`;
+}
+
+function scaffold(client: string, harness: Harness, auth: AuthKind, model: string | undefined, branch: string, entries: ThirdPartyEntry[], stack: DetectedStack | null, answers?: Answers): string {
+  const tp = stringifyYaml(entries.map((e) => ({ name: e.name, version: e.version, license: e.license, reviewedAt: e.reviewedAt, source: e.source })), { lineWidth: 0 })
+    .trimEnd().split('\n').map((l) => `  ${l}`).join('\n');
+  const agents = answers?.runs === 'local'
+    ? `# No CI agent: members run the agent stages on their own computers (factory run).
+agents: []
+localHarnesses: [${harness}]`
+    : `# The agent and how it signs in (docs/onboarding.md). The workflow refuses to start while its secret is empty.
+agents:
+  - harness: ${harness}
+    auth: ${auth}${harness === 'copilot' ? `
+    # TODO: pin the Copilot CLI version you tested (exact semver). validate-config fails until you do; then re-run \`factory install\` to refresh the workflow.
+    version: "TODO-pin-the-version"` : ''}`;
+  return `# factory.yaml: ${answers === undefined ? 'generated by `factory install`. Resolve every TODO before the first run.' : 'written from your answers (`factory setup`).'}
+# This file is protected: the workflow always reads it from the default branch, never from a PR.
+client: ${q(client)}
+${agents}
+${model === undefined ? '# model: <model id>   # optional: the model every agent uses; unset, each agent program picks its own' : `model: ${q(model)}   # the model every agent uses`}
+${stackBlock(stack, answers?.stack)}codeHost:
+  kind: github
+  defaultBranch: ${q(branch)}
+${deployBlock(answers)}${reviewBlock(answers)}advisor:
   enabled: true
 ${(REVIEWER_HARNESSES as readonly Harness[]).includes(harness)
     ? '# The AI reviewer reviews each change after verify (docs/workflow.md, "AI review"); more agent runs per change. false turns it off.'
@@ -816,6 +907,12 @@ export function installFactory(opts: InstallOptions): InstallResult {
 
   const cfgAbs = safePath(root, 'factory.yaml');
   const cfgExisting = readExisting(cfgAbs, 'factory.yaml');
+  const answers = opts.answers;
+  if (answers !== undefined) {
+    if (cfgExisting !== undefined) throw new Error('factory.yaml exists already: answers are for a first install only; change it with `factory settings set`');
+    if (opts.auth !== undefined) throw new Error('--auth and the answers both say how the agent signs in: give one');
+    checkAnswers(answers);
+  }
   const existingConfig = cfgExisting === undefined ? undefined : loadConfig(cfgAbs);
   let harness = opts.harness;
   if (harness === undefined && existingConfig !== undefined) {
@@ -851,21 +948,28 @@ export function installFactory(opts: InstallOptions): InstallResult {
   const ops: Op[] = [];
   let config: FactoryConfig;
   if (cfgExisting === undefined) {
-    const auth = opts.auth ?? DEFAULT_AUTH[harness];
+    // `local` writes no agents entry, so its auth is not used.
+    const auth = answers?.runs === 'licence' ? (harness === 'copilot' ? 'copilot-licence' : 'claude-licence')
+      : answers?.runs === 'key' ? 'anthropic-key' : opts.auth ?? DEFAULT_AUTH[harness];
     if (auth === 'openai-compatible') {
       throw new Error('auth openai-compatible needs baseUrl, secret and model: write the agents entry in factory.yaml by hand (docs/onboarding.md), then re-run the install');
     }
     const stack = detectStack(root);
-    const text = scaffold(client, harness, auth, opts.model, branch, shipped, stack);
-    result.warnings.push(...stackWarnings(stack), ...installLeftovers(root, stack?.installCommand));
+    const text = scaffold(client, harness, auth, opts.model, branch, shipped, stack, answers);
+    // Answered commands are not guesses: only what the install command leaves behind still matters.
+    result.warnings.push(...(answers?.stack === undefined ? stackWarnings(stack) : []), ...installLeftovers(root, (answers?.stack ?? stack)?.installCommand));
+    if (answers !== undefined && answers.highRisk.length > 0 && answers.reviewers.length === 0) {
+      result.warnings.push('factory.yaml: no high-risk rule was written, only a comment: a high-risk change needs a reviewer');
+    }
     if (found === undefined) result.warnings.push("factory.yaml: could not find the default branch, wrote 'main'; check codeHost.defaultBranch or re-run with --default-branch");
     const parsed = parseYaml(text) as { agents: Record<string, unknown>[] } & Record<string, unknown>;
-    if (harness === 'copilot') {
+    if (harness === 'copilot' && parsed.agents.length > 0) {
       parsed.agents[0]!['version'] = UNPINNED_VERSION;
       result.warnings.push('factory.yaml: agents[0].version is a placeholder; validate-config fails until you pin the Copilot CLI version you tested, then re-run the install (the generated workflow installs @github/copilot@0.0.0 until then and fails)');
     }
     const checked = factoryConfigSchema.safeParse(parsed);
     if (!checked.success) {
+      if (answers !== undefined) throw new Error(`cannot write factory.yaml: ${checked.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
       throw new Error(`cannot scaffold factory.yaml for --auth ${auth}:\n${checked.error.issues.map((i) => `  - ${i.path.join('.')}: ${i.message}`).join('\n')}`);
     }
     config = checked.data;
