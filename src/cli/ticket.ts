@@ -324,10 +324,11 @@ export async function gateCmd(argv: string[]): Promise<number> {
     // The checks are read again here, so the comment says what is true now; green on this read posts nothing.
     const cfg = config(v);
     const commits = (str('commits') ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+    const refs = commits.map((x) => ({ sha: x.slice(0, 40), ...(x.endsWith(':f') ? { factory: true } : {}) }));
     const rounds = Number(str('rounds') ?? '0');
     if (!Number.isInteger(rounds) || rounds < 0 || rounds > 99) throw new UsageError('--rounds must be a whole number from 0 to 99');
-    if (commits.length > 50 || commits.some((x) => !/^[0-9a-f]{40}$/.test(x))) throw new UsageError('--commits must be up to 50 comma-separated 40-hex commit SHAs');
-    const report = await readCi(gh, cfg, commits);
+    if (commits.length > 50 || commits.some((x) => !/^[0-9a-f]{40}(:f)?$/.test(x))) throw new UsageError('--commits must be up to 50 comma-separated 40-hex commit SHAs');
+    const report = await readCi(gh, cfg, refs);
     g.ci = { state: report.state, checks: report.checks, rounds, waitMinutes: cfg.ci.waitMinutes, local: v['local'] === true, ...(commits.length === 0 ? { noCommits: true } : {}), ...(v['no-time'] === true ? { noTime: true } : {}) };
     g.secrets = secretValuesFrom();
   }

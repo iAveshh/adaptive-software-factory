@@ -1,8 +1,6 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { CiReader, readCi } from '../checks/read.js';
-import { ciResultsText, type Annotation } from '../checks/results.js';
-import type { CiReport } from '../checks/state.js';
+import { writeCiResults } from '../checks/results.js';
+import type { CiCommit, CiReport } from '../checks/state.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import type { ChecksClient } from '../github/client.js';
 import { config, parse, required, UsageError } from './context.js';
@@ -19,13 +17,16 @@ export interface CiDeps {
   now?: () => number;
 }
 
-/** 1 to 50 comma-separated 40-hex commit ids, newest first. */
-export function parseCommits(text: string, flag = 'commits'): string[] {
+/**
+ * 1 to 50 comma-separated 40-hex commit ids, newest first. A commit the factory made is written `<sha>:f` (a failed check
+ * is cleared only by a report on a commit that is not one of these).
+ */
+export function parseCommits(text: string, flag = 'commits'): CiCommit[] {
   const list = text.split(',').map((x) => x.trim()).filter(Boolean);
-  if (list.length === 0 || list.length > 50 || list.some((x) => !/^[0-9a-f]{40}$/.test(x))) {
-    throw new UsageError(`--${flag} must be 1 to 50 comma-separated 40-hex commit SHAs`);
+  if (list.length === 0 || list.length > 50 || list.some((x) => !/^[0-9a-f]{40}(:f)?$/.test(x))) {
+    throw new UsageError(`--${flag} must be 1 to 50 comma-separated 40-hex commit SHAs (a factory commit as <sha>:f)`);
   }
-  return list;
+  return list.map((x) => ({ sha: x.slice(0, 40), ...(x.endsWith(':f') ? { factory: true } : {}) }));
 }
 
 function seconds(v: Record<string, unknown>, name: string, def?: number): number {
@@ -67,16 +68,7 @@ export async function ciResultsCmd(argv: string[], deps: CiDeps = {}): Promise<n
   const cfg = config(v);
   const gh = deps.gh ?? ghClient(v);
   const report: CiReport = await readCi(gh, cfg, commits);
-  const annotations = new Map<string, readonly Annotation[]>();
-  for (const c of report.checks.filter((x) => x.result === 'fail' && x.checkRunId !== undefined).slice(0, 10)) {
-    try {
-      annotations.set(c.name, await gh.annotations(c.checkRunId!));
-    } catch {
-      // The names and conclusions are still listed; the annotations are a help, not a gate.
-    }
-  }
-  mkdirSync(out, { recursive: true });
-  writeFileSync(join(out, 'ci-results.md'), ciResultsText(report, annotations, secretValuesFrom()), { mode: 0o600 });
+  await writeCiResults(gh, report, out, secretValuesFrom());
   process.stdout.write(`${report.state}\n`);
   return 0;
 }

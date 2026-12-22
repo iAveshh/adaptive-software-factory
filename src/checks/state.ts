@@ -58,17 +58,37 @@ function worstOnCommit(reports: readonly CheckReport[], app: number | undefined,
   return cands.reduce<CheckReport | undefined>((w, r) => worse(r, w), undefined);
 }
 
-/** `commits` newest first. Per required name the newest commit that has a report for it decides. */
-export function ciReport(required: readonly RequiredCheck[] | null, commits: readonly { sha: string; reports: readonly CheckReport[] }[], now: Date = new Date()): CiReport {
+/** A commit of the change's code. `factory`: the factory made it (a `Factory-*` trailer in its message). */
+export interface CiCommit { sha: string; factory?: boolean | undefined }
+
+/** A commit and its reports. `factory`: the factory made the commit (a `Factory-*` trailer in its message). */
+export interface CiCommitReports extends CiCommit { reports: readonly CheckReport[] }
+
+/**
+ * `commits` newest first (all with the same code). Per required name the newest commit that has a report for it decides,
+ * with one rule: a failure is cleared only by a later report on a commit without the factory's marker. In local mode the
+ * factory's own claim and evidence commits are pushed with the member's credentials and start the client's CI, so their
+ * green run says nothing new about the code. A commit without the marker (a person's, also an empty one) clears a failure
+ * as before. The marker is read from the commit message, so a commit the builder agent pushes itself, with no trailer, counts
+ * as ordinary. A factory commit's own failure counts, and its pass or pending report counts only when no older commit has a report.
+ */
+export function ciReport(required: readonly RequiredCheck[] | null, commits: readonly CiCommitReports[], now: Date = new Date()): CiReport {
   if (required === null || required.length === 0) return { state: 'unknown', checks: [] };
   const checks: CiCheck[] = required.map((req) => {
     const name = typeof req === 'string' ? req : req.name;
     const app = typeof req === 'string' ? undefined : req.app;
+    const make = (c: CiCommitReports, w: CheckReport): CiCheck => ({ name, result: w.result, conclusion: w.conclusion, commit: c.sha, ...(w.checkRunId !== undefined ? { checkRunId: w.checkRunId } : {}) });
+    let weak: CiCheck | undefined;
     for (const c of commits) {
       const w = worstOnCommit(c.reports.filter((r) => r.name === name), app, now);
-      if (w !== undefined) return { name, result: w.result, conclusion: w.conclusion, commit: c.sha, ...(w.checkRunId !== undefined ? { checkRunId: w.checkRunId } : {}) };
+      if (w === undefined) continue;
+      if (c.factory === true && w.result !== 'fail') {
+        weak ??= make(c, w);
+        continue;
+      }
+      return make(c, w);
     }
-    return { name, result: 'missing', conclusion: 'missing' };
+    return weak ?? { name, result: 'missing', conclusion: 'missing' };
   });
   const has = (r: CiCheck['result']): boolean => checks.some((c) => c.result === r);
   const state: CiState = has('fail') ? 'failed' : has('pending') ? 'pending' : has('missing') ? 'missing' : 'green';

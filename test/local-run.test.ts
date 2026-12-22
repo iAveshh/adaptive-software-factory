@@ -1,10 +1,11 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runHarnessScript } from '../src/ci/script.js';
-import type { IssueComment, LabelEvent, LocalGithubClient, ReviewComment, ReviewThread } from '../src/github/client.js';
+import type { ChecksClient, IssueComment, LabelEvent, LocalGithubClient, ReviewComment, ReviewThread } from '../src/github/client.js';
+import type { CheckReport } from '../src/checks/state.js';
 import type { RelIssue } from '../src/github/relations.js';
 import { stagePrompt } from '../src/local/prompt.js';
 import { gitRunner, nextStep, runLocal, SKILLS, WAITS_ON, type RunDeps, type RunOptions, type SpawnHarness } from '../src/local/run.js';
@@ -136,7 +137,7 @@ esac
 }
 
 /** A GithubClient without a network: issue #1, no PR unless `pr`, approvals from `events`. */
-function fakeGh(o: { pr?: number | null; events?: LabelEvent[]; body?: string; updatedAt?: string; ticketFails?: boolean; prComments?: IssueComment[]; reviewComments?: ReviewComment[]; threads?: ReviewThread[] } = {}): LocalGithubClient & { calls: string[]; bodies: string[] } {
+function fakeGh(o: { pr?: number | null; events?: LabelEvent[]; body?: string; updatedAt?: string; ticketFails?: boolean; prComments?: IssueComment[]; reviewComments?: ReviewComment[]; threads?: ReviewThread[]; ci?: FakeCi } = {}): LocalGithubClient & ChecksClient & { calls: string[]; bodies: string[] } {
   const calls: string[] = [];
   const bodies: string[] = [];
   return {
@@ -167,7 +168,22 @@ function fakeGh(o: { pr?: number | null; events?: LabelEvent[]; body?: string; u
     openPr: async (p) => (calls.push(`openPr ${p.head} ${p.base} ${p.title}`), bodies.push(p.body), 7),
     editPr: async (n, p) => void (calls.push(`editPr ${n} ${p.title}`), bodies.push(p.body)),
     prForBranch: async () => o.pr ?? null,
+    checkReports: async (sha) => {
+      calls.push(`checkReports ${sha}`);
+      if (o.ci?.fails === true) throw new Error('403 rate limit');
+      return o.ci?.reports(sha) ?? [];
+    },
+    requiredChecks: async () => o.ci?.required ?? null,
+    annotations: async (id) => (calls.push(`annotations ${id}`), o.ci?.annotations ?? []),
   };
+}
+
+/** The client's CI as the fake GitHub answers it: the required names, the reports of a commit, the annotations of a run. */
+interface FakeCi {
+  required: string[];
+  reports: (sha: string) => CheckReport[];
+  annotations?: { path: string; line: number; level: string; message: string }[];
+  fails?: boolean;
 }
 
 interface Captured { code: number; out: string; err: string }
@@ -1723,6 +1739,108 @@ exit \${SL_EXIT:-0} ;; esac
       expect(again.code, again.err).toBe(0);
       expect(again.out).toContain('Waiting for CI to record the fix of issue-1.');
     }, 60_000);
+
+    describe('/factory fix at await-ci with ci.enabled (the client\'s CI results)', () => {
+      const CI_YAML = (y: string): string => `${y}ci:\n  enabled: true\n`;
+      const COPY = 'cp factory-work/ci-results.md "$DIR/ci-copy" || true\necho fixed > app.txt && git add app.txt && git commit -qm fix';
+      const fixComment = { id: 601, login: 'alice', at: '2099-01-02T00:00:00Z', updatedAt: '2099-01-02T00:00:00Z', body: '/factory fix' };
+      const review = { threads: [{ id: 'T', isResolved: false, rootCommentId: 70 }], reviewComments: [{ id: 70, login: 'bob', at: '2099-01-01T00:00:00Z', body: 'rename this', path: 'app.txt', line: 1 }] };
+      const run1 = (state: 'fail' | 'pass', extra: Partial<FakeCi> = {}): { ci: FakeCi; code: string } => ({
+        code: state,
+        ci: {
+          required: ['test'],
+          // The check ran on the code commit (the first commit of the branch); the factory's commits have no report.
+          reports: (sha) => (sha === codeCommit ? [{ name: 'test', result: state, conclusion: state === 'fail' ? 'failure' : 'success', at: '2026-12-20T10:00:00Z', checkRunId: 11, source: 'check-run' }] : []),
+          annotations: [{ path: 'src/a.ts', line: 3, level: 'failure', message: 'expected 1 got 2' }, { path: 'src/b.ts', line: 9, level: 'failure', message: 'boom' }],
+          ...extra,
+        },
+      });
+      let codeCommit = '';
+      const setup = async (name: string, yaml: (y: string) => string = CI_YAML): Promise<Scn> => {
+        const s = scenario(name, COPY, { yaml });
+        await verifiedBranch(s);
+        codeCommit = sh(s.dir, `git --git-dir="${s.origin}" rev-parse "refs/heads/${BR}~1"`);
+        return s;
+      };
+      const prompt = (s: Scn): string => readFileSync(join(s.dir, 'args'), 'utf8');
+
+      it('a failed check: ci-results.md has the header, the check, the annotations (no raw log), and the prompt says so', async () => {
+        const s = await setup('fix-ci-red');
+        const gh = fakeGh({ pr: 7, events: approved, prComments: [fixComment], ...review, ci: run1('fail', { reports: (sha) => (sha === codeCommit ? [{ name: 'test', result: 'fail', conclusion: 'failure', at: '2026-12-20T10:00:00Z', checkRunId: 11, source: 'check-run', output: { text: 'RAW LOG SECRET' } } as CheckReport] : []) }).ci });
+        const r = await run(s, {}, gh);
+        expect(r.code, r.err).toBe(0);
+        const file = readFileSync(join(s.dir, 'ci-copy'), 'utf8');
+        expect(file).toContain('UNTRUSTED CI RESULTS');
+        expect(file).toContain('test: failure');
+        expect(file).toContain('src/a.ts');
+        expect(file).toContain('src/b.ts');
+        expect(file).not.toContain('RAW LOG SECRET');
+        expect(prompt(s)).toContain('factory-work/ci-results.md lists them');
+        expect(prompt(s)).toContain('Stage: ai-fix.');
+        expect(statSync(join(s.dir, 'ci-copy')).size).toBeGreaterThan(0);
+      }, 60_000);
+
+      it('a secret that is only in the run\'s own env is scrubbed from ci-results.md', async () => {
+        const s = await setup('fix-ci-env-secret');
+        const secret = 'envonly-s3cr3t-value';
+        const gh = fakeGh({ pr: 7, events: approved, prComments: [fixComment], ...review, ci: { ...run1('fail').ci, annotations: [{ path: 'src/a.ts', line: 3, level: 'failure', message: `leaked ${secret} here` }] } });
+        const r = await run(s, { env: { ...s.env, FACTORY_TEST_TOKEN: secret } }, gh);
+        expect(r.code, r.err).toBe(0);
+        const file = readFileSync(join(s.dir, 'ci-copy'), 'utf8');
+        expect(file).toContain('leaked');
+        expect(file).not.toContain(secret);
+      }, 60_000);
+
+      it('a green check writes no file and adds no note', async () => {
+        const s = await setup('fix-ci-green');
+        const gh = fakeGh({ pr: 7, events: approved, prComments: [fixComment], ...review, ci: run1('pass').ci });
+        const r = await run(s, {}, gh);
+        expect(r.code, r.err).toBe(0);
+        expect(existsSync(join(s.dir, 'ci-copy'))).toBe(false);
+        expect(prompt(s)).not.toContain('ci-results.md');
+      }, 60_000);
+
+      it('the factory\'s own commits do not clear the failure: the claim commit and the evidence commit are skipped', async () => {
+        const s = await setup('fix-ci-factory-green');
+        const gh = fakeGh({ pr: 7, events: approved, prComments: [fixComment], ...review, ci: { ...run1('fail').ci, reports: (sha) => (sha === codeCommit ? [{ name: 'test', result: 'fail', conclusion: 'failure', at: '2026-12-20T10:00:00Z', checkRunId: 11, source: 'check-run' }] : [{ name: 'test', result: 'pass', conclusion: 'success', at: '2026-12-20T11:00:00Z', checkRunId: 12, source: 'check-run' }]) } });
+        const r = await run(s, {}, gh);
+        expect(r.code, r.err).toBe(0);
+        expect(readFileSync(join(s.dir, 'ci-copy'), 'utf8')).toContain('test: failure');
+      }, 60_000);
+
+      it('ci.enabled off: the checks are not read', async () => {
+        const s = await setup('fix-ci-off', (y) => y);
+        const gh = fakeGh({ pr: 7, events: approved, prComments: [fixComment], ...review, ci: run1('fail').ci });
+        const r = await run(s, {}, gh);
+        expect(r.code, r.err).toBe(0);
+        expect(gh.calls.filter((c) => c.startsWith('checkReports'))).toEqual([]);
+        expect(existsSync(join(s.dir, 'ci-copy'))).toBe(false);
+        expect(prompt(s)).not.toContain('ci-results.md');
+      }, 60_000);
+
+      it('a read that fails: a warning, and the run goes on without the file', async () => {
+        const s = await setup('fix-ci-err');
+        const gh = fakeGh({ pr: 7, events: approved, prComments: [fixComment], ...review, ci: run1('fail', { fails: true }).ci });
+        const r = await run(s, {}, gh);
+        expect(r.code, r.err).toBe(0);
+        expect(r.err).toContain('warning: the CI checks could not be read');
+        expect(existsSync(join(s.dir, 'ci-copy'))).toBe(false);
+        expect(prompt(s)).not.toContain('ci-results.md');
+        expect(prompt(s)).toContain('Fix the findings in factory-work/review/human-findings.json');
+      }, 60_000);
+
+      it('/factory revise never gets the file', async () => {
+        const s = scenario('fix-ci-revise', COPY, { yaml: CI_YAML });
+        sh(s.work, `git switch -q -c ${BR} && mkdir -p factory-evidence/${ID} && echo ${META} > factory-evidence/${ID}/meta.json && echo '# Spec' > factory-evidence/${ID}/spec.md && git add -A && git commit -qm spec && git push -q origin ${BR} && git switch -q main`);
+        const gh = fakeGh({ pr: 7, prComments: [{ ...fixComment, body: '/factory revise x' }], ci: run1('fail').ci });
+        const r = await run(s, {}, gh);
+        expect(r.code, r.err).toBe(0);
+        expect(r.out).toContain('Answering /factory revise');
+        expect(gh.calls.filter((c) => c.startsWith('checkReports'))).toEqual([]);
+        expect(existsSync(join(s.dir, 'ci-copy'))).toBe(false);
+        expect(prompt(s)).not.toContain('ci-results.md');
+      }, 60_000);
+    });
   });
 
   it('refuses a --repo that does not match origin', async () => {

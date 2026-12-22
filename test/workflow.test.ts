@@ -1409,9 +1409,9 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-21: the Claude Code pin moved to 2.1.354 (the claude-code values only).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '115acf33739d51f77f901fb486a24575f9a6ac935e91913f72ddbb34d0b779bb'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '17dd2abc1dffdb1356917ed22f22a4e92fcc7eec117b6f4c027972182bc3dff7'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '662f1d46d1c1e8fed66cafad22452893fbe9461933350c52bb59d20e38081dca'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '75372d706833252e3f876c4dd7624f17a4ccdf2746d2c7e5efca6ba579e0b03f'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '50b49d0e0602007847c323c059798fb000a9d7edf7ed4508e8c8bcc932668378'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '2d55911b4b6873271d77d65d9b4ee97645d4bc2102d87703c3267fd51133fa76'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1459,6 +1459,13 @@ describe('AI review in the workflow', () => {
     // old prelude hash for the new one in the render and comparing with the render before (cmp), for all three configs.
     // Re-pinned for stack environments (2026-12-21): the config step publishes FACTORY_STACK_HOME and FACTORY_STACK_PATH, and the builder agent's line runs with them; nothing else moved (render diff checked).
     // Re-pinned after that change's review: the agent program is found on the trusted PATH (agent_program) and BUNDLE_PATH is gone.
+    // Re-pinned for the CI review fixes (2026-12-21): ci_commits marks the commits the factory made (<sha>:f), so only FACTORY_PRELUDE
+    // (and the sha256 the loader checks) changed; checked as before: with the prelude hash replaced by a marker, the old and new
+    // renders of all six configs (off and on) are byte for byte the same (cmp).
+    // Re-pinned for the second CI review (2026-12-21): ci_rounds counts a round that already ran on the current code as used up,
+    // so only FACTORY_PRELUDE (and the loader's sha256) changed; checked the same way, all six renders, ci off.
+    // Re-pinned for the third CI review (2026-12-21): ci_rounds counts a round as used up only when its evidence commit has the
+    // same code, so only FACTORY_PRELUDE (and the loader's sha256) changed; checked the same way, all six renders, ci off.
     // Q4 (2026-12-19): resolve checks that the person who added the factory label has write access (ticket starter,
     // SENDER_LOGIN) before the re-labelled ticket guard.
     // Q2 (2026-12-19): pr_text writes the diff to "$PRT/p" in its own statement and passes --patch-file (the
@@ -1469,9 +1476,9 @@ describe('AI review in the workflow', () => {
     // and actionlint paths, so only the prelude's sha256 moved (checked by substituting the old hash in the render).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '42157e7b4e217eb7a1bed3978fe66f38bae4d1d5205d0dc9a8233f0ab48cb225'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'cec45a49aea6908fe58af2d86b7490f595aec1b52c5de17a8673026634b17124'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'c11f9160f2633279081d81378d224f0920ee49bc6e8dd35e474d44ee515f3448'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '91f3f18de8eb297f40286f9ab1cb5cad894e25a0b7c691ea8fedd447a8e33b73'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '759833367d1a32beaf683efa3ca5585e17223b39caee24bf9aa2060a0bda1f1e'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'ef24d014f886694988eaff9429c3c62f285cd0805df16af9e8dcd12ea74990a2'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);

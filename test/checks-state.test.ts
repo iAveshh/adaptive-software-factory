@@ -14,6 +14,20 @@ describe('ciReport', () => {
     expect(ciReport(['a'], [{ sha: 'new', reports: [r('a', 'pass')] }, { sha: 'old', reports: [r('a', 'fail')] }]).state).toBe('green');
     expect(ciReport(['a'], [{ sha: 'new', reports: [] }, { sha: 'old', reports: [r('a', 'pass')] }]).state).toBe('green');
   });
+  it('a failure is cleared only by a report on a commit the factory did not make', () => {
+    const A = { sha: 'A', reports: [r('a', 'fail')] };
+    const B = { sha: 'B', factory: true, reports: [r('a', 'pass')] };
+    const C = { sha: 'C', reports: [r('a', 'pass')] };
+    expect(ciReport(['a'], [B, A]).state).toBe('failed');
+    expect(ciReport(['a'], [B, A]).checks[0]?.commit).toBe('A');
+    expect(ciReport(['a'], [C, B, A]).state).toBe('green');
+    // a factory commit's own failure counts; its pending run never hides an older failure
+    expect(ciReport(['a'], [{ sha: 'B', factory: true, reports: [r('a', 'fail')] }, { sha: 'A', reports: [r('a', 'pass')] }]).state).toBe('failed');
+    expect(ciReport(['a'], [{ sha: 'B', factory: true, reports: [r('a', 'pending')] }, A]).state).toBe('failed');
+    // no older failure: the factory commit's own green or pending still counts (the code commit itself is a factory commit)
+    expect(ciReport(['a'], [B]).state).toBe('green');
+    expect(ciReport(['a'], [{ sha: 'B', factory: true, reports: [r('a', 'pending')] }, { sha: 'A', reports: [] }]).state).toBe('pending');
+  });
   it('statuses: the latest by date wins (GitHub replaces a status per context)', () => {
     const reps = [r('a', 'fail', '2026-12-20T10:00:00Z', { source: 'status' }), r('a', 'pass', '2026-12-20T10:05:00Z', { source: 'status' })];
     expect(ciReport(['a'], [{ sha: 's', reports: reps }]).state).toBe('green');
