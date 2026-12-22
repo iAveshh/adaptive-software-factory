@@ -6,8 +6,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-// First: e2e.ts and factory-findings.ts import each other, and this order loads them.
-import '../src/review/factory-findings.ts';
+// First: the review modules import each other, and this order loads them.
+import '../src/local/run.ts';
 import { removeRunFolder } from '../src/local/remove-run-folder.ts';
 import { startApp, stopApp } from '../src/review/e2e.ts';
 
