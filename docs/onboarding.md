@@ -1,6 +1,8 @@
 # Onboarding a client
 
-Consultant-side procedure. `factory install` runs from the factory repo against a checkout of the client repo; the generated workflow never calls it.
+Consultant-side procedure. `factory install` runs against a checkout of the client repo; the generated workflow never calls it.
+
+The way in is the release package, which gives the `factory` command ([From a release](#from-a-release)). It is available from the first release, and none exists yet. Until then, run it from a checkout of this repository ([From this repository](#from-this-repository)).
 
 ## Prerequisites
 
@@ -62,7 +64,7 @@ An existing project first needs a factory version that has this setting, and one
 
 Where the table above says `model` is required, the top-level `model` is enough. Sonnet 5.6 limits which `advisor.model` works: see [Local runs, Set up](#set-up).
 
-**Changing the sign-in.** The workflow fixes the sign-in when it is installed. After a change to the harness, `auth`, `version`, `baseUrl` or `secret` in `agents` (or `harness` / `harnessVersion`) in `factory.yaml`, and with Copilot also after a change of the model, re-run the install and commit the workflow. Until then both jobs that run an agent stop before it starts, with a "re-run the factory install" message.
+**Changing the sign-in.** The workflow fixes the sign-in when it is installed. After a change to the harness, `auth`, `version`, `baseUrl` or `secret` in `agents` (or `harness` / `harnessVersion`) in `factory.yaml`, and with Copilot also after a change of the model, re-run the install and commit the workflow. With Claude Code this is also so when a new factory version installs another Claude Code (a new factory version needs a re-install anyway). Until then both jobs that run an agent stop before it starts, with a "re-run the factory install" message.
 
 **OpenCode is not supported.** Its support was removed on 2026-12-16 (`docs/decisions.md`). A `factory.yaml` that names `opencode` (as `harness`, in `agents` or in `localHarnesses`) fails with "OpenCode support was removed (2026-12-16); use claude-code or copilot".
 
@@ -105,6 +107,30 @@ The approval counts only when it was given after the current code was verified. 
 
 ## Install
 
+### From a release
+
+Each version has a release on this repository with one package file, so you need no copy of the repository. It needs Node 22 or later. Install it once per computer; the command is then `factory`, which takes the arguments shown below for `node dist/factory.mjs`. Releases start with 1.1.0; none exists yet.
+
+`factory --help` lists the commands. Two of them differ from `node dist/factory.mjs`: `factory settings` reads the `factory.yaml` at the top of your checkout (with `--remote` it takes the repository from `origin`, unless you give `--repo`; with `--config <file>` it does not, so give `--repo`), and `factory run` does not start the factory of your checkout. It reads `.factory/factory.mjs` from the project's default branch with your `gh`, and runs that. It stops when `codeHost.defaultBranch` in your checkout's `factory.yaml` is not the project's default branch on GitHub, or when a tag or local branch has the name `origin/<default branch>`. The factory it starts still runs the project's own commands on the change's code (install, tests, formatter), by design. In a clone of a fork `factory run` needs `--repo <owner>/<name>` with the fork's name, because a fork's default branch is not the project's trusted code.
+
+Short, which checks nothing:
+
+```
+npm install -g https://github.com/iAveshh/adaptive-software-factory/releases/download/v<version>/factory-<version>.tgz
+```
+
+Checked: download the file, check that this repository's release workflow built it from the version's tag, then install that file.
+
+```
+gh release download v<version> --repo iAveshh/adaptive-software-factory --pattern 'factory-<version>.tgz'
+gh attestation verify factory-<version>.tgz --repo iAveshh/adaptive-software-factory --signer-workflow iAveshh/adaptive-software-factory/.github/workflows/release.yml --source-ref refs/tags/v<version>
+npm install -g ./factory-<version>.tgz
+```
+
+The release also holds `factory-<version>.tgz.sha256`. It only finds a broken download.
+
+### From this repository
+
 ```
 git -C <client-repo> status            # a clean checkout on a new branch, e.g. factory-onboarding
 node dist/factory.mjs install --harness claude-code --target <client-repo> --client "<client name>" --owner @<org>/<team>
@@ -124,7 +150,7 @@ agents:
     version: "1.2.3"
 ```
 
-**One file that can install.** `npm pack`, run in the factory repo after `npm ci`, writes `adaptive-software-factory-<version>.tgz`. It holds `dist/factory.mjs` (built fresh by the `prepack` script), `core/`, `third-party.json`, `package.json` and `README.md`. Unpack it anywhere (`tar -xzf <file>.tgz`) and run the install from it; it needs Node 22 and git, and no `node_modules` or factory checkout:
+**One file that can install.** `npm pack`, run in the factory repo after `npm ci`, writes `adaptive-software-factory-<version>.tgz`. It holds `dist/factory.mjs` and `dist/factory-member.mjs` (the `factory` command), both built fresh by the `prepack` script, `core/`, `third-party.json`, `package.json` and `README.md`. Unpack it anywhere (`tar -xzf <file>.tgz`) and run the install from it; it needs Node 22 and git, and no `node_modules` or factory checkout:
 
 ```
 node package/dist/factory.mjs install --harness claude-code --target <client-repo> --client "<client name>" --owner @<org>/<team>
@@ -148,6 +174,36 @@ What it does:
 - A version bump of the factory's own actions in `factory.yml` (Dependabot, or a `# v7.0.1` comment) is not a local edit: the next install writes the file again and says which ref or comment it dropped. A commit SHA that you or Dependabot put there stays, becomes your own pin and is listed; a tag is replaced by the pinned SHA. `--force` on a file with local edits keeps your own pins too.
 - Harness files: `.claude/skills/*`, `.claude/agents/*` are factory-managed (hash-tracked). `.claude/settings.json` is merged and re-serialised with 2-space indentation (the client's scalar values win, except `advisorModel`, which follows `advisor.model` in `factory.yaml` when that is set and the advisor is on, and a warning lists the change; arrays are unioned with the client's entries first, objects merge recursively; each of our hooks is added unless the exact event, matcher, command and `if` already exist, and a warning is printed if the client has our command under a different matcher). `CLAUDE.md` gets one `@AGENTS.md` line; `AGENTS.md` gets a block between `<!-- BEGIN adaptive-factory -->` and `<!-- END adaptive-factory -->`.
 - With an owner (`--owner`, or the remembered one), CODEOWNERS gets a managed block in the file GitHub already reads (the first of `.github/CODEOWNERS`, `CODEOWNERS`, `docs/CODEOWNERS`; `.github/CODEOWNERS` when there is none). If that file is `CODEOWNERS` or `docs/CODEOWNERS` and it is a symlink, or sits in a symlinked folder, no rules are written and the install says how to add them. The install warns when another of these files is ignored. The block (`# BEGIN/END adaptive-factory`; CODEOWNERS is last-match-wins, so every install moves the block to the end of the file and warns if client entries followed it) assigns the owner to `/.factory/`, `/.claude/`, `/.github/workflows/`, `/.github/actions/`, `/.github/CODEOWNERS`, `/factory.yaml`, `/CODEOWNERS`, `/docs/CODEOWNERS`, the harness customisation paths `/.github/skills/`, `/.github/agents/`, `/.github/hooks/`, `/.github/copilot/`, `/.github/copilot-instructions.md`, `/.github/instructions/`, `/.github/mcp.json`, `/.mcp.json`, `/.agents/`, `/.opencode/`, `/opencode.json`, `/opencode.jsonc`, `/AGENTS.md`, `/CLAUDE.md`, and the dependency and git configuration `/.github/dependabot.yml`, `/.github/dependabot.yaml`, `/.npmrc`, `/.gitattributes`, `/.gitmodules`, `/.yarnrc*`, `/bunfig.toml`, and the project's CI scripts and the Renovate, zizmor and actionlint config `/.github/scripts/`, `/.github/renovate.json`, `/.github/renovate.json5`, `/renovate.json`, `/renovate.json5`, `/.renovaterc`, `/.renovaterc.json`, `/.github/zizmor.yml`, `/.github/zizmor.yaml`, `/zizmor.yml`, `/zizmor.yaml`, `/.github/actionlint.yml`, `/.github/actionlint.yaml` (exactly `PROTECTED_OWNED_PATHS`, the same list the workflow guard protects). Instruction files are policy: a PR that edits them stops the factory until a human merges it; the installer rewrites only the managed block between the BEGIN/END markers, which is a consultant action outside the workflow. Without it you get a warning: protected paths then rely on the workflow guard alone. Do not skip this for a real client.
+
+### Check the project
+
+Right after the install is merged, and whenever something does not work, run this in your clone:
+
+```
+factory check
+```
+
+It changes nothing. It reads the project's default branch and your repository settings with your `gh`, and prints one line for each fact, with the fix under each line that is not `ok`:
+
+```
+Checked acme/shop on GitHub, its default branch.
+
+Files     ok       version 1.1.0
+          ok       22 factory files are as the install left them
+          ok       prelude.sh matches the workflow
+          ok       the workflow matches factory.yaml
+Settings  ok       factory.yaml is valid
+Sign-in   missing  secret ANTHROPIC_API_KEY
+                   fix: gh secret set ANTHROPIC_API_KEY --repo acme/shop
+GitHub    ok       label factory
+          unknown  whether main dismisses stale pull request approvals
+Changes   ok       no open factory changes
+
+7 ok, 1 missing, 0 warnings, 1 unknown.
+Some things could not be read with your login: ask an admin to run factory check.
+```
+
+`missing` and `warning` say what is wrong; `unknown` means it could not be read, or could not be judged, and is never shown as `ok`. It cannot tell whether a key works: GitHub shows only that the secret exists. Exit 1 means something that stops a run is missing.
 
 ### When your agent files are links
 
@@ -721,7 +777,7 @@ The command refuses to start when your `.factory/factory.mjs` or `factory.yaml` 
 
 A licence run of a Jira ticket on Windows 11 with Git for Windows worked end to end on 2026-12-21 (`acceptance/jira.md`), with these set-up steps. The factory does not do them for you yet (handoff, "Windows local runs").
 
-- **Line endings.** Git for Windows sets `core.autocrlf` to true by default. Clone with `git clone -c core.autocrlf=false ...`. In an existing clone, run `git config core.autocrlf false`, delete `.factory/factory.mjs` and `factory.yaml`, then run `git checkout -- .factory/factory.mjs factory.yaml`. With `true`, `.factory/factory.mjs` and `factory.yaml` get CRLF line endings, and the command refuses to start with "update your checkout: the factory on <default branch> changed".
+- **Line endings.** Git for Windows sets `core.autocrlf` to true by default, so checked-out files get CRLF line endings. `factory run` (the release command) accepts this: it runs the default branch's `.factory/factory.mjs`, and takes a `factory.yaml` with CRLF endings as the same file. `node .factory/factory.mjs run` takes such a `factory.yaml` too, but not such a `factory.mjs`: it refuses to start with "update your checkout: the factory on <default branch> changed". For it, clone with `git clone -c core.autocrlf=false ...`; in an existing clone, run `git config core.autocrlf false`, delete `.factory/factory.mjs` and `factory.yaml`, then run `git checkout -- .factory/factory.mjs factory.yaml`.
 - **Stay on the default branch.** Keep your checkout on the default branch. The command makes its own worktree on `factory/<id>`, and git refuses when your checkout already has that branch ("is already used by worktree").
 - **`sh` on the PATH.** The install command and the app start run through `sh`. By default Git for Windows puts only `Git\cmd` on the PATH, so add `C:\Program Files\Git\bin` for the factory process. Without it the install fails with "spawn sh ENOENT", which the review records as a high finding against the change.
 - **No path conversion.** Set `MSYS_NO_PATHCONV=1` for the factory process. Without it Git Bash rewrites the reviewer's request paths (`/version` becomes `C:/Program Files/Git/version`) and no request reaches the app. It reaches the reviewer only: the install, the app start and `aiReview.e2e.command` get a minimal environment without it.
@@ -789,7 +845,21 @@ CI never rewinds a local change, because every commit on its branch is a person'
 
 The deploy job deploys the PR branch to the environment named in `deploy.environment` (staging or sandbox semantics). A post-merge production deployment flow is out of scope for Phase 1; do not point `deploy.environment` at production.
 
+## Make a release
+
+For a maintainer of the factory.
+
+1. In one pull request: set the new version in `package.json`, `package-lock.json` and `src/version.ts`, and add `## <version> (<date>)` to `CHANGELOG.md` with a "### Needs your attention" part. Every `reviewedAt` in `third-party.json` and `core/action-pins.json` must be at most 90 days old. `node scripts/release-check.mjs v<version>` lists what is missing.
+2. After the merge, start the `ci` workflow by hand on `main` (it then runs all tests) and wait until it is green.
+3. Tag that commit `v<version>` and push the tag. The `release` workflow checks the same things, tests, packs, attests the file and publishes the release. It never overwrites a release.
+
+A tag runs the release workflow of its own commit, so only the repository's settings stop a person who may push tags. Before the first release, set a tag rule for `v*` (only the owner creates, moves or deletes) and turn on immutable releases.
+
+When a release run fails: if only the green `ci` run on `main` was missing, get it green, then re-run the failed release run. Otherwise, correct the cause on `main` and release under a new version.
+
 ## Updating
+
+`CHANGELOG.md` lists what each version changed and what needs your attention.
 
 **Updating across 2026-12-21 (the CI model is read when a run starts):** re-run the install once and commit all its files. After that, a changed Claude Code `model` needs no re-install.
 
@@ -809,7 +879,7 @@ Pull the factory repo, `npm run bundle`, and run `install --target <client-repo>
 - The workflow now refuses to start the agent when its secret is empty.
 - A deploy in the default `environment` mode is now refused unless the environment is confirmed to have required reviewers. A repository whose plan refuses the reviewer rule must set `deploy.approval: label`.
 - Renaming `deploy.environment` (even only its letter case) needs a re-install, or the deploy is refused.
-- Changing `agents`, `harness` or `harnessVersion` needs a re-install, or the agent is not run. The one exception is a Claude Code `model`. A `claude-code` `version` is ignored by the install but is part of this check too. Like the reviewers check, this one exists only in the new workflow.
+- Changing `agents`, `harness` or `harnessVersion` needs a re-install, or the agent is not run. The one exception is a Claude Code `model`. A `claude-code` `version` is ignored by the install but is part of this check too. So is the Claude Code version the factory installs. Like the reviewers check, this one exists only in the new workflow.
 
 - Changing `stack.testCommand`, `buildCommand` or `installCommand` needs a re-install, or nothing runs.
 - Specs and pull-request descriptions now follow the documentation standard, and the install adds the ticket form. Changes started before the update keep the old format (no `docStandard` marker). A new change blocks at verify until `pr.md` is well-formed.

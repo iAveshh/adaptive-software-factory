@@ -47,7 +47,7 @@ const ROWS: Row[] = [
   ['requirements.txt', { 'requirements.txt': '' }, { language: 'python', installCommand: 'python3 -m pip install -r requirements.txt', testCommand: 'python3 -m pytest', from: 'requirements.txt' }],
   ...['requirements-dev.txt', 'dev-requirements.txt', 'requirements-test.txt'].map((dev): Row => [`requirements.txt with ${dev}`, { 'requirements.txt': '', [dev]: '' },
     { language: 'python', installCommand: `python3 -m pip install -r requirements.txt -r ${dev}`, testCommand: 'python3 -m pytest', from: `requirements.txt and ${dev}` }]),
-  ['pyproject.toml', { 'pyproject.toml': '[project.optional-dependencies]\ndev = ["pytest"]\n' }, { language: 'python', installCommand: 'python3 -m pip install -e .', testCommand: 'python3 -m pytest', from: 'pyproject.toml' }],
+  ['pyproject.toml', { 'pyproject.toml': '[project]\ndependencies = ["pytest"]\n' }, { language: 'python', installCommand: 'python3 -m pip install -e .', testCommand: 'python3 -m pytest', from: 'pyproject.toml' }],
   ['setup.py', { 'setup.py': 'tests_require=["pytest"]' }, { language: 'python', installCommand: 'python3 -m pip install -e .', testCommand: 'python3 -m pytest', from: 'setup.py' }],
   ['go', { 'go.mod': '' }, { language: 'go', installCommand: 'go mod download', testCommand: 'go test ./...', buildCommand: 'go build ./...', from: 'go.mod' }],
   ['rust', { 'Cargo.toml': '' }, { language: 'rust', installCommand: 'cargo fetch', testCommand: 'cargo test', buildCommand: 'cargo build', from: 'Cargo.toml' }],
@@ -87,6 +87,68 @@ describe('detectStack', () => {
     }
   });
 
+  describe('where pyproject.toml lists pytest', () => {
+    const PLAIN = 'python3 -m pip install -e .';
+    const extra = (name: string): string => `python3 -m pip install -e ".[${name}]"`;
+    const found = (toml: string, files: Record<string, string> = {}): DetectedStack => {
+      const f = detectStack(project({ 'pyproject.toml': toml, ...files }))!;
+      expect(() => stackCommandPrefixes({ stack: f } as unknown as FactoryConfig)).not.toThrow();
+      return f;
+    };
+    const opt = (body: string): string => `[project.optional-dependencies]\n${body}`;
+
+    it.each<[string, string, string]>([
+      ['the project dependencies, no extra needed', '[project]\ndependencies = ["pytest>=8"]\n' + opt('dev = ["pytest"]\n'), PLAIN],
+      ['the real shape: an extra', '[project]\nname = "u"\ndependencies = ["click>=8.1"]\n\n[project.optional-dependencies]\ndev = ["pytest>=8", "ruff>=0.8"]\n\n[tool.pytest.ini_options]\ntestpaths = ["tests"]\n', extra('dev')],
+      ['the first extra that has it', opt('docs = ["sphinx"]\nqa = ["pytest"]\nci = ["pytest"]\n'), extra('qa')],
+      ['test before tests, testing and dev', opt('dev = ["pytest"]\ntesting = ["pytest"]\ntests = ["pytest"]\ntest = ["pytest"]\n'), extra('test')],
+      ['tests before testing and dev', opt('dev = ["pytest"]\ntesting = ["pytest"]\ntests = ["pytest"]\n'), extra('tests')],
+      ['testing before dev', opt('qa = ["pytest"]\ndev = ["pytest"]\ntesting = ["pytest"]\n'), extra('testing')],
+      ['a preferred name without pytest does not win', opt('test = ["coverage"]\nqa = ["pytest"]\n'), extra('qa')],
+      ['an array over several lines, with comments and brackets in strings', opt('dev = [  # tools ]\n  "ruff[format]",\n  # "nothing" ]\n  "pytest[testing] >= 8 ; python_version > \'3\'",\n]\n'), extra('dev')],
+      ['quotes: literal strings, a quoted header and key, CRLF', '[ project . "optional-dependencies" ] # c\r\n"my.test-1_x" = [\'PyTest\']\r\n', extra('my.test-1_x')],
+      ['dotted keys under [project]', '[project]\noptional-dependencies.dev = ["pytest"]\n', extra('dev')],
+      ['a plugin that requires pytest installs it', opt('dev = ["pytest_cov>=5"]\n'), extra('dev')],
+      ['the same in the project dependencies', '[project]\ndependencies = ["pytest-asyncio"]\n', PLAIN],
+    ])('%s', (_name, toml, command) => {
+      const f = found(toml);
+      expect(f.installCommand).toBe(command);
+      expect(f.warning).toBeUndefined();
+    });
+
+    it.each<[string, string]>([
+      ['only [tool.pytest]', '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n'],
+      ['only a comment', '[project]\ndependencies = [] # pytest\n'],
+      ['a package that only looks like it', '[project]\ndependencies = ["pytest-runner", "pytestify", "not-pytest"]\n'],
+      ['a table inside a multi-line string', '[project]\ndescription = """\n[project.optional-dependencies]\ndev = ["pytest"]\n"""\n'],
+      ['an extra whose name is not safe in a command', opt('"a b$(x)" = ["pytest"]\n')],
+      ['another table of the same key', '[tool.x]\ndependencies = ["pytest"]\n'],
+      ['an unclosed array', opt('dev = ["ruff",\n')],
+    ])('warns: %s', (_name, toml) => {
+      const f = found(toml);
+      expect(f.installCommand).toBe(PLAIN);
+      expect(f.warning).toContain('add pytest (and dev extras) to stack.installCommand');
+    });
+
+    it('a dependency group is not installed: the runner pip is too old for --group, and the warning says so', () => {
+      const f = found('[dependency-groups]\nlint = ["ruff"]\ndev = [{include-group = "lint"}, "pytest>=8"]\n');
+      expect(f.installCommand).toBe(PLAIN);
+      expect(f.warning).toContain('dependency group dev');
+      expect(f.warning).toContain('pip 25.1');
+      expect(f.warning).toContain('add pytest (and dev extras) to stack.installCommand');
+    });
+
+    it('an included group name is not a requirement', () => {
+      expect(found('[dependency-groups]\ndev = [{include-group = "pytest"}]\n').warning).not.toContain('pip 25.1');
+    });
+
+    it('setup.py that mentions pytest still counts', () => {
+      const f = found('[build-system]\nrequires = ["setuptools"]\n', { 'setup.py': 'tests_require=["pytest"]' });
+      expect(f).toMatchObject({ installCommand: PLAIN });
+      expect(f.warning).toBeUndefined();
+    });
+  });
+
   it('two project types: the first of the table wins and the others are named', () => {
     const found = detectStack(project({ 'package.json': '{}', 'pyproject.toml': '', 'pom.xml': '' }))!;
     expect(found.language).toBe('javascript');
@@ -123,6 +185,13 @@ describe('detectStack', () => {
       expect(detectStack(project({ 'package.json': '{}', '.nvmrc': nvmrc }))!.tools, nvmrc).toBeUndefined();
     }
     expect(detectStack(project({ 'go.mod': '', '.python-version': 'pypy3.10' }))!.tools).toBeUndefined();
+  });
+
+  it('reads a broken 1 MB pyproject quickly (an unterminated string full of escaped quotes)', () => {
+    const d = project({ 'pyproject.toml': '[project]\nname = ' + '"\\'.repeat(500_000) });
+    const t0 = Date.now();
+    expect(detectStack(d)!.installCommand).toBe('python3 -m pip install -e .');
+    expect(Date.now() - t0).toBeLessThan(5_000);
   });
 
   it('exports the placeholder and the version rule', () => {

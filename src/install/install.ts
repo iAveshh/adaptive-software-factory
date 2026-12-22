@@ -3,9 +3,10 @@ import { execFileSync } from 'node:child_process';
 import {
   chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync,
 } from 'node:fs';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import path, { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
+import { toolPath } from '../cli/runner.js';
 import { PINNED_ACTIONS, renderWorkflow, validatePins } from '../ci/workflow.js';
 import { PRELUDE_CORE, PRELUDE_PATH } from '../ci/script.js';
 import { loadConfig } from '../config/load.js';
@@ -242,19 +243,25 @@ function readExisting(abs: string, rel: string): Buffer | undefined {
   return readFileSync(abs);
 }
 
+/** Where atomicWrite puts its temporary file: next to the target. `p` is the platform's path functions. */
+export function temporaryFile(abs: string, p: Pick<typeof path, 'basename' | 'dirname' | 'join'> = path): { dir: string; prefix: string; file: string } {
+  const dir = p.dirname(abs);
+  const prefix = `.${p.basename(abs)}.factory-tmp-`;
+  return { dir, prefix, file: p.join(dir, `${prefix}${process.pid}`) };
+}
+
 function atomicWrite(abs: string, content: Buffer, mode: number): void {
-  mkdirSync(dirname(abs), { recursive: true });
-  const name = abs.split('/').pop()!;
-  for (const f of readdirSync(dirname(abs))) {
-    if (f.startsWith(`.${name}.factory-tmp-`)) {
+  const { dir, prefix, file: tmp } = temporaryFile(abs);
+  mkdirSync(dir, { recursive: true });
+  for (const f of readdirSync(dir)) {
+    if (f.startsWith(prefix)) {
       try {
-        unlinkSync(join(dirname(abs), f));
+        unlinkSync(join(dir, f));
       } catch {
         /* best effort */
       }
     }
   }
-  const tmp = join(dirname(abs), `.${name}.factory-tmp-${process.pid}`);
   try {
     writeFileSync(tmp, content, { flag: 'wx', mode });
     chmodSync(tmp, mode);
@@ -266,6 +273,15 @@ function atomicWrite(abs: string, content: Buffer, mode: number): void {
       /* nothing to clean */
     }
     throw e;
+  }
+}
+
+/** True when git checks files out with CRLF line endings and commits them with LF (git's usual setting on Windows). */
+function gitConvertsCrlf(root: string): boolean {
+  try {
+    return execFileSync(toolPath('git'), ['-C', root, 'config', '--type=bool', '--get', 'core.autocrlf'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000 }).toString().trim() === 'true';
+  } catch {
+    return false;
   }
 }
 
@@ -511,7 +527,7 @@ function previousRefs(recorded: unknown, pins: Record<string, string>): Record<s
  * True when factory.yml is as the last install left it, or differs only in the refs (and trailing comments) of the
  * factory's own actions (a version bump, for example by Dependabot).
  */
-function onlyRefsDiffer(existing: string, prevHash: string, recorded: unknown, pins: Record<string, string>): boolean {
+export function onlyRefsDiffer(existing: string, prevHash: string, recorded: unknown, pins: Record<string, string>): boolean {
   if (sha256(existing) === prevHash) return true;
   return previousRefs(recorded, pins).some((was) =>
     sha256(existing.replace(usesRe(), (_m, head: string, name: string, _ref: string, _note: string, cr: string) => `${head}${was[name]}${cr}`)) === prevHash);
@@ -575,7 +591,7 @@ function stackWarnings(found: DetectedStack | null): string[] {
 function gitIgnores(root: string, path: string): boolean {
   try {
     // Without the global ignore file of the person installing: the runner that deploys does not have it.
-    execFileSync('git', ['-C', root, '-c', 'core.excludesFile=/dev/null', 'check-ignore', '-q', '--no-index', '--', path], { stdio: 'ignore', timeout: 15_000 });
+    execFileSync(toolPath('git'), ['-C', root, '-c', 'core.excludesFile=/dev/null', 'check-ignore', '-q', '--no-index', '--', path], { stdio: 'ignore', timeout: 15_000 });
     return true;
   } catch {
     return false;
@@ -594,7 +610,7 @@ function installLeftovers(root: string, command: string | undefined): string[] {
     samples.every((p) => gitIgnores(root, p)) ? [] : [`add ${pattern} to .gitignore: ${refuses}`];
   const commit = (file: string): string[] => (has(file) || gitIgnores(root, file) ? [] : [`commit ${file}: ${refuses}`]);
 
-  if (command.endsWith('pip install -e .')) return ignore('*.egg-info/', 'x.egg-info/PKG-INFO', ...(has('src') ? ['src/x.egg-info/PKG-INFO'] : []));
+  if (/pip install -e (\.|"\.\[[A-Za-z0-9._-]+\]")$/.test(command)) return ignore('*.egg-info/', 'x.egg-info/PKG-INFO', ...(has('src') ? ['src/x.egg-info/PKG-INFO'] : []));
   if (/^(npm|yarn|npx --yes (pnpm@10|corepack yarn)) /.test(command)) {
     // `npm install` is guessed only without a lock file, and always writes one.
     return [...ignore('node_modules/', 'node_modules/x'), ...(command === 'npm install' ? [`commit package-lock.json: ${refuses}`] : [])];
@@ -678,7 +694,7 @@ ${tp}
 /** The files git tracks in `root`; none when git fails. */
 function trackedFiles(root: string): string[] {
   try {
-    return execFileSync('git', ['-C', root, 'ls-files', '-z'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 60_000, maxBuffer: 256 << 20 })
+    return execFileSync(toolPath('git'), ['-C', root, 'ls-files', '-z'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 60_000, maxBuffer: 256 << 20 })
       .toString().split('\0').filter((f) => f !== '');
   } catch {
     return [];
@@ -689,7 +705,7 @@ function trackedFiles(root: string): string[] {
 function detectDefaultBranch(target: string): string | undefined {
   const git = (args: string[]): string => {
     try {
-      return execFileSync('git', ['-C', target, ...args], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000 }).toString();
+      return execFileSync(toolPath('git'), ['-C', target, ...args], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000 }).toString();
     } catch {
       return '';
     }
@@ -768,7 +784,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
   if (!st.isDirectory()) throw new Error(`target is not a directory: ${opts.target}`);
   const root = realpathSync(opts.target);
   try {
-    execFileSync('git', ['-C', root, 'rev-parse', '--is-inside-work-tree'], { stdio: 'pipe' });
+    execFileSync(toolPath('git'), ['-C', root, 'rev-parse', '--is-inside-work-tree'], { stdio: 'pipe' });
   } catch {
     result.warnings.push('target is not a git work tree; run git init (or point --target at a checkout) before committing');
   }
@@ -1088,7 +1104,10 @@ export function installFactory(opts: InstallOptions): InstallResult {
 
   // 4. workflow
   const wfPath = '.github/workflows/factory.yml';
-  const wfExisting = readExisting(safePath(root, wfPath), wfPath)?.toString('utf8');
+  // The files the install manages, as git has them: a CRLF checkout is no local edit of the team's.
+  const autocrlf = gitConvertsCrlf(root);
+  const asGit = (b: Buffer | undefined): Buffer | undefined => (autocrlf && b !== undefined && isCrlf(b.toString('utf8')) ? Buffer.from(toLf(b.toString('utf8'))) : b);
+  const wfExisting = asGit(readExisting(safePath(root, wfPath), wfPath))?.toString('utf8');
   const wfPrev = prevFiles[wfPath];
   const given = opts.pins;
   if (given !== undefined && given !== 'shipped') validatePins(given);
@@ -1146,7 +1165,8 @@ export function installFactory(opts: InstallOptions): InstallResult {
   let workflowActions: unknown = Object.fromEntries(Object.entries(wfRefs).filter(([name]) => wfText.includes(`uses: ${name}@`)));
   for (const op of ops) {
     const abs = safePath(root, op.path);
-    const existing = readExisting(abs, op.path);
+    const raw = readExisting(abs, op.path);
+    const existing = op.managed ? asGit(raw) : raw;
     const newHash = sha256(op.content);
     let action: 'write' | 'unchanged' | 'skip';
     if (existing === undefined) action = 'write';
@@ -1231,6 +1251,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
     }
   }
   result.next.push('see every setting and what is still missing: node .factory/factory.mjs settings --remote --repo <owner>/<repo>');
+  result.next.push('commit these files, merge them to the default branch, then run `factory check`');
   return result;
 }
 

@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { buildCli, buildMember } from '../scripts/bundle.mjs';
 import { freshFixture } from './helpers/fresh-fixture.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -33,9 +34,18 @@ describe('single-file bundle', () => {
   it('has a shebang and package.json declares the bin and script', () => {
     expect(readFileSync(out, 'utf8').startsWith('#!/usr/bin/env node\n')).toBe(true);
     const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
-    expect(pkg.bin).toEqual({ factory: 'dist/factory.mjs' });
+    expect(pkg.bin).toEqual({ factory: 'dist/factory-member.mjs' });
+    expect(pkg.files).toEqual(expect.arrayContaining(['dist/factory.mjs', 'dist/factory-member.mjs']));
     expect(pkg.scripts.bundle).toContain('bundle');
   });
+
+  it('builds the same bytes each time, the factory and the member\'s program', async () => {
+    const at = (name: string): string => join(tmp, name);
+    await Promise.all([buildCli(at('a.mjs')), buildCli(at('b.mjs')), buildMember(at('m1.mjs')), buildMember(at('m2.mjs'))]);
+    expect(readFileSync(at('a.mjs')).equals(readFileSync(at('b.mjs')))).toBe(true);
+    expect(readFileSync(at('m1.mjs')).equals(readFileSync(at('m2.mjs')))).toBe(true);
+    expect(readFileSync(at('m1.mjs'), 'utf8').startsWith('#!/usr/bin/env node\n')).toBe(true);
+  }, 120_000);
 
   it('validate-config exits 0', () => {
     const r = node(['validate-config', '--config', freshFixture(tmp, 'fresh.yaml')], process.cwd());

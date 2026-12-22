@@ -31,7 +31,7 @@ Steps:
 | Item | State |
 |---|---|
 | Language support, project detection, `stack.tools`, `factory settings` | built, reviewed twice by Opus, seen on GitHub's runner (`acceptance/portability.md`); merged, factory PR 27, 2026-12-22 |
-| A real ticket on a Python project | waits for the owner: create the private repository `factory-trial-python`, give the Claude app access, set `ANTHROPIC_API_KEY`, allow Actions to create pull requests |
+| A real ticket on a Python project | done 2026-12-22, label to merge, 2.29 USD (`acceptance/portability.md`, P-9) |
 | One `model` setting for all agents; stop before spending when a model needs a newer Claude Code | built, reviewed by Opus, tested offline; merged, factory PR 29, 2026-12-22. With factory PR 28 a Claude Code model change in CI needs no re-install |
 | Ruby | not planned yet |
 
@@ -275,9 +275,9 @@ Four commands (`setup`, `check`, `settings`, `update`) and an assistant hide the
 
 - [x] Owner: approve the design (2026-12-21)
 - [x] Owner, before batch 2: may this repository publish releases? Yes (2026-12-21)
-- [ ] Batch 1, foundation (built and reviewed in factory PR 28; not merged; rows FD1 to FD5 not run): CI model read at run time, advisor model applied, a package that carries everything, an install that remembers its answers
+- [ ] Batch 1, foundation (built and reviewed in factory PR 28, merged 2026-12-22; rows FD1 to FD5 not run): CI model read at run time, advisor model applied, a package that carries everything, an install that remembers its answers
 - [ ] Owner, before the first release: a tag rule for `v*` (only the owner creates, moves or deletes) and immutable releases, in this repository's settings
-- [ ] Batch 2: releases and `factory check` (plan written and reviewed: `docs/superpowers/plans/2026-12-22-front-door-check-and-releases.md`; not built, starts when PRs 24, 27 and 28 are merged)
+- [ ] Batch 2: releases and `factory check` (plan written and reviewed: `docs/superpowers/plans/2026-12-22-front-door-check-and-releases.md`; built, PR 34 open)
 - [ ] Short test before batch 3: one shared reusable workflow
 - [ ] Batch 3: `factory update` and `factory settings set`
 - [ ] Batch 4: `factory setup`

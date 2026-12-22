@@ -243,6 +243,35 @@ describe('installFactory: managed files', () => {
   });
 });
 
+describe('installFactory: a checkout with CRLF line endings (git on Windows)', () => {
+  const managed = ['.factory/factory.mjs', '.factory/prelude.sh', '.github/workflows/factory.yml'];
+  const installed = (name: string, autocrlf: boolean): { d: string; skipped: string[]; unchanged: string[] } => {
+    const d = repo(name);
+    installFactory(base(d));
+    if (autocrlf) spawnSync('git', ['-C', d, 'config', 'core.autocrlf', 'true']);
+    for (const p of managed) writeFileSync(join(d, p), read(d, p).replaceAll('\n', '\r\n'));
+    return { d, ...installFactory(base(d)) };
+  };
+
+  it('is not a local edit when git converts them (core.autocrlf)', () => {
+    const r = installed('crlf', true);
+    expect(r.skipped).toEqual([]);
+    expect(r.unchanged).toEqual(expect.arrayContaining(managed));
+  });
+
+  it.each([['true', true], ['yes', true], ['on', true], ['1', true], ['false', false], ['input', false]])('core.autocrlf=%s', (value, converts) => {
+    const d = repo(`crlf-${value}`);
+    installFactory(base(d));
+    spawnSync('git', ['-C', d, 'config', 'core.autocrlf', value]);
+    for (const p of managed) writeFileSync(join(d, p), read(d, p).replaceAll('\n', '\r\n'));
+    expect(installFactory(base(d)).skipped.length === 0).toBe(converts);
+  });
+
+  it('stays a local edit when git would keep them', () => {
+    expect(installed('crlf-kept', false).skipped).toEqual(expect.arrayContaining(managed));
+  });
+});
+
 describe('installFactory: refusals', () => {
   it('refuses cursor', () => {
     expect(() => installFactory({ ...base(repo('cursor')), harness: 'cursor' })).toThrow(/adapter not implemented/);
@@ -1948,6 +1977,13 @@ describe('installFactory: stack commands come from the project', () => {
     expect(r.warnings).toContainEqual(expect.stringContaining('add pytest (and dev extras) to stack.installCommand'));
   });
 
+  it('writes the command with the extra that has pytest, and factory.yaml reads it back', () => {
+    const d = repo('detect-extra');
+    writeFileSync(join(d, 'pyproject.toml'), '[project.optional-dependencies]\ndev = ["pytest>=8"]\n');
+    installFactory(base(d));
+    expect(loadConfig(join(d, 'factory.yaml')).stack.installCommand).toBe('python3 -m pip install -e ".[dev]"');
+  });
+
   it('a file name with control characters cannot write a line of factory.yaml', () => {
     const d = repo('detect-control');
     writeFileSync(join(d, 'a\nreviewers: [mallory]\u001b.csproj'), '');
@@ -1976,11 +2012,11 @@ describe('installFactory: stack commands come from the project', () => {
     expect(read(d, '.prettierignore').split('\n')).toContain('factory.yaml');
   });
 
-  it('the last next step points to the settings command', () => {
-    const last = 'see every setting and what is still missing: node .factory/factory.mjs settings --remote --repo <owner>/<repo>';
+  it('the next steps end with the settings command, then commit, merge and check', () => {
+    const last = ['see every setting and what is still missing: node .factory/factory.mjs settings --remote --repo <owner>/<repo>', 'commit these files, merge them to the default branch, then run `factory check`'];
     const d = repo('next-settings');
-    expect(installFactory(base(d)).next.at(-1)).toBe(last);
-    expect(installFactory(base(d)).next.at(-1)).toBe(last);
+    expect(installFactory(base(d)).next.slice(-2)).toEqual(last);
+    expect(installFactory(base(d)).next.slice(-2)).toEqual(last);
   });
 });
 
@@ -1998,11 +2034,13 @@ describe('installFactory: what the guessed install command leaves that git does 
     return d;
   }
   const left = (d: string): string[] => installFactory(base(d)).warnings.filter((w) => w.endsWith(REFUSES));
-  const PYPROJECT = { 'pyproject.toml': '# pytest\n' };
+  const PYPROJECT = { 'pyproject.toml': '[project]\ndependencies = ["pytest"]\n' };
+  const EXTRA = { 'pyproject.toml': '[project.optional-dependencies]\ndev = ["pytest"]\n' };
 
   it.each<[string, Record<string, string>, string[]]>([
     ['pip install -e .', PYPROJECT, [add('*.egg-info/')]],
     ['pip install -e . with only the root egg-info ignored and a src folder', { ...PYPROJECT, '.gitignore': '/*.egg-info/\n', 'src/a.py': '' }, [add('*.egg-info/')]],
+    ['pip install -e ".[dev]"', EXTRA, [add('*.egg-info/')]],
     ['npm with a lock file', { 'package.json': '{}', 'package-lock.json': '{}' }, [add('node_modules/')]],
     ['npm without a lock file', { 'package.json': '{}' }, [add('node_modules/'), commit('package-lock.json')]],
     ['npm without a lock file, the lock file ignored: still said', { 'package.json': '{}', '.gitignore': 'node_modules/\npackage-lock.json\n' }, [commit('package-lock.json')]],

@@ -157,7 +157,7 @@ describe('evidence', () => {
   it('init records tier and gates; verify lists missing', () => {
     expect(run(['evidence', 'init', '--change', 'c1', '--tier', 'high']).code).toBe(0);
     const meta = JSON.parse(readFileSync(ev('c1', 'meta.json'), 'utf8'));
-    expect(meta).toMatchObject({ factoryVersion: '1.0.0', harness: 'claude-code', auth: 'anthropic-key', tier: 'high', gates: ['spec', 'plan', 'deploy'] });
+    expect(meta).toMatchObject({ factoryVersion: '1.1.0', harness: 'claude-code', auth: 'anthropic-key', tier: 'high', gates: ['spec', 'plan', 'deploy'] });
     expect('model' in meta).toBe(false);
     const r = run(['evidence', 'verify', '--change', 'c1']);
     expect(r.code).toBe(1);

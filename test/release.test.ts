@@ -1,0 +1,230 @@
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
+import { readReleaseFiles, releaseNotes, releaseProblems, type ReleaseFiles } from '../scripts/release-check.mjs';
+
+/** A fixed day, so the ages of the reviews never make this file fail later. */
+const NOW = new Date('2026-12-22T12:00:00Z');
+
+const files = (over: Partial<ReleaseFiles> = {}): ReleaseFiles => ({
+  packageJson: '{"version":"1.2.0"}',
+  versionTs: "export const FACTORY_VERSION = '1.2.0';\n",
+  changelog: '# Changes\n\n## 1.2.0 (2026-12-22)\n\n- a\n\n### Needs your attention\n\n- b\n\n## 1.1.0 (2026-12-01)\n\n- old\n',
+  registry: '[{"name":"zod","version":"4.0.0","reviewedAt":"2026-12-09"}]',
+  actionPins: '{"reviewedAt":"2026-12-09","pins":{}}',
+  ...over,
+});
+const problems = (over: Partial<ReleaseFiles> = {}, tag = 'v1.2.0'): string[] => releaseProblems(tag, files(over), NOW);
+
+describe('release-check', () => {
+  it('passes on a complete release, and on the repository as it is', () => {
+    expect(problems()).toEqual([]);
+    const repo = readReleaseFiles(resolve('.'));
+    const { version } = JSON.parse(repo.packageJson) as { version: string };
+    expect(releaseProblems(`v${version}`, repo, NOW)).toEqual([]);
+  });
+
+  it('refuses a tag that is not v and the version in package.json', () => {
+    for (const tag of ['v1.2.1', '1.2.0', 'v1.2.0-rc.1', '']) expect(problems({}, tag), tag).toEqual([expect.stringContaining('v1.2.0')]);
+  });
+
+  it('refuses another version in src/version.ts', () => {
+    expect(problems({ versionTs: "export const FACTORY_VERSION = '1.1.0';\n" })).toEqual([expect.stringContaining('FACTORY_VERSION')]);
+  });
+
+  it('refuses a change list without a dated section for the version, or without what needs attention', () => {
+    for (const changelog of ['# Changes\n', '## 1.2.0\n\n### Needs your attention\n', '## 1.2.01 (2026-12-22)\n\n### Needs your attention\n']) {
+      expect(problems({ changelog }), changelog).toEqual([expect.stringContaining('## 1.2.0 (')]);
+    }
+    // The part of an older version does not count.
+    const changelog = '## 1.2.0 (2026-12-22)\n\n- a\n\n## 1.1.0 (2026-12-01)\n\n### Needs your attention\n';
+    expect(problems({ changelog })).toEqual([expect.stringContaining('### Needs your attention')]);
+  });
+
+  it('refuses a review older than 90 days, or without a date', () => {
+    const entry = (reviewedAt: string): string => JSON.stringify([{ name: 'zod', version: '4.0.0', reviewedAt }]);
+    // 90 days before 2026-12-22 is 2026-09-23.
+    expect(problems({ registry: entry('2026-09-23'), actionPins: '{"reviewedAt":"2026-09-23"}' })).toEqual([]);
+    expect(problems({ registry: entry('2026-09-22') })).toEqual([expect.stringContaining('zod@4.0.0')]);
+    expect(problems({ actionPins: '{"reviewedAt":"2026-09-22"}' })).toEqual([expect.stringContaining('core/action-pins.json')]);
+    for (const actionPins of ['{}', '{"reviewedAt":"soon"}']) expect(problems({ actionPins }), actionPins).toHaveLength(1);
+  });
+
+  it('refuses a review dated in the future', () => {
+    // NOW is 2026-12-22.
+    expect(problems({ actionPins: '{"reviewedAt":"2026-12-22"}' })).toEqual([]);
+    expect(problems({ actionPins: '{"reviewedAt":"2026-12-23"}' })).toEqual([expect.stringContaining('core/action-pins.json')]);
+    expect(problems({ registry: '[{"name":"zod","version":"4.0.0","reviewedAt":"2027-01-01"}]' })).toEqual([expect.stringContaining('zod@4.0.0')]);
+  });
+
+  it('gives the change list section of the version', () => {
+    expect(releaseNotes(files().changelog, '1.2.0')).toBe('- a\n\n### Needs your attention\n\n- b\n');
+  });
+
+  it('the command prints each problem and exits 1', () => {
+    const r = spawnSync(process.execPath, [resolve('scripts/release-check.mjs'), 'v0.0.0'], { encoding: 'utf8' });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('v0.0.0');
+    expect(spawnSync(process.execPath, [resolve('scripts/release-check.mjs')], { encoding: 'utf8' }).status).toBe(2);
+  });
+
+  it('needs no installed package', () => {
+    const imports = [...readFileSync('scripts/release-check.mjs', 'utf8').matchAll(/(?:from|import\()\s*'([^']+)'/g)].map((m) => m[1]!);
+    expect(imports.filter((i) => !i.startsWith('node:'))).toEqual([]);
+  });
+});
+
+interface Step { if?: unknown; 'continue-on-error'?: unknown; id?: string; uses?: string; run?: string; with?: Record<string, unknown>; env?: Record<string, string> }
+interface Job { if?: unknown; 'continue-on-error'?: unknown; needs?: string; permissions: Record<string, string>; steps: Step[] }
+const wf = parse(readFileSync('.github/workflows/release.yml', 'utf8')) as { on: unknown; permissions: unknown; defaults: unknown; jobs: { build: Job; publish: Job } };
+const { build, publish } = wf.jobs;
+const step = (job: Job, id: string): Step => {
+  const s = job.steps.find((x) => x.id === id);
+  if (!s) throw new Error(`no step ${id}`);
+  return s;
+};
+const uses = (job: Job, action: string): Step => job.steps.find((s) => s.uses?.startsWith(`${action}@`))!;
+
+describe('the release workflow', () => {
+  it('runs only when a version tag is pushed', () => {
+    expect(wf.on).toEqual({ push: { tags: ['v*'] } });
+  });
+
+  it('skips no step and goes on after no failure', () => {
+    for (const x of [build, publish, ...build.steps, ...publish.steps]) {
+      expect(x).not.toHaveProperty('if');
+      expect(x).not.toHaveProperty('continue-on-error');
+    }
+  });
+
+  it('pins every action to a commit', () => {
+    for (const s of [...build.steps, ...publish.steps]) if (s.uses) expect(s.uses).toMatch(/^actions\/[a-z-]+@[0-9a-f]{40}$/);
+  });
+
+  it('gives write access only to the job that runs no repository code', () => {
+    expect(Object.keys(wf.jobs)).toEqual(['build', 'publish']);
+    expect(wf.permissions).toEqual({});
+    expect(build.permissions).toEqual({ contents: 'read', actions: 'read' });
+    expect(publish.permissions).toEqual({ contents: 'write', 'id-token': 'write', attestations: 'write' });
+    expect(publish.needs).toBe('build');
+    expect(publish.steps.filter((s) => s.uses).map((s) => s.uses!.split('@')[0])).toEqual(['actions/download-artifact', 'actions/attest']);
+    for (const s of publish.steps) expect(s.run ?? '').not.toMatch(/\b(npm|npx|node|pnpm|yarn|git)\b|scripts\//);
+  });
+
+  it('checks the release first, installs with no install scripts and no cache, and tests before it packs', () => {
+    expect(uses(build, 'actions/checkout').with).toEqual({ 'fetch-depth': 0, 'persist-credentials': false });
+    expect(uses(build, 'actions/setup-node').with).toEqual({ 'node-version': 22, 'package-manager-cache': false });
+    const all = build.steps.map((s) => s.run ?? '').join('\n');
+    const order = ['node scripts/release-check.mjs "$TAG"', 'git merge-base --is-ancestor', 'actions/workflows/ci.yml/runs', 'npm ci --ignore-scripts', 'npm run bundle', 'npm run check:third-party', 'npx vitest run test/package.test.ts test/bundle.test.ts test/release.test.ts', 'npm pack', 'sha256sum'];
+    const at = order.map((o) => all.indexOf(o));
+    expect(at.every((n) => n >= 0), String(at)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    expect(build.steps.find((s) => s.run)!.run).toContain('release-check');
+  });
+
+  it('attests the package and never overwrites a release', () => {
+    expect(uses(publish, 'actions/attest').with).toEqual({ 'subject-path': 'release/*.tgz', 'create-storage-record': false });
+    const run = step(publish, 'publish').run!;
+    expect(run).toContain('gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag');
+    expect(run).not.toMatch(/--clobber|release (upload|edit|delete)/);
+    const ids = publish.steps.map((s) => s.id ?? s.uses!.split('@')[0]);
+    expect(ids).toEqual(['actions/download-artifact', 'checksum', 'actions/attest', 'publish']);
+  });
+
+  it('puts the tag into a script only through the environment', () => {
+    for (const s of [...build.steps, ...publish.steps]) expect(s.run ?? '').not.toContain('${{');
+  });
+});
+
+/** Runs a step's script as `shell: bash` does on the runner. */
+function runStep(s: Step, cwd: string, env: Record<string, string> = {}): { status: number | null; out: string } {
+  const r = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', s.run!], { cwd, encoding: 'utf8', env: { ...process.env, ...env } });
+  return { status: r.status, out: `${r.stdout}${r.stderr}` };
+}
+const temp = (): string => mkdtempSync(join(tmpdir(), 'factory-release-'));
+function git(cwd: string, ...args: string[]): string {
+  const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(r.stderr);
+  return r.stdout.trim();
+}
+
+describe('the release scripts', () => {
+  it('uses bash with pipefail', () => {
+    expect(wf.defaults).toEqual({ run: { shell: 'bash' } });
+  });
+
+  it('stops for a tag on a commit that is not on main', () => {
+    const d = temp();
+    git(d, 'init', '-q', '-b', 'main');
+    git(d, 'commit', '-q', '--allow-empty', '-m', 'one');
+    git(d, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    expect(runStep(step(build, 'on-main'), d).status).toBe(0);
+    git(d, 'commit', '-q', '--allow-empty', '-m', 'two');
+    const r = runStep(step(build, 'on-main'), d);
+    expect(r.status).toBe(1);
+    expect(r.out).toContain('is not on main');
+  });
+
+  describe('stops unless the newest completed ci run on main succeeded', () => {
+    const run = (over: Record<string, string> = {}): Record<string, string> => ({ head_branch: 'main', event: 'workflow_dispatch', status: 'completed', conclusion: 'success', created_at: '2026-12-20T10:00:00Z', ...over });
+    const later = { created_at: '2026-12-21T10:00:00Z' };
+    function check(runs: Record<string, string>[] | null): { status: number | null; out: string; args: string; sha: string } {
+      const d = temp();
+      git(d, 'init', '-q', '-b', 'main');
+      git(d, 'commit', '-q', '--allow-empty', '-m', 'one');
+      const bin = join(d, 'bin');
+      mkdirSync(bin);
+      writeFileSync(join(d, 'runs.json'), JSON.stringify({ workflow_runs: runs ?? [] }));
+      // A gh that records its arguments and answers with runs.json, or fails as for a refused request.
+      writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho "$@" > '${d}/args'\n${runs === null ? 'exit 1' : `cat '${d}/runs.json'`}\n`);
+      chmodSync(join(bin, 'gh'), 0o755);
+      const r = runStep(step(build, 'ci-green'), d, { PATH: `${bin}:${process.env['PATH']}`, RUNNER_TEMP: d, GITHUB_REPOSITORY: 'o/r' });
+      return { ...r, args: readFileSync(join(d, 'args'), 'utf8'), sha: git(d, 'rev-parse', 'HEAD') };
+    }
+
+    it('passes for a green run, asked for the tagged commit', () => {
+      const r = check([run()]);
+      expect(r.status, r.out).toBe(0);
+      expect(r.args).toContain(`repos/o/r/actions/workflows/ci.yml/runs?head_sha=${r.sha}`);
+    });
+
+    it('looks at the newest completed run only', () => {
+      expect(check([run(), run({ ...later, conclusion: 'failure' })]).status).toBe(1);
+      expect(check([run({ conclusion: 'failure' }), run(later)]).status).toBe(0);
+      expect(check([run(), run({ ...later, status: 'in_progress', conclusion: '' })]).status).toBe(0);
+    });
+
+    it.each([
+      ['a failed run', [run({ conclusion: 'failure' })]],
+      ['a cancelled run', [run({ conclusion: 'cancelled' })]],
+      ['a pull_request run only', [run({ event: 'pull_request' })]],
+      ['a run of another branch only', [run({ head_branch: 'topic' })]],
+      ['no run', []],
+      ['a refused request', null],
+    ])('stops for %s', (_, runs) => {
+      expect(check(runs).status).toBe(1);
+    });
+  });
+
+  it('writes the file under its release name with its sha256, and the publish job stops when the file differs', () => {
+    const d = temp();
+    const bin = join(d, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'npm'), `#!/bin/sh\nprintf package > "$3/adaptive-software-factory-1.2.0.tgz"\n`);
+    chmodSync(join(bin, 'npm'), 0o755);
+    const env = { PATH: `${bin}:${process.env['PATH']}`, RUNNER_TEMP: d, TAG: 'v1.2.0' };
+    const packed = runStep(step(build, 'pack'), d, env);
+    expect(packed.status, packed.out).toBe(0);
+    const release = join(d, 'release');
+    expect(readFileSync(join(release, 'factory-1.2.0.tgz.sha256'), 'utf8')).toBe(`${createHash('sha256').update('package').digest('hex')}  factory-1.2.0.tgz\n`);
+    expect(existsSync(join(release, 'adaptive-software-factory-1.2.0.tgz'))).toBe(false);
+    // The publish job downloads into ./release.
+    expect(runStep(step(publish, 'checksum'), d, env).status).toBe(0);
+    writeFileSync(join(release, 'factory-1.2.0.tgz'), 'changed');
+    expect(runStep(step(publish, 'checksum'), d, env).status).toBe(1);
+  });
+});

@@ -97,7 +97,7 @@ Out of scope: `environments`, `ci`, `clientCi`, deploy targets, model defaults (
 | `poetry.lock` | `python` | `pipx run poetry install` | `pipx run poetry run pytest` | |
 | `uv.lock` | `python` | `pipx run uv sync` | `pipx run uv run pytest` | |
 | `requirements.txt` | `python` | `python3 -m pip install -r requirements.txt`, and `-r` for each of `requirements-dev.txt`, `dev-requirements.txt`, `requirements-test.txt` | `python3 -m pytest` | |
-| `pyproject.toml` or `setup.py` | `python` | `python3 -m pip install -e .` (warns to add pytest when the file does not mention it) | `python3 -m pytest` | |
+| `pyproject.toml` or `setup.py` | `python` | `python3 -m pip install -e .`; `-e ".[<extra>]"` when pytest is only in an extra of `[project.optional-dependencies]` (`test`, `tests`, `testing`, `dev`, else the first in the file). Warns to add pytest when it is only in `[dependency-groups]` (`--group` needs pip 25.1, `ubuntu-latest` has 24.0) or listed nowhere | `python3 -m pytest` | |
 | `go.mod` | `go` | `go mod download` | `go test ./...` | `go build ./...` |
 | `Cargo.toml` | `rust` | `cargo fetch` | `cargo test` | `cargo build` |
 | `mvnw` / `pom.xml` | `java` | | `sh mvnw -B test` / `mvn -B test` | |
