@@ -6,6 +6,7 @@ import { createEvidenceFolder, writeEvidence, type EvidenceFolder } from '../src
 import { recordCheckpoint, requiredCheckpointsBefore } from '../src/checkpoints/checkpoints.js';
 import { requiredEvidence, verifyEvidence } from '../src/evidence/verify.js';
 import type { Gate, Tier } from '../src/config/schema.js';
+import { parseCost } from '../src/evidence/cost.js';
 
 let dir: string;
 beforeEach(() => {
@@ -65,11 +66,27 @@ describe('verifyEvidence', () => {
     writeFileSync(join(f.root, 'spec.md'), '');
     expect(verifyEvidence(f, 'low', []).missing).toEqual(['spec.md']);
   });
+  it('cost.json with or without a list of runs verifies', () => {
+    for (const body of ['{"costUsd":1}', '{"costUsd":1,"runs":[{"stage":"build","model":null,"costUsd":1}]}']) {
+      const f = fill('low');
+      writeFileSync(join(f.root, 'cost.json'), body);
+      expect(verifyEvidence(f, 'low', []).missing, body).toEqual([]);
+      expect(parseCost(body).costUsd).toBe(1);
+    }
+  });
   it('cost.json null or non-numeric is incomplete', () => {
     for (const body of ['{"costUsd":null}', '{"costUsd":"x"}', '{}', '{bad']) {
       const f = fill('low');
       writeFileSync(join(f.root, 'cost.json'), body);
       expect(verifyEvidence(f, 'low', []).missing).toEqual(['cost.json']);
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
+  it('cost.json with a broken runs list is incomplete', () => {
+    for (const body of ['{"costUsd":1,"runs":{}}', '{"costUsd":1,"runs":[{"stage":"","model":null,"costUsd":1}]}', '{"costUsd":1,"runs":[{"stage":"build","model":null,"costUsd":-1}]}']) {
+      const f = fill('low');
+      writeFileSync(join(f.root, 'cost.json'), body);
+      expect(verifyEvidence(f, 'low', []).missing, body).toEqual(['cost.json']);
       rmSync(f.root, { recursive: true, force: true });
     }
   });

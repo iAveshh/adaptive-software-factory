@@ -30,7 +30,8 @@ export function validateEvidenceName(name: string): string {
 
 /**
  * The agent that runs and how it signs in, as meta.json records it (never a secret name or URL). With no CI agent the
- * CI-written meta.json records harness and auth as null (a local run writes its own).
+ * CI-written meta.json records harness and auth as null (a local run writes its own). `model` is the model at the
+ * change's start; the model of each run is in cost.json's `runs`.
  */
 export function metaSignIn(cfg: FactoryConfig): { harness: Harness | null; auth: AuthKind | null; model?: string } {
   if (!hasCiAgent(cfg)) return { harness: null, auth: null };

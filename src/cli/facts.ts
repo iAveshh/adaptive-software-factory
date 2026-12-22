@@ -1,6 +1,8 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { addRuns, parseCost, type CostRecord } from '../evidence/cost.js';
 import { writeEvidence } from '../evidence/folder.js';
+import { runModel } from '../review/level.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { getAdapter } from '../harness/index.js';
@@ -10,7 +12,7 @@ import { raiseOnly } from '../risk/tier.js';
 import { deriveFacts, later, type FactsInput } from '../gates/facts.js';
 import { ghClient as ghClientFor } from './stage.js';
 import { parseCommits } from './ci.js';
-import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, parseTier, required, requireInitialised, tierFromMeta, UsageError } from './context.js';
+import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, parseTier, required, requireInitialised, tierFlag, tierFromMeta, UsageError } from './context.js';
 
 /**
  * Last-modified time of spec/plan: the last commit's committer date, or the later of that and the file mtime when
@@ -137,9 +139,12 @@ function describeRun(text: string): string {
 }
 
 export async function costRecord(argv: string[]): Promise<number> {
-  const v = parse(argv, { ...COMMON_OPTS, from: { type: 'string' } });
+  const v = parse(argv, { ...COMMON_OPTS, from: { type: 'string' }, stage: { type: 'string' }, tier: { type: 'string' } });
   const folder = folderFor(v);
   const from = required(v, 'from');
+  const stage = typeof v['stage'] === 'string' ? v['stage'] : undefined;
+  if (stage !== undefined && !/^[a-z][a-z-]{0,39}$/.test(stage)) throw new UsageError(`--stage must be a stage name, not ${JSON.stringify(stage)}`);
+  const tier = tierFlag(v['tier']);
   requireInitialised(folder);
   const cfg = config(v);
   const adapter = getAdapter(cfg.harness);
@@ -153,29 +158,25 @@ export async function costRecord(argv: string[]): Promise<number> {
   if (run.isError && !(reports && run.costUsd !== null)) throw new Blocked('run result is an error; cost not recorded');
   // A harness without cost reporting (Copilot) records 0 and reported:false; summing keeps reported:false unless some run reported.
   if (reports && run.costUsd === null) throw new Blocked('run result has no cost; cost not recorded');
-  let prior = 0;
-  let priorReported = true;
-  let hadPrior = false;
+  let prior: CostRecord | null = null;
   const costPath = join(folder.root, 'cost.json');
   if (existsSync(costPath)) {
-    let c: { costUsd?: unknown; reported?: unknown } | null | undefined;
     try {
-      c = JSON.parse(readFileSync(costPath, 'utf8')) as typeof c;
-    } catch {
-      c = undefined;
+      prior = parseCost(readFileSync(costPath, 'utf8'));
+    } catch (e) {
+      const m = (e as Error).message;
+      throw new Blocked(m, [m]);
     }
-    const v = c?.costUsd;
-    const rep = c?.reported;
-    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || (rep !== undefined && typeof rep !== 'boolean')) {
-      throw new Blocked('cost.json is corrupt', ['cost.json is corrupt']);
-    }
-    prior = v;
-    priorReported = rep !== false;
-    hadPrior = true;
   }
-  const total = Math.round((prior + (reports ? (run.costUsd as number) : 0)) * 1e6) / 1e6;
-  const reported = reports || (hadPrior && priorReported);
-  writeEvidence(folder, 'cost.json', JSON.stringify(reported ? { costUsd: total } : { costUsd: total, reported: false }), secretValuesFrom());
+  const model = stage === undefined ? null : (runModel(cfg, cfg.harness, stage, tier) ?? null);
+  const next = addRuns(prior, [{ stage: stage ?? '', model, costUsd: reports ? run.costUsd : null }], reports);
+  // Without --stage the cost is added to the total only, and a list that is there stays as it is.
+  if (stage === undefined) {
+    delete next.runs;
+    if (prior?.runs !== undefined) next.runs = prior.runs;
+  }
+  const total = next.costUsd;
+  writeEvidence(folder, 'cost.json', JSON.stringify(next), secretValuesFrom());
   if (run.isError) throw new Blocked(`run result is an error; its cost was recorded (total ${total} USD)`);
   process.stdout.write(`${total}\n`);
   return 0;
