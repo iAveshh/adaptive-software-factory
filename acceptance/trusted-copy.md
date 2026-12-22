@@ -48,7 +48,7 @@ Ticket A is trial issue 127, pull request 130. Ticket B is trial issue 128, pull
 | TC7 | Pass | run 51152437116: `FX-REWROTE app-late 7`, then the real CLI recorded the cost and review round 1 (7 of 7 criteria; `ai-review.json` of the round: 5 end-to-end checks passed, 0 failed). The second look had nothing to check, so its agent did not start. The reviewer raised one decision for a person: whether the test script is expected. An earlier try (run 51109726233) ended at the reviewer's time limit |
 | TC8 | Not run | ticket B waits for a person: the AI reviewer raised a second decision there (run 51189009755), about the extra logging of the test script. Ticket A cannot show it: a change deploys once (run 51194322838 ended at "done"). The offline tests cover the deploy step |
 
-Cost recorded in `cost.json`: 1.67 USD for ticket A, 3.35 USD for ticket B (with the licence this is an estimate, not a bill). The runs that failed or were thrown away are not in it.
+Cost recorded in `cost.json`: 2.74 USD for ticket A, 6.35 USD for ticket B (with the licence this is an estimate, not a bill). The runs that failed or were thrown away are not in it.
 
 ### Found on the way
 
