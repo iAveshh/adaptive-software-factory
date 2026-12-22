@@ -1411,24 +1411,42 @@ evidence_times() {
 }
 # The client's CI: CI_COMMITS (comma-separated, newest first, at most 50): the first-parent commits of the remote tip that
 # carry the tip's CODE SIG, up to the first commit with other code. So an evidence-only factory commit, or a person's empty
-# commit that starts the client's CI, keeps the checks of the code they were made for.
+# commit that starts the client's CI, keeps the checks of the code they were made for. A commit the factory made (a Factory-*
+# trailer, or a subject starting "factory: " or "format: ") is listed as <sha>:f: its green run never clears a failure, only
+# a report on a commit without that marker does (src/checks/state.ts). The marker is read from the message, so a commit
+# the builder agent pushes itself (no trailer) counts as ordinary.
 ci_commits() {
-  local c s list=""
+  local c s m first list=""
   CI_COMMITS=""
   while IFS= read -r c; do
     [[ "$c" =~ ^[0-9a-f]{40}$ ]] || continue
     s="$(code_sig "$c")" || break
     [ "$s" = "$TIP_CODE" ] || break
+    m="$(fgit log -1 --format=%B "$c" 2> /dev/null || true)"
+    IFS= read -r first <<< "$m" || true
+    if printf '%s\n' "$m" | grep -Eq '^Factory-[A-Za-z-]+: ' || [[ "$first" =~ ^(factory|format):\  ]]; then c="$c:f"; fi
     list="$list,$c"
   done < <(fgit rev-list --first-parent --max-count=50 refs/remotes/tip --not "$BASE_SHA" 2> /dev/null || true)
   CI_COMMITS="\${list#,}"
 }
-# CI_ROUNDS: the Factory-Ci-Fix claims on this change's own commits (every claim counts, also two for one code). In local
-# mode no round is automatic: 2 means the rounds are used up, so the stage is await-ci and /factory fix runs the round.
+# CI_ROUNDS: the Factory-Ci-Fix claims on this change's own commits (every claim counts, also two for one code; a round that
+# ran on the current code and left it unchanged makes it 2, see below). In local mode no round is automatic: 2 means the rounds are used up, so the stage is await-ci and /factory fix runs the round.
 ci_rounds() {
   CI_ROUNDS="$(fgit log --format=%B refs/remotes/tip --not "$BASE_SHA" 2> /dev/null | grep -Ec '^Factory-Ci-Fix: [0-9a-f]{64}$' || true)"
   [[ "$CI_ROUNDS" =~ ^[0-9]{1,6}$ ]] || CI_ROUNDS=2
   if [ "$CI_ROUNDS" -gt 99 ]; then CI_ROUNDS=99; fi
+  # A round that ran on this very code and left it unchanged is not repeated by the next event. Its proof is the builder's
+  # evidence commit after the claim (the first "ai-fix" one; later ones belong to later runs) with the same code. A claim
+  # without one never got its builder run or its evidence, also when other commits came after it: that round is retried.
+  local hit c
+  if [[ "$TIP_CODE" =~ ^[0-9a-f]{64}$ ]]; then
+    while IFS= read -r hit; do
+      [ -n "$hit" ] || continue
+      c=""
+      IFS= read -r c < <(fgit log --topo-order --reverse --format=%H --grep="^factory: evidence for $ID (ai-fix)\\$" "$hit..refs/remotes/tip" --not "$BASE_SHA" 2> /dev/null || true) || true
+      if [ -n "$c" ] && [ "$(code_sig "$c")" = "$TIP_CODE" ]; then CI_ROUNDS=2; break; fi
+    done < <(fgit log --format=%H --grep="^Factory-Ci-Fix: $TIP_CODE\\$" refs/remotes/tip --not "$BASE_SHA" 2> /dev/null || true)
+  fi
   if [ -n "\${LOCAL_MODE:-}" ]; then CI_ROUNDS=2; fi
 }
 # High tier: the commits PR reviews were made on (REST commit_id) whose CODE SIG equals TIP_CODE, comma-separated in
@@ -3611,6 +3629,7 @@ function ciFunctions(ai: AiReviewRender | null): string {
 CI_JOB_SECONDS=${ai === null ? 3600 : 5400}
 CI_WAITED=no
 CI_FIX_RUN=""
+CI_FIX_SIG=""
 CI_REREAD=""
 VERIFY_RAN=""
 CI_WAIT_MIN="$(tcli validate-config --ci-wait-minutes --config "$FACTORY_CONFIG" 2> /dev/null || echo 0)"
@@ -3667,6 +3686,15 @@ function ciArms(ai: AiReviewRender | null): string {
       continue
       ;;
     ci-fix)
+      # A round that fixed nothing (the code is the one the round was claimed for) ends at await-ci: a second round on the same
+      # code would do the same. The comment says the factory does not try again (rounds used up). ci_rounds reads this from the
+      # round's evidence commit; CI_FIX_SIG is only a backstop for when the persist made no commit.
+      if [ -n "$CI_FIX_SIG" ] && [ "$CI_FIX_SIG" = "$TIP_CODE" ]; then
+        echo "::notice::the fix round changed no code; this run ends at await-ci"
+        gate ci --code "\${TIP_CODE:-unknown}" --commits "$CI_COMMITS" --rounds 2 --waited "$CI_WAITED"
+        DONE=1
+        break
+      fi
       # The client's CI failed on the verified code: one fix round of the builder, with the failed checks as a file. It starts
       # only with 20 minutes of job time left (the fix, its verify and the checks need them); else this run ends at await-ci
       # and the next run fixes, and no round is spent.
@@ -3695,6 +3723,7 @@ function ciArms(ai: AiReviewRender | null): string {
       fi
       # Exactly what a person's /factory fix sets (cmd_pending): the stage ai-fix without review replies, the note, the input
       # folder with ci-results.md; the builder skill. After the run these are reset (CI_FIX_RUN).
+      CI_FIX_SIG="$TIP_CODE"
       STAGE=ai-fix
       HUMAN_FIX=1
       CMD_NOTE=${shellQuote(COMMAND_NOTES['ci-fix'])}
@@ -3732,7 +3761,11 @@ if [ "$STAGE" = done ] && [ -n "\${PREDEPLOY:-}" ]; then
 fi
 if [ "$STAGE" != deploy ]; then
   echo "::error::next-stage is $STAGE, not deploy; refusing"
-  exit 1
+${ci ? `  # The client's CI is the reason: say so on the pull request, once per code and case. This job never waits: with
+  # CI_WAITED=yes a running or missing check reads as await-ci, never ci, and gets the running or not-started comment. It
+  # starts no fix round, so a failure gets the "failed" comment (--rounds 2).
+  case "$STAGE" in ci-fix | await-ci) tcli gate --repo "$GITHUB_REPOSITORY" --pr "$PR" --requesters "" --id "$ID" --tier "$TIER" --config "$FACTORY_CONFIG" --kind ci --code "\${TIP_CODE:-unknown}" --commits "$CI_COMMITS" --rounds 2 --waited yes \${LOCAL_MODE:+--local} || echo "::warning::the CI comment could not be posted" ;; esac
+` : ''}  exit 1
 fi
 tcli evidence verify --change "$ID" --exclude deploy.json --config "$FACTORY_CONFIG"
 `;

@@ -217,11 +217,11 @@ export async function postGate(gh: GateClient, g: GateInput, warn: (m: string) =
           text = `Your CI failed on the verified code: ${list}. The builder gets fix round ${round} of ${CI_FIX_ROUNDS} with the check names, results and annotations (no logs).`;
         } else {
           kind = 'failed';
-          text = `Your CI failed on the verified code: ${list}. The factory does not try again by itself. A person decides: comment \`/factory fix <what to do>\`, or push a fix (re-running the check on the same commit does not clear it; a new commit is needed).`;
+          text = `Your CI failed on the verified code: ${list}. The factory does not try again by itself. A person decides: comment \`/factory fix <what to do>\`, or push a fix (re-running the check on the same commit does not clear it; a new commit is needed). A commit whose subject starts \`factory: \` or \`format: \`, or that has a \`Factory-*\` line, counts as the factory's and does not clear it either.`;
         }
       } else if (ci.state === 'pending') {
         kind = 'running';
-        text = `The required checks ${names(ci.checks.filter((c) => c.result !== 'pass'))} are still running after ${ci.waitMinutes} minutes. Comment \`/factory\` when they have finished.`;
+        text = `The required checks ${names(ci.checks.filter((c) => c.result !== 'pass'))} have not finished (the factory's run waits at most ${ci.waitMinutes} minutes for them). Comment \`/factory\` when they have finished.`;
       } else {
         kind = 'not-started';
         text = `Verified. Waiting for your own CI: the required checks ${names(ci.checks.filter((c) => c.result === 'missing'))} have not started on this code. The factory's pushes do not start GitHub Actions workflows: push an empty commit to this branch, or close and reopen the pull request (onboarding, prerequisite 5); the run that push starts reads the checks. If your CI is another system, comment \`/factory\` when it has finished. A check whose workflow runs only for certain paths never starts when the change touches none of them: leave such a check out of \`ci.requiredChecks\`.`;
