@@ -63,7 +63,7 @@ export const SETTINGS: readonly Setting[] = [
   ...list('Commands', [
     ['stack.language', REQUIRED, 'The main language of the project, which for now only decides the default package registry of `network`.', { ...BOTH, example: 'python' }],
     ['stack.testCommand', REQUIRED, 'The command that runs your tests, which the factory runs itself after each build.', { ...BOTH, example: 'npm test' }],
-    ['stack.installCommand', 'not set', 'The command that installs dependencies before the agent starts, run without any secret.', { ...R, example: 'npm ci' }],
+    ['stack.installCommand', 'not set', 'The command that installs dependencies before the agent starts, run without any secret; whatever it writes in the repository must be in `.gitignore` or committed, or the deploy refuses.', { ...R, example: 'npm ci' }],
     ['stack.buildCommand', 'not set', 'A build command the factory runs after the tests.', { ...R, example: 'npm run build' }],
     ['stack.formatCommand', 'not set', 'Your formatter, which the factory runs on the files a change touches (the agent never runs it).', { ...R, example: 'npm run format' }],
     ['stack.tools.python', 'not set (the runner image\'s version)', 'The Python version to install, in quotes.', { ...R, example: '"3.12"' }],

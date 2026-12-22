@@ -348,11 +348,34 @@ describe('factory settings', () => {
     ['API_KEY=abc123def deploy', 'API_KEY=*** deploy'],
     ['deploy password=\'hunter2x\' now', 'password=*** now'],
     ['curl "https://x/?access_token=abc123def&a=1"', 'access_token=***&a=1'],
+    ['deploy --token abc123def --now', '--token *** --now'],
+    ['deploy --password "hunter2x" now', '--password *** now'],
+    ["deploy --secret 'hunter2x'", '--secret ***'],
+    ['deploy --api-key abc123def', '--api-key ***'],
+    ['deploy --client-secret abc123def', '--client-secret ***'],
+    ['docker login -u admin -p hunter2x registry.example.com', 'docker login -u admin -p *** registry.example.com'],
+    ['curl -H "X-Api-Key: abc123def" https://x', '-H X-Api-Key: *** https://x'],
+    ["curl --header 'X-Auth-Token:abc123def' https://x", 'X-Auth-Token:***'],
+    ['git clone https://abc123def@github.com/o/r.git', 'https://***@github.com/o/r.git'],
+    ['git clone https://u:hunter2x@abc123def@h.example.com/r', 'https://u:***@h.example.com/r'],
   ])('masks a password written inside a command: %s', async (command, shownAs) => {
     const r = await run({ ...clean(), deploy: { adapter: 'command', command, environment: 'staging' } });
     const line = r.out.split('\n').find((l) => l.startsWith('  deploy.command: '))!;
     expect(line.replaceAll('\\"', '')).toContain(shownAs.replaceAll('"', ''));
     expect(r.out).not.toMatch(/hunter2x|abc123def/);
+  });
+
+  it.each([
+    'mkdir -p dist && mvn -pl core -am package',
+    'docker login --password-stdin ghcr.io && mkdir -p dist',
+    'deploy --token $TOKEN --password "${PASSWORD}" --secret ${SECRET} --api-key \'$KEY\'',
+    'docker login -u admin -p $TOKEN && docker login -p "${TOKEN}"',
+    'curl -H "X-Api-Key: $KEY" -H "X-Api-Token: ${TOKEN}" -H "Accept: application/json" https://x',
+    'git clone https://$TOKEN@github.com/o/r.git https://${TOKEN}@h/r https://u:${PASSWORD}@h/r',
+    'deploy --token-file t.txt https://example.com?mail=a@b.example.com',
+  ])('leaves what holds no password readable: %s', async (command) => {
+    const r = await run({ ...clean(), deploy: { adapter: 'command', command, environment: 'staging' } });
+    expect(r.out).toContain(`  deploy.command: ${JSON.stringify(command)}\n`);
   });
 
   it('does not mask what is no password', async () => {

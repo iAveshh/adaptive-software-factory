@@ -112,7 +112,7 @@ stack:
 |---|---|---|---|
 | `stack.language` | The main language of the project, which for now only decides the default package registry of `network`. Example: `python`. | none (required) | yes |
 | `stack.testCommand` | The command that runs your tests, which the factory runs itself after each build. Example: `npm test`. | none (required) | yes |
-| `stack.installCommand` | The command that installs dependencies before the agent starts, run without any secret. Example: `npm ci`. | not set | yes |
+| `stack.installCommand` | The command that installs dependencies before the agent starts, run without any secret; whatever it writes in the repository must be in `.gitignore` or committed, or the deploy refuses. Example: `npm ci`. | not set | yes |
 | `stack.buildCommand` | A build command the factory runs after the tests. Example: `npm run build`. | not set | yes |
 | `stack.formatCommand` | Your formatter, which the factory runs on the files a change touches (the agent never runs it). Example: `npm run format`. | not set | yes |
 | `stack.tools.python` | The Python version to install, in quotes. Example: `"3.12"`. | not set (the runner image's version) | yes |

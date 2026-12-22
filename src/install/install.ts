@@ -329,6 +329,40 @@ function stackWarnings(found: DetectedStack | null): string[] {
   return [`factory.yaml: stack commands were guessed from ${oneLine(found.from)}${also}; check them`, ...(warning === undefined ? [] : [`factory.yaml: ${warning}`])];
 }
 
+/** git's own answer about one path; false also when it cannot answer (not a repository, no git). */
+function gitIgnores(root: string, path: string): boolean {
+  try {
+    // Without the global ignore file of the person installing: the runner that deploys does not have it.
+    execFileSync('git', ['-C', root, '-c', 'core.excludesFile=/dev/null', 'check-ignore', '-q', '--no-index', '--', path], { stdio: 'ignore', timeout: 15_000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The deploy job runs the install command and then refuses a file git does not know (deploy_tree_ok in
+ * src/ci/script.ts): what a guessed command leaves in the project must be ignored or committed.
+ */
+function installLeftovers(root: string, command: string | undefined): string[] {
+  if (command === undefined) return [];
+  const has = (name: string): boolean => existsSync(join(root, name));
+  const refuses = 'the install command creates it, and a deploy refuses files git does not know';
+  const ignore = (pattern: string, ...samples: string[]): string[] =>
+    samples.every((p) => gitIgnores(root, p)) ? [] : [`add ${pattern} to .gitignore: ${refuses}`];
+  const commit = (file: string): string[] => (has(file) || gitIgnores(root, file) ? [] : [`commit ${file}: ${refuses}`]);
+
+  if (command.endsWith('pip install -e .')) return ignore('*.egg-info/', 'x.egg-info/PKG-INFO', ...(has('src') ? ['src/x.egg-info/PKG-INFO'] : []));
+  if (/^(npm|yarn|npx --yes (pnpm@10|corepack yarn)) /.test(command)) {
+    // `npm install` is guessed only without a lock file, and always writes one.
+    return [...ignore('node_modules/', 'node_modules/x'), ...(command === 'npm install' ? [`commit package-lock.json: ${refuses}`] : [])];
+  }
+  if (command === 'dotnet restore') return ignore('obj/', 'obj/x');
+  if (command.startsWith('composer install')) return [...ignore('vendor/', 'vendor/x'), ...commit('composer.lock')];
+  if (command === 'cargo fetch') return commit('Cargo.lock');
+  return [];
+}
+
 /** The `stack:` block: the detected commands, or a placeholder that validate-config refuses. */
 function stackBlock(found: DetectedStack | null): string {
   const note = found === null ? '' : `  # found from ${oneLine(found.from)}; check it`;
@@ -514,7 +548,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
     }
     const stack = detectStack(root);
     const text = scaffold(opts.client, opts.harness, auth, opts.model, branch, shipped, stack);
-    result.warnings.push(...stackWarnings(stack));
+    result.warnings.push(...stackWarnings(stack), ...installLeftovers(root, stack?.installCommand));
     if (found === undefined) result.warnings.push("factory.yaml: could not find the default branch, wrote 'main'; check codeHost.defaultBranch or re-run with --default-branch");
     const parsed = parseYaml(text) as { agents: Record<string, unknown>[] } & Record<string, unknown>;
     if (opts.harness === 'copilot') {

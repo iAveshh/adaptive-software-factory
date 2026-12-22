@@ -1122,3 +1122,79 @@ describe('installFactory: stack commands come from the project', () => {
     expect(installFactory(base(d)).next.at(-1)).toBe(last);
   });
 });
+
+// The deploy refuses a file git does not know, so the install says what a guessed install command leaves behind.
+describe('installFactory: what the guessed install command leaves that git does not ignore', () => {
+  const REFUSES = 'and a deploy refuses files git does not know';
+  const add = (p: string) => `add ${p} to .gitignore: the install command creates it, ${REFUSES}`;
+  const commit = (f: string) => `commit ${f}: the install command creates it, ${REFUSES}`;
+  function project(files: Record<string, string>, git = true): string {
+    const d = git ? repo('left') : mkdtempSync(join(tmp, 'left-nogit-'));
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(join(d, name, '..'), { recursive: true });
+      writeFileSync(join(d, name), text);
+    }
+    return d;
+  }
+  const left = (d: string): string[] => installFactory(base(d)).warnings.filter((w) => w.endsWith(REFUSES));
+  const PYPROJECT = { 'pyproject.toml': '# pytest\n' };
+
+  it.each<[string, Record<string, string>, string[]]>([
+    ['pip install -e .', PYPROJECT, [add('*.egg-info/')]],
+    ['pip install -e . with only the root egg-info ignored and a src folder', { ...PYPROJECT, '.gitignore': '/*.egg-info/\n', 'src/a.py': '' }, [add('*.egg-info/')]],
+    ['npm with a lock file', { 'package.json': '{}', 'package-lock.json': '{}' }, [add('node_modules/')]],
+    ['npm without a lock file', { 'package.json': '{}' }, [add('node_modules/'), commit('package-lock.json')]],
+    ['npm without a lock file, the lock file ignored: still said', { 'package.json': '{}', '.gitignore': 'node_modules/\npackage-lock.json\n' }, [commit('package-lock.json')]],
+    ['yarn', { 'package.json': '{}', 'yarn.lock': '' }, [add('node_modules/')]],
+    ['pnpm', { 'package.json': '{}', 'pnpm-lock.yaml': '' }, [add('node_modules/')]],
+    ['dotnet restore', { 'App.csproj': '' }, [add('obj/')]],
+    ['composer without a lock file', { 'composer.json': '{}' }, [add('vendor/'), commit('composer.lock')]],
+    ['composer with a lock file', { 'composer.json': '{}', 'composer.lock': '{}' }, [add('vendor/')]],
+    ['cargo without a lock file', { 'Cargo.toml': '' }, [commit('Cargo.lock')]],
+    ['cargo with a lock file', { 'Cargo.toml': '', 'Cargo.lock': '' }, []],
+    ['go', { 'go.mod': '' }, []],
+    ['requirements.txt', { 'requirements.txt': '' }, []],
+  ])('%s', (_name, files, expected) => {
+    expect(left(project(files))).toEqual(expected);
+  });
+
+  it.each<[string, Record<string, string>]>([
+    ['egg-info, also under src', { ...PYPROJECT, '.gitignore': '*.egg-info/\n', 'src/a.py': '' }],
+    ['node_modules', { 'package.json': '{}', 'package-lock.json': '{}', '.gitignore': 'node_modules/\n' }],
+    ['obj', { 'App.csproj': '', '.gitignore': '[Oo]bj/\n' }],
+    ['vendor and an ignored composer.lock', { 'composer.json': '{}', '.gitignore': '/vendor/\ncomposer.lock\n' }],
+    ['an ignored Cargo.lock', { 'Cargo.toml': '', '.gitignore': 'Cargo.lock\n' }],
+  ])('says nothing when git ignores it: %s', (_name, files) => {
+    const d = project(files);
+    expect(left(d)).toEqual([]);
+    expect(read(d, '.gitignore')).toBe(files['.gitignore']);
+  });
+
+  it('does not write a .gitignore', () => {
+    const d = project({ 'package.json': '{}' });
+    installFactory(base(d));
+    expect(existsSync(join(d, '.gitignore'))).toBe(false);
+  });
+
+  it('still says it when the target is not a git repository (git cannot answer)', () => {
+    expect(left(project({ 'App.csproj': '', '.gitignore': 'obj/\n' }, false))).toEqual([add('obj/')]);
+  });
+
+  it("does not count the installing person's own global ignore file: the runner does not have it", () => {
+    const own = mkdtempSync(join(tmp, 'global-'));
+    writeFileSync(join(own, 'ignore'), 'obj/\n');
+    writeFileSync(join(own, 'config'), `[core]\n\texcludesFile = ${join(own, 'ignore')}\n`);
+    vi.stubEnv('GIT_CONFIG_GLOBAL', join(own, 'config'));
+    try {
+      expect(left(project({ 'App.csproj': '' }))).toEqual([add('obj/')]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('says nothing with an existing factory.yaml: the command is not a guess', () => {
+    const d = project({ 'package.json': '{}' });
+    installFactory(base(d));
+    expect(left(d)).toEqual([]);
+  });
+});
