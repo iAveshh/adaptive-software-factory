@@ -888,6 +888,51 @@ env > "$DIR/env"`);
     expect(r2.err).toContain('could not add the label factory:local to #7: label not found. Create it once with: gh label create factory:local --repo o/r');
   }, 60_000);
 
+  describe('the Claude Code a model needs', () => {
+    const M = 'claude-sonnet-5-6';
+    const modelArg = (s: Scn): string => readFileSync(join(s.dir, 'args'), 'utf8').match(/^--model\n(.*)$/m)![1]!;
+    const refused = async (s: Scn, over: Partial<RunOptions> = {}, version = '2.1.353'): Promise<void> => {
+      s.env['CLAUDE_VERSION'] = version;
+      const gh = fakeGh();
+      const r = await run(s, over, gh);
+      expect(r.code).not.toBe(0);
+      expect(r.err).toContain(`claude ${version} is older than 2.1.354, which ${M} needs: run \`claude update\``);
+      expect(s.ran()).toBe(false);
+      // Before the label, so CI is not told the change runs locally.
+      expect(gh.calls).toEqual([]);
+      expect(s.remoteTip(BR)).toBeNull();
+    };
+
+    it('--model with an old CLI stops before the agent starts', async () => {
+      await refused(scenario('need-flag', DRAFT_SPEC), { model: M });
+    }, 60_000);
+    it('model, localModel and agents[].model are checked the same way', async () => {
+      await refused(scenario('need-model', DRAFT_SPEC, { yaml: (y) => `${y}model: ${M}\n` }));
+      await refused(scenario('need-local', DRAFT_SPEC, { yaml: (y) => `${y}localModel: ${M}\n` }));
+      await refused(scenario('need-agent', DRAFT_SPEC, { yaml: (y) => y.replace(/^harness: claude-code\n/m, `agents:\n  - harness: claude-code\n    auth: anthropic-key\n    model: ${M}\n`) }));
+    }, 60_000);
+    it('copilot in CI with model and claude-code locally checks the local claude', async () => {
+      await refused(scenario('need-mixed', DRAFT_SPEC, { yaml: (y) => `${y.replace(/^harness: claude-code\n/m, 'harness: copilot\nharnessVersion: "1.2.3"\n')}model: ${M}\n` }));
+    }, 60_000);
+    it('an equal version runs, also a pre-release of it, and an unknown model runs on an old one', async () => {
+      for (const [name, version, model] of [['need-equal', '2.1.354', M], ['need-pre', '2.1.354-beta.1', M], ['need-unknown', '2.1.319', 'claude-haiku-5-5']] as const) {
+        const s = scenario(name, DRAFT_SPEC);
+        s.env['CLAUDE_VERSION'] = version;
+        const r = await run(s, { model });
+        expect(r.code, r.err).toBe(0);
+        expect(modelArg(s)).toBe(model);
+      }
+    }, 120_000);
+    it('a version that cannot be read stops, as before', async () => {
+      const s = scenario('need-unreadable', DRAFT_SPEC);
+      s.env['CLAUDE_VERSION'] = 'unknown';
+      const r = await run(s, { model: M });
+      expect(r.code).not.toBe(0);
+      expect(r.err).toContain('claude did not run');
+      expect(s.ran()).toBe(false);
+    }, 60_000);
+  });
+
   describe('the local model', () => {
     const modelArg = (s: Scn): string | null => {
       const a = readFileSync(join(s.dir, 'args'), 'utf8').split('\n');
@@ -1413,6 +1458,21 @@ exit \${SL_EXIT:-0} ;; esac
       expect(args).toMatch(/--model\nclaude-opus-5-5/);
       expect(args).toContain('Review level: max.');
     }, 60_000);
+
+    it('ai-review: a reviewer or second-look model the local claude does not know stops before the reviewer', async () => {
+      for (const [name, extra] of [
+        ['need-review', '  levels:\n    balanced:\n      model: claude-sonnet-5-6\n'],
+        ['need-second', '  secondLook:\n    enabled: true\n    level: max\n  levels:\n    max:\n      model: claude-sonnet-5-6\n'],
+      ] as const) {
+        const s = scenario(name, REVIEWER, { yaml: (y) => `${AI_YAML(y)}${extra}` });
+        await verifiedBranch(s);
+        s.env['CLAUDE_VERSION'] = '2.1.353';
+        const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app([]));
+        expect(r.code).not.toBe(0);
+        expect(r.err).toContain('which claude-sonnet-5-6 needs');
+        expect(s.ran()).toBe(false);
+      }
+    }, 120_000);
 
     // levelByTier (C4): the change's tier is medium (the branch's meta.json).
     const LEVELS = '  levels:\n    max:\n      model: m-max\n    balanced:\n      model: m-bal\n';

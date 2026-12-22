@@ -321,3 +321,13 @@ describe('profile add', () => {
     rmSync(target, { recursive: true, force: true });
   });
 });
+
+describe('validate-config: model', () => {
+  it('warns, and passes, when model reaches both copilot in CI and claude-code locally', () => {
+    const yaml = readFileSync(FIXTURE, 'utf8').replace('harness: claude-code\n', 'harness: copilot\nharnessVersion: "1.2.3"\nlocalHarnesses: [claude-code]\nmodel: claude-sonnet-5-6\n');
+    writeFileSync(join(dir, 'factory.yaml'), yaml);
+    const r = run(['validate-config']);
+    expect(r.code, r.err).toBe(0);
+    expect(r.err).toContain('warning: model: claude-sonnet-5-6 goes to copilot in CI and to claude-code in local runs');
+  });
+});

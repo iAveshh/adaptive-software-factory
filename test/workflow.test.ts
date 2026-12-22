@@ -355,6 +355,7 @@ describe('sign-in drift: the workflow carries a fingerprint of agents[0] that fa
       expect(r.rc, r.out).toBe(1);
       expect(r.out).toContain('"ok":false');
       expect(r.out).toContain('re-run the factory install and commit the workflow');
+      expect(r.out).toContain('(model, agents or harness:');
     }
   });
 });

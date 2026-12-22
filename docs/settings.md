@@ -93,14 +93,15 @@ stack:
 
 | Setting | What it does | Default | Install again |
 |---|---|---|---|
+| `model` | The model every agent uses, unless a setting below names another. Example: `claude-sonnet-5-6`. | not set (each agent picks) | yes |
 | `agents[].harness` | The agent program that runs in CI: `claude-code` or `copilot` (`agents` takes one entry, or none for a team that runs agents on its own machines). | not set | yes |
 | `agents[].auth` | How the agent signs in (`anthropic-key`, `claude-licence`, `openrouter-key`, `openai-compatible`, `copilot-licence` or `copilot-org`), which decides the repository secret you need. | not set | yes |
-| `agents[].model` | The model the CI agent runs on; `openrouter-key` and `openai-compatible` require it. Example: `claude-haiku-5-5`. | not set (the harness picks) | yes |
+| `agents[].model` | The model the CI agent runs on; `openrouter-key` and `openai-compatible` require it. Example: `claude-haiku-5-5`. | not set (`model`, else the harness picks) | yes |
 | `agents[].version` | The exact Copilot CLI version CI installs; required for `copilot` and not used to install `claude-code`. Example: `1.2.3`. | not set | yes |
 | `agents[].baseUrl` | The https address of your own model endpoint, for `openai-compatible` only. Example: `https://llm.example.com/v1`. | not set | yes |
 | `agents[].secret` | The name of the repository secret that holds your endpoint key, for `openai-compatible` only. Example: `LLM_API_KEY`. | not set | yes |
 | `localHarnesses` | The agent programs members may run on their own machine with `factory run`, whose files the install also writes. Example: `["claude-code"]`. | [] | yes |
-| `localModel` | The model local runs use, unless `factory run --model` names another. Example: `claude-haiku-5-5`. | not set | no |
+| `localModel` | The model local runs use, unless `factory run --model` names another. Example: `claude-haiku-5-5`. | not set (`model`, else the harness picks) | no |
 | `harness` | The older way to name the agent: give this or `agents`, not both. | not set | yes |
 | `harnessVersion` | The older way to pin the Copilot CLI version, used together with `harness`. | not set | yes |
 | `advisor.enabled` | Lets the agent ask a second model for advice at checkpoints, when the sign-in supports it. | true | yes |
@@ -154,7 +155,7 @@ stack:
 | `aiReview.enabled` | A second agent reviews each change after it is verified, which costs more agent runs. | true when every agent that would review is claude-code, else false | yes |
 | `aiReview.depth` | The older name of the review level, where `thorough` means `max`. | balanced | no |
 | `aiReview.level` | How hard the reviewer looks: `low`, `balanced` or `max` (`max` runs two passes). | not set (balanced) | no |
-| `aiReview.model` | The model of the reviewer. Example: `claude-haiku-5-5`. | not set (the model of the agent) | no |
+| `aiReview.model` | The model of the reviewer. Example: `claude-haiku-5-5`. | not set (the model of the agent, which `model` sets) | no |
 | `aiReview.levels.low.model` | The reviewer model for reviews at level `low`. Example: `claude-haiku-5-5`. | not set | no |
 | `aiReview.levels.balanced.model` | The reviewer model for reviews at level `balanced`. Example: `claude-sonnet-5-6`. | not set | no |
 | `aiReview.levels.max.model` | The reviewer model for reviews at level `max`. Example: `claude-opus-5-5`. | not set | no |

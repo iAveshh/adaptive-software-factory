@@ -26,10 +26,11 @@ Consultant-side procedure. `factory install` runs from the factory repo against 
 The harness (which agent runs) and the sign-in (who pays) are set in `factory.yaml`:
 
 ```yaml
+# model: <model id>            # the model every agent uses
 agents:                        # exactly one entry
   - harness: claude-code       # claude-code | copilot
     auth: anthropic-key        # see the table
-    # model: <model id>        # optional unless the table says required
+    # model: <model id>        # only to give the CI agent another model than `model`
     # version: "1.2.3"         # required for copilot; ignored for claude-code
 ```
 
@@ -53,7 +54,15 @@ Against a real provider these have run: `anthropic-key` and `claude-licence` (sp
 
 **Bring your own key.** With `openrouter-key` (either harness) or `openai-compatible` the model provider is a third party, and the job's `GH_TOKEN`, which is in the agent's environment, can reach it if the agent prints its environment. The Copilot CLI does not redact it (it redacts `GITHUB_TOKEN`, `COPILOT_GITHUB_TOKEN` and the provider key only); for `claude-code` the factory sets up no redaction at all.
 
-**Changing the sign-in.** The workflow fixes the sign-in when it is installed. After any change to `agents` (or `harness` / `harnessVersion`) in `factory.yaml` (harness, `auth`, `model`, `version`, `baseUrl` or `secret`), re-run the install and commit the workflow. Until then both jobs that run an agent stop before it starts, with a "re-run the factory install" message.
+**The model.** To switch the model, change `model` in factory.yaml. Then run [`factory install`](#install) again. CI's model is fixed in the workflow. Commit factory.yaml together with the regenerated files. Local runs need no re-install.
+
+An existing project first needs a factory version that has this setting. An older one refuses `model`.
+
+`model` fills `agents[0].model` and `localModel` where they are not set. A specific setting wins. Every install with `--model` before this setting existed wrote `agents[0].model`. Change that line, or remove it. The AI reviewer's `aiReview.model` and `aiReview.levels.*.model` are separate settings. They win over `model` too.
+
+Where the table above says `model` is required, the top-level `model` is enough. Sonnet 5.6 limits which `advisor.model` works: see [Local runs, Set up](#set-up).
+
+**Changing the sign-in.** The workflow fixes the sign-in when it is installed. After any change to `model` or `agents` (or `harness` / `harnessVersion`) in `factory.yaml` (harness, `auth`, `model`, `version`, `baseUrl` or `secret`), re-run the install and commit the workflow. Until then both jobs that run an agent stop before it starts, with a "re-run the factory install" message.
 
 **OpenCode is not supported.** Its support was removed on 2026-12-16 (`docs/decisions.md`). A `factory.yaml` that names `opencode` (as `harness`, in `agents` or in `localHarnesses`) fails with "OpenCode support was removed (2026-12-16); use claude-code or copilot".
 
@@ -649,9 +658,9 @@ localHarnesses: [claude-code]
 
 Allowed values: `claude-code`, `copilot`. The first one is the default for `factory run`. A team with no model credential in GitHub sets `agents: []` and lists at least one local harness. Then every change is run locally: CI never starts an agent. Re-run the factory install after changing `agents`.
 
-`localModel` sets the model local runs use, for example `localModel: claude-haiku-5-5`. Without it (and without a `model` on an `agents` entry for the same harness) the harness runs with your own default model, which may be an expensive one for every stage. Set a small model to save licence usage. `factory run --model <id>` overrides it for one run. Order: `--model`, then `localModel`, then the `model` of the `agents` entry for the same harness, then the harness's default. The model is recorded in `meta.json` (`localRun.model`). Create the label once: `gh label create factory:local --repo <owner>/<repo>`. Run `node .factory/factory.mjs validate-config` to check the file.
+`localModel` sets the model local runs use, for example `localModel: claude-haiku-5-5`. Unset, it is the top-level `model`. Without either (and without a `model` on an `agents` entry for the same harness) the harness runs with your own default model, which may be an expensive one for every stage. Set a small model to save licence usage. `factory run --model <id>` overrides it for one run. Order: `--model`, then `localModel`, then the `model` of the `agents` entry for the same harness, then the harness's default. The model is recorded in `meta.json` (`localRun.model`). Create the label once: `gh label create factory:local --repo <owner>/<repo>`. Run `node .factory/factory.mjs validate-config` to check the file.
 
-Sonnet 5.6 (`claude-sonnet-5-6`) needs Claude Code 2.1.354 or later on the member's machine. Check with `claude --version` and update with `claude update`. CI installs the pinned version. The factory does not stop an older version: it only checks for 2.1.300 or later. So update first. In a mock run, 2.1.319 did not know the model, used high effort and recorded about twice the real cost. On a Claude Enterprise plan, an admin must turn Sonnet 5.6 on. With Sonnet 5.6 as the main model, `advisor.model` must be Sonnet 5.6, Opus 5 or later, or Fable 5 or later. Haiku and Sonnet 5.5 are refused, and Claude Code then runs on without an advisor.
+Sonnet 5.6 (`claude-sonnet-5-6`) needs Claude Code 2.1.354 or later on the member's machine. Check with `claude --version` and update with `claude update`. CI installs the pinned version. `factory run` stops before the agent starts when the model it is about to use (the reviewer's and the second look's too) needs a newer version, and says to run `claude update`. `validate-config` fails when the version CI installs is too old for a model the CI agent or its reviewer uses. The factory knows the version of few models (`src/harness/model-needs.ts`); any other model is not checked, beyond the minimum of 2.1.300. In a mock run, 2.1.319 did not know the model, used high effort and recorded about twice the real cost. On a Claude Enterprise plan, an admin must turn Sonnet 5.6 on. With Sonnet 5.6 as the main model, `advisor.model` must be Sonnet 5.6, Opus 5 or later, or Fable 5 or later. Haiku and Sonnet 5.5 are refused, and Claude Code then runs on without an advisor.
 
 ### Run a change
 
