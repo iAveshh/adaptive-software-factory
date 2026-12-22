@@ -20,13 +20,14 @@ export const CLAUDE_CODE_VERSION = '2.1.354';
 const MIN_VERSION = '2.1.300';
 
 /**
- * How long every run waits for the Claude API, in ms. Seen on 2.1.354: a request that gets no answer is waited on for 180 s,
- * then sent once more and waited on for up to 10 minutes, which can use up a run's whole time limit.
+ * How every run waits for the Claude API. Measured on 2.1.354 against a stand-in API: a request kept open with pings but never
+ * answered is dropped after 600 s, and after 300 s with the byte watchdog off. With it off, a request with no reply at all is
+ * repeated every API_TIMEOUT_MS up to the retry limit, instead of failing after one retry.
+ * A local run keeps the member's own values of these (someone behind a slow proxy).
  */
 export const API_WAIT_ENV: Readonly<Record<string, string>> = {
-  CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS: '60000', // the first wait for an answer
-  API_TIMEOUT_MS: '180000', // the one retry, and a non-streaming request
-  CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS: '90000', // an answer that stops arriving (keep-alive pings count as arriving)
+  CLAUDE_ENABLE_BYTE_WATCHDOG: '0',
+  API_TIMEOUT_MS: '180000',
 };
 
 /**

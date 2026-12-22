@@ -351,11 +351,14 @@ A client gets this with a fresh install. The agent gets no new right.
 
 With the network limit on (merge of this change into that branch): the proxy and the self-check start the copy without `tcli`, so they make the same check (`trusted_ok`) and do not start a changed one.
 
-## 2026-12-22: ask the Claude API again after one minute without an answer
+## 2026-12-22: shorter waits for a Claude API that does not answer
 
-Decided by Claude. Seen on the trial repo: a reviewer's request got no answer for about 10 minutes, twice in one review. Claude Code 2.1.354 waits 180 s, then asks once more and waits up to 10 more minutes, so stalled requests ate the AI reviewer's whole 1200 s limit.
+Decided by Claude. Seen on the trial repo: in 5 of 8 reviews the AI reviewer gave no output until its 1200 s limit. In the one that was logged, a request was not answered for about 10 minutes, and then another. Measurements and their limits: `acceptance/trusted-copy.md`, "Found on the way".
 
-1. **Every Claude Code run (CI, reviewer, local) sets three waits.** `CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS` 60 s for the first answer, `API_TIMEOUT_MS` 180 s for the one retry and for a non-streaming request, `CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS` 90 s for an answer that stops arriving (the API's keep-alive pings count as arriving). Cost if wrong: a request that really needs more than 3 minutes before its first byte fails with "No response from API" and the run must be started again.
-2. **The shared prelude lost some indentation** (three functions, whitespace only). The new env lines took one test render, with the prelude inline, over GitHub's 500 KB; comment lines are already left out of every render, so shortening them frees nothing. Cost if wrong: none for a run, bash reads the prelude the same.
+1. **Every Claude Code run (CI, reviewer, local) sets `CLAUDE_ENABLE_BYTE_WATCHDOG=0`.** With it on, the API's keep-alive pings keep an unanswered request alive for 10 minutes; without it, 5. Cost if wrong: a connection that goes completely silent in the middle of an answer is dropped after 5 minutes, not 3.
+2. **`API_TIMEOUT_MS=180000`:** a request with no reply at all is sent again after 3 minutes (default: 10). Cost if wrong: a request that really needs longer before its first byte, or a non-streaming one that takes longer in all, is repeated until the run's limit.
+3. **In a local run a member's own value of these two wins,** for somebody behind a slow proxy.
+4. **Not done:** a shorter limit for the reviewer with one more try by the factory. It would also help when the API stays silent four times, but it changes the run's flow; look again if reviews still hang.
+5. **The shared prelude lost some indentation** (three functions, whitespace only), because one test render with the prelude inline went over GitHub's 500 KB. Bash reads it the same.
 
 A client gets this with a fresh install. The agent gets no new right.

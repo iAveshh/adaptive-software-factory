@@ -925,6 +925,27 @@ env > "$DIR/env"`);
     expect(readFileSync(join(s.dir, 'args'), 'utf8')).not.toContain('gh-secret-value');
   }, 60_000);
 
+  it('the member\'s own waits for the Claude API win; the factory\'s are used when unset', async () => {
+    const seen = async (name: string, own: NodeJS.ProcessEnv): Promise<string> => {
+      const s = scenario(name, `${DRAFT_SPEC}
+env > "$DIR/env"`);
+      const env: NodeJS.ProcessEnv = { ...s.env };
+      delete env['CLAUDE_ENABLE_BYTE_WATCHDOG'];
+      delete env['API_TIMEOUT_MS'];
+      const r = await run(s, { env: { ...env, ...own } });
+      expect(r.code, r.err).toBe(0);
+      return readFileSync(join(s.dir, 'env'), 'utf8');
+    };
+    const set = await seen('waits-own', { CLAUDE_ENABLE_BYTE_WATCHDOG: '1', API_TIMEOUT_MS: '900000', CLAUDE_CODE_DISABLE_CRON: '0' });
+    expect(set).toMatch(/^CLAUDE_ENABLE_BYTE_WATCHDOG=1$/m);
+    expect(set).toMatch(/^API_TIMEOUT_MS=900000$/m);
+    // Every other key of the harness env still wins over the member's.
+    expect(set).toMatch(/^CLAUDE_CODE_DISABLE_CRON=1$/m);
+    const unset = await seen('waits-default', {});
+    expect(unset).toMatch(/^CLAUDE_ENABLE_BYTE_WATCHDOG=0$/m);
+    expect(unset).toMatch(/^API_TIMEOUT_MS=180000$/m);
+  }, 60_000);
+
   it('names the fix when the label factory:local cannot be added', async () => {
     const s = scenario('nolabel', DRAFT_SPEC);
     const gh = fakeGh();
