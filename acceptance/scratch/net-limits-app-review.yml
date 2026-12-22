@@ -1,4 +1,4 @@
-# Scratch real-runner rows N15 and N20 to N26 (the app under AI review; what is planted in .git). Trial repository only, never installed.
+# Scratch real-runner rows N15 and N20 to N27 (the app under AI review; what is planted in .git; planted tools). Trial repository only, never installed.
 # The steps are the SHIPPED ones, rendered by acceptance/scratch/gen-app-review.ts into scratch-assets/ (with app-review-assets/).
 # scratch/driver stands for the default branch, so .factory/factory.mjs and .factory/prelude.sh there are the factory branch's.
 # Free: no model call. `row` holds the rows to run as a JSON list.
@@ -39,6 +39,19 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: stack.tools node (N27)
+        id: tool-node
+        if: matrix.row == 'n27'
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '20'
+          package-manager-cache: false
+      - name: note where the declared tools are (shipped stack-tools step, N27), claude in the stack's node
+        if: matrix.row == 'n27'
+        run: |
+          bash scratch-assets/stack-tools.sh
+          npm install -g @anthropic-ai/claude-code@2.1.354 2>&1 | tail -2
+          command -v claude; claude --version
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '22'
@@ -56,14 +69,28 @@ jobs:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/factory-tools/browsers
           NPM_CONFIG_USERCONFIG: /dev/null
           NPM_CONFIG_GLOBALCONFIG: /nonexistent/factory-npmrc
+      - name: control before the set-up (N27; the accounts are made and removed again)
+        if: matrix.row == 'n27'
+        run: |
+          echo "FXORIG=$PATH" >> "$GITHUB_ENV"; export FXORIG="$PATH"
+          m="$(stat -c %a /home/runner)"; sudo chmod o+x /home/runner
+          for a in factory-agent factory-code; do sudo useradd -M -s /usr/sbin/nologin "$a"; done
+          bash "$RUNNER_TEMP/fx/n27-probe.sh" before
+          for a in factory-agent factory-code; do sudo userdel "$a"; done
+          sudo chmod "$m" /home/runner
       - name: set-up step (shipped net_setup, enforce)
-        run: bash "$RUNNER_TEMP/fx/setup.sh"
+        run: |
+          t0=$(date +%s%N); rc=0; bash "$RUNNER_TEMP/fx/${{ matrix.row == 'n27' && 'setup-timed' || 'setup' }}.sh" || rc=$?
+          echo "set-up step exit $rc after $(( ($(date +%s%N) - t0) / 1000000 )) ms"; exit "$rc"
         env:
           GH_TOKEN: ${{ github.token }}
           FACTORY_NET_MODE: enforce
           FACTORY_NET_DEPS: registry.npmjs.org
           FACTORY_NET_TESTS: ''
           FACTORY_NET_AGENT: api.anthropic.com github.com api.github.com
+      - name: probe after the set-up (N27)
+        if: matrix.row == 'n27'
+        run: bash "$RUNNER_TEMP/fx/n27-probe.sh" after; bash "$RUNNER_TEMP/fx/n27-links.sh"
       - name: deps step (shipped)
         run: bash "$RUNNER_TEMP/fx/deps.sh" 2>&1 | tail -15; exit "${PIPESTATUS[0]}"
         env:
@@ -74,3 +101,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           FACTORY_PLAYWRIGHT_DIR: ${{ runner.temp }}/factory-tools/node_modules/playwright
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/factory-tools/browsers
+      - name: a later step, its shell looked up as the shipped steps do (N27)
+        if: matrix.row == 'n27'
+        shell: env -u BASH_ENV -u ENV bash --noprofile --norc -eo pipefail {0}
+        run: echo "N27 later step ran; env is $(type -P env), bash is $(type -P bash)"
