@@ -1212,6 +1212,8 @@ PR="\${FACTORY_PR:-}"
 ${TRAP}${RUNNER_FILES}${GIT_ROOTS}${PRELUDE_TGIT}${NET_TRY}${FGIT}${TCLI}EV="factory-evidence/$ID"
 RUNS="$RUNNER_TEMP/factory-runs"
 mkdir -p "$RUNS"
+# The network limit: the accounts that run repository code must not list or read the run's files (row N21).
+[ "\${FACTORY_NET:-}" != on ] || chmod 700 "$RUNS"
 ITER=0
 TIER=""
 FACTS=""
@@ -2417,7 +2419,7 @@ ${net ? '  net_prompt\n' : ''}${rv === null ? '' : `  if [ "$stage" = ai-review 
     RD="$RUNS/review-$ITER"
     rm -rf -- "$RD"
     mkdir -p -- "$RD"
-${rv.secondLook === true ? '    SL_FROZEN=""\n    SL_OUT=""\n    SL_RESULT=""\n' : ''}  fi
+${net ? '    chmod 700 -- "$RD" || return 1\n' : ''}${rv.secondLook === true ? '    SL_FROZEN=""\n    SL_OUT=""\n    SL_RESULT=""\n' : ''}  fi
   if [ "$stage" = ai-review ]; then review_open || return 1; fi
   # What an ai-fix run starts from: the pushed code and the trusted replies record (review_fix_noop).
   if [ "$stage" = ai-fix ]; then

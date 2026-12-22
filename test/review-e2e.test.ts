@@ -177,6 +177,25 @@ describe('stopApp', () => {
 });
 
 describe('runCheck', () => {
+  // The limit off: the check ran in our own account. A child in its own session survives the group kill and holds the
+  // output pipes; the process that ran the check must still end. Seen on a real runner (2026-12-22).
+  it('lets go of the output pipes on a timeout when a process left its session, so the caller can end', () => {
+    const pidFile = join(dir, 'left.pid');
+    // The CLI module first: e2e.ts is inside an import cycle and cannot be the first module loaded.
+    const script = `await import(${JSON.stringify(new URL('../src/cli/review.ts', import.meta.url).href)});
+const { runCheck } = await import(${JSON.stringify(new URL('../src/review/e2e.ts', import.meta.url).href)});
+const r = await runCheck(${JSON.stringify(`setsid sh -c 'echo $$ > "${pidFile}"; exec sleep 40' & sleep 40`)}, ${JSON.stringify(dir)}, { PATH: process.env.PATH }, 1000);
+console.log(r.exitCode, r.output);`;
+    try {
+      const r = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), '--input-type=module', '-e', script], { encoding: 'utf8', timeout: 20_000 });
+      expect({ signal: r.signal, status: r.status }, r.stderr).toEqual({ signal: null, status: 0 });
+      expect(r.stdout).toContain('timed out');
+      expect(alive(Number(readFileSync(pidFile, 'utf8')))).toBe(true);
+    } finally {
+      if (existsSync(pidFile)) spawnSync('kill', ['-KILL', readFileSync(pidFile, 'utf8').trim()]);
+    }
+  }, 30_000);
+
   it('scrubs a seeded secret from the output and returns the exit code', async () => {
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'f'), 'x');

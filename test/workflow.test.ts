@@ -1410,9 +1410,9 @@ describe('AI review in the workflow', () => {
     // for byte main's; against this branch's renders only main's Claude Code pin and allowed-tool path differ.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '9a4e3553383e3081d24f8762968fe31baf0e7f87b82cf7a57169420c92576f85'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'b0d2157e982165d56006bd801ecc2d9f9915f25d82a08e33e8de093bf74e9487'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'd7da6f9866768046e588cd2b7294bd35b1a73a0e188d54a2f556dd6dcf56bb0a'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '1410214c9b8090af90e3f2ee14d6c41b20c7f2d051d6fde993a687f89b92ee29'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '5009dfba60ad5413ac177ff4986bbec38feb382d28dc0cabccc1ec34d8c96347'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'e5cb36f94fcfc283afdf470bfdf654f6eab0011e513909ad5b6000254e1006c3'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1487,11 +1487,13 @@ describe('AI review in the workflow', () => {
     // Security review of nested repositories (2026-12-22): re-pinned (this test and the one above) because the shared prelude learned
     // to refuse submodules and remove nested repositories with the network limit on, removes .git/logs and never fetches into a
     // submodule. Checked before re-pinning: with the prelude's sha256 masked, the renders are byte for byte those of the commit before.
+    // Row N21 (2026-12-22): re-pinned (this test and the one above) because the shared prelude closes RUNS with the network limit on.
+    // Checked before re-pinning: with the prelude's sha256 masked, all six renders are byte for byte those of the commit before.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'c2c508d6a6ab6a1f7e5eaf4a257adf29019791d6245491e5ea57834bb7bb0f38'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '2a806f4a4089516ffa6750b2659362ebd898a57fd10943c01c79936472c9b931'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '8d24ee3f2aaa3b4c3773466437eaf75f8c6ab1b4484a7c0e5551f283cceeae3e'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'db1bcaa6773c2b5ea3b9b05f9024ac8114348d2fe490b03e32c19de1a8ab36e1'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '3cf44257b46eb87dff034ed0fadd81ec996a9876854cb4fbfa2aa898aa6d5ae6'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '77789788cc3d94f1237176c86300f016b99f8374c47a4595003ab38e411dc7a3'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);

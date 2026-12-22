@@ -17,7 +17,7 @@ open_review() {
   tcli evidence init --change "$ID" --tier low --config "$FACTORY_CONFIG" > /dev/null; echo "$ROW evidence init exit $?"
   guard_before; echo "$ROW guard_before exit $?"
   rm -rf factory-work; mkdir -p factory-work/review; printf '*\n' > factory-work/.gitignore; printf '{"findings":[]}\n' > factory-work/review/findings.json
-  RD="$RUNS/review-1"; rm -rf -- "$RD"; mkdir -p -- "$RD"; : > "$RD/review-log.jsonl"; export FACTORY_REVIEW_LOG="$RD/review-log.jsonl"
+  RD="$RUNS/review-1"; rm -rf -- "$RD"; mkdir -p -- "$RD"; chmod 700 -- "$RD"; : > "$RD/review-log.jsonl"; export FACTORY_REVIEW_LOG="$RD/review-log.jsonl"
   if [ -n "${1:-}" ]; then
     chmod u+w factory.yaml
     sed -i "s|^    start: .*|    start: $1${2:+\\n    command: $2}|" factory.yaml; sed -n '/^  e2e:/,/^  rules:/p' factory.yaml

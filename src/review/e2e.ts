@@ -311,12 +311,10 @@ export function runCheck(cmd: string, cwd: string, env: NodeJS.ProcessEnv, timeo
     });
     timer = setTimeout(() => {
       kill(child);
-      // A process of the account that left the session may still hold the pipes: they must not keep this process running.
-      if (other !== undefined) {
-        child.stdout.destroy();
-        child.stderr.destroy();
-        child.unref();
-      }
+      // A process that left the session may still hold the pipes: they must not keep this process running.
+      child.stdout.destroy();
+      child.stderr.destroy();
+      child.unref();
       finish(-1, '\ntimed out');
     }, timeoutMs);
   });

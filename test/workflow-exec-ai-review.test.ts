@@ -1,7 +1,7 @@
 // Part of the former workflow-exec.test.ts, split so vitest can run the parts in parallel. Shared set-up: helpers/workflow-exec.ts.
 import { describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from 'yaml';
 import { factoryConfigSchema } from '../src/config/schema.js';
@@ -91,6 +91,8 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
       const s = scenario('sc1c', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,await-decision' }, { preBranch: true, wf: wfAi });
       expect(s.run('run')).toBe(0);
       expect(recOf(s)).toContain('--reviewer-changed-files no --app-started yes --start-findings ');
+      // The limit off: the folders are left as the umask made them.
+      for (const d of ['factory-runs', 'factory-runs/review-1']) expect(statSync(join(s.rt, d)).mode & 0o777, d).not.toBe(0o700);
     });
 
     // Network limits (plan 2026-12-22-app-under-review-sandbox, Task 4). The fake sudo runs everything as this same user,
@@ -102,7 +104,8 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
       const net = { mode: 'enforce', deps: [], tests: [] };
       const wfNet = parse(renderWorkflow(factoryConfigSchema.parse({ ...(parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj), aiReview: { enabled: true, e2e }, network: net }), getAdapter('claude-code'))) as Obj;
       const yaml = (y: string): string => `${withoutAiOff(y)}aiReview: { enabled: true, e2e: { start: '${e2e.start}', ready: '${e2e.ready}', use: [api], command: '${e2e.command}' } }\nnetwork: { mode: enforce, deps: [], tests: [] }\n`;
-      const reviewer = 'cat factory-work/e2e/app.log factory-work/e2e/command.txt >> "$LOG"; curl -s "' + e2e.ready + '" >> "$LOG"; echo >> "$LOG"; ' + REVIEWER;
+      // While the app runs, the folders of the reviewer's files are closed to every account but the runner's user (row N21).
+      const reviewer = 'stat -c "runs-modes %a" "$TMPDIR/../.." "$TMPDIR/.." >> "$LOG"; cat factory-work/e2e/app.log factory-work/e2e/command.txt >> "$LOG"; curl -s "' + e2e.ready + '" >> "$LOG"; echo >> "$LOG"; ' + REVIEWER;
       const s = scenario('na1', 'fake', reviewer, { STUB_PR: '42', STAGES: 'ai-review,await-decision', FACTORY_NET: 'on' }, { preBranch: true, wf: wfNet, yaml });
       const netd = join(s.rt, 'factory-net');
       const canary = join(s.dir, 'canary');
@@ -150,6 +153,7 @@ exit 0
         expect(log).toContain('served-by-hostile-app');
         expect(log).toContain('app-is-up');
         expect(log).toContain('checked-by-command');
+        expect(log.split('\n').filter((l) => l.startsWith('runs-modes '))).toEqual(['runs-modes 700', 'runs-modes 700']);
         // Work tree and records: unchanged, no tamper finding.
         expect(out).not.toContain('the reviewer changed files');
         expect(recOf(s)).toContain('--reviewer-changed-files no --app-started yes');
