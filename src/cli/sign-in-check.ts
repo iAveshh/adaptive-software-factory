@@ -5,7 +5,7 @@ import { Blocked, config, parse } from './context.js';
  * Trusted, workflow only, before every agent run. `--fingerprint` is the sign-in the harness step was rendered with;
  * `agents` / `harness` is read from the default branch at run time. When they differ (or there is no fingerprint) the
  * agent would run with the installed sign-in while the evidence names the configured one: refused. The Claude Code
- * model is not part of it (read when a run starts).
+ * model is not part of it (read when a run starts), whether `model` or `agents[].model` sets it.
  */
 export async function signInCheckCmd(argv: string[]): Promise<number> {
   const v = parse(argv, { fingerprint: { type: 'string' }, commands: { type: 'string' } });
@@ -22,9 +22,10 @@ export async function signInCheckCmd(argv: string[]): Promise<number> {
     return 0;
   }
   if (v['fingerprint'] !== signInFingerprint(cfg)) {
+    const copilot = cfg.agents[0]?.harness === 'copilot';
     const m =
-      'this workflow was not installed for the sign-in factory.yaml configures now (agents or harness: harness, auth, ' +
-      `${cfg.agents[0]?.harness === 'copilot' ? 'model, ' : ''}version, baseUrl or secret name); re-run the factory install and commit the workflow`;
+      `this workflow was not installed for the sign-in factory.yaml configures now (${copilot ? 'model, ' : ''}agents or harness: harness, auth, ` +
+      `${copilot ? 'model, ' : ''}version, baseUrl or secret name); re-run the factory install and commit the workflow`;
     throw new Blocked(m, [m]);
   }
   process.stdout.write('ok: the workflow was installed for the configured sign-in\n');

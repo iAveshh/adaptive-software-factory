@@ -437,6 +437,12 @@ describe('ai review facts', () => {
     record('x', { findings: [finding('h1', 'high')] });
     expect(ai('x', CODE)['aiReview']).toMatchObject({ fixNoop: false });
   });
+  it('rerunReviewOnResume: only start findings at the pause; absent otherwise', () => {
+    enable(); init('x'); record('x', { findings: [finding('e2e-port-in-use', 'high')] });
+    expect(ai('x', CODE)['aiReview']).not.toHaveProperty('rerunReviewOnResume');
+    expect(run(['review', 'fix-noop', '--change', 'x', '--code', SIG]).code).toBe(0);
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ fixNoop: true, rerunReviewOnResume: true });
+  });
   it('an open low is not only decisions; a newer builder reply counts as newer, an older one does not', () => {
     enable(); init('x'); record('x', { findings: [finding('d1', 'decision'), finding('l1', 'low')] });
     expect(ai('x', CODE)['aiReview']).toMatchObject({ onlyDecisionsOpen: false, repliesNewer: false });
@@ -538,6 +544,10 @@ describe('ai review facts', () => {
     const owed = ns({ ...F, aiReview: { ...F.aiReview, reviewerOwed: 'yes' } });
     expect(owed.code).toBe(2);
     expect(owed.err).toContain('--facts.aiReview.reviewerOwed must be a boolean');
+    const rerun = ns({ ...F, aiReview: { ...F.aiReview, rerunReviewOnResume: 'yes' } });
+    expect(rerun.code).toBe(2);
+    expect(rerun.err).toContain('--facts.aiReview.rerunReviewOnResume must be a boolean');
+    expect(ns({ ...F, aiReview: { ...F.aiReview, onlyDecisionsOpen: false, rerunReviewOnResume: true, resumeRequested: true } }).out.trim()).toBe('ai-review');
     expect(ns({ ...F, aiReview: { ...F.aiReview, onlyDecisionsOpen: false, reviewerOwed: true } }).out.trim()).toBe('await-ai-review-help');
     expect(ns({ ...F, aiReview: { ...F.aiReview, onlyDecisionsOpen: false, reviewerOwed: true, resumeRequested: true } }).out.trim()).toBe('ai-review');
   });

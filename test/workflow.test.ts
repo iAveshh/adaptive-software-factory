@@ -388,10 +388,18 @@ describe('sign-in drift: the workflow carries a fingerprint of agents[0] that fa
       expect(r.rc, r.out).toBe(1);
       expect(r.out).toContain('"ok":false');
       expect(r.out).toContain('re-run the factory install and commit the workflow');
+      // The model is not named: with Claude Code it is not part of the sign-in.
+      expect(r.out).toContain('(agents or harness: harness, auth, version,');
     }
     // Only the model added: it is read when a run starts, so no re-install is needed.
     const model = await check('agents:\n  - harness: claude-code\n    auth: anthropic-key\n    model: claude-x', signInFingerprint(config));
     expect(model.rc, model.out).toBe(0);
+    const top = await check('model: claude-x\nharness: claude-code', signInFingerprint(config));
+    expect(top.rc, top.out).toBe(0);
+    // Copilot's model is rendered, from either setting.
+    const copilot = await check('model: gpt-x\nharness: copilot\nharnessVersion: 1.2.3', signInFingerprint(mk({ harness: 'copilot', harnessVersion: '1.2.3' })));
+    expect(copilot.rc, copilot.out).toBe(1);
+    expect(copilot.out).toContain('(model, agents or harness: harness, auth, model, version,');
   });
 });
 

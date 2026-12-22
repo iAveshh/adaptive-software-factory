@@ -17,7 +17,8 @@ import { stackCommandPrefixes } from '../ci/prefixes.js';
 import { requiredGates, type Stage } from '../gates/gates.js';
 import { WORKFLOW_BOT, type ChecksClient, type CommandRunner, type LocalGithubClient } from '../github/client.js';
 import { changedComment, changeSummary, deliveredStop, parentUnreadStop, readTicket, recordHasParent, snapshotRecord, TICKET_HEADER, ticketFile, ticketName, type TicketSnapshot } from '../github/ticket.js';
-import { getAdapter, localVersionOk, REVIEWER_HARNESSES } from '../harness/index.js';
+import { compareVersions, getAdapter, localVersionOk, REVIEWER_HARNESSES } from '../harness/index.js';
+import { modelNeeds } from '../harness/model-needs.js';
 import type { HarnessAdapter } from '../harness/types.js';
 import { cleanLine, createProgressWriter, pruneProgress } from './progress.js';
 import { projectCommandsText, stagePrompt, type CommandNoteKind } from './prompt.js';
@@ -846,6 +847,19 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     if (reviewing && !(REVIEWER_HARNESSES as readonly string[]).includes(adapter.id)) {
       throw new Stop(`the AI review runs locally only with ${REVIEWER_HARNESSES.join(', ')}: ${adapter.id} has no reviewer allowance (use --harness ${REVIEWER_HARNESSES[0]})`);
     }
+    // The reviewer's model as CI orders it: the level's model (else aiReview.model), then localModel, then the agent entry's.
+    const entryModel = config.agents.find((a) => a.harness === adapter.id)?.model;
+    const model = o.model ?? (reviewing ? levelModel(config.aiReview, reviewLevel(config.aiReview, st.tier)) : undefined) ?? config.localModel ?? entryModel;
+    const secondModel = o.model ?? (reviewing ? levelModel(config.aiReview, secondLookLevel(config.aiReview, st.tier)) : undefined) ?? config.localModel ?? entryModel;
+    // A Claude Code that does not know a model runs it anyway, at a higher cost: stop before the factory:local label, the
+    // /factory revise or fix claim and any model spend. Earlier steps (a branch update, the answer to a refused command)
+    // may already have pushed or posted.
+    if (adapter.id === 'claude-code') {
+      for (const m of [model, ...(reviewing && config.aiReview.secondLook?.enabled === true ? [secondModel] : [])]) {
+        const need = modelNeeds(m);
+        if (need !== undefined && compareVersions(version.found!, need) < 0) throw new Stop(`${cli} ${version.found} is older than ${need}, which ${m} needs: run \`claude update\``);
+      }
+    }
 
     // 6. Labels: CI sees the change is run locally.
     for (const n of [issueNumber, pr]) {
@@ -935,10 +949,6 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     const before = await protectedSig(wt, path, 'HEAD');
 
     // 9. The agent.
-    // The reviewer's model as CI orders it: the level's model (else aiReview.model), then localModel, then the agent entry's.
-    const entryModel = config.agents.find((a) => a.harness === adapter.id)?.model;
-    const model = o.model ?? (reviewing ? levelModel(config.aiReview, reviewLevel(config.aiReview, st.tier)) : undefined) ?? config.localModel ?? entryModel;
-    const secondModel = o.model ?? (reviewing ? levelModel(config.aiReview, secondLookLevel(config.aiReview, st.tier)) : undefined) ?? config.localModel ?? entryModel;
     const prefixes = stackCommandPrefixes(config);
     const prompt = stagePrompt({ skill, changeId: id, stage: stage, pr, tier: st.tier, facts: st.facts, projectCommands: projectCommandsText(prefixes), local: true, format: config.stack.formatCommand !== undefined, envNames: localEnvNames(config, path), ...(command === null ? {} : { command: command.kind }), ...(ciResults ? { ciResults } : {}) });
     // The reviewer's command comes from the same builder as CI's (harness-args), never from the builder's allowance.
@@ -1014,8 +1024,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         // credential), as the workflow's review e2e start / command; a failure to start is a finding, not a stop.
         if (installFinding !== null) startFinding = installFinding;
         else if (e2e?.start !== undefined && e2e.ready !== undefined) {
-          out(`Starting the app: ${e2e.start}`);
-          const app = await (d.startApp ?? startApp)({ cmd: e2e.start, ready: e2e.ready, timeoutMs: e2e.readyTimeoutSeconds * 1000, cwd: path, env });
+          const app = await (d.startApp ?? startApp)({ cmd: e2e.start, ready: e2e.ready, timeoutMs: e2e.readyTimeoutSeconds * 1000, cwd: path, env, onSpawn: () => out(`Starting the app: ${e2e.start}`) });
           if (app.ok) appPid = app.pid;
           else {
             startFinding = app.finding;

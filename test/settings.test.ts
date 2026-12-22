@@ -51,6 +51,11 @@ function leaves(schema: any, path = '', required = true): Leaf[] {
 const byPath = new Map(SETTINGS.map((s) => [s.path, s]));
 
 describe('the catalog', () => {
+  it('lists model first among the agent settings, and the specific lines name it as their default', () => {
+    expect(SETTINGS.filter((s) => s.group === 'Agent and sign-in')[0]).toMatchObject({ path: 'model', what: 'The model every agent uses, unless a setting below names another.' });
+    for (const p of ['agents[].model', 'localModel', 'aiReview.model']) expect(byPath.get(p)!.default, p).toContain('`model`');
+  });
+
   const all = leaves(factoryConfigSchema);
 
   it('has exactly one entry for every setting of the schema', () => {
@@ -167,6 +172,8 @@ describe('reinstall', () => {
   const TABLE: [string, Change, Change?][] = [
     ['client', (o) => { o.client = 'other'; }],
     ['pullRequest.titleStyle', (o) => { o.pullRequest = { titleStyle: 'conventional' }; }],
+    // Copilot, as for agents[].model below.
+    ['model', (o) => { o.model = 'claude-sonnet-5-6'; }, (o) => { copilot()(o); delete o.agents[0].model; }],
     ['harness', (o) => { o.harness = 'claude-code'; delete o.harnessVersion; }, legacy('copilot', { harnessVersion: '1.2.3' })],
     ['harnessVersion', (o) => { o.harnessVersion = '1.2.4'; }, legacy('copilot', { harnessVersion: '1.2.3' })],
     ['agents[].harness', (o) => { o.agents[0] = { harness: 'claude-code', auth: 'anthropic-key' }; }, copilot()],
@@ -276,7 +283,13 @@ describe('reinstall', () => {
     const after = structuredClone(before);
     after.agents[0].model = 'claude-sonnet-5-5';
     expect(differs(before, after)).toBe(false);
-    expect(byPath.get('agents[].model')!.reinstallNote).toBe('with Copilot only');
+    const one = structuredClone(before);
+    delete one.agents[0].model;
+    const other = structuredClone(one);
+    one.model = 'claude-haiku-5-5';
+    other.model = 'claude-sonnet-5-6';
+    expect(differs(one, other)).toBe(false);
+    for (const p of ['model', 'agents[].model']) expect(byPath.get(p)!.reinstallNote, p).toBe('with Copilot only');
     expect(settingsMarkdown()).toMatch(/\| `agents\[\]\.model` \|.*\| yes, with Copilot only \|/);
   });
 });

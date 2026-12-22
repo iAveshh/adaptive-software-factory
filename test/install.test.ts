@@ -13,6 +13,12 @@ import { getAdapter } from '../src/harness/index.js';
 import { addProfile, installFactory, keptShaPins } from '../src/install/install.js';
 import { freshRegistry } from './helpers/fresh-fixture.js';
 
+// One invented model that no Claude Code pin reaches, so install's model problem can be seen; every other id as is.
+vi.mock('../src/harness/model-needs.js', async (original) => {
+  const real = await original<typeof import('../src/harness/model-needs.js')>();
+  return { modelNeeds: (m: string | undefined) => (m === 'claude-test-too-new' ? '99.0.0' : real.modelNeeds(m)) };
+});
+
 const CORE = resolve('core');
 let tmp: string;
 let cli: string;
@@ -557,6 +563,59 @@ describe('installFactory: sign-in (--auth, --model)', () => {
     expect(r.next.join('\n')).toMatch(/no secret/);
     expect(read(d, '.github/workflows/factory.yml')).toContain('copilot-requests: write');
   });
+  it('--model writes the top-level model, which reaches the agent and local runs', () => {
+    const d = repo('top-model');
+    installFactory({ ...base(d), model: 'claude-sonnet-5-6' });
+    const text = read(d, 'factory.yaml');
+    expect(text).toMatch(/^model: "claude-sonnet-5-6"/m);
+    expect(text).not.toMatch(/^ {4}model:/m);
+    const c = loadConfig(join(d, 'factory.yaml'));
+    expect(c.agents[0]!.model).toBe('claude-sonnet-5-6');
+    expect(c.localModel).toBe('claude-sonnet-5-6');
+    // The workflow reads the model when a run starts; no id is written into it.
+    const workflow = read(d, '.github/workflows/factory.yml');
+    expect(workflow).toContain('${AGENT_MODEL:+--model "$AGENT_MODEL"}');
+    expect(workflow).not.toContain('claude-sonnet-5-6');
+    // Re-installing with the same flag is accepted.
+    expect(() => installFactory({ ...base(d), model: 'claude-sonnet-5-6' })).not.toThrow();
+  });
+
+  it('without --model the scaffold shows model as a commented line', () => {
+    const d = repo('no-model');
+    installFactory(base(d));
+    expect(read(d, 'factory.yaml')).toMatch(/^# model: <model id> /m);
+    expect(loadConfig(join(d, 'factory.yaml')).agents[0]!.model).toBeUndefined();
+  });
+
+  it('a re-install of a project with agents[].model moves nothing', () => {
+    const d = repo('old-model');
+    installFactory(base(d));
+    const yaml = read(d, 'factory.yaml').replace('    auth: anthropic-key\n', '    auth: anthropic-key\n    model: claude-opus-5-5\n');
+    writeFileSync(join(d, 'factory.yaml'), yaml);
+    installFactory(base(d));
+    const workflow = read(d, '.github/workflows/factory.yml');
+    const again = installFactory({ ...base(d), model: 'claude-opus-5-5' });
+    expect(again.written).toEqual([]);
+    expect(read(d, 'factory.yaml')).toBe(yaml);
+    expect(read(d, '.github/workflows/factory.yml')).toBe(workflow);
+    expect(workflow).toContain('${AGENT_MODEL:+--model "$AGENT_MODEL"}');
+    expect(loadConfig(join(d, 'factory.yaml')).agents[0]!.model).toBe('claude-opus-5-5');
+  });
+
+  it('warns, and does not fail, about a model setting that keeps model out or needs a newer Claude Code', () => {
+    const d = repo('model-warnings');
+    installFactory(base(d));
+    const yaml = read(d, 'factory.yaml')
+      .replace(/^# model: .*$/m, 'model: claude-test-too-new\nlocalModel: claude-haiku-5-5')
+      .replace('    auth: anthropic-key\n', '    auth: anthropic-key\n    model: claude-opus-5-5\n');
+    writeFileSync(join(d, 'factory.yaml'), yaml);
+    const w = installFactory(base(d)).warnings.join('\n');
+    expect(w).toContain('factory.yaml: model: claude-test-too-new does not reach CI: agents[0].model is claude-opus-5-5');
+    expect(w).toContain('does not reach local runs: localModel is claude-haiku-5-5');
+    const fresh = repo('model-too-new');
+    expect(installFactory({ ...base(fresh), model: 'claude-test-too-new' }).warnings.join('\n')).toMatch(/^factory\.yaml: model: claude-test-too-new needs Claude Code 99\.0\.0 or later.*validate-config fails/m);
+  });
+
   it('refuses a pair the harness does not support, a missing model, and openai-compatible (written by hand)', () => {
     expect(() => installFactory({ ...base(repo('auth-bad')), auth: 'copilot-org' })).toThrow(/auth copilot-org is not supported for harness claude-code/);
     expect(() => installFactory({ ...base(repo('auth-nomodel')), auth: 'openrouter-key' })).toThrow(/Claude models/);

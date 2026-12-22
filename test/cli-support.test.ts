@@ -35,6 +35,9 @@ describe('agent-model', () => {
   it('prints model=<id> of the CI agent, or model= when none is set', async () => {
     expect(await run('agents:\n  - harness: claude-code\n    auth: anthropic-key\n    model: claude-x')).toEqual({ rc: 0, out: 'model=claude-x\n' });
     expect(await run('harness: claude-code')).toEqual({ rc: 0, out: 'model=\n' });
+    // The one `model` line for every agent; a model in agents wins over it.
+    expect(await run('model: claude-y\nharness: claude-code')).toEqual({ rc: 0, out: 'model=claude-y\n' });
+    expect(await run('model: claude-y\nagents:\n  - harness: claude-code\n    auth: anthropic-key\n    model: claude-x')).toEqual({ rc: 0, out: 'model=claude-x\n' });
   });
   it('fails with no CI agent, and on a model that modelId refuses', async () => {
     for (const agents of ['agents: []', 'agents:\n  - harness: claude-code\n    auth: anthropic-key\n    model: "claude x; echo hi"']) {

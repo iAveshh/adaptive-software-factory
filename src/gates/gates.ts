@@ -66,7 +66,8 @@ export interface AiReviewFacts {
   fixNoop: boolean;
   /**
    * A person with write access commented `/factory` after the latest record (and after the last fix that changed
-   * nothing): at a pause it asks for one more fix; elsewhere it changes nothing.
+   * nothing): at a pause it asks for one more fix (or, see reviewerOwed and rerunReviewOnResume, one more review);
+   * elsewhere it changes nothing.
    */
   resumeRequested: boolean;
   /** The no-progress pause fired on the record history since the latest `/factory` resume. */
@@ -79,6 +80,12 @@ export interface AiReviewFacts {
    * Optional: absent counts as false (the old rule).
    */
   reviewerOwed?: boolean;
+  /**
+   * What blocks is a start finding (with reviewer-owed ones at most): the app could not be tried, so a person's /factory
+   * runs the reviewer again. Holds at a pause (no progress, or fixNoop) and just after the `/factory` that ends it.
+   * Optional: absent counts as false.
+   */
+  rerunReviewOnResume?: boolean;
 }
 
 export const STAGES = [
@@ -145,6 +152,8 @@ export function nextStage(
     // Only the reviewer's own omissions open: the builder cannot fix them, so never an ai-fix. A person decides, and a
     // person's /factory runs the reviewer again on the same code.
     if (ai.reviewerOwed === true) return ai.resumeRequested ? 'ai-review' : 'await-ai-review-help';
+    // The app could not be tried and the person has removed the cause: only a new round can close the start finding.
+    if (ai.rerunReviewOnResume === true && ai.resumeRequested) return 'ai-review';
     // No progress, or a fix that did nothing: a person decides (never another ai-fix on its own, never a restart). A
     // person's /factory there asks for one more builder attempt at the open findings.
     if (ai.paused || ai.fixNoop) return ai.resumeRequested ? 'ai-fix' : 'await-ai-review-help';

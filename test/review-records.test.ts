@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { main } from '../src/cli/main.js';
 import { noProgress, validateFindings, type Finding } from '../src/review/findings.js';
-import { nextRecord, parseReviewRecord, readDecisions, readReplies, readReviewRecord, reviewerOwed, type ReviewRecord } from '../src/review/records.js';
+import { nextRecord, parseReviewRecord, readDecisions, readReplies, readReviewRecord, reviewerOwed, startBlocked, type ReviewRecord } from '../src/review/records.js';
 import { aiReviewFactsOf } from '../src/gates/facts.js';
 import { nextStage } from '../src/gates/gates.js';
 import { codeSig, type Git } from '../src/local/trusted-facts.js';
@@ -625,6 +625,45 @@ describe('factory review record: acceptance criteria (G3)', () => {
   });
 });
 
+describe('a start finding at the pause, end to end through the facts', () => {
+  const start = { id: 'e2e-port-in-use', severity: 'high' as const, file: 'PR description', title: 'port', body: 'b', status: 'open' as const };
+  const AT1 = '2026-01-01T00:00:00Z';
+  const round = (n: number, at: string) => ({ round: n, codeSig: SIG1, at, open: ['p'], serious: ['p'], counts: { high: 1, medium: 0, low: 0, decision: 0 } });
+  const rec = (o: Partial<ReviewRecord> = {}): ReviewRecord => ({
+    round: 1, codeSig: SIG1, at: AT1, depth: 'balanced', restarts: 0, findings: [], bodyOnly: [start], e2e: { passed: 0, failed: 0 }, green: false,
+    history: [round(1, AT1)], ...o,
+  });
+  const stage = (r: ReviewRecord, resumeAt?: string, resumeRequested = false): string => {
+    const ai = { ...aiReviewFactsOf(r, {}, {}, SIG1, resumeAt), resumeRequested };
+    return nextStage([], [], [], { specDrafted: true, planDrafted: true, built: true, verified: true, deployed: false, aiReview: ai }, 'low');
+  };
+  const LATER = '2026-01-05T00:00:00Z';
+  const noop = { fixNoop: { codeSig: SIG1, at: '2026-01-02T00:00:00Z' } };
+
+  it('fixNoop: waits, then /factory runs the reviewer', () => {
+    expect(stage(rec())).toBe('ai-fix');
+    expect(stage(rec(noop))).toBe('await-ai-review-help');
+    expect(stage(rec(noop), LATER, true)).toBe('ai-review');
+  });
+  it('a no-progress pause without fixNoop: /factory runs the reviewer', () => {
+    const paused = rec({ round: 2, history: [round(1, AT1), round(2, AT1)] });
+    expect(stage(paused)).toBe('await-ai-review-help');
+    expect(stage(paused, LATER, true)).toBe('ai-review');
+  });
+  it('with an ordinary finding or an unanswered decision next to it', () => {
+    const h = { ...start, id: 'h1' };
+    expect(stage(rec({ ...noop, bodyOnly: [start, h] }), LATER, true)).toBe('ai-fix');
+    // A decision is set aside, as in reviewerOwed.
+    expect(stage(rec({ ...noop, bodyOnly: [start, { ...h, id: 'd1', severity: 'decision' }] }), LATER, true)).toBe('ai-review');
+  });
+  it('after the new round: green moves on; the start finding again goes to ai-fix once more', () => {
+    const at = '2026-01-06T00:00:00Z';
+    const history = [round(1, AT1), round(2, at)];
+    expect(stage(rec({ at, round: 2, history, bodyOnly: [{ ...start, status: 'fixed' }], green: true }), LATER)).toBe('done');
+    expect(stage(rec({ at, round: 2, history }), LATER)).toBe('ai-fix');
+  });
+});
+
 describe('reviewerOwed', () => {
   const t = (id: string, over: Partial<Finding> = {}): Finding => ({ id, severity: 'high', file: 'PR description', title: id, body: 'b', status: 'open', ...over });
   const of = (bodyOnly: Finding[], findings: Finding[] = []): ReviewRecord => ({
@@ -648,6 +687,19 @@ describe('reviewerOwed', () => {
     expect(reviewerOwed(of([t('criteria-unverified', { status: 'fixed' })]))).toBe(false);
     expect(reviewerOwed(of([t('d1', { severity: 'decision' })]))).toBe(false);
     expect(reviewerOwed(of([]))).toBe(false);
+  });
+  it('startBlocked: every blocking finding is a start or reviewer-owed one, with at least one start finding', () => {
+    for (const id of ['e2e-app-start', 'e2e-port-in-use', 'e2e-install-failed']) {
+      expect(startBlocked(of([t(id)]))).toBe(true);
+      expect(startBlocked(of([t(id), t('criteria-unverified'), t('findings-dropped'), t('reviewer-changed-files')]))).toBe(true);
+      expect(startBlocked(of([t(id), t('d1', { severity: 'decision' })], [t('l1', { severity: 'low', status: 'accepted' })]))).toBe(true);
+      expect(startBlocked(of([t(id)], [t('h1')]))).toBe(false);
+      expect(startBlocked(of([t(id)], [t('m1', { severity: 'medium', status: 'accepted' })]))).toBe(false);
+      expect(startBlocked(of([t(id)], [t('l1', { severity: 'low' })]))).toBe(false);
+      expect(startBlocked(of([t(id, { status: 'fixed' })]))).toBe(false);
+    }
+    expect(startBlocked(of([t('criteria-unverified')]))).toBe(false);
+    expect(startBlocked(of([]))).toBe(false);
   });
   it('a round whose only open finding is reviewer-changed-files waits for a person and, once resumed, runs the reviewer (A3)', () => {
     const rec = of([t('reviewer-changed-files')]);
