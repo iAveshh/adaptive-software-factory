@@ -31,7 +31,7 @@ Steps:
 | Item | State |
 |---|---|
 | Language support, project detection, `stack.tools`, `factory settings` | built, reviewed twice by Opus, seen on GitHub's runner (`acceptance/portability.md`); merged, factory PR 27, 2026-12-22 |
-| A real ticket on a Python project | waits for the owner: create the private repository `factory-trial-python`, give the Claude app access, set `ANTHROPIC_API_KEY`, allow Actions to create pull requests |
+| A real ticket on a Python project | done 2026-12-22, label to merge, 2.29 USD (`acceptance/portability.md`, P-9) |
 | One `model` setting for all agents; stop before spending when a model needs a newer Claude Code | built, reviewed by Opus, tested offline; merged, factory PR 29, 2026-12-22. With factory PR 28 a Claude Code model change in CI needs no re-install |
 | Ruby | not planned yet |
 
