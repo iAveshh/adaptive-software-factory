@@ -32,3 +32,13 @@ Batch 3 (`factory update` and `factory settings set`), plan `docs/superpowers/pl
 | FU4 | `update --open-changes` with one open change | the branch is updated by the member's login, its run starts and is verified again | not run |
 | FU5 | a login without the `workflow` permission | stops before anything is pushed, with the right advice | not run |
 | FU6 | FU2 and FU3 on Windows (the owner's computer) | the same | not run |
+
+Batch 4 (`factory setup`), plan `docs/superpowers/plans/2026-12-22-front-door-setup.md`, Task 5. **None of these rows has been run yet.** They change repository settings, so they run on the owner's computer.
+
+| Row | What | Passes when | Seen |
+|---|---|---|---|
+| FS1 | `setup` on a new private repository, API key | pull request, labels, switch and secret are there; after the merge the second run finishes | not run |
+| FS2 | the first ticket there | reaches a merged change | not run |
+| FS3 | `setup` with the licence on another repository, and its first ticket | the same | not run |
+| FS4 | deploy with an environment on a plan without reviewers | the `label` question comes before the list; if GitHub made anything before refusing, it is named | not run |
+| FS5 | `setup` on the trial repository | nothing existing is changed | not run |

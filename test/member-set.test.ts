@@ -925,8 +925,8 @@ describe('factory settings set in a project of another factory', () => {
   });
 
   it('gets the release of a newer project', async () => {
-    const s = scene(as('1.3.0'));
-    refused(s, await factory(s, ['set', 'model', 'claude-sonnet-5-6']), 1, /^getting factory 1\.3\.0: .*\n.*\n$/);
+    const s = scene(as('1.4.0'));
+    refused(s, await factory(s, ['set', 'model', 'claude-sonnet-5-6']), 1, /^getting factory 1\.4\.0: .*\n.*\n$/);
     expect(s.calls()).toContain('attestation verify --help');
   });
 

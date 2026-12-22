@@ -108,7 +108,7 @@ missing();
 
 const NOTES: Record<string, string> = {
   '1.1.0': '- The first numbered release.\n\n### Needs your attention\n\n- Old advice of 1.1.0.\n',
-  '1.2.0': '- `factory update` moves a project to a newer version.\n\n### Needs your attention\n\n- Let factory runs that are going finish before you merge.\n',
+  [FACTORY_VERSION]: '- `factory update` moves a project to a newer version.\n\n### Needs your attention\n\n- Let factory runs that are going finish before you merge.\n',
   [NEXT]: '- Something newer.\n\n### Needs your attention\n\n- Read about the newer thing.\n',
 };
 const listed = (...versions: string[]): unknown[] => versions.map((v) => ({ tag_name: `v${v}`, body: NOTES[v], draft: false, prerelease: false }));
@@ -147,12 +147,12 @@ function scene(...edits: Edit[]): Scene {
   git(work, 'config', 'user.email', 'member@example.com');
   writeFileSync(join(bin, 'gh'), GH);
   chmodSync(join(bin, 'gh'), 0o755);
-  writeFileSync(join(dir, 'mode.json'), JSON.stringify({ list: listed('1.2.0', '1.1.0') }));
+  writeFileSync(join(dir, 'mode.json'), JSON.stringify({ list: listed(FACTORY_VERSION, '1.1.0') }));
   Object.assign(process.env, { PATH: `${bin}:${before['PATH']}`, TMPDIR: temp, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' });
   delete process.env['FACTORY_HANDED_OVER'];
   return {
     dir, work, origin, temp,
-    mode: (o) => writeFileSync(join(dir, 'mode.json'), JSON.stringify({ list: listed('1.2.0', '1.1.0'), ...o })),
+    mode: (o) => writeFileSync(join(dir, 'mode.json'), JSON.stringify({ list: listed(FACTORY_VERSION, '1.1.0'), ...o })),
     calls: () => (existsSync(join(dir, 'calls')) ? readFileSync(join(dir, 'calls'), 'utf8') : ''),
     posted: () => JSON.parse(readFileSync(join(dir, 'posted.json'), 'utf8')) as ReturnType<Scene['posted']>,
     show: (ref, path) => git(origin, 'show', `${ref}:${path}`),
@@ -288,13 +288,13 @@ describe('factory update, in the version of this program', () => {
       delete m['pins'];
       delete m['writtenPins'];
     }));
-    s.mode({ list: listed('1.2.0', '1.1.0') });
+    s.mode({ list: listed(FACTORY_VERSION, '1.1.0') });
     const r = await update(s);
     expect(r.code, r.err).toBe(0);
     expect(r.out).toContain(`o/r: factory 1.0.0 -> ${FACTORY_VERSION}\n`);
     // Every version in between, newest first.
     expect(r.out).toContain('  - Old advice of 1.1.0.\n');
-    expect(r.out.indexOf('1.2.0:')).toBeLessThan(r.out.indexOf('1.1.0:'));
+    expect(r.out.indexOf(`${FACTORY_VERSION}:`)).toBeLessThan(r.out.indexOf('1.1.0:'));
     expect(JSON.parse(s.show(BRANCH, MANIFEST))).toMatchObject({ owner: '@octo' });
     expect(s.show(BRANCH, WF)).toContain(`actions/checkout@${mine}`);
     expect(changed(s)).not.toContain('.github/CODEOWNERS');
@@ -476,11 +476,11 @@ describe('factory update, in the version of this program', () => {
 
   it("puts the release notes into a block that they cannot leave, without control characters", async () => {
     const s = scene(older('1.1.0'));
-    s.mode({ list: [{ tag_name: 'v1.2.0', body: '- a ``` fence\u001b[31m @someone\n', draft: false, prerelease: false }] });
+    s.mode({ list: [{ tag_name: `v${FACTORY_VERSION}`, body: '- a ``` fence\u001b[31m @someone\n', draft: false, prerelease: false }] });
     const r = await update(s);
     expect(r.code, r.err).toBe(0);
     expect(r.out).not.toContain('\u001b');
-    expect(s.posted().body).toContain('````text\n1.2.0:\n- a ``` fence[31m @someone\n````');
+    expect(s.posted().body).toContain(`\`\`\`\`text\n${FACTORY_VERSION}:\n- a \`\`\` fence[31m @someone\n\`\`\`\``);
   });
 });
 
@@ -509,7 +509,7 @@ const outsideCode = (body: string): string => body.replace(/^(`{3,}).*?^\1$/gms,
 describe('factory update: review fixes', () => {
   it('no release note is in the commit, and none stands outside a code block', async () => {
     const s = scene(older('1.1.0'));
-    s.mode({ list: [{ tag_name: 'v1.2.0', body: '- Fixes #12 and closes o/r#3, @octo [skip ci]\n\n### Needs your attention\n\n- [skip ci] Fixes #12\n', draft: false, prerelease: false }] });
+    s.mode({ list: [{ tag_name: `v${FACTORY_VERSION}`, body: '- Fixes #12 and closes o/r#3, @octo [skip ci]\n\n### Needs your attention\n\n- [skip ci] Fixes #12\n', draft: false, prerelease: false }] });
     const r = await update(s);
     expect(r.code, r.err).toBe(0);
     expect(git(s.origin, 'log', '-1', '--format=%B', BRANCH)).toBe(`factory: update to ${FACTORY_VERSION}\n\n\`factory update\` wrote this. Before you merge, read "Needs your attention" for ${FACTORY_VERSION} in CHANGELOG.md of the factory.\n`);
@@ -637,7 +637,7 @@ describe('factory update: review fixes', () => {
 
   it('cuts long release notes, and says where the rest is', async () => {
     const s = scene(older('1.1.0'));
-    s.mode({ list: [{ tag_name: 'v1.2.0', body: `- ${'x'.repeat(90_000)}\n\n### Needs your attention\n\n- ${'y'.repeat(90_000)}\n`, draft: false, prerelease: false }] });
+    s.mode({ list: [{ tag_name: `v${FACTORY_VERSION}`, body: `- ${'x'.repeat(90_000)}\n\n### Needs your attention\n\n- ${'y'.repeat(90_000)}\n`, draft: false, prerelease: false }] });
     const r = await update(s);
     expect(r.code, r.err).toBe(0);
     expect(s.posted().body.length).toBeLessThan(20_000);
@@ -646,10 +646,10 @@ describe('factory update: review fixes', () => {
 
   it('names another open update pull request', async () => {
     const s = scene(older('1.1.0'));
-    s.mode({ open: [pull(7, 'factory-update/1.3.0')] });
+    s.mode({ open: [pull(7, 'factory-update/1.2.1')] });
     const r = await update(s);
     expect(r.code, r.err).toBe(0);
-    const note = 'pull request #7 (factory-update/1.3.0) is also an open update of the same files: merge only one, and close the other';
+    const note = 'pull request #7 (factory-update/1.2.1) is also an open update of the same files: merge only one, and close the other';
     expect(r.err).toContain(`warning: ${note}\n`);
     expect(s.posted().body).toContain(note);
   });
@@ -836,7 +836,7 @@ writeFileSync(process.env.RECORD, JSON.stringify({ argv: process.argv.slice(2), 
   /** A project on 1.1.0, and NEXT released. */
   function released(): Scene & { record: () => { argv: string[]; handedOver: string } | undefined } {
     const s = scene(older('1.1.0'));
-    s.mode({ list: listed(NEXT, '1.2.0', '1.1.0') });
+    s.mode({ list: listed(NEXT, FACTORY_VERSION, '1.1.0') });
     const at = join(s.dir, 'releases', `v${NEXT}`);
     mkdirSync(at, { recursive: true });
     const name = `factory-${NEXT}.tgz`;
@@ -960,7 +960,7 @@ writeFileSync(process.env.RECORD, JSON.stringify({ argv: process.argv.slice(2), 
 
   it.each(['1.2', 'v1.2.0', 'latest'])('refuses --version %s', async (v) => {
     const s = scene();
-    refused(s, await update(s, ['--version', v]), 2, /--version takes a version such as 1\.2\.0/);
+    refused(s, await update(s, ['--version', v]), 2, /--version takes a version such as \d+\.\d+\.\d+/);
   });
 
   it('without any release, a newer version of yours is used, with no question of a download', async () => {

@@ -181,7 +181,7 @@ describe('factory check: a healthy project', () => {
 describe('factory check: files', () => {
   it('without factory.yaml says only that the factory is not installed', async () => {
     const lines = await check(hub({ 'factory.yaml': '' }));
-    expect(lines).toEqual([{ group: 'Files', mark: 'missing', what: 'the factory is not installed', fix: 'in a clone of the project: factory install --target . --harness claude-code --client <name> --owner @<you>', stopsRuns: true }]);
+    expect(lines).toEqual([{ group: 'Files', mark: 'missing', what: 'the factory is not installed', fix: 'factory setup', stopsRuns: true }]);
     expect(exitCode(lines)).toBe(1);
   });
 
@@ -530,6 +530,53 @@ describe('factory check: GitHub', () => {
     for (const names of ['@alice @bob', '@acme/team']) {
       expect(await github([owners], { '.github/CODEOWNERS': healthy['.github/CODEOWNERS']!.replaceAll('@alice', names) }), names).toEqual([]);
     }
+  });
+});
+
+describe('factory check: what `factory setup` repairs', () => {
+  const ADMIN: [RegExp, unknown] = [/^$/, { default_branch: 'main', owner: { type: 'User' }, permissions: { admin: true } }];
+  const BARE: [RegExp, unknown][] = [[/secrets/, [none]], [/^labels\//, GONE], [/^environments\/[^/]+$/, GONE], [/^actions\/permissions/, { can_approve_pull_request_reviews: false }]];
+  const fixes = async (answers: [RegExp, unknown][], files: Files = {}): Promise<Record<string, string>> =>
+    Object.fromEntries(notOk(await check(hub(files, [ADMIN, ...answers]))).map((l) => [l.what, l.fix ?? '']));
+
+  it('every missing label, switch, environment and secret', async () => {
+    const lines = await fixes(BARE, yamlWith('environment: staging', 'environment: staging\n  secrets: [DEPLOY_TOKEN]'));
+    expect(Object.keys(lines)).toEqual(expect.arrayContaining(['secret ANTHROPIC_API_KEY', 'secret DEPLOY_TOKEN', 'label factory', 'label factory:ai-review-override (optional)', 'environment staging', '"Allow GitHub Actions to create and approve pull requests"']));
+    expect(new Set(Object.values(lines))).toEqual(new Set(['factory setup']));
+  });
+
+  it('with --repo when check was given one, also for a project without the factory', async () => {
+    const gone = await inspect(PROJECT, hub({ 'factory.yaml': '' }).run, NOW, OWN, true);
+    expect(gone.lines[0]!.fix).toBe('factory setup --repo o/r');
+    const bare = await inspect(PROJECT, hub({}, [ADMIN, [/^labels\/factory$/, GONE]]).run, NOW, OWN, true);
+    expect(notOk(bare.lines)[0]!.fix).toBe('factory setup --repo o/r');
+  });
+
+  it('not for a login that is not an admin, who changes nothing with it', async () => {
+    const lines = notOk(await check(hub({}, [[/^labels\/factory$/, GONE], [/^actions\/permissions/, { can_approve_pull_request_reviews: false }]])));
+    expect(lines.map((l) => l.fix)).toEqual(['gh label create factory --repo o/r', 'turn it on at https://github.com/o/r/settings/actions']);
+  });
+
+  it('not for a label in another case, an environment without reviewers, or one that would be made without them', async () => {
+    const lines = await fixes([[/^labels\/factory$/, { name: 'Factory' }], [/^environments\/[^/]+$/, { protection_rules: [] }]]);
+    expect(Object.values(lines)).not.toContain('factory setup');
+    const nobody = await fixes(BARE, { 'factory.yaml': healthy['factory.yaml']!.replace('reviewers: [alice]', 'reviewers: []').replace('environment: staging', 'environment: staging\n  secrets: [DEPLOY_TOKEN]') });
+    expect(nobody['environment staging']).toMatch(/^create it/);
+    expect(nobody['secret DEPLOY_TOKEN']).toBe('gh secret set DEPLOY_TOKEN --env staging --repo o/r');
+    expect(nobody['secret ANTHROPIC_API_KEY']).toBe('factory setup');
+  });
+
+  it('the branch rule, only where no rule requires a pull request', async () => {
+    const open = await fixes([[/protection$/, { status: 404, message: 'Branch not protected' }]]);
+    expect(open['no pull request with approval is required on main']).toBe('factory setup');
+    expect(open['approvals stay valid after new commits on main']).toBe('factory setup');
+    const weak = await fixes([[/protection$/, { required_pull_request_reviews: { required_approving_review_count: 1 } }]]);
+    expect(weak['approvals stay valid after new commits on main']).toBe('turn it on at https://github.com/o/r/settings/branches');
+  });
+
+  it('not without the workflow, which setup refuses', async () => {
+    const lines = await fixes([[/^labels\/factory$/, GONE]], { [WORKFLOW]: '' });
+    expect(lines['label factory']).toBe('gh label create factory --repo o/r');
   });
 });
 
