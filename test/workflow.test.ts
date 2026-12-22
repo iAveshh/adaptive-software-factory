@@ -760,7 +760,8 @@ describe('trusted CLI and protected paths (static)', () => {
       expect(r).toContain('--delete');
       expect(r).not.toContain('tgit cat-file');
       // read-tree only ever runs in the fresh authenticated repo with a temporary index (evidence persistence).
-      expect(r).not.toMatch(/tgit read-tree/);
+      // Except the network limit's new .git/index (net_index_rebuild): it feeds no trusted decision.
+      expect(r.replace('tgit read-tree "$from" || return 1', '')).not.toMatch(/tgit read-tree/);
       expect(r).toContain('GIT_INDEX_FILE="$idx" fgit read-tree "$base"');
       expect(r).toContain('PRE_HEAD="$(tgit rev-parse HEAD)"');
       expect(r).toContain('fresh_repo');
@@ -1409,9 +1410,9 @@ describe('AI review in the workflow', () => {
     // for byte main's; against this branch's renders only main's Claude Code pin and allowed-tool path differ.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '93235b19970cedb7da33a252ad299031c8e9cd206a633d0f7faab3024bfe2c8a'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'de48f61b8072f2435734026cd6f94dad5374f7a7a9cbdd4c70ebbc45f916512c'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '19f3b2fe611426f7c2148797afedbc593791ab1a6aeb3f041e568b9363abeb81'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '58f0b592ff1f1b4b3c1519322058c83136a45ccd074b97996972a799c403fa62'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '5d68398889e3485fa2c53d98032b7405cf233f7a075f4509605e413ee32b02c1'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '31891fd2491371ddb705f906e678b04e6914866d406e034115beb9fd93414a35'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1483,11 +1484,14 @@ describe('AI review in the workflow', () => {
     // Security review of the hand-over (2026-12-22): re-pinned (this test and the one above) because the shared prelude learned to keep
     // and put back .git/config with the network limit on, and guard_after no longer writes through a link there. Checked before
     // re-pinning: with the prelude's sha256 masked, all six renders are byte for byte (same size) the ones of the commit before.
+    // Security review of nested repositories (2026-12-22): re-pinned (this test and the one above) because the shared prelude learned
+    // to refuse submodules and remove nested repositories with the network limit on, removes .git/logs and never fetches into a
+    // submodule. Checked before re-pinning: with the prelude's sha256 masked, the renders are byte for byte those of the commit before.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '8eaf8a70f6bcdc79c66fa7f9aeeeb2eff773fdeb49d6fd73d6b8f8c7b4f4f0e0'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'defd5863045ed2bf2a3b176d3edd5fe8acb10d7eb751e3c56d7865bfadfd32fc'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '98539a41efd258952f440ab35794401890d62ed70f1cdb35c3f7b63e58de07a2'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '2d1a92acb3ee0cc4c231a4af90dacb4e398cbb94f405016e890343c1c6cc9254'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '485f33939ba3dd14914bad8cbd255b7314a87cfbbd3d0cb0fcfa7c8dd7e69cdf'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '3244f50f4a01af736e1dd99f8c70acc10f499af48f839d6821340bb3df715c84'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);

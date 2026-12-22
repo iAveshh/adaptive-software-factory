@@ -23,6 +23,9 @@ export const NET_STOP_COMMENT = 'Factory stopped: could not set the network limi
 /** A failure of a trusted run's network step after the agent may have run (tests, build, format, baseline): the line above would be untrue. */
 export const NET_LATE_COMMENT = 'Factory stopped: could not set the network limit for a trusted run. Nothing was verified.';
 
+/** A gitlink (mode 160000) on the change: git would look into the folder it names and run what that folder's config says. */
+export const NET_SUBMODULE_STOP = 'Factory stopped: the branch holds a git submodule (a gitlink). The factory does not support submodules while the network limit is on. Remove it, or set network.mode to off.';
+
 export const NET_FUNCTIONS = `# Network limits. Needs the prelude's comment(), PROTECTED, WORKTREE, TDIR and the trusted tool paths.
 NETD="$RUNNER_TEMP/factory-net"
 NET_PORT=${NET_PORT}
@@ -126,7 +129,49 @@ net_git_back() {
   if [ -L "$WORKTREE/.git" ] || [ ! -d "$WORKTREE/.git" ] || [ "$GITDIR" != "$WORKTREE/.git" ]; then echo "::error::.git of the work tree is not a folder of its own"; return 1; fi
   scrub_git || NET_GIT_BAD=1
   if [ -L "$GITDIR/config" ] || [ ! -f "$GITDIR/config" ] || [ "$(cat -- "$GITDIR/config"; echo x)" != "$SNAP_CFG" ]; then NET_GIT_BAD=1; fi
-  config_restore
+  config_restore || return 1
+  net_nested_remove || return 1
+  net_index_rebuild
+}
+# 0 when commit $2, read with git function $1 (tgit or fgit), holds no submodule; 1 when it does, 2 when it cannot be read.
+net_no_submodules() {
+  local n
+  n="$("$1" ls-tree -r --full-tree "$2" | awk '$1 == "160000" { n++ } END { print n + 0 }')" || return 2
+  [ "$n" = 0 ]
+}
+# The tip of the branch, as fetch_tip read it, before any git command reads the work tree against it.
+net_tip_ok() {
+  local rc=0
+  [ "\${FACTORY_NET:-}" = on ] || return 0
+  net_no_submodules fgit "$1" || rc=$?
+  [ "$rc" -ne 0 ] || return 0
+  if [ "$rc" -eq 1 ]; then echo "::error::factory/$ID: the factory does not support submodules while the network limit is on"; comment "${NET_SUBMODULE_STOP}"; fi
+  return 1
+}
+# No repository is left inside the work tree: a gitlink (in the index or a commit) would make a trusted git command run git
+# in it, with the filters and core.fsmonitor of its own config. Every .git below the top goes, a folder, file or link, also
+# in ignored folders. Folders the account closed are opened first. 1 when one could not be searched or removed.
+net_nested_remove() {
+  local p f
+  f="$(mktemp "$RUNNER_TEMP/nested.XXXXXX")" || return 1
+  ( cd "$WORKTREE" && find -P . -type d ! -perm -u+rx -exec chmod u+rx -- {} \\; && find -P . -path ./.git -prune -o -name .git -prune -print0 > "$f" ) || { echo "::error::could not search the work tree for nested repositories"; return 1; }
+  while IFS= read -r -d '' p; do
+    p="$WORKTREE/\${p#./}"
+    chmod u+w -- "\${p%/*}" || return 1
+    if [ -d "$p" ] && [ ! -L "$p" ]; then find -P "$p" -type d ! -perm -u+rwx -exec chmod u+rwx -- {} \\; || return 1; fi
+    rm -rf -- "$p" || return 1
+  done < "$f"
+  rm -f -- "$f"
+}
+# .git/index is a new file, never the account's (it can hold a gitlink, or entries marked unchanged): the entries of HEAD,
+# or of the default commit when HEAD holds a submodule or cannot be read (NET_GIT_BAD). Staged, uncommitted entries are
+# dropped; the files stay. .git/modules goes too.
+net_index_rebuild() {
+  local from=HEAD
+  rm -rf -- "\${GITDIR:?}/modules" "\${GITDIR:?}/index" "\${GITDIR:?}/index.lock" "\${GITDIR:?}"/sharedindex.* || return 1
+  net_no_submodules tgit HEAD || { NET_GIT_BAD=1; from="$BASE_SHA"; }
+  tgit read-tree "$from" || return 1
+  tgit update-index -q --refresh > /dev/null || true
 }
 # A step that starts with the limit on: the step before may have ended without the take-back.
 net_resume() {
@@ -462,6 +507,10 @@ net_setup_run() {
 net_setup() {
   export FACTORY_NET=on
   case "\${FACTORY_NET_MODE:-}" in report | enforce) ;; *) echo "::error::FACTORY_NET_MODE is not report or enforce"; net_stop ;; esac
+  local rc=0
+  net_no_submodules tgit HEAD || rc=$?
+  if [ "$rc" -eq 1 ]; then echo "::error::the factory does not support submodules while the network limit is on"; comment "${NET_SUBMODULE_STOP}"; exit 1; fi
+  [ "$rc" -eq 0 ] || net_stop
   net_keep || net_stop
   net_setup_run "$FACTORY_NET_MODE" || net_stop
   { echo "FACTORY_NET=on"; echo "FACTORY_NET_MODE=$FACTORY_NET_MODE"; } >> "$GITHUB_ENV" || net_stop

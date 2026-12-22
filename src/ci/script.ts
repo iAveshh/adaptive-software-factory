@@ -43,6 +43,9 @@ const TGIT = `tgit() {
 }
 `;
 
+/** TGIT as the prelude has it: a fetch never goes into a submodule (the one inline copy of TGIT does not fetch). */
+const PRELUDE_TGIT = TGIT.replace('protocol.ext.allow=never "$@"', () => 'protocol.ext.allow=never -c fetch.recurseSubmodules=false "$@"');
+
 /**
  * Absolute real git dir and work tree, captured with plain git BEFORE any agent run and kept in shell variables.
  * tgit pins GIT_DIR and GIT_COMMON_DIR to them, which also neutralises an agent-written .git/commondir file.
@@ -58,11 +61,13 @@ WORKTREE="$(pwd -P)"
  * `git fetch` are hash-verified, so anything read here is authenticated by the SHA it was fetched under.
  */
 const FGIT = `fgit_once() {
+  # The network limit on: diff-files never runs git inside a nested repository (submodules are not supported then).
+  if [ "\${1:-}" = diff-files ] && [ "\${FACTORY_NET:-}" = on ]; then shift; set -- diff-files --ignore-submodules=all "$@"; fi
   GIT_DIR="$FR" GIT_COMMON_DIR="$FR" XDG_CONFIG_HOME=/nonexistent \\
     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_NO_REPLACE_OBJECTS=1 \\
     git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.sshCommand=false -c core.pager=cat \\
     -c core.editor=true -c core.attributesFile=/dev/null -c diff.external= \\
-    -c credential.helper= -c 'credential.helper=!"$FACTORY_GH" auth git-credential' -c protocol.ext.allow=never "$@"
+    -c credential.helper= -c 'credential.helper=!"$FACTORY_GH" auth git-credential' -c protocol.ext.allow=never -c fetch.recurseSubmodules=false "$@"
 }
 # A read of the remote goes through net_try; everything else, a push above all, runs once.
 fgit() {
@@ -1204,7 +1209,7 @@ export GH_REPO="$GITHUB_REPOSITORY"
 gh auth setup-git
 ID="$FACTORY_CHANGE_ID"
 PR="\${FACTORY_PR:-}"
-${TRAP}${RUNNER_FILES}${GIT_ROOTS}${TGIT}${NET_TRY}${FGIT}${TCLI}EV="factory-evidence/$ID"
+${TRAP}${RUNNER_FILES}${GIT_ROOTS}${PRELUDE_TGIT}${NET_TRY}${FGIT}${TCLI}EV="factory-evidence/$ID"
 RUNS="$RUNNER_TEMP/factory-runs"
 mkdir -p "$RUNS"
 ITER=0
@@ -1856,7 +1861,8 @@ fetch_tip() {
   RTIP="$(own_sha)" || return 1
   [ -n "$RTIP" ] || return 1
   fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/factory/$ID:refs/remotes/tip" || return 1
-  [ "$(fgit rev-parse refs/remotes/tip)" = "$RTIP" ]
+  [ "$(fgit rev-parse refs/remotes/tip)" = "$RTIP" ] || return 1
+  net_tip_ok "$RTIP" || { RTIP=""; return 1; }
 }
 # Work tree := the authenticated remote tip: every untracked and ignored file removed, every tracked file written
 # from the fresh repo (never from the workspace object database), and the branch moved to the tip.
@@ -1946,7 +1952,8 @@ scrub_git() {
       rm -rf "\${GITDIR:?}/\${f:?}"
     fi
   done
-  rm -rf "\${GITDIR:?}/hooks" "\${GITDIR:?}/info"
+  # logs: git writes reflogs through a link that is there.
+  rm -rf "\${GITDIR:?}/hooks" "\${GITDIR:?}/info" "\${GITDIR:?}/logs"
   mkdir "$GITDIR/hooks" "$GITDIR/info"
   return $found
 }

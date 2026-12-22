@@ -253,6 +253,8 @@ WORKTREE="${work}"; cd "$WORKTREE"
 TDIR="${dir}/tdir"; mkdir -p "$TDIR"
 PROTECTED=(.factory .github/workflows .github/CODEOWNERS '.yarnrc*')
 comment() { echo "COMMENT: $1" >> "$LOG"; }
+# net_setup reads HEAD's tree through it (no submodule): an empty listing.
+tgit() { :; }
 ${NET_FUNCTIONS}
 ${body}
 `;

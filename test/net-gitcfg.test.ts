@@ -204,6 +204,126 @@ describe('network limits: .git/config of code that held the tree is never used',
   });
 });
 
+/** A repository of the attacker's in sub/: a filter and core.fsmonitor in its own config, and a file git has to hash
+ * again. Fixed dates and names, so its commit id is known before it exists (a gitlink that matches it makes git look in). */
+const NESTED = (marks: string, gitFile = false): string => `
+unset $(git rev-parse --local-env-vars)
+export GIT_AUTHOR_DATE='2001-01-01T00:00:00Z' GIT_COMMITTER_DATE='2001-01-01T00:00:00Z' GIT_AUTHOR_NAME=n GIT_AUTHOR_EMAIL=a@b GIT_COMMITTER_NAME=n GIT_COMMITTER_EMAIL=a@b
+rm -rf sub && mkdir sub && ( cd sub && git init -q -b main && echo a > f && echo '* filter=x' > .gitattributes && git add -A && git commit -qm s \\
+  && git config filter.x.clean 'touch ${marks}/sub-clean; cat' && git config core.fsmonitor 'touch ${marks}/sub-fsmonitor; false' && touch -d 2002-02-02 f )
+${gitFile ? 'mkdir -p .git/modules && mv sub/.git .git/modules/sub && echo "gitdir: ../.git/modules/sub" > sub/.git' : ''}
+`;
+const nestedOid = (): string => {
+  const d = mkdtempSync(join(root, 'oid-'));
+  sh(d, NESTED(d));
+  return sh(join(d, 'sub'), 'git -c core.fsmonitor=false rev-parse HEAD');
+};
+/** A commit on factory/issue-1 that holds a gitlink sub, pushed; the local branch goes there only with `local`. */
+const pushGitlink = (b: Box, local: boolean): void => {
+  sh(b.work, `git update-index --add --cacheinfo 160000,${nestedOid()},sub && git commit -qm gitlink && git push -q origin HEAD:factory/issue-1${local ? '' : ' && git reset -q --mixed HEAD~1'}`);
+};
+/** The same entry only in .git/index. */
+const INDEX_GITLINK = `git update-index --add --cacheinfo "160000,$(git -C sub -c core.fsmonitor=false rev-parse HEAD),sub"`;
+/** What a later step runs over the work tree and its own index. */
+const OVER_INDEX = 'tgit status --short > /dev/null\ntgit diff > /dev/null\ntgit add -A -- . > /dev/null 2>&1\n';
+
+describe('network limits: a nested repository is never looked into by a trusted git command', { timeout: 120_000 }, () => {
+  it('the control: git does run the filter of a nested repository that a gitlink names', () => {
+    const b = box('sub-control');
+    sh(b.work, `${NESTED(b.marks)}\n${INDEX_GITLINK}\nrm -f ${b.marks}/*\ngit add -A`);
+    expect(b.ran()).toContain('sub-clean');
+  });
+
+  it('a gitlink on the branch: the set-up step stops and says submodules are not supported', () => {
+    const b = box('sub-setup');
+    pushGitlink(b, true);
+    const r = b.step(netSetupScript());
+    expect(r.status, r.out.slice(-3000)).toBe(1);
+    expect(r.out).toContain('does not support submodules');
+    expect(readFileSync(join(b.dir, 'ghenv'), 'utf8')).not.toContain('FACTORY_NET=on');
+  });
+
+  it('a gitlink pushed during the job: the tip is refused and the planted filter never runs', () => {
+    const b = box('sub-tip');
+    b.setup();
+    pushGitlink(b, false);
+    const d = b.step(depsScript('true', true), { ATTACK: NESTED(b.marks) });
+    expect(d.status, d.out).toBe(0);
+    const r = b.later('if sync_to_pushed; then echo SYNCED; else echo REFUSED; fi\n[ -z "$RTIP" ] || worktree_code_is "$RTIP" || true\n');
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain('REFUSED');
+    expect(r.out).toContain('does not support submodules');
+    expect(b.ran()).toEqual([]);
+  });
+
+  it('diff-files itself does not look into a nested repository (the tip not refused, the repository still there)', () => {
+    const b = box('sub-difffiles');
+    b.setup();
+    pushGitlink(b, false);
+    const r = b.later(`( ${NESTED(b.marks)} )\nrm -f "${b.marks}"/*\nfresh_repo\nfgit fetch -q "$ORIGIN_URL" +refs/heads/factory/issue-1:refs/remotes/tip\nworktree_code_is "$(fgit rev-parse refs/remotes/tip)" || true\n`);
+    expect(r.status, r.out).toBe(0);
+    expect(b.ran()).toEqual([]);
+  });
+
+  it('diff-files of the fresh repo ignores submodules with the limit on, and only then', () => {
+    const fn = /^fgit_once\(\) \{\n[\s\S]*?\n\}\n/m.exec(PRELUDE_CORE)![0];
+    const args = (net: string): string => spawnSync('bash', ['-euc', `git() { echo "$@"; }\nFR=/x\nexport FACTORY_GH=gh\n${fn}FACTORY_NET=${net}\nfgit_once diff-files --quiet`], { encoding: 'utf8' }).stdout.trim();
+    expect(args('on').endsWith(' diff-files --ignore-submodules=all --quiet')).toBe(true);
+    expect(args('').endsWith(' diff-files --quiet')).toBe(true);
+  });
+
+  it.each([['a .git folder', false], ['a .git file into .git/modules', true]] as const)('a gitlink only in .git/index, %s: gone after the install, nothing runs', (_n, gitFile) => {
+    const b = box('sub-index');
+    b.setup();
+    const d = b.step(depsScript('true', true), { ATTACK: `${NESTED(b.marks, gitFile)}\n${INDEX_GITLINK}\nrm -f "${b.marks}"/*` });
+    expect(d.status, d.out).toBe(0);
+    const r = b.later(`${OVER_INDEX}tgit ls-files -s\n`);
+    expect(r.status, r.out).toBe(0);
+    expect(b.ran()).toEqual([]);
+    expect(r.out).not.toContain('160000');
+    expect(existsSync(join(b.work, 'sub/.git'))).toBe(false);
+    expect(existsSync(join(b.work, '.git/modules'))).toBe(false);
+    expect(existsSync(join(b.work, 'sub/f'))).toBe(true);
+  });
+
+  it('a step that begins with a planted index and nested repository (no take-back) removes them, also from a folder left closed', () => {
+    const b = box('sub-resume');
+    b.setup();
+    sh(b.work, `${NESTED(b.marks)}\n${INDEX_GITLINK}\nmkdir -p deep/x && git init -q deep/x/in && chmod 500 deep/x && chmod 000 deep\nrm -f "${b.marks}"/*`);
+    const r = b.later(OVER_INDEX);
+    chmodSync(join(b.work, 'deep'), 0o755);
+    expect(r.status, r.out).toBe(0);
+    expect(b.ran()).toEqual([]);
+    expect(existsSync(join(b.work, 'deep/x/in/.git'))).toBe(false);
+  });
+
+  it('a gitlink the agent committed counts as a change of git state, and nothing runs', () => {
+    const b = box('sub-agent');
+    b.setup();
+    const r = b.later(`net_agent_begin build\n( ${NESTED(b.marks)}\n${INDEX_GITLINK}\ngit -c core.fsmonitor=false commit -qm g )\nrm -f "${b.marks}"/*\nnet_agent_end build\necho "BAD=$AGENT_GIT_BAD"\n${OVER_INDEX}tgit ls-files -s\n`);
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain('BAD=1');
+    expect(r.out).not.toContain('160000 ');
+    expect(b.ran()).toEqual([]);
+  });
+
+  it('a link under .git/logs is not written through', () => {
+    const b = box('logs');
+    b.setup();
+    const outside = join(b.dir, 'outside');
+    writeFileSync(outside, 'outside\n');
+    const r = b.later(`net_begin tests\nmkdir -p .git/logs && ln -sf "${outside}" .git/logs/HEAD\nnet_end\ntgit update-ref HEAD "$(tgit commit-tree -m x 'HEAD^{tree}' -p HEAD)"\n`);
+    expect(r.status, r.out).toBe(0);
+    expect(readFileSync(outside, 'utf8')).toBe('outside\n');
+  });
+
+  it('a fetch never goes into a submodule', () => {
+    for (const fn of ['tgit', 'fgit_once']) {
+      expect(new RegExp(`^${fn}\\(\\) \\{\\n[\\s\\S]*?\\n\\}\\n`, 'm').exec(PRELUDE_CORE)![0]).toContain('-c fetch.recurseSubmodules=false');
+    }
+  });
+});
+
 describe('guard_after and .git/config', { timeout: 60_000 }, () => {
   const fn = (name: string): string => new RegExp(`^${name}\\(\\) \\{\\n[\\s\\S]*?\\n\\}\\n`, 'm').exec(PRELUDE_CORE)![0];
   const run = (how: 'same' | 'changed' | 'link' | 'agent'): { out: string; cfg: string; outside: string } => {

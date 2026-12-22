@@ -280,3 +280,7 @@ Plan `docs/superpowers/plans/2026-12-22-app-under-review-sandbox.md`. Built offl
 9. Builder: the step stops if `.git` of the work tree is a link or not a folder (`factory net own` does not follow links, so a `.git` that leads into the account's home would pass its check).
 
 What stays open: loopback is open to the app (every port the runner's user listens on, row N25); the app's pages and answers still reach the reviewer as text (prompt injection is unchanged); an ignored link in the work tree that leads to a place the account can write (for example under `/tmp`) is not looked for; the reviewer stays the runner's user, with `sudo`.
+
+## 2026-12-22: network limits, nested repositories and submodules
+
+A security review found that git, run by the runner's user, looks into a nested repository named by a gitlink and runs that repository's filters and `core.fsmonitor`. With the limit on: a gitlink on the branch is refused (submodules are not supported), every nested `.git` and `.git/modules` are removed at each take-back and step start, `.git/index` is rebuilt, `.git/logs` is removed by `scrub_git`, `diff-files` gets `--ignore-submodules=all` (`diff.ignoreSubmodules` has no effect on it or on `git add`, git 2.43), and `tgit` / `fgit` never fetch into submodules (also with the limit off). Cost if wrong: a client with submodules must keep `network.mode: off`; a dependency that needs its nested `.git` at test time breaks.
