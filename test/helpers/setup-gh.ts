@@ -35,6 +35,7 @@ if (rest[0] === '-X') method = rest.splice(0, 2)[1];
 const url = rest.shift();
 const input = rest.indexOf('--input');
 const body = input < 0 ? undefined : JSON.parse(fs.readFileSync(rest[input + 1]));
+if (s.failAfter && method === 'PUT' && url.endsWith('actions/permissions/workflow')) { s.fail = s.failAfter; save(); }
 if (s.fail && new RegExp(s.fail[0]).test(method + ' ' + url)) return no(s.fail[1], s.fail[2]);
 if (url === 'user') return answer({ login: 'octo', plan: { name: s.plan } });
 if (url.startsWith('users/')) return answer({ id: url.length, type: 'User' });
@@ -83,7 +84,10 @@ if (p === 'collaborators') return answer([s.writers.map((login) => ({ login, typ
 if (p === 'actions/secrets') return s.admin ? names(s.secrets) : missing();
 if (p === 'actions/organization-secrets') return s.admin ? names(s.orgSecrets) : missing();
 if ((m = /^environments\\/([^/]+)\\/secrets$/.exec(p))) return s.admin ? names(s.envSecrets[m[1]] ?? []) : missing();
-if ((m = /^labels\\/(.+)$/.exec(p))) return s.labels.includes(decodeURIComponent(m[1])) ? answer({ name: m[1] }) : missing();
+if ((m = /^labels\\/(.+)$/.exec(p))) {
+  const hit = s.labels.find((l) => l.toLowerCase() === decodeURIComponent(m[1]).toLowerCase());
+  return hit ? answer({ name: hit }) : missing();
+}
 if ((m = /^environments\\/([^/]+)$/.exec(p))) return m[1] in s.environments ? answer({ protection_rules: s.environments[m[1]] ? [{ type: 'required_reviewers', reviewers: [{ type: 'User' }] }] : [] }) : missing();
 if (p === 'actions/permissions/workflow') return s.admin ? answer({ can_approve_pull_request_reviews: s.actions }) : no(403, 'Must have admin rights');
 if (p === 'rules/branches/main') {

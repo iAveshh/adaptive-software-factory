@@ -45,7 +45,7 @@ interface State {
   /** Logins that are not a person. */
   notPeople: string[];
   /** Members of `org/team`; a team that is not here cannot be read. */
-  teams: Record<string, string[]>;
+  teams: Record<string, (string | null)[]>;
 }
 interface Call { method: string; path: string; body?: unknown }
 type Answer = { status: number; message: string; errors?: unknown[] };
@@ -81,7 +81,7 @@ function hub(start: Partial<State> = {}, fail: [RegExp, Answer | (() => Answer |
     const paged = rest.includes('--paginate') && rest.includes('--slurp');
     if ((m = /^orgs\/([^/]+)\/teams\/([^/]+)\/members\?/.exec(url)) !== null) {
       const team = s.teams[`${m[1]}/${m[2]}`];
-      return team === undefined ? missing : ok([team.map((login) => ({ login, type: 'User' }))]);
+      return team === undefined ? missing : ok([team.map((login) => (login === null ? null : { login, type: s.notPeople.includes(login) ? 'Bot' : 'User' }))]);
     }
     if (method === 'PUT' && path === 'actions/permissions/workflow') {
       s.actions = (body as { can_approve_pull_request_reviews: boolean }).can_approve_pull_request_reviews;
@@ -461,7 +461,8 @@ describe('factory setup on GitHub: fix round 1', () => {
     fail = true;
     const done = await make(l.changes, h.run, h.terminal);
     expect(h.asked).toEqual([]);
-    expect(done.noSecret).toEqual(['ANTHROPIC_API_KEY']);
+    expect(done.noSecret).toEqual([]);
+    expect(done.unreadSecret).toEqual(['ANTHROPIC_API_KEY']);
     expect(done.notes).toContain('could not read whether secret ANTHROPIC_API_KEY is there, so gh did not ask for it. Set it with: gh secret set ANTHROPIC_API_KEY --repo o/r');
   });
 
@@ -499,7 +500,7 @@ describe('factory setup on GitHub: fix round 1', () => {
     const h = hub({ labels: new Set(['Factory', 'factory:spec-approved', 'factory:plan-approved']) });
     const l = await look(P, config(), h.run, { rule: false });
     expect(l.changes.map((c) => c.kind)).not.toContain('label');
-    expect(l.differs).toEqual([{ what: 'label factory is there in another case, which the factory does not accept: rename it to factory', link: 'https://github.com/o/r/labels' }]);
+    expect(l.differs).toEqual([{ what: 'label factory is there in another case, which the factory does not accept: rename it to factory', link: 'https://github.com/o/r/labels', stops: true }]);
   });
 
   it('M2: a default branch that cannot be asked about is unknown', async () => {
@@ -533,6 +534,33 @@ describe('factory setup on GitHub: fix round 1', () => {
     expect(change.what).not.toContain("a code owner's approval, ");
     await make([change], h.run, h.terminal);
     expect(JSON.stringify(h.writes()[0]!.body)).toContain('"require_code_owner_review":false');
+  });
+
+  it('an optional label in another case stops nothing', async () => {
+    const h = hub({ labels: new Set(['factory', 'factory:spec-approved', 'factory:plan-approved', 'Factory:ai-review-override']) });
+    const cfg = config();
+    cfg.aiReview.enabled = true;
+    const l = await look(P, cfg, h.run, { rule: false });
+    expect(l.differs).toHaveLength(1);
+    expect(l.differs[0]).not.toHaveProperty('stops');
+  });
+
+  it('a team member that GitHub gives as null is not counted and crashes nothing', async () => {
+    const h = hub({ teams: { 'o/team': ['alice', null] } });
+    const change = (await look(P, config(), h.run, { rule: true, owner: '@o/team' })).changes.find((c) => c.kind === 'rule')!;
+    expect(change.what).toContain('the team @o/team has fewer than two members');
+  });
+
+  it('a bot is not counted as a team member', async () => {
+    const h = hub({ teams: { 'o/team': ['alice', 'robo'] }, notPeople: ['robo'] });
+    const change = (await look(P, config(), h.run, { rule: true, owner: '@o/team' })).changes.find((c) => c.kind === 'rule')!;
+    expect(change.what).toContain('the team @o/team has fewer than two members');
+  });
+
+  it('a deploy secret is still asked when its environment cannot be read', async () => {
+    const h = hub({ environments: new Map([['production', true]]) }, [[/^GET environments\/production$/, { status: 502, message: 'Bad Gateway' }]]);
+    const l = await look(P, config({ secrets: ['DEPLOY_TOKEN'] }), h.run, { rule: false });
+    expect(l.changes.map((c) => c.name)).toContain('DEPLOY_TOKEN');
   });
 
   // The nine mutations that survived the review.

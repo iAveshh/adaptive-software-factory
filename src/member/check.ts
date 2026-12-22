@@ -267,10 +267,10 @@ async function needLines(p: Project, cfg: FactoryConfig | undefined, gh: GhCliCl
   for (const n of needs(cfg, p.repo, repository?.organisation !== false)) {
     const group = n.signIn === true ? 'Sign-in' : 'GitHub';
     take();
-    const { status, note } = await n.check(gh).catch(() => ({ status: 'could not check (needs admin access)' as const, note: undefined }));
+    const { status, note, how } = await n.check(gh).catch(() => ({ status: 'could not check (needs admin access)' as const, note: undefined, how: undefined }));
     const what = `${n.what}${note ?? ''}`;
     if (status === 'ok') lines.push({ group, mark: 'ok', what: n.signIn === true ? `${what} (only its name can be checked)` : what });
-    else if (status === 'missing') lines.push({ group, mark: 'missing', what: n.optional === true ? `${what} (optional)` : what, fix: n.how, ...(n.optional === true ? {} : { stopsRuns: true }) });
+    else if (status === 'missing') lines.push({ group, mark: 'missing', what: n.optional === true ? `${what} (optional)` : what, fix: how ?? n.how, ...(n.optional === true ? {} : { stopsRuns: true }) });
     else lines.push(unread(group, what, take()));
   }
   return lines;

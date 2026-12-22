@@ -30,8 +30,8 @@ const PASSWORDS: [RegExp, string][] = [
   [new RegExp(String.raw`([^\s:/@'"=]*):${REFERENCE}[^\s/'"]+@(?=[\w.[-])`, 'g'), '$1:***@'],
   // https://token@host
   [new RegExp(String.raw`(https?://)${REFERENCE}[^\s/:?#'"]+@(?=[\w.[-])`, 'g'), '$1***@'],
-  // -u user:password, --user user:password
-  [/((?:^|\s)(?:-u|--user)(?:\s+|=)?["']?[^\s:'"]+:)(?!\$)[^\s'"]+/g, '$1***'],
+  // -u user:password, --user user:password; not two numbers, which are docker's user and group.
+  [/((?:^|\s)(?:-u|--user)(?:\s+|=)?["']?(?!\d+:\d+["']?(?:\s|$))[^\s:'"]+:)(?!\$)[^\s'"]+/g, '$1***'],
   // token=, password=, secret=, *_KEY=
   [new RegExp(String.raw`((?:token|password|passwd|secret|key)[\w-]*=)${WRITTEN}`, 'gi'), '$1***'],
   // --token value, --password value, --secret value, --api-key value
@@ -145,7 +145,7 @@ export interface Need {
   /** The agent's own secret. */
   signIn?: true;
   /** Reads GitHub (--remote). `note` is added after the name. */
-  check: (gh: GhCliClient) => Promise<{ status: Status; note?: string }>;
+  check: (gh: GhCliClient) => Promise<{ status: Status; note?: string; how?: string }>;
 }
 
 const state = (s: 'ok' | 'missing' | 'unreadable'): Status => (s === 'unreadable' ? UNCHECKED : s);
@@ -189,7 +189,9 @@ export function needs(cfg: FactoryConfig, repo: string, organisation: boolean): 
       check: async (gh) => {
         const s = await gh.labelState(name);
         if (s !== 'other-case') return { status: state(s) };
-        return { status: 'missing', note: ` (there is one in another case, which the factory does not accept: rename it at https://github.com/${repo}/labels)` };
+        const at = `https://github.com/${repo}/labels`;
+        // Creating it would fail: GitHub takes it for the one that is there.
+        return { status: 'missing', note: ` (there is one in another case, which the factory does not accept: rename it at ${at})`, how: `rename it to ${name} at ${at}` };
       },
     });
   };
@@ -250,10 +252,10 @@ async function needLines(list: Need[], gh: GhCliClient | undefined): Promise<{ l
       lines.push(`  ${n.optional ? '(optional) ' : ''}${n.what}  ->  ${n.how}`);
       continue;
     }
-    const { status, note } = await n.check(gh);
+    const { status, note, how } = await n.check(gh);
     const optional = n.optional === true && status === 'missing' ? ' (optional)' : '';
     if (status === 'missing' && optional === '') failed = true;
-    lines.push(`  ${status}${optional}: ${n.what}${note ?? ''}${status === 'ok' ? '' : `  ->  ${n.how}`}`);
+    lines.push(`  ${status}${optional}: ${n.what}${note ?? ''}${status === 'ok' ? '' : `  ->  ${how ?? n.how}`}`);
   }
   return { lines, failed };
 }

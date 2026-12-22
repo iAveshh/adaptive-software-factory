@@ -21,7 +21,8 @@ export interface Change {
   line?: string;
   make(run: FullRunner, terminal: OnTerminal): Promise<void>;
 }
-export interface Look { changes: Change[]; differs: { what: string; link: string }[]; unknown: string[]; admin: boolean }
+/** `stops`: no ticket can start until a person has put it right. */
+export interface Look { changes: Change[]; differs: { what: string; link: string; stops?: true }[]; unknown: string[]; admin: boolean }
 export interface Made {
   made: Change[];
   /** The first failure; `left` was not tried. */
@@ -30,6 +31,8 @@ export interface Made {
   /** What the organisation does not allow: the rest is made. */
   refused: { change: Change; why: string }[];
   noSecret: string[];
+  /** Secrets of which it could not be read whether they are there. */
+  unreadSecret: string[];
   /** Lines for the member. */
   notes: string[];
 }
@@ -187,7 +190,7 @@ async function codeOwner(run: FullRunner, owner: string | undefined): Promise<{ 
   if (team === null) return { ask: false, why: `${shown} is not a team, ${own}` };
   const pages = await read(run, `orgs/${team[1]!}/teams/${team[2]!}/members?per_page=100`, '--paginate', '--slurp');
   if (!Array.isArray(pages)) return { ask: false, why: `the members of ${shown} could not be read` };
-  const people = (pages.flat() as { type?: unknown }[]).filter((m) => m.type !== 'Bot');
+  const people = (pages.flat() as ({ type?: unknown } | null)[]).filter((m) => m?.type === 'User');
   return people.length >= 2 ? { ask: true } : { ask: false, why: `the team ${shown} has fewer than two members, ${own}` };
 }
 
@@ -294,7 +297,7 @@ export async function look(p: Project, cfg: FactoryConfig, run: FullRunner, o: {
     } else if (need.kind === 'label') {
       // A note: the label is there in another case. It is not renamed.
       if (note === undefined) out.changes.push(labelChange(p.repo, need.name));
-      else out.differs.push({ what: `${need.what} is there in another case, which the factory does not accept: rename it to ${need.name}`, link: `https://github.com/${p.repo}/labels` });
+      else out.differs.push({ what: `${need.what} is there in another case, which the factory does not accept: rename it to ${need.name}`, link: `https://github.com/${p.repo}/labels`, ...(need.optional === true ? {} : { stops: true as const }) });
     } else if (need.kind === 'actions') {
       out.changes.push(actionsChange(p.repo, repository.organisation));
     } else if (need.kind === 'environment') {
@@ -331,7 +334,7 @@ export async function look(p: Project, cfg: FactoryConfig, run: FullRunner, o: {
  */
 export async function make(changes: Change[], run: FullRunner, terminal: OnTerminal): Promise<Made> {
   const sorted = [...changes].sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind));
-  const out: Made = { made: [], left: [], refused: [], noSecret: [], notes: [] };
+  const out: Made = { made: [], left: [], refused: [], noSecret: [], unreadSecret: [], notes: [] };
   for (const [i, change] of sorted.entries()) {
     try {
       await change.make(run, terminal);
@@ -344,7 +347,7 @@ export async function make(changes: Change[], run: FullRunner, terminal: OnTermi
       } else if (e instanceof Forbidden) {
         out.refused.push({ change, why: e.message });
       } else if (change.kind === 'secret') {
-        out.noSecret.push(change.name!);
+        (e instanceof Unread ? out.unreadSecret : out.noSecret).push(change.name!);
         const why = e instanceof Unread ? `could not read whether secret ${change.name!} is there, so gh did not ask for it` : `secret ${change.name!} was not set`;
         out.notes.push(`${why}. Set it with: ${change.line!}`);
       } else {

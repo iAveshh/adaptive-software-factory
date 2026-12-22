@@ -650,6 +650,9 @@ const q = (s: string): string => JSON.stringify(s);
 
 const MAX_ANSWER = 4000;
 
+/** It goes into the workflow's `environment:`, quoted, where GitHub reads `${{` as an expression. */
+export const validEnvironment = (name: string): boolean => name.trim() !== '' && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(name) && !name.includes('${{');
+
 /** An answer goes into factory.yaml as one string on one line; anything else is refused. */
 function checkAnswers(answers: Answers): void {
   const { stack, deploy, reviewers, highRisk } = answers;
@@ -667,10 +670,7 @@ function checkAnswers(answers: Answers): void {
       throw new Error(`cannot write factory.yaml: ${name} must be one line of text, not empty and with no control character`);
     }
   }
-  // It goes into the workflow's `environment:`, where GitHub reads `${{` as an expression.
-  if (deploy !== null && !/^[\p{L}\p{N}_][\p{L}\p{N}_ ./-]*$/u.test(deploy.environment)) {
-    throw new Error('cannot write factory.yaml: deploy.environment takes letters, digits, spaces and . _ - / only, starting with a letter or digit');
-  }
+  if (deploy !== null && !validEnvironment(deploy.environment)) throw new Error('cannot write factory.yaml: deploy.environment takes a name of one line, without ${{');
 }
 
 /** The `stack:` block: the answered or detected commands, or a placeholder that validate-config refuses. */

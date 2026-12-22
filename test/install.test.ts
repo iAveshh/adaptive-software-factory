@@ -2216,7 +2216,6 @@ describe('installFactory: a first factory.yaml from a person’s answers', () =>
     'deploy command with a newline': { deploy: { ...DEPLOY, command: 'a\nb' } },
     'environment with a line separator': { deploy: { ...DEPLOY, environment: 'a\u2028b' } },
     'environment with an expression': { deploy: { ...DEPLOY, environment: '${{ secrets.X }}' } },
-    'environment that YAML would read': { deploy: { ...DEPLOY, environment: 'eu: "live" #1' } },
     'path of 120,000 characters': { reviewers: ['octocat'], highRisk: ['a'.repeat(120_000)] },
     'reviewer with a space': { reviewers: ['not a login'] },
     'path with a control character': { reviewers: ['octocat'], highRisk: ['a\u0085/**'] },
@@ -2235,6 +2234,15 @@ describe('installFactory: a first factory.yaml from a person’s answers', () =>
       expect(readdirSync(d)).toEqual(['.git']);
     });
   }
+
+  it('takes any environment name that is not an expression, and writes it as it is', () => {
+    for (const environment of ['prod:eu', 'Production – my-app', 'eu: "live" #1']) {
+      const d = repo('named');
+      installFactory({ ...base(d), defaultBranch: 'main', answers: answers({ reviewers: ['octocat'], deploy: { ...DEPLOY, environment } }) });
+      expect(parse(read(d, 'factory.yaml')).deploy.environment).toBe(environment);
+      expect(parse(read(d, '.github/workflows/factory.yml')).jobs.deploy.environment).toBe(environment);
+    }
+  });
 
   it('names the field of a value that is too long', () => {
     const d = repo('too-long');

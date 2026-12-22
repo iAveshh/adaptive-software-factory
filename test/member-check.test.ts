@@ -415,6 +415,12 @@ describe('factory check: GitHub', () => {
     ]);
   });
 
+  it('a label in another case is renamed, not made again', async () => {
+    expect(await github([[/^labels\/factory$/, { name: 'Factory' }]])).toEqual([
+      { group: 'GitHub', mark: 'missing', what: 'label factory (there is one in another case, which the factory does not accept: rename it at https://github.com/o/r/labels)', fix: 'rename it to factory at https://github.com/o/r/labels', stopsRuns: true },
+    ]);
+  });
+
   it('an optional thing that is missing does not stop runs', async () => {
     const lines = await check(hub({}, [[/^labels\/factory%3Aai-review-override$/, GONE]]));
     expect(notOk(lines)).toEqual([{ group: 'GitHub', mark: 'missing', what: 'label factory:ai-review-override (optional)', fix: 'gh label create factory:ai-review-override --repo o/r' }]);

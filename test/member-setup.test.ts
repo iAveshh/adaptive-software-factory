@@ -829,6 +829,62 @@ describe('factory setup: review findings', () => {
   });
 });
 
+describe('factory setup: third review', () => {
+  it('a label in another case: the later run is not finished, and says to rename it', async () => {
+    const s = scene();
+    await setup(s, [], { say: ENTER });
+    s.merge();
+    s.set({ labels: ['Factory', 'factory:spec-approved', 'factory:plan-approved', 'factory:ai-review-override'] });
+    const r = await setup(s, [], { say: ['y'] });
+    expect(r.code, r.err).toBe(1);
+    expect(r.out).toContain('Not finished: rename the label as above, then run `factory setup` again.');
+    expect(r.out).not.toContain('The factory is set up');
+  });
+
+  it('a secret that cannot be read right before is not called unset', async () => {
+    const s = scene(NODE, { failAfter: ['^GET repos/o/r/actions/secrets', 502, 'Bad Gateway'] });
+    const r = await setup(s, [], { say: ENTER });
+    expect(r, r.err).toMatchObject({ code: 0, secrets: [] });
+    expect(r.out).toContain('Whether the secret ANTHROPIC_API_KEY is set could not be read: `factory setup` looks again.');
+    expect(r.out).not.toContain('is not set');
+    expect(s.posted().body).toContain('**Whether the secret ANTHROPIC_API_KEY is set could not be read.**');
+    expect(s.posted().body).not.toContain('is not set');
+  });
+
+  it('a later run with a secret that cannot be read right before is not finished', async () => {
+    const s = scene();
+    await setup(s, [], { say: ENTER, leaveSecret: true });
+    s.merge();
+    s.set({ actions: false, failAfter: ['^GET repos/o/r/actions/secrets', 502, 'Bad Gateway'] });
+    const r = await setup(s, [], { say: ['y'] });
+    expect(r.code, r.err).toBe(1);
+    expect(r.out).toContain('Not finished: whether the secret ANTHROPIC_API_KEY is set could not be read.');
+    expect(r.out).not.toContain('is not set');
+  });
+
+  it('an environment name with a colon or a dash is taken, an expression is not', async () => {
+    for (const environment of ['prod:eu', 'Production – my-app']) {
+      const s = scene(NODE, { private: false });
+      const r = await setup(s, ['--deploy', 'node d.mjs', '--environment', environment, '--reviewer', 'alice', ...YES]);
+      expect(r, r.err).toMatchObject({ code: 0 });
+      expect((parse(s.show(BRANCH, 'factory.yaml')) as any).deploy.environment).toBe(environment);
+    }
+    const s = scene();
+    refused(s, await setup(s, ['--deploy', 'node d.mjs', '--environment', '${{ secrets.X }}', ...YES]), 2, /--environment/);
+  });
+
+  it('a numeric -u of docker is no password', async () => {
+    for (const command of ['docker run -u 1000:1000 img ./deploy.sh', 'docker run -u 1000 img ./deploy.sh']) {
+      const s = scene();
+      const r = await setup(s, ['--deploy', command, '--reviewer', 'alice', ...YES]);
+      expect(r, r.err).toMatchObject({ code: 0 });
+      expect(s.posted().body).toContain(command);
+    }
+    const s = scene();
+    refused(s, await setup(s, ['--deploy', 'curl -u 1000:hunter2abc https://h.x', ...YES]), 2, /password or token/);
+  });
+});
+
 describe('factory setup: what a mutation must not survive', () => {
   it('a bot is not a reviewer', async () => {
     const s = scene(WITH_AUTH, { bots: ['robo'] });

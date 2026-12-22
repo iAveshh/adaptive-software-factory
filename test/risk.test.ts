@@ -98,8 +98,18 @@ describe('highRiskPaths', () => {
   it('skips folders for docs, examples, pictures, mocks, end-to-end tests and other people\'s code', () => {
     expect(highRiskPaths([
       'e2e/auth/a.ts', 'cypress/auth/a.ts', '__mocks__/auth/a.ts', 'third_party/x/auth/a.go', 'target/classes/security/A.class', 'out/auth/a', 'coverage/auth/a',
-      'docs/security/a.md', 'examples/auth/a.go', 'config/locales/auth/en.yml', 'app/assets/images/payments/a.png', 'src/icons/billing/a.svg',
+      'docs/security/a.md', 'examples/auth/a.go', 'config/locales/auth/en.yml', 'images/payments/a.png', 'icons/billing/a.svg',
     ])).toEqual([]);
+  });
+
+  it('takes pictures and build output for code below the top of the project or of a package', () => {
+    for (const name of ['images', 'icons', 'coverage', 'out', 'target']) {
+      expect(highRiskPaths([`services/${name}/src/auth/a.ts`])).toEqual([`services/${name}/src/auth/**`]);
+      expect(highRiskPaths([`src/${name}/billing/a.ts`])).toEqual([`src/${name}/billing/**`]);
+      expect(highRiskPaths([`packages/a/${name}/auth/a`, 'packages/a/package.json'])).toEqual([]);
+      expect(highRiskPaths([`m/${name}/auth/a`, 'm/pom.xml'])).toEqual([]);
+      expect(highRiskPaths([`src/${name}/main.tf`])).toEqual(['**/*.tf']);
+    }
   });
 
   it('gives one pattern for all migrations, also the ones of Rails', () => {

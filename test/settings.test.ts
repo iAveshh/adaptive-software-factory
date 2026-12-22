@@ -567,6 +567,13 @@ describe('factory settings', () => {
       expect(r.rc).toBe(1);
     });
 
+    it('tells to rename a label in another case, not to create it', async () => {
+      stubGh(put('repos/o/r/labels/factory', ok({ name: 'Factory' })));
+      const r = await run(config(), '--remote', '--repo', 'o/r');
+      expect(r.out).toContain('->  rename it to factory at https://github.com/o/r/labels');
+      expect(r.out).not.toContain('gh label create factory --repo');
+    });
+
     it.each(['403', '404'])('says "could not check", never "missing", when GitHub answers %s', async (status) => {
       stubGh([
         ['repos/o/r/actions/secrets?per_page=100', fail(status)],

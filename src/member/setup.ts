@@ -11,7 +11,7 @@ import { plain, shownProblem } from '../cli/settings.js';
 import { agentSecretName, hasCiAgent, type FactoryConfig } from '../config/schema.js';
 import { GhCliClient } from '../github/client.js';
 import { detectStack, TEST_COMMAND_UNSET, type DetectedStack } from '../install/detect.js';
-import { installFactory, type InstallOptions, type InstallResult } from '../install/install.js';
+import { installFactory, validEnvironment, type InstallOptions, type InstallResult } from '../install/install.js';
 import { OWNER_RE } from '../install/remembered.js';
 import { highRiskPaths } from '../install/risk.js';
 import { askLine, Stopped } from './ask.js';
@@ -488,7 +488,8 @@ async function goAhead(x: Context, found: Look, forAdmin: string, pull: boolean)
   return /^y(es)?$/i.test(answer) ? 'make' : 'no';
 }
 
-interface Done { made: Change[]; failed?: Made['failed']; left: Change[]; refused: Made['refused']; noSecret: string[] }
+interface Done { made: Change[]; failed?: Made['failed']; left: Change[]; refused: Made['refused']; noSecret: string[]; unreadSecret: string[] }
+const nothingDone = (): Done => ({ made: [], left: [], refused: [], noSecret: [], unreadSecret: [] });
 
 /** Makes the changes: everything else first, then each secret, which gh asks for on the member's terminal. */
 async function apply(x: Context, all: Change[]): Promise<Done> {
@@ -507,7 +508,7 @@ async function apply(x: Context, all: Change[]): Promise<Done> {
   }));
   const secrets = changes.filter((c) => c.kind === 'secret');
   const first = await make(changes.filter((c) => c.kind !== 'secret'), x.run, x.terminal);
-  const done: Done = { made: first.made, left: first.left, refused: first.refused, noSecret: [], ...(first.failed === undefined ? {} : { failed: first.failed }) };
+  const done: Done = { ...nothingDone(), made: first.made, left: first.left, refused: first.refused, ...(first.failed === undefined ? {} : { failed: first.failed }) };
   if (first.made.length > 0) say(`\nDone: ${first.made.map((c) => (c.kind === 'rule' ? `rule "factory: protect ${plain(x.p.defaultBranch)}"` : c.what)).join(', ')}.`);
   for (const note of first.notes) say(note);
   for (const r of first.refused) say(`\nNot allowed: ${r.change.what}\n  ${r.why}`);
@@ -531,6 +532,7 @@ async function apply(x: Context, all: Change[]): Promise<Done> {
     const one = await make([secret], x.run, asking);
     done.made.push(...one.made);
     done.noSecret.push(...one.noSecret);
+    done.unreadSecret.push(...one.unreadSecret);
     // gh that was left with Ctrl-C did not end its line.
     if (one.noSecret.length > 0) say('');
     for (const note of one.notes) say(note);
@@ -559,6 +561,7 @@ function sayTicket(x: Context, local: boolean, ownForm: boolean): void {
 }
 
 const missingSecrets = (names: string[]): string => (names.length === 1 ? `The secret ${names[0]!} is not set` : `The secrets ${names.join(' and ')} are not set`);
+const unreadSecrets = (names: string[]): string => (names.length === 1 ? `Whether the secret ${names[0]!} is set` : `Whether the secrets ${names.join(' and ')} are set`) + ' could not be read';
 
 /** What cannot run without them: without the agent's secret nothing, without a deploy's only the deploy. */
 const stops = (names: string[], cfg: FactoryConfig): string =>
@@ -583,6 +586,7 @@ function pullText(t: Text): string {
   const until = t.missing.length > 0 ? stops(t.missing, cfg).replace(/^no/, 'No') : '';
   if (t.missing.length > 0) lines.push('', `**${missingSecrets(t.missing)}. ${until} until then.** After the merge, \`factory setup\` sets it.`);
   if (t.unread) lines.push('', '**Whether the secret is set could not be read.** An admin runs `factory setup` after the merge.');
+  if (t.done.unreadSecret.length > 0) lines.push('', `**${unreadSecrets(t.done.unreadSecret)}.** After the merge, \`factory setup\` looks again.`);
   const command = (s: string): string => code(shownProblem(s));
   const stack = cfg.stack;
   section('Your answers', [
@@ -705,7 +709,7 @@ async function first(x: Context): Promise<number> {
       say('Nothing was changed.');
       return 1;
     }
-    let done: Done = { made: [], left: [], refused: [], noSecret: [] };
+    let done: Done = nothingDone();
     if (go === 'make') done = await apply(x, settings.changes);
     // With the label chosen no reviewers are sent, so this is the environment approval.
     if (done.failed?.error instanceof ReviewersRefused && answers.deploy !== null) {
@@ -749,6 +753,7 @@ async function first(x: Context): Promise<number> {
     say(`\nNext: read the pull request and merge it, then ${finish(x)}.`);
     if (missing.length > 0) say(`${missingSecrets(missing)}, so ${stops(missing, prepared.cfg)} yet: \`factory setup\` asks again.`);
     else if (done.failed !== undefined || done.refused.length > 0) say('That run also tries again what was not done above.');
+    if (done.unreadSecret.length > 0) say(`${unreadSecrets(done.unreadSecret)}: \`factory setup\` looks again.`);
     return done.failed === undefined && done.refused.length === 0 ? 0 : 1;
   } finally {
     prepared.clone.remove();
@@ -786,7 +791,7 @@ async function again(x: Context): Promise<number> {
     return 1;
   }
   if (go === 'admin') return 0;
-  const done = go === 'make' ? await apply(x, settings.changes) : { made: [], left: [], refused: [], noSecret: [] } as Done;
+  const done = go === 'make' ? await apply(x, settings.changes) : nothingDone();
   if (done.failed !== undefined) {
     sayFailed(done.failed, done.left);
     if (done.failed.error instanceof ReviewersRefused) say('To approve deploys with a label instead (weaker): factory settings set deploy.approval label');
@@ -798,12 +803,20 @@ async function again(x: Context): Promise<number> {
     say(`\nNot finished: ${missingSecrets(done.noSecret).replace(/^The/, 'the')}, so ${stops(done.noSecret, cfg)} yet. Run \`factory setup\` again to set it.`);
     return 1;
   }
+  if (done.unreadSecret.length > 0) {
+    say(`\nNot finished: ${unreadSecrets(done.unreadSecret).replace(/^W/, 'w')}. Run \`factory setup\` again to check it.`);
+    return 1;
+  }
   if (done.refused.length > 0) {
     say('\nNot finished: after an organisation owner has allowed what is named above, run `factory setup` again.');
     return 1;
   }
   if (broken) {
     say(`\nNot finished: change factory.yaml as above, merge that, then run \`factory setup\` again.`);
+    return 1;
+  }
+  if (settings.differs.some((d) => d.stops === true)) {
+    say('\nNot finished: rename the label as above, then run `factory setup` again.');
     return 1;
   }
   say(`\nThe factory is set up${settings.differs.length + settings.unknown.length > 0 ? ', but look at the points above' : ''}.`);
@@ -833,7 +846,7 @@ function checkFlags(v: Flags): boolean {
     for (const f of ['environment', 'deploy-approval', 'deploy-secret'] as const) if (v[f] !== undefined) throw new WrongUse(`--${f} needs a deploy: add --deploy <command>, or leave it out`);
   }
   if (v.client !== undefined && (v.client.trim() === '' || v.client.length > 100 || /[\x00-\x1f\x7f]/.test(v.client))) throw new WrongUse('--client takes a name of 1 to 100 characters');
-  if (v.environment !== undefined && !/^[\p{L}\p{N}_][\p{L}\p{N}_ ./-]*$/u.test(v.environment)) throw new WrongUse('--environment takes letters, digits, spaces and . _ - / only, starting with a letter or digit');
+  if (v.environment !== undefined && !validEnvironment(v.environment)) throw new WrongUse('--environment takes a name of one line, without ${{');
   const risky = v['high-risk'] ?? [];
   if (risky.some((f) => NONE.test(f)) && risky.some((f) => !NONE.test(f))) throw new WrongUse('--high-risk takes none or paths, not both');
   return true;
