@@ -586,9 +586,9 @@ The title is then `fix: <title> (KAN-6, issue-12)`: the type stays in front and 
 
 ## Action pins
 
-The generated workflow uses three actions, each pinned to a commit SHA. Every release of the factory ships reviewed SHAs in `core/action-pins.json`, so you need no pins file. A re-install takes the SHAs of the release you run.
+The generated workflow uses three actions, and with `stack.tools` also `actions/setup-python`, `setup-java`, `setup-go` and `setup-dotnet` for the tools you declare, each pinned to a commit SHA. Every release of the factory ships reviewed SHAs in `core/action-pins.json`, so you need no pins file. A re-install takes the SHAs of the release you run.
 
-The three actions run on Node 24, so a self-hosted runner must be version 2.327.1 or later.
+The actions run on Node 24, so a self-hosted runner must be version 2.327.1 or later.
 
 **Your own pins (optional).** To use other SHAs, look them up yourself and put them in a file outside the client repo:
 
@@ -596,6 +596,11 @@ The three actions run on Node 24, so a self-hosted runner must be version 2.327.
 gh api repos/actions/checkout/commits/v7 --jq .sha
 gh api repos/actions/setup-node/commits/v7 --jq .sha
 gh api repos/actions/upload-artifact/commits/v7 --jq .sha
+# only for the tools of stack.tools:
+gh api repos/actions/setup-python/commits/v7 --jq .sha
+gh api repos/actions/setup-java/commits/v6 --jq .sha
+gh api repos/actions/setup-go/commits/v7 --jq .sha
+gh api repos/actions/setup-dotnet/commits/v6 --jq .sha
 ```
 ```json
 {

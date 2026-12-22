@@ -386,14 +386,44 @@ describe('installFactory: review round 1', () => {
 
   it('warns about the tag-pinned actions of this workflow only: a tool action when its tool is declared', () => {
     const d = repo('pins3');
+    const WF = '.github/workflows/factory.yml';
     const plain = installFactory(base(d)).warnings.join('\n');
     expect(plain).not.toContain('actions/setup-python');
     const p = join(d, 'factory.yaml');
     writeFileSync(p, readFileSync(p, 'utf8').replace(/^stack:\n/m, 'stack:\n  tools:\n    python: "3.12"\n'));
     const r = installFactory(base(d));
-    expect(r.warnings.join('\n')).toContain('actions/setup-python@v7');
-    expect(r.warnings.join('\n')).not.toContain('actions/setup-java');
-    expect(read(d, '.github/workflows/factory.yml')).toContain('actions/setup-python@v7');
+    expect(r.warnings.join('\n')).not.toContain('pinned by tag');
+    expect(read(d, WF)).toContain(`actions/setup-python@${SHIPPED['actions/setup-python@v7']}`);
+    // A locally edited workflow that names the actions by tag is kept: the warning names those it uses.
+    writeFileSync(join(d, WF), `${read(d, WF).replace(/@[0-9a-f]{40}/g, (_m) => '@v0')}# mine\n`);
+    const kept = installFactory(base(d));
+    expect(kept.skipped).toEqual([WF]);
+    const tags = kept.warnings.find((w) => w.includes('pinned by tag'))!;
+    expect(tags).toContain('actions/setup-python@v0');
+    expect(tags).not.toContain('actions/setup-java');
+  });
+
+  it('stack.tools: every setup action is pinned to its reviewed SHA by default, and a re-install keeps the SHAs', () => {
+    const d = repo('pins-tools');
+    const WF = '.github/workflows/factory.yml';
+    installFactory(base(d));
+    const p = join(d, 'factory.yaml');
+    writeFileSync(p, readFileSync(p, 'utf8').replace(/^stack:\n/m, 'stack:\n  tools:\n    node: "24"\n    python: "3.12"\n    java: "21"\n    go: "1.24"\n    dotnet: "8.0.x"\n'));
+    const bare = { target: d, cliPath: cli, registryPath: registry };
+    const r = installFactory(bare);
+    const uses = (): string[] => [...read(d, WF).matchAll(/^\s*(?:- )?uses:\s+(\S+)/gm)].map((m) => m[1]!);
+    const reviewed = Object.entries(SHIPPED).map(([ref, sha]) => `${ref.slice(0, ref.indexOf('@'))}@${sha}`);
+    expect([...new Set(uses())].sort()).toEqual([...reviewed].sort());
+    expect(r.warnings.join('\n')).not.toContain('pinned by tag');
+    const rendered = read(d, WF);
+    expect(installFactory(bare).written).toEqual([]);
+    expect(read(d, WF)).toBe(rendered);
+    // A bumped SHA of a setup action stays, as for the others.
+    const bumped = 'd'.repeat(40);
+    writeFileSync(join(d, WF), rendered.replaceAll(SHIPPED['actions/setup-python@v7']!, bumped));
+    const again = installFactory(bare);
+    expect(uses()).toContain(`actions/setup-python@${bumped}`);
+    expect(again.warnings.join('\n')).toContain(`the pinned version of actions/setup-python (${bumped}) was kept`);
   });
 
   it('refuses malformed pins', () => {
@@ -1184,9 +1214,10 @@ describe('installFactory: action version bumps in factory.yml', () => {
   it('the manifest records the rendered refs', () => {
     const d = repo('bump-man');
     installFactory(base(d));
-    expect(manifest(d).workflowActions).toEqual({ 'actions/checkout': CO, 'actions/setup-node': NODE, 'actions/upload-artifact': UPLOAD });
+    const tools = Object.fromEntries(['python', 'java', 'go', 'dotnet'].map((t) => [`actions/setup-${t}`, Object.entries(SHIPPED).find(([ref]) => ref.startsWith(`actions/setup-${t}@`))![1]]));
+    expect(manifest(d).workflowActions).toEqual({ 'actions/checkout': CO, 'actions/setup-node': NODE, 'actions/upload-artifact': UPLOAD, ...tools });
     installFactory({ ...base(d), pins });
-    expect(manifest(d).workflowActions).toEqual({ 'actions/checkout': sha('a'), 'actions/setup-node': sha('b'), 'actions/upload-artifact': sha('c') });
+    expect(manifest(d).workflowActions).toEqual({ 'actions/checkout': sha('a'), 'actions/setup-node': sha('b'), 'actions/upload-artifact': sha('c'), ...tools });
   });
 
   it('a tag bump counts as unedited: the new render is written, with a warning naming the ref', () => {

@@ -62,6 +62,8 @@ Conclusion: running the unchanged npm package in an install is permitted under A
 
 ## Setup actions of `stack.tools` (2026-12-21)
 
+Pinned by default to the commits their major tags named on 2026-12-22 (`git ls-remote`; `core/action-pins.json`): `setup-python` v7.1.0, `setup-java` v6.3.0, `setup-go` v7.1.0, `setup-dotnet` v6.1.0. The review below was of the tags on 2026-12-21.
+
 Status: RUN BY THE WORKFLOW, NOT SHIPPED, and only for the tools a client's `factory.yaml` declares. `actions/setup-python@v7`, `actions/setup-java@v6`, `actions/setup-go@v7` and `actions/setup-dotnet@v6` (and `actions/setup-node@v7` again for `stack.tools.node`). On 2026-12-21 each tag existed, its `LICENSE` was the MIT License ("Copyright (c) 2018 GitHub, Inc. and contributors") and its `action.yml` ran on `node24`. Their code was not read. Every cache is off (`cache: false` where an action would cache by default; `setup-python` and `setup-java` cache only when asked). `setup-python` runs with `update-environment: false`, so it sets no `LD_LIBRARY_PATH`. `setup-java` downloads Temurin, whose licence is GPL-2.0 with the Classpath Exception; the factory does not redistribute it.
 
 ## Images
