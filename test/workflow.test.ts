@@ -1406,9 +1406,9 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-21: the Claude Code pin moved to 2.1.354 (the claude-code values only).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '941b381aa9e9a365d4fc8b7d9d35ab122c3e41294353dc734d0a195c562ba3d7'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '5d1056f8ead6d94c7df12db91579954a0ddf2b2ed6e46f9da44c7247d3857fad'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '03edb844c1a7b7ef7087a11edd7fefbdc6abbe22dcfa01cb063ebde6cb65e1d3'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'faafa78b1ee10f5ef3eb30122be72db8d130b8bb12324b9f03ee3f56efa5e179'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '90228e0354d04e065b2703688ae8fe43a4cf283a7b977f8b8a16b1e2a2240050'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '3c6d2a3ae3e6935bfbf803067afce39bb74720106de900ea0ca38094b973e660'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1467,11 +1467,13 @@ describe('AI review in the workflow', () => {
     // test-integrity line); review_prompt passes the factory's own "$RD/diff.patch".
     // Review fixes (2026-12-19): the pull-request diff is made with --text; review_open counts the trusted review diff
     // before the app starts (review integrity, REVIEW_INTEGRITY) and review_prompt passes only that (--integrity).
+    // Re-pinned 2026-12-21 (the project's own .github files): PROTECTED and PROTECTED_RE gained the scripts, Renovate, zizmor
+    // and actionlint paths, so only the prelude's sha256 moved (checked by substituting the old hash in the render).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'a4b2440b08bd034d89735e3f8a2ac83823be0dfa6de8cd17b20f696f693ca4cb'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'be4d475de533e58d9b6f679c2716d7d5f66a70be12a019fcf3e5ecffef50ed38'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '69db5fbd402c367a8230c14739415adf561e3c49c8375eeac9aefd7befd8f4fb'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'c6ec0f1e91a903ed1facbca1c66dcca36112741f138cac95942ce7ece15d355c'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'c2b631da86b10fef319ddec0c453a241463654ecd7f6b53a1609fcf7b40c1a39'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '264d50c371126af94d3dab116eff94d15126697c2b06d7a2b23382faa808c21e'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);

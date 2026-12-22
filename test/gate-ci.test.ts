@@ -36,6 +36,7 @@ describe('gate --kind ci: the await-ci comments', () => {
     expect(f.posted[0]!.split('\n')[0]).toBe(`<!-- factory:await-ci ${code} not-started -->`);
     expect(f.posted[0]).toContain('build');
     expect(f.posted[0]).toContain('push an empty commit');
+    expect(f.posted[0]).toContain('A check whose workflow runs only for certain paths never starts when the change touches none of them: leave such a check out of `ci.requiredChecks`.');
     expect(f.posted[0]).toContain('/factory');
     expect(f.posted[0]!.endsWith('cc @amy')).toBe(true);
     expect(await postGate(f.gh, input('missing', [check('build', 'missing')]))).toBe('skipped');

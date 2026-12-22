@@ -439,6 +439,21 @@ describe('aiReview config', () => {
   });
 });
 
+describe('pullRequest config', () => {
+  const load = (pullRequest?: unknown) => loadConfig(writeVariant((o) => { if (pullRequest !== undefined) o.pullRequest = pullRequest; }));
+  it('is absent by default', () => {
+    expect('pullRequest' in load()).toBe(false);
+  });
+  it.each(['plain', 'conventional'])('accepts titleStyle %s', (titleStyle) => {
+    expect(load({ titleStyle }).pullRequest).toEqual({ titleStyle });
+  });
+  it.each([
+    ['no titleStyle', {}],
+    ['another style', { titleStyle: 'gitmoji' }],
+    ['an unknown key', { titleStyle: 'plain', template: true }],
+  ])('refuses %s', (_n, pr) => expect(() => load(pr)).toThrow(ConfigError));
+});
+
 describe('ci config', () => {
   const load = (ci?: unknown) => loadConfig(writeVariant((o) => { if (ci !== undefined) o.ci = ci; }));
   it('defaults: off, ten minutes, no required list', () => {
