@@ -10,10 +10,17 @@ import type { Obj } from './helpers/workflow-exec-pipeline.js';
 
 usePipelineBundle();
 
+/** Fault injection: the cost record of a good run is refused, so the step fails after the spec was saved. */
+const costFails = (x: string): string => {
+  const at = '! tcli cost record --change "$ID" --from "$result"';
+  expect(x).toContain(at);
+  return x.replace(at, () => `! false ${at.slice(2)}`);
+};
+
 describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000 }, () => {
   it('a restart after a run that failed once the spec was saved still opens the pull request', () => {
     const p = pipeline('nopr');
-    const failed = p.job('run', ISSUE, {}, (x) => x.replace('if ! tcli cost record', 'if ! false tcli cost record'));
+    const failed = p.job('run', ISSUE, {}, costFails);
     expect(failed.rc, failed.out).not.toBe(0);
     expect(p.gh()['pr']).toBeFalsy();
     const again = p.job('run', ISSUE);
@@ -31,7 +38,7 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     expect(p.gh()['issueComments']).toEqual([expect.stringMatching(/^<!-- factory:stopped -->\nFactory run failed at stage draft-spec/)]);
     // A failure with no reason of its own (the trap's fallback) is posted there too.
     const p2 = pipeline('noprtrap');
-    const failed = p2.job('run', ISSUE, {}, (x) => x.replace('if ! tcli cost record', 'if ! false tcli cost record'));
+    const failed = p2.job('run', ISSUE, {}, costFails);
     expect(failed.rc, failed.out).not.toBe(0);
     expect(p2.gh()['issueComments']).toEqual([expect.stringMatching(/^<!-- factory:stopped -->\n/)]);
   });

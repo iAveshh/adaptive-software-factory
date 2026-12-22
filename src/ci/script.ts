@@ -74,6 +74,8 @@ fgit() {
  * so planted fsmonitor, hooks, attributes, ssh command, pager or external diff settings never take effect.
  */
 const TCLI = `tcli() {
+  # No trusted copy (extract_trusted failed): nothing runs.
+  [ -n "$TDIR" ] || return 1
   GIT_DIR="$GITDIR" GIT_COMMON_DIR="$GITDIR" GIT_WORK_TREE="$WORKTREE" XDG_CONFIG_HOME=/nonexistent \\
     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_NO_REPLACE_OBJECTS=1 \\
     GIT_CONFIG_COUNT=7 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false \\
@@ -691,12 +693,12 @@ export function harnessCommand(h: { command: string; args: string[] }): string {
 /**
  * In run_harness, only when the command takes the model: a new trusted copy first, because repository code (the baseline
  * tests, an install) ran as the same user since the loop's own extract. Every step is checked here: run_harness is called
- * under `if !`, where errexit is off. Anything but a `model=` line stops before the agent starts.
+ * under `if !`, where errexit is off. Anything but one `model=` line stops before the agent starts.
  */
 const READ_MODEL = `  local AGENT_MODEL=""
-  if ! { extract_trusted && [ -s "$TDIR/factory-trusted.mjs" ] && [ -s "$TDIR/factory.yaml" ] \\
-    && AGENT_MODEL="$(tcli agent-model --config "$FACTORY_CONFIG")" && case "$AGENT_MODEL" in model=*) ;; *) false ;; esac; }; then
-    echo "::error::the agent's model could not be read from factory.yaml on the default branch"
+  if ! { extract_trusted && AGENT_MODEL="$(tcli agent-model --config "$FACTORY_CONFIG")" \\
+    && case "$AGENT_MODEL" in *$'\\n'*) false ;; model=*) ;; *) false ;; esac; }; then
+    echo "::error::the agent's model could not be read from factory.yaml on the default branch; check agents in factory.yaml there, then comment /factory"
     return 1
   fi
   AGENT_MODEL="\${AGENT_MODEL#model=}"
@@ -1325,14 +1327,21 @@ BASE_LS="$(prot_sig "$BASE_SHA")"
 # Fresh read-only copy of the trusted CLI and config, authenticated by BASE_SHA; called at the start of every
 # iteration and again right after each run.
 extract_trusted() {
-  # Each step returns on failure: a caller under \`if !\` has errexit off.
+  # Each step returns on failure: a caller under \`if !\` has errexit off. TDIR and FACTORY_CONFIG stay empty until
+  # both files were read, so a failed call never leaves an earlier copy (a later run's code could have rewritten it).
+  local d
+  TDIR=""
+  export FACTORY_CONFIG=""
   fresh_repo || return 1
   fetch_base || return 1
-  TDIR="$(mktemp -d "$RUNNER_TEMP/factory-trusted.XXXXXX")" || return 1
-  fgit cat-file blob "$BASE_SHA:.factory/factory.mjs" > "$TDIR/factory-trusted.mjs" || return 1
-  fgit cat-file blob "$BASE_SHA:factory.yaml" > "$TDIR/factory.yaml" || return 1
-  chmod 0444 "$TDIR/factory-trusted.mjs" "$TDIR/factory.yaml" || return 1
-  chmod 0555 "$TDIR" || return 1
+  d="$(mktemp -d "$RUNNER_TEMP/factory-trusted.XXXXXX")" || return 1
+  fgit cat-file blob "$BASE_SHA:.factory/factory.mjs" > "$d/factory-trusted.mjs" || return 1
+  fgit cat-file blob "$BASE_SHA:factory.yaml" > "$d/factory.yaml" || return 1
+  # An empty CLI would exit 0 and do nothing.
+  [ -s "$d/factory-trusted.mjs" ] && [ -s "$d/factory.yaml" ] || return 1
+  chmod 0444 "$d/factory-trusted.mjs" "$d/factory.yaml" || return 1
+  chmod 0555 "$d" || return 1
+  TDIR="$d"
   export FACTORY_CONFIG="$TDIR/factory.yaml"
 }
 extract_trusted
@@ -2397,7 +2406,8 @@ ${rv === null || rv.secondLook !== true ? '' : `  if [ "$stage" = ai-review ] &&
   # The agent's writes to GITHUB_ENV / GITHUB_PATH / GITHUB_OUTPUT never reach a later step.
   rf_restore || true
   guard_after || viol=1
-  extract_trusted
+  # A failed re-read leaves no trusted CLI: nothing below runs it, and the run is rewound.
+  extract_trusted || viol=1
   records_restore || viol=1
 ${rv === null ? '' : '  if [ "$stage" = ai-review ] && [ "$viol" -eq 0 ]; then review_check || viol=1; fi\n'}  if [ "$rc" -ne 0 ]; then bad=1; fi
   # Claude: one JSON object. Copilot: JSONL (undocumented schema). Bad: no JSON object at all, or an error marker.
@@ -2406,7 +2416,7 @@ ${rv === null ? '' : '  if [ "$stage" = ai-review ] && [ "$viol" -eq 0 ]; then r
     echo "::error::the $stage agent run failed (exit status $rc); what it reported follows"
     node -e '${reportSay(600)}${REPORT_ERROR}' "$result" 2> /dev/null || echo "agent: no readable output"
   fi
-  if ! tcli cost record --change "$ID" --from "$result" --config "$FACTORY_CONFIG"; then
+  if [ -n "$TDIR" ] && ! tcli cost record --change "$ID" --from "$result" --config "$FACTORY_CONFIG"; then
     if [ "$bad" -eq 0 ] && [ "$viol" -eq 0 ]; then
       echo "::error::cost record failed after a successful run"
       bad=1
@@ -2414,7 +2424,7 @@ ${rv === null ? '' : '  if [ "$stage" = ai-review ] && [ "$viol" -eq 0 ]; then r
       echo "::warning::cost record refused the failed run (its message says whether the cost was recorded); the failure stands"
     fi
   fi
-${rv === null || rv.secondLook !== true ? '' : '  if [ -n "$SL_RESULT" ]; then tcli cost record --change "$ID" --from "$SL_RESULT" --config "$FACTORY_CONFIG" || echo "::warning::the cost of the second look could not be recorded"; fi\n'}  if [ "$viol" -ne 0 ]; then
+${rv === null || rv.secondLook !== true ? '' : '  if [ -n "$SL_RESULT" ] && [ -n "$TDIR" ]; then tcli cost record --change "$ID" --from "$SL_RESULT" --config "$FACTORY_CONFIG" || echo "::warning::the cost of the second look could not be recorded"; fi\n'}  if [ "$viol" -ne 0 ]; then
     rewind_unpersisted "the agent run could not be contained"
     return 1
   fi

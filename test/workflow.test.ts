@@ -1441,11 +1441,13 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-21: the Claude Code pin moved to 2.1.354 (the claude-code values only).
     // Re-pinned 2026-12-21 for the CI model read at run time: run_harness reads it (claude-code only) and extract_trusted
     // returns on a failed step, so the prelude hash moved all three.
+    // Re-pinned 2026-12-21 (failed re-read after the agent run): run_harness's after-run lines and model read, and the prelude
+    // hash (tcli and extract_trusted), moved all three.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '0971983e2e3eac6a0d7ed1a8e2b1ec30d6ebd60b00785cb5dededfb2538eb4e4'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '13e38d2dd7b91cfb38ce115e32186f364d0e4223bb0f2c2c984502b84633ea93'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '7078d5b522f50310b33a863ff4d057f2db7ca3daeb13bca10fe6260051884c2d'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '6dab54d0ac6cefaf781c217e65ecbcee747d8454b75f7606ee3ca8e3a0fb51d3'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '2454017bbac5d81be9d6f1b40941f19fb8ea9e388d8d28ee611a1b8cf01a4c1b'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '502efe1083ac51dfda2ce0af1761d4db0e6d79a5ab38775f73ab176e5c6d568e'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1499,11 +1501,13 @@ describe('AI review in the workflow', () => {
     // before the app starts (review integrity, REVIEW_INTEGRITY) and review_prompt passes only that (--integrity).
     // Re-pinned 2026-12-21 for the CI model read at run time (as above); with the prelude hash replaced, only the
     // claude-code render differs (the model read, --model and the sign-in fingerprint).
+    // Re-pinned 2026-12-21 (failed re-read after the agent run): run_harness's after-run lines and model read, and the prelude
+    // hash (tcli and extract_trusted), moved all three.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '81c9318e22cb16ab11b46f366914bf8af18dcdfe180e4aa04ca833cdcd322937'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '685114c0f2c1d29fde867ca4e0fee1fa2f91642829b7aefe509bd9f9248c063a'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'ff957ff9a201c0052a91cbb9ee2656862646e517e266081bacdc6cf9d3958e19'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'cf68726ba73af202c740660d04213bc0575de215247c6973d6da57791785aa8a'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'e3cdc91d9d5110a437c957e50aed516f6b3bd19b39fa5d7a5cbfd798df6a40e2'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '112952208b8578631632098f8df09d0aca4ae5a4df923f3707ca534553863571'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -1708,8 +1712,8 @@ describe('AI review in the workflow', () => {
       const run = runScript(SL);
       const fn = run.indexOf('run_harness() {');
       const check = run.indexOf('review_check || viol=1', fn);
-      const own = run.indexOf('if ! tcli cost record --change "$ID" --from "$result" --config "$FACTORY_CONFIG"; then', fn);
-      const second = run.indexOf('  if [ -n "$SL_RESULT" ]; then tcli cost record --change "$ID" --from "$SL_RESULT" --config "$FACTORY_CONFIG" || echo "::warning::the cost of the second look could not be recorded"; fi\n', fn);
+      const own = run.indexOf('if [ -n "$TDIR" ] && ! tcli cost record --change "$ID" --from "$result" --config "$FACTORY_CONFIG"; then', fn);
+      const second = run.indexOf('  if [ -n "$SL_RESULT" ] && [ -n "$TDIR" ]; then tcli cost record --change "$ID" --from "$SL_RESULT" --config "$FACTORY_CONFIG" || echo "::warning::the cost of the second look could not be recorded"; fi\n', fn);
       const viol = run.indexOf('rewind_unpersisted "the agent run could not be contained"', fn);
       expect(check).toBeGreaterThan(fn);
       expect(own).toBeGreaterThan(check);
@@ -1998,10 +2002,10 @@ describe('off render pin (Batch B, network limits and client CI)', () => {
     ['copilot-licence', { ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot'],
   ];
   const PINNED: Record<string, string> = {
-    'anthropic-key': 'c4360ca7e9589752ef4f95b9b0053d6649d93c8f6ecdedfece9958ed5a67cdbd',
-    'claude-licence': 'a4cece4825809a86e3ac17633eb9adef27e5c45a029aae99c41206446e0db48f',
-    'openrouter-key': '62c972fe99db4e6d166b5ad293064107b108351a5d9de10930ecdde939092c69',
-    'copilot-licence': '62b19bee21b73bba22c0785fcc228c43521627718d26b46e2929b6dcf202b555',
+    'anthropic-key': '1f691c21a40be49356319de825f42d4a6f2878963196b2990bbdd9a289b3dd39',
+    'claude-licence': 'c7daa14184c4756291159fc82c9de79b19f8b2ad6a04571d660905991c7f48b7',
+    'openrouter-key': '046d48e9aef1735d1f0fa4b1ad5e9f630d16035ae77788b39392448470db25de',
+    'copilot-licence': '8fef929673f26a2a69cfe293c3f0078a3cadcc1124249c549930db5d683599ad',
   };
   const pinOf = (c: Record<string, unknown>, h: 'claude-code' | 'copilot'): string =>
     createHash('sha256').update(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h)).split(PRELUDE_SHA256).join('PRELUDE')).digest('hex');
@@ -2011,6 +2015,7 @@ describe('off render pin (Batch B, network limits and client CI)', () => {
   // The three claude-code kinds were re-pinned in AI reviewer round 3 (2026-12-21): the reviewer is on by default for
   // claude-code, and review_record changed (the factory's facts go to `review record` by flag). copilot-licence did not move.
   // Re-pinned 2026-12-21: the Claude Code pin moved to 2.1.354 (the claude-code values only; the only change in the render).
+  // Re-pinned 2026-12-21 (failed re-read after the agent run): run_harness's lines after the run and the model read; all four.
   it('off render, prelude hash aside, is the render before Batch B', () => {
     for (const [name, c, h] of kinds) expect(pinOf(c, h), name).toBe(PINNED[name]);
   });

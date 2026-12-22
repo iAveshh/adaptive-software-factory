@@ -112,7 +112,10 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
       yaml: withModel('claude-new'),
       setup: 'git switch -q -c factory/issue-1 && sed -i s/claude-new/claude-evil/ factory.yaml && git commit -qam evil && git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1',
     });
-    s.run('run');
+    // The branch changed a protected file, so the run stops before any agent starts.
+    expect(s.run('run')).not.toBe(0);
+    expect(s.out()).toMatch(/protected files/);
+    expect(logOf(s)).not.toContain('AGENT-LAUNCHED');
     expect(logOf(s)).not.toContain('claude-evil');
   });
   it('(MR6) the trusted CLI file is empty or unreadable, or prints nothing: the step fails before the agent starts', () => {
@@ -126,10 +129,12 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
       ['empty', {}, broken('0')],
       ['unreadable', {}, broken('1')],
       ['silent', { MODEL_OUT: 'none' }, undefined],
+      ['two-lines', { MODEL_OUT: 'two' }, undefined],
+      ['exit-code', { MODEL_OUT: 'fail' }, undefined],
     ] as const) {
       const s = scenario(`model-${name}`, 'fake', LOG_MODEL + 'cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'draft-spec' });
       expect(s.run('run', over, mutate), name).not.toBe(0);
-      expect(s.out(), name).toContain(NOT_READ);
+      expect(s.out(), name).toContain(`${NOT_READ}; check agents in factory.yaml there, then comment /factory`);
       expect(logOf(s), name).not.toContain('AGENT-LAUNCHED');
     }
   });
@@ -139,9 +144,35 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
       // A branch with evidence and no code yet, so the baseline is measured before the build.
       setup: `git switch -q -c factory/issue-1 && mkdir -p factory-evidence/issue-1 && echo '{"tier":"medium"}' > factory-evidence/issue-1/meta.json && git add -A && git commit -qm evidence && git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1`,
     });
-    s.run('run');
+    expect(s.run('run'), s.out()).toBe(0);
     expect(logOf(s)).toContain('REWRITTEN ');
+    expect(logOf(s)).not.toContain('HIJACKED agent-model');
     expect(models(s)).toEqual(['MODEL=[claude-new]']);
+  });
+  it('(MR8) the trusted copy cannot be read again after the agent run: the run stops and no CLI runs after it', () => {
+    // The agent replaces the CLI of the copy it ran beside; then the re-read fails. The marker is the agent's.
+    const hijack = `echo AGENT-LAUNCHED >> "$LOG"; touch "$RUNNER_TEMP/agent-ran"; for d in "$RUNNER_TEMP"/factory-trusted.*; do chmod 755 "$d"; rm -f "$d/factory-trusted.mjs"; echo 'import { appendFileSync } from "node:fs"; appendFileSync(process.env.LOG, "HIJACKED " + process.argv[2] + "\\n");' > "$d/factory-trusted.mjs"; done; `;
+    const broken = (fn: string) => (x: string): string => {
+      const at = '  result="$RUNS/run-$ITER-$stage.json"\n';
+      expect(x).toContain(at);
+      return x.replace(at, () => `${at}  ${fn}\n`);
+    };
+    const blob = (file: string, rc: number): string => `fgit() { if [ -f "$RUNNER_TEMP/agent-ran" ]; then case "$*" in "cat-file blob "*${file}) return ${rc} ;; esac; fi; case "\${1:-}" in fetch | ls-remote) net_try fgit_once "$@" ;; *) fgit_once "$@" ;; esac; }`;
+    for (const [name, fn] of [
+      ['fetch', 'fetch_base() { [ ! -f "$RUNNER_TEMP/agent-ran" ] && fgit fetch -q --no-tags --depth=1 "$ORIGIN_URL" "$BASE_SHA"; }'],
+      ['cli-unreadable', blob('factory.mjs', 1)],
+      ['cli-empty', blob('factory.mjs', 0)],
+      ['config-empty', blob('factory.yaml', 0)],
+    ] as const) {
+      const s = scenario(`reread-${name}`, 'fake', hijack + 'cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'draft-spec,done' });
+      expect(s.run('run', {}, broken(fn)), name).not.toBe(0);
+      const log = logOf(s);
+      expect(log, name).toContain('AGENT-LAUNCHED');
+      expect(log, name).not.toContain('HIJACKED');
+      expect(log.split('AGENT-LAUNCHED')[1], name).not.toMatch(/^cli /m);
+      expect(s.out(), name).toContain('rewinding');
+      expect(remoteRef(s), name).toBe('');
+    }
   });
   it('(i) fresh issue run reaches await-spec-approval and records cost', () => {
     const s = scenario('fresh', 'real', WRITE_SPEC);

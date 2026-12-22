@@ -8,8 +8,8 @@ import { hasLocalResources } from '../env/schema.js';
  * pin, and for Copilot the model (`--model`, `COPILOT_MODEL`). The Claude Code model is not fixed: the trusted shell
  * reads it when a run starts (agent-model), so it is left out. The factory reads factory.yaml again at run time (and
  * records that in meta.json), so the render puts this fingerprint into every harness step and `sign-in-check` compares
- * it before the agent starts. It covers the secret's NAME only, never a value. The legacy `harness` / `harnessVersion` form is already normalised into
- * `agents` by the schema. With no CI agent (`agents: []`) it is the hash of `["none"]`.
+ * it before the agent starts. It covers the secret's NAME only, never a value. The legacy `harness` / `harnessVersion`
+ * form is already normalised into `agents` by the schema. With no CI agent (`agents: []`) it is the hash of `["none"]`.
  */
 export function signInFingerprint(config: FactoryConfig): string {
   if (!hasCiAgent(config)) return createHash('sha256').update(JSON.stringify(['none'])).digest('hex');
