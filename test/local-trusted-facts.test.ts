@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { runHarnessScript } from '../src/ci/script.js';
 import { loadConfig } from '../src/config/load.js';
 import type { GithubClient, LabelEvent, Review } from '../src/github/client.js';
-import { codeSig, localStage, pathTime, RECORD_NAMES, RECORD_PATTERNS, verifiedAt, type Git } from '../src/local/trusted-facts.js';
+import { ciCommits, codeSig, isFactoryMessage, localStage, pathTime, RECORD_NAMES, RECORD_PATTERNS, verifiedAt, type Git } from '../src/local/trusted-facts.js';
 
 const ID = 'issue-1';
 const EV = `factory-evidence/${ID}`;
@@ -426,5 +426,29 @@ describe('localStage', () => {
     expect(r.facts.verified).toBe(true);
     expect(r.facts.ci).toBeUndefined();
     expect(['ci', 'ci-fix', 'await-ci']).not.toContain(r.stage);
+  });
+  it('ciCommits: the same list as the workflow\'s ci_commits (newest first, same code only, factory commits flagged :f)', async () => {
+    commit('init', { 'code.txt': '1\n' });
+    const base = run(['rev-parse', 'HEAD']).trim();
+    commit('other code', { 'code.txt': '2\n' });
+    const built = commit('built', { 'code.txt': '3\n' });
+    const evidence = commit(`factory: evidence for ${ID} (verify)\n\nFactory-Verified-Code: ${'a'.repeat(64)}`, { [`${EV}/spec.md`]: 'x' });
+    const claim = commit(`factory: command for ${ID}\n\nFactory-Command-Handled: fix 5`);
+    const fmt = commit('format: files of the change');
+    const person = commit('empty retry');
+    const tip = person;
+    const mine = await ciCommits(git, tip, base, ID);
+    expect(mine).toEqual([{ sha: person }, { sha: fmt, factory: true }, { sha: claim, factory: true }, { sha: evidence, factory: true }, { sha: built }]);
+    const script = runHarnessScript('cmd', '', null, [], 'agent', false, null, [], true);
+    expect(script).toContain('ci_commits() {');
+    const out = shell(`TIP_CODE="$(code_sig refs/remotes/tip)"\n${fragment(script, 'ci_commits')}\nci_commits\nprintf '%s' "$CI_COMMITS"`, tip);
+    expect(out).toBe(mine.map((c) => (c.factory === true ? `${c.sha}:f` : c.sha)).join(','));
+  });
+  it('isFactoryMessage: a trailer or a factory/format subject; a person\'s subject about the factory is not', () => {
+    expect(isFactoryMessage('x\n\nFactory-Ci-Fix: ' + 'a'.repeat(64))).toBe(true);
+    expect(isFactoryMessage('factory: command for issue-1')).toBe(true);
+    expect(isFactoryMessage('format: files')).toBe(true);
+    expect(isFactoryMessage('fix the factory: thing')).toBe(false);
+    expect(isFactoryMessage('retry CI')).toBe(false);
   });
 });

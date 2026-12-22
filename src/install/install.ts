@@ -1040,7 +1040,8 @@ export function installFactory(opts: InstallOptions): InstallResult {
   let cliHash = sha256(cli);
   const wfRefs = renderedRefs(pins);
   // The recorded refs belong to the recorded hash of factory.yml: a kept file keeps both.
-  let workflowActions: unknown = wfRefs;
+  // Only the actions this workflow uses: the tool actions are there only with stack.tools.
+  let workflowActions: unknown = Object.fromEntries(Object.entries(wfRefs).filter(([name]) => wfText.includes(`uses: ${name}@`)));
   for (const op of ops) {
     const abs = safePath(root, op.path);
     const existing = readExisting(abs, op.path);

@@ -15,7 +15,7 @@ import { ConfigError, parseConfig } from '../config/load.js';
 import { OPENCODE_REMOVED, type FactoryConfig, type Harness, type Tier } from '../config/schema.js';
 import { stackCommandPrefixes } from '../ci/prefixes.js';
 import { requiredGates, type Stage } from '../gates/gates.js';
-import { WORKFLOW_BOT, type CommandRunner, type LocalGithubClient } from '../github/client.js';
+import { WORKFLOW_BOT, type ChecksClient, type CommandRunner, type LocalGithubClient } from '../github/client.js';
 import { changedComment, changeSummary, deliveredStop, parentUnreadStop, readTicket, recordHasParent, snapshotRecord, TICKET_HEADER, ticketFile, ticketName, type TicketSnapshot } from '../github/ticket.js';
 import { getAdapter, localVersionOk, REVIEWER_HARNESSES } from '../harness/index.js';
 import type { HarnessAdapter } from '../harness/types.js';
@@ -33,7 +33,9 @@ import {
 } from '../git/branch-update.js';
 import { PROTECTED_PATHS } from '../install/install.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
-import { codeSig, localStage, ticketSnap, verifiedAt, type Git } from './trusted-facts.js';
+import { readCi } from '../checks/read.js';
+import { writeCiResults } from '../checks/results.js';
+import { codeSig, ciCommits, localStage, ticketSnap, verifiedAt, type Git } from './trusted-facts.js';
 import {
   CI_OWNED, clearReviewOutputs, commitEvidence, makeReadOnly, prepareEvidence, protectedSig, protectedViolations, recordRun, REPLIES_INPUT, FIX_EMPTY, writeFixEmpty,
   readSecondLook, restoreOutsideWork, restoreReviewOutputs, snapshotReviewOutputs, takeReplies, treeOutsideWork, writeReviewEvidence, writeReviewInputs, writeWorkFiles,
@@ -80,7 +82,7 @@ export type SpawnHarness = (cmd: string, args: string[], o: { cwd: string; env: 
 
 export interface RunDeps {
   /** With the relation reads and a REST issue comment (GhCliClient) items 5 and 8 work as in CI; a client without them reads no relations. */
-  gh: LocalGithubClient & Partial<RelationsClient> & { postComment?(n: number, body: string): Promise<number> };
+  gh: LocalGithubClient & Partial<RelationsClient> & Partial<ChecksClient> & { postComment?(n: number, body: string): Promise<number> };
   /** git in a directory, with the given env (default: the member's). */
   git?: (cwd: string, env?: NodeJS.ProcessEnv) => Git;
   spawnHarness?: SpawnHarness;
@@ -888,6 +890,27 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       mkdirSync(join(path, 'factory-work', 'review'), { recursive: true });
       writeFileSync(join(path, 'factory-work', 'review', 'human-findings.json'), command.result.findings);
     }
+    // A person's /factory fix on verified code with the client's CI on: the failed checks of that code as ci-results.md, as CI's
+    // cmd_pending writes it at await-ci. Trusted part, before the agent runs; a read that fails runs without the file.
+    // Wider than CI (which writes it only at stage await-ci): a local run deletes facts.ci, so its stage is never await-ci.
+    let ciResults = false;
+    if (command?.kind === 'fix' && config.ci.enabled && pr !== null && st.facts.verified === true) {
+      try {
+        const gh = d.gh;
+        if (typeof gh.checkReports !== 'function' || typeof gh.requiredChecks !== 'function' || typeof gh.annotations !== 'function') throw new Error('this GitHub client cannot read checks');
+        const checks = { checkReports: gh.checkReports.bind(gh), requiredChecks: gh.requiredChecks.bind(gh), annotations: gh.annotations.bind(gh) };
+        const commits = await ciCommits(wt, start, baseSha, id);
+        const report = commits.length === 0 ? null : await readCi(checks, config, commits, err);
+        if (report?.state === 'failed') {
+          await writeCiResults(checks, report, join(path, 'factory-work'), secretValuesFrom(env));
+          ciResults = true;
+        } else if (report?.state === 'unknown') {
+          err('warning: the CI checks could not be read; /factory fix runs without ci-results.md');
+        }
+      } catch (e) {
+        err(`warning: the CI results could not be written (${firstLine(e)}); /factory fix runs without ci-results.md`);
+      }
+    }
     // The reviewer's inputs as CI writes them; an earlier round's outputs (and an ai-fix's replies input) are gone.
     if (reviewing || (stage === 'ai-fix' && !humanFix)) clearReviewOutputs(evidence.folder);
     // The review diff, kept in memory for the test-integrity counts: the reviewer's copy in factory-work/ is not read back.
@@ -917,7 +940,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     const model = o.model ?? (reviewing ? levelModel(config.aiReview, reviewLevel(config.aiReview, st.tier)) : undefined) ?? config.localModel ?? entryModel;
     const secondModel = o.model ?? (reviewing ? levelModel(config.aiReview, secondLookLevel(config.aiReview, st.tier)) : undefined) ?? config.localModel ?? entryModel;
     const prefixes = stackCommandPrefixes(config);
-    const prompt = stagePrompt({ skill, changeId: id, stage: stage, pr, tier: st.tier, facts: st.facts, projectCommands: projectCommandsText(prefixes), local: true, format: config.stack.formatCommand !== undefined, envNames: localEnvNames(config, path), ...(command === null ? {} : { command: command.kind }) });
+    const prompt = stagePrompt({ skill, changeId: id, stage: stage, pr, tier: st.tier, facts: st.facts, projectCommands: projectCommandsText(prefixes), local: true, format: config.stack.formatCommand !== undefined, envNames: localEnvNames(config, path), ...(command === null ? {} : { command: command.kind }), ...(ciResults ? { ciResults } : {}) });
     // The reviewer's command comes from the same builder as CI's (harness-args), never from the builder's allowance.
     const buildCommand = (p: string, second = false): ReturnType<typeof adapter.headless> => reviewing
       ? reviewerCommand(config, adapter.id, { prompt: p, cwd: path, local: true, tier: st.tier, browser: playwright !== null && e2e?.use.includes('browser') === true, ...(second ? { secondLook: true } : {}), ...(second ? (secondModel === undefined ? {} : { model: secondModel }) : (model === undefined ? {} : { model })) })

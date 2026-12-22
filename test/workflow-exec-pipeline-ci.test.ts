@@ -96,6 +96,31 @@ describe('client CI in the loop', { timeout: 600_000 }, () => {
     expect(j.stage, j.out).toBe('deploy');
   });
 
+  it("a red check is cleared by a person's commit, never by the factory's own commits with the same code", () => {
+    const p = pipeline('ci-factory-green', { ci: { requiredChecks: ['build'] } });
+    expect(toCi(p).stage).toBe('');
+    const isFactory = (c: string): boolean => /^Factory-[A-Za-z-]+: /m.test(git(p, `log -1 --format=%B ${c}`));
+    const all = git(p, 'rev-list --first-parent main..refs/heads/factory/issue-1').split('\n').filter(Boolean);
+    // The commit that built the code: the newest one the factory did not make.
+    const built = all.find((c) => !isFactory(c) && !git(p, `log -1 --format=%s ${c}`).startsWith('factory: '))!;
+    expect(built).toBeTruthy();
+    // The check failed on the build commit; every later commit of the factory (evidence, claim) ran green.
+    const greenOnFactory = Object.fromEntries(all.filter((c) => c !== built).map((c) => [c, [run('build')]]));
+    setChecks(p, { ...greenOnFactory, [built]: [run('build', 'failure', { id: 7 })] });
+    const j = p.job('run', COMMENT, {}, FAST);
+    expect(j.rc, j.out).toBe(0);
+    expect(j.stage, j.out).toBe('');
+    expect(j.out).toContain('stage await-ci');
+    expect(ciComments(p).at(-1)).toContain('build: failure');
+    expect(deployed(p)).toBe(false);
+    // A person's empty commit with a green run clears it.
+    p.human('true', { empty: true });
+    setChecks(p, { ...greenOnFactory, [built]: [run('build', 'failure', { id: 7 })], [p.tip()]: [run('build')] });
+    const d = p.job('run', COMMENT, {}, FAST);
+    expect(d.rc, d.out).toBe(0);
+    expect(d.stage, d.out).toBe('deploy');
+  });
+
   it('running: the job polls and goes on when the checks finish', () => {
     const p = pipeline('ci-running', { ci: { requiredChecks: ['build'] } });
     setChecks(p, { tip: [run('build', 'success', { status: 'in_progress' })] }, { checkFlip: 2 });
@@ -114,7 +139,7 @@ describe('client CI in the loop', { timeout: 600_000 }, () => {
     expect(j.rc, j.out).toBe(0);
     expect(j.out).toContain('stage await-ci');
     expect(ciComments(p).map(caseOf)).toEqual(['running']);
-    expect(ciComments(p)[0]).toContain('still running after 1 minutes');
+    expect(ciComments(p)[0]).toContain('have not finished (the factory\'s run waits at most 1 minutes for them)');
     expect(deployed(p)).toBe(false);
   });
 
@@ -164,19 +189,31 @@ describe('client CI in the loop', { timeout: 600_000 }, () => {
     expect(ciComments(p)).toHaveLength(3);
   });
 
-  it('a fix that changes nothing uses a round and does not loop', () => {
+  it('a fix that changes nothing uses one round and ends at await-ci (no second claim)', () => {
     const p = pipeline('ci-failed-same', { ci: { requiredChecks: ['build'] } });
     setChecks(p, { tip: [run('build', 'failure', { id: 7 })] });
     const j = toCi(p);
     expect(j.rc, j.out).toBe(0);
-    const commits = claimCommits(p);
-    expect(commits).toHaveLength(2);
-    // Both claims are for the same code.
-    const sigs = commits.map((c) => /Factory-Ci-Fix: ([0-9a-f]{64})/.exec(git(p, `log -1 --format=%B ${c}`))![1]);
-    expect(sigs[0]).toBe(sigs[1]);
-    expect(fixRuns(p)).toBe(2);
-    expect(ciComments(p).map(caseOf)).toEqual(['fix-1', 'fix-2', 'failed']);
+    expect(claimCommits(p)).toHaveLength(1);
+    expect(fixRuns(p)).toBe(1);
+    expect(ciComments(p).map(caseOf)).toEqual(['fix-1', 'failed']);
+    expect(ciComments(p)[1]).toContain('does not try again by itself');
     expect(j.out).toContain('stage await-ci');
+    expect(deployed(p)).toBe(false);
+  });
+
+  it('after a no-op round the next run on the same code makes no claim, starts no agent and posts nothing more', () => {
+    const p = pipeline('ci-noop-next', { ci: { requiredChecks: ['build'] } });
+    setChecks(p, { tip: [run('build', 'failure', { id: 7 })] });
+    const j = toCi(p);
+    expect(j.rc, j.out).toBe(0);
+    expect(ciComments(p).map(caseOf)).toEqual(['fix-1', 'failed']);
+    const again = p.job('run', COMMENT, {}, FAST);
+    expect(again.rc, again.out).toBe(0);
+    expect(again.out).toContain('stage await-ci');
+    expect(claimCommits(p)).toHaveLength(1);
+    expect(fixRuns(p)).toBe(1);
+    expect(ciComments(p).map(caseOf)).toEqual(['fix-1', 'failed']);
   });
 
   it('the required list cannot be read: await-ci, "unreadable" comment, never green', () => {
@@ -226,6 +263,28 @@ describe('client CI in the loop', { timeout: 600_000 }, () => {
     const d = p.job('deploy', LABELED);
     refusedDeploy(p, d);
     expect(d.out).toContain('next-stage is ci-fix, not deploy');
+    // The refusal says why on the pull request (one comment per code).
+    expect(ciComments(p).map(caseOf)).toEqual(['failed']);
+    expect(ciComments(p)[0]).toContain('Your CI failed on the verified code: build: failure');
+    expect(claimCommits(p)).toHaveLength(0);
+    const again = p.job('deploy', LABELED);
+    refusedDeploy(p, again);
+    expect(ciComments(p)).toHaveLength(1);
+  });
+
+  it('a check that runs again when the deploy job reads it: the deploy is refused with one true "running" comment', () => {
+    const p = pipeline('ci-deploy-running', { ci: { requiredChecks: ['build'] } });
+    setChecks(p, { tip: [run('build')] });
+    expect(toCi(p).stage).toBe('deploy');
+    setChecks(p, { tip: [run('build', 'success', { status: 'in_progress' })] });
+    p.approve('deploy');
+    const d = p.job('deploy', LABELED);
+    refusedDeploy(p, d);
+    expect(d.out).toContain('next-stage is await-ci, not deploy');
+    expect(ciComments(p).map(caseOf)).toEqual(['running']);
+    expect(ciComments(p)[0]).toContain('have not finished');
+    // The deploy job never waited, so it says nothing about how long the check has run.
+    expect(ciComments(p)[0]).not.toContain('still running after');
   });
 
   it('local mode (agents: []): a failure goes to await-ci with the failed list and no claim', () => {
@@ -244,6 +303,70 @@ describe('client CI in the loop', { timeout: 600_000 }, () => {
     expect(ciComments(p)[0]).toContain('/factory fix');
     expect(claimCommits(p)).toEqual([]);
     expect(readFileSync(p.log, 'utf8')).not.toContain('claude stage=');
+  });
+
+  it('a round that was claimed but crashed before the builder ran is retried by the next run', () => {
+    const p = pipeline('ci-crash-retry', { ci: { requiredChecks: ['build'] } });
+    setChecks(p, { tip: [run('build', 'failure', { id: 7 })] });
+    // The run ends right after the claim is pushed (stands for a crash there): the claim is the tip, no builder ran.
+    const j = toCi(p, {}, (r) => FAST(r).replace('if ! ci_claim; then', 'if ! { ci_claim; false; }; then'));
+    expect(j.out).toContain('claimed by another run');
+    expect(claimCommits(p)).toHaveLength(1);
+    expect(fixRuns(p)).toBe(0);
+    const next = p.job('run', COMMENT, {}, FAST);
+    expect(next.out).toContain('stage ci-fix');
+    expect(claimCommits(p)).toHaveLength(2);
+    expect(fixRuns(p)).toBe(1);
+  });
+
+  /** The run ends right after the claim is pushed (stands for a crash there): the claim is the tip, no builder ran. */
+  const CRASH = (r: string): string => FAST(r).replace('if ! ci_claim; then', 'if ! { ci_claim; false; }; then');
+
+  it("a claim with no builder run is retried also after a person's empty commit", () => {
+    const p = pipeline('ci-crash-empty', { ci: { requiredChecks: ['build'] } });
+    setChecks(p, { tip: [run('build', 'failure', { id: 7 })] });
+    toCi(p, {}, CRASH);
+    expect(claimCommits(p)).toHaveLength(1);
+    expect(fixRuns(p)).toBe(0);
+    p.human('true', { empty: true });
+    const next = p.job('run', COMMENT, {}, FAST);
+    expect(next.rc, next.out).toBe(0);
+    expect(next.out).toContain('stage ci-fix');
+    expect(claimCommits(p)).toHaveLength(2);
+    expect(fixRuns(p)).toBe(1);
+  });
+
+  /** Round 1 fixes the first code (green on the fixed code), then a person puts the first code back. */
+  function backToFirstCode(p: Pipe): void {
+    setChecks(p, { 'code:first': [run('build', 'failure', { id: 7 })], 'code:other': [run('build')] });
+    const j = toCi(p, { AGENT_FIX_CODE: '1' });
+    expect(j.stage, j.out).toBe('deploy');
+    const claim = claimCommits(p)[0]!;
+    const before = p.codeSig(claim);
+    p.human(`git checkout -q ${claim} -- src/feature.js`);
+    expect(p.codeSig(p.tip())).toBe(before);
+  }
+
+  it('a round that changed the code is not counted as a no-op when a person returns to the earlier code: round 2 runs', () => {
+    const p = pipeline('ci-code-back', { ci: { requiredChecks: ['build'] } });
+    backToFirstCode(p);
+    const next = p.job('run', COMMENT, { AGENT_FIX_CODE: '1' }, FAST);
+    expect(next.rc, next.out).toBe(0);
+    expect(next.out).toContain('stage ci-fix');
+    expect(claimCommits(p)).toHaveLength(2);
+    expect(fixRuns(p)).toBe(2);
+  });
+
+  it("only the round's own evidence commit counts: a later ai-fix record on the same code does not use the round up", () => {
+    const p = pipeline('ci-code-back-later-fix', { ci: { requiredChecks: ['build'] } });
+    backToFirstCode(p);
+    // Stands for a later ai-fix run (the AI review's, or a person's) that changed nothing on the returned code.
+    const h = join(p.dir, 'human-empty');
+    sh(p.dir, `git clone -q -b factory/issue-1 "${p.origin}" "${h}" && cd "${h}" && git -c user.email=h@h -c user.name=h commit -q --allow-empty -m 'factory: evidence for issue-1 (ai-fix)' && git push -q origin HEAD`);
+    const next = p.job('run', COMMENT, { AGENT_FIX_CODE: '1' }, FAST);
+    expect(next.rc, next.out).toBe(0);
+    expect(claimCommits(p)).toHaveLength(2);
+    expect(fixRuns(p)).toBe(2);
   });
 
   it('ci-fix whose re-read of the results never says failed (rate limit) still ends at await-ci with a comment', () => {

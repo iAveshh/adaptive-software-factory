@@ -1451,11 +1451,13 @@ describe('AI review in the workflow', () => {
     // the merge only in the prelude's sha256 (checked by replacing it in both renders and comparing, for all six configs).
     // Re-pinned 2026-12-22 (merge of any-project-by-config, PR 27): the render is the word-level three-way merge of both sides' renders
     // against their merge base (checked for every config, and for the prelude): stack environments plus the CI model read at run time.
+    // Re-pinned 2026-12-22 (merge of the client CI fixes, PR 25): PR 25 moved only the prelude's sha256; with it replaced, every
+    // render and the prelude equal the word-level three-way merge of both sides' renders (checked for off, on, ci and stack.tools).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'dc61a977990aefe34c37b5494bc02bb5e74ba477d82224e2ae8bb638e77f19ce'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'fc087e2cfb51969d1b45f4f2a6e7f0e50b2c71e5eaaac72b74f1587aedcfc90f'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '2235e69185d0501bbe98cfbee01a2f6b2cd43a278c6f07f939d15e0a02a2295f'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '4d959bb89192c11aa393284603dfcbec7ff5409798c3d4d4796fbf614e909d17'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'd6d0cf09f992481d83ab3c478c619257e0616741050a7afcb3cd53ebf89c9e25'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '2bdb47e59f7c659fd7e36899d1de53c60d1205be2583fb239c00c1fee44d599e'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1503,6 +1505,13 @@ describe('AI review in the workflow', () => {
     // old prelude hash for the new one in the render and comparing with the render before (cmp), for all three configs.
     // Re-pinned for stack environments (2026-12-21): the config step publishes FACTORY_STACK_HOME and FACTORY_STACK_PATH, and the builder agent's line runs with them; nothing else moved (render diff checked).
     // Re-pinned after that change's review: the agent program is found on the trusted PATH (agent_program) and BUNDLE_PATH is gone.
+    // Re-pinned for the CI review fixes (2026-12-21): ci_commits marks the commits the factory made (<sha>:f), so only FACTORY_PRELUDE
+    // (and the sha256 the loader checks) changed; checked as before: with the prelude hash replaced by a marker, the old and new
+    // renders of all six configs (off and on) are byte for byte the same (cmp).
+    // Re-pinned for the second CI review (2026-12-21): ci_rounds counts a round that already ran on the current code as used up,
+    // so only FACTORY_PRELUDE (and the loader's sha256) changed; checked the same way, all six renders, ci off.
+    // Re-pinned for the third CI review (2026-12-21): ci_rounds counts a round as used up only when its evidence commit has the
+    // same code, so only FACTORY_PRELUDE (and the loader's sha256) changed; checked the same way, all six renders, ci off.
     // Q4 (2026-12-19): resolve checks that the person who added the factory label has write access (ticket starter,
     // SENDER_LOGIN) before the re-labelled ticket guard.
     // Q2 (2026-12-19): pr_text writes the diff to "$PRT/p" in its own statement and passes --patch-file (the
@@ -1520,11 +1529,13 @@ describe('AI review in the workflow', () => {
     // the merge only in the prelude's sha256 (checked by replacing it in both renders and comparing, for all six configs).
     // Re-pinned 2026-12-22 (merge of any-project-by-config, PR 27): the render is the word-level three-way merge of both sides' renders
     // against their merge base (checked for every config, and for the prelude): stack environments plus the CI model read at run time.
+    // Re-pinned 2026-12-22 (merge of the client CI fixes, PR 25): PR 25 moved only the prelude's sha256; with it replaced, every
+    // render and the prelude equal the word-level three-way merge of both sides' renders (checked for off, on, ci and stack.tools).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'e7e15360122f28cd6b5a6f3a94e63c57c31f9617e364448a7c212ebc64dd21b8'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'afb0df1d25d4a0bc85fc5293ebb5a4b55441d520c32631d6e27f927d6caf2548'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '3dad701982eec63c724d5a437bbe320ad5a25dbe46113cc7835a809a8dc47cb2'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'fd530cc39ad4cb722dd7bd721bf0840f0cddd4ea5ce651ad8a3f939c49f3727a'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '3f5c55dd346b6afc6b5b90e16ee2c3bafddb0e19e89c9f623d4f471076bf959c'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '51156fd0b6fd2e782a27420eec45a47ca133dbdca0be23611df961af5c46c83c'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);

@@ -1214,10 +1214,9 @@ describe('installFactory: action version bumps in factory.yml', () => {
   it('the manifest records the rendered refs', () => {
     const d = repo('bump-man');
     installFactory(base(d));
-    const tools = Object.fromEntries(['python', 'java', 'go', 'dotnet'].map((t) => [`actions/setup-${t}`, Object.entries(SHIPPED).find(([ref]) => ref.startsWith(`actions/setup-${t}@`))![1]]));
-    expect(manifest(d).workflowActions).toEqual({ 'actions/checkout': CO, 'actions/setup-node': NODE, 'actions/upload-artifact': UPLOAD, ...tools });
+    expect(manifest(d).workflowActions).toEqual({ 'actions/checkout': CO, 'actions/setup-node': NODE, 'actions/upload-artifact': UPLOAD });
     installFactory({ ...base(d), pins });
-    expect(manifest(d).workflowActions).toEqual({ 'actions/checkout': sha('a'), 'actions/setup-node': sha('b'), 'actions/upload-artifact': sha('c'), ...tools });
+    expect(manifest(d).workflowActions).toEqual({ 'actions/checkout': sha('a'), 'actions/setup-node': sha('b'), 'actions/upload-artifact': sha('c') });
   });
 
   it('a tag bump counts as unedited: the new render is written, with a warning naming the ref', () => {

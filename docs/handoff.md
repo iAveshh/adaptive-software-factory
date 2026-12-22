@@ -149,7 +149,7 @@ Once every open real-GitHub row is run (or written down as not testable), the li
 
 ### Found while fitting the install into real repositories (2026-12-21)
 
-The install now works with a project's own `.github` files (`docs/decisions.md`, 2026-12-21; plan `docs/superpowers/plans/2026-12-21-github-files.md`; branch `claude/project-thread-yhmrhz`, not merged yet). Open:
+The install now works with a project's own `.github` files (`docs/decisions.md`, 2026-12-21; plan `docs/superpowers/plans/2026-12-21-github-files.md`; merged, factory PR 24, 2026-12-22). Open:
 
 - **Symlinked agent files stop the install.** 13 of 54 sampled public repositories keep `CLAUDE.md`, `AGENTS.md` or `.claude/skills` as a symlink, and the install refuses to write through one. That is safe, but the person has to replace the link first. Decide whether the install should handle the common case (`CLAUDE.md` linked to `AGENTS.md`).
 - **Not seen on real GitHub:** `pullRequest.titleStyle: conventional`, the `## Project template` section, Dependabot's `exclude-paths`.
@@ -182,7 +182,7 @@ A real reviewer run, a second look and a `/dismiss` with a paid agent or on GitH
 
 The status app has not been tried in Claude Desktop chat or VS Code. The full list is in the plan, "Pending: not yet tested on a real system", and in `docs/status.md`, "Still untested, and why".
 
-Cloud integrations at the local level and the client's CI (`ci.enabled`) ran on the trial repository on 2026-12-21 (`acceptance/cloud-local.md`). A licence (local) run with services passed end to end the same day (E1-2 local, PR 99). Still not seen: a local run stopped at `await-ci` (C1-4), a deploy refused after a check turns red (C1-7), required checks from a ruleset or on a private repository (C1-6).
+Cloud integrations at the local level and the client's CI (`ci.enabled`) ran on the trial repository on 2026-12-21 (`acceptance/cloud-local.md`). A licence (local) run with services passed end to end the same day (E1-2 local, PR 99). C1-4 and C1-7 ran that night; the gaps they found are fixed (factory PR 25) but not re-run on real GitHub. Still not seen: a deploy refused after a check turns red (C1-7), required checks from a ruleset or on a private repository (C1-6).
 
 ### Later, not designed
 
