@@ -21,3 +21,14 @@ Batch 2 (releases and `factory check`), plan `docs/superpowers/plans/2026-12-22-
 | FC3 | One label and the secret removed, then put back | both `missing`, exit 1, then `ok` | not run |
 | FC4 | On Windows (the owner's computer) | install and check work in PowerShell | not run |
 | FC5 | The release check with a tag that does not match the version (in a scratch repository, because the tag rule keeps tags) | no release appears, and the log shows the version message, not another stop | not run |
+
+Batch 3 (`factory update` and `factory settings set`), plan `docs/superpowers/plans/2026-12-22-front-door-update-and-set.md`, Task 5. **None of these rows has been run yet.**
+
+| Row | What | Passes when | Seen |
+|---|---|---|---|
+| FU1 | `settings set model <other>` and merge | the next CI run uses it (`cost.json`), no other file changed | not run |
+| FU2 | `settings set` of a setting that is in the workflow | one pull request with the workflow; a run after the merge is not stopped | not run |
+| FU3 | a 1.1.0 project updated with the 1.2.0 package, then to 1.2.1 with the 1.2.0 package | one pull request each, the second after download and attestation; a run after each merge works | not run |
+| FU4 | `update --open-changes` with one open change | the branch is updated by the member's login, its run starts and is verified again | not run |
+| FU5 | a login without the `workflow` permission | stops before anything is pushed, with the right advice | not run |
+| FU6 | FU2 and FU3 on Windows (the owner's computer) | the same | not run |

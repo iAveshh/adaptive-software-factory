@@ -168,7 +168,7 @@ Owner decision of 2026-12-21: fix the install's collisions with a project's own 
 **Next after round 2:**
 
 - The first real run with `secondLook` on, to set its limits (20 candidates, 600 seconds, 60 turns, 5 USD). They are guesses until then.
-- 2026-12-22: the check that a changed copy of the trusted CLI is never run (factory PR 37) was tried in real runs, rows and results in `acceptance/trusted-copy.md`. Found on the way and still open: a refused `review facts` still starts the reviewer; one failed GitHub read stops a run; the browser install has no time limit of its own; failed runs do not show their cost. The second look was on, but no round had a finding for it to check.
+- 2026-12-22: the check that a changed copy of the trusted CLI is never run (factory PR 37) was tried in real runs, rows and results in `acceptance/trusted-copy.md`. Found on the way and still open: a refused `review facts` still starts the reviewer; one failed GitHub read stops a run; the browser install has no time limit of its own; failed runs do not show their cost. The second look was on, but no round had a finding for it to check. TC8 (the deploy step) waits for the owner's answer on the attack ticket. The AI reviewer's hangs were found and fixed on the way (factory PR 41: 32,000 tokens for one answer).
 - `levelByTier` was done in round 3 (C).
 - Still open for a later round: the reviewer round that a reply-only fix still costs when other findings are open (`repliesNewer`); an effort value for each level (needs `src/harness/*`); the builder disputing a high or medium (the owner: waits for the known-bug figures). SC1, the known-bug set, `/decide`-only answers and the edited-comment rule were done in round 3.
 - Owner rule from 2026-12-20 for all threads: plan with Fable 5.2, build with Sonnet, review and validate with Opus. An independent Opus review of the second look found nothing critical; its fixes are in the commit "AI review: second-look fixes after review" (the local second look gets no e2e log variable, the skill's comment clash is resolved, not-confirmed counts are shown in the approved comment and the summary, and the counts are honest when verdicts are missing). Test run 2026-12-20 on 24c9ca8 (with the newer base branch merged in), as a normal user: build and typecheck clean, main suite 2529 passed, 1 skipped. The long pipeline tests run on CI for the pull request (label `full-tests`); their result on this commit is not recorded here.
@@ -364,9 +364,9 @@ Four commands (`setup`, `check`, `settings`, `update`) and an assistant hide the
 - [x] Owner, before batch 2: may this repository publish releases? Yes (2026-12-21)
 - [ ] Batch 1, foundation (built and reviewed in factory PR 28, merged 2026-12-22; rows FD1 to FD5 not run): CI model read at run time, advisor model applied, a package that carries everything, an install that remembers its answers
 - [ ] Owner, before the first release: a tag rule for `v*` (only the owner creates, moves or deletes) and immutable releases, in this repository's settings
-- [ ] Batch 2: releases and `factory check` (plan written and reviewed: `docs/superpowers/plans/2026-12-22-front-door-check-and-releases.md`; built, PR 34 open)
-- [ ] Short test before batch 3: one shared reusable workflow
-- [ ] Batch 3: `factory update` and `factory settings set`
+- [ ] Batch 2: releases and `factory check` (plan written and reviewed: `docs/superpowers/plans/2026-12-22-front-door-check-and-releases.md`; merged, factory PR 34, 2026-12-22; no release yet, rows FC1 to FC5 not run)
+- [x] Short test before batch 3: one shared reusable workflow. Answered from eight renders, not run on GitHub: no (reasons in the batch 3 plan)
+- [ ] Batch 3: `factory update` and `factory settings set` (plan: `docs/superpowers/plans/2026-12-22-front-door-update-and-set.md`; built, not merged; rows FU1 to FU6 not run)
 - [ ] Batch 4: `factory setup`
 - [ ] Batch 5: the assistant
 - [ ] Real GitHub rows with the API key and the licence, and a set-up by someone new to the factory

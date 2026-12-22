@@ -20,10 +20,10 @@ export const CLAUDE_CODE_VERSION = '2.1.354';
 const MIN_VERSION = '2.1.300';
 
 /**
- * The reviewer's limit on one answer. The model sometimes writes an answer without end: at Claude Code's own limit (128000
- * tokens per request, 2.1.354 with claude-sonnet-5-6) that takes about 9.5 minutes, and a second one used up the review's 20
- * (run 51189009755). At 32000 it ends after about 140 s with stop_reason max_tokens, Claude Code tells the model to go on and
- * the review finishes. 130 whole reviews of the bench used 2,500 to 6,500 output tokens each, so the cap leaves room.
+ * The reviewer's limit on one answer, in tokens. The model sometimes writes one answer without end. At Claude Code's own limit
+ * (128000 per request with claude-sonnet-5-6, 2.1.354) that takes about 9.5 minutes, and a second one uses up the review's 20
+ * (trial run 51182983055). At 32000 it ends after about 140 s, Claude Code tells the model to go on, and the review finishes
+ * (run 51189009755). acceptance/trusted-copy.md has the figures.
  */
 export const REVIEW_MAX_OUTPUT_TOKENS = '32000';
 

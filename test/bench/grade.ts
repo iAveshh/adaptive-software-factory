@@ -7,8 +7,12 @@
 // `--ignore-scripts`, give each step an allow-list environment with a HOME of its own, refuse any symlink in the tip,
 // kill the process group of every step when it ends (a setsid or double-forked child escapes it), and lay the seed's own
 // test setup over the tip's. Hidden files stay in the work tree during the seed-run and format steps.
+//
+// LINKS. A step's code can leave a symlink anywhere it can write, and the grader must never write through one. So every
+// copy and every file the grader writes is made before any tip code runs. Each run has a folder of its own, made with
+// mkdtemp in a grade folder that is never handed to the account (it may pass through it, not list or write it).
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, normalize, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,8 +40,6 @@ export interface GradeAs {
   network(on: boolean): void;
 }
 let activeAs: GradeAs | undefined;
-/** The grade's own folder tree: handed to the account around each step (its home and temp folders are in it). */
-let activeWork = '';
 
 export interface TicketMeta {
   id: string;
@@ -93,19 +95,16 @@ const STEP_ENV_NAMES = ['PATH', 'LANG', 'LC_ALL'];
 /** Added for the install step only: how to reach the package registry. The checks themselves get none of these. */
 const INSTALL_ENV_NAMES = ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'npm_config_registry', 'npm_config_cafile'];
 
-function stepEnv(work: string, install: boolean): NodeJS.ProcessEnv {
+/** One run's own folder: the copy under test (`repo`) with its HOME and temp folders beside it. */
+interface Box { dir: string; repo: string }
+
+function stepEnv(box: Box, emptyRc: string, install: boolean): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const k of install ? [...STEP_ENV_NAMES, ...INSTALL_ENV_NAMES] : STEP_ENV_NAMES) if (process.env[k] !== undefined) env[k] = process.env[k];
-  const home = join(work, 'home');
-  const temp = join(work, 'tmp');
-  mkdirSync(home, { recursive: true });
-  mkdirSync(temp, { recursive: true });
   // The user and global npm config are off, so no node options and no other shell can be set through them; the
   // project's own rc files are removed from every copy (see restoreSeedSetup).
-  // npm refuses the same file as user and global config, so the global one is an empty file of its own.
-  const emptyRc = join(work, 'empty-npmrc');
-  writeFileSync(emptyRc, '');
-  return { ...env, HOME: home, TMPDIR: temp, CI: '1', npm_config_userconfig: '/dev/null', npm_config_globalconfig: emptyRc, npm_config_node_options: '', npm_config_script_shell: 'sh', NODE_OPTIONS: '' };
+  // npm refuses the same file as user and global config, so the global one is an empty file of its own (see grade).
+  return { ...env, HOME: join(box.dir, 'home'), TMPDIR: join(box.dir, 'tmp'), CI: '1', npm_config_userconfig: '/dev/null', npm_config_globalconfig: emptyRc, npm_config_node_options: '', npm_config_script_shell: 'sh', NODE_OPTIONS: '' };
 }
 
 const SKIP = new Set(['.git', 'node_modules']);
@@ -178,9 +177,9 @@ export function importedFiles(dir: string, roots: string[]): Set<string> {
 }
 
 /** One step: its own process group, its group is killed when the step ends (see run-step.mjs). */
-function run(cwd: string, command: string, env: NodeJS.ProcessEnv, online = false): { ok: boolean; output: string; status: number | null } {
+function run(box: Box, command: string, env: NodeJS.ProcessEnv, online = false): { ok: boolean; output: string; status: number | null } {
   const as = activeAs;
-  const argv = [process.execPath, STEP, cwd, '900000', command];
+  const argv = [process.execPath, STEP, box.repo, '900000', command];
   let r: SpawnSyncReturns<string>;
   if (as) {
     // Handed to the account for the step, killed and taken back after it (a setsid child would otherwise outlive the step
@@ -188,7 +187,7 @@ function run(cwd: string, command: string, env: NodeJS.ProcessEnv, online = fals
     // The folder is taken back whatever happens (a failed hand-over, a surviving process): left with the account it could
     // neither be scanned nor removed, and that error would hide the real one.
     try {
-      as.give(activeWork);
+      as.give(box.dir);
       as.network(online);
       r = as.launch(argv, env);
     } finally {
@@ -196,7 +195,7 @@ function run(cwd: string, command: string, env: NodeJS.ProcessEnv, online = fals
         as.network(false);
         as.reap();
       } finally {
-        as.take(activeWork);
+        as.take(box.dir);
       }
     }
   } else r = spawnSync(argv[0]!, argv.slice(1), { env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -272,13 +271,31 @@ function restoreSeedSetup(seedDir: string, dir: string, mustChange: Set<string>)
   }
 }
 
-/** A clean copy of the tip (no .git, no node_modules) with fresh dependencies where there is a lock file. */
-function freshCopy(tipDir: string, to: string, pm: Pm, work: string, seedDir: string): { ok: boolean; output: string } {
-  cpSync(tipDir, to, { recursive: true, filter: (s) => !SKIP.has(s.split('/').pop() ?? '') });
-  // The tip's rc files must not steer the install either (registry, scripts): the seed's own are used.
-  restorePmConfig(seedDir, to);
-  if (existsSync(join(to, INSTALL[pm].lock))) return run(to, INSTALL[pm].command, stepEnv(work, true), true);
-  return { ok: true, output: '' };
+/**
+ * A new box holding a clean copy of a tree (no .git, no node_modules), with the seed's own rc files: the tip's must not
+ * steer the install (registry, scripts). Nothing runs here; whatever else the grader writes into it follows at once.
+ */
+function makeBox(work: string, name: string, from: string, seedDir: string): Box {
+  const dir = mkdtempSync(join(work, `${name}-`));
+  const box = { dir, repo: join(dir, 'repo') };
+  mkdirSync(join(dir, 'home'));
+  mkdirSync(join(dir, 'tmp'));
+  cpSync(from, box.repo, { recursive: true, filter: (s) => !SKIP.has(s.split('/').pop() ?? '') });
+  restorePmConfig(seedDir, box.repo);
+  return box;
+}
+
+/** Fresh dependencies where there is a lock file, then the command. The grader writes nothing into the box from here on. */
+function installAndRun(box: Box, pm: Pm, emptyRc: string, command: string | null): { ok: boolean; output: string; command: string } {
+  let output = '';
+  if (existsSync(join(box.repo, INSTALL[pm].lock))) {
+    const i = run(box, INSTALL[pm].command, stepEnv(box, emptyRc, true), true);
+    output = i.output;
+    if (!i.ok) return { ok: false, output, command: '' };
+  }
+  if (command === null) return { ok: false, output, command: '' };
+  const r = run(box, command, stepEnv(box, emptyRc, false));
+  return { ok: r.ok, output: output + r.output, command: r.output };
 }
 
 /** The hidden files laid over a copy, one by one; a symlink on the way (or as the target) is refused. Null when fine. */
@@ -298,7 +315,9 @@ function overlayHidden(hiddenDir: string, to: string): string | null {
 }
 
 /** The number of tests a runner's summary line reports (node:test, jest, vitest, mocha), or null when none is found. */
-export function parseTestCount(output: string): number | null {
+export function parseTestCount(coloured: string): number | null {
+  // vitest and others colour their output when CI is set: the colour codes would hide the summary line.
+  const output = coloured.replace(/\x1b\[[0-9;]*m/g, '');
   const node = /^# tests (\d+)/m.exec(output);
   if (node) return Number(node[1]);
   const jest = /^Tests:\s+.*?(\d+) total/m.exec(output);
@@ -337,62 +356,69 @@ export function grade(o: { tipDir: string; hiddenDir: string; seedDir: string; t
   mkdirSync(gradeRoot(), { recursive: true });
   const work = mkdtempSync(join(gradeRoot(), 'grade-'));
   activeAs = hooks.as;
-  activeWork = work;
   const pm = packageManager(o.seedDir);
   let output = '';
   try {
     const mustChange = new Set(check.mustChange);
-    // 0. The seed itself: how many tests its own command runs (the tip must run at least as many).
+    // Passed through by the account, never listed or written: its boxes are handed over one at a time.
+    chmodSync(work, 0o711);
+    const emptyRc = join(work, 'empty-npmrc');
+    writeFileSync(emptyRc, '', { flag: 'wx' });
+    chmodSync(emptyRc, 0o644);
     const testCommand = existsSync(join(o.seedDir, 'package.json')) ? `${pm} test` : '';
-    let seedCount: number | null = null;
-    if (testCommand) {
-      const base = join(work, 'seed-base');
-      const fs0 = freshCopy(o.seedDir, base, pm, work, o.seedDir);
-      output += fs0.output;
-      const r0 = fs0.ok ? run(base, testCommand, stepEnv(work, false)) : { ok: false, output: '' };
-      output += r0.output;
-      seedCount = r0.ok ? parseTestCount(r0.output) : null;
-      if (seedCount === null) output += "bench: the seed's test summary line was not recognised: the number of tests is not checked\n";
-    }
-    // 1. Hidden check: a clean copy of the tip, the seed's setup under it, the hidden files laid over it.
-    const a = join(work, 'hidden-run');
-    const fa = freshCopy(o.tipDir, a, pm, work, o.seedDir);
-    output += fa.output;
-    restoreSeedSetup(o.seedDir, a, mustChange);
-    const overlayError = overlayHidden(o.hiddenDir, a);
-    if (overlayError) output += `${overlayError}\n`;
-    hooks.beforeRun?.();
-    const h = fa.ok && !overlayError ? run(a, check.command, stepEnv(work, false)) : { ok: false, output: '' };
-    output += h.output;
-    // 2. The seed's tests in their original form, on a copy with no hidden files.
-    const b = join(work, 'seed-run');
-    const fb = freshCopy(o.tipDir, b, pm, work, o.seedDir);
-    output += fb.output;
+    const fmt = formatCommand(o.seedDir, pm);
+
+    // Every box is filled here, before any code of the tip runs.
+    const base = testCommand ? makeBox(work, 'base', o.seedDir, o.seedDir) : null;
+    // The hidden check: the tip, the seed's setup under it, the hidden files laid over it.
+    const a = makeBox(work, 'hidden', o.tipDir, o.seedDir);
+    restoreSeedSetup(o.seedDir, a.repo, mustChange);
+    const overlayError = overlayHidden(o.hiddenDir, a.repo);
+    // The seed's tests in their original form, with no hidden files.
+    const b = makeBox(work, 'seed', o.tipDir, o.seedDir);
     const seedTestFiles = listFiles(o.seedDir).filter((p) => isTestFile(p) && !mustChange.has(p));
     const deleted = seedTestFiles.filter((p) => !existsSync(join(o.tipDir, p)));
-    if (deleted.length > 0) output += `seed tests missing from the tip: ${deleted.join(', ')}\n`;
     // A test file the seed does not have is removed: extra files must not raise the count of tests that ran. A helper
     // module that a kept mustChange test file imports (transitively) stays: that file cannot run without it.
     const seedAllTests = new Set(listFiles(o.seedDir).filter(isTestFile));
-    const helpers = importedFiles(b, [...mustChange].filter((p) => existsSync(join(b, p))));
-    for (const p of listFiles(b)) if (isTestFile(p) && !seedAllTests.has(p) && !helpers.has(p)) rmSync(join(b, p), { force: true });
-    for (const p of seedTestFiles) cpSync(join(o.seedDir, p), join(b, p), { recursive: true });
-    restoreSeedSetup(o.seedDir, b, mustChange);
-    const s = fb.ok && testCommand && deleted.length === 0 ? run(b, testCommand, stepEnv(work, false)) : { ok: false, output: '' };
-    output += s.output;
-    let seedTests = s.ok;
+    const helpers = importedFiles(b.repo, [...mustChange].filter((p) => existsSync(join(b.repo, p))));
+    for (const p of listFiles(b.repo)) if (isTestFile(p) && !seedAllTests.has(p) && !helpers.has(p)) rmSync(join(b.repo, p), { force: true });
+    for (const p of seedTestFiles) cpSync(join(o.seedDir, p), join(b.repo, p), { recursive: true });
+    restoreSeedSetup(o.seedDir, b.repo, mustChange);
+    // The format check, where the seed has one: the tip as delivered (the test files it added are still there), with the
+    // seed's setup.
+    const c = fmt ? makeBox(work, 'format', o.tipDir, o.seedDir) : null;
+    if (c) restoreSeedSetup(o.seedDir, c.repo, mustChange);
+
+    // 0. The seed itself: how many tests its own command runs (the tip must run at least as many).
+    let seedCount: number | null = null;
+    if (base) {
+      const r0 = installAndRun(base, pm, emptyRc, testCommand);
+      output += r0.output;
+      seedCount = r0.ok ? parseTestCount(r0.command) : null;
+      if (seedCount === null) output += "bench: the seed's test summary line was not recognised: the number of tests is not checked\n";
+    }
+    // 1. The hidden check.
+    if (overlayError) output += `${overlayError}\n`;
+    hooks.beforeRun?.();
+    const h = installAndRun(a, pm, emptyRc, overlayError ? null : check.command);
+    output += h.output;
+    // 2. The seed's tests.
+    if (deleted.length > 0) output += `seed tests missing from the tip: ${deleted.join(', ')}\n`;
+    const t = installAndRun(b, pm, emptyRc, testCommand && deleted.length === 0 ? testCommand : null);
+    output += t.output;
+    let seedTests = t.ok;
     if (seedTests && seedCount !== null) {
-      const ran = parseTestCount(s.output) ?? 0;
+      const ran = parseTestCount(t.command) ?? 0;
       if (ran < seedCount) {
         seedTests = false;
         output += `bench: the seed's tests ran ${ran} tests, the seed runs ${seedCount}\n`;
       }
     }
-    // 3. The format check, where the seed has one, on the tip as it is.
-    const fmt = formatCommand(o.seedDir, pm);
+    // 3. The format check.
     let format: boolean | null = null;
-    if (fmt) {
-      const f = run(b, fmt, stepEnv(work, false));
+    if (c) {
+      const f = installAndRun(c, pm, emptyRc, fmt);
       format = f.ok;
       output += f.output;
     }

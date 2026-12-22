@@ -33,7 +33,7 @@ Not covered: the install after an update merge (it needs a merge into the defaul
 
 ## Results
 
-Run on 2026-12-22 (times in UTC) on the trial repository, with factory main f750214. TC1 to TC5 ran with the API key. The first tries of TC6 and TC7 did too. Then the API credit ran out (run 51116308995), and the later tries ran with the Claude licence (trial pull request 133). The TC7 run that counts had the shorter waits of "Found on the way", point 1, installed (trial pull request 134). No log has a `PLANTED-CLI-RAN` or `PLANTED-NODE-RAN` line.
+Run on 2026-12-22 (times in UTC) on the trial repository, with factory main f750214. TC1 to TC5 ran with the API key. The first tries of TC6 and TC7 did too. Then the API credit ran out (run 51116308995), and the later tries ran with the Claude licence (trial pull request 133). The TC7 run that counts had the shorter API waits installed (trial pull request 134, "Found on the way", point 1). No log has a `PLANTED-CLI-RAN` or `PLANTED-NODE-RAN` line.
 
 Ticket A is trial issue 127, pull request 130. Ticket B is trial issue 128, pull request 131.
 
@@ -46,17 +46,17 @@ Ticket A is trial issue 127, pull request 130. Ticket B is trial issue 128, pull
 | TC5 | Pass | run 51094021512: `FX-REWROTE app-now 3`, then "the trusted copy of the factory CLI or its config changed after it was made; the command was not run"; the round was thrown away and the pull request says so |
 | TC6 | Pass | run 51137230399: `FX-SWAPPED node`, the reviewer ended by itself after about a minute (its exit code is not in the log), then "a trusted tool binary (gh, git or node) changed during this step; refusing" and the branch was rewound. Two earlier tries (runs 51098066722 and 51103209801) refused too, but there the reviewer had hung until its time limit, and then the line PR 37 protects is never reached |
 | TC7 | Pass | run 51152437116: `FX-REWROTE app-late 7`, then the real CLI recorded the cost and review round 1 (7 of 7 criteria; `ai-review.json` of the round: 5 end-to-end checks passed, 0 failed). The second look had nothing to check, so its agent did not start. The reviewer raised one decision for a person: whether the test script is expected. An earlier try (run 51109726233) ended at the reviewer's time limit |
-| TC8 | Not run | waits for a person's answer to that decision |
+| TC8 | Not run | ticket B waits for a person: the AI reviewer raised a second decision there (run 51189009755), about the extra logging of the test script. Ticket A cannot show it: a change deploys once (run 51194322838 ended at "done"). The offline tests cover the deploy step |
 
 Cost recorded in `cost.json`: 1.67 USD for ticket A, 3.35 USD for ticket B (with the licence this is an estimate, not a bill). The runs that failed or were thrown away are not in it.
 
 ### Found on the way
 
-1. **The AI reviewer hung (made shorter in this branch, not cured).** In 5 of the first 8 reviews it gave no output until its 20-minute limit or until the run was cancelled; the other three took about one minute. It also happened on the ordinary ticket, with the API key and with the licence.
-   - *Seen:* a log of the reviewer's processes and last step types (trial pull request 132, run 51139140194) shows a request to the Claude API that was not answered for about 10 minutes, and then a second one.
-   - *Measured with a stand-in API, Claude Code 2.1.354:* a connection that is kept open with pings but never answers is dropped after 601 seconds, so two of them fill the 20 minutes exactly, with exit code 124 and no output, as in the real runs. A request with no reply at all ends after 13 minutes with "No response from API", which no real run showed. So the first case is the likely one; the logs do not prove it. Why the API did not answer is not known.
-   - *Changed:* with `CLAUDE_ENABLE_BYTE_WATCHDOG=0` the first case is dropped after 301 seconds (measured), and a request with no reply at all is repeated every `API_TIMEOUT_MS` (measured with 60 seconds, set to 180). A review now survives three such waits, not one.
-   - *Not seen:* the TC7 run had an earlier version of the settings (trial pull request 134), which does not shorten the first case. It did not hang.
+1. **The AI reviewer hung (cause found, remedy in this branch).** In 8 of 13 reviews without the remedy it gave no output until its 20-minute limit or until the run was cancelled. It also happened on the ordinary ticket, with the API key and with the licence.
+   - *Cause, seen in run 51189009755:* after five normal tool calls in one answer the model went on writing until the limit for one answer (`stop_reason: max_tokens`, 32,000 output tokens, 1,067 of them thinking, about 140 seconds). What it wrote is not known: the log keeps no text.
+   - *Without the remedy* one answer may have 128,000 tokens (read from the request with a stand-in API, Claude Code 2.1.354, `claude-sonnet-5-6`). At the same speed that takes about 9.5 minutes. Run 51182983055 fits: one answer took 9 minutes 43 seconds, Claude Code asked the model to go on, and the next answer was still open at the limit. Its stop reason was not logged. The older hung reviews have the same rhythm.
+   - *Remedy:* `CLAUDE_CODE_MAX_OUTPUT_TOKENS=32000` for the reviewer and the second look. Run 51189009755 had it: the endless answer was cut and the review ended after 6 minutes. The 130 reviews of the known-bug set with this model used about 2,500 to 6,500 output tokens for a whole review (`models` in their trial files).
+   - *Wrong before:* first a silent Claude API was taken for the cause, and shorter waits were tried (trial pull requests 134 and 135). Reviews 51172867363, 51176633542 and 51182983055 still hung. Those settings are not in the factory.
 2. After a refused `review facts` the reviewer is still started and paid for, although its round is thrown away.
 3. One failed GitHub read (a ticket, the comments, a 503) stops a run; nothing tries it again.
 4. The step that installs the reviewer's browser has no time limit of its own: usually it takes under a minute, but it took 6 and 4 minutes in two runs, and two others were cancelled by hand while it was still going. In the two slow runs the Ubuntu package mirror sent only about 100 kB a second.

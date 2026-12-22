@@ -2,6 +2,24 @@
 
 Each release has a section here. Read "Needs your attention" before you update a project.
 
+## 1.2.0 (2026-12-22)
+
+- `factory update` moves a project to a newer factory version with one pull request. It shows what is new and what needs your attention, asks before it downloads a release, and checks the release's sha256 and GitHub attestation. A factory file that was edited by hand is left alone and named; `--replace <file>` overwrites it. It also gives the dependency entries of `factory.yaml` that are still as the last install recorded them, with no comment at the date, the release's version and review date.
+- `factory settings set <name> <value>` and `factory settings unset <name>` change settings of `factory.yaml` with one pull request.
+- `factory update --open-changes` brings the open factory changes up to date after an update, with your GitHub login. It says first what it costs and asks once.
+- `factory check` names the `factory` command that repairs a line, and also counts a change as behind when only the factory's files changed.
+- The workflow refuses to go on when its copy of the factory's tool or of `factory.yaml` was changed during a run.
+- Network limits (`network.mode`, Claude Code only, not in `factory run`): the factory workflow now uses this setting. With `enforce`, the install, tests, build and format reach only the hosts you list (`network.deps`, `network.tests`; the npm registry is added for TypeScript and JavaScript), the agent only its model provider and GitHub, and the app under AI review only its own machine. The AI reviewer and the deploy are not limited. With `report`, no host is refused and what would be refused is recorded, but tests that need Docker or `sudo` can already fail. A new Claude Code install for TypeScript or JavaScript starts with `report`; an update never adds or changes the setting.
+- `factory run` on Windows stops the app and removes the run folder.
+
+### Needs your attention
+
+- If you have the 1.1.0 package: it has no `update`. Install 1.2.0 once, `npm install -g https://github.com/iAveshh/adaptive-software-factory/releases/download/v1.2.0/factory-1.2.0.tgz`, then run `factory update` in your project.
+- Before you merge an update, let factory runs that are going finish, and approve or cancel deploys that wait for an approval. After the merge, each open factory change that is not deployed yet needs the default branch merged into its branch (`factory update --open-changes`, or `gh pr update-branch <n>`), and is then verified again.
+- If `factory.yaml` already has `network.mode: report` or `enforce`, it starts to work with this update: an older version ignored it. Tests that need Docker or `sudo` can fail, and a repository with git submodules stops every run. If you do not want that, set it to `off` on your default branch just before you run `factory update` (until the update is merged, runs stop, because the workflow no longer matches `factory.yaml`).
+- Where notes of an older version say to re-run the install, `factory update` does that for you.
+- Your GitHub login needs the `workflow` permission: `gh auth refresh -s workflow`.
+
 ## 1.1.0 (2026-12-22)
 
 The first numbered release: one package file, built and attested by this repository's release workflow.

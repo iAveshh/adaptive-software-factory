@@ -42,6 +42,12 @@ export function runModel(cfg: FactoryConfig, harness: string, stage: string, tie
   return (level === undefined ? undefined : levelModel(cfg.aiReview, level)) ?? cfg.agents?.find((a) => a.harness === harness)?.model;
 }
 
+/** As `runModel`, for a member's `factory run` without `--model`: `localModel` comes before the agent entry's. */
+export function localRunModel(cfg: FactoryConfig, harness: string, stage: string, tier?: Tier): string | undefined {
+  const level = stage === 'ai-review' ? reviewLevel(cfg.aiReview, tier) : stage === 'second-look' ? secondLookLevel(cfg.aiReview, tier) : undefined;
+  return (level === undefined ? undefined : levelModel(cfg.aiReview, level)) ?? cfg.localModel ?? cfg.agents.find((a) => a.harness === harness)?.model;
+}
+
 /** The record's `depth` for a level: `thorough` for `max`, else `balanced`. */
 export function depthOf(level: ReviewLevel): 'balanced' | 'thorough' {
   return level === 'max' ? 'thorough' : 'balanced';

@@ -85,12 +85,25 @@ npm install -g https://github.com/iAveshh/adaptive-software-factory/releases/dow
 
 It gives the `factory` command: write `factory` where the steps below write `node dist/factory.mjs`. How to check the download: [`docs/onboarding.md`](docs/onboarding.md#from-a-release).
 
+Once the factory is in your project, these commands look after it, in your clone:
+
+```bash
+factory check                          # what is missing or wrong, and the fix
+factory settings set <name> <value>    # change a setting, with a pull request
+factory update                         # move to a newer factory version, with a pull request
+factory update --open-changes          # after that merge: bring the open changes up to date
+```
+
+If you have the 1.1.0 package: it has no `settings set` and no `update`. Run `npm install -g` with the address of 1.2.0 or later once.
+
 Until the first release, build it in a checkout of this repository:
 
 ```bash
 npm ci
 npm run bundle
 ```
+
+`node dist/factory.mjs` has no `check`, `settings set` or `update`: without the installed package, run them as `node <factory folder>/dist/factory-member.mjs <command>` in your project.
 
 ### 2. Install it into your project
 
@@ -117,7 +130,7 @@ node .factory/factory.mjs validate-config
 
 It prints `ok` when the file is complete.
 
-The stack commands, the agent and the sign-in are written into the workflow. **After changing any of them, run the install again** (`--target <client-repo>` is enough). One exception: with Claude Code, a changed `model` needs no re-install. The installer reads your default branch from `origin`; if it warns that it could not, pass `--default-branch`.
+The stack commands, the agent and the sign-in are written into the workflow. Once the install is merged, change them with `factory settings set <name> <value>`: its pull request holds the workflow too. By hand, **run the install again after changing any of them** (`--target <client-repo>` is enough). One exception: with Claude Code, a changed `model` needs no re-install. The installer reads your default branch from `origin`; if it warns that it could not, pass `--default-branch`.
 
 If your project uses Prettier, the installer adds its files to `.prettierignore`. If it uses ESLint, add `.factory/**` to the ignores yourself.
 
@@ -147,6 +160,7 @@ The full procedure, including the action pins: [`docs/onboarding.md`](docs/onboa
 ## Configuration
 
 Every setting, its default and where it lives (also secrets, labels and repository settings): [`docs/settings.md`](docs/settings.md).
+To change one: `factory settings set <name> <value>`, which opens a pull request.
 To see what your project set and what it still needs: `node .factory/factory.mjs settings --remote --repo <owner>/<repo>`.
 
 A complete `factory.yaml` for a TypeScript project:
@@ -198,7 +212,7 @@ tiers:
 | `copilot-licence` | Copilot CLI | `COPILOT_GITHUB_TOKEN` | token with only "Copilot Requests" |
 | `copilot-org` | Copilot CLI | none | billed to the organisation |
 
-Copilot also needs `version` (the exact CLI version you tested). After changing the agent or sign-in, run the install again (`--target <client-repo>` is enough) and commit the workflow. With Claude Code, a changed `model` alone needs no re-install.
+Copilot also needs `version` (the exact CLI version you tested). Change the agent or sign-in with `factory settings set`, several at once where they belong together; by hand, run the install again (`--target <client-repo>` is enough) and commit the workflow. With Claude Code, a changed `model` alone needs no re-install.
 
 A personal licence token stored as a repository secret pays for **every** run on that repository, whoever opened the ticket. For a team, use an API key or `copilot-org`.
 
@@ -300,7 +314,9 @@ Full trust model: [`docs/workflow.md`](docs/workflow.md).
 
 Each run logs what the agent said and what it was denied.
 
-**Updating:** pull this repository, `npm run bundle`, and run `node dist/factory.mjs install --target <client-repo>`. You do not repeat the other flags. Files you edited are skipped with a warning. Then merge the default branch into any change that is still open.
+**Updating:** in your clone, run `factory update`, merge its pull request, then run `factory update --open-changes`.
+
+Without the package: pull this repository, `npm run bundle`, and run `node <factory folder>/dist/factory-member.mjs update` in your project (and `update --open-changes` after the merge). By hand instead: `node dist/factory.mjs install --target <client-repo>`. You do not repeat the other flags. Files you edited are skipped with a warning. Then merge the default branch into any change that is still open.
 
 ## Development
 

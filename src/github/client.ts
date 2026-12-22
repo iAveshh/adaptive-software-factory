@@ -213,6 +213,35 @@ interface Protection {
 
 /** Marker of the workflow's durable approval revocation comment (see docs/workflow.md, layer 5). */
 export const REVOKE_MARKER = '<!-- factory:revoke-approvals -->';
+/** An open pull request; `here`: its branch is in this repository, not in a fork. */
+export interface OpenPull { number: number; branch: string; sha: string; base: string; here: boolean }
+export interface FactoryChange extends OpenPull { behind: boolean; edited: boolean; deployed: boolean }
+
+export class RateLimited extends Error {}
+export const isRateLimit = (text: string): boolean => /rate limit/i.test(text);
+const failedRead = (stdout: string, what: string): Error => (isRateLimit(stdout) ? new RateLimited(`rate limit while reading ${what}`) : new Error(`could not read ${what}`));
+
+/** Requests that run at the same time. */
+const PARALLEL = 8;
+
+/** `f` for each item, at most PARALLEL at a time; after a failure no new one starts. */
+export async function inParallel<T, R>(items: T[], f: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const out: R[] = [];
+  let next = 0;
+  let failed = false;
+  await Promise.all(Array.from({ length: PARALLEL }, async () => {
+    for (let i = next++; i < items.length && !failed; i = next++) {
+      try {
+        out[i] = await f(items[i]!, i);
+      } catch (e) {
+        failed = true;
+        throw e;
+      }
+    }
+  }));
+  return out;
+}
+
 /** The login of the workflow's own comments and pushes. */
 export const WORKFLOW_BOT = 'github-actions[bot]';
 
@@ -726,39 +755,80 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
     };
   }
 
-  /** The tree of .github/workflows at `ref` (none: the default branch); '' when there is none. */
-  private async workflowsTree(ref?: string): Promise<string> {
+  /** The id of folder `name` of `dir` ('' for the top) at `ref` (none: the default branch); '' when it is not there. */
+  private async folderId(dir: string, name: string, ref?: string): Promise<string> {
     const at = ref === undefined ? '' : `?ref=${encodeURIComponent(ref)}`;
-    const { stdout, exitCode } = await this.run('gh', ['api', `repos/${this.repo}/contents/.github${at}`]);
+    const { stdout, exitCode } = await this.run('gh', ['api', `repos/${this.repo}/contents${dir === '' ? '' : `/${dir}`}${at}`]);
     if (exitCode !== 0) {
       if (isNotFound(stdout)) return '';
-      throw new Error('could not read .github');
+      throw failedRead(stdout, dir === '' ? 'the files' : dir);
     }
     const entries = JSON.parse(stdout) as { name?: unknown; sha?: unknown }[];
-    const sha = entries.find((e) => e.name === 'workflows')?.sha;
+    const sha = entries.find((e) => e.name === name)?.sha;
     return typeof sha === 'string' ? sha : '';
   }
 
-  /**
-   * The open pull requests of factory/* branches, at most 51 (so a caller of 50 knows there are more). `workflowBehind`:
-   * a branch of this repository whose workflow files are not the default branch's. null when they cannot be read.
-   */
-  async openFactoryChanges(): Promise<{ number: number; branch: string; workflowBehind: boolean }[] | null> {
-    try {
-      const pages = JSON.parse(await this.gh(['api', `repos/${this.repo}/pulls?state=open&per_page=100`, '--paginate', '--slurp'])) as unknown;
-      if (!Array.isArray(pages) || !pages.every((p) => Array.isArray(p))) return null;
-      type Pull = { number: number; head: { ref: string; sha: string; repo: { full_name?: string } | null } };
-      const own = (pages.flat() as Pull[]).filter((p) => p.head.ref.startsWith('factory/')).slice(0, 51);
-      const current = own.length === 0 ? '' : await this.workflowsTree();
-      const out: { number: number; branch: string; workflowBehind: boolean }[] = [];
-      for (const [i, p] of own.entries()) {
-        const here = i < 50 && p.head.repo?.full_name?.toLowerCase() === this.repo.toLowerCase();
-        out.push({ number: p.number, branch: p.head.ref, workflowBehind: here && (await this.workflowsTree(p.head.sha)) !== current });
-      }
-      return out;
-    } catch {
-      return null;
+  /** The workflow files and the factory's own files at `ref`, as one text to compare. */
+  private async factoryFiles(ref?: string): Promise<string> {
+    return `${await this.folderId('.github', 'workflows', ref)} ${await this.folderId('', '.factory', ref)}`;
+  }
+
+  /** The open pull requests, of all pages. */
+  async openPullRequests(): Promise<OpenPull[]> {
+    const pages = JSON.parse(await this.gh(['api', `repos/${this.repo}/pulls?state=open&per_page=100`, '--paginate', '--slurp'])) as unknown;
+    if (!Array.isArray(pages) || !pages.every((p) => Array.isArray(p))) throw new Error('could not read the pull requests');
+    return (pages.flat() as { number: number; head: { ref: string; sha: string; repo: { full_name?: string } | null }; base?: { ref?: string } }[])
+      .map((p) => ({ number: p.number, branch: p.head.ref, sha: p.head.sha, base: p.base?.ref ?? '', here: p.head.repo?.full_name?.toLowerCase() === this.repo.toLowerCase() }));
+  }
+
+  /** A file of the repository as JSON; undefined when it is not there or is not JSON. */
+  async jsonFile(path: string, ref: string): Promise<unknown> {
+    const { stdout, exitCode } = await this.run('gh', ['api', `repos/${this.repo}/contents/${path}?ref=${encodeURIComponent(ref)}`]);
+    if (exitCode !== 0) {
+      if (isNotFound(stdout)) return undefined;
+      throw failedRead(stdout, path);
     }
+    const file = JSON.parse(stdout) as { content?: unknown };
+    try {
+      return JSON.parse(Buffer.from(String(file.content), 'base64').toString('utf8')) as unknown;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The commit where `head` left `base`. */
+  private async mergeBase(base: string, head: string): Promise<string> {
+    const { stdout, exitCode } = await this.run('gh', ['api', `repos/${this.repo}/compare/${base.split('/').map(encodeURIComponent).join('/')}...${head}?per_page=1`]);
+    if (exitCode !== 0) throw failedRead(stdout, 'the comparison');
+    const sha = (JSON.parse(stdout) as { merge_base_commit?: { sha?: unknown } }).merge_base_commit?.sha;
+    if (typeof sha !== 'string') throw new Error('could not read the comparison');
+    return sha;
+  }
+
+  /**
+   * The open pull requests of factory/* branches, at most `max` and one more (so a caller knows there are more), with
+   * how the workflow and factory files of each stand to the default branch `base`. Only a branch of this repository
+   * whose pull request goes into `base`, and whose files differ, is looked at further: `behind` when the commit it
+   * started from has other files than `base`, `edited` when the branch changed them itself, `deployed` when its
+   * evidence records a deploy that passed. Rejects when something cannot be read (RateLimited for a rate limit).
+   */
+  async openFactoryChanges(base: string, max = 50, pulls?: OpenPull[]): Promise<FactoryChange[]> {
+    const own = (pulls ?? (await this.openPullRequests())).filter((p) => p.branch.startsWith('factory/')).slice(0, max + 1);
+    const current = own.length === 0 ? '' : await this.factoryFiles();
+    const started = new Map<string, Promise<string>>();
+    return inParallel(own, async (p, i): Promise<FactoryChange> => {
+      const same = { ...p, behind: false, edited: false, deployed: false };
+      if (i >= max || !p.here || p.base !== base) return same;
+      const head = await this.factoryFiles(p.sha);
+      if (head === current) return same;
+      const from = await this.mergeBase(base, p.sha);
+      if (!started.has(from)) started.set(from, this.factoryFiles(from));
+      const at = await started.get(from)!;
+      // The deploy job writes this; a change deploys once.
+      const id = p.branch.slice('factory/'.length);
+      const record = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(id) ? await this.jsonFile(`factory-evidence/${id}/deploy.json`, p.sha) : undefined;
+      return { ...p, behind: at !== current, edited: head !== at, deployed: (record as { success?: unknown } | null | undefined)?.success === true };
+    });
   }
 
   // ---- what `factory settings --remote` reads: GET only, and of secrets the NAMES only ----
