@@ -271,3 +271,11 @@ Owner decision of 2026-12-21: first stop the install from breaking a project's o
 5. **13 more protected paths** (`.github/scripts/`, and the Renovate, zizmor and actionlint configs). Cost if wrong: a ticket that must change one needs a person. A factory pull request already open that changed one stops at the guard after the update.
 6. **Conventional titles fall back to `chore`,** the type that never triggers a release.
 7. **A check that may not report is not suggested, and a filter the factory cannot judge is said to be unknown.** Cost if wrong: a good check is added by hand.
+
+## 2026-12-22: installs where agent files are links
+
+Decided by Claude, following the owner's rule that the factory drops into any project. Plan: `docs/superpowers/plans/2026-12-22-linked-agent-files.md`.
+
+1. **A link is followed only when its target is a protected path of the same kind.** The agent can then not change the factory's own instructions through it. Cost if wrong: a repository with another layout (cal.com's `agents/skills`) has to move a folder first.
+2. **The protected list does not grow with a client's links.** Cost if wrong: the same as 1; the gain is one fixed list in the installer, the workflow and local runs.
+3. **`CLAUDE.md` linked to `.github/copilot-instructions.md` needs `AGENTS.md` linked there too.** An `@AGENTS.md` import could resolve from `.github/`; not tried with the real Claude Code.
