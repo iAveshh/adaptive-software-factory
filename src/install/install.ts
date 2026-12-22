@@ -648,6 +648,8 @@ function installLeftovers(root: string, command: string | undefined): string[] {
 /** A string that YAML reads back as it is: JSON's quoting is YAML's. */
 const q = (s: string): string => JSON.stringify(s);
 
+const MAX_ANSWER = 4000;
+
 /** An answer goes into factory.yaml as one string on one line; anything else is refused. */
 function checkAnswers(answers: Answers): void {
   const { stack, deploy, reviewers, highRisk } = answers;
@@ -659,9 +661,15 @@ function checkAnswers(answers: Answers): void {
     ...highRisk.map((v): [string, string] => ['tiers.rules', v]),
   ];
   for (const [name, value] of values) {
+    // Longer than any command, name or path: the check that refuses it later names no field.
+    if (value !== undefined && value.length > MAX_ANSWER) throw new Error(`cannot write factory.yaml: ${name} must be at most ${MAX_ANSWER} characters`);
     if (value !== undefined && (value.trim() === '' || /[\u0000-\u001f\u007f-\u009f\u2028\u2029\ufeff]|\p{Cs}/u.test(value))) {
       throw new Error(`cannot write factory.yaml: ${name} must be one line of text, not empty and with no control character`);
     }
+  }
+  // It goes into the workflow's `environment:`, where GitHub reads `${{` as an expression.
+  if (deploy !== null && !/^[\p{L}\p{N}_][\p{L}\p{N}_ ./-]*$/u.test(deploy.environment)) {
+    throw new Error('cannot write factory.yaml: deploy.environment takes letters, digits, spaces and . _ - / only, starting with a letter or digit');
   }
 }
 
@@ -960,6 +968,9 @@ export function installFactory(opts: InstallOptions): InstallResult {
     result.warnings.push(...(answers?.stack === undefined ? stackWarnings(stack) : []), ...installLeftovers(root, (answers?.stack ?? stack)?.installCommand));
     if (answers !== undefined && answers.highRisk.length > 0 && answers.reviewers.length === 0) {
       result.warnings.push('factory.yaml: no high-risk rule was written, only a comment: a high-risk change needs a reviewer');
+    }
+    if (answers?.deploy?.approval === 'environment' && answers.reviewers.length === 0) {
+      result.warnings.push('factory.yaml: deploy.approval is environment and reviewers is empty, so nobody can approve a deploy: name a reviewer');
     }
     if (found === undefined) result.warnings.push("factory.yaml: could not find the default branch, wrote 'main'; check codeHost.defaultBranch or re-run with --default-branch");
     const parsed = parseYaml(text) as { agents: Record<string, unknown>[] } & Record<string, unknown>;

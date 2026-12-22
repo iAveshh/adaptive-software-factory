@@ -42,6 +42,10 @@ interface State {
   writers: string[];
   admin: boolean;
   organisation: boolean;
+  /** Logins that are not a person. */
+  notPeople: string[];
+  /** Members of `org/team`; a team that is not here cannot be read. */
+  teams: Record<string, string[]>;
 }
 interface Call { method: string; path: string; body?: unknown }
 type Answer = { status: number; message: string; errors?: unknown[] };
@@ -50,7 +54,7 @@ type Answer = { status: number; message: string; errors?: unknown[] };
 function hub(start: Partial<State> = {}, fail: [RegExp, Answer | (() => Answer | undefined)][] = []) {
   const s: State = {
     labels: new Set(), secrets: new Set(), orgSecrets: new Set(), envSecrets: new Map(), environments: new Map(),
-    actions: false, rules: [], writers: ['alice', 'bob'], admin: true, organisation: false, ...start,
+    actions: false, rules: [], writers: ['alice', 'bob'], admin: true, organisation: false, notPeople: [], teams: {}, ...start,
   };
   const calls: Call[] = [];
   const ok = (body: unknown) => ({ stdout: JSON.stringify(body), stderr: '', exitCode: 0 });
@@ -73,7 +77,12 @@ function hub(start: Partial<State> = {}, fail: [RegExp, Answer | (() => Answer |
       if (answer !== undefined) return no(answer);
     }
     let m: RegExpExecArray | null;
-    if (url.startsWith('users/')) return ok({ id: url === 'users/alice' ? 11 : 12, type: 'User' });
+    if (url.startsWith('users/')) return ok({ id: url === 'users/alice' ? 11 : 12, type: s.notPeople.includes(url.slice(6)) ? 'Organization' : 'User' });
+    const paged = rest.includes('--paginate') && rest.includes('--slurp');
+    if ((m = /^orgs\/([^/]+)\/teams\/([^/]+)\/members\?/.exec(url)) !== null) {
+      const team = s.teams[`${m[1]}/${m[2]}`];
+      return team === undefined ? missing : ok([team.map((login) => ({ login, type: 'User' }))]);
+    }
     if (method === 'PUT' && path === 'actions/permissions/workflow') {
       s.actions = (body as { can_approve_pull_request_reviews: boolean }).can_approve_pull_request_reviews;
       return ok({});
@@ -95,7 +104,10 @@ function hub(start: Partial<State> = {}, fail: [RegExp, Answer | (() => Answer |
     if (path === 'actions/secrets') return s.admin ? names(s.secrets) : missing;
     if (path === 'actions/organization-secrets') return s.admin ? names(s.orgSecrets) : missing;
     if ((m = /^environments\/([^/]+)\/secrets$/.exec(path)) !== null) return s.admin ? names(s.envSecrets.get(m[1]!) ?? new Set()) : missing;
-    if ((m = /^labels\/(.+)$/.exec(path)) !== null) return s.labels.has(decodeURIComponent(m[1]!)) ? ok({ name: m[1] }) : missing;
+    if ((m = /^labels\/(.+)$/.exec(path)) !== null) {
+      const name = [...s.labels].find((l) => l.toLowerCase() === decodeURIComponent(m![1]!).toLowerCase());
+      return name === undefined ? missing : ok({ name });
+    }
     if ((m = /^environments\/([^/]+)$/.exec(path)) !== null) {
       const reviewed = s.environments.get(decodeURIComponent(m[1]!));
       return reviewed === undefined ? missing : ok({ protection_rules: reviewed ? [{ type: 'required_reviewers', reviewers: [{ type: 'User' }] }] : [] });
@@ -104,7 +116,10 @@ function hub(start: Partial<State> = {}, fail: [RegExp, Answer | (() => Answer |
     if (path === 'branches/main/protection') return !s.admin ? missing : s.classic === undefined ? no({ status: 404, message: 'Branch not protected' }) : ok(s.classic);
     if (path === 'rules/branches/main') return ok([s.rules.flatMap((r) => r.rules)]);
     if (path === 'rulesets') return ok([s.rules.map((r) => ({ name: r.name }))]);
-    if (path === 'collaborators') return ok([[...s.writers.map((login) => ({ login, type: 'User', permissions: { push: true } })), { login: 'reader', type: 'User', permissions: { push: false } }, { login: 'ci[bot]', type: 'Bot', permissions: { push: true } }]]);
+    if (path === 'collaborators') {
+      const pages = [...s.writers.map((login) => [{ login, type: 'User', permissions: { push: true } }]), [{ login: 'reader', type: 'User', permissions: { push: false } }, { login: 'ci[bot]', type: 'Bot', permissions: { push: true } }]];
+      return ok(paged ? pages : pages[0]);
+    }
     return missing;
   };
   const asked: { file: string; args: string[]; env: Record<string, string | undefined> }[] = [];
@@ -291,7 +306,7 @@ describe('factory setup on GitHub: the branch rule', () => {
   });
 
   it('asks a code owner only when the owner is a team', async () => {
-    expect((await rule({}, { owner: '@o/team' })).parameters).toMatchObject({ required_approving_review_count: 1, require_code_owner_review: true });
+    expect((await rule({ teams: { 'o/team': ['alice', 'bob'] } }, { owner: '@o/team' })).parameters).toMatchObject({ required_approving_review_count: 1, require_code_owner_review: true });
     expect((await rule({}, { owner: '@alice' })).parameters).toMatchObject({ require_code_owner_review: false });
   });
 
@@ -325,9 +340,14 @@ describe('factory setup on GitHub: failures', () => {
     return { h, l, done: await make(l.changes, h.run, h.terminal) };
   };
 
-  it.each([409, 403])('names the organisation setting when the organisation forbids the switch (%i)', async (status) => {
-    const { done } = await actionsOnly(status, true);
-    expect(done.failed!.why).toBe('your organisation does not allow it: an organisation owner must turn on "Allow GitHub Actions to create and approve pull requests" at https://github.com/organizations/o/settings/actions');
+  it.each([409, 403])('names the organisation setting and who can change it, and makes the rest (%i)', async (status) => {
+    const h = hub({ organisation: true }, [[/^PUT actions/, { status, message: 'API rate limit exceeded' }]]);
+    const l = await look(P, config(), h.run, { rule: true });
+    const done = await make(l.changes, h.run, h.terminal);
+    expect(done.failed).toBeUndefined();
+    expect(done.left).toEqual([]);
+    expect(done.refused.map((r) => [r.change.kind, r.why])).toEqual([['actions', `your organisation does not allow it: an organisation owner must turn on "Allow GitHub Actions to create and approve pull requests" at https://github.com/organizations/o/settings/actions. GitHub said: API rate limit exceeded (${status})`]]);
+    expect(done.made.map((c) => c.kind)).toEqual(['environment', 'label', 'label', 'label', 'rule', 'secret']);
   });
 
   it('gives what GitHub said for a repository of a person', async () => {
@@ -405,7 +425,7 @@ describe('factory setup on GitHub: failures', () => {
       const done = await make(l.changes, h.run, h.terminal);
       expect(done.made).toEqual([]);
       expect(done.failed!.error).toBeInstanceOf(ReviewersRefused);
-      expect(done.failed!.why).toBe('GitHub does not take required reviewers for environment production: Failed to create the environment protection rule. Please check the billing plan. (422). It left the environment there without reviewers: https://github.com/o/r/settings/environments');
+      expect(done.failed!.why).toBe("GitHub does not take required reviewers for environment production: Failed to create the environment protection rule. Please check the billing plan. (422). Either the repository's plan has no required reviewers, or a reviewer has no read access to the repository. It left the environment there without reviewers: https://github.com/o/r/settings/environments");
       const next = await look(P, config({ approval: 'label' }), h.run, { rule: false });
       expect(whats(next.changes)).toContain('label factory:deploy-approved');
       expect(next.changes.map((c) => c.kind)).not.toContain('environment');
@@ -416,5 +436,177 @@ describe('factory setup on GitHub: failures', () => {
       const done = await make((await look(P, config(), h.run, { rule: false })).changes, h.run, h.terminal);
       expect(done.failed!.why).not.toContain('left the environment');
     });
+  });
+});
+
+describe('factory setup on GitHub: fix round 1', () => {
+  const ENV = 'PUTrepos/o/r/environments/production';
+  const sent = (h: ReturnType<typeof hub>): string[] => h.writes().map((c) => c.method + c.path);
+
+  it('I1: a secret that was set after the look is not asked for', async () => {
+    const h = hub();
+    const l = await look(P, config(), h.run, { rule: false });
+    h.s.secrets.add('ANTHROPIC_API_KEY');
+    const done = await make(l.changes, h.run, h.terminal);
+    expect(h.asked).toEqual([]);
+    expect(done.noSecret).toEqual([]);
+    expect(done.made.map((c) => c.kind)).not.toContain('secret');
+    expect(done.notes).toContain('secret ANTHROPIC_API_KEY is there now, so gh did not ask for its value');
+  });
+
+  it('I1: when the secrets cannot be read right before, gh is not asked and the line is given', async () => {
+    let fail = false;
+    const h = hub({}, [[/^GET actions\/secrets/, () => (fail ? { status: 502, message: 'Bad Gateway' } : undefined)]]);
+    const l = await look(P, config(), h.run, { rule: false });
+    fail = true;
+    const done = await make(l.changes, h.run, h.terminal);
+    expect(h.asked).toEqual([]);
+    expect(done.noSecret).toEqual(['ANTHROPIC_API_KEY']);
+    expect(done.notes).toContain('could not read whether secret ANTHROPIC_API_KEY is there, so gh did not ask for it. Set it with: gh secret set ANTHROPIC_API_KEY --repo o/r');
+  });
+
+  it('I2: no rule is posted when the second read fails', async () => {
+    let fail = false;
+    const h = hub({}, [[/^GET rules\/branches/, () => (fail ? { status: 502, message: 'Bad Gateway' } : undefined)]]);
+    const l = await look(P, config(), h.run, { rule: true });
+    fail = true;
+    const done = await make(l.changes, h.run, h.terminal);
+    expect(sent(h)).not.toContain('POSTrepos/o/r/rulesets');
+    expect(done.failed).toMatchObject({ why: 'could not read whether a pull request is required on main, so no rule was added' });
+  });
+
+  it('I2: a plan answer at the second read is a line, not a POST', async () => {
+    let fail = false;
+    const h = hub({}, [[/rules\/branches|protection/, () => (fail ? { status: 403, message: 'Upgrade to GitHub Pro' } : undefined)]]);
+    const l = await look(P, config(), h.run, { rule: true });
+    fail = true;
+    const done = await make(l.changes, h.run, h.terminal);
+    expect(sent(h)).not.toContain('POSTrepos/o/r/rulesets');
+    expect(done.failed).toBeUndefined();
+    expect(done.notes).toContain("no rule was added on main: the repository's GitHub plan does not offer one for private repositories");
+  });
+
+  it('I3: no deploy secret is asked for an environment that nobody makes', async () => {
+    const h = hub();
+    const l = await look(P, config({ reviewers: [], secrets: ['DEPLOY_TOKEN'], gates: 'gates:\n  high: [spec, plan, deploy]\n' }), h.run, { rule: false });
+    expect(l.changes.map((c) => c.name)).not.toContain('DEPLOY_TOKEN');
+    expect(l.changes.map((c) => c.name)).toContain('ANTHROPIC_API_KEY');
+    expect(l.changes.map((c) => c.kind)).not.toContain('environment');
+    expect(whats(l.differs)).toContain('secret DEPLOY_TOKEN is not asked for: environment production is not there, and it is not made without reviewers');
+  });
+
+  it('I5: a label in another case is named, not taken as there', async () => {
+    const h = hub({ labels: new Set(['Factory', 'factory:spec-approved', 'factory:plan-approved']) });
+    const l = await look(P, config(), h.run, { rule: false });
+    expect(l.changes.map((c) => c.kind)).not.toContain('label');
+    expect(l.differs).toEqual([{ what: 'label factory is there in another case, which the factory does not accept: rename it to factory', link: 'https://github.com/o/r/labels' }]);
+  });
+
+  it('M2: a default branch that cannot be asked about is unknown', async () => {
+    const h = hub();
+    const l = await look({ ...P, defaultBranch: 'v2+dev' }, config(), h.run, { rule: true });
+    expect(whats(l.changes)).toContain('label factory');
+    expect(l.unknown).toEqual(['a rule that requires a pull request on v2+dev  ->  https://github.com/o/r/settings/rules']);
+  });
+
+  it('M5: no writer at all reads as unknown, not as one person', async () => {
+    const h = hub({ writers: [] });
+    const l = await look(P, config(), h.run, { rule: true });
+    expect(l.changes.map((c) => c.kind)).not.toContain('rule');
+    expect(l.unknown).toEqual(['a rule that requires a pull request on main  ->  https://github.com/o/r/settings/rules']);
+  });
+
+  it('M6: refused reviewers name both causes', async () => {
+    const h = hub({}, [[/^PUT environments/, { status: 422, message: 'Validation Failed' }]]);
+    const done = await make((await look(P, config(), h.run, { rule: false })).changes, h.run, h.terminal);
+    expect(done.failed!.why).toBe("GitHub does not take required reviewers for environment production: Validation Failed (422). Either the repository's plan has no required reviewers, or a reviewer has no read access to the repository");
+  });
+
+  it.each<[string, string, Partial<State>, string]>([
+    ['a person', '@alice', {}, '@alice is not a team, and nobody can approve their own pull request'],
+    ['a team of one', '@o/team', { teams: { 'o/team': ['alice'] } }, 'the team @o/team has fewer than two members, and nobody can approve their own pull request'],
+    ['a team that cannot be read', '@o/team', {}, 'the members of @o/team could not be read'],
+  ])('asks no code owner when the owner is %s, and says why', async (_name, owner, start, why) => {
+    const h = hub(start);
+    const change = (await look(P, config(), h.run, { rule: true, owner })).changes.find((c) => c.kind === 'rule')!;
+    expect(change.what).toMatch(new RegExp(`No code owner's approval is required: ${why}$`));
+    expect(change.what).not.toContain("a code owner's approval, ");
+    await make([change], h.run, h.terminal);
+    expect(JSON.stringify(h.writes()[0]!.body)).toContain('"require_code_owner_review":false');
+  });
+
+  // The nine mutations that survived the review.
+  it('mutation 1: an environment that cannot be read right before the write is not written', async () => {
+    let fail = false;
+    const h = hub({}, [[/^GET environments\/production$/, () => (fail ? { status: 502, message: 'Bad Gateway' } : undefined)]]);
+    const l = await look(P, config(), h.run, { rule: false });
+    fail = true;
+    const done = await make(l.changes, h.run, h.terminal);
+    expect(sent(h)).not.toContain(ENV);
+    expect(done.failed!.why).toBe('could not read the environment production, so it was not written');
+  });
+
+  it('mutation 2: a reviewer that is not a person is refused', async () => {
+    const h = hub({ notPeople: ['bob'] });
+    const done = await make((await look(P, config(), h.run, { rule: false })).changes, h.run, h.terminal);
+    expect(sent(h)).not.toContain(ENV);
+    expect(done.failed!.why).toBe('could not read a person with the login bob on GitHub: check reviewers in factory.yaml');
+  });
+
+  it('mutation 3: writers on every page are counted', async () => {
+    const h = hub({ writers: ['alice', 'bob', 'carol'] });
+    const l = await look(P, config(), h.run, { rule: true });
+    expect(l.changes.find((c) => c.kind === 'rule')!.what).toContain('(3 people can write)');
+  });
+
+  it('mutation 4: at most six reviewers are sent', async () => {
+    const h = hub();
+    const l = await look(P, config({ reviewers: ['a', 'b', 'c', 'd', 'e', 'f', 'g'] }), h.run, { rule: false });
+    expect(l.changes[0]!.what).toContain('(GitHub takes 6)');
+    await make(l.changes, h.run, h.terminal);
+    expect((h.writes()[0]!.body as { reviewers: unknown[] }).reviewers).toHaveLength(6);
+  });
+
+  it('mutation 5: SIGQUIT neither removes the folder nor ends the program while gh asks', async () => {
+    const before = process.listeners('SIGQUIT');
+    const temp = tempFolder();
+    try {
+      const mine = process.listeners('SIGQUIT').filter((l) => !before.includes(l));
+      let during: unknown[] = [];
+      const h = hub();
+      await make((await look(P, config(), h.run, { rule: false })).changes, h.run, async () => {
+        during = process.listeners('SIGQUIT');
+        return 0;
+      });
+      expect(mine).toHaveLength(1);
+      expect(during).not.toContain(mine[0]);
+      expect(during.length).toBeGreaterThan(before.length);
+    } finally {
+      temp.remove();
+    }
+  });
+
+  it.each([403, 404])('mutation 6: a %i on the environment is not taken as refused reviewers', async (status) => {
+    const h = hub({}, [[/^PUT environments/, { status, message: 'no' }]]);
+    const done = await make((await look(P, config(), h.run, { rule: false })).changes, h.run, h.terminal);
+    expect(done.failed!.why).toBe(`GitHub said: no (${status})`);
+    expect(done.failed!.error).not.toBeInstanceOf(ReviewersRefused);
+  });
+
+  it('mutation 8: an unreadable number of writers adds no rule', async () => {
+    const h = hub({}, [[/^GET collaborators/, { status: 502, message: 'Bad Gateway' }]]);
+    const l = await look(P, config(), h.run, { rule: true });
+    expect(l.changes.map((c) => c.kind)).not.toContain('rule');
+    expect(l.unknown).toEqual(['a rule that requires a pull request on main  ->  https://github.com/o/r/settings/rules']);
+  });
+
+  it('mutation 9: the words of the plan answer in a good answer are not the plan answer', async () => {
+    const h = hub(
+      { rules: [{ name: 'other', rules: [{ type: 'required_status_checks', parameters: { context: 'Upgrade to GitHub' } }] }] },
+      [[/^GET branches\/main\/protection/, { status: 500, message: 'Server Error' }]],
+    );
+    const l = await look(P, config(), h.run, { rule: true });
+    expect(l.differs).toEqual([]);
+    expect(l.unknown).toEqual(['a rule that requires a pull request on main  ->  https://github.com/o/r/settings/rules']);
   });
 });

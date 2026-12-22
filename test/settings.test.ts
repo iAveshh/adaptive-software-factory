@@ -556,6 +556,7 @@ describe('factory settings', () => {
     it.each([
       ['a secret', 'repos/o/r/actions/secrets?per_page=100', names(), 'missing: secret ANTHROPIC_API_KEY'],
       ['a label', 'repos/o/r/labels/factory', fail('404'), 'missing: label factory '],
+      ['a label in another case', 'repos/o/r/labels/factory', ok({ name: 'Factory' }), 'missing: label factory (there is one in another case, which the factory does not accept: rename it at https://github.com/o/r/labels)'],
       ['the environment', 'repos/o/r/environments/staging', fail('404'), 'missing: environment staging'],
       ['the required reviewers', 'repos/o/r/environments/staging', ok({ protection_rules: [] }), 'missing: environment staging (it has no required reviewers'],
       ['the pull request permission', 'repos/o/r/actions/permissions/workflow', ok({ can_approve_pull_request_reviews: false }), 'missing: "Allow GitHub Actions'],

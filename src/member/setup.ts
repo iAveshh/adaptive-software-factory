@@ -21,7 +21,7 @@ import { cloneDefault, git, needWorkflowScope, openPull, propose, type Clone } f
 import { code, fenced, GUARDED, installedFactory, judge, say } from './rewrite.js';
 
 export const SETUP_USAGE = `usage: factory setup [--repo <owner>/<name>] [--client <name>] [--test <command>] [--install <command|none>] [--build <command|none>] [--agents <key|licence|local>]
-  [--deploy <command|none>] [--environment <name>] [--deploy-secret <NAME>]... [--owner <@owner>] [--reviewer <login>]... [--high-risk <path|none>]... [--yes] [--yes-github] [--dry-run]`;
+  [--deploy <command|none>] [--environment <name>] [--deploy-approval <environment|label>] [--deploy-secret <NAME>]... [--owner <@owner>] [--reviewer <login>]... [--high-risk <path|none>]... [--yes] [--yes-github] [--dry-run]`;
 
 export interface SetupDeps {
   /** For tests only: where the clone comes from, the factory.mjs and the registry an install takes. */
@@ -49,7 +49,7 @@ const PLANS_WITHOUT_REVIEWERS = ['free', 'pro', 'team'];
 
 const options = {
   repo: { type: 'string' }, client: { type: 'string' }, test: { type: 'string' }, install: { type: 'string' }, build: { type: 'string' },
-  agents: { type: 'string' }, deploy: { type: 'string' }, environment: { type: 'string' }, 'deploy-secret': { type: 'string', multiple: true },
+  agents: { type: 'string' }, deploy: { type: 'string' }, environment: { type: 'string' }, 'deploy-approval': { type: 'string' }, 'deploy-secret': { type: 'string', multiple: true },
   owner: { type: 'string' }, reviewer: { type: 'string', multiple: true }, 'high-risk': { type: 'string', multiple: true },
   yes: { type: 'boolean' }, 'yes-github': { type: 'boolean' }, 'dry-run': { type: 'boolean' },
 } as const;
@@ -261,8 +261,10 @@ async function reviewers(x: Context, me: string, runs: Runs, deploys: boolean, p
 
 const LABEL_WARNING = 'This is weaker: anyone who can add labels can approve a deploy.';
 
-/** The weaker approval, asked for and never chosen for the member. */
+/** The weaker approval, asked for or named by flag and never chosen for the member. */
 async function labelApproval(x: Context): Promise<boolean> {
+  const flag = x.flags['deploy-approval'];
+  if (flag !== undefined) return flag === 'label';
   const question = `The factory can instead wait for a person to add the label factory:deploy-approved. ${LABEL_WARNING}\nUse the label? [y/N] `;
   // --yes takes the suggested answer, which is no.
   if (x.flags.yes === true) {
@@ -270,7 +272,7 @@ async function labelApproval(x: Context): Promise<boolean> {
     return false;
   }
   const answer = await (x.deps.line ?? askLine)(question);
-  if (answer === undefined) throw new WrongUse('there is no terminal to ask on: run this on a terminal to choose the label approval, or use --deploy none');
+  if (answer === undefined) throw new WrongUse('there is no terminal to ask on: add --deploy-approval label (weaker), run this on a terminal, or use --deploy none');
   return /^y(es)?$/i.test(answer);
 }
 
@@ -350,15 +352,16 @@ async function goAhead(x: Context, found: Look, forAdmin: string, then?: string)
   return /^y(es)?$/i.test(answer) ? 'make' : 'no';
 }
 
-interface Done { made: Change[]; failed?: Made['failed']; left: Change[]; noSecret: string[] }
+interface Done { made: Change[]; failed?: Made['failed']; left: Change[]; refused: Made['refused']; noSecret: string[] }
 
 /** Makes the changes: everything else first, then each secret, which gh asks for on the member's terminal. */
 async function apply(x: Context, changes: Change[]): Promise<Done> {
   const secrets = changes.filter((c) => c.kind === 'secret');
   const first = await make(changes.filter((c) => c.kind !== 'secret'), x.run, x.terminal);
-  const done: Done = { made: first.made, left: first.left, noSecret: [], ...(first.failed === undefined ? {} : { failed: first.failed }) };
+  const done: Done = { made: first.made, left: first.left, refused: first.refused, noSecret: [], ...(first.failed === undefined ? {} : { failed: first.failed }) };
   if (first.made.length > 0) say(`\nDone: ${first.made.map((c) => (c.kind === 'rule' ? `rule "factory: protect ${plain(x.p.defaultBranch)}"` : c.what)).join(', ')}.`);
   for (const note of first.notes) say(note);
+  for (const r of first.refused) say(`\nNot allowed: ${r.change.what}\n  ${r.why}`);
   if (first.failed !== undefined) {
     done.left = [...first.left, ...secrets];
     done.noSecret = secrets.map((s) => s.name!);
@@ -438,7 +441,7 @@ function pullText(t: Text): string {
   if (!t.admin) section('GitHub settings an admin still has to make', [...list(t.found.changes), ...t.found.unknown.map((u) => `- check or set: ${u}`)]);
   else {
     section('GitHub settings made', list(t.done.made));
-    section('GitHub settings not made yet', [...(t.done.failed === undefined ? [] : [`- ${t.done.failed.change.what}: ${t.done.failed.why}`]), ...list(t.done.left)]);
+    section('GitHub settings not made yet', [...[...t.done.refused, ...(t.done.failed === undefined ? [] : [t.done.failed])].map((f) => `- ${f.change.what}: ${f.why}`), ...list(t.done.left)]);
   }
   section('Already there and left as it is', t.found.differs.map((d) => `- ${d.what}: ${d.link}`));
   section('Your own files, left alone', t.installed.skipped.map((f) => `- ${code(f)}`));
@@ -485,6 +488,7 @@ async function first(x: Context): Promise<number> {
   const command = await deployCommand(x);
   const environment = flags.environment ?? 'staging';
   const secrets = flags['deploy-secret'] ?? [];
+  if (command === undefined && flags['deploy-approval'] !== undefined) throw new WrongUse('--deploy-approval needs a deploy: add --deploy <command>, or leave it out');
   if (command === undefined && secrets.length > 0) throw new WrongUse('--deploy-secret needs a deploy: add --deploy <command>, or leave it out');
   const paths = await highRisk(x, files);
   const who = await reviewers(x, me, runs, command !== undefined, paths);
@@ -495,7 +499,10 @@ async function first(x: Context): Promise<number> {
     deploy: command === undefined ? null : { command, environment, approval: 'environment', secrets },
     ...who,
   };
-  if (answers.deploy !== null && await noReviewerPlan(x, me)) {
+  if (answers.deploy !== null && flags['deploy-approval'] === 'label') {
+    say(`\nDeploys are approved with the label factory:deploy-approved. ${LABEL_WARNING}`);
+    answers.deploy.approval = 'label';
+  } else if (answers.deploy !== null && await noReviewerPlan(x, me)) {
     say(`\nGitHub cannot require a person to approve a deploy in this private repository: its plan has no environment reviewers.`);
     if (!await labelApproval(x)) {
       say('Nothing was changed. You can set up without a deploy (--deploy none) and add one later.');
@@ -521,8 +528,9 @@ async function first(x: Context): Promise<number> {
       say('Nothing was changed.');
       return 1;
     }
-    let done: Done = { made: [], left: [], noSecret: [] };
+    let done: Done = { made: [], left: [], refused: [], noSecret: [] };
     if (go === 'make') done = await apply(x, settings.changes);
+    // With the label chosen no reviewers are sent, so this is the environment approval.
     if (done.failed?.error instanceof ReviewersRefused && answers.deploy !== null) {
       say(`\n${done.failed.why}`);
       const made = done.made;
@@ -555,8 +563,8 @@ async function first(x: Context): Promise<number> {
     await sayChecks(x);
     say('\nNext: read the pull request and merge it, then run `factory setup` again to finish.');
     if (missing.length > 0) say(`${missingSecrets(missing)}, so no change can run yet: \`factory setup\` asks again.`);
-    else if (done.failed !== undefined) say('That run also tries again what was not done above.');
-    return done.failed === undefined ? 0 : 1;
+    else if (done.failed !== undefined || done.refused.length > 0) say('That run also tries again what was not done above.');
+    return done.failed === undefined && done.refused.length === 0 ? 0 : 1;
   } finally {
     prepared.clone.remove();
   }
@@ -588,7 +596,7 @@ async function again(x: Context): Promise<number> {
     return 1;
   }
   if (go === 'admin') return 0;
-  const done = go === 'make' ? await apply(x, settings.changes) : { made: [], left: [], noSecret: [] } as Done;
+  const done = go === 'make' ? await apply(x, settings.changes) : { made: [], left: [], refused: [], noSecret: [] } as Done;
   if (done.failed !== undefined) {
     sayFailed(done.failed, done.left);
     if (done.failed.error instanceof ReviewersRefused) say('To approve deploys with a label instead (weaker): factory settings set deploy.approval label');
@@ -598,6 +606,10 @@ async function again(x: Context): Promise<number> {
   await sayChecks(x);
   if (done.noSecret.length > 0) {
     say(`\nNot finished: ${missingSecrets(done.noSecret).replace(/^The/, 'the')}, so no change can run yet. Run \`factory setup\` again to set it.`);
+    return 1;
+  }
+  if (done.refused.length > 0) {
+    say('\nNot finished: after an organisation owner has allowed what is named above, run `factory setup` again.');
     return 1;
   }
   if (broken) {
@@ -613,6 +625,7 @@ function checkFlags(v: Flags): boolean {
   if (v.repo !== undefined && !validRepo(v.repo)) return false;
   if (v.agents !== undefined && !(RUNS as string[]).includes(v.agents)) throw new WrongUse('--agents takes key, licence or local');
   if (v.owner !== undefined && !OWNER_RE.test(v.owner)) throw new WrongUse('--owner takes @user or @org/team');
+  if (v['deploy-approval'] !== undefined && !['environment', 'label'].includes(v['deploy-approval'])) throw new WrongUse('--deploy-approval takes environment or label');
   if ((v['deploy-secret'] ?? []).some((s) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(s))) throw new WrongUse('--deploy-secret takes the name of a secret, such as DEPLOY_TOKEN');
   if ((v.reviewer ?? []).length > MAX_REVIEWERS) throw new WrongUse(`name at most six reviewers (you named ${v.reviewer!.length}): GitHub takes no more`);
   for (const [name, value] of [['testCommand', v.test], ['installCommand', v.install], ['buildCommand', v.build]] as const) {

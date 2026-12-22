@@ -886,13 +886,18 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
     return this.secretNames(`environments/${encodeURIComponent(environment)}/secrets`);
   }
 
-  /** `missing` only on a 404; `ok` only when GitHub answered with an object. */
-  async labelState(name: string): Promise<'ok' | 'missing' | 'unreadable'> {
+  /**
+   * `missing` only on a 404; `ok` only when GitHub answered with an object. 'other-case': GitHub's label differs in case,
+   * and the factory compares names exactly.
+   */
+  async labelState(name: string): Promise<'ok' | 'missing' | 'unreadable' | 'other-case'> {
     const { stdout, exitCode } = await this.run('gh', ['api', `repos/${this.repo}/labels/${encodeURIComponent(name)}`]);
     if (exitCode !== 0) return isNotFound(stdout) ? 'missing' : 'unreadable';
     try {
       const label = JSON.parse(stdout) as unknown;
-      return typeof label === 'object' && label !== null ? 'ok' : 'unreadable';
+      if (typeof label !== 'object' || label === null) return 'unreadable';
+      const found = (label as { name?: unknown }).name;
+      return typeof found === 'string' && found !== name && found.toLowerCase() === name.toLowerCase() ? 'other-case' : 'ok';
     } catch {
       return 'unreadable';
     }

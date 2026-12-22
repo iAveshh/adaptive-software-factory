@@ -312,16 +312,52 @@ describe('factory setup, the first run', () => {
   });
 
   it('a later step on GitHub fails: it says what was done and what a second run does, and still opens the pull request', async () => {
-    const s = scene(NODE, { fail: ['PUT .*actions/permissions', 409, 'Conflict'], organisation: true });
+    const s = scene(NODE, { fail: ['PUT .*actions/permissions', 409, 'Conflict'] });
     const r = await setup(s, [], { say: ENTER });
     expect(r.code).toBe(1);
     expect(r.out).toContain('Done: label factory');
-    expect(r.out).toContain('organisation owner');
+    expect(r.out).toContain('GitHub said: Conflict (409)');
     expect(r.out).toMatch(/Not done: .*secret ANTHROPIC_API_KEY/);
     expect(r.out).toContain('factory setup');
     expect(s.branches()).toContain(BRANCH);
     expect(r.secrets).toEqual([]);
     expect(s.posted().body).toContain('is not set');
+  });
+
+  it('an organisation that forbids the Actions switch: says who can change it, and goes on with the rest', async () => {
+    const s = scene(NODE, { fail: ['PUT .*actions/permissions', 409, 'Conflict'], organisation: true });
+    const r = await setup(s, [], { say: ENTER });
+    expect(r).toMatchObject({ code: 1, secrets: ['ANTHROPIC_API_KEY --repo o/r'] });
+    expect(r.out).toContain('Not allowed: let GitHub Actions create and approve pull requests\n  your organisation does not allow it: an organisation owner must turn on');
+    expect(s.posted().body).toMatch(/## GitHub settings not made yet\n\n- let GitHub Actions create and approve pull requests: your organisation/);
+    s.merge();
+    const again = await setup(s, [], { say: ['y'] });
+    expect(again.code).toBe(1);
+    expect(s.state()['rules']).toHaveLength(1);
+    expect(again.out).toContain('an organisation owner');
+    expect(again.out).not.toContain('The factory is set up');
+  });
+
+  it('--deploy-approval answers the label question', async () => {
+    const flags = ['--agents', 'key', '--deploy', 'node d.mjs', '--reviewer', 'alice', '--test', 'npm test', '--yes', '--yes-github'];
+    const s = scene(NODE, { private: true, organisation: true });
+    const r = await setup(s, [...flags, '--deploy-approval', 'label'], { none: true });
+    expect(r, r.err).toMatchObject({ code: 0, asked: [] });
+    expect(r.out).toContain('anyone who can add labels can approve a deploy');
+    expect(parse(s.show(BRANCH, 'factory.yaml'))).toMatchObject({ deploy: { approval: 'label' } });
+    const t = scene(NODE, { private: true, organisation: true });
+    const no = await setup(t, [...flags, '--deploy-approval', 'environment'], { none: true });
+    expect(no).toMatchObject({ code: 1, asked: [] });
+    expect(no.out).toContain('Nothing was changed');
+    expect(writes(t)).toEqual([]);
+    const u = scene(NODE, { refuseReviewers: true });
+    const refusedByGithub = await setup(u, [...flags, '--deploy-approval', 'environment'], { none: true });
+    expect(refusedByGithub).toMatchObject({ code: 1, asked: [] });
+    expect(refusedByGithub.out).toContain('Nothing was pushed');
+    expect(u.branches()).toEqual(['main']);
+    refused(scene(), await setup(scene(), ['--deploy-approval', 'weak']), 2, /--deploy-approval takes environment or label/);
+    const v = scene();
+    refused(v, await setup(v, ['--deploy', 'none', '--deploy-approval', 'label', '--yes'], { none: true }), 2, /--deploy-approval needs a deploy/);
   });
 
   it('a private repository whose plan has no required reviewers: asks before the list, and "no" changes nothing', async () => {
@@ -557,7 +593,7 @@ const SECOND_RUN = [
   "The factory's files are on main of o/r. Checking what GitHub still needs.",
   "",
   "I will change these GitHub settings with your login. I only add:",
-  "  + rule \"factory: protect main\": a pull request with 1 approval, stale approvals are dismissed, no force push or deletion (3 people can write)",
+  "  + rule \"factory: protect main\": a pull request with 1 approval, stale approvals are dismissed, no force push or deletion (3 people can write). No code owner's approval is required: @octo is not a team, and nobody can approve their own pull request",
   "  + secret ANTHROPIC_API_KEY (gh asks you for its value)",
   "Go ahead? [y/N] y",
   "",

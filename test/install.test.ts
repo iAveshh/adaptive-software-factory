@@ -2201,12 +2201,12 @@ describe('installFactory: a first factory.yaml from a person’s answers', () =>
     const odd = `sh -c "echo 'a: b' # c"`;
     const { cfg } = first(answers({
       stack: { testCommand: 'npm test -- --grep "a: #b"' },
-      deploy: { ...DEPLOY, command: odd, environment: 'eu: "live" #1' },
+      deploy: { ...DEPLOY, command: odd, environment: 'eu west/2.1_a-b' },
       reviewers: ['octocat'], highRisk: ['a: #"b"/**'],
     }));
     expect(cfg.stack.testCommand).toBe('npm test -- --grep "a: #b"');
     expect(cfg.deploy.command).toBe(odd);
-    expect(cfg.deploy.environment).toBe('eu: "live" #1');
+    expect(cfg.deploy.environment).toBe('eu west/2.1_a-b');
     expect(cfg.tiers.rules[0]!.paths).toEqual(['a: #"b"/**']);
   });
 
@@ -2215,6 +2215,9 @@ describe('installFactory: a first factory.yaml from a person’s answers', () =>
     'empty install command': { stack: { testCommand: 'npm test', installCommand: ' ' } },
     'deploy command with a newline': { deploy: { ...DEPLOY, command: 'a\nb' } },
     'environment with a line separator': { deploy: { ...DEPLOY, environment: 'a\u2028b' } },
+    'environment with an expression': { deploy: { ...DEPLOY, environment: '${{ secrets.X }}' } },
+    'environment that YAML would read': { deploy: { ...DEPLOY, environment: 'eu: "live" #1' } },
+    'path of 120,000 characters': { reviewers: ['octocat'], highRisk: ['a'.repeat(120_000)] },
     'reviewer with a space': { reviewers: ['not a login'] },
     'path with a control character': { reviewers: ['octocat'], highRisk: ['a\u0085/**'] },
     'the agent’s secret as a deploy secret': { deploy: { ...DEPLOY, secrets: ['ANTHROPIC_API_KEY'] } },
@@ -2232,6 +2235,18 @@ describe('installFactory: a first factory.yaml from a person’s answers', () =>
       expect(readdirSync(d)).toEqual(['.git']);
     });
   }
+
+  it('names the field of a value that is too long', () => {
+    const d = repo('too-long');
+    expect(() => installFactory({ ...base(d), defaultBranch: 'main', answers: answers({ reviewers: ['octocat'], highRisk: ['a'.repeat(120_000)] }) })).toThrow('cannot write factory.yaml: tiers.rules must be at most 4000 characters');
+  });
+
+  it('warns when an environment approval names no reviewer', () => {
+    const warning = 'factory.yaml: deploy.approval is environment and reviewers is empty, so nobody can approve a deploy: name a reviewer';
+    expect(first(answers({ deploy: DEPLOY })).r.warnings).toContain(warning);
+    expect(first(answers({ deploy: DEPLOY, reviewers: ['octocat'] })).r.warnings).not.toContain(warning);
+    expect(first(answers({ deploy: { ...DEPLOY, approval: 'label' } })).r.warnings).not.toContain(warning);
+  });
 
   it('refuses answers when factory.yaml exists, before anything is written', () => {
     const d = repo('answers-again');

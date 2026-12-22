@@ -16,7 +16,7 @@ export type { OnTerminal };
 export interface Change {
   what: string;
   kind: 'label' | 'actions' | 'environment' | 'secret' | 'rule';
-  /** A secret's name. */
+  /** A secret's or an environment's name. */
   name?: string;
   /** The command that sets a secret, for a member without a terminal. */
   line?: string;
@@ -28,6 +28,8 @@ export interface Made {
   /** The first failure; `left` was not tried. */
   failed?: { change: Change; why: string; error: unknown };
   left: Change[];
+  /** What the organisation does not allow: the rest is made. */
+  refused: { change: Change; why: string }[];
   noSecret: string[];
   /** Lines for the member. */
   notes: string[];
@@ -37,6 +39,10 @@ export interface Made {
 export class ReviewersRefused extends Error {}
 /** Nothing was sent or nothing had to change; its message is a line for the member. */
 class Skipped extends Error {}
+/** The organisation does not allow this change, which stops no other. */
+class Forbidden extends Error {}
+/** It could not be read right before whether the secret is there, so gh was not asked. */
+class Unread extends Error {}
 
 /** GitHub's limit for an environment. */
 const MAX_REVIEWERS = 6;
@@ -114,7 +120,8 @@ function actionsChange(repo: string, organisation: boolean): Change {
       const r = await send(run, 'PUT', `repos/${repo}/actions/permissions/workflow`, { can_approve_pull_request_reviews: true });
       if (r === undefined) return;
       if (organisation && (r.status === 409 || r.status === 403)) {
-        throw new Error(`your organisation does not allow it: an organisation owner must turn on "Allow GitHub Actions to create and approve pull requests" at https://github.com/organizations/${repo.split('/')[0]}/settings/actions`);
+        // GitHub's words too: a 403 can also be a rate limit, or a login that is not an admin.
+        throw new Forbidden(`your organisation does not allow it: an organisation owner must turn on "Allow GitHub Actions to create and approve pull requests" at https://github.com/organizations/${repo.split('/')[0]}/settings/actions. GitHub said: ${r.message} (${r.status})`);
       }
       throw githubSaid(r);
     },
@@ -129,6 +136,7 @@ function environmentChange(repo: string, name: string, reviewers: string[]): Cha
   const logins = reviewers.slice(0, MAX_REVIEWERS);
   return {
     kind: 'environment',
+    name,
     what: logins.length === 0 ? `environment ${shown}, for its secrets` : `environment ${shown}, which asks ${logins.join(', ')} to approve each deploy${extra}`,
     make: async (run) => {
       const ids: { type: 'User'; id: number }[] = [];
@@ -146,7 +154,8 @@ function environmentChange(repo: string, name: string, reviewers: string[]): Cha
       if (r === undefined) return;
       if (r.status !== 422 || ids.length === 0) throw githubSaid(r);
       const left = (await gh.environmentState(name)).state === 'ok' ? `. It left the environment there without reviewers: ${link}` : '';
-      throw new ReviewersRefused(`GitHub does not take required reviewers for environment ${shown}: ${r.message} (${r.status})${left}`);
+      const causes = ". Either the repository's plan has no required reviewers, or a reviewer has no read access to the repository";
+      throw new ReviewersRefused(`GitHub does not take required reviewers for environment ${shown}: ${r.message} (${r.status})${causes}${left}`);
     },
   };
 }
@@ -158,7 +167,11 @@ function secretChange(repo: string, need: Need): Change {
     name: need.name,
     line: need.how,
     what: `secret ${need.name} (gh asks you for its value)`,
-    make: async (_run, terminal) => {
+    make: async (run, terminal) => {
+      // Right before: `gh secret set` replaces a secret that is there.
+      const { status } = await need.check(new GhCliClient(run, repo));
+      if (status === 'ok') throw new Skipped(`secret ${need.name} is there now, so gh did not ask for its value`);
+      if (status !== 'missing') throw new Unread();
       // gh asks on the member's terminal; with GH_PROMPT_DISABLED it would not.
       const code = await withoutInterrupt(() => terminal('gh', ['secret', 'set', need.name, '--repo', repo, ...env], { GH_PROMPT_DISABLED: undefined }));
       if (code !== 0) throw new Error('gh did not set it');
@@ -166,17 +179,34 @@ function secretChange(repo: string, need: Need): Change {
   };
 }
 
-function ruleChange(repo: string, branch: string, writers: number, teamOwner: boolean, deploys: boolean): Change {
+/** Whether the new rule may ask for a code owner, and else why not. */
+async function codeOwner(run: FullRunner, owner: string | undefined): Promise<{ ask: boolean; why?: string }> {
+  if (owner === undefined) return { ask: false };
+  const shown = plain(owner);
+  const own = 'and nobody can approve their own pull request';
+  const team = /^@([A-Za-z0-9-]+)\/([A-Za-z0-9_-][A-Za-z0-9._-]*)$/.exec(owner);
+  if (team === null) return { ask: false, why: `${shown} is not a team, ${own}` };
+  const pages = await read(run, `orgs/${team[1]!}/teams/${team[2]!}/members?per_page=100`, '--paginate', '--slurp');
+  if (!Array.isArray(pages)) return { ask: false, why: `the members of ${shown} could not be read` };
+  const people = (pages.flat() as { type?: unknown }[]).filter((m) => m.type !== 'Bot');
+  return people.length >= 2 ? { ask: true } : { ask: false, why: `the team ${shown} has fewer than two members, ${own}` };
+}
+
+function ruleChange(repo: string, branch: string, writers: number, owner: { ask: boolean; why?: string }, deploys: boolean): Change {
   const approvals = writers >= 2 ? 1 : 0;
   const name = ruleName(branch);
+  const noOwner = approvals === 1 && owner.why !== undefined ? `. No code owner's approval is required: ${owner.why}` : '';
   const how = approvals === 0
     ? '. No approval is required: only one person can write, and nobody can approve their own pull request'
-    : ` (${writers} people can write)${deploys ? '. A deploy adds a commit, so approve again before you merge' : ''}`;
+    : ` (${writers} people can write)${deploys ? '. A deploy adds a commit, so approve again before you merge' : ''}${noOwner}`;
   return {
     kind: 'rule',
-    what: `rule "${name}": a pull request${approvals === 0 ? '' : ' with 1 approval'}, ${approvals === 1 && teamOwner ? "a code owner's approval, " : ''}stale approvals are dismissed, no force push or deletion${how}`,
+    what: `rule "${name}": a pull request${approvals === 0 ? '' : ' with 1 approval'}, ${approvals === 1 && owner.ask ? "a code owner's approval, " : ''}stale approvals are dismissed, no force push or deletion${how}`,
     make: async (run) => {
-      if (await new GhCliClient(run, repo).pullRequestRequired(branch) === 'yes') throw new Skipped(`a pull request is required on ${branch} now, so no rule was added`);
+      const now = await new GhCliClient(run, repo).pullRequestRequired(branch);
+      if (now === 'yes') throw new Skipped(`a pull request is required on ${branch} now, so no rule was added`);
+      if (now === 'plan') throw new Skipped(`no rule was added on ${branch}: ${NO_PLAN}`);
+      if (now !== 'no') throw new Error(`could not read whether a pull request is required on ${branch}, so no rule was added`);
       const r = await send(run, 'POST', `repos/${repo}/rulesets`, {
         name,
         target: 'branch',
@@ -191,7 +221,7 @@ function ruleChange(repo: string, branch: string, writers: number, teamOwner: bo
             parameters: {
               required_approving_review_count: approvals,
               dismiss_stale_reviews_on_push: true,
-              require_code_owner_review: approvals === 1 && teamOwner,
+              require_code_owner_review: approvals === 1 && owner.ask,
               require_last_push_approval: false,
               required_review_thread_resolution: false,
             },
@@ -211,14 +241,17 @@ const ruleName = (branch: string): string => `factory: protect ${plain(branch)}`
 async function writers(run: FullRunner, repo: string): Promise<number | undefined> {
   const pages = await read(run, `repos/${repo}/collaborators?per_page=100`, '--paginate', '--slurp');
   if (!Array.isArray(pages)) return undefined;
-  return (pages.flat() as { type?: unknown; permissions?: { push?: unknown } }[]).filter((c) => c.type !== 'Bot' && c.permissions?.push === true).length;
+  const count = (pages.flat() as { type?: unknown; permissions?: { push?: unknown } }[]).filter((c) => c.type !== 'Bot' && c.permissions?.push === true).length;
+  // Nobody at all: the list does not say who can push.
+  return count === 0 ? undefined : count;
 }
 
 async function lookAtRule(p: Project, cfg: FactoryConfig, run: FullRunner, gh: GhCliClient, owner: string | undefined, out: Look): Promise<void> {
   const branch = p.defaultBranch;
   const link = `https://github.com/${p.repo}/settings/rules`;
   const unknown = (): void => void out.unknown.push(`a rule that requires a pull request on ${plain(branch)}  ->  ${link}`);
-  const required = await gh.pullRequestRequired(branch);
+  // A branch name that cannot go into the API's path (`v2+dev`) is one more thing that cannot be read.
+  const required = await gh.pullRequestRequired(branch).catch(() => 'unreadable' as const);
   if (required === 'unreadable') return unknown();
   if (required === 'plan') return void out.differs.push({ what: `no rule protects ${plain(branch)}: ${NO_PLAN}`, link });
   if (required === 'yes') {
@@ -234,12 +267,12 @@ async function lookAtRule(p: Project, cfg: FactoryConfig, run: FullRunner, gh: G
     return void out.differs.push({ what: `a rule "${ruleName(branch)}" is there, but no pull request is required on ${plain(branch)} (the rule may be off)`, link });
   }
   const deploys = Object.values(cfg.gates).some((g) => g.includes('deploy'));
-  out.changes.push(ruleChange(p.repo, branch, count, owner?.includes('/') === true, deploys));
+  out.changes.push(ruleChange(p.repo, branch, count, count >= 2 ? await codeOwner(run, owner) : { ask: false }, deploys));
 }
 
 /**
  * What this factory.yaml needs and GitHub lacks. Only GET requests. `rule`: also look at the branch rule. `owner`: who
- * owns the factory's files; a team (with a slash) makes the new rule ask for a code owner.
+ * owns the factory's files; a team with two or more members makes the new rule ask for a code owner.
  */
 export async function look(p: Project, cfg: FactoryConfig, run: FullRunner, o: { rule: boolean; owner?: string }): Promise<Look> {
   const gh = new GhCliClient(run, p.repo);
@@ -255,12 +288,14 @@ export async function look(p: Project, cfg: FactoryConfig, run: FullRunner, o: {
   for (const need of list) {
     // With the label approval GitHub makes the environment at the first deploy.
     if (need.kind === 'environment' && need.reviewed !== true) continue;
-    const { status } = await need.check(gh);
+    const { status, note } = await need.check(gh);
     if (status === 'ok') continue;
     if (status !== 'missing') {
       out.unknown.push(`${need.what}  ->  ${need.how}`);
     } else if (need.kind === 'label') {
-      out.changes.push(labelChange(p.repo, need.name));
+      // A note: the label is there in another case. It is not renamed.
+      if (note === undefined) out.changes.push(labelChange(p.repo, need.name));
+      else out.differs.push({ what: `${need.what} is there in another case, which the factory does not accept: rename it to ${need.name}`, link: `https://github.com/${p.repo}/labels` });
     } else if (need.kind === 'actions') {
       out.changes.push(actionsChange(p.repo, repository.organisation));
     } else if (need.kind === 'environment') {
@@ -274,18 +309,30 @@ export async function look(p: Project, cfg: FactoryConfig, run: FullRunner, o: {
   }
   // gh cannot set a secret in an environment that is not there.
   for (const name of forSecrets) {
-    const planned = list.some((n) => n.kind === 'environment' && n.reviewed === true);
-    if (!planned && (await gh.environmentState(name)).state === 'missing') out.changes.push(environmentChange(p.repo, name, []));
+    if (out.changes.some((c) => c.kind === 'environment' && c.name === name) || (await gh.environmentState(name)).state !== 'missing') continue;
+    if (!list.some((n) => n.kind === 'environment' && n.reviewed === true)) {
+      out.changes.push(environmentChange(p.repo, name, []));
+      continue;
+    }
+    // It needs reviewers and nobody is named: it is not made without them, so its secrets have no place.
+    const without = list.filter((n) => n.kind === 'secret' && n.environment === name).map((n) => n.name);
+    for (const c of out.changes.filter((c) => c.kind === 'secret' && without.includes(c.name!))) {
+      out.differs.push({ what: `${c.what.replace(/ \(gh asks.*$/, '')} is not asked for: environment ${plain(name)} is not there, and it is not made without reviewers`, link: environments });
+    }
+    out.changes = out.changes.filter((c) => c.kind !== 'secret' || !without.includes(c.name!));
   }
   if (o.rule) await lookAtRule(p, cfg, run, gh, o.owner, out);
   out.changes.sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind));
   return out;
 }
 
-/** Makes them, the environment first and secrets last. Stops at the first failure, but a secret's failure stops nothing. */
+/**
+ * Makes them, the environment first and secrets last. Stops at the first failure, but a secret's failure and what the
+ * organisation forbids stop nothing.
+ */
 export async function make(changes: Change[], run: FullRunner, terminal: OnTerminal): Promise<Made> {
   const sorted = [...changes].sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind));
-  const out: Made = { made: [], left: [], noSecret: [], notes: [] };
+  const out: Made = { made: [], left: [], refused: [], noSecret: [], notes: [] };
   for (const [i, change] of sorted.entries()) {
     try {
       await change.make(run, terminal);
@@ -295,9 +342,12 @@ export async function make(changes: Change[], run: FullRunner, terminal: OnTermi
     } catch (e) {
       if (e instanceof Skipped) {
         out.notes.push(e.message);
+      } else if (e instanceof Forbidden) {
+        out.refused.push({ change, why: e.message });
       } else if (change.kind === 'secret') {
         out.noSecret.push(change.name!);
-        out.notes.push(`secret ${change.name!} was not set. Set it with: ${change.line!}`);
+        const why = e instanceof Unread ? `could not read whether secret ${change.name!} is there, so gh did not ask for it` : `secret ${change.name!} was not set`;
+        out.notes.push(`${why}. Set it with: ${change.line!}`);
       } else {
         out.failed = { change, why: (e as Error).message, error: e };
         out.left = sorted.slice(i + 1);

@@ -186,7 +186,11 @@ export function needs(cfg: FactoryConfig, repo: string, organisation: boolean): 
       what: `label ${name}`,
       how: `gh label create ${name} --repo ${repo}`,
       ...(optional === undefined ? {} : { optional }),
-      check: async (gh) => ({ status: state(await gh.labelState(name)) }),
+      check: async (gh) => {
+        const s = await gh.labelState(name);
+        if (s !== 'other-case') return { status: state(s) };
+        return { status: 'missing', note: ` (there is one in another case, which the factory does not accept: rename it at https://github.com/${repo}/labels)` };
+      },
     });
   };
 

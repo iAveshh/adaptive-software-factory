@@ -1,22 +1,35 @@
 /** Folder names whose code a person should look at before it changes. */
 const RISKY = new Set(['auth', 'payments', 'billing', 'migrations', 'security', 'infra', 'terraform']);
-/** Under these nothing counts: tests, other people's code and build output. */
-const SKIPPED = new Set(['test', 'tests', '__tests__', 'spec', 'testdata', 'fixtures', 'vendor', 'node_modules', 'build', 'dist']);
+/** Under these nothing counts: tests, documents and pictures, other people's code and build output. */
+const SKIPPED = new Set([
+  'test', 'tests', '__tests__', 'spec', 'testdata', 'fixtures', 'e2e', 'cypress', '__mocks__', 'docs', 'examples', 'locales', 'images', 'icons',
+  'vendor', 'third_party', 'node_modules', 'build', 'dist', 'target', 'out', 'coverage',
+]);
 const MAX_PATHS = 6;
+/** Which patterns go first when there are more than six: the code itself, then migrations, then infrastructure. */
+const RANK: Record<string, number> = { migrations: 1, migrate: 1, infra: 2, terraform: 2 };
 
 /** Glob patterns, at most 6, from the paths git tracks. */
 export function highRiskPaths(files: readonly string[]): string[] {
-  const folders = new Set<string>();
+  const found = new Map<string, number>();
+  const escaped = (p: string): string => p.replace(/[\\*?[\]{}()!|]/g, '\\$&');
   for (const file of files) {
     if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(file)) continue; // a pattern is one line of factory.yaml
     const parts = file.split('/').slice(0, -1);
+    const lower = parts.map((p) => p.toLowerCase());
+    // Rails: db/migrate.
+    const rails = (i: number): boolean => lower[i] === 'migrate' && lower[i - 1] === 'db';
     // The first such folder from the top: what is below it is covered by it.
-    const at = parts.findIndex((p) => RISKY.has(p.toLowerCase()) || SKIPPED.has(p.toLowerCase()));
-    if (at >= 0 && RISKY.has(parts[at]!.toLowerCase())) folders.add(parts.slice(0, at + 1).join('/'));
+    const at = lower.findIndex((p, i) => RISKY.has(p) || SKIPPED.has(p) || rails(i));
+    if (at < 0 || SKIPPED.has(lower[at]!)) continue;
+    // Migrations are one pattern for all of them: projects have many such folders.
+    const pattern = lower[at] === 'migrations' ? `**/${parts[at]!}/**`
+      : rails(at) ? `**/${parts[at - 1]!}/${parts[at]!}/**`
+        : `${escaped(parts.slice(0, at + 1).join('/'))}/**`;
+    found.set(pattern, RANK[lower[at]!] ?? 0);
   }
   const depth = (p: string): number => p.split('/').length;
-  return [...folders]
-    .sort((a, b) => depth(a) - depth(b) || (a < b ? -1 : 1))
-    .slice(0, MAX_PATHS)
-    .map((p) => `${p.replace(/[\\*?[\]{}()!|]/g, '\\$&')}/**`);
+  return [...found.keys()]
+    .sort((a, b) => found.get(a)! - found.get(b)! || depth(a) - depth(b) || (a < b ? -1 : 1))
+    .slice(0, MAX_PATHS);
 }

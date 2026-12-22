@@ -336,10 +336,13 @@ async function branchLines(p: Project, gh: GhCliClient, take: () => Why, files: 
   const lines = [line(stale, staleWhy, `${b} dismisses stale pull request approvals`, `approvals stay valid after new commits on ${b}`, `whether ${b} dismisses stale pull request approvals`)];
   const required = line(approval.required, why, `${b} requires a pull request with approval`, `no pull request with approval is required on ${b}`, `whether a pull request with approval is required on ${b}`);
   // 0 approvals: what `factory setup` makes when one person can write, who could not approve their own pull request.
-  const noApproval = approval.pullRequest === 'yes' && approval.required !== 'yes' && approval.codeOwners !== 'yes';
-  if (!noApproval) lines.push(required);
-  else if (approval.required === 'no') lines.push({ group: 'GitHub', mark: 'ok', what: `${b} requires a pull request, with no approval: nobody else has to approve a change` });
-  else lines.push({ group: 'GitHub', mark: 'ok', what: `${b} requires a pull request` }, required);
+  if (approval.pullRequest !== 'yes' || approval.required === 'yes') lines.push(required);
+  else {
+    // With code-owner review somebody else may have to approve: that is said by the code-owner lines.
+    const nobody = approval.required === 'no' && approval.codeOwners !== 'yes';
+    lines.push({ group: 'GitHub', mark: 'ok', what: `${b} requires a pull request${nobody ? ', with no approval: nobody else has to approve a change' : ''}` });
+    if (approval.required !== 'no') lines.push(required);
+  }
   if (approval.codeOwners === 'unreadable') lines.push(unread('GitHub', `whether a code owner's approval is required on ${b}`, why));
   if (approval.codeOwners === 'yes') {
     const whose = 'who owns the factory files in CODEOWNERS';

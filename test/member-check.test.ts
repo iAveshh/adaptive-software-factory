@@ -467,6 +467,12 @@ describe('factory check: GitHub', () => {
     expect((await check(hub({}, [[/protection$/, { status: 403, message: 'no' }], [/^rules/, zero]]))).map((l) => l.what)).toContain('main requires a pull request');
   });
 
+  it('mutation 7 (I4): 0 approvals with code-owner review require a pull request, without saying nobody has to approve', async () => {
+    const lines = await check(hub({}, [unprotected, [/^rules/, [[{ type: 'pull_request', parameters: { dismiss_stale_reviews_on_push: true, required_approving_review_count: 0, require_code_owner_review: true } }]]]]));
+    expect(lines).toContainEqual({ group: 'GitHub', mark: 'ok', what: 'main requires a pull request' });
+    expect(lines.map((l) => l.what).join('\n')).not.toMatch(/no pull request with approval|nobody else has to approve/);
+  });
+
   const owners: [RegExp, unknown] = [/protection$/, { required_pull_request_reviews: { dismiss_stale_reviews: true, required_approving_review_count: 1, require_code_owner_reviews: true } }];
 
   it('warns when code-owner review is required and one person owns the factory files', async () => {
