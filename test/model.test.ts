@@ -6,6 +6,7 @@ import { compareVersions } from '../src/harness/index.js';
 import { modelNeeds } from '../src/harness/model-needs.js';
 import { factoryConfigSchema, type FactoryConfig } from '../src/config/schema.js';
 import { CLAUDE_CODE_VERSION, claudeCodeAdapter } from '../src/harness/claude-code.js';
+import { copilotAdapter } from '../src/harness/copilot.js';
 
 type Obj = Record<string, unknown>;
 const base: Obj = {
@@ -20,11 +21,14 @@ const copilot = { harness: 'copilot', auth: 'copilot-licence', version: '1.2.3' 
 const M = 'claude-sonnet-5-6';
 
 describe('model in the render', () => {
-  it('renders and fingerprints as agents[].model does, with --model for CI', () => {
+  it('renders and fingerprints as agents[].model does, with the CI model read at run time for claude-code', () => {
     const one = parse({ model: M, agents: [cc] });
     const both = parse({ agents: [{ ...cc, model: M }] });
     expect(renderWorkflow(one, claudeCodeAdapter)).toBe(renderWorkflow(both, claudeCodeAdapter));
-    expect(renderWorkflow(one, claudeCodeAdapter)).toContain(`--model ${M}`);
+    // Claude Code: the run reads the model, so none is written into the workflow. Copilot: it is.
+    expect(renderWorkflow(one, claudeCodeAdapter)).toContain('${AGENT_MODEL:+--model "$AGENT_MODEL"}');
+    expect(renderWorkflow(one, claudeCodeAdapter)).not.toContain(M);
+    expect(renderWorkflow(parse({ model: M, agents: [copilot], aiReview: { enabled: false } }), copilotAdapter)).toContain(`--model ${M}`);
     expect(signInFingerprint(one)).toBe(signInFingerprint(both));
     expect(commandsFingerprint(one)).toBe(commandsFingerprint(both));
   });

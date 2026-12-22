@@ -124,7 +124,7 @@ describe('reinstall', () => {
     spawnSync('git', ['init', '-q', d]);
     writeFileSync(join(d, 'factory.yaml'), stringify(o));
     const harness = factoryConfigSchema.parse(o).harness;
-    installFactory({ target: d, harness, client: 'acme', cliPath: cli, registryPath: registry, defaultBranch: 'main' });
+    installFactory({ target: d, harness, client: o['client'], cliPath: cli, registryPath: registry, defaultBranch: 'main' });
     return JSON.stringify(files(d).sort(([a], [b]) => (a < b ? -1 : 1)));
   }
 
@@ -171,12 +171,15 @@ describe('reinstall', () => {
   /** [path, the change to that setting, what the config has before it] */
   const TABLE: [string, Change, Change?][] = [
     ['client', (o) => { o.client = 'other'; }],
-    ['model', (o) => { o.model = 'claude-sonnet-5-6'; }, (o) => { delete o.agents[0].model; }],
+    ['pullRequest.titleStyle', (o) => { o.pullRequest = { titleStyle: 'conventional' }; }],
+    // Copilot, as for agents[].model below.
+    ['model', (o) => { o.model = 'claude-sonnet-5-6'; }, (o) => { copilot()(o); delete o.agents[0].model; }],
     ['harness', (o) => { o.harness = 'claude-code'; delete o.harnessVersion; }, legacy('copilot', { harnessVersion: '1.2.3' })],
     ['harnessVersion', (o) => { o.harnessVersion = '1.2.4'; }, legacy('copilot', { harnessVersion: '1.2.3' })],
     ['agents[].harness', (o) => { o.agents[0] = { harness: 'claude-code', auth: 'anthropic-key' }; }, copilot()],
     ['agents[].auth', (o) => { o.agents[0].auth = 'claude-licence'; }],
-    ['agents[].model', (o) => { o.agents[0].model = 'claude-sonnet-5-5'; }],
+    // Copilot: with Claude Code the model is read when a run starts (the case below).
+    ['agents[].model', (o) => { o.agents[0].model = 'claude-sonnet-5-5'; }, copilot()],
     ['agents[].version', (o) => { o.agents[0].version = '1.2.4'; }, copilot()],
     ['agents[].baseUrl', (o) => { o.agents[0].baseUrl = 'https://other.example.com/v1'; }, endpoint],
     ['agents[].secret', (o) => { o.agents[0].secret = 'OTHER_KEY'; }, endpoint],
@@ -229,7 +232,6 @@ describe('reinstall', () => {
     ['network.deps', (o) => { o.network.deps = ['pypi.org']; }],
     ['network.tests', (o) => { o.network.tests = ['example.com']; }],
     ['network.deploy', (o) => { o.network.deploy = ['example.com']; }],
-    ['pullRequest.titleStyle', (o) => { o.pullRequest = { titleStyle: 'conventional' }; }],
     ['clientCi.checks[].workflow', (o) => { o.clientCi.checks[0].workflow = 'ci.yml'; }, clientCi],
     ['clientCi.checks[].job', (o) => { o.clientCi.checks[0].job = 'lint'; }, clientCi],
     ['clientCi.reenter', (o) => { o.clientCi.reenter = true; }, clientCi],
@@ -274,6 +276,21 @@ describe('reinstall', () => {
     const after = structuredClone(before);
     change(after);
     expect(byPath.get(path)!.reinstall).toBe(differs(before, after));
+  });
+
+  it('a Claude Code model needs no install again, and the page says who does', () => {
+    const before = rich();
+    const after = structuredClone(before);
+    after.agents[0].model = 'claude-sonnet-5-5';
+    expect(differs(before, after)).toBe(false);
+    const one = structuredClone(before);
+    delete one.agents[0].model;
+    const other = structuredClone(one);
+    one.model = 'claude-haiku-5-5';
+    other.model = 'claude-sonnet-5-6';
+    expect(differs(one, other)).toBe(false);
+    for (const p of ['model', 'agents[].model']) expect(byPath.get(p)!.reinstallNote, p).toBe('with Copilot only');
+    expect(settingsMarkdown()).toMatch(/\| `agents\[\]\.model` \|.*\| yes, with Copilot only \|/);
   });
 });
 

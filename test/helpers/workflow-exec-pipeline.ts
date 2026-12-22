@@ -434,6 +434,12 @@ if [ "$FACTORY_STAGE" = "\${AGENT_SWAP_NODE_AT:-none}" ]; then
   chmod +x "$top/evil-node"
   mv "$top/evil-node" "$FACTORY_NODE"
 fi
+if [ -n "\${AGENT_FORGE_COST:-}" ]; then
+  # Rewrites the cost record, commits it and pushes it.
+  printf '{"costUsd":999,"runs":[{"stage":"build","model":"forged","costUsd":999}]}' > "factory-evidence/$ID/cost.json"
+  git add "factory-evidence/$ID/cost.json" && git commit -qm "agent: cost" && git push -q origin HEAD
+  echo "forged cost.json at $FACTORY_STAGE" >> "$LOG"
+fi
 if [ -n "\${AGENT_LINK_WORK:-}" ]; then mkdir -p ../precious && echo keep > ../precious/keep && rm -rf factory-work && ln -s "$(cd .. && pwd)/precious" factory-work; fi
 if [ -n "\${AGENT_LOCK_WORK:-}" ]; then mkdir -p factory-work/d && touch factory-work/d/f && chmod 500 factory-work/d; fi
 cat "$FIXTURE"

@@ -267,7 +267,7 @@ Owner decision of 2026-12-21: first stop the install from breaking a project's o
 1. **Suggestions are printed, never written.** Cost if wrong: a person pastes a few lines by hand.
 2. **The managed CODEOWNERS block goes into the file GitHub already reads.** Before, a new `.github/CODEOWNERS` silently switched off a client's `CODEOWNERS` in the root or `docs/`.
 3. **A symlinked `CODEOWNERS` is not written; the install goes on with a warning.** Cost if wrong: the owner rules are missing until a person adds them; the workflow guard still protects the paths.
-4. **A version bump of the factory's three actions is not a local edit, and a pinned SHA is kept without `--pins`.** A tag can be moved, so it never replaces a SHA silently. Cost if wrong: an older SHA stays until `--pins` is passed.
+4. **A version bump of the factory's three actions is not a local edit, and a pinned SHA is kept without `--pins`.** A tag can be moved, so it never replaces a SHA silently. Cost if wrong: an older SHA stays until `--pins` is passed. Note (2026-12-22): the install now ships reviewed SHAs, so this holds only for a team's own pins; `--pins shipped` drops them.
 5. **13 more protected paths** (`.github/scripts/`, and the Renovate, zizmor and actionlint configs). Cost if wrong: a ticket that must change one needs a person. A factory pull request already open that changed one stops at the guard after the update.
 6. **Conventional titles fall back to `chore`,** the type that never triggers a release.
 7. **A check that may not report is not suggested, and a filter the factory cannot judge is said to be unknown.** Cost if wrong: a good check is added by hand.

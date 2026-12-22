@@ -180,3 +180,13 @@ describe('CLI', () => {
     expect(run(['validate-config']).code).toBe(0);
   });
 });
+
+describe('core/action-pins.json', () => {
+  it('has exactly the refs of PINNED_ACTIONS, each a 40-character lowercase hex SHA', () => {
+    const file = JSON.parse(readFileSync(resolve('core/action-pins.json'), 'utf8')) as { reviewedAt: string; pins: Record<string, string> };
+    expect(Object.keys(file).sort()).toEqual(['pins', 'reviewedAt']);
+    expect(file.reviewedAt).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(Object.keys(file.pins).sort()).toEqual(Object.values(PINNED_ACTIONS).sort());
+    for (const v of Object.values(file.pins)) expect(v).toMatch(/^[0-9a-f]{40}$/);
+  });
+});

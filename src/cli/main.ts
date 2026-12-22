@@ -1,3 +1,4 @@
+import { agentModelCmd } from './agent-model.js';
 import { ConfigError } from '../config/load.js';
 import { checkpointCheck, checkpointRecord, checkpointDrop } from './checkpoint.js';
 import { Blocked, UsageError } from './context.js';
@@ -52,6 +53,7 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'run-format': runFormatCmd,
   'deploy-gate': deployGateCmd,
   'sign-in-check': signInCheckCmd,
+  'agent-model': agentModelCmd,
   run: runCmd,
   'pr-body': prBodyCmd,
   'review record': reviewRecord,

@@ -109,7 +109,7 @@ node .factory/factory.mjs validate-config
 
 It prints `ok` when the file is complete.
 
-The stack commands, the agent and the sign-in are written into the workflow. **After changing any of them, run the install command again.** The installer reads your default branch from `origin`; if it warns that it could not, pass `--default-branch`.
+The stack commands, the agent and the sign-in are written into the workflow. **After changing any of them, run the install again** (`--target <client-repo>` is enough). One exception: with Claude Code, a changed `model` needs no re-install. The installer reads your default branch from `origin`; if it warns that it could not, pass `--default-branch`.
 
 If your project uses Prettier, the installer adds its files to `.prettierignore`. If it uses ESLint, add `.factory/**` to the ignores yourself.
 
@@ -134,7 +134,7 @@ In the repository settings:
 - **Branches:** protect the default branch (require code-owner review, block direct pushes).
 - **Environments:** create the one named in `deploy.environment` and add required reviewers.
 
-The full procedure, including pinning the actions to commit SHAs: [`docs/onboarding.md`](docs/onboarding.md).
+The full procedure, including the action pins: [`docs/onboarding.md`](docs/onboarding.md).
 
 ## Configuration
 
@@ -190,7 +190,7 @@ tiers:
 | `copilot-licence` | Copilot CLI | `COPILOT_GITHUB_TOKEN` | token with only "Copilot Requests" |
 | `copilot-org` | Copilot CLI | none | billed to the organisation |
 
-Copilot also needs `version` (the exact CLI version you tested). After changing the agent or sign-in, run the install again and commit the workflow.
+Copilot also needs `version` (the exact CLI version you tested). After changing the agent or sign-in, run the install again (`--target <client-repo>` is enough) and commit the workflow. With Claude Code, a changed `model` alone needs no re-install.
 
 A personal licence token stored as a repository secret pays for **every** run on that repository, whoever opened the ticket. For a team, use an API key or `copilot-org`.
 
@@ -292,7 +292,7 @@ Full trust model: [`docs/workflow.md`](docs/workflow.md).
 
 Each run logs what the agent said and what it was denied.
 
-**Updating:** pull this repository, `npm run bundle`, and run the same install command again. Files you edited are skipped with a warning. Then merge the default branch into any change that is still open.
+**Updating:** pull this repository, `npm run bundle`, and run `node dist/factory.mjs install --target <client-repo>`. You do not repeat the other flags. Files you edited are skipped with a warning. Then merge the default branch into any change that is still open.
 
 ## Development
 
