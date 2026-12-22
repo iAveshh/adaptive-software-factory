@@ -6,6 +6,7 @@ import { compareVersions } from '../src/harness/index.js';
 import { modelNeeds } from '../src/harness/model-needs.js';
 import { factoryConfigSchema, type FactoryConfig } from '../src/config/schema.js';
 import { CLAUDE_CODE_VERSION, claudeCodeAdapter } from '../src/harness/claude-code.js';
+import { copilotAdapter } from '../src/harness/copilot.js';
 
 type Obj = Record<string, unknown>;
 const base: Obj = {
