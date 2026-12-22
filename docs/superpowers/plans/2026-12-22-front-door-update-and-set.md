@@ -170,8 +170,8 @@ export async function runRelease(version: string, argv: string[], cwd: string, r
 
 ### Task 5: Whole check, release, real rows
 
-- [ ] **Step 1:** Main suite, pipeline tests and the Windows job on GitHub; the Windows job also runs `settings set --dry-run`. A different Opus 5.6 agent reviews the whole branch. Fix what it finds.
-- [ ] **Step 2:** Release 1.1.0 must exist before this batch merges; run `fetchRelease('1.1.0')` against it for real. After the merge: `ci` by hand on `main`, then the owner tags `v1.2.0`. The hand-over from one release to the next needs a later one: a small 1.2.1.
+- [ ] **Step 1:** Main suite, pipeline tests and the Windows job on GitHub; the Windows job also runs the tests of the YAML editing (`settings set` itself needs an installed project on GitHub: row FU6). A different Opus 5.6 agent reviews the whole branch. Fix what it finds.
+- [ ] **Step 2:** If release 1.1.0 exists by then (its tag belongs on 7495767, which its notes describe), run `fetchRelease('1.1.0')` against it for real; if not, 1.2.0 is the first release and this batch does not wait. After the merge: `ci` by hand on `main`, then the owner tags `v1.2.0`. The hand-over from one release to the next needs a later one: a small 1.2.1.
 - [ ] **Step 3:** Rows in `acceptance/front-door.md`, on the trial repository:
 
 | Row | What | Passes when |

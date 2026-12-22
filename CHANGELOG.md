@@ -9,6 +9,7 @@ Each release has a section here. Read "Needs your attention" before you update a
 - `factory update --open-changes` brings the open factory changes up to date after an update, with your GitHub login. It says first what it costs and asks once.
 - `factory check` names the `factory` command that repairs a line, and also counts a change as behind when only the factory's files changed.
 - The workflow refuses to go on when its copy of the factory's tool or of `factory.yaml` was changed during a run.
+- Network limits (`network.mode`): the agent, your tests and the app under AI review can be kept to the hosts you list. A new Claude Code install starts with `report`, which writes down what they reach and stops nothing; an existing project changes only when it sets this.
 - `factory run` on Windows stops the app and removes the run folder.
 
 ### Needs your attention

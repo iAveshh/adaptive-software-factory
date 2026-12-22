@@ -365,7 +365,7 @@ Four commands (`setup`, `check`, `settings`, `update`) and an assistant hide the
 - [ ] Owner, before the first release: a tag rule for `v*` (only the owner creates, moves or deletes) and immutable releases, in this repository's settings
 - [ ] Batch 2: releases and `factory check` (plan written and reviewed: `docs/superpowers/plans/2026-12-22-front-door-check-and-releases.md`; merged, factory PR 34, 2026-12-22; no release yet, rows FC1 to FC5 not run)
 - [x] Short test before batch 3: one shared reusable workflow. Answered from eight renders, not run on GitHub: no (reasons in the batch 3 plan)
-- [ ] Batch 3: `factory update` and `factory settings set` (plan: `docs/superpowers/plans/2026-12-22-front-door-update-and-set.md`)
+- [ ] Batch 3: `factory update` and `factory settings set` (plan: `docs/superpowers/plans/2026-12-22-front-door-update-and-set.md`; built, not merged; rows FU1 to FU6 not run)
 - [ ] Batch 4: `factory setup`
 - [ ] Batch 5: the assistant
 - [ ] Real GitHub rows with the API key and the licence, and a set-up by someone new to the factory
