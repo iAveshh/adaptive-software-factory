@@ -246,7 +246,9 @@ export async function look(p: Project, cfg: FactoryConfig, run: FullRunner, o: {
   const repository = await gh.repository();
   if (repository === null) throw new ProjectError(`could not read ${p.repo} with gh`);
   const out: Look = { changes: [], differs: [], unknown: [], admin: repository.admin };
-  const list = needs(cfg, p.repo, repository.organisation);
+  const deploys = Object.values(cfg.gates).some((g) => g.includes('deploy'));
+  // Without a deploy its secrets and their environment are not needed.
+  const list = needs(cfg, p.repo, repository.organisation).filter((n) => deploys || n.environment === undefined);
   const environments = `https://github.com/${p.repo}/settings/environments`;
   /** Environments that a secret needs and that are not there. */
   const forSecrets = new Set<string>();

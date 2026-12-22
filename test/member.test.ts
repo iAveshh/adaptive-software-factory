@@ -123,13 +123,12 @@ async function member(argv: string[], deps: Parameters<typeof memberMain>[1] = {
 const commandLines = (out: string): string[] => [...out.matchAll(/^ {2}(\S+)/gm)].map((m) => m[1]!);
 
 describe('factory: help and version', () => {
-  it('lists the five commands, and says which are not available yet', async () => {
+  it('lists the five commands', async () => {
     for (const argv of [[], ['--help'], ['-h']]) {
       const r = await member(argv);
       expect(r.code).toBe(0);
       expect(commandLines(r.out), argv.join()).toEqual(['setup', 'check', 'settings', 'update', 'run']);
-      expect(r.out).toMatch(/^ {2}setup .*\(not available yet; until then, in a clone: factory install --target \. --harness claude-code --client <name> --owner @<you>\)$/m);
-      for (const name of ['check', 'settings', 'update', 'run']) expect(r.out).not.toMatch(new RegExp(`^ {2}${name} .*not available`, 'm'));
+      expect(r.out).not.toContain('not available');
       expect(r.out).not.toContain('evidence write');
     }
   });
@@ -143,17 +142,13 @@ describe('factory: help and version', () => {
     expect((await member(['--version'])).out).toBe(`${FACTORY_VERSION}\n`);
   });
 
-  it('a command that is not built yet, or no command at all, is wrong use', async () => {
-    for (const argv of [['setup'], ['nothing'], ['--nothing']]) {
+  it('a command that there is not, and a flag setup does not have, are wrong use', async () => {
+    for (const argv of [['setup', '--nothing'], ['nothing'], ['--nothing']]) {
       const r = await member(argv);
       expect(r.code, argv.join()).toBe(2);
-      expect(r.err, argv.join()).toMatch(argv[0]!.startsWith('-') || argv[0] === 'nothing' ? /usage/ : /not available yet/);
+      expect(r.err, argv.join()).toMatch(/usage/);
     }
     expect(main).not.toHaveBeenCalled();
-  });
-
-  it('setup says what to do until then', async () => {
-    expect((await member(['setup'])).err).toBe('factory setup is not available yet; until then, in a clone: factory install --target . --harness claude-code --client <name> --owner @<you>\n');
   });
 });
 

@@ -77,7 +77,8 @@ export async function findProject(o: { cwd: string; repo?: string; run: Runner }
   const defaultBranch = info.default_branch;
   if (typeof defaultBranch !== 'string' || defaultBranch === '') throw new ProjectError(`could not read the default branch of ${repo}`);
   const branch = await api(`repos/${repo}/branches/${encodeURIComponent(defaultBranch)}`, repo, o.run) as { commit?: { sha?: unknown } } | undefined;
-  const sha = branch?.commit?.sha;
+  if (branch === undefined) throw new ProjectError(`${repo} has no commit on ${defaultBranch} yet: push a first commit, then run this again`);
+  const sha = branch.commit?.sha;
   if (typeof sha !== 'string' || !OBJECT_ID.test(sha)) throw new ProjectError(`could not read the branch ${defaultBranch} of ${repo}`);
   return { root: top ?? o.cwd, repo, defaultBranch, sha, fork: info.fork === true };
 }

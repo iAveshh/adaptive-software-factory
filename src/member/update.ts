@@ -1,7 +1,6 @@
 // `factory update`: move a project to another factory version with one pull request. The release of that version does
 // it (it alone can write its files); this program gets it when it is not that version itself. Everything is read at the
 // default branch and checked before anything is pushed; the member's checkout is not touched.
-import { createInterface } from 'node:readline/promises';
 import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
@@ -13,6 +12,7 @@ import { compareVersions } from '../harness/index.js';
 import { shippedEntries } from '../install/install.js';
 import { EditError, setSetting } from '../settings/edit.js';
 import { FACTORY_VERSION } from '../version.js';
+import { askTerminal } from './ask.js';
 import { FIRST_WITH_COMMANDS, WORKFLOW } from './check.js';
 import { findProject, ProjectError, validRepo, WrongUse, type Project } from './project.js';
 import { cloneDefault, needWorkflowScope, openPull, propose, type Clone } from './propose.js';
@@ -34,16 +34,6 @@ export interface UpdateDeps {
 const MAX_NOTES = 8000;
 
 const warn = (line: string): boolean => process.stderr.write(`warning: ${line}\n`);
-
-export async function askTerminal(question: string): Promise<boolean | undefined> {
-  if (!process.stdin.isTTY) return undefined;
-  const line = createInterface({ input: process.stdin, output: process.stdout });
-  try {
-    return /^y(es)?$/i.test((await line.question(question)).trim());
-  } finally {
-    line.close();
-  }
-}
 
 /**
  * The release notes (each release's section of CHANGELOG.md) as two texts: what is new, and what needs your attention,
