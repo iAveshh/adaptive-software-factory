@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import {
-  chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync,
+  chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -158,6 +158,64 @@ function safePath(realRoot: string, rel: string): string {
     if (i < parts.length - 1 && !st.isDirectory()) throw new Error(`cannot install ${rel}: ${cur} exists and is not a directory`);
   }
   return join(realRoot, rel);
+}
+
+/** The agent instruction files; a link between these three is followed. */
+const INSTRUCTION_FILES: readonly string[] = ['CLAUDE.md', 'AGENTS.md', '.github/copilot-instructions.md'];
+/** Where a linked skill or agent file may be: protected folders only. */
+const AGENT_DIRS = ['.agents/', '.claude/', '.github/skills/', '.github/agents/'];
+const MAX_LINKS = 8;
+
+/**
+ * The repository-relative path an adapter file is written to: `rel`, or where its links lead. A link is followed only
+ * where the agent can change neither it nor its target; any other link throws. .claude/settings.json follows none.
+ */
+function linkedPath(realRoot: string, rel: string): string {
+  const done: string[] = [];
+  const todo = rel.split('/');
+  let fromTarget = 0; // how many of the next parts come from a link's target: those must exist
+  let links = 0;
+  let first: { at: string; to: string } | undefined;
+  const refuse = (): never => {
+    throw new Error(`refusing to write through a symlink: ${rel}: ${first!.at} points to ${first!.to}, which the install does not follow; point it at a protected folder such as .agents/skills, or replace it with a real file or folder`);
+  };
+  while (todo.length > 0) {
+    const part = todo.shift()!;
+    const mustExist = fromTarget > 0;
+    if (mustExist) fromTarget--;
+    if (part === '' || part === '.') continue;
+    if (part === '..') {
+      if (done.pop() === undefined) refuse();
+      continue;
+    }
+    const at = [...done, part].join('/');
+    let st;
+    try {
+      st = lstatSync(join(realRoot, at));
+    } catch (e) {
+      if (!['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e;
+      if (mustExist) refuse();
+    }
+    if (!st?.isSymbolicLink()) {
+      done.push(part);
+      continue;
+    }
+    const to = readlinkSync(join(realRoot, at));
+    first ??= { at, to };
+    const parts = to.split('/').filter((c) => c !== '' && c !== '.');
+    // `..` only at the start: after a folder it would change meaning if that folder were later made a link.
+    const lateUp = parts.some((c, i) => c === '..' && i > 0 && parts[i - 1] !== '..');
+    if (++links > MAX_LINKS || isAbsolute(to) || lateUp || !PROTECTED_PATHS.some((p) => at === p || at.startsWith(`${p}/`))) refuse();
+    todo.unshift(...parts);
+    fromTarget += parts.length;
+  }
+  const real = done.join('/');
+  if (first === undefined) return rel;
+  const allowed = INSTRUCTION_FILES.includes(rel)
+    ? INSTRUCTION_FILES.includes(real) && lstatSync(join(realRoot, real)).isFile()
+    : AGENT_DIRS.some((d) => real.startsWith(d)) && real !== '.claude/settings.json';
+  if (!allowed || rel === '.claude/settings.json') refuse();
+  return real;
 }
 
 function readExisting(abs: string, rel: string): Buffer | undefined {
@@ -810,13 +868,21 @@ export function installFactory(opts: InstallOptions): InstallResult {
   // 3. adapter files: for every harness in agents and localHarnesses (the --harness one first). A path two harnesses
   // share (AGENTS.md) is written once, from the first.
   const harnesses = [...new Set<Harness>([opts.harness, ...config.agents.map((a) => a.harness), ...config.localHarnesses])];
+  // `link` is the adapter's path, `path` the file written: they differ where the client keeps a link there.
   const installFiles = harnesses.flatMap((h) => getAdapter(h).installFiles(core, config))
-    .filter((f, i, all) => all.findIndex((g) => g.path === f.path) === i);
+    .filter((f, i, all) => all.findIndex((g) => g.path === f.path) === i)
+    .map((f) => ({ link: f.path, path: linkedPath(root, f.path), content: f.content }));
   const managedPaths: string[] = [];
+  const isPointer = (p: string): boolean => p === 'CLAUDE.md' || p === '.github/copilot-instructions.md';
+  const withBlock = installFiles.find((f) => f.link === 'AGENTS.md')?.path;
   for (const f of installFiles) {
+    // One real file gets one write. A pointer that is AGENTS.md itself would import itself: the block is enough.
+    if (isPointer(f.link) && f.path === withBlock) continue;
+    const prior = ops.findIndex((o) => o.path === f.path);
+    if (prior >= 0 && !isPointer(f.link)) continue;
     const abs = safePath(root, f.path);
     const existing = readExisting(abs, f.path);
-    if (f.path === '.claude/settings.json') {
+    if (f.link === '.claude/settings.json') {
       let content = f.content;
       if (existing !== undefined) {
         let parsed: unknown;
@@ -830,11 +896,13 @@ export function installFactory(opts: InstallOptions): InstallResult {
         content = JSON.stringify(merged) === JSON.stringify(parsed) ? existing.toString('utf8') : JSON.stringify(merged, null, 2) + '\n';
       }
       ops.push({ path: f.path, content: Buffer.from(content), managed: false });
-    } else if (f.path === 'CLAUDE.md' || f.path === '.github/copilot-instructions.md') {
+    } else if (isPointer(f.link)) {
       const line = f.content.trim();
       let content = f.content;
-      if (existing !== undefined) {
-        const text = existing.toString('utf8');
+      // Two pointer files that are one real file: the second line goes into the first one's write.
+      const current = prior >= 0 ? ops.splice(prior, 1)[0]!.content : existing;
+      if (current !== undefined) {
+        const text = current.toString('utf8');
         if (text.split('\n').some((l) => l.trim() === line)) content = text;
         else {
           const crlf = isCrlf(text);
@@ -842,11 +910,11 @@ export function installFactory(opts: InstallOptions): InstallResult {
         }
       }
       ops.push({ path: f.path, content: Buffer.from(content), managed: false });
-    } else if (f.path === 'AGENTS.md') {
-      const content = applyBlock(existing?.toString('utf8'), BEGIN_MD, END_MD, f.content.replace(/\n+$/, '').split('\n'), 'AGENTS.md');
+    } else if (f.link === 'AGENTS.md') {
+      const content = applyBlock(existing?.toString('utf8'), BEGIN_MD, END_MD, f.content.replace(/\n+$/, '').split('\n'), f.path);
       ops.push({ path: f.path, content: Buffer.from(content), managed: false });
     } else {
-      ops.push({ path: f.path, content: Buffer.from(f.content), managed: true, prevHash: prevFiles[f.path] });
+      ops.push({ path: f.path, content: Buffer.from(f.content), managed: true, prevHash: prevFiles[f.path] ?? prevFiles[f.link] });
       managedPaths.push(f.path);
     }
   }
@@ -855,7 +923,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
   if (usesPrettier(root)) {
     const ignorePath = '.prettierignore';
     const existing = readExisting(safePath(root, ignorePath), ignorePath);
-    const entries = ['.factory/', 'factory-evidence/', 'factory.yaml', ...installFiles.map((f) => f.path).filter((x) => x !== 'CLAUDE.md')];
+    const entries = ['.factory/', 'factory-evidence/', 'factory.yaml', ...new Set(installFiles.map((f) => f.path).filter((x) => x !== 'CLAUDE.md'))];
     const content = applyBlock(existing?.toString('utf8'), BEGIN_HASH, END_HASH, entries, ignorePath);
     ops.push({ path: ignorePath, content: Buffer.from(content), managed: false });
   }
