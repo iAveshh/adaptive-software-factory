@@ -15,11 +15,11 @@ import type { Setting } from '../settings/catalog.js';
 import { SETTINGS } from '../settings/catalog.js';
 import { catalogEntry, EditError, getSetting, readValue, segmentsOf, setSetting, unsetSetting, type Segment } from '../settings/edit.js';
 import { FACTORY_VERSION } from '../version.js';
-import { MANIFEST, manifestOf, ownCli, ownCliHash } from './check.js';
-import { findProject, ProjectError, trustedFile, validRepo, WrongUse, type Project } from './project.js';
+import { ownCli, ownCliHash } from './check.js';
+import { findProject, ProjectError, validRepo, WrongUse, type Project } from './project.js';
 import { cloneDefault, needWorkflowScope, openPull, propose } from './propose.js';
 import { runRelease } from './release.js';
-import { checkReplace, code, cut, diffOf, fenced, judge, openChanges, render, shownLines, yamlOf } from './rewrite.js';
+import { checkReplace, code, cut, diffOf, fenced, installedFactory, judge, openChanges, render, shownLines, yamlOf } from './rewrite.js';
 
 /** The first release with `settings set` and `update`. */
 export const FIRST_WITH_COMMANDS = '1.2.0';
@@ -284,11 +284,7 @@ function notValid(changes: Change[], before: unknown, after: unknown, added: str
 
 /** Reads the default branch and checks the change. */
 async function plan(p: Project, a: Args, unset: boolean, d: Deps, now: Date): Promise<Plan | { release: string }> {
-  const read = async (path: string): Promise<string | undefined> => (await trustedFile(p, path, d.run))?.toString('utf8');
-  const yaml = await read('factory.yaml');
-  if (yaml === undefined) throw new ProjectError(`${p.repo} has no factory.yaml file on ${p.defaultBranch} (a link is not followed): install the factory first`);
-  const manifest = manifestOf(await read(MANIFEST));
-  if (manifest === undefined) throw new ProjectError(`${p.repo} has no readable ${MANIFEST} on ${p.defaultBranch}: install the factory first`);
+  const { yaml, manifest } = await installedFactory(p, d.run);
   const by = doer(p.repo, manifest, ownCliHash(d.cli ?? ownCli()));
   if (typeof by === 'object') return by;
   checkReplace(a.replace);
@@ -361,6 +357,12 @@ function titleOf(verb: string, names: string[]): string {
   return `${head}${first.length > room ? `${first.slice(0, room - 3)}...` : first}${more}`;
 }
 
+/**
+ * A name for a title and a commit, which GitHub reads as they are: a key that a person chose (`jira.people["..."]`)
+ * gives way to the setting's own name when it holds anything but a plain path.
+ */
+const safeName = (c: Change): string => (/^(?:[A-Za-z0-9_-]|\.|\[\d+\])+$/.test(c.name) ? c.name : c.entry.path);
+
 const say = (line: string): boolean => process.stdout.write(`${line}\n`);
 
 export async function changeSettings(argv: string[], unset: boolean, d: Deps, now: Date = new Date()): Promise<number> {
@@ -377,6 +379,8 @@ export async function changeSettings(argv: string[], unset: boolean, d: Deps, no
       return 0;
     }
     const names = pl.changes.map((c) => c.name);
+    const verb = unset ? 'unset' : 'set';
+    const shownNames = pl.changes.map(safeName);
     const id = createHash('sha256').update(JSON.stringify([p.sha, pl.changes.map((c) => [c.name, c.typed ?? null])])).digest('hex').slice(0, 8);
     const branch = `factory-settings/${slug(names)}-${id}`;
     if (!a.dryRun) {
@@ -409,7 +413,8 @@ export async function changeSettings(argv: string[], unset: boolean, d: Deps, no
         return 0;
       }
       const text = body(pl, files, warnings, pl.render ? await openChanges(p, d.run) : undefined);
-      const url = await propose(p, c, { branch, title: titleOf(unset ? 'unset' : 'set', names), body: text, files }, d.run);
+      const note = `Settings: ${cut(shownNames.join(', '), MAX_SHOWN)}\n\n\`factory settings ${verb}\` wrote this. The diff of factory.yaml has the old and new values.`;
+      const url = await propose(p, c, { branch, title: titleOf(verb, shownNames), note, body: text, files }, d.run);
       const number = /\/(\d+)$/.exec(url)?.[1];
       say(`Opened pull request${number === undefined ? '' : ` #${number}`}: ${url}`);
       say(`The change applies after you merge it into ${shellArg(plain(p.defaultBranch))}.`);

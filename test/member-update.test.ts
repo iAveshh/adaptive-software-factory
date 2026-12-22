@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -94,8 +94,8 @@ if (rest.startsWith('branches/')) {
   const at = git('rev-parse', '--verify', '-q', 'refs/heads/' + decodeURIComponent(rest.slice(9)));
   return at.status === 0 ? answer({ commit: { sha: at.stdout.toString().trim() } }) : missing();
 }
-if (rest.startsWith('pulls?state=open&head=')) return answer(mode.pulls ?? []);
-if (rest.startsWith('pulls?')) return answer(mode.open ?? []);
+if (rest.startsWith('pulls?state=open&head=')) return mode.noHeadPulls ? missing() : answer(mode.pulls ?? []);
+if (rest.startsWith('pulls?')) return mode.noPulls ? missing() : answer(mode.open ?? []);
 if (rest.startsWith('actions/runs?status=')) return answer({ workflow_runs: (mode.runs ?? {})[/status=(\\w+)/.exec(rest)[1]] ?? [] });
 let m = /^git\\/trees\\/([0-9a-f]+)$/.exec(rest);
 if (m) return answer({ tree: git('ls-tree', m[1]).stdout.toString().split('\\n').filter(Boolean).map((l) => { const [head, name] = l.split('\\t'); const [mode, type, sha] = head.split(' '); return { path: name, mode, type, sha }; }) });
@@ -406,12 +406,24 @@ describe('factory update, in the version of this program', () => {
     expect(r.err.trim().split('\n')).toHaveLength(1);
   });
 
-  it.each([
-    ['nothing', (d: string) => { rmSync(join(d, 'factory.yaml')); rmSync(join(d, MANIFEST)); }],
-    ['no manifest', (d: string) => rmSync(join(d, MANIFEST))],
-  ])('a project without the factory (%s): says so, with the install line', async (_name, edit) => {
-    const s = scene(edit);
+  it('a project without the factory: says so, with the install line', async () => {
+    const s = scene((d) => ['factory.yaml', '.factory', WF].forEach((f) => rmSync(join(d, f), { recursive: true })));
     refused(s, await update(s), 1, /^factory is not installed here: o\/r has no factory on main; in a clone of the project: factory install --target \. --harness claude-code --client <name> --owner @<you>\n$/);
+  });
+
+  it.each([
+    ['a merge conflict in the manifest', append(MANIFEST, '<<<<<<< HEAD\n'), MANIFEST],
+    ['no manifest', (d: string) => rmSync(join(d, MANIFEST)), MANIFEST],
+    ['no manifest and no factory.yaml, only .factory/', (d: string) => ['factory.yaml', MANIFEST, WF].forEach((f) => rmSync(join(d, f))), MANIFEST],
+    ['no manifest and no .factory/, only the workflow', (d: string) => ['factory.yaml', '.factory'].forEach((f) => rmSync(join(d, f), { recursive: true })), MANIFEST],
+    ['no factory.yaml', (d: string) => rmSync(join(d, 'factory.yaml')), 'factory.yaml'],
+  ])('a damaged install (%s): says how to restore it, and never to install', async (_name, edit, file) => {
+    const s = scene(edit);
+    const r = await update(s);
+    refused(s, r, 1, /is damaged or missing.*, so nothing was changed\. Restore it from git/);
+    expect(r.err.startsWith(`${file} on main of o/r is damaged`), r.err).toBe(true);
+    expect(r.err).toContain(`git checkout <commit> -- ${file}`);
+    expect(r.err).not.toContain('factory install');
   });
 
   it('asks for the workflow permission before it clones', async () => {
@@ -467,6 +479,230 @@ describe('factory update, in the version of this program', () => {
     expect(r.code, r.err).toBe(0);
     expect(r.out).not.toContain('\u001b');
     expect(s.posted().body).toContain('````text\n1.2.0:\n- a ``` fence[31m @someone\n````');
+  });
+});
+
+/** A second commit on the default branch: what happened after the install. */
+function later(s: Scene, edit: Edit): void {
+  git(s.origin, 'config', 'uploadpack.allowFilter', 'true');
+  edit(s.work);
+  git(s.work, 'commit', '-qam', 'later');
+  git(s.work, 'push', '-q', s.origin, 'main');
+}
+/** An install whose workflow, prelude and tool differ from the new ones in far more than 60 lines, as 1.0.0's do. */
+const muchOlder: Edit = (d) => {
+  const old = Array.from({ length: 100 }, (_, i) => `# old line ${i}\n`).join('');
+  writeFileSync(join(d, CLI), `// factory 1.0.0\n${old}`);
+  writeFileSync(join(d, WF), `${old}${read(d, WF)}`);
+  writeFileSync(join(d, PRELUDE), `${old}${read(d, PRELUDE)}`);
+  manifest((m) => {
+    m['factoryVersion'] = '1.0.0';
+    m['cliSha256'] = sha256(read(d, CLI));
+    for (const f of [WF, PRELUDE]) m['files'][f] = sha256(read(d, f));
+  })(d);
+};
+/** The pull request's body without its code blocks and spans, where GitHub acts on no word. */
+const outsideCode = (body: string): string => body.replace(/^(`{3,}).*?^\1$/gms, '').replace(/(`+)(?:(?!\1).)+?\1/g, '');
+
+describe('factory update: review fixes', () => {
+  it('no release note is in the commit, and none stands outside a code block', async () => {
+    const s = scene(older('1.1.0'));
+    s.mode({ list: [{ tag_name: 'v1.2.0', body: '- Fixes #12 and closes o/r#3, @octo [skip ci]\n\n### Needs your attention\n\n- [skip ci] Fixes #12\n', draft: false, prerelease: false }] });
+    const r = await update(s);
+    expect(r.code, r.err).toBe(0);
+    expect(git(s.origin, 'log', '-1', '--format=%B', BRANCH)).toBe(`factory: update to ${FACTORY_VERSION}\n\n\`factory update\` wrote this. Before you merge, read "Needs your attention" for ${FACTORY_VERSION} in CHANGELOG.md of the factory.\n`);
+    expect(s.posted().body).toContain('Fixes #12');
+    expect(`${s.posted().title}\n${outsideCode(s.posted().body)}`).not.toMatch(/skip ci|fixes #|closes|@octo/i);
+  });
+
+  it('shows the member\'s own edits of a file, against the version the factory wrote', async () => {
+    const s = scene(muchOlder);
+    later(s, (d) => [WF, PRELUDE, CLI].forEach((f) => append(f, `# my own step in ${f}\n`)(d)));
+    const r = await update(s);
+    refused(s, r, 1, /edited by hand/);
+    for (const f of [WF, PRELUDE, CLI]) expect(r.err).toContain(`${f}: your edits since the factory wrote it ("+" is yours):\n`);
+    for (const f of [WF, PRELUDE, CLI]) expect(r.err).toContain(`\n+# my own step in ${f}\n`);
+    expect(r.err).not.toContain('-# old line');
+    expect(r.err).not.toContain('more lines');
+    const ok = await update(s, [WF, PRELUDE, CLI].flatMap((f) => ['--replace', f]));
+    expect(ok.code, ok.err).toBe(0);
+  });
+
+  it('when that version is not in the history, says so and shows every line that would be lost first', async () => {
+    const s = scene(muchOlder, append(PRELUDE, '# my own step\n'));
+    const r = await update(s);
+    refused(s, r, 1, /edited by hand/);
+    const lines = r.err.split('\n');
+    expect(lines[0]).toBe(`${PRELUDE}: the file as the factory wrote it is not in the history, so every "-" line would be lost, and some may be old lines of the factory:`);
+    expect(lines[1]).toBe('-# old line 0');
+    expect(r.err).toContain('\n-# my own step\n');
+  });
+
+  it('advises --replace for every edited file at once', async () => {
+    const s = scene(older('1.1.0'), append(WF, '# mine\n'), append(PRELUDE, '# mine\n'));
+    const r = await update(s, ['--replace', WF]);
+    refused(s, r, 1, /edited by hand/);
+    expect(r.err).toContain(`run again with --replace ${WF} --replace ${PRELUDE}\n`);
+  });
+
+  const FORM = '.github/ISSUE_TEMPLATE/factory-change.yml';
+  it('a file of the client at a path the factory now writes is named as theirs, and left alone', async () => {
+    const s = scene(older('1.1.0'), manifest((m) => delete m['files'][FORM]), (d) => writeFileSync(join(d, FORM), 'name: ours\n'));
+    const r = await update(s);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain(`Your own files, left alone; the factory has files of these names:\n  ${FORM}\n`);
+    expect(s.posted().body).toContain(`## Your own files\n\nThe factory now has files of these names. Yours are left alone:\n\n- \`${FORM}\``);
+    expect(`${r.out}${r.err}${s.posted().body}`).not.toMatch(/edited by hand|--replace|--force/);
+    expect(changed(s)).not.toContain(FORM);
+  });
+
+  it('names the files this version no longer writes, and keeps them', async () => {
+    const gone = '.claude/skills/factory-old/SKILL.md';
+    const s = scene(older('1.1.0'), (d) => {
+      mkdirSync(join(d, gone, '..'), { recursive: true });
+      writeFileSync(join(d, gone), 'old\n');
+    }, manifest((m) => (m['files'][gone] = sha256('old\n'))));
+    const r = await update(s);
+    expect(r.code, r.err).toBe(0);
+    expect(s.posted().body).toContain(`## Files the factory no longer writes\n\nThey are still in your project. Delete them if you do not need them:\n\n- \`${gone}\``);
+    expect(s.show(BRANCH, gone)).toBe('old');
+  });
+
+  it.each(['.claude/settings.json', MANIFEST])('--replace %s, which the factory writes anyway, is wrong use', async (file) => {
+    const s = scene(older('1.1.0'));
+    refused(s, await update(s, ['--replace', file]), 2, /the factory always writes or merges this file, so --replace does nothing for it/);
+  });
+
+  it('cuts long release notes, and says where the rest is', async () => {
+    const s = scene(older('1.1.0'));
+    s.mode({ list: [{ tag_name: 'v1.2.0', body: `- ${'x'.repeat(90_000)}\n\n### Needs your attention\n\n- ${'y'.repeat(90_000)}\n`, draft: false, prerelease: false }] });
+    const r = await update(s);
+    expect(r.code, r.err).toBe(0);
+    expect(s.posted().body.length).toBeLessThan(20_000);
+    expect(s.posted().body.split('...\nThe rest is in CHANGELOG.md of the factory.\n```')).toHaveLength(3);
+  });
+
+  it('names another open update pull request', async () => {
+    const s = scene(older('1.1.0'));
+    s.mode({ open: [{ number: 7, head: { ref: 'factory-update/1.3.0' } }] });
+    const r = await update(s);
+    expect(r.code, r.err).toBe(0);
+    const note = 'pull request #7 (factory-update/1.3.0) is also an open update of the same files: merge only one, and close the other';
+    expect(r.err).toContain(`warning: ${note}\n`);
+    expect(s.posted().body).toContain(note);
+  });
+
+  it('pull requests that cannot be read are not taken for none', async () => {
+    const s = scene(older('1.1.0'));
+    s.mode({ noHeadPulls: true });
+    refused(s, await update(s), 1, /could not read the pull requests of o\/r/);
+    s.mode({ noPulls: true });
+    const r = await update(s);
+    expect(r.code, r.err).toBe(0);
+    expect(s.posted().body).toContain('Run `factory update --open-changes`: If factory changes are open.');
+  });
+
+  it('does not write through, or read, a factory.yaml that is a link', async () => {
+    const s = scene(older('1.1.0'));
+    const elsewhere = join(s.dir, 'elsewhere.yaml');
+    const run: FullRunner = async (cmd, args, env) => {
+      const r = await fullRunner(cmd, args, env);
+      if (cmd === 'git' && args.includes('rev-parse') && args.includes('HEAD')) {
+        const file = join(args[1]!, 'factory.yaml');
+        writeFileSync(elsewhere, readFileSync(file));
+        rmSync(file);
+        symlinkSync(elsewhere, file);
+      }
+      return r;
+    };
+    let err = '';
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    vi.spyOn(process.stderr, 'write').mockImplementation((x) => ((err += String(x)), true));
+    expect(await memberMain(['update'], { cwd: s.work, host: pathToFileURL(join(s.dir, 'github')).href, cli, registry, settingsRun: run })).toBe(1);
+    expect(err).toBe('factory.yaml is a link, which is not followed\n');
+    expect(s.branches()).toEqual(['main']);
+  });
+
+  it('counts a queued run as going', async () => {
+    const s = scene(older('1.1.0'));
+    s.mode({ runs: { queued: [{ path: WF }] } });
+    const r = await update(s);
+    expect(r.err).toContain('warning: 1 factory run is going: let them finish');
+  });
+
+  it('masks a password of an install warning in the pull request', async () => {
+    const s = scene(older('1.1.0'), swap('factory.yaml', 'advisor:\n  enabled: true\n', 'advisor:\n  enabled: true\n  model: claude-opus-5-6\n'), (d) => {
+      const file = '.claude/settings.json';
+      writeFileSync(join(d, file), JSON.stringify({ ...JSON.parse(read(d, file)), advisorModel: 'https://me:hunter2secret@example.com' }));
+    });
+    const r = await update(s);
+    expect(r.code, r.err).toBe(0);
+    expect(s.posted().body).toContain('advisorModel changed from');
+    expect(s.posted().body).not.toContain('hunter2secret');
+  });
+
+  it('says the change list once when the default branch moved', async () => {
+    const s = scene(older('1.1.0'));
+    let moves = 1;
+    const run: FullRunner = async (cmd, args, env) => {
+      if (cmd === 'git' && args.includes('clone') && moves-- > 0) {
+        writeFileSync(join(s.work, 'moved'), 'x');
+        git(s.work, 'add', 'moved');
+        git(s.work, 'commit', '-qm', 'moved');
+        git(s.work, 'push', '-q', s.origin, 'main');
+      }
+      return fullRunner(cmd, args, env);
+    };
+    let out = '';
+    vi.spyOn(process.stdout, 'write').mockImplementation((x) => ((out += String(x)), true));
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    expect(await memberMain(['update'], { cwd: s.work, host: pathToFileURL(join(s.dir, 'github')).href, cli, registry, settingsRun: run })).toBe(0);
+    expect(out.split('What is new:')).toHaveLength(2);
+  });
+});
+
+describe('factory update, 180 days after the install', () => {
+  afterEach(() => vi.useRealTimers());
+  /** The clock 200 days on, and the registry of a release reviewed then. */
+  function aged(): string {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() + 200 * 86_400_000);
+    return freshRegistry(root, 'later-third-party.json');
+  }
+
+  it('refreshes the entries the installer wrote and nobody changed, keeping comments', async () => {
+    const s = scene(older('1.1.0'), swap('factory.yaml', /(  - name: zod\n)/, '  # our note\n$1'));
+    const before = s.show('main', 'factory.yaml');
+    const later = aged();
+    const r = await update(s, [], { registry: later });
+    expect(r.code, r.err).toBe(0);
+    const day = new Date().toISOString().slice(0, 10);
+    expect(s.show(BRANCH, 'factory.yaml')).toBe(before.replace(/reviewedAt: .*/g, `reviewedAt: ${day}`));
+    expect(s.show(BRANCH, 'factory.yaml')).toContain('  # our note\n');
+    expect(changed(s)).toContain('factory.yaml');
+    const versions = (JSON.parse(readFileSync(later, 'utf8')) as { name: string; version: string }[]).filter((e) => ['zod', 'yaml', 'picomatch'].includes(e.name)).map((e) => `\`${e.name}@${e.version}\``);
+    expect(s.posted().body).toContain(`\`factory.yaml\` now has this release's version and review date for the dependencies that the installer wrote there and nobody changed: ${versions.join(', ')}.`);
+  });
+
+  it('refreshes a new version too, whose address names it', async () => {
+    const s = scene(older('1.1.0'));
+    const later = aged();
+    writeFileSync(later, readFileSync(later, 'utf8').replace(/4\.6\.7/g, '4.7.0'));
+    const r = await update(s, [], { registry: later });
+    expect(r.code, r.err).toBe(0);
+    expect(s.show(BRANCH, 'factory.yaml')).toContain('version: 4.7.0');
+    expect(s.show(BRANCH, 'factory.yaml')).toContain('source: https://www.npmjs.com/package/zod/v/4.7.0');
+  });
+
+  it.each([
+    ['a changed entry', swap('factory.yaml', 'license: MIT', 'license: Apache-2.0'), /zod@4\.6\.7: reviewedAt is older than 180 days/],
+    ['an entry the client added', swap('factory.yaml', 'thirdParty:\n', 'thirdParty:\n  - name: leftpad\n    version: 1.0.0\n    license: MIT\n    reviewedAt: 2026-01-01\n    source: https://example.com/leftpad\n'), /leftpad@1\.0\.0: reviewedAt is older than 180 days/],
+  ])('never touches %s, and names it with what to do', async (_name, edit, message) => {
+    const s = scene(older('1.1.0'), edit);
+    const r = await update(s, [], { registry: aged() });
+    refused(s, r, 1, message);
+    expect(r.err).toContain('(`factory update` refreshes only the entries that the installer wrote and nobody changed: review these again and set their reviewedAt)');
+    expect(r.err).not.toContain('yaml@');
   });
 });
 

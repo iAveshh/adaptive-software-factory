@@ -318,7 +318,7 @@ describe('factory settings set', () => {
       rmSync(join(d, 'factory.yaml'));
       symlinkSync('real.yaml', join(d, 'factory.yaml'));
     });
-    refused(s, await factory(s, ['set', 'model', 'claude-sonnet-5-6']), 1, /no factory\.yaml file .*link/);
+    refused(s, await factory(s, ['set', 'model', 'claude-sonnet-5-6']), 1, /factory\.yaml on main of o\/r is damaged or missing \(a link is not followed\)/);
   });
 
   it('refuses the value it already has', async () => {
@@ -338,13 +338,15 @@ describe('factory settings set', () => {
   });
 
   it.each([WF, '.factory/prelude.sh', '.factory/factory.mjs'])('shows an edited %s and takes --replace', async (file) => {
-    const s = scene((d) => writeFileSync(join(d, file), `${readFileSync(join(d, file), 'utf8')}${Array.from({ length: 80 }, (_, i) => `# mine ${i}`).join('\n')}\n`));
+    const s = scene((d) => writeFileSync(join(d, file), `${readFileSync(join(d, file), 'utf8')}${Array.from({ length: 600 }, (_, i) => `# mine ${i}`).join('\n')}\n`));
     const r = await factory(s, ['set', 'stack.testCommand', 'pnpm test']);
     refused(s, r, 1, /edited by hand/);
     expect(r.err).toContain('-# mine 0\n');
     expect(r.err).toContain(`--replace ${file}`);
     expect(r.err).toMatch(/\(\d+ more lines\)\n/);
-    expect(r.err.trim().split('\n').length).toBeLessThanOrEqual(62);
+    // The install here is not in the history: every line that would be lost is shown, up to 500.
+    expect(r.err).toContain('-# mine 400\n');
+    expect(r.err.trim().split('\n').length).toBeLessThanOrEqual(503);
     const ok = await factory(s, ['set', 'stack.testCommand', 'pnpm test', '--replace', file]);
     expect(ok.code, ok.err).toBe(0);
     expect(s.show(added(s), file)).not.toContain('# mine');
@@ -410,7 +412,7 @@ describe('factory settings set', () => {
     const r = await factory(s, ['set', 'model', 'claude-sonnet-5-6']);
     expect(r.code).toBe(1);
     expect(r.err).toContain(`the branch ${added(s)} is on GitHub, but the pull request was not opened (Validation Failed): open it with \`gh pr create --repo o/r --base main --head ${added(s)} --fill\``);
-    expect(git(s.origin, 'log', '-1', '--format=%B', added(s))).toContain('factory: set model\n\n**This also changes the model of the AI reviewer and the advisor.**');
+    expect(git(s.origin, 'log', '-1', '--format=%B', added(s))).toBe('factory: set model\n\nSettings: model\n\n`factory settings set` wrote this. The diff of factory.yaml has the old and new values.\n');
     // Again, without a pull request: the branch is there with another commit.
     await new Promise((done) => setTimeout(done, 1100));
     s.mode({});
@@ -621,10 +623,24 @@ describe('the sign-in and the checks around git', () => {
     const r = await factory(s, ['set', name, 'hubot']);
     expect(r.code, r.err).toBe(0);
     const flat = name.replace('\n', '');
-    expect(s.posted().title).toBe(`factory: set ${flat}`);
+    // GitHub reads a title as it is, so a key that a person chose is not in it.
+    expect(s.posted().title).toBe('factory: set jira.people.<name>');
     expect(s.posted().body).toContain(`**This can lower a protection:** \`\`\`${flat}\`\`\`\n`);
     expect(s.posted().body).toContain(`\n- \`\`\`${flat}\`\`\`: `);
     expect(existsSync(join(s.dir, 'pwned'))).toBe(false);
+  });
+});
+
+describe('the text of the commit', () => {
+  it('holds the names and no value, and no value stands outside code', async () => {
+    const s = scene();
+    s.mode({ scopes: 'repo, workflow' });
+    const r = await factory(s, ['set', 'stack.testCommand', 'echo "[skip ci] Fixes #12"']);
+    expect(r.code, r.err).toBe(0);
+    expect(git(s.origin, 'log', '-1', '--format=%B', added(s))).toBe('factory: set stack.testCommand\n\nSettings: stack.testCommand\n\n`factory settings set` wrote this. The diff of factory.yaml has the old and new values.\n');
+    expect(s.posted().body).toContain('Fixes #12');
+    const outside = s.posted().body.replace(/^(`{3,}).*?^\1$/gms, '').replace(/(`+)(?:(?!\1).)+?\1/g, '');
+    expect(`${s.posted().title}\n${outside}`).not.toMatch(/skip ci|fixes #/i);
   });
 });
 
@@ -912,9 +928,16 @@ describe('factory settings set in a project of another factory', () => {
     expect(s.calls()).toContain('attestation verify --help');
   });
 
+  it('a damaged install is not answered with "install"', async () => {
+    const s = scene((d) => writeFileSync(join(d, MANIFEST), '<<<<<<< HEAD\n'));
+    const r = await factory(s, ['set', 'model', 'claude-sonnet-5-6']);
+    refused(s, r, 1, /is damaged or missing/);
+    expect(r.err).not.toContain('factory install');
+  });
+
   it('refuses a project without an install', async () => {
     const s = scene((d) => rmSync(join(d, MANIFEST)));
-    refused(s, await factory(s, ['set', 'model', 'claude-sonnet-5-6']), 1, /no readable \.factory\/MANIFEST\.json/);
+    refused(s, await factory(s, ['set', 'model', 'claude-sonnet-5-6']), 1, /^\.factory\/MANIFEST\.json on main of o\/r is damaged or missing.*git checkout <commit> -- \.factory\/MANIFEST\.json/);
   });
 });
 

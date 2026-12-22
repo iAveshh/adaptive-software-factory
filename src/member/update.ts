@@ -2,18 +2,21 @@
 // it (it alone can write its files); this program gets it when it is not that version itself. Everything is read at the
 // default branch and checked before anything is pushed; the member's checkout is not touched.
 import { createInterface } from 'node:readline/promises';
-import { lstatSync, readFileSync } from 'node:fs';
+import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { FullRunner } from '../cli/runner.js';
 import { plain, shellArg, shownProblem } from '../cli/settings.js';
+import type { ThirdPartyEntry } from '../config/schema.js';
 import { compareVersions } from '../harness/index.js';
+import { shippedEntries } from '../install/install.js';
+import { EditError, setSetting } from '../settings/edit.js';
 import { FACTORY_VERSION } from '../version.js';
-import { INSTALL, MANIFEST, manifestOf, WORKFLOW } from './check.js';
-import { findProject, ProjectError, trustedFile, validRepo, WrongUse, type Project } from './project.js';
+import { WORKFLOW } from './check.js';
+import { findProject, ProjectError, validRepo, WrongUse, type Project } from './project.js';
 import { cloneDefault, needWorkflowScope, openPull, propose, type Clone } from './propose.js';
 import { newestRelease, releasesBetween, runRelease, VERSION, type Release } from './release.js';
-import { checkReplace, code, cut, fenced, judge, openChanges, render, yamlOf, type Rendered } from './rewrite.js';
+import { checkReplace, code, cut, fenced, installedFactory, judge, openPulls, render, yamlOf, type Rendered } from './rewrite.js';
 import { FIRST_WITH_COMMANDS } from './set.js';
 
 export const UPDATE_USAGE = 'usage: factory update [--version <v>] [--yes] [--replace <file>] [--owner <@owner>] [--allow-older] [--dry-run] [--repo <owner>/<name>]';
@@ -86,14 +89,6 @@ function announce(repo: string, from: string, to: string, notes: Notes): void {
   say('');
 }
 
-/** The installed factory on the default branch. */
-async function installedFactory(p: Project, run: FullRunner): Promise<{ factoryVersion: string }> {
-  const read = async (path: string): Promise<string | undefined> => (await trustedFile(p, path, run))?.toString('utf8');
-  const manifest = await read('factory.yaml') === undefined ? undefined : manifestOf(await read(MANIFEST));
-  if (manifest === undefined) throw new ProjectError(`factory is not installed here: ${p.repo} has no factory on ${p.defaultBranch}; ${INSTALL}`);
-  return manifest;
-}
-
 async function targetVersion(given: string | undefined, run: FullRunner): Promise<string> {
   const target = given ?? (await newestRelease(run)).version;
   if (compareVersions(target, FIRST_WITH_COMMANDS) >= 0) return target;
@@ -116,23 +111,62 @@ function forUpdate(warning: string): string {
     .replace(/(?<!target \. )--pins/, 'in a clone: factory install --target . --pins');
 }
 
-/** Why the new factory.yaml cannot be used: the version in the clone judges its own project. */
-function checkConfig(p: Project, c: Clone, now: Date): void {
+/** The clone's factory.yaml, which must be a file of its own: a link is never read or written. */
+function configFile(c: Clone): { file: string; text: string } {
   const file = join(c.dir, 'factory.yaml');
   if (!lstatSync(file).isFile()) throw new ProjectError('factory.yaml is a link, which is not followed');
-  const text = readFileSync(file, 'utf8');
+  return { file, text: readFileSync(file, 'utf8') };
+}
+
+const ENTRY_KEYS = ['license', 'name', 'reviewedAt', 'source', 'version'].join();
+/** Without the version in it: a release's address names its version. */
+const address = (e: ThirdPartyEntry): string => e.source.replaceAll(e.version, '{version}');
+
+/**
+ * Gives the dependency entries that the installer wrote, and that nobody changed since, this release's version and
+ * review date: a date goes old after 180 days. Such an entry differs from the shipped one of its name and source in
+ * nothing but the two. A date is never moved back. Returns the entries that changed, as `name@version`.
+ */
+function refreshDependencies(c: Clone, shipped: ThirdPartyEntry[]): string[] {
+  const { file, text } = configFile(c);
+  const list = (yamlOf(text) as { thirdParty?: unknown } | null)?.thirdParty;
+  let out = text;
+  const refreshed: string[] = [];
+  for (const [i, e] of (Array.isArray(list) ? (list as ThirdPartyEntry[]) : []).entries()) {
+    if (typeof e !== 'object' || e === null || Object.keys(e).sort().join() !== ENTRY_KEYS || !Object.values(e).every((v) => typeof v === 'string')) continue;
+    const now = shipped.find((s) => s.name === e.name && address(s) === address(e) && s.license === e.license);
+    if (now === undefined || now.reviewedAt < e.reviewedAt) continue;
+    const keys = (['version', 'source', 'reviewedAt'] as const).filter((k) => now[k] !== e[k]);
+    try {
+      out = keys.reduce((t, k) => setSetting(t, `thirdParty[${i}].${k}`, now[k]), out);
+    } catch (error) {
+      // Written so that only a person can change it: the check of the file then names it.
+      if (error instanceof EditError) continue;
+      throw error;
+    }
+    if (keys.length > 0) refreshed.push(`${now.name}@${now.version}`);
+  }
+  if (out !== text) writeFileSync(file, out);
+  return refreshed;
+}
+
+/** Why the new factory.yaml cannot be used: the version in the clone judges its own project. */
+function checkConfig(p: Project, c: Clone, now: Date): void {
+  const { text } = configFile(c);
   yamlOf(text);
   const { cfg, problems } = judge(text, now, undefined);
   const named = cfg?.codeHost.defaultBranch;
   if (named !== undefined && named !== p.defaultBranch) problems.push(`codeHost.defaultBranch is ${named}, but the default branch on GitHub is ${p.defaultBranch}`);
   if (problems.length === 0) return;
   const unknown = problems.some((x) => x.includes('Unrecognized key')) ? ' (remove the line of a setting that this version does not know)' : '';
-  throw new ProjectError(`factory.yaml on ${p.defaultBranch} is not ready for factory ${FACTORY_VERSION}, so nothing was changed: ${problems.map(shownProblem).join('; ')}. Correct it on ${p.defaultBranch}${unknown}, then run \`factory update\` again`);
+  const stale = problems.some((x) => x.startsWith('thirdParty: ') && x.includes('older than'))
+    ? ' (`factory update` refreshes only the entries that the installer wrote and nobody changed: review these again and set their reviewedAt)' : '';
+  throw new ProjectError(`factory.yaml on ${p.defaultBranch} is not ready for factory ${FACTORY_VERSION}, so nothing was changed: ${problems.map(shownProblem).join('; ')}. Correct it on ${p.defaultBranch}${unknown}${stale}, then run \`factory update\` again`);
 }
 
 const DELETE_BRANCH = (repo: string, branch: string): string => `gh api -X DELETE repos/${repo}/git/refs/heads/${branch}`;
 
-interface Text { from: string; notes: Notes; written: string[]; skipped: string[]; warnings: string[]; open: number | undefined }
+interface Text { from: string; notes: Notes; written: string[]; rendered: Rendered; refreshed: string[]; warnings: string[]; open: number | undefined }
 
 const openText = (open: number | undefined): string => (open === undefined ? 'If factory changes are open' : `${open} factory change${open === 1 ? ' is' : 's are'} open`);
 
@@ -144,15 +178,20 @@ function pullText(t: Text): string {
   const what = t.from === FACTORY_VERSION ? `This writes the files of factory \`${FACTORY_VERSION}\` again.` : `This moves the project from factory \`${t.from}\` to factory \`${FACTORY_VERSION}\`.`;
   lines.push(`${what} \`factory update\` wrote it. Nothing changes until you merge it.`);
   const section = (title: string, ...body: string[]): void => void lines.push('', `## ${title}`, '', ...body);
-  const block = (text: string): string[] => fenced(cut(text, MAX_NOTES), 'text');
+  const block = (text: string): string[] => fenced(text.length > MAX_NOTES ? `${cut(text, MAX_NOTES)}\nThe rest is in CHANGELOG.md of the factory.` : text, 'text');
   if (t.notes.attention !== '') section('Needs your attention', ...block(t.notes.attention));
   if (t.notes.news !== '') section('What is new', ...block(t.notes.news));
   if (t.notes.unread !== undefined) section('What is new', 'The change list could not be read: read `CHANGELOG.md` of the factory before you merge.');
   section('Files in this pull request', ...t.written.map((f) => `- ${code(f)}`));
-  if (t.skipped.length > 0) {
-    section('Left as they are', 'These were edited by hand, so this pull request does not change them:', '', ...t.skipped.map((f) => `- ${code(f)}`), '',
+  const { skipped, own, dropped } = t.rendered;
+  const listed = (files: string[]): string[] => files.map((f) => `- ${code(f)}`);
+  if (t.refreshed.length > 0) lines.push('', `\`factory.yaml\` now has this release's version and review date for the dependencies that the installer wrote there and nobody changed: ${t.refreshed.map(code).join(', ')}.`);
+  if (skipped.length > 0) {
+    section('Left as they are', 'These were edited by hand, so this pull request does not change them:', '', ...listed(skipped), '',
       'To take the new text of one instead: close this pull request, delete its branch and run `factory update --replace <file>`.');
   }
+  if (own.length > 0) section('Your own files', 'The factory now has files of these names. Yours are left alone:', '', ...listed(own));
+  if (dropped.length > 0) section('Files the factory no longer writes', 'They are still in your project. Delete them if you do not need them:', '', ...listed(dropped));
   if (t.warnings.length > 0) section('Warnings', ...block(t.warnings.join('\n')));
   const after = t.open === 0 ? [] : [`- Run \`factory update --open-changes\`: ${openText(t.open)}${t.open === undefined ? '' : ', and each needs the new files on its branch'}.`];
   section('After the merge', ...after, '- Run `factory check`: it lists anything that is still missing.');
@@ -179,38 +218,52 @@ async function warnRuns(p: Project, run: FullRunner): Promise<void> {
   if (parts.length > 0) warn(`${parts.join(' and ')}: let them finish, and approve or cancel what waits, before you merge the update`);
 }
 
-interface Options { replace: string[]; owner?: string; dryRun: boolean; handedOver: boolean }
+interface Options { replace: string[]; owner?: string; dryRun: boolean; handedOver: boolean; announced?: boolean }
 
 /** Writes this version's files into a clone of the default branch and opens the pull request; 'moved' when that branch moved. */
 async function write(p: Project, from: string, o: Options, run: FullRunner, deps: UpdateDeps, now: Date): Promise<number | 'moved'> {
   const branch = `factory-update/${FACTORY_VERSION}`;
   const notes = await notesBetween(from, FACTORY_VERSION, run);
   // Said before the files are written, so a refusal comes under it. A project of this version may have nothing to write.
-  if (!o.handedOver && from !== FACTORY_VERSION) announce(p.repo, from, FACTORY_VERSION, notes);
+  if (!o.handedOver && !o.announced && from !== FACTORY_VERSION) announce(p.repo, from, FACTORY_VERSION, notes);
+  o.announced = true;
   const c = await cloneDefault(p, run, deps.host);
   try {
     if (c.sha !== p.sha) return 'moved';
+    const refreshed = refreshDependencies(c, shippedEntries(deps.registry));
     checkConfig(p, c, now);
     const r: Rendered = await render(c, o.replace, { run, ...(deps.cli === undefined ? {} : { cli: deps.cli }), ...(deps.registry === undefined ? {} : { registry: deps.registry }) }, now, {
       verb: 'update',
       tooOld: `factory ${FACTORY_VERSION} is too old to write the files, a newer release is needed`,
       ...(o.owner === undefined ? {} : { owner: o.owner }),
     });
-    if (r.files.length === 0) {
+    const written = [...(refreshed.length > 0 ? ['factory.yaml'] : []), ...r.files];
+    if (written.length === 0) {
       say(`${p.repo} already has factory ${FACTORY_VERSION}: there is nothing to update`);
       return 0;
     }
     if (!o.handedOver && from === FACTORY_VERSION) say(`${p.repo} has factory ${FACTORY_VERSION}, but its files are not the ones yours writes: they are written again.\n`);
     // A file that was left alone has a warning of its own, which names the installer's --force: the list says it.
-    const warnings = r.all.filter((w) => !r.skipped.some((f) => w.startsWith(`${f}: local edits`))).map(forUpdate);
+    const warnings = r.all.filter((w) => ![...r.skipped, ...r.own].some((f) => w.startsWith(`${f}: local edits`))).map(forUpdate);
     for (const w of warnings) warn(shownProblem(w));
     if (r.skipped.length > 0) {
       say('Left as they are, because they were edited by hand:');
       for (const f of r.skipped) say(`  ${plain(f)}`);
       say(`The pull request does not have the new text of these. To take it: close the pull request, delete its branch (\`${DELETE_BRANCH(p.repo, branch)}\`), then run \`factory update --replace <file>\`.\n`);
     }
-    const open = await openChanges(p, run);
-    const body = pullText({ from, notes, written: r.files, skipped: r.skipped, warnings: warnings.map(shownProblem), open });
+    if (r.own.length > 0) {
+      say('Your own files, left alone; the factory has files of these names:');
+      for (const f of r.own) say(`  ${plain(f)}`);
+      say('');
+    }
+    const pulls = await openPulls(p, run);
+    const open = pulls?.filter((x) => x.branch.startsWith('factory/')).length;
+    for (const other of pulls?.filter((x) => x.branch.startsWith('factory-update/') && x.branch !== branch) ?? []) {
+      const note = `pull request #${other.number} (${plain(other.branch)}) is also an open update of the same files: merge only one, and close the other`;
+      warn(note);
+      warnings.push(note);
+    }
+    const body = pullText({ from, notes, written, rendered: r, refreshed, warnings: warnings.map(shownProblem), open });
     await warnRuns(p, run);
     if (o.dryRun) {
       say(body);
@@ -220,7 +273,8 @@ async function write(p: Project, from: string, o: Options, run: FullRunner, deps
     if ((await run('gh', ['api', `repos/${p.repo}/branches/${encodeURIComponent(branch)}`])).exitCode === 0) {
       throw new ProjectError(`the branch ${branch} is already on GitHub, with no open pull request, so nothing was pushed. It is left from an earlier try: delete it with \`${DELETE_BRANCH(p.repo, branch)}\`, then run this again`);
     }
-    const url = await propose(p, c, { branch, title: `factory: update to ${FACTORY_VERSION}`, body, files: r.files }, run);
+    const note = `\`factory update\` wrote this. Before you merge, read "Needs your attention" for ${FACTORY_VERSION} in CHANGELOG.md of the factory.`;
+    const url = await propose(p, c, { branch, title: `factory: update to ${FACTORY_VERSION}`, note, body, files: written }, run);
     const number = /\/(\d+)$/.exec(url)?.[1];
     say(`Opened pull request${number === undefined ? '' : ` #${number}`}: ${url}`);
     say(`Nothing changes until you merge it into ${shellArg(plain(p.defaultBranch))}. Read it first.`);
@@ -254,7 +308,7 @@ export async function update(argv: string[], cwd: string, run: FullRunner, deps:
   // The default branch may move between reading it and cloning it: then once more.
   for (let attempt = 0; attempt < 2; attempt++) {
     const p = await find();
-    const { factoryVersion: from } = await installedFactory(p, run);
+    const { manifest: { factoryVersion: from } } = await installedFactory(p, run);
     const target = await targetVersion(v.version, run);
     if (compareVersions(from, target) > 0 && v['allow-older'] !== true) {
       throw new ProjectError(`${p.repo} has factory ${from}, which is newer than ${target}, so nothing was changed: add --allow-older to go back to ${target}`);

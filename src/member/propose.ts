@@ -27,8 +27,8 @@ export function git(run: FullRunner, dir: string, args: string[], env: Record<st
   return run('git', ['-C', dir, '-c', `core.hooksPath=${join(dir, '..', 'hooks')}`, '-c', 'core.autocrlf=false', '-c', 'core.eol=lf', ...args], { ...OTHER_REPOSITORY, GIT_TERMINAL_PROMPT: '0', ...env });
 }
 
-/** For clone and push only: git signs in through gh. git runs the helper with a shell, so the path is quoted. */
-const signIn = (): string[] => ['-c', 'credential.helper=', '-c', `credential.helper=!${shellArg(toolPath('gh'))} auth git-credential`];
+/** For clone, fetch and push only: git signs in through gh. git runs the helper with a shell, so the path is quoted. */
+export const signIn = (): string[] => ['-c', 'credential.helper=', '-c', `credential.helper=!${shellArg(toolPath('gh'))} auth git-credential`];
 
 const changedAddress = (url: string): ProjectError => new ProjectError(`your git settings change the address ${url} (url.<base>.insteadOf or pushInsteadOf): remove that setting and run again`);
 
@@ -86,13 +86,16 @@ async function identity(p: Project, run: FullRunner): Promise<{ config: string[]
   return { config, env };
 }
 
-/** One commit of every change in the clone, one push, one pull request; its address. Never a force push. */
-export async function propose(p: Project, c: Clone, o: { branch: string; title: string; body: string; files: string[] }, run: FullRunner): Promise<string> {
+/**
+ * One commit of every change in the clone, one push, one pull request; its address. Never a force push.
+ * `note` is the text of the commit. GitHub reads a commit's text as it is (`Fixes #1`, `[skip ci]`), so it holds only
+ * words of this program: no release note, no value and not the pull request's body.
+ */
+export async function propose(p: Project, c: Clone, o: { branch: string; title: string; note: string; body: string; files: string[] }, run: FullRunner): Promise<string> {
   const added = await git(run, c.dir, ['add', '-f', '--', ...o.files]);
   if (added.exitCode !== 0) throw new ProjectError(`could not add the files: ${lastLine(added.stderr)}`);
   const who = await identity(p, run);
-  // The body is in the commit too, so a pull request opened by hand has it.
-  const made = await git(run, c.dir, [...who.config, 'commit', '-q', '--cleanup=verbatim', '-m', o.title, '-m', o.body], who.env);
+  const made = await git(run, c.dir, [...who.config, 'commit', '-q', '--cleanup=verbatim', '-m', o.title, '-m', o.note], who.env);
   if (made.exitCode !== 0) throw new ProjectError(`could not commit, so nothing was pushed: ${lastLine(made.stderr)}`);
   const held = (await git(run, c.dir, ['diff-tree', '-r', '-z', '--name-only', '--no-commit-id', c.sha, 'HEAD'])).stdout.split('\0').filter((f) => f !== '');
   if (JSON.stringify(held.sort()) !== JSON.stringify([...o.files].sort())) throw new ProjectError('the commit does not hold exactly the files that were written, so nothing was pushed');

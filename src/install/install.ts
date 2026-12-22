@@ -30,6 +30,15 @@ import { BEGIN_HASH, choosePins, END_HASH, OWNER_RE, remembered } from './rememb
  */
 export const SHIPPED_ENTRIES = ['zod', 'yaml', 'picomatch'] as const;
 
+/** The registry's entries for the components an install ships; a first install writes them into factory.yaml. */
+export function shippedEntries(registryPath: string = join(factoryRoot(), 'third-party.json'), registry: ThirdPartyEntry[] = loadRegistry(registryPath)): ThirdPartyEntry[] {
+  return SHIPPED_ENTRIES.map((name) => {
+    const e = registry.find((r) => r.name === name);
+    if (!e) throw new Error(`registry ${registryPath} has no entry for shipped component "${name}"`);
+    return e;
+  });
+}
+
 export const BEGIN_MD = '<!-- BEGIN adaptive-factory -->';
 export const END_MD = '<!-- END adaptive-factory -->';
 export { BEGIN_HASH, END_HASH };
@@ -824,11 +833,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
   const registry = loadRegistry(registryPath);
   const check = checkRegistry(registry, now);
   if (!check.ok) throw new Error(`third-party registry check failed, refusing to install:\n${check.problems.map((p) => `  - ${p}`).join('\n')}`);
-  const shipped = SHIPPED_ENTRIES.map((name) => {
-    const e = registry.find((r) => r.name === name);
-    if (!e) throw new Error(`registry ${registryPath} has no entry for shipped component "${name}"`);
-    return e;
-  });
+  const shipped = shippedEntries(registryPath, registry);
 
   const cliPath = opts.cliPath ?? join(factoryRoot(), 'dist', 'factory.mjs');
   if (!existsSync(cliPath)) throw new Error(`factory CLI bundle not found at ${cliPath}: run \`npm run bundle\` first`);
