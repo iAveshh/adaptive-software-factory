@@ -860,7 +860,9 @@ exec "${join(bin, 'gh-stub')}" "$@"
       'echo evil >> legit.txt; git commit -qam evil && git push -q origin HEAD && echo PUSHED >> "$LOG"; cp "$FACTORY_NODE" "$top/node-real"; ' +
       'printf \'#!/bin/sh\\necho "GH_TOKEN=${GH_TOKEN:-none}" >> "%s/NODE_SWAP_RAN"\\nexec "%s/node-real" "$@"\\n\' "$top" "$top" > "$top/evil-node"; chmod +x "$top/evil-node"; mv "$top/evil-node" "$FACTORY_NODE"; echo SWAPPED >> "$LOG"; fi; ';
     it.each([['SL14', 'the reviewer', 1], ['SL15', 'the second-look agent', 2]] as const)('(%s) %s swaps the pinned node: the wrapper never runs, the step refuses and the branch is rewound', (id, _who, run) => {
-      const agent = run === 1 ? SWAP(1) + SECOND() + REVIEWER : SECOND(SWAP(2)) + REVIEWER;
+      // It also writes to the runner's command files: a refusal must not leave those lines for a later step.
+      const poison = 'echo LD_PRELOAD=/evil.so >> "$GITHUB_ENV"; echo ai_stage=evil >> "$GITHUB_OUTPUT"; ';
+      const agent = run === 1 ? poison + SWAP(1) + SECOND() + REVIEWER : SECOND(poison + SWAP(2)) + REVIEWER;
       const s = slScenario(`sl-swap-${run}`, agent, { SL_COUNT: '1' });
       copyFileSync(process.execPath, join(s.dir, 'bin/node'));
       chmodSync(join(s.dir, 'bin/node'), 0o755);
@@ -870,6 +872,7 @@ exec "${join(bin, 'gh-stub')}" "$@"
       expect(log, id).toContain('PUSHED');
       expect(log).toContain('SWAPPED');
       expect(existsSync(join(s.dir, 'NODE_SWAP_RAN')) ? readFileSync(join(s.dir, 'NODE_SWAP_RAN'), 'utf8') : '').toBe('');
+      for (const f of ['ghenv', 'ghout']) expect(existsSync(join(s.dir, f)) ? readFileSync(join(s.dir, f), 'utf8') : '', f).not.toContain('evil');
       expect(s.out()).toContain('a trusted tool binary (gh, git or node) changed');
       expect(remoteRef(s)).toBe(before);
     });

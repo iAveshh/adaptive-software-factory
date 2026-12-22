@@ -1476,15 +1476,15 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-22 (the trusted copy is checked before each use): tcli and extract_trusted moved the prelude's sha256, and a new
     // copy is taken after the baseline tests, after the install and before the deploy; nothing else moved (render diff against main checked).
     // Same date, after the independent review of that change: the deploy step stops with a comment when no new copy can be made, the install
-    // error message is shorter and the prelude's sha256 moved (a comment in tcli). Only with second look on: its tools_dirty calls and new
+    // error message is shorter and the prelude's sha256 moved (tcli: a comment, and no output of the sum check). Only with second look on: its tools_dirty calls and new
     // gh config folder. Only with a format command: a new copy after the format step.
     // Re-pinned 2026-12-22 (the Claude Code version is in the sign-in fingerprint): only FACTORY_SIGN_IN moved (claude-code; checked
     // by putting the old fingerprint back into the render, which gives the old hash).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '0b7f0bf18d3ff8c10f454d79e95f31734289d32685573d63b2fdbc3d00b1821b'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'a1ad04086ed0236a33f45c9b90c380c1dec637945c94ba2deb6e009aec9b7bae'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '1b4763f49c836a78187bd32283a36d1ff614618413813d4c59dd05698892fc30'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '5e2c6965167091585560a667b62e71b7f2a74977ae23852cbe834bd9b0fa9f97'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '2a7cdcdc9365f4a356427527833620cdbe3f96639ee19e4facbd1366a21d7ca7'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'c856d673fa3372fef6c5025055fd40cda164c73ea4a4ed79976594b223674fa5'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1561,15 +1561,15 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-22 (the trusted copy is checked before each use): tcli and extract_trusted moved the prelude's sha256, and a new
     // copy is taken after the baseline tests, after the install and before the deploy; nothing else moved (render diff against main checked).
     // Same date, after the independent review of that change: the deploy step stops with a comment when no new copy can be made, the install
-    // error message is shorter and the prelude's sha256 moved (a comment in tcli). Only with second look on: its tools_dirty calls and new
+    // error message is shorter and the prelude's sha256 moved (tcli: a comment, and no output of the sum check). Only with second look on: its tools_dirty calls and new
     // gh config folder. Only with a format command: a new copy after the format step.
     // Re-pinned 2026-12-22 (the Claude Code version is in the sign-in fingerprint): only FACTORY_SIGN_IN moved (claude-code; checked
     // by putting the old fingerprint back into the render, which gives the old hash).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'a3a0a5615d8d13db53d73c6d1aaa4c2a7dfb8a482651bdcb9de8d41f1eaaca7e'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'c6524a58c200eaf14ba6ff709e2a88b57543932431ab8c6e76c499a732961748'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '67c1207fad015e00871597d1bec191842c49a67bd99e8fe1161d621d4cee4ce8'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '771a8cad18153b630a80504e29e35ddb61f6386938021db22f24636af534b509'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '4d7d30e08f6584357e0e96c25163ced283388be5e0d2f19b1962423da571ffd9'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '8fbbb7323be4a58872a40f0ae4c226a629621205990820fcde952a437f78a06e'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);

@@ -79,7 +79,7 @@ const TCLI = `tcli() {
   [ -n "$TDIR" ] || return 1
   # Untrusted code runs as the same user and can rewrite the copy: both files must match TSUM at this check (a process
   # still running could swap them afterwards: the documented same-user limit).
-  if [ -z "$TSUM" ] || ! sha256sum -c --status <<< "$TSUM" 2> /dev/null; then
+  if [ -z "$TSUM" ] || ! sha256sum -c <<< "$TSUM" &> /dev/null; then
     echo "::error::the trusted copy of the factory CLI or its config changed after it was made; the command was not run" >&2
     return 1
   fi
@@ -1164,6 +1164,8 @@ second_look() {
   SL_RESULT="$sl"
   kill_session "$pid" || return 1
   tools_dirty
+  # A tool check that refuses ends the step: the agent's lines in the runner's files are gone before it.
+  rf_restore || true
   if [ "$code" -ne 0 ] || ! node -e '${outputCheck()}' "$sl" 2> /dev/null; then echo "::warning::the second look failed (exit status $code); every finding stands"; return 0; fi
   src="$w/data/second-look.json"
   if [ -L factory-work ] || [ -L "$w" ] || [ -L "$w/data" ] || [ -L "$src" ] || [ ! -f "$src" ]; then echo "::warning::the second look wrote no verdict file; every finding stands"; return 0; fi
@@ -2490,7 +2492,7 @@ ${rv === null ? `  setsid timeout -k 30 "$HARNESS_TIMEOUT" ${STACK_ENV} "\${AGEN
   rc=$?
   set -e
   kill_session "$pid" || viol=1
-${rv === null || rv.secondLook !== true ? '' : `  tools_dirty\n  if [ "$stage" = ai-review ] && [ "$rc" -eq 0 ] && [ "$viol" -eq 0 ] && node -e '${outputCheck()}' "$result" 2> /dev/null; then second_look || viol=1; fi\n`}${rv === null ? '' : '  if [ "$stage" = ai-review ] || [ "$stage" = ai-fix ]; then review_take "$stage" || viol=1; fi\n'}  work_close || viol=1
+${rv === null || rv.secondLook !== true ? '' : `  tools_dirty\n  rf_restore || true\n  if [ "$stage" = ai-review ] && [ "$rc" -eq 0 ] && [ "$viol" -eq 0 ] && node -e '${outputCheck()}' "$result" 2> /dev/null; then second_look || viol=1; fi\n`}${rv === null ? '' : '  if [ "$stage" = ai-review ] || [ "$stage" = ai-fix ]; then review_take "$stage" || viol=1; fi\n'}  work_close || viol=1
   tools_dirty
   # The agent's writes to GITHUB_ENV / GITHUB_PATH / GITHUB_OUTPUT never reach a later step.
   rf_restore || true
