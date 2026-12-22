@@ -459,8 +459,9 @@ export function keptShaPins(existing: string, pins: Record<string, string> = {})
 }
 
 /** What a rewrite of factory.yml takes away from the factory's `uses:` lines: other refs, and comments. */
-function usesWarnings(path: string, existing: string, rendered: Record<string, string>): string[] {
-  const uses = [...existing.matchAll(usesRe())];
+function usesWarnings(path: string, existing: string, workflow: string, rendered: Record<string, string>): string[] {
+  // A step the new file no longer has (a removed tool) was not replaced, and its comment goes with the step.
+  const uses = [...existing.matchAll(usesRe())].filter((m) => workflow.includes(`uses: ${m[2]}@`));
   const replaced = uses.filter((m) => m[3] !== rendered[m[2]!]).map((m) => `${m[2]}@${m[3]} was replaced by ${m[2]}@${rendered[m[2]!]}`);
   const dropped = uses.filter((m) => m[3] === rendered[m[2]!] && m[4] !== undefined).map((m) => `the comment on ${m[2]}@${m[3]} was dropped`);
   const out: string[] = [];
@@ -1053,7 +1054,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
     else if (opts.force || (op.prevHash !== undefined && sha256(existing) === op.prevHash)) action = 'write';
     else if (op.path === wfPath && wfUnedited) {
       action = 'write';
-      result.warnings.push(...usesWarnings(wfPath, existing.toString('utf8'), wfRefs));
+      result.warnings.push(...usesWarnings(wfPath, existing.toString('utf8'), wfText, wfRefs));
     } else {
       action = 'skip';
       result.warnings.push(`${op.path}: local edits detected (differs from the last install and from the new version), left as is; re-run with --force to overwrite`);
@@ -1090,10 +1091,12 @@ export function installFactory(opts: InstallOptions): InstallResult {
   const mExisting = readExisting(manAbs, manifestOp.path);
   decided.push({ op: manifestOp, action: mExisting?.equals(manifestOp.content) ? 'unchanged' : 'write', abs: manAbs });
 
+  // A pin of an action the workflow does not use (a tool action without its tool) is kept, with nothing to say about the file.
+  const uses = (ref: string): boolean => [wfText, wfKept ? wfExisting! : ''].some((t) => t.includes(`uses: ${actionRef(ref)[0]}@`));
   for (const [ref, sha] of Object.entries(own)) {
     if (!(Object.values(PINNED_ACTIONS) as string[]).includes(ref)) {
       result.warnings.push(`.factory/MANIFEST.json: your pin of ${ref} (${sha}) is for a ref this release does not use; it is kept there, and --pins shipped drops it`);
-    } else if (given === undefined || given === 'shipped' || given[ref] === undefined) {
+    } else if (uses(ref) && (given === undefined || given === 'shipped' || given[ref] === undefined)) {
       const name = actionRef(ref)[0];
       if (!wfKept) result.warnings.push(`${wfPath}: the pinned version of ${name} (${sha}) was kept; --pins shipped takes the reviewed ones (--pins <file.json> sets others)`);
       // A kept file takes other pins only when it is written again.

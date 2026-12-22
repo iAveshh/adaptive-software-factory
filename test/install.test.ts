@@ -1219,6 +1219,64 @@ describe('installFactory: action version bumps in factory.yml', () => {
     expect(manifest(d).workflowActions).toEqual({ 'actions/checkout': sha('a'), 'actions/setup-node': sha('b'), 'actions/upload-artifact': sha('c') });
   });
 
+  const PYTHON = SHIPPED['actions/setup-python@v7']!;
+  const TOOL = "stack:\n  tools: { python: '3.12' }\n";
+  const tool = (d: string, on: boolean): void => {
+    const p = join(d, 'factory.yaml');
+    writeFileSync(p, on ? read(d, 'factory.yaml').replace(/^stack:\n/m, TOOL) : read(d, 'factory.yaml').replace(TOOL, 'stack:\n'));
+  };
+
+  it('the manifest records a tool action only with stack.tools', () => {
+    const d = repo('bump-tools');
+    installFactory(base(d));
+    tool(d, true);
+    installFactory(base(d));
+    expect(manifest(d).workflowActions).toMatchObject({ 'actions/setup-python': PYTHON });
+    expect(manifest(d).workflowActions).not.toHaveProperty('actions/setup-go');
+  });
+
+  it('a tool added between two installs: factory.yml still counts as unedited and a bumped pin stays', () => {
+    const d = repo('tool-add');
+    installFactory(base(d));
+    edit(d, (t) => t.replaceAll(CO, sha('d')));
+    tool(d, true);
+    const r = installFactory(base(d));
+    expect(r.skipped).toEqual([]);
+    expect(read(d, WF)).toContain(`actions/setup-python@${PYTHON}`);
+    expect(read(d, WF)).toContain(`actions/checkout@${sha('d')}`);
+    expect(manifest(d).workflowActions).toEqual({ 'actions/checkout': sha('d'), 'actions/setup-node': NODE, 'actions/upload-artifact': UPLOAD, 'actions/setup-python': PYTHON });
+    const w = r.warnings.join('\n');
+    expect(w).toContain(`the pinned version of actions/checkout (${sha('d')}) was kept`);
+    for (const wrong of ['local edits', 'was replaced by', 'pinned by tag', 'actions/setup-python']) expect(w).not.toContain(wrong);
+  });
+
+  it.each([
+    ['the shipped pin', (t: string) => t],
+    ['a bumped SHA with a comment', (t: string) => t.replaceAll(PYTHON, `${sha('e')} # v7.0.9`)],
+    ['a bumped tag', (t: string) => t.replaceAll(PYTHON, 'v8')],
+  ])('a tool removed between two installs, its step with %s: unedited, and nothing is said about the step that is gone', (name, bump) => {
+    const d = repo('tool-remove');
+    installFactory(base(d));
+    tool(d, true);
+    installFactory(base(d));
+    writeFileSync(join(d, WF), bump(read(d, WF)).replaceAll(CO, sha('d')));
+    tool(d, false);
+    const own = name === 'a bumped SHA with a comment';
+    for (let i = 0; i < 2; i++) {
+      const r = installFactory(base(d));
+      expect(r.skipped).toEqual([]);
+      expect(read(d, WF)).not.toContain('actions/setup-python');
+      expect(read(d, WF)).toContain(`actions/checkout@${sha('d')}`);
+      expect(manifest(d).workflowActions).toEqual({ 'actions/checkout': sha('d'), 'actions/setup-node': NODE, 'actions/upload-artifact': UPLOAD });
+      const w = r.warnings.join('\n');
+      for (const wrong of ['local edits', 'was replaced by', 'pinned by tag', 'actions/setup-python']) expect(w).not.toContain(wrong);
+    }
+    // The team's own pin of the tool action is remembered for when the tool is back.
+    tool(d, true);
+    installFactory(base(d));
+    expect(read(d, WF)).toContain(`actions/setup-python@${own ? sha('e') : PYTHON}`);
+  });
+
   it('a tag bump counts as unedited: the new render is written, with a warning naming the ref', () => {
     const d = repo('bump-tag');
     installFactory(base(d));
