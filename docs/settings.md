@@ -178,6 +178,7 @@ stack:
 | `ci.enabled` | The factory waits for your own CI checks after it verifies a change, and tries to fix a failing one. | false | yes |
 | `ci.requiredChecks` | The names of the checks that must pass. Example: `["test"]`. | not set (the branch's required checks) | no |
 | `ci.waitMinutes` | How long one run waits for those checks (0 to 30). | 10 | no |
+| `pullRequest.titleStyle` | How the factory titles its pull requests: `plain`, or `conventional` (`feat: ...`, `fix: ...`) for a repository that checks titles. Example: `conventional`. | not set (plain) | no |
 | `clientCi.checks[].workflow` | A workflow file of yours that holds a check (read and validated, but the factory workflow does not use it yet). Example: `pr.yml`. | not set | yes |
 | `clientCi.checks[].job` | The job in that file that must pass (read and validated, but the factory workflow does not use it yet). Example: `test`. | not set | yes |
 | `clientCi.reenter` | Meant to start the factory again when your CI finishes (read and validated, but the factory workflow does not use it yet). | not set | yes |

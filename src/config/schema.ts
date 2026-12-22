@@ -198,6 +198,8 @@ export const factoryConfigSchema = z.strictObject({
      */
     tools: stackTools.optional(),
   }),
+  // How pull request titles look: `conventional` for a project whose check asks for Conventional Commits titles.
+  pullRequest: z.strictObject({ titleStyle: z.enum(['plain', 'conventional']) }).optional(),
   codeHost: z.strictObject({
     kind: z.literal('github'),
     defaultBranch: z.string().min(1),

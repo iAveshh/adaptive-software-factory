@@ -249,7 +249,7 @@ Claude decided this on 2026-12-21 under the owner's standing "go ahead". Plan: `
 5. **Paid runs by hand, 5 repeats, one setting at a time.** Cost if wrong: 5 repeats are still weak evidence for a gap of a few runs; if both settings find every bug, the cases did not separate them.
 6. **c47 and c51 share one change; c50 is c26's change on its own base.** Cost if wrong: the twins may differ in more than the unchanged reader (c50's base already has `nameKey`, so its change is not c26's byte for byte); a gap between a bug case and its twin is then not purely the reader.
 
-Seen 2026-12-21: Haiku 5.5 at `low` (run 50887886022, 1.12 USD): confirmed 96 of 100 bug runs, only 2 of 20 cases differ from Sonnet, so no real difference is shown. The set does not separate the two settings. Next: the same pass with `claude-sonnet-5-6`, now the bench's default model.
+Seen 2026-12-21: Haiku 5.5 at `low` (run 50887886022, 1.12 USD): confirmed 96 of 100 bug runs, only 2 of 20 cases differ from Sonnet, so no real difference is shown. The set does not separate the two settings. Sonnet 5.6 at `balanced` (run 50913773400, 16.76 USD): confirmed 100 of 100 bug runs; 7 of 30 clean runs have a high or medium finding (true, but rated too high), and it rates more side findings high (50 against 2 for Sonnet 5.5). Most of those follow the review skill's own rule (a pull-request line that names the wrong test is high), which Sonnet 5.5 mostly rated medium. Next: decide if that rule stays high, and fix four small case faults (`acceptance/review-bench-results.md`, "Next").
 
 ## 2026-12-21: the factory's models are Sonnet 5.6 and Haiku 5.5
 
@@ -259,3 +259,15 @@ Owner decision of 2026-12-21: Sonnet 5.6 (`claude-sonnet-5-6`) and Haiku 5.5 (`c
 2. **Past figures keep the model they were measured on.** Results and evidence so far stay labelled Sonnet 5.5. The review bench's default model is `claude-sonnet-5-6` since factory PR 21. It reads the Claude Code pin from the source, so its later runs use 2.1.354 and differ from old figures in that too.
 3. **Clients still choose any model.** The factory forces none.
 4. **Effort.** The default effort is medium on Sonnet 5.6 where Sonnet 5.5 used high. The factory sets no effort, so cost and depth can differ from old figures.
+
+## 2026-12-21: fitting into a project's own `.github` folder
+
+Owner decision of 2026-12-21: first stop the install from breaking a project's own files, then read `.github` and suggest settings; no starter files. The rest was decided by Claude the same day under the owner's "decide for yourself". Plan: `docs/superpowers/plans/2026-12-21-github-files.md`.
+
+1. **Suggestions are printed, never written.** Cost if wrong: a person pastes a few lines by hand.
+2. **The managed CODEOWNERS block goes into the file GitHub already reads.** Before, a new `.github/CODEOWNERS` silently switched off a client's `CODEOWNERS` in the root or `docs/`.
+3. **A symlinked `CODEOWNERS` is not written; the install goes on with a warning.** Cost if wrong: the owner rules are missing until a person adds them; the workflow guard still protects the paths.
+4. **A version bump of the factory's three actions is not a local edit, and a pinned SHA is kept without `--pins`.** A tag can be moved, so it never replaces a SHA silently. Cost if wrong: an older SHA stays until `--pins` is passed.
+5. **13 more protected paths** (`.github/scripts/`, and the Renovate, zizmor and actionlint configs). Cost if wrong: a ticket that must change one needs a person. A factory pull request already open that changed one stops at the guard after the update.
+6. **Conventional titles fall back to `chore`,** the type that never triggers a release.
+7. **A check that may not report is not suggested, and a filter the factory cannot judge is said to be unknown.** Cost if wrong: a good check is added by hand.

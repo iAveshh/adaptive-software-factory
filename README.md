@@ -62,7 +62,7 @@ Every change gets a tier from the paths it touches and its labels. The agent can
 | `.github/workflows/factory.yml` | the generated workflow |
 | `.claude/`, or `.github/skills` and `.github/agents` | the stage instructions and reviewer, for Claude Code or Copilot |
 | `.github/ISSUE_TEMPLATE/factory-change.yml` | the ticket form (Jira field only when `jira` is set) |
-| `AGENTS.md`, `.github/CODEOWNERS` | a managed block is added; your own content is kept (`CODEOWNERS` only with `--owner`) |
+| `AGENTS.md`, `CODEOWNERS` | a managed block is added; your own content is kept (`CODEOWNERS` only with `--owner`, in the file GitHub already reads: `.github/`, the root or `docs/`) |
 | `CLAUDE.md` (Claude Code) or `.github/copilot-instructions.md` (Copilot) | one line pointing at `AGENTS.md` is added; your own content is kept |
 
 ## Quick start

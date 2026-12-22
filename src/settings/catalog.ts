@@ -117,6 +117,7 @@ export const SETTINGS: readonly Setting[] = [
     ['ci.enabled', 'false', 'The factory waits for your own CI checks after it verifies a change, and tries to fix a failing one.', R],
     ['ci.requiredChecks', "not set (the branch's required checks)", 'The names of the checks that must pass.', { example: '["test"]' }],
     ['ci.waitMinutes', '10', 'How long one run waits for those checks (0 to 30).'],
+    ['pullRequest.titleStyle', 'not set (plain)', 'How the factory titles its pull requests: `plain`, or `conventional` (`feat: ...`, `fix: ...`) for a repository that checks titles.', { example: 'conventional' }],
     ['clientCi.checks[].workflow', 'not set', 'A workflow file of yours that holds a check (read and validated, but the factory workflow does not use it yet).', { ...R, example: 'pr.yml' }],
     ['clientCi.checks[].job', 'not set', 'The job in that file that must pass (read and validated, but the factory workflow does not use it yet).', { ...R, example: 'test' }],
     ['clientCi.reenter', 'not set', 'Meant to start the factory again when your CI finishes (read and validated, but the factory workflow does not use it yet).', R],

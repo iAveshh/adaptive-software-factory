@@ -223,6 +223,7 @@ describe('reinstall', () => {
     ['network.deps', (o) => { o.network.deps = ['pypi.org']; }],
     ['network.tests', (o) => { o.network.tests = ['example.com']; }],
     ['network.deploy', (o) => { o.network.deploy = ['example.com']; }],
+    ['pullRequest.titleStyle', (o) => { o.pullRequest = { titleStyle: 'conventional' }; }],
     ['clientCi.checks[].workflow', (o) => { o.clientCi.checks[0].workflow = 'ci.yml'; }, clientCi],
     ['clientCi.checks[].job', (o) => { o.clientCi.checks[0].job = 'lint'; }, clientCi],
     ['clientCi.reenter', (o) => { o.clientCi.reenter = true; }, clientCi],
