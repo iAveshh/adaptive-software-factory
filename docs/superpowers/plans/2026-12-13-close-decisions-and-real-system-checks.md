@@ -260,11 +260,11 @@ Open: the twenty-five owner decisions at the end of the general design (they abs
 
 ## Next: the front door (design approved 2026-12-21)
 
-Four commands (`setup`, `check`, `settings`, `update`) and an assistant hide the factory's parts from the teams that use it. The owner chose this shape on 2026-12-21. Design: `docs/superpowers/specs/2026-12-21-front-door-design.md`. Not built; the plan for batch 1 is `docs/superpowers/plans/2026-12-21-front-door-foundation.md`; building starts when the portability and `.github` work is merged.
+Four commands (`setup`, `check`, `settings`, `update`) and an assistant hide the factory's parts from the teams that use it. The owner chose this shape on 2026-12-21. Design: `docs/superpowers/specs/2026-12-21-front-door-design.md`. Not built; the plan for batch 1 is `docs/superpowers/plans/2026-12-21-front-door-foundation.md`; built on 2026-12-22.
 
 - [x] Owner: approve the design (2026-12-21)
 - [x] Owner, before batch 2: may this repository publish releases? Yes (2026-12-21)
-- [ ] Batch 1, foundation: CI model read at run time, advisor model applied, a package that carries everything, an install that remembers its answers
+- [ ] Batch 1, foundation (built and reviewed in factory PR 28, on top of PR 24; not merged; rows FD1 to FD5 not run): CI model read at run time, advisor model applied, a package that carries everything, an install that remembers its answers
 - [ ] Batch 2: releases and `factory check`
 - [ ] Short test before batch 3: one shared reusable workflow
 - [ ] Batch 3: `factory update` and `factory settings set`

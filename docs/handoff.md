@@ -127,9 +127,11 @@ Last test results for this code (2026-12-19, after factory PRs 3, 4 and 5 merged
 
 6. **The front door design (2026-12-21):** the design `docs/superpowers/specs/2026-12-21-front-door-design.md` is approved (2026-12-21). This repository may publish releases (owner, 2026-12-21); a client still needs the owner's written permission. Nothing is open for the owner here. See "Front door" below.
 
-### Front door: hide the factory's complexity (2026-12-21, design only)
+### Front door: hide the factory's complexity (2026-12-21, batch 1 built, not merged)
 
-The owner wants the factory easy to adopt, with its complexity hidden, and chose "commands plus an AI assistant": `factory setup`, `check`, `settings`, `update`, and an assistant on top that can prepare pull requests but never approves, merges or changes GitHub settings. Design: `docs/superpowers/specs/2026-12-21-front-door-design.md`, reviewed twice by Opus. The owner approved it on 2026-12-21; nothing is built yet. Plan for batch 1: `docs/superpowers/plans/2026-12-21-front-door-foundation.md`. It starts after the portability work and the `.github` install fixes, because all three change `src/install/install.ts`. Two faults found on the way, not fixed: a re-install without `--pins` turns pinned actions back into tags (it warns), and a changed `advisor.model` is not applied by a re-install (no warning).
+The owner wants the factory easy to adopt, with its complexity hidden, and chose "commands plus an AI assistant": `factory setup`, `check`, `settings`, `update`, and an assistant on top that can prepare pull requests but never approves, merges or changes GitHub settings. Design: `docs/superpowers/specs/2026-12-21-front-door-design.md`, reviewed twice by Opus. The owner approved it on 2026-12-21. Batch 1 (plan `docs/superpowers/plans/2026-12-21-front-door-foundation.md`) is built in factory PR 28, which is built on factory PR 24, so PR 24 merges first. It makes the CI model a run-time setting for Claude Code, lists each run's stage and model in `cost.json`, applies a changed `advisor.model`, makes `factory install --target <dir>` enough for a re-install, ships reviewed action SHAs, and gives one package file that can install. Not seen on real GitHub: rows FD1 to FD5 in `acceptance/front-door.md`. Next: the plan for batch 2 (releases and `factory check`), which builds on `factory settings --remote` from the portability work.
+
+Two older weaknesses seen while building, not fixed: with the AI reviewer's second look on, trusted commands run between the reviewer and the next fresh copy of the trusted CLI, from a copy the reviewer could have changed; and the baseline tests run as the same user before that copy is made again.
 
 ### When everything works: update the docs
 
