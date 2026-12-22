@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { forwardedEnv, homeFor, minimalEnv, proxyEnv, sudoPath, type RunAs } from '../cli/run-tests.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { projectShell } from '../stack/shell.js';
-import { killTree, releaseChild, stopWindowsApp, type AppContext } from '../stack/win-processes.js';
+import { killTree, stopWindowsApp, type AppContext } from '../stack/win-processes.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { clean, oneLine, PR_DESCRIPTION, type Finding } from './findings.js';
 import { ReviewHttpRefused } from './http.js';
@@ -326,11 +326,9 @@ export function runCheck(cmd: string, cwd: string, env: NodeJS.ProcessEnv, timeo
     timer = setTimeout(() => {
       kill(child);
       // A process that left the session may still hold the pipes: they must not keep this process running.
-      if (other !== undefined) {
-        child.stdout.destroy();
-        child.stderr.destroy();
-        child.unref();
-      } else releaseChild(child);
+      child.stdout.destroy();
+      child.stderr.destroy();
+      child.unref();
       finish(-1, '\ntimed out');
     }, timeoutMs);
   });
