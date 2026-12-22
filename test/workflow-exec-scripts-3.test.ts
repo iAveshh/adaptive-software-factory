@@ -560,7 +560,9 @@ ${body}
     expect(named).not.toContain('./src/a.ts');
     expect(named).not.toContain('./src/hard.ts');
     expect(named).toContain('./src');
-    expect(r.out).toMatch(/::warning::not changed, more than one hard link: \.\/src\/a\.ts \.\/src\/hard\.ts/);
+    // The order is find's, which is the file system's own: not the same on every machine.
+    const skipped = /::warning::not changed, more than one hard link: (.*)/.exec(r.out)?.[1]?.trim().split(/\s+/).sort();
+    expect(skipped).toEqual(['./src/a.ts', './src/hard.ts']);
   });
   it('net_give: a planted link to a folder outside is never entered, so what is in it is never named', () => {
     const b = box('plant');
