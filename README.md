@@ -138,6 +138,9 @@ The full procedure, including the action pins: [`docs/onboarding.md`](docs/onboa
 
 ## Configuration
 
+Every setting, its default and where it lives (also secrets, labels and repository settings): [`docs/settings.md`](docs/settings.md).
+To see what your project set and what it still needs: `node .factory/factory.mjs settings --remote --repo <owner>/<repo>`.
+
 A complete `factory.yaml` for a TypeScript project:
 
 ```yaml
@@ -173,7 +176,7 @@ tiers:
 - `installCommand`, `testCommand` and `buildCommand` must be plain commands, without `;`, `|`, `&`, `$` or redirects.
 - The agent can run exactly those project commands. If you want it to type-check, make that part of the test or build command. It cannot run your formatter, so your own CI is what checks formatting.
 - A project that must build before it tests needs one script that does both.
-- Other languages: the commands are yours, but only a TypeScript project has been tried.
+- Other languages: Python, Go, Rust, Java (Maven) and .NET install and test on GitHub's runner by configuration alone (`acceptance/portability.md`). A whole ticket has only been run on a TypeScript project. Ruby is not supported yet.
 
 ### Agents and sign-ins
 

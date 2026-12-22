@@ -58,7 +58,7 @@ describe('installFactory: fresh repo', () => {
     expect(JSON.parse(read(d, '.factory/MANIFEST.json')).thirdParty.map((e: { name: string }) => e.name)).toEqual(['zod', 'yaml', 'picomatch']);
     expect(read(d, 'factory.yaml')).toContain('# TODO');
     // The format command is offered commented out: without it the factory formats nothing.
-    expect(read(d, 'factory.yaml')).toContain("  # formatCommand: npm run format   # optional: the factory formats the agent's changes with it\n");
+    expect(read(d, 'factory.yaml')).toContain("  # formatCommand: <your command>   # optional: the factory formats the agent's changes with it\n");
     expect(cfg.stack.formatCommand).toBeUndefined();
     expect(readFileSync(join(d, '.factory/factory.mjs')).equals(readFileSync(cli))).toBe(true);
     expect(statSync(join(d, '.factory/factory.mjs')).mode & 0o111).not.toBe(0);
@@ -382,6 +382,18 @@ describe('installFactory: review round 1', () => {
     expect(partial.warnings.join('\n')).not.toContain('pinned by tag');
     expect(read(two, '.github/workflows/factory.yml')).toContain(`actions/checkout@${sha('a')}`);
     expect(read(two, '.github/workflows/factory.yml')).toContain(`actions/setup-node@${NODE}`);
+  });
+
+  it('warns about the tag-pinned actions of this workflow only: a tool action when its tool is declared', () => {
+    const d = repo('pins3');
+    const plain = installFactory(base(d)).warnings.join('\n');
+    expect(plain).not.toContain('actions/setup-python');
+    const p = join(d, 'factory.yaml');
+    writeFileSync(p, readFileSync(p, 'utf8').replace(/^stack:\n/m, 'stack:\n  tools:\n    python: "3.12"\n'));
+    const r = installFactory(base(d));
+    expect(r.warnings.join('\n')).toContain('actions/setup-python@v7');
+    expect(r.warnings.join('\n')).not.toContain('actions/setup-java');
+    expect(read(d, '.github/workflows/factory.yml')).toContain('actions/setup-python@v7');
   });
 
   it('refuses malformed pins', () => {
@@ -1655,5 +1667,189 @@ describe('installFactory: the install remembers its answers', () => {
     const reviewed = run(['--target', d, '--pins', 'shipped']);
     expect(reviewed.status, reviewed.stderr).toBe(0);
     expect(checkoutRefs(d)).toEqual([shipped()[CHECKOUT]]);
+  });
+});
+
+describe('installFactory: stack commands come from the project', () => {
+  const stackWarnings = (w: string[]): string[] => w.filter((x) => /stack commands were guessed|stack\.testCommand/.test(x));
+
+  it('writes the detected commands, says where each came from and parses', () => {
+    const d = repo('detect-go');
+    writeFileSync(join(d, 'go.mod'), 'module x\n');
+    const r = installFactory(base(d));
+    const text = read(d, 'factory.yaml');
+    for (const line of [
+      '  language: go   #',
+      '  testCommand: go test ./...  # found from go.mod; check it\n',
+      '  buildCommand: go build ./...  # found from go.mod; check it\n',
+      '  installCommand: go mod download  # found from go.mod; check it\n',
+    ]) expect(text).toContain(line);
+    expect(stackWarnings(r.warnings)).toEqual(['factory.yaml: stack commands were guessed from go.mod; check them']);
+    expect(loadConfig(join(d, 'factory.yaml')).stack).toMatchObject({ language: 'go', testCommand: 'go test ./...' });
+    expect(text).not.toContain('  tools:');
+  });
+
+  it('names what else it saw, and omits installCommand when there is none', () => {
+    const d = repo('detect-two');
+    writeFileSync(join(d, 'pom.xml'), '<project/>');
+    writeFileSync(join(d, 'Gemfile'), '');
+    const r = installFactory(base(d));
+    expect(stackWarnings(r.warnings)).toEqual(['factory.yaml: stack commands were guessed from pom.xml (also seen: Gemfile); check them']);
+    expect(loadConfig(join(d, 'factory.yaml')).stack.installCommand).toBeUndefined();
+    expect(read(d, 'factory.yaml')).not.toContain('installCommand');
+    expect(read(d, '.github/workflows/factory.yml')).not.toContain('id: deps');
+  });
+
+  it('an unknown project gets a placeholder that validate-config refuses', async () => {
+    const { validateConfigProblems } = await import('../src/cli/stage.js');
+    const d = repo('detect-none');
+    const r = installFactory(base(d));
+    const cfg = loadConfig(join(d, 'factory.yaml'));
+    expect(cfg.stack).toMatchObject({ language: 'other', testCommand: 'factory-test-command-not-set' });
+    expect(cfg.stack.installCommand).toBeUndefined();
+    expect(cfg.stack.buildCommand).toBeUndefined();
+    expect(stackWarnings(r.warnings)).toEqual([expect.stringContaining('set stack.testCommand')]);
+    expect(validateConfigProblems(cfg)).toContain('stack.testCommand: not set yet; write the command that runs your tests');
+  });
+
+  it('the commented example commands name no tool the project may not have', () => {
+    const d = repo('detect-examples');
+    writeFileSync(join(d, 'requirements.txt'), '');
+    installFactory(base(d));
+    const text = read(d, 'factory.yaml');
+    expect(text).toContain('  # formatCommand: <your command>   # optional:');
+    expect(text).toContain('  # buildCommand: <your command>   # TODO: optional build command\n');
+    expect(text).not.toContain('npm run');
+  });
+
+  it('a Ruby project gets the placeholder, no install command, and is told why', () => {
+    const d = repo('detect-ruby');
+    writeFileSync(join(d, 'Gemfile'), '');
+    const r = installFactory(base(d));
+    const cfg = loadConfig(join(d, 'factory.yaml'));
+    expect(cfg.stack).toMatchObject({ language: 'ruby', testCommand: 'factory-test-command-not-set' });
+    expect(cfg.stack.installCommand).toBeUndefined();
+    expect(read(d, 'factory.yaml')).toContain('  testCommand: factory-test-command-not-set  # TODO:');
+    const said = r.warnings.filter((w) => w.startsWith('factory.yaml:')).join('\n');
+    expect(said).toContain('has no Bundler');
+    expect(said).not.toContain('commands were guessed');
+  });
+
+  it('warns to add pytest to the install command of a pyproject.toml that does not mention it', () => {
+    const d = repo('detect-pyproject');
+    writeFileSync(join(d, 'pyproject.toml'), '[project]\nname = "x"\n');
+    const r = installFactory(base(d));
+    expect(r.warnings).toContainEqual(expect.stringContaining('add pytest (and dev extras) to stack.installCommand'));
+  });
+
+  it('a file name with control characters cannot write a line of factory.yaml', () => {
+    const d = repo('detect-control');
+    writeFileSync(join(d, 'a\nreviewers: [mallory]\u001b.csproj'), '');
+    const r = installFactory(base(d));
+    const cfg = loadConfig(join(d, 'factory.yaml'));
+    expect(cfg.reviewers).toEqual([]);
+    expect(read(d, 'factory.yaml')).toContain('# found from areviewers: [mallory].csproj; check it');
+    for (const w of r.warnings) expect(w).not.toMatch(/[\u0000-\u001f]/);
+  });
+
+  // Needs `stack.tools` in the schema (built in the same plan, Task 2).
+  it('writes a tools block with quoted versions, which the schema accepts', () => {
+    const d = repo('detect-tools');
+    writeFileSync(join(d, 'requirements.txt'), '');
+    writeFileSync(join(d, '.python-version'), '3.10\n');
+    writeFileSync(join(d, '.nvmrc'), 'v22\n');
+    installFactory(base(d));
+    expect(read(d, 'factory.yaml')).toContain('\n  tools:\n    node: "22"\n    python: "3.10"\n');
+    expect((loadConfig(join(d, 'factory.yaml')).stack as { tools?: unknown }).tools).toEqual({ node: '22', python: '3.10' });
+  });
+
+  it('a client that uses Prettier gets factory.yaml ignored', () => {
+    const d = repo('prettier-yaml');
+    writeFileSync(join(d, '.prettierrc'), '{}');
+    installFactory(base(d));
+    expect(read(d, '.prettierignore').split('\n')).toContain('factory.yaml');
+  });
+
+  it('the last next step points to the settings command', () => {
+    const last = 'see every setting and what is still missing: node .factory/factory.mjs settings --remote --repo <owner>/<repo>';
+    const d = repo('next-settings');
+    expect(installFactory(base(d)).next.at(-1)).toBe(last);
+    expect(installFactory(base(d)).next.at(-1)).toBe(last);
+  });
+});
+
+// The deploy refuses a file git does not know, so the install says what a guessed install command leaves behind.
+describe('installFactory: what the guessed install command leaves that git does not ignore', () => {
+  const REFUSES = 'and a deploy refuses files git does not know';
+  const add = (p: string) => `add ${p} to .gitignore: the install command creates it, ${REFUSES}`;
+  const commit = (f: string) => `commit ${f}: the install command creates it, ${REFUSES}`;
+  function project(files: Record<string, string>, git = true): string {
+    const d = git ? repo('left') : mkdtempSync(join(tmp, 'left-nogit-'));
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(join(d, name, '..'), { recursive: true });
+      writeFileSync(join(d, name), text);
+    }
+    return d;
+  }
+  const left = (d: string): string[] => installFactory(base(d)).warnings.filter((w) => w.endsWith(REFUSES));
+  const PYPROJECT = { 'pyproject.toml': '# pytest\n' };
+
+  it.each<[string, Record<string, string>, string[]]>([
+    ['pip install -e .', PYPROJECT, [add('*.egg-info/')]],
+    ['pip install -e . with only the root egg-info ignored and a src folder', { ...PYPROJECT, '.gitignore': '/*.egg-info/\n', 'src/a.py': '' }, [add('*.egg-info/')]],
+    ['npm with a lock file', { 'package.json': '{}', 'package-lock.json': '{}' }, [add('node_modules/')]],
+    ['npm without a lock file', { 'package.json': '{}' }, [add('node_modules/'), commit('package-lock.json')]],
+    ['npm without a lock file, the lock file ignored: still said', { 'package.json': '{}', '.gitignore': 'node_modules/\npackage-lock.json\n' }, [commit('package-lock.json')]],
+    ['yarn', { 'package.json': '{}', 'yarn.lock': '' }, [add('node_modules/')]],
+    ['pnpm', { 'package.json': '{}', 'pnpm-lock.yaml': '' }, [add('node_modules/')]],
+    ['dotnet restore', { 'App.csproj': '' }, [add('obj/')]],
+    ['composer without a lock file', { 'composer.json': '{}' }, [add('vendor/'), commit('composer.lock')]],
+    ['composer with a lock file', { 'composer.json': '{}', 'composer.lock': '{}' }, [add('vendor/')]],
+    ['cargo without a lock file', { 'Cargo.toml': '' }, [commit('Cargo.lock')]],
+    ['cargo with a lock file', { 'Cargo.toml': '', 'Cargo.lock': '' }, []],
+    ['go', { 'go.mod': '' }, []],
+    ['requirements.txt', { 'requirements.txt': '' }, []],
+  ])('%s', (_name, files, expected) => {
+    expect(left(project(files))).toEqual(expected);
+  });
+
+  it.each<[string, Record<string, string>]>([
+    ['egg-info, also under src', { ...PYPROJECT, '.gitignore': '*.egg-info/\n', 'src/a.py': '' }],
+    ['node_modules', { 'package.json': '{}', 'package-lock.json': '{}', '.gitignore': 'node_modules/\n' }],
+    ['obj', { 'App.csproj': '', '.gitignore': '[Oo]bj/\n' }],
+    ['vendor and an ignored composer.lock', { 'composer.json': '{}', '.gitignore': '/vendor/\ncomposer.lock\n' }],
+    ['an ignored Cargo.lock', { 'Cargo.toml': '', '.gitignore': 'Cargo.lock\n' }],
+  ])('says nothing when git ignores it: %s', (_name, files) => {
+    const d = project(files);
+    expect(left(d)).toEqual([]);
+    expect(read(d, '.gitignore')).toBe(files['.gitignore']);
+  });
+
+  it('does not write a .gitignore', () => {
+    const d = project({ 'package.json': '{}' });
+    installFactory(base(d));
+    expect(existsSync(join(d, '.gitignore'))).toBe(false);
+  });
+
+  it('still says it when the target is not a git repository (git cannot answer)', () => {
+    expect(left(project({ 'App.csproj': '', '.gitignore': 'obj/\n' }, false))).toEqual([add('obj/')]);
+  });
+
+  it("does not count the installing person's own global ignore file: the runner does not have it", () => {
+    const own = mkdtempSync(join(tmp, 'global-'));
+    writeFileSync(join(own, 'ignore'), 'obj/\n');
+    writeFileSync(join(own, 'config'), `[core]\n\texcludesFile = ${join(own, 'ignore')}\n`);
+    vi.stubEnv('GIT_CONFIG_GLOBAL', join(own, 'config'));
+    try {
+      expect(left(project({ 'App.csproj': '' }))).toEqual([add('obj/')]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('says nothing with an existing factory.yaml: the command is not a guess', () => {
+    const d = project({ 'package.json': '{}' });
+    installFactory(base(d));
+    expect(left(d)).toEqual([]);
   });
 });

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { parse } from 'yaml';
 import { checkAcceptance } from '../src/acceptance/check.js';
 import { loadConfig } from '../src/config/load.js';
-import { usePipelineBundle, COMMENT, EV, ISSUE, LABELED, comments, git, pipeline, sh, toVerified } from './helpers/workflow-exec-pipeline.js';
+import { STACK_KEYS, usePipelineBundle, COMMENT, EV, ISSUE, LABELED, comments, git, pipeline, sh, toVerified } from './helpers/workflow-exec-pipeline.js';
 import type { Obj } from './helpers/workflow-exec-pipeline.js';
 
 usePipelineBundle();
@@ -258,7 +258,7 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     expect(existsSync(join(p.dir, 'SAW_EVIDENCE_TESTS'))).toBe(false);
     for (const env of dumps) {
       expect(Object.keys(env).sort()).toEqual(expect.arrayContaining(['CI', 'HOME', 'PATH']));
-      for (const k of Object.keys(env)) expect(['CI', 'HOME', 'LANG', 'PATH', 'TMPDIR'].includes(k) || k.startsWith('npm_') || k === 'NODE' || k === 'INIT_CWD' || k === 'COLOR' || k === 'EDITOR' || k === 'NODE_ENV' || k === 'PWD' || k === 'SHLVL' || k === '_', k).toBe(true);
+      for (const k of Object.keys(env)) expect(['CI', 'HOME', 'LANG', 'PATH', 'TMPDIR'].includes(k) || k.startsWith('npm_') || k === 'NODE' || k === 'INIT_CWD' || k === 'COLOR' || k === 'EDITOR' || k === 'NODE_ENV' || k === 'PWD' || k === 'SHLVL' || k === '_' || STACK_KEYS.includes(k), k).toBe(true);
       expect(JSON.stringify(env)).not.toMatch(/ghs_jobtoken|sk-ant-apikey|dep-secret-value/);
     }
 

@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
-import { lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
+import { removeTree } from '../stack/remove-tree.js';
 import { UsageError, config, parse, required } from './context.js';
 import { minimalEnv, readRedactions, runOne } from './run-tests.js';
 
@@ -139,7 +140,7 @@ export async function runFormatCmd(argv: string[]): Promise<number> {
   try {
     r = await runOne(command, minimalEnv(home), secrets, timeoutMs);
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    removeTree(home);
   }
   const output = scrubSecrets(r.output, secrets);
   if (output.trim() !== '') process.stdout.write(`${logLines(output)}\n`);

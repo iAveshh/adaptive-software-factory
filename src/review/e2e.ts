@@ -3,6 +3,7 @@ import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, writeFile
 import { join } from 'node:path';
 import { forwardedEnv, minimalEnv } from '../cli/run-tests.js';
 import { scrubSecrets } from '../evidence/scrub.js';
+import { projectShell } from '../stack/shell.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { clean, oneLine, PR_DESCRIPTION, type Finding } from './findings.js';
 import { ReviewHttpRefused } from './http.js';
@@ -128,7 +129,7 @@ export async function startApp(o: {
   let exited = false;
   let spawnError: string | undefined;
   try {
-    child = (o.spawnImpl ?? (nodeSpawn as unknown as AppSpawn))('sh', ['-c', o.cmd], { cwd: o.cwd, env, detached: true, stdio: ['ignore', fd, fd] });
+    child = (o.spawnImpl ?? (nodeSpawn as unknown as AppSpawn))(projectShell(), ['-c', o.cmd], { cwd: o.cwd, env, detached: true, stdio: ['ignore', fd, fd] });
     child.on('exit', () => { exited = true; });
     child.on('error', (e) => { exited = true; spawnError = e.message; });
   } finally {
@@ -226,7 +227,7 @@ export function runCheck(cmd: string, cwd: string, env: NodeJS.ProcessEnv, timeo
     };
     let child;
     try {
-      child = nodeSpawn('sh', ['-c', cmd], { cwd, env: env as Record<string, string>, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      child = nodeSpawn(projectShell(), ['-c', cmd], { cwd, env: env as Record<string, string>, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (e) {
       finish(-1, `spawn failed: ${(e as Error).message}`);
       return;

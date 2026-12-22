@@ -26,6 +26,15 @@ Steps:
 - [ ] **Step 3:** Remove or mark as done every "not yet seen", "not built" or "behind" note that is no longer true, and keep a short list of what is still untested and why.
 - [ ] **Step 4:** Have a different agent review the docs against the code, then open one docs pull request; the owner merges.
 
+## Any project by configuration alone (2026-12-22)
+
+| Item | State |
+|---|---|
+| Language support, project detection, `stack.tools`, `factory settings` | built, reviewed twice by Opus, seen on GitHub's runner (`acceptance/portability.md`); pull request open |
+| A real ticket on a Python project | waits for the owner: create the private repository `factory-trial-python`, give the Claude app access, set `ANTHROPIC_API_KEY`, allow Actions to create pull requests |
+| One `model` setting for all agents; stop before spending when a model needs a newer Claude Code | next, after the merge |
+| Ruby | not planned yet |
+
 ## Models: Sonnet 5.6 and Haiku 5.5 (2026-12-21)
 
 Owner decision of 2026-12-21 (`docs/decisions.md`). Merged (factory PR 22; trial PR 120): the Claude Code pin is 2.1.354, the onboarding guide names Sonnet 5.6, and the trial repository's `localModel` is `claude-sonnet-5-6`. Seen on a GitHub runner: a 3-case review-bench run (50905271348). Not yet seen: a whole factory change with Sonnet 5.6. The review bench's default model is `claude-sonnet-5-6`; past figures stay on the models they were measured on.
