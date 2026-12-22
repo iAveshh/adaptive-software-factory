@@ -187,6 +187,13 @@ describe('detectStack', () => {
     expect(detectStack(project({ 'go.mod': '', '.python-version': 'pypy3.10' }))!.tools).toBeUndefined();
   });
 
+  it('reads a broken 1 MB pyproject quickly (an unterminated string full of escaped quotes)', () => {
+    const d = project({ 'pyproject.toml': '[project]\nname = ' + '"\\'.repeat(500_000) });
+    const t0 = Date.now();
+    expect(detectStack(d)!.installCommand).toBe('python3 -m pip install -e .');
+    expect(Date.now() - t0).toBeLessThan(5_000);
+  });
+
   it('exports the placeholder and the version rule', () => {
     expect(TEST_COMMAND_UNSET).toBe('factory-test-command-not-set');
     expect(MIN_NODE_TOOL).toBe(22);

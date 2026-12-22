@@ -34,7 +34,7 @@ const TEST_NAMES = ['test', 'tests', 'testing', 'dev'];
 /** A name that can go into a command as it is. */
 const SAFE_NAME = /^[A-Za-z0-9._-]+$/;
 /** Strings, comments, brackets, `=`, newlines and bare words; commas and blanks are skipped. */
-const TOML_TOKEN = /"""[\s\S]*?(?:"""|$)|\'\'\'[\s\S]*?(?:\'\'\'|$)|"[^"\\\n]*(?:\\.[^"\\\n]*)*"|'[^'\n]*'|#[^\n]*|[\[\]{}=\n]|[^\s"'#[\]{}=,]+/g;
+const TOML_TOKEN = /"""[\s\S]*?(?:"""|$)|\'\'\'[\s\S]*?(?:\'\'\'|$)|"[^"\\\n]*(?:\\.[^"\\\n]*)*"|"[^\n]*|'[^'\n]*'|#[^\n]*|[\[\]{}=\n]|[^\s"'#[\]{}=,]+/g;
 
 /**
  * The strings of every array in a TOML text, by dotted key (`project.dependencies`). Not a TOML parser: enough to read
@@ -169,7 +169,7 @@ export function detectStack(root: string): DetectedStack | null {
     if (text('setup.py')?.includes('pytest')) return c;
     // `pip install --group` needs pip 25.1; the python3 of GitHub's ubuntu-latest has 24.0.
     const why = group === undefined
-      ? `${c.from} does not list pytest as a dependency`
+      ? `${c.from} lists pytest neither in the project dependencies nor in an extra that could be read`
       : `${c.from} has pytest in the dependency group ${group}, which needs pip 25.1 or later (GitHub's ubuntu-latest has 24.0)`;
     return { ...c, warning: `${why}: add pytest (and dev extras) to stack.installCommand` };
   };
