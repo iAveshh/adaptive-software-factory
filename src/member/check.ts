@@ -30,7 +30,6 @@ export const RELEASES = 'https://github.com/iAveshh/adaptive-software-factory/re
 export const FIRST_WITH_COMMANDS = '1.2.0';
 /** For a project whose install record cannot be read, which `factory update` refuses. */
 const REINSTALL = 'in a clone of the project: factory install --target . (then commit what it changes)';
-export const INSTALL = 'in a clone of the project: factory install --target . --harness claude-code --client <name> --owner @<you>';
 const ANOTHER = 'your factory is another version';
 const OTHER_VERSION = `${ANOTHER} than the project's`;
 

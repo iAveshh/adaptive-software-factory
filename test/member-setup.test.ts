@@ -467,7 +467,7 @@ describe('factory setup, the first run', () => {
     git(s.work, 'push', '-q', s.origin, `main:${BRANCH}`);
     const r = await setup(s);
     expect(r).toMatchObject({ code: 1, asked: [] });
-    expect(r.err).toMatch(/factory-setup\/install.*delete/);
+    expect(r.err).toMatch(OTHER_CONTENT);
     expect(writes(s)).toEqual([]);
   });
 });
@@ -544,7 +544,7 @@ const AGENT = ['--agents', 'key', '--test', 'npm test'];
 const YES = [...AGENT, '--yes', '--yes-github'];
 const BOTH = 'Make these changes and open the pull request';
 
-/** Runs `factory setup` and, at the first gh call that matches `at`, does what a signal does. */
+/** Runs `factory setup` and, at the first gh or git call that matches `at`, does what a signal does. */
 async function stopped(s: Scene, at: RegExp, say: string[]): Promise<{ code: number | undefined; err: string; left: string[] }> {
   const before = new Set(process.listeners('SIGINT'));
   let code: number | undefined;
@@ -556,7 +556,7 @@ async function stopped(s: Scene, at: RegExp, say: string[]): Promise<{ code: num
   vi.spyOn(process.stderr, 'write').mockImplementation((x) => ((err += String(x)), true));
   const run: FullRunner = async (file, args, env) => {
     const result = await fullRunner(file, args, env);
-    if (snapshot === undefined && file === 'gh' && at.test(args.join(' '))) {
+    if (snapshot === undefined && at.test(`${file} ${args.join(' ')}`)) {
       for (const h of process.listeners('SIGINT')) if (!before.has(h)) h('SIGINT');
       snapshot = err;
       left = readdirSync(join(s.dir, 'tmp'));
@@ -713,13 +713,12 @@ describe('factory setup: review findings', () => {
     expect(r.err).toContain('run `factory setup` again');
     expect(r.err).not.toContain('--fill');
     const tip = git(s.origin, 'rev-parse', BRANCH);
-    // Other answers: it says what differs, and changes nothing.
+    // Other answers: it says so, and changes nothing.
     s.set({ fail: null });
     const was = writes(s);
     const other = await setup(s, [], { say: ['', '3', '', 'y'] });
     expect(other.code).toBe(1);
-    expect(other.err).toMatch(/factory-setup\/install.*factory\.yaml.*delete/);
-    expect(other.out).toContain('anthropic-key');
+    expect(other.err).toMatch(OTHER_CONTENT);
     expect(writes(s)).toEqual(was);
     const again = await setup(s, [], { say: ['', '', '', 'y'], leaveSecret: true });
     expect(again, again.err).toMatchObject({ code: 0 });
@@ -735,7 +734,7 @@ describe('factory setup: review findings', () => {
     s.set({ fail: null, refuseReviewers: true, environments: {} });
     const r = await setup(s, [], { say: ['', '', 'node d.mjs', 'alice', 'y', 'y'] });
     expect(r.code).toBe(1);
-    expect(r.err).toContain('does not hold what I would push');
+    expect(r.err).toContain('with other content than setup would push now, so no pull request was opened');
     expect(r.out).not.toContain('Opened pull request');
   });
 
@@ -752,7 +751,7 @@ describe('factory setup: review findings', () => {
     git(s.work, 'checkout', '-q', 'main');
     const r = await setup(s);
     expect(r).toMatchObject({ code: 1, asked: [] });
-    expect(r.err).toMatch(/factory-setup\/install.*2 commits.*delete/);
+    expect(r.err).toMatch(OTHER_CONTENT);
   });
 
   it('M6: what cannot work is refused before the questions', async () => {
@@ -927,6 +926,123 @@ describe('factory setup: what a mutation must not survive', () => {
     const r = await setup(scene(), ['--test', 'make \u202Etest', '--agents', 'key', '--deploy', 'none', '--yes', '--yes-github']);
     expect(r.out).toContain('Tests:   make test');
     expect(r.out).not.toContain('\u202E');
+  });
+});
+
+/** The one message about a branch that is not what setup would push: its link and the two ways on. */
+const OTHER_CONTENT = /factory-setup\/install is on GitHub with other content.*https:\/\/github\.com\/o\/r\/tree\/factory-setup\/install.*gh api -X DELETE.*run this again.*gh pr create/;
+
+/** A branch that setup pushed, whose pull request was not opened. */
+async function leftBranch(files: Record<string, string> = NODE): Promise<Scene> {
+  const s = scene(files, { fail: ['GET repos/o/r/pulls$', 422, 'Validation Failed'] });
+  await setup(s, [], { say: ENTER });
+  s.set({ fail: null });
+  expect(s.branches()).toContain(BRANCH);
+  return s;
+}
+
+/** Changes the one commit of the left branch, so that it keeps its parent. */
+function amend(s: Scene, change: () => void): void {
+  git(s.work, 'fetch', '-q', s.origin, BRANCH);
+  git(s.work, 'checkout', '-q', '--detach', 'FETCH_HEAD');
+  change();
+  git(s.work, 'commit', '-q', '--amend', '--no-edit');
+  git(s.work, 'push', '-q', '-f', s.origin, `HEAD:${BRANCH}`);
+  git(s.work, 'checkout', '-q', 'main');
+}
+
+const evil = (s: Scene) => (): void => {
+  writeFileSync(join(s.work, 'evil.js'), 'x');
+  git(s.work, 'add', 'evil.js');
+};
+
+describe('factory setup: a left branch is taken over only when it is what setup would push', () => {
+  const changed: [string, (s: Scene) => () => void][] = [
+    ['another file, with the same factory.yaml', evil],
+    ['another file mode', (s) => () => {
+      chmodSync(join(s.work, 'factory.yaml'), 0o755);
+      git(s.work, 'add', 'factory.yaml');
+    }],
+    ['a project file that is deleted', (s) => () => git(s.work, 'rm', '-q', 'src/index.js')],
+    ['a project file that is renamed', (s) => () => git(s.work, 'mv', 'src/index.js', 'src/other.js')],
+  ];
+  it.each(changed)('%s: no pull request', async (_name, change) => {
+    const s = await leftBranch({ ...NODE, 'src/index.js': 'export const one = 1;\n' });
+    amend(s, change(s));
+    const was = writes(s);
+    const r = await setup(s, [], { say: ENTER });
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(OTHER_CONTENT);
+    expect(r.err).toContain('nothing was changed');
+    expect(r.err.trimEnd().split('\n')).toHaveLength(1);
+    // N2: the flags that give the same answers.
+    for (const flag of ['--test', '--install', '--build', '--agents', '--deploy', '--environment', '--deploy-approval label', '--deploy-secret', '--owner', '--reviewer', '--high-risk', '--client']) expect(r.err).toContain(flag);
+    expect(writes(s)).toEqual(was);
+  });
+
+  it('the default branch has moved on: refused before the questions', async () => {
+    const s = await leftBranch();
+    writeFileSync(join(s.work, 'later.txt'), 'x');
+    git(s.work, 'add', 'later.txt');
+    git(s.work, 'commit', '-qm', 'later');
+    git(s.work, 'push', '-q', s.origin, 'main');
+    const r = await setup(s);
+    expect(r).toMatchObject({ code: 1, asked: [] });
+    expect(r.err).toMatch(OTHER_CONTENT);
+  });
+
+  it('a push during the questions: no pull request', async () => {
+    const s = await leftBranch();
+    const was = writes(s).filter((w) => w.includes('/pulls ')).length;
+    let out = '';
+    let err = '';
+    vi.spyOn(process.stdout, 'write').mockImplementation((x) => ((out += String(x)), true));
+    vi.spyOn(process.stderr, 'write').mockImplementation((x) => ((err += String(x)), true));
+    const say = ['', '', ''];
+    const code = await memberMain(['setup'], {
+      cwd: s.work, host: pathToFileURL(join(s.dir, 'github')).href, cli, registry, tty: true, terminal: async () => 0,
+      line: async (q) => {
+        if (!q.startsWith('Make') && !q.startsWith('Open')) return say.shift();
+        amend(s, evil(s));
+        return 'y';
+      },
+    });
+    vi.restoreAllMocks();
+    expect(code, out).toBe(1);
+    expect(err).toMatch(OTHER_CONTENT);
+    expect(err).toContain('no pull request was opened');
+    expect(writes(s).filter((w) => w.includes('/pulls '))).toHaveLength(was);
+  });
+
+  it('N2: a pull request that was not opened after the label was chosen names --deploy-approval label', async () => {
+    const s = scene(NODE, { refuseReviewers: true, fail: ['GET repos/o/r/pulls$', 422, 'Validation Failed'] });
+    const r = await setup(s, [], { say: ['', '', 'node d.mjs', 'alice', 'y', 'y'] });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('run `factory setup` again with --deploy-approval label and give the same answers');
+    s.set({ fail: null });
+    const again = await setup(s, ['--deploy-approval', 'label'], { say: ['', '', 'node d.mjs', 'alice', 'y'] });
+    expect(again, again.err).toMatchObject({ code: 0 });
+    expect(again.out).toContain('Opened pull request #12');
+  });
+});
+
+describe('factory setup: fourth review', () => {
+  it('N3: a signal right after the push names the branch', async () => {
+    const s = scene();
+    const r = await stopped(s, /push --porcelain/, ENTER);
+    expect(r.code).toBe(130);
+    expect(r.err).toContain('the branch factory-setup/install may or may not be made');
+  });
+
+  it('N4: what makes the first run fail is on the terminal with --test too', async () => {
+    const r = await setup(scene({ Gemfile: '' }), ['--test', 'bundle exec rspec', ...YES.filter((f) => f !== '--test' && f !== 'npm test')]);
+    expect(r, r.err).toMatchObject({ code: 0 });
+    expect(r.out).toContain('Bundler');
+  });
+
+  it('a high-risk pattern that starts with ! is refused: it would match everything else', async () => {
+    const s = scene(WITH_AUTH);
+    refused(s, await setup(s, ['--high-risk', '!src/auth', ...YES]), 2, /--high-risk !src\/auth matches no file/);
   });
 });
 

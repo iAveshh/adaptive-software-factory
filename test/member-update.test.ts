@@ -410,7 +410,7 @@ describe('factory update, in the version of this program', () => {
 
   it('a project without the factory: says so, with the install line', async () => {
     const s = scene((d) => ['factory.yaml', '.factory', WF].forEach((f) => rmSync(join(d, f), { recursive: true })));
-    refused(s, await update(s), 1, /^factory is not installed here: o\/r has no factory on main; in a clone of the project: factory install --target \. --harness claude-code --client <name> --owner @<you>\n$/);
+    refused(s, await update(s), 1, /^factory is not installed here: o\/r has no factory on main; run `factory setup`\n$/);
   });
 
   it.each([

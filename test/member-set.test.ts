@@ -937,6 +937,13 @@ describe('factory settings set in a project of another factory', () => {
     expect(r.err).not.toContain('factory install');
   });
 
+  it('says `run factory setup` on a project without the factory', async () => {
+    const s = scene((d) => {
+      for (const path of ['.factory', 'factory.yaml', WF]) rmSync(join(d, path), { recursive: true });
+    });
+    refused(s, await factory(s, ['set', 'model', 'claude-sonnet-5-6']), 1, /^factory is not installed here: o\/r has no factory on main; run `factory setup`\n$/);
+  });
+
   it('refuses a project without an install', async () => {
     const s = scene((d) => rmSync(join(d, MANIFEST)));
     refused(s, await factory(s, ['set', 'model', 'claude-sonnet-5-6']), 1, /^\.factory\/MANIFEST\.json on main of o\/r is damaged or missing.*git checkout <commit> -- \.factory\/MANIFEST\.json/);

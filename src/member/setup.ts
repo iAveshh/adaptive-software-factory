@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 import picomatch from 'picomatch';
 import { stackCommandPrefixes } from '../ci/prefixes.js';
 import { onTerminal, type FullRunner, type OnTerminal } from '../cli/runner.js';
-import { plain, shownProblem } from '../cli/settings.js';
+import { plain, shellArg, shownProblem } from '../cli/settings.js';
 import { agentSecretName, hasCiAgent, type FactoryConfig } from '../config/schema.js';
 import { GhCliClient } from '../github/client.js';
 import { detectStack, TEST_COMMAND_UNSET, type DetectedStack } from '../install/detect.js';
@@ -18,7 +18,7 @@ import { askLine, Stopped } from './ask.js';
 import { inspect, ownCli, ownCliHash, WORKFLOW } from './check.js';
 import { look, make, ReviewersRefused, type Change, type Look, type Made } from './github-setup.js';
 import { api, findProject, ProjectError, trustedFile, validRepo, WrongUse, type Project } from './project.js';
-import { cloneDefault, git, needWorkflowScope, openPull, openRequest, propose, type Clone } from './propose.js';
+import { cloneDefault, commit, git, needWorkflowScope, openPull, openRequest, propose, type Clone } from './propose.js';
 import { code, fenced, GUARDED, installedFactory, judge, say } from './rewrite.js';
 import { atStop } from './temp.js';
 
@@ -42,6 +42,7 @@ type Runs = Answers['runs'];
 
 const BRANCH = 'factory-setup/install';
 const TITLE = 'factory: set up';
+const NOTE = '`factory setup` wrote this.';
 const FORM = '.github/ISSUE_TEMPLATE/factory-change.yml';
 const KEY_PAGE = 'https://console.anthropic.com/settings/keys';
 /** GitHub's limit for an environment. */
@@ -174,10 +175,12 @@ async function commands(x: Context, found: DetectedStack | null): Promise<Stack 
     { testCommand, ...(installCommand === undefined ? {} : { installCommand }), ...(buildCommand === undefined ? {} : { buildCommand }) });
   if (detected === undefined) {
     let command = test;
+    const why = lacks(found);
+    const warned = why === undefined ? '' : `  ! ${plain(why)}`;
+    if (command !== undefined && warned !== '') say(warned);
     if (command === undefined) {
       if (x.flags.yes === true) throw new WrongUse("I could not tell how this project's tests are run: add --test <command>");
-      const why = lacks(found);
-      say(`I could not tell how this project's tests are run.${why === undefined ? '' : `\n  ! ${plain(why)}`}`);
+      say(`I could not tell how this project's tests are run.${warned === '' ? '' : `\n${warned}`}`);
       command = await typedCommand(x, 'Command that runs all its tests', 'testCommand', undefined, '--test <command>');
       if (command === undefined) throw new ProjectError('no test command, so nothing was changed: the factory runs your tests on every change');
     }
@@ -403,33 +406,38 @@ async function prepare(x: Context, owner: string, answers: Answers): Promise<Pre
 
 // ---------- a branch that setup left ----------
 
-interface Held { commits: number; files: Map<string, string> }
-
-/** What the branch adds to the default branch: the commits, and each file's blob. */
-async function held(x: Context): Promise<Held> {
-  const answer = await api(`repos/${x.p.repo}/compare/${encodeURIComponent(x.p.defaultBranch)}...${BRANCH}`, x.p.repo, x.run) as { ahead_by?: unknown; files?: { filename?: unknown; sha?: unknown }[] } | undefined;
-  if (typeof answer?.ahead_by !== 'number' || !Array.isArray(answer.files)) throw new ProjectError(`could not read the branch ${BRANCH} of ${x.p.repo}`);
-  return { commits: answer.ahead_by, files: new Map(answer.files.map((f) => [String(f.filename), String(f.sha)])) };
+/** The commit the branch is at; undefined when there is no branch. */
+async function branchHead(x: Context): Promise<string | undefined> {
+  const answer = await api(`repos/${x.p.repo}/branches/${encodeURIComponent(BRANCH)}`, x.p.repo, x.run) as { commit?: { sha?: unknown } } | undefined;
+  if (answer === undefined) return undefined;
+  if (typeof answer.commit?.sha !== 'string') throw new ProjectError(`could not read the branch ${BRANCH} of ${x.p.repo}`);
+  return answer.commit.sha;
 }
 
-const deleteBranch = (x: Context): string => `delete it with \`gh api -X DELETE repos/${x.p.repo}/git/refs/heads/${BRANCH}\`, then run this again`;
+interface Left { sha: string; tree: string; parents: string[] }
 
-/** Refuses a branch that is not exactly what would be pushed now, and says what differs. */
-async function sameAsBranch(x: Context, branch: Held, prepared: Prepared): Promise<void> {
-  const written = prepared.installed.written;
-  const ids = (await git(x.run, prepared.clone.dir, ['hash-object', '--', ...written])).stdout.split('\n');
-  const ours = new Map(written.map((f, i) => [f, ids[i]!]));
-  const differs = [...new Set([...ours.keys(), ...branch.files.keys()])].filter((f) => ours.get(f) !== branch.files.get(f));
-  if (differs.length === 0) return;
-  const theirs = branch.files.get('factory.yaml');
-  if (differs.includes('factory.yaml') && theirs !== undefined) {
-    const blob = await api(`repos/${x.p.repo}/git/blobs/${theirs}`, x.p.repo, x.run) as { content?: unknown } | undefined;
-    const lines = Buffer.from(String(blob?.content ?? ''), 'base64').toString('utf8').split('\n');
-    const now = prepared.yaml.split('\n');
-    const only = (a: string[], b: string[], mark: string): string[] => a.filter((l) => !b.includes(l)).slice(0, 8).map((l) => `  ${mark} ${shownProblem(l)}`);
-    say(`\nfactory.yaml, the branch (-) and your answers (+):\n${[...only(lines, now, '-'), ...only(now, lines, '+')].join('\n')}`);
-  }
-  throw new ProjectError(`the branch ${BRANCH} is on GitHub and does not hold what I would push, so nothing was changed. Differs: ${differs.slice(0, 8).map(plain).join(', ')}. Run this again with the answers you gave then, or ${deleteBranch(x)}`);
+async function leftCommit(x: Context, sha: string): Promise<Left> {
+  const answer = await api(`repos/${x.p.repo}/git/commits/${sha}`, x.p.repo, x.run) as { tree?: { sha?: unknown }; parents?: { sha?: unknown }[] } | undefined;
+  if (typeof answer?.tree?.sha !== 'string' || !Array.isArray(answer.parents)) throw new ProjectError(`could not read the branch ${BRANCH} of ${x.p.repo}`);
+  return { sha, tree: answer.tree.sha, parents: answer.parents.map((c) => String(c.sha)) };
+}
+
+/** `so`: what did not happen. */
+function otherContent(x: Context, so: 'nothing was changed' | 'no pull request was opened'): ProjectError {
+  const { repo, defaultBranch } = x.p;
+  return new ProjectError(`the branch ${BRANCH} is on GitHub with other content than setup would push now, so ${so}: https://github.com/${repo}/tree/${BRANCH} . `
+    + `Delete it with \`gh api -X DELETE repos/${repo}/git/refs/heads/${BRANCH}\` and run this again, or open its pull request by hand with \`gh pr create --repo ${repo} --base ${shellArg(defaultBranch)} --head ${BRANCH} --fill\`. `
+    + 'The same answers can be given by flag: --client, --test, --install, --build, --agents, --deploy, --environment, --deploy-approval label (when a label approves the deploys), --deploy-secret, --owner, --reviewer, --high-risk');
+}
+
+const onTop = (left: Left, sha: string): boolean => left.parents.length === 1 && left.parents[0] === sha;
+
+/** Makes the commit that would be pushed, and refuses a branch whose commit has another parent or other files. */
+async function sameAsBranch(x: Context, left: Left, prepared: Prepared, so: Parameters<typeof otherContent>[1]): Promise<void> {
+  const { clone } = prepared;
+  await commit(x.p, clone, { title: TITLE, note: NOTE, files: prepared.installed.written }, x.run);
+  const tree = (await git(x.run, clone.dir, ['rev-parse', 'HEAD^{tree}'])).stdout.trim();
+  if (!onTop(left, clone.sha) || left.tree !== tree) throw otherContent(x, so);
 }
 
 // ---------- GitHub ----------
@@ -628,19 +636,18 @@ async function first(x: Context): Promise<number> {
   const { p, flags } = x;
   const dry = flags['dry-run'] === true;
   /** A branch of an earlier run whose pull request was not opened. */
-  let branch: Held | undefined;
+  let branch: Left | undefined;
   if (!dry) {
     const pull = await openPull(p, BRANCH, x.run);
     if (pull !== undefined) {
       say(`Pull request #${pull.number} already sets up the factory: ${pull.url}\nMerge it, then ${finish(x)}.`);
       return 0;
     }
-    if (await api(`repos/${p.repo}/branches/${encodeURIComponent(BRANCH)}`, p.repo, x.run) !== undefined) {
-      branch = await held(x);
-      if (branch.commits !== 1 || !branch.files.has('factory.yaml')) {
-        const what = branch.commits !== 1 ? `it holds ${branch.commits} commits of its own` : 'it has no factory.yaml of its own';
-        throw new ProjectError(`the branch ${BRANCH} is on GitHub with no open pull request, and it is not what setup pushes (${what}): ${deleteBranch(x)}`);
-      }
+    const sha = await branchHead(x);
+    if (sha !== undefined) {
+      branch = await leftCommit(x, sha);
+      // Said before the questions: with another parent no answer can make it the same.
+      if (!onTop(branch, p.sha)) throw otherContent(x, 'nothing was changed');
     }
     await needWorkflowScope(x.run);
   }
@@ -660,7 +667,7 @@ async function first(x: Context): Promise<number> {
     look1.remove();
   }
   say(`Setting up the factory in ${p.repo}, branch ${plain(p.defaultBranch)}.\n`);
-  if (branch !== undefined) say(`The branch ${BRANCH} is on GitHub with no pull request. I open it if it holds what your answers give.\n`);
+  if (branch !== undefined) say(`The branch ${BRANCH} is on GitHub with no pull request. I open its pull request if it holds what your answers give.\n`);
   const stack = await commands(x, found);
   const runs = await whoRuns(x);
   if (runs === 'licence') say("One person's subscription then pays for every run. Before you go on: run `claude setup-token` in another terminal. At the end gh asks for the token it prints.");
@@ -693,7 +700,7 @@ async function first(x: Context): Promise<number> {
 
   let prepared = await prepare(x, owner, answers);
   try {
-    if (branch !== undefined) await sameAsBranch(x, branch, prepared);
+    if (branch !== undefined) await sameAsBranch(x, branch, prepared, 'nothing was changed');
     let settings = await look(p, prepared.cfg, x.run, { rule: false });
     say(`\nI name ${plain(owner)} as the owner of the factory's files (--owner names someone else).`);
     if (answers.deploy !== null) say(`Deploy command: ${shownProblem(answers.deploy.command)} (GitHub environment ${plain(environment)})`);
@@ -728,7 +735,7 @@ async function first(x: Context): Promise<number> {
       prepared.clone.remove();
       prepared = await prepare(x, owner, answers);
       // A branch that is there is opened as it is, so it must hold this approval too.
-      if (branch !== undefined) await sameAsBranch(x, branch, prepared);
+      if (branch !== undefined) await sameAsBranch(x, branch, prepared, 'no pull request was opened');
       settings = await look(p, prepared.cfg, x.run, { rule: false });
       done = await apply(x, settings.changes);
       done.made = [...made, ...done.made];
@@ -743,10 +750,24 @@ async function first(x: Context): Promise<number> {
     const fixed = stack?.installCommand !== undefined && found?.testCommand !== TEST_COMMAND_UNSET && stack.installCommand !== found?.installCommand;
     const body = pullText({ warning: fixed ? undefined : lacks(found), answers, cfg: prepared.cfg, installed: prepared.installed, owner, paths, missing, unread, found: settings, done, admin: x.admin });
     const progress = writing(x);
-    const pull = { branch: BRANCH, title: TITLE, body, again: 'run `factory setup` again and give the same answers: it opens it' };
-    const url = branch !== undefined
-      ? await openRequest(p, pull, x.run)
-      : await propose(p, prepared.clone, { ...pull, note: '`factory setup` wrote this.', files: prepared.installed.written, pushed: () => { progress.pushed = true; } }, x.run);
+    // The label may have been chosen after GitHub refused the reviewers, which a next run does not ask.
+    const flag = answers.deploy?.approval === 'label' ? ' with --deploy-approval label' : '';
+    const pull = { branch: BRANCH, title: TITLE, body, again: `run \`factory setup\` again${flag} and give the same answers: it opens it` };
+    let url: string;
+    if (branch !== undefined) {
+      // It may have changed during the questions.
+      if (await branchHead(x) !== branch.sha) throw otherContent(x, 'no pull request was opened');
+      progress.pushed = true;
+      url = await openRequest(p, pull, x.run);
+    } else {
+      // A signal may come when the push has landed and git has not ended.
+      progress.now = `the branch ${BRANCH}`;
+      const pushed = (): void => {
+        progress.pushed = true;
+        delete progress.now;
+      };
+      url = await propose(p, prepared.clone, { ...pull, note: NOTE, files: prepared.installed.written, pushed }, x.run);
+    }
     const number = /\/(\d+)$/.exec(url)?.[1];
     say(`\nOpened pull request${number === undefined ? '' : ` #${number}`}: ${url}`);
     await sayChecks(x);

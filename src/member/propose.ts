@@ -87,11 +87,11 @@ async function identity(p: Project, run: FullRunner): Promise<{ config: string[]
 }
 
 /**
- * One commit of every change in the clone, one push, one pull request; its address. Never a force push.
- * `note` is the text of the commit. GitHub reads a commit's text as it is (`Fixes #1`, `[skip ci]`), so it holds only
- * words of this program: no release note, no value and not the pull request's body.
+ * One commit of every change in the clone. `note` is the text of the commit. GitHub reads a commit's text as it is
+ * (`Fixes #1`, `[skip ci]`), so it holds only words of this program: no release note, no value and not the pull
+ * request's body.
  */
-export async function propose(p: Project, c: Clone, o: { branch: string; title: string; note: string; body: string; files: string[]; again?: string; pushed?: () => void }, run: FullRunner): Promise<string> {
+export async function commit(p: Project, c: Clone, o: { title: string; note: string; files: string[] }, run: FullRunner): Promise<void> {
   const added = await git(run, c.dir, ['add', '-f', '--', ...o.files]);
   if (added.exitCode !== 0) throw new ProjectError(`could not add the files: ${lastLine(added.stderr)}`);
   const who = await identity(p, run);
@@ -99,7 +99,11 @@ export async function propose(p: Project, c: Clone, o: { branch: string; title: 
   if (made.exitCode !== 0) throw new ProjectError(`could not commit, so nothing was pushed: ${lastLine(made.stderr)}`);
   const held = (await git(run, c.dir, ['diff-tree', '-r', '-z', '--name-only', '--no-commit-id', c.sha, 'HEAD'])).stdout.split('\0').filter((f) => f !== '');
   if (JSON.stringify(held.sort()) !== JSON.stringify([...o.files].sort())) throw new ProjectError('the commit does not hold exactly the files that were written, so nothing was pushed');
+}
 
+/** The commit, one push, one pull request; its address. Never a force push. */
+export async function propose(p: Project, c: Clone, o: { branch: string; title: string; note: string; body: string; files: string[]; again?: string; pushed?: () => void }, run: FullRunner): Promise<string> {
+  await commit(p, c, o, run);
   const pushed = await git(run, c.dir, [...signIn(), 'push', '--porcelain', 'origin', `HEAD:refs/heads/${o.branch}`]);
   const open = `gh pr create --repo ${p.repo} --base ${shellArg(p.defaultBranch)} --head ${o.branch} --fill`;
   if (pushed.exitCode !== 0) {

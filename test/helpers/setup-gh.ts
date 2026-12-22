@@ -74,11 +74,9 @@ if ((m = /^collaborators\\/([^/]+)\\/permission$/.exec(p))) {
   if (s.writers.includes(login)) return answer({ permission: 'write', user: { type: 'User' } });
   return s.readers.includes(login) ? answer({ permission: 'read', user: { type: 'User' } }) : missing();
 }
-if ((m = /^compare\\/(.+)\\.\\.\\.(.+)$/.exec(p))) {
-  const [base, head] = [decodeURIComponent(m[1]), decodeURIComponent(m[2])];
-  const out = (...a) => git(...a).stdout.toString().trim();
-  const files = out('diff-tree', '-r', '--no-renames', out('merge-base', base, head), head).split('\\n').filter(Boolean).map((l) => ({ sha: l.split(' ')[3], filename: l.split('\\t')[1] }));
-  return answer({ ahead_by: Number(out('rev-list', '--count', base + '..' + head)), files });
+if ((m = /^git\\/commits\\/([0-9a-f]+)$/.exec(p))) {
+  const [tree, ...parents] = git('log', '-1', '--format=%T %P', m[1]).stdout.toString().trim().split(' ');
+  return answer({ sha: m[1], tree: { sha: tree }, parents: parents.map((sha) => ({ sha })) });
 }
 if (p === 'collaborators') return answer([s.writers.map((login) => ({ login, type: 'User', permissions: { push: true } }))]);
 if (p === 'actions/secrets') return s.admin ? names(s.secrets) : missing();
