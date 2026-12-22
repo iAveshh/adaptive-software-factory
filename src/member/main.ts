@@ -1,7 +1,7 @@
 // The `factory` command on a member's computer. The factory it runs comes from the default branch, not the checkout.
 // That factory's `run-tests` and `run-format` run the project's own commands, by design.
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { constants, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -11,16 +11,18 @@ import { plain } from '../cli/settings.js';
 import { SUBCOMMANDS } from '../cli/subcommands.js';
 import { FACTORY_VERSION } from '../version.js';
 import { exitCode, inspect, render } from './check.js';
-import { checkoutRoot, checkDefaultBranch, findProject, ProjectError, trustedFile, validRepo, type Runner } from './project.js';
+import { checkoutRoot, checkDefaultBranch, findProject, originRepo, ProjectError, trustedFile, validRepo, type Runner } from './project.js';
 
 const CLI_PATH = '.factory/factory.mjs';
 
-const NOT_AVAILABLE = '(not available yet)';
+const notYet = (instead: string): string => `not available yet; until then, in a clone: factory install --target .${instead}`;
+/** What to do while a command is not built. */
+const NOT_YET: Record<string, string> = { setup: notYet(' --harness claude-code --client <name> --owner @<you>'), update: notYet('') };
 const COMMANDS: [string, string][] = [
-  ['setup', `set up the factory in a project ${NOT_AVAILABLE}`],
+  ['setup', `set up the factory in a project (${NOT_YET['setup']})`],
   ['check', 'list what is missing or wrong in a project, and the fix'],
   ['settings', "show the settings of the project's factory.yaml"],
-  ['update', `update the factory in a project ${NOT_AVAILABLE}`],
+  ['update', `update the factory in a project (${NOT_YET['update']})`],
   ['run', 'run the next stage of a change on this computer'],
 ];
 
@@ -87,6 +89,20 @@ async function runTrusted(argv: string[], cwd: string, run: Runner): Promise<num
   }
 }
 
+/** `factory settings`: the factory.yaml at the top of the checkout; with --remote, the repository of origin. */
+async function settings(argv: string[], cwd: string, run: Runner): Promise<number> {
+  if (argv.includes('--markdown')) return main(argv);
+  const root = await checkoutRoot(cwd, run);
+  const extra: string[] = [];
+  if (!argv.some((a) => a === '--config' || a.startsWith('--config='))) {
+    const config = root === undefined ? undefined : join(root, 'factory.yaml');
+    if (config === undefined || !existsSync(config)) throw new ProjectError('this folder has no factory.yaml: go to your project, or pass --config <file>');
+    extra.push('--config', config);
+  }
+  if (argv.includes('--remote') && !argv.some(isRepo) && root !== undefined) extra.push('--repo', await originRepo(root, run));
+  return main([...argv, ...extra]);
+}
+
 const CHECK_USAGE = 'usage: factory check [--repo <owner>/<name>] [--json]';
 
 /** `factory check`; undefined for wrong use. */
@@ -126,12 +142,8 @@ export async function memberMain(argv: string[], deps: { run?: Runner; cwd?: str
     // The factory would take the last one, not the one checked here.
     if (command === 'run') return rest.filter(isRepo).length > 1 ? usage('give --repo once') : await runTrusted(rest, cwd, run);
     if (command === 'check') return await check(rest, cwd, run) ?? usage(CHECK_USAGE);
-    if (command === 'settings') {
-      if (rest.some((a) => a === '--config' || a.startsWith('--config='))) return await main(argv);
-      const root = await checkoutRoot(cwd, run);
-      return await main(root === undefined ? argv : [...argv, '--config', join(root, 'factory.yaml')]);
-    }
-    if (COMMANDS.some(([name]) => name === command)) return usage(`factory ${command} is not available yet`);
+    if (command === 'settings') return await settings(argv, cwd, run);
+    if (Object.hasOwn(NOT_YET, command)) return usage(`factory ${command} is ${NOT_YET[command]!}`);
     if (SUBCOMMANDS.some((s) => s.split(' ').every((part, i) => argv[i] === part))) return await main(argv);
     return usage('usage: factory <command> [options]; factory --help lists the commands');
   } catch (e) {

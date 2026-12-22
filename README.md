@@ -75,9 +75,17 @@ Every change gets a tier from the paths it touches and its labels. The agent can
 - One agent sign-in (see [Agents and sign-ins](#agents-and-sign-ins)).
 - For the strongest gates: branch protection on the default branch and a GitHub environment with required reviewers. Some plans do not offer these on private repositories.
 
-### 1. Build the factory
+### 1. Get the factory
 
-From a checkout of this repository:
+The way in is the release package, which needs no copy of this repository. It is available from the first release; **none exists yet**:
+
+```bash
+npm install -g https://github.com/iAveshh/adaptive-software-factory/releases/download/v<version>/factory-<version>.tgz
+```
+
+It gives the `factory` command: write `factory` where the steps below write `node dist/factory.mjs`. How to check the download: [`docs/onboarding.md`](docs/onboarding.md#from-a-release).
+
+Until the first release, build it in a checkout of this repository:
 
 ```bash
 npm ci

@@ -1,6 +1,8 @@
 # Onboarding a client
 
-Consultant-side procedure. `factory install` runs from the factory repo against a checkout of the client repo; the generated workflow never calls it.
+Consultant-side procedure. `factory install` runs against a checkout of the client repo; the generated workflow never calls it.
+
+The way in is the release package, which gives the `factory` command ([From a release](#from-a-release)). It is available from the first release, and none exists yet. Until then, run it from a checkout of this repository ([From this repository](#from-this-repository)).
 
 ## Prerequisites
 
@@ -107,9 +109,9 @@ The approval counts only when it was given after the current code was verified. 
 
 ### From a release
 
-Each version has a release on this repository with one package file, so you need no copy of the repository. It needs Node 22 or later. Install it once per computer; the command is then `factory`, which takes the arguments shown below for `node dist/factory.mjs`. Releases start with 1.1.0.
+Each version has a release on this repository with one package file, so you need no copy of the repository. It needs Node 22 or later. Install it once per computer; the command is then `factory`, which takes the arguments shown below for `node dist/factory.mjs`. Releases start with 1.1.0; none exists yet.
 
-`factory --help` lists the commands. Two of them differ from `node dist/factory.mjs`: `factory settings` reads the `factory.yaml` at the top of your checkout, and `factory run` does not start the factory of your checkout. It reads `.factory/factory.mjs` from the project's default branch with your `gh`, and runs that. It stops when `codeHost.defaultBranch` in your checkout's `factory.yaml` is not the project's default branch on GitHub, or when a tag or local branch has the name `origin/<default branch>`. The factory it starts still runs the project's own commands on the change's code (install, tests, formatter), by design. In a clone of a fork `factory run` needs `--repo <owner>/<name>` with the fork's name, because a fork's default branch is not the project's trusted code.
+`factory --help` lists the commands. Two of them differ from `node dist/factory.mjs`: `factory settings` reads the `factory.yaml` at the top of your checkout (with `--remote` it takes the repository from `origin`, unless you give `--repo`), and `factory run` does not start the factory of your checkout. It reads `.factory/factory.mjs` from the project's default branch with your `gh`, and runs that. It stops when `codeHost.defaultBranch` in your checkout's `factory.yaml` is not the project's default branch on GitHub, or when a tag or local branch has the name `origin/<default branch>`. The factory it starts still runs the project's own commands on the change's code (install, tests, formatter), by design. In a clone of a fork `factory run` needs `--repo <owner>/<name>` with the fork's name, because a fork's default branch is not the project's trusted code.
 
 Short, which checks nothing:
 
@@ -763,7 +765,7 @@ The command refuses to start when your `.factory/factory.mjs` or `factory.yaml` 
 
 A licence run of a Jira ticket on Windows 11 with Git for Windows worked end to end on 2026-12-21 (`acceptance/jira.md`), with these set-up steps. The factory does not do them for you yet (handoff, "Windows local runs").
 
-- **Line endings.** Git for Windows sets `core.autocrlf` to true by default. Clone with `git clone -c core.autocrlf=false ...`. In an existing clone, run `git config core.autocrlf false`, delete `.factory/factory.mjs` and `factory.yaml`, then run `git checkout -- .factory/factory.mjs factory.yaml`. With `true`, `.factory/factory.mjs` and `factory.yaml` get CRLF line endings, and the command refuses to start with "update your checkout: the factory on <default branch> changed".
+- **Line endings.** Git for Windows sets `core.autocrlf` to true by default, so checked-out files get CRLF line endings. `factory run` (the release command) accepts this: it runs the default branch's `.factory/factory.mjs`, and takes a `factory.yaml` with CRLF endings as the same file. `node .factory/factory.mjs run` takes such a `factory.yaml` too, but not such a `factory.mjs`: it refuses to start with "update your checkout: the factory on <default branch> changed". For it, clone with `git clone -c core.autocrlf=false ...`; in an existing clone, run `git config core.autocrlf false`, delete `.factory/factory.mjs` and `factory.yaml`, then run `git checkout -- .factory/factory.mjs factory.yaml`.
 - **Stay on the default branch.** Keep your checkout on the default branch. The command makes its own worktree on `factory/<id>`, and git refuses when your checkout already has that branch ("is already used by worktree").
 - **`sh` on the PATH.** The install command and the app start run through `sh`. By default Git for Windows puts only `Git\cmd` on the PATH, so add `C:\Program Files\Git\bin` for the factory process. Without it the install fails with "spawn sh ENOENT", which the review records as a high finding against the change.
 - **No path conversion.** Set `MSYS_NO_PATHCONV=1` for the factory process. Without it Git Bash rewrites the reviewer's request paths (`/version` becomes `C:/Program Files/Git/version`) and no request reaches the app. It reaches the reviewer only: the install, the app start and `aiReview.e2e.command` get a minimal environment without it.
@@ -839,7 +841,9 @@ For a maintainer of the factory.
 2. After the merge, start the `ci` workflow by hand on `main` (it then runs all tests) and wait until it is green.
 3. Tag that commit `v<version>` and push the tag. The `release` workflow checks the same things, tests, packs, attests the file and publishes the release. It never overwrites a release.
 
-A tag runs the release workflow of its own commit, so only a tag rule in the repository's settings stops a person who may push tags. Set that rule before the first release.
+A tag runs the release workflow of its own commit, so only the repository's settings stop a person who may push tags. Before the first release, set a tag rule for `v*` (only the owner creates, moves or deletes) and turn on immutable releases.
+
+When a release run fails: if only the green `ci` run on `main` was missing, get it green, then re-run the failed release run. Otherwise, correct the cause on `main` and release under a new version.
 
 ## Updating
 

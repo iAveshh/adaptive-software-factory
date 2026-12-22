@@ -128,7 +128,8 @@ describe('factory: help and version', () => {
       const r = await member(argv);
       expect(r.code).toBe(0);
       expect(commandLines(r.out), argv.join()).toEqual(['setup', 'check', 'settings', 'update', 'run']);
-      for (const name of ['setup', 'update']) expect(r.out).toMatch(new RegExp(`^ {2}${name} .*\\(not available yet\\)`, 'm'));
+      expect(r.out).toMatch(/^ {2}setup .*\(not available yet; until then, in a clone: factory install --target \. --harness claude-code --client <name> --owner @<you>\)$/m);
+      expect(r.out).toMatch(/^ {2}update .*\(not available yet; until then, in a clone: factory install --target \.\)$/m);
       for (const name of ['check', 'settings', 'run']) expect(r.out).not.toMatch(new RegExp(`^ {2}${name} .*not available`, 'm'));
       expect(r.out).not.toContain('evidence write');
     }
@@ -151,6 +152,11 @@ describe('factory: help and version', () => {
     }
     expect(main).not.toHaveBeenCalled();
   });
+
+  it('setup and update say what to do until then', async () => {
+    expect((await member(['setup'])).err).toBe('factory setup is not available yet; until then, in a clone: factory install --target . --harness claude-code --client <name> --owner @<you>\n');
+    expect((await member(['update'])).err).toBe('factory update is not available yet; until then, in a clone: factory install --target .\n');
+  });
 });
 
 describe('factory: the subcommands of .factory/factory.mjs', () => {
@@ -163,14 +169,34 @@ describe('factory: the subcommands of .factory/factory.mjs', () => {
   });
 
   it('settings reads the factory.yaml at the top of the checkout, also from a subfolder', async () => {
-    const s = scene();
+    const s = scene({ 'factory.yaml': 'x: 1\n' });
     mkdirSync(join(s.work, 'a', 'b'), { recursive: true });
     await member(['settings', '--all'], { cwd: join(s.work, 'a', 'b') });
     expect(main).toHaveBeenLastCalledWith(['settings', '--all', '--config', join(s.work, 'factory.yaml')]);
     await member(['settings', '--config', 'other.yaml'], { cwd: s.work });
     expect(main).toHaveBeenLastCalledWith(['settings', '--config', 'other.yaml']);
-    await member(['settings'], { cwd: root });
-    expect(main).toHaveBeenLastCalledWith(['settings']);
+    await member(['settings', '--markdown'], { cwd: root });
+    expect(main).toHaveBeenLastCalledWith(['settings', '--markdown']);
+  });
+
+  it('settings outside a project says so in one line', async () => {
+    for (const cwd of [root, scene().work]) {
+      const r = await member(['settings'], { cwd });
+      expect(r).toEqual({ code: 1, out: '', err: 'this folder has no factory.yaml: go to your project, or pass --config <file>\n' });
+    }
+    expect(main).not.toHaveBeenCalled();
+  });
+
+  it('settings --remote takes the repository from origin; --repo wins', async () => {
+    const s = scene({ 'factory.yaml': 'x: 1\n' });
+    const config = join(s.work, 'factory.yaml');
+    git(s.work, 'remote', 'set-url', 'origin', 'https://github.com/o/r.git');
+    await member(['settings', '--remote'], { cwd: s.work });
+    expect(main).toHaveBeenLastCalledWith(['settings', '--remote', '--config', config, '--repo', 'o/r']);
+    for (const given of [['--repo', 'a/b'], ['--repo=a/b']]) {
+      await member(['settings', '--remote', ...given], { cwd: s.work });
+      expect(main).toHaveBeenLastCalledWith(['settings', '--remote', ...given, '--config', config]);
+    }
   });
 });
 

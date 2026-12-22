@@ -1246,6 +1246,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
     }
   }
   result.next.push('see every setting and what is still missing: node .factory/factory.mjs settings --remote --repo <owner>/<repo>');
+  result.next.push('commit these files, merge them to the default branch, then run `factory check`');
   return result;
 }
 

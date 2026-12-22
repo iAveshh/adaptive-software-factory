@@ -1953,11 +1953,11 @@ describe('installFactory: stack commands come from the project', () => {
     expect(read(d, '.prettierignore').split('\n')).toContain('factory.yaml');
   });
 
-  it('the last next step points to the settings command', () => {
-    const last = 'see every setting and what is still missing: node .factory/factory.mjs settings --remote --repo <owner>/<repo>';
+  it('the next steps end with the settings command, then commit, merge and check', () => {
+    const last = ['see every setting and what is still missing: node .factory/factory.mjs settings --remote --repo <owner>/<repo>', 'commit these files, merge them to the default branch, then run `factory check`'];
     const d = repo('next-settings');
-    expect(installFactory(base(d)).next.at(-1)).toBe(last);
-    expect(installFactory(base(d)).next.at(-1)).toBe(last);
+    expect(installFactory(base(d)).next.slice(-2)).toEqual(last);
+    expect(installFactory(base(d)).next.slice(-2)).toEqual(last);
   });
 });
 
