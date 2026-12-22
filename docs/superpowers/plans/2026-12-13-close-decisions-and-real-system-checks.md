@@ -39,29 +39,32 @@ The owner asked for this on 2026-12-22: once the other work is closed, create a 
 
 ### What carries the old name (read from the code on 2026-12-22, `main` at 3311cc8)
 
-The new names are proposals. Take the list again from the code when the work starts.
+**Naming rule (owner, 2026-12-22):** the factory is called **zenith-forge**; its elements are named "like `forge-**`", and the owner is open to another suggestion. Our reading: the repository and the package say zenith-forge; labels, comments, branches, files, skills and bots say `forge`. Two exceptions are proposed, not decided (question 3): the command on a computer, and the environment variables, because Atlassian's own command line tool is also called `forge` and reads variables such as `FORGE_API_TOKEN` (Foundry, a developer tool, has a `forge` command too), and our clients may use Jira.
+
+The single names below follow that rule as proposals. Take the list again from the code when the work starts.
 
 | What | Today | Proposed |
 |---|---|---|
 | Repository | `iAveshh/adaptive-software-factory` | `iAveshh/zenith-forge` |
 | Package, release file | `adaptive-software-factory`, `factory-<version>.tgz` | `zenith-forge`, `zenith-forge-<version>.tgz` |
-| Command | `factory` | `zenith-forge` (question 3) |
+| Command | `factory` | `zforge` (question 3) |
 | Release address in the code | `src/member/check.ts`; with batch 3 also the repository and signing workflow in `src/member/release.ts` | the new repository |
-| Labels | `factory`, `factory:local`, `factory:spec-approved`, `factory:plan-approved`, `factory:deploy-approved`, `factory:ai-review-override` | `zenith-forge`, `zenith-forge:*` |
-| Comment commands | `/factory`, `/factory fix`, `/factory revise`, `/factory update` (`/decide` and `/dismiss` have no name in them) | `/zenith-forge ...` |
-| Branches | `factory/<id>`; with batch 3 also `factory-settings/*` | `zenith-forge/<id>`, `zenith-forge-settings/*` |
-| Bot that commits | `factory-bot` and its e-mail `factory-bot@users.noreply.github.com` | `zenith-forge-bot`, with an address that is not another person's GitHub login |
-| Hidden comment markers | `<!-- factory:... -->` | `<!-- zenith-forge:... -->` |
-| Commit trailers | `Factory-Verified-Code`, `Factory-Local-Run`, `Factory-Ticket-Sig`, `Factory-Command-Handled`, `Factory-Evidence-Changed`, `Factory-Ci-Fix` | `Zenith-Forge-*` |
-| Installed files | `factory.yaml`, `.factory/` (with `factory.mjs`), `factory-evidence/`, `factory-packs/`, the reserved folder `factory-work/`, `.github/workflows/factory.yml`, `.github/ISSUE_TEMPLATE/factory-change.yml`, the `adaptive-factory` blocks in `CODEOWNERS`, `.prettierignore` and the agent files | the same with `zenith-forge` |
-| Workflow | name `factory`, concurrency groups `factory/<id>` and `factory-jira/<id>` | `zenith-forge` |
-| Skills | `factory-intake`, `-plan`, `-build`, `-verify`, `-review`, `-second-look`, `-checkpoint`, `-deploy` | `zenith-forge-*` |
-| Status app | `factory-status` | `zenith-forge-status` |
-| Status app tools | `factory_overview`, `factory_waiting`, `factory_change`, `factory_in_flight` | `zenith_forge_*` |
-| Texts that code matches on | commit subjects `factory: ...`, Jira notices that start with `Factory` | the new name |
-| Variables and local folders | `FACTORY_*`; `~/.local/state/factory`; temporary folders `factory-run-*` | `ZENITH_FORGE_*` and the same pattern |
-| Our other repositories | `factory-trial-pastebin`, `factory-trial-python`, `factory-bench`, `factory-acceptance`, `-env`, `-opencode` | question 4 |
-| Jira | the name of the shared bot account, set by a person in Jira | `zenith-forge` |
+| Labels | `factory`, `factory:local`, `factory:spec-approved`, `factory:plan-approved`, `factory:deploy-approved`, `factory:ai-review-override` | `forge`, `forge:*` |
+| Comment commands | `/factory`, `/factory fix`, `/factory revise`, `/factory update` (`/decide` and `/dismiss` have no name in them) | `/forge ...` |
+| Branches | `factory/<id>`; with batch 3 also `factory-settings/*` | `forge/<id>`, `forge-settings/*` |
+| Bot that commits | `factory-bot` and its e-mail `factory-bot@users.noreply.github.com` | `forge-bot`, with an address that is not another person's GitHub login |
+| Hidden comment markers | `<!-- factory:... -->` | `<!-- forge:... -->` |
+| Commit trailers | `Factory-Verified-Code`, `Factory-Local-Run`, `Factory-Ticket-Sig`, `Factory-Command-Handled`, `Factory-Evidence-Changed`, `Factory-Ci-Fix` | `Forge-*` |
+| Installed files | `factory.yaml`, `.factory/` (with `factory.mjs`), `factory-evidence/`, `factory-packs/`, the reserved folder `factory-work/`, `.github/workflows/factory.yml`, `.github/ISSUE_TEMPLATE/factory-change.yml`, the `adaptive-factory` blocks in `CODEOWNERS`, `.prettierignore` and the agent files | `forge.yaml`, `.forge/` (with `forge.mjs`), `forge-evidence/` and so on; the blocks say `forge` |
+| Workflow | name `factory`, concurrency groups `factory/<id>` and `factory-jira/<id>` | `forge`, `forge/<id>`, `forge-jira/<id>` |
+| Skills | `factory-intake`, `-plan`, `-build`, `-verify`, `-review`, `-second-look`, `-checkpoint`, `-deploy` | `forge-*` |
+| Status app | `factory-status` | `forge-status` |
+| Status app tools | `factory_overview`, `factory_waiting`, `factory_change`, `factory_in_flight` | `forge_*` |
+| Texts that code matches on | commit subjects `factory: ...`, Jira notices that start with `Factory` | `forge: ...`, `Forge` |
+| Variables | `FACTORY_*` | `ZFORGE_*` (question 3) |
+| Local folders | `~/.local/state/factory`; temporary folders `factory-run-*` | `~/.local/state/forge`, `forge-run-*` |
+| Our other repositories | `factory-trial-pastebin`, `factory-trial-python`, `factory-bench`, `factory-acceptance`, `-env`, `-opencode` | `forge-*` if renamed (question 4) |
+| Jira | the name of the shared bot account, set by a person in Jira | `forge-bot` |
 
 `github-actions[bot]`, which posts the comments, is GitHub's own and cannot be renamed. The `reviewer` agent has no factory name. Results files, old plans and decisions keep the old name: they record what was run then.
 
@@ -72,7 +75,7 @@ The new names are proposals. Take the list again from the code when the work sta
 - **Open changes stop being recognised.** Labels, branch names, markers, trailers and the evidence folder are how the workflow finds approvals and verified code. Finish or close every open change first.
 - **A project's own code that reads our variables.** Tests with local services read names such as `FACTORY_DB_URL`. If `FACTORY_*` changes, the project's tests must change in the same pull request.
 - **Settings outside the files:** the repository's labels, any branch rule or script that names `factory/**`, and saved commands. The secrets (`ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `JIRA_*`) keep their names.
-- **Workflow size.** The new name is longer and occurs often in the generated workflow. One test configuration is 14 bytes under the 500,000-byte limit (the shipped form is about 220 KB), so measure early.
+- **Workflow size.** `forge` is shorter than `factory`, so the generated workflow should not grow; measure it anyway. One test configuration is 14 bytes under the 500,000-byte limit (the shipped form is about 220 KB).
 
 ### Steps
 
@@ -91,7 +94,7 @@ A different agent reviews each step; the owner merges.
 
 1. **History:** does the new repository keep the commits, or start fresh? Recommended: keep them, because the decisions and results point at commits. Issues and pull requests do not move with a push; they stay in the archived old repository.
 2. **New or renamed:** the owner asked for a new repository. Renaming the current one would give the same name and keep issues, pull requests, releases and link redirects; whether `factory update` would still accept its files is not tested. Is a separate repository still wanted?
-3. **Command and comments:** `zenith-forge` in full, or a short form such as `forge` for what people type?
+3. **Command and variables:** `zforge` and `ZFORGE_*`, or plain `forge` and `FORGE_*` like the other elements? Recommended: `zforge`, because of the clash with Atlassian's `forge` tool. Comments on GitHub would be `/forge` in both cases.
 4. **Other repositories:** rename the trial and bench repositories too, or only the factory's own? The old acceptance repositories are history; recommended: leave them.
 5. **"Tag":** read here as the labels, the comment markers and the release files. Version tags stay `v<number>`. Do the numbers go on from 1.x or start again?
 6. **Visibility:** is the new repository public, as the current one is, or private? Release downloads and who can update depend on it.

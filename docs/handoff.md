@@ -143,7 +143,7 @@ Once every open real-GitHub row is run (or written down as not testable), the li
 
 ### Later: a new repository and the name zenith-forge
 
-Asked by the owner on 2026-12-22: once the other work is closed, create a new factory repository, rename the factory to zenith-forge, and rename every bot and tag to match. Nothing is created or renamed yet. It comes before the docs update above and before a first client, and release 1.1.0 does not wait for it. What carries the old name, what breaks in a project that has the factory, the steps and the questions for the owner: the master plan, "To do later: a new repository and the name zenith-forge".
+Asked by the owner on 2026-12-22: once the other work is closed, create a new factory repository, rename the factory to zenith-forge, and rename every bot and tag to match (its elements use the short form `forge`, such as `forge-bot` and `forge:spec-approved`). Nothing is created or renamed yet. It comes before the docs update above and before a first client, and release 1.1.0 does not wait for it. What carries the old name, what breaks in a project that has the factory, the steps and the questions for the owner: the master plan, "To do later: a new repository and the name zenith-forge".
 
 ### Found in the licence run (2026-12-21, not fixed yet)
 
