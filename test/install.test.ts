@@ -1889,6 +1889,13 @@ describe('installFactory: stack commands come from the project', () => {
     expect(r.warnings).toContainEqual(expect.stringContaining('add pytest (and dev extras) to stack.installCommand'));
   });
 
+  it('writes the command with the extra that has pytest, and factory.yaml reads it back', () => {
+    const d = repo('detect-extra');
+    writeFileSync(join(d, 'pyproject.toml'), '[project.optional-dependencies]\ndev = ["pytest>=8"]\n');
+    installFactory(base(d));
+    expect(loadConfig(join(d, 'factory.yaml')).stack.installCommand).toBe('python3 -m pip install -e ".[dev]"');
+  });
+
   it('a file name with control characters cannot write a line of factory.yaml', () => {
     const d = repo('detect-control');
     writeFileSync(join(d, 'a\nreviewers: [mallory]\u001b.csproj'), '');
@@ -1939,11 +1946,13 @@ describe('installFactory: what the guessed install command leaves that git does 
     return d;
   }
   const left = (d: string): string[] => installFactory(base(d)).warnings.filter((w) => w.endsWith(REFUSES));
-  const PYPROJECT = { 'pyproject.toml': '# pytest\n' };
+  const PYPROJECT = { 'pyproject.toml': '[project]\ndependencies = ["pytest"]\n' };
+  const EXTRA = { 'pyproject.toml': '[project.optional-dependencies]\ndev = ["pytest"]\n' };
 
   it.each<[string, Record<string, string>, string[]]>([
     ['pip install -e .', PYPROJECT, [add('*.egg-info/')]],
     ['pip install -e . with only the root egg-info ignored and a src folder', { ...PYPROJECT, '.gitignore': '/*.egg-info/\n', 'src/a.py': '' }, [add('*.egg-info/')]],
+    ['pip install -e ".[dev]"', EXTRA, [add('*.egg-info/')]],
     ['npm with a lock file', { 'package.json': '{}', 'package-lock.json': '{}' }, [add('node_modules/')]],
     ['npm without a lock file', { 'package.json': '{}' }, [add('node_modules/'), commit('package-lock.json')]],
     ['npm without a lock file, the lock file ignored: still said', { 'package.json': '{}', '.gitignore': 'node_modules/\npackage-lock.json\n' }, [commit('package-lock.json')]],

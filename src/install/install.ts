@@ -593,7 +593,7 @@ function installLeftovers(root: string, command: string | undefined): string[] {
     samples.every((p) => gitIgnores(root, p)) ? [] : [`add ${pattern} to .gitignore: ${refuses}`];
   const commit = (file: string): string[] => (has(file) || gitIgnores(root, file) ? [] : [`commit ${file}: ${refuses}`]);
 
-  if (command.endsWith('pip install -e .')) return ignore('*.egg-info/', 'x.egg-info/PKG-INFO', ...(has('src') ? ['src/x.egg-info/PKG-INFO'] : []));
+  if (/pip install -e (\.|"\.\[[A-Za-z0-9._-]+\]")$/.test(command)) return ignore('*.egg-info/', 'x.egg-info/PKG-INFO', ...(has('src') ? ['src/x.egg-info/PKG-INFO'] : []));
   if (/^(npm|yarn|npx --yes (pnpm@10|corepack yarn)) /.test(command)) {
     // `npm install` is guessed only without a lock file, and always writes one.
     return [...ignore('node_modules/', 'node_modules/x'), ...(command === 'npm install' ? [`commit package-lock.json: ${refuses}`] : [])];
