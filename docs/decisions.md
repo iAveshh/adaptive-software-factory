@@ -288,3 +288,13 @@ Decided by Claude, following the owner's rule that the factory drops into any pr
 1. **A link is followed only when its target is a protected path of the same kind.** The agent can then not change the factory's own instructions through it. Cost if wrong: a repository with another layout (cal.com's `agents/skills`) has to move a folder first.
 2. **The protected list does not grow with a client's links.** Cost if wrong: the same as 1; the gain is one fixed list in the installer, the workflow and local runs.
 3. **`CLAUDE.md` linked to `.github/copilot-instructions.md` needs `AGENTS.md` linked there too.** An `@AGENTS.md` import could resolve from `.github/`; not tried with the real Claude Code.
+
+## 2026-12-22: a changed copy of the trusted CLI is never run
+
+Decided by Claude under the owner's "decide for yourself". Agents, repository tests, the format command and the reviewed app run as the same user as the factory, so they can rewrite the factory's copy of its CLI and `factory.yaml`. Seen in the code, not on a real run.
+
+1. **One check in front of every trusted command**, not only a new copy at the places known today: a place somebody forgets then stops instead of running planted code. This also covers the deploy step, where planted code would have had the deploy secrets.
+2. **A changed copy stops that command.** In the second look, after the baseline tests, after an install, after the format command and before the deploy the factory first takes a new copy, so honest work goes on.
+3. **Not closed:** a process that outlives its run and swaps the file between the check and its use. That needs another user account for untrusted code.
+
+A client gets this with a fresh install. The agent gets no new right.
