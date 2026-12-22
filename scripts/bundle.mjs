@@ -1,4 +1,4 @@
-// Bundles src/cli.ts into dist/factory.mjs, and the status app (server with its view inlined) into dist/factory-status.mjs.
+// Bundles src/cli.ts into dist/factory.mjs, the member's program into dist/factory-member.mjs, and the status app (server with its view inlined) into dist/factory-status.mjs.
 import { build } from 'esbuild';
 import { chmodSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -8,14 +8,25 @@ const banner = {
   js: "#!/usr/bin/env node\nimport { createRequire as __factoryCreateRequire } from 'node:module';\nconst require = __factoryCreateRequire(import.meta.url);",
 };
 
-export async function buildCli(outfile = 'dist/factory.mjs') {
-  await build({ entryPoints: ['src/cli.ts'], bundle: true, platform: 'node', format: 'esm', target: 'node22', outfile, banner, logLevel: 'warning' });
+// Each build returns esbuild's metafiles: what went into the file (test/third-party.test.ts reads them).
+async function buildProgram(entry, outfile) {
+  const { metafile } = await build({ metafile: true, entryPoints: [entry], bundle: true, platform: 'node', format: 'esm', target: 'node22', outfile, banner, logLevel: 'warning' });
   chmodSync(outfile, 0o755);
+  return [metafile];
 }
+
+export const buildCli = (outfile = 'dist/factory.mjs') => buildProgram('src/cli.ts', outfile);
+/** `factory` on a member's computer (package.json `bin`). */
+export const buildMember = (outfile = 'dist/factory-member.mjs') => buildProgram('src/member/cli.ts', outfile);
 
 /** The view as one self-contained HTML document: styles and script inlined, nothing fetched. */
 export async function buildViewHtml() {
+  return (await buildView()).html;
+}
+
+async function buildView() {
   const result = await build({
+    metafile: true,
     entryPoints: ['src/status-app/view/main.tsx'],
     bundle: true,
     write: false,
@@ -29,12 +40,14 @@ export async function buildViewHtml() {
   });
   const js = result.outputFiles[0].text.replace(/<\/(script)/gi, '<\\/$1');
   const css = readFileSync('src/status-app/view/theme.css', 'utf8').replace(/<\/(style)/gi, '<\\/$1');
-  return `<!doctype html>\n<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body><div id="factory-status"></div><script>${js}</script></body></html>\n`;
+  const html = `<!doctype html>\n<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body><div id="factory-status"></div><script>${js}</script></body></html>\n`;
+  return { html, metafile: result.metafile };
 }
 
 export async function buildStatusApp(outfile = 'dist/factory-status.mjs') {
-  const html = await buildViewHtml();
-  await build({
+  const view = await buildView();
+  const { metafile } = await build({
+    metafile: true,
     entryPoints: ['src/status-app/main.ts'],
     bundle: true,
     platform: 'node',
@@ -42,13 +55,17 @@ export async function buildStatusApp(outfile = 'dist/factory-status.mjs') {
     target: 'node22',
     outfile,
     banner,
-    define: { __FACTORY_STATUS_VIEW__: JSON.stringify(html) },
+    define: { __FACTORY_STATUS_VIEW__: JSON.stringify(view.html) },
     logLevel: 'warning',
   });
   chmodSync(outfile, 0o755);
+  return [view.metafile, metafile];
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   await buildCli(process.argv[2] ?? 'dist/factory.mjs');
-  if (process.argv[2] === undefined) await buildStatusApp();
+  if (process.argv[2] === undefined) {
+    await buildMember();
+    await buildStatusApp();
+  }
 }

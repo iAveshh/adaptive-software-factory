@@ -11,7 +11,7 @@ import { ghClient, validateConfigProblems } from './stage.js';
 const MAX_VALUE = 200;
 /** Control characters, line separators and the characters that reorder text on a terminal. */
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
-const plain = (s: string): string => s.replace(CONTROL, '');
+export const plain = (s: string): string => s.replace(CONTROL, '');
 
 function clean(v: unknown): unknown {
   if (typeof v === 'string') return masked(plain(v));
@@ -42,6 +42,10 @@ const PASSWORDS: [RegExp, string][] = [
 ];
 /** A password written inside a command is not printed. */
 const masked = (s: string): string => PASSWORDS.reduce((out, [re, to]) => out.replace(re, to), s);
+
+/** A problem of factory.yaml as printed: no control characters, no password written inside it. */
+export const shownProblem = (s: string): string => scrubSecrets(masked(plain(s)));
+export const deployPlaceholder = (cfg: FactoryConfig): boolean => /TODO: set the deploy command/.test(cfg.deploy.command);
 
 /** A value of factory.yaml as one line of JSON, at most MAX_VALUE characters. */
 function shown(v: unknown): string {
@@ -114,12 +118,14 @@ function settingLines(raw: unknown, all: boolean): string[] {
 type Status = 'ok' | 'missing' | 'could not check (needs admin access)';
 const UNCHECKED: Status = 'could not check (needs admin access)';
 
-interface Need {
+export interface Need {
   /** `secret NAME`, `label NAME`, ... */
   what: string;
   /** The command or page that provides it. */
   how: string;
   optional?: true;
+  /** The agent's own secret. */
+  signIn?: true;
   /** Reads GitHub (--remote). `note` is added after the name. */
   check: (gh: GhCliClient) => Promise<{ status: Status; note?: string }>;
 }
@@ -140,12 +146,13 @@ async function findSecret(gh: GhCliClient, organisation: boolean, name: string, 
 }
 
 /** `organisation`: the repository's owner is one (only the remote checks use it). */
-function needs(cfg: FactoryConfig, repo: string, organisation: boolean): Need[] {
+export function needs(cfg: FactoryConfig, repo: string, organisation: boolean): Need[] {
   const out: Need[] = [];
   const environment = plain(cfg.deploy.environment);
   const inGates = (gate: Gate): boolean => Object.values(cfg.gates).some((g) => g.includes(gate));
-  const secret = (name: string, env?: string): void => {
+  const secret = (name: string, env?: string, signIn?: true): void => {
     out.push({
+      ...(signIn === undefined ? {} : { signIn }),
       what: `secret ${name}`,
       how: `gh secret set ${name}${env === undefined ? '' : ` --env ${shellArg(env)}`} --repo ${repo}`,
       check: (gh) => findSecret(gh, organisation, name, env === undefined ? undefined : cfg.deploy.environment),
@@ -161,7 +168,7 @@ function needs(cfg: FactoryConfig, repo: string, organisation: boolean): Need[] 
   };
 
   const agent = hasCiAgent(cfg) ? agentSecretName(cfg.agents[0]!) : null;
-  if (agent !== null) secret(agent);
+  if (agent !== null) secret(agent, undefined, true);
   if (cfg.jira?.tickets === true) {
     secret(JIRA_SECRET);
     if (cfg.jira.email === undefined) secret(JIRA_EMAIL_SECRET);
@@ -251,13 +258,13 @@ export async function settingsCmd(argv: string[]): Promise<number> {
   try {
     cfg = parseConfig(text, path);
     problems = validateConfigProblems(cfg);
-    if (/TODO: set the deploy command/.test(cfg.deploy.command)) problems.push('deploy.command: still the scaffold placeholder; write the command that deploys');
+    if (deployPlaceholder(cfg)) problems.push('deploy.command: still the scaffold placeholder; write the command that deploys');
   } catch (e) {
     if (!(e instanceof ConfigError)) throw e;
     problems = e.message.split('\n').slice(1).map((l) => l.replace(/^\s*-\s*/, ''));
   }
 
-  const out = [...settingLines(raw, v['all'] === true), 'Needs your attention', ...problems.map((p) => `  invalid: ${scrubSecrets(masked(plain(p)))}`)];
+  const out = [...settingLines(raw, v['all'] === true), 'Needs your attention', ...problems.map((p) => `  invalid: ${shownProblem(p)}`)];
   let failed = problems.length > 0;
   if (cfg === undefined) {
     out.push('  Fix these first: the secrets, labels and repository settings are listed once factory.yaml is valid.');

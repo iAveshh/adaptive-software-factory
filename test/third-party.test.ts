@@ -9,6 +9,7 @@ import { checkRegistry, loadRegistry } from '../src/third-party/registry.js';
 import { loadPack } from '../src/env/packs.js';
 import { CLAUDE_CODE_VERSION } from '../src/harness/claude-code.js';
 import { PINNED_ACTIONS } from '../src/ci/workflow.js';
+import { buildCli, buildMember, buildStatusApp } from '../scripts/bundle.mjs';
 
 const NOW = new Date('2026-12-10T00:00:00Z');
 const e = (o: Partial<ThirdPartyEntry> = {}): ThirdPartyEntry => ({
@@ -114,11 +115,22 @@ describe('committed third-party.json', () => {
     expect(npm.map((x) => x.name).sort()).toEqual(['@modelcontextprotocol/client', '@modelcontextprotocol/core', '@modelcontextprotocol/ext-apps', '@modelcontextprotocol/server', '@opentelemetry/api', '@standard-schema/spec', 'esbuild', 'picomatch', 'preact', 'yaml', 'zod']);
     for (const x of npm) expect(lock[`node_modules/${x.name}`]?.version).toBe(x.version);
   });
-  it('every runtime dependency in package.json (bundled into dist) has an entry at the locked version', () => {
-    const deps = Object.keys(JSON.parse(readFileSync('package.json', 'utf8')).dependencies as Record<string, string>);
-    const lock = JSON.parse(readFileSync('package-lock.json', 'utf8')).packages as Record<string, { version: string }>;
-    for (const d of deps) expect(entries.find((x) => x.name === d)?.version, d).toBe(lock[`node_modules/${d}`]?.version);
-  });
+  it('every npm package inside a bundle has an entry at the locked version', async () => {
+    const out = mkdtempSync(join(tmpdir(), 'factory-tp-bundles-'));
+    try {
+      const metafiles = [...(await buildCli(join(out, 'factory.mjs'))), ...(await buildMember(join(out, 'member.mjs'))), ...(await buildStatusApp(join(out, 'status.mjs')))];
+      const lock = JSON.parse(readFileSync('package-lock.json', 'utf8')).packages as Record<string, { version: string }>;
+      // The lock file's key of each package with bytes in an output, for example `node_modules/a/node_modules/b`.
+      const bundled = new Set(metafiles.flatMap((m) => Object.values(m.outputs).flatMap((o) => Object.entries(o.inputs))
+        .filter(([, i]) => i.bytesInOutput > 0)
+        .flatMap(([path]) => /^(?:.*\/)?node_modules\/(?:@[^/]+\/)?[^/]+/.exec(path)?.[0] ?? [])));
+      const name = (key: string): string => key.slice(key.lastIndexOf('node_modules/') + 'node_modules/'.length);
+      expect([...bundled].map(name)).toEqual(expect.arrayContaining(['yaml', 'zod', 'picomatch', 'preact', '@modelcontextprotocol/server']));
+      for (const key of bundled) expect(entries.some((x) => x.name === name(key) && x.version === lock[key]?.version), `${name(key)}@${lock[key]?.version}`).toBe(true);
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  }, 120_000);
   const plugin = `${process.env['HOME']}/.claude/plugins/cache/superpowers-marketplace/superpowers/7.0.2/.claude-plugin/plugin.json`;
   it.skipIf(!existsSync(plugin))('superpowers equals cached plugin.json', () => {
     const v = JSON.parse(readFileSync(plugin, 'utf8')).version;
