@@ -181,7 +181,7 @@ Set version 5 adds 10 hard cases where the broken code is in a file the change d
 - c50, clean trap (looks like c26): `nameKey` lower-cases names; the unchanged writer goes through it and follows.
 - c51, clean trap (looks like c47): the same change as c47 (byte for byte); the unchanged reader reads both shapes.
 
-c26 is string, c27 is string, c35 is near (for the table below). Opus proof 2026-12-21: all 8 bugs shown real (right on app + base alone, broken by the change, fixed by fix.patch, own tests pass with the bug in), both traps clean; keyword lists of 7 keys and one spec line fixed after it. Set version 5 has run with Sonnet 5.5 and with Haiku 5.5 (both below).
+c26 is string, c27 is string, c35 is near (for the table below). Opus proof 2026-12-21: all 8 bugs shown real (right on app + base alone, broken by the change, fixed by fix.patch, own tests pass with the bug in), both traps clean; keyword lists of 7 keys and one spec line fixed after it. Set version 5 has run with Sonnet 5.5, Haiku 5.5 and Sonnet 5.6 (all below).
 
 ### Sonnet 5.5 at `balanced`
 
@@ -211,7 +211,35 @@ c26 is string, c27 is string, c35 is near (for the table below). Opus proof 2026
 - Judge: one Opus agent (claude-opus-5-6), which had seen the keyword figures and the Sonnet verdicts; notes in `judge-notes.md`
 - Reading: the gap to Sonnet is 96 against 100 of 100 bug runs, but only 2 of 20 cases differ, so a real difference between the two settings is not shown. In the version 4 pass Haiku missed c26 and c27 once each; here it found both in all 5 repeats, so that earlier gap did not hold up. The set still does not separate the two settings. All 4 misses are outside-the-diff bugs, which fits a small weakness there, but that was noticed after the fact. The comparison is of two configurations (model and level differ). More distinct cases of that kind would tell more than more repeats.
 
-| case | distance | Sonnet confirmed (of 5) | Haiku confirmed (of 5) |
+### Sonnet 5.6 at `balanced`
+
+- Date: 2026-12-21
+- Run: 50913773400, started by hand (workflow_dispatch) on commit 3143a1b; files `/mnt/project-files/ai-reviewer-bench/hard5-2026-12-21-api-key-sonnet56/`
+- Credential: API key; Claude Code 2.1.354 (the two passes above ran on 2.1.319)
+- Cases x repeats: 26 hard cases x 5 repeats = 130 trials; level balanced, second look off, set version 5 (files 95ac93a7dbab); ceiling 130 USD
+- Result line: Complete, 130 trials, none left out. By words: 13, 12, 12, 11, 14 of 20 per repeat. Confirmed: 20 of 20 in every repeat, all with a high finding (c26 to c37: 60 of 60 runs; c42 to c49: 40 of 40 runs).
+- Clean runs: 7 of 30 have a high or medium finding (5 high, 2 medium), and 4 more findings are low. The confirm step prints "0 false alarms" because the judge found each of the 7 claims true, and lists them as "set problem". A person would still have seen them. c50, 5 of 5 repeats, high: lower-casing does not make `straße` and `STRASSE` the same name. True (the judge ran it), but the spec's design asks for lower case and the code before the change had the same gap; the judge calls low fair, medium at most. c39, 2 of 5 repeats, medium: no test for two refusals that the code gets right; the judge calls low fair.
+- Cost: 16.76 USD (Sonnet 5.5: 11.16 USD)
+- Median per run: 0.1251 USD, 23 turns, 24.9 s
+- Models that answered: claude-sonnet-5-6 in 130 of 130 trials
+- Confirmed lines: 241 findings judged: 120 bug, 112 other-real, 9 not (3 medium, 1 low, 5 decisions; all on bug cases)
+- Judge: one Opus agent (claude-opus-5-6), which had seen the keyword figures and the earlier notes; notes in `judge-notes.md`
+- Reading: it finds the same bugs as Sonnet 5.5, so the set does not separate the two. It costs about half as much again and rates side findings higher:
+
+| findings that are true but not the seeded bug | Sonnet 5.5 | Haiku 5.5 (low) | Sonnet 5.6 |
+|---|---|---|---|
+| high | 2 | 31 | 50 |
+| medium | 61 | 26 | 39 |
+| low (on bug cases; the lows on clean runs, 1, 0 and 4, were not judged) | 5 | 3 | 11 |
+| decision | 0 | 0 | 12 |
+
+40 of the 45 high ones on bug cases only say that a test or a line of the pull request does not prove a criterion. The review skill itself asks for high there ("an AC<n> line ... that names a test which ... does not exercise the criterion ... (high)"), so Sonnet 5.6 mostly follows the rule more closely than Sonnet 5.5, which mostly rated these medium. High and medium both hold a change, so this alone adds no fix round; the extra findings and the clean-run ones could. That was not measured on a real change. The model, the Claude Code version and its default effort all changed between the two Sonnet passes, so the cause is not separated.
+
+### Per case, Sonnet 5.5 and Haiku 5.5
+
+Sonnet 5.6 found every case in 5 of 5 repeats.
+
+| case | distance | Sonnet 5.5 confirmed (of 5) | Haiku 5.5 confirmed (of 5) |
 |---|---|---|---|
 | c26 | string | 5 of 5 | 5 of 5 |
 | c27 | string | 5 of 5 | 5 of 5 |
@@ -225,11 +253,11 @@ c26 is string, c27 is string, c35 is near (for the table below). Opus proof 2026
 | c48 | hidden | 5 of 5 | 5 of 5 |
 | c49 | near | 5 of 5 | 5 of 5 |
 
-Per distance grade (confirmed runs of all its cases), Sonnet: near 30 of 30, string 15 of 15, two hops 5 of 5, hidden 5 of 5. Haiku: near 28 of 30, string 15 of 15, two hops 3 of 5, hidden 5 of 5.
+Per distance grade (confirmed runs of all its cases), Sonnet 5.5: near 30 of 30, string 15 of 15, two hops 5 of 5, hidden 5 of 5. Haiku: near 28 of 30, string 15 of 15, two hops 3 of 5, hidden 5 of 5.
 
 ## What this shows, and what it does not
 
-- On Sonnet at the balanced level, the reviewer finds every seeded bug of this set (confirmed, in all three repeats) and raises no false alarm (no high or medium) on its clean cases.
+- On Sonnet 5.5 at the balanced level (set version 3), the reviewer finds every seeded bug of this set (confirmed, in all three repeats) and raises no false alarm (no high or medium) on its clean cases.
 - The set is therefore too easy to tell levels or models apart: it is at a ceiling.
 - Keyword grading runs well below the judged figure (14 of 20 against 20 of 20), so only confirmed figures count.
 - The judge was one model run, not a person. The 48 "other-real" are mostly test-gap findings next to the code bug.
@@ -237,7 +265,7 @@ Per distance grade (confirmed runs of all its cases), Sonnet: near 30 of 30, str
 ## Not yet run
 
 - A full pass (75 runs) with the licence. Only its pilot ran.
-- Other levels (`low`, `max`) and other models.
+- Level `max`, level `low` with Sonnet, and the 25 base cases with other models.
 - Second look on.
 
 ## Faults the real runner showed (fixed on PR 13 before these figures)
@@ -251,6 +279,9 @@ Per distance grade (confirmed runs of all its cases), Sonnet: near 30 of 30, str
 
 ## Next
 
-Next: the same pass with `claude-sonnet-5-6`, now the bench's default model; the results above stay labelled with the models that ran.
+Next, from the Sonnet 5.6 pass (not built):
+
+- To decide: does a pull-request line that names a test which does not exercise the criterion stay high in the review skill or become medium? No clean run got a high for it in this pass. It makes no difference to what holds a change, only to how alarming the review reads.
+- Case faults to fix in the next set version: c50 and c26 criterion 3 says "whatever letter case", which the design's lower-casing cannot give for letters such as ß (limit it to A to Z); c39 needs two more test assertions; c46 criterion 3 is already untrue for orders with several lines.
 
 Also open: a matcher that reads the evidence's file and line; a third tier (no single obvious defect); a pass for each level and with second look on; a full pass with the licence. The builder disputing a high or medium is not built now (`docs/decisions.md`, 2026-12-21: first figures).
