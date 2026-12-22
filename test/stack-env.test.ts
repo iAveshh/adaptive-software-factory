@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, st
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { minimalEnv, runOne } from '../src/cli/run-tests.js';
+import { childEnv, minimalEnv, runOne } from '../src/cli/run-tests.js';
 import { runCheck, startApp } from '../src/review/e2e.js';
 import { projectShell } from '../src/stack/shell.js';
 import { CommandDeployAdapter } from '../src/deploy/command.js';
@@ -57,6 +57,28 @@ describe('stackEnv', () => {
   });
   it('the names are not available to local resources', () => {
     for (const n of ['stack', 'tool']) expect(RESERVED_RESOURCE_NAMES).toContain(n);
+  });
+});
+
+describe('stack environment of a command run as another account (network limits)', () => {
+  const parent = { PATH: '/bin', FACTORY_STACK_HOME: '/home/runner', FACTORY_STACK_PATH: '/s/bin', JAVA_HOME: '/j' };
+
+  it('leaves the package folders under the account\'s own home (it cannot write the runner\'s) and adds its program folders to the PATH', () => {
+    const e = minimalEnv('/t/home-factory-code', parent, true);
+    for (const k of ['PYTHONUSERBASE', 'GOMODCACHE', 'CARGO_HOME', 'POETRY_VIRTUALENVS_PATH', 'WORKON_HOME', 'UV_PYTHON_INSTALL_DIR']) expect(e[k], k).toBeUndefined();
+    expect(e['PATH']).toBe('/s/bin:/t/home-factory-code/.local/bin:/t/home-factory-code/.cargo/bin');
+    // Toolchains are only read.
+    expect(e['RUSTUP_HOME']).toBe('/home/runner/.rustup');
+    expect(e['JAVA_HOME']).toBe('/j');
+  });
+  it('runOne\'s environment for --as is that one', () => {
+    vi.stubEnv('FACTORY_STACK_HOME', '/home/runner');
+    vi.stubEnv('FACTORY_STACK_PATH', '/s/bin');
+    const e = childEnv('/t/home-factory-code', { account: 'factory-code' });
+    expect(e['CARGO_HOME']).toBeUndefined();
+    expect(e['PATH']).toBe('/s/bin:/t/home-factory-code/.local/bin:/t/home-factory-code/.cargo/bin');
+    expect(childEnv('/t/h', undefined)['CARGO_HOME']).toBe('/home/runner/.cargo');
+    vi.unstubAllEnvs();
   });
 });
 

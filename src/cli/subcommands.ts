@@ -57,6 +57,8 @@ export const SUBCOMMANDS = [
   'net proxy',
   'net selfcheck',
   'net report',
+  'net line',
+  'net own',
   'client-ci read',
   'settings',
 ] as const;

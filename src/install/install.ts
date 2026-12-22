@@ -12,6 +12,7 @@ import { PRELUDE_CORE, PRELUDE_PATH } from '../ci/script.js';
 import { loadConfig } from '../config/load.js';
 import { configProblems, modelProblems, modelWarnings } from '../cli/stage.js';
 import { githubSuggestions, githubWarnings, readGithubFiles, type Suggestion } from './github-files.js';
+import { hasDefaultRegistry } from '../net/hosts.js';
 import { detectStack, TEST_COMMAND_UNSET, type DetectedStack } from './detect.js';
 import { loadProfile, type Profile } from '../env/profile.js';
 import { NAME_RE } from '../env/names.js';
@@ -675,7 +676,11 @@ ${(REVIEWER_HARNESSES as readonly Harness[]).includes(harness)
     : `# The AI reviewer (docs/workflow.md, "AI review") needs ${REVIEWER_HARNESSES.join(' or ')}; ${harness} cannot run it, so it is off.`}
 aiReview:
   enabled: ${(REVIEWER_HARNESSES as readonly Harness[]).includes(harness)}
-telemetry:
+${harness === 'claude-code' && !hasDefaultRegistry({ stack: { language: stack?.language ?? 'other' } as FactoryConfig['stack'] }) ? `# Network limits (docs/onboarding.md, "Network limits"): not switched on, this stack has no default package registry. To use it add a network section with mode: report and your registry under network.deps.
+` : harness === 'claude-code' ? `# Network limits (docs/onboarding.md, "Network limits"): report logs the calls the limit would refuse and refuses no host, but the agent, install, tests, build and format already run as separate accounts without sudo or Docker (Docker-based tests can fail); enforce refuses; off is no limit. Claude Code only.
+network:
+  mode: report
+` : ''}telemetry:
   optIn: false
 # Optional Jira: uncomment to require a Jira ticket id on every ticket, spec and pull request.
 # jira:

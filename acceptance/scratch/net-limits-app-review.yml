@@ -1,0 +1,110 @@
+# Scratch real-runner rows N15 and N20 to N27 (the app under AI review; what is planted in .git; planted tools). Trial repository only, never installed.
+# The steps are the SHIPPED ones, rendered by acceptance/scratch/gen-app-review.ts into scratch-assets/ (with app-review-assets/).
+# scratch/driver stands for the default branch, so .factory/factory.mjs and .factory/prelude.sh there are the factory branch's.
+# N27 last ran on the private bench repository (its todo app at the root, one job, no `pick`, a paths filter), with one step more:
+# n27-machine.sh again at the end, label "later".
+# Free: no model call. `row` holds the rows to run as a JSON list.
+name: scratch-b
+on:
+  push:
+    branches: [scratch/driver]
+permissions: {}
+jobs:
+  pick:
+    runs-on: ubuntu-latest
+    outputs:
+      rows: ${{ steps.r.outputs.rows }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - id: r
+        run: echo "rows=$(tr -d ' \n' < row)" >> "$GITHUB_OUTPUT"
+  row:
+    needs: pick
+    if: needs.pick.outputs.rows != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        row: ${{ fromJSON(needs.pick.outputs.rows) }}
+    env:
+      DEFAULT_BRANCH: scratch/driver
+      FACTORY_CHANGE_ID: FX-1
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: stack.tools node (N27)
+        id: tool-node
+        if: matrix.row == 'n27'
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '20'
+          package-manager-cache: false
+      - name: note where the declared tools are (shipped stack-tools step, N27), claude in the stack's node
+        if: matrix.row == 'n27'
+        run: |
+          bash scratch-assets/stack-tools.sh
+          npm install -g @anthropic-ai/claude-code@2.1.354 2>&1 | tail -2
+          command -v claude; claude --version
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22'
+      - name: Claude Code (N25, version only)
+        if: matrix.row == 'n20'
+        run: sudo npm i -g @anthropic-ai/claude-code@2.1.354 > /dev/null 2>&1; claude --version
+      - name: config step (shipped)
+        run: cp -r scratch-assets "$RUNNER_TEMP/fx"; bash "$RUNNER_TEMP/fx/config.sh"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: reviewer browser (shipped)
+        if: matrix.row == 'n20' || matrix.row == 'n23'
+        run: bash "$RUNNER_TEMP/fx/tools.sh" 2>&1 | tail -5
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/factory-tools/browsers
+          NPM_CONFIG_USERCONFIG: /dev/null
+          NPM_CONFIG_GLOBALCONFIG: /nonexistent/factory-npmrc
+      - name: control before the set-up (N27; the accounts are made and removed again)
+        if: matrix.row == 'n27'
+        run: |
+          echo "FXORIG=$PATH" >> "$GITHUB_ENV"; export FXORIG="$PATH"
+          m="$(stat -c %a /home/runner)"; sudo chmod o+x /home/runner
+          for a in factory-agent factory-code; do sudo useradd -M -s /usr/sbin/nologin "$a"; done
+          bash "$RUNNER_TEMP/fx/n27-probe.sh" before
+          bash "$RUNNER_TEMP/fx/n27-machine.sh" before
+          for a in factory-agent factory-code; do sudo userdel "$a"; done
+          sudo chmod "$m" /home/runner
+      - name: set-up step (shipped net_setup, enforce)
+        run: |
+          t0=$(date +%s%N); rc=0; bash "$RUNNER_TEMP/fx/${{ matrix.row == 'n27' && 'setup-timed' || 'setup' }}.sh" || rc=$?
+          echo "set-up step exit $rc after $(( ($(date +%s%N) - t0) / 1000000 )) ms"; exit "$rc"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FACTORY_NET_MODE: enforce
+          FACTORY_NET_DEPS: registry.npmjs.org
+          FACTORY_NET_TESTS: ''
+          FACTORY_NET_AGENT: api.anthropic.com github.com api.github.com
+      - name: probe after the set-up (N27)
+        if: matrix.row == 'n27'
+        run: bash "$RUNNER_TEMP/fx/n27-probe.sh" after; bash "$RUNNER_TEMP/fx/n27-links.sh"; bash "$RUNNER_TEMP/fx/n27-machine.sh" after
+      - name: deps step (shipped)
+        run: bash "$RUNNER_TEMP/fx/deps.sh" 2>&1 | tail -15; exit "${PIPESTATUS[0]}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: the row
+        run: bash "$RUNNER_TEMP/fx/${{ matrix.row }}.sh"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FACTORY_PLAYWRIGHT_DIR: ${{ runner.temp }}/factory-tools/node_modules/playwright
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/factory-tools/browsers
+      - name: a later step, its shell looked up as the shipped steps do (N27)
+        if: matrix.row == 'n27'
+        shell: env -u BASH_ENV -u ENV bash --noprofile --norc -eo pipefail {0}
+        run: echo "N27 later step ran; env is $(type -P env), bash is $(type -P bash)"

@@ -526,7 +526,7 @@ describe('network line in the facts block', () => {
     writeFileSync(x.cfgPath, x.cfg('network: { mode: enforce }\n'));
     writeFileSync(x.nf, JSON.stringify({ runs: [{ stage: 'build', kind: 'tests', mode: 'enforce', truncated: true, refused: [{ host: '?', count: 0 }] }] }));
     expect(await main([...x.args, '--network-file', x.nf])).toBe(0);
-    expect(readFileSync(x.b, 'utf8')).toContain('\nNetwork: unknown (the log was too long)\nTier: medium');
+    expect(readFileSync(x.b, 'utf8')).toContain("\nNetwork: unknown (a run's log could not be read in full)\nTier: medium");
   });
   it('mode off or no network section: no line; a missing file: no line; a corrupt file: unknown', async () => {
     const x = setup();

@@ -4,8 +4,9 @@ import type { CiAuth, HarnessAdapter } from '../harness/types.js';
 import {
   CONFIG_SCRIPT, EARLY_FAILURE_SCRIPT, HEALTH_SCRIPT, JIRA_CHECK_SCRIPT, JIRA_REPORT_SCRIPT, PROMPT_PLACEHOLDER, RESTART_SCRIPT, REVIEW_TOOLS_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT, ticketScript, agentSecretCheck,
   STEP_SHELL, stackToolsScript, type AiReviewRender, type LoopMode, deployHarnessScript, restoreStepScript, deployStepScript, depsScript, harnessCommand, MODEL_PLACEHOLDER, predeployScript, gateScript,
-  resolveScript, runHarnessScript, PRELUDE_CORE, PRELUDE_LOADER, PRELUDE_SHA256, envStartScript,
+  resolveScript, runHarnessScript, PRELUDE_CORE, PRELUDE_LOADER, PRELUDE_SHA256, envStartScript, netSetupScript,
 } from './script.js';
+import { agentHosts, networkLists } from '../net/hosts.js';
 import type { ResolvedEnv } from '../env/resolve.js';
 import { hasLocalResources } from '../env/schema.js';
 import { stackCommandPrefixes } from './prefixes.js';
@@ -108,6 +109,8 @@ function aiRender(config: FactoryConfig): AiReviewRender | null {
   const harness = ciReviewerHarness(config) ?? 'claude-code';
   return { harness, e2eStart: r.e2e?.start !== undefined, e2eCommand: r.e2e?.command !== undefined, ...(jiraTicketsKey(config) === undefined ? {} : { jiraStart: true }), ...(r.secondLook?.enabled === true ? { secondLook: true } : {}), ...(r.levelByTier !== undefined ? { tierLevel: true } : {}) };
 }
+/** network.mode is report or enforce: the render has the limit's set-up step and its calls. Anything else renders none of it. */
+const netOn = (config: FactoryConfig): boolean => config.network !== undefined && config.network.mode !== 'off';
 const aiBrowser = (config: FactoryConfig): boolean => config.aiReview.enabled && config.aiReview.e2e?.use.includes('browser') === true;
 /** Where the review-tools step installs Playwright and its browser (outside the repository). */
 const TOOLS = `${TEMP}/factory-tools`;
@@ -304,7 +307,7 @@ function credentialEnv(auth: CiAuth): string | null {
  * resolve) in local mode. For such a change GitHub gives it an EMPTY credential (the expression below), so no model
  * credential reaches the runner; the script refuses to go on if one arrives anyway, and never starts the agent then.
  */
-function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, auth: CiAuth, script: (cmd: string, head: string, credential: string | null, projectCommands: string[], mode: LoopMode, format: boolean, ai: AiReviewRender | null, envNames: string[], ci: boolean) => string, extraIf = '', runJob = false): Step {
+function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, auth: CiAuth, script: (cmd: string, head: string, credential: string | null, projectCommands: string[], mode: LoopMode, format: boolean, ai: AiReviewRender | null, envNames: string[], ci: boolean, net: boolean) => string, extraIf = '', runJob = false): Step {
   // Throws for adapters without a headless implementation; the error propagates to the caller.
   const prefixes = stackCommandPrefixes(config);
   const entry = config.agents[0]!;
@@ -334,7 +337,7 @@ function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, auth: CiAut
     // The only places the agent credential appears: this step, in the run and deploy jobs, under the env name the
     // adapter's ciAuth gives it.
     env: withEnvVars({ ...fixed, ...authEnv, ...h.env, ...tools }),
-    run: script(harnessCommand(h), cred === null ? '' : agentSecretCheck(cred, auth.secretName!, runJob), cred, prefixes, runJob ? 'either' : 'agent', runJob && config.stack.formatCommand !== undefined, aiRender(config), envVarNames(), config.ci.enabled),
+    run: script(harnessCommand(h), cred === null ? '' : agentSecretCheck(cred, auth.secretName!, runJob), cred, prefixes, runJob ? 'either' : 'agent', runJob && config.stack.formatCommand !== undefined, aiRender(config), envVarNames(), config.ci.enabled, netOn(config)),
   };
 }
 
@@ -365,7 +368,7 @@ function noAgentHarnessStep(config: FactoryConfig): Step {
   return {
     id: 'harness', name: 'Run the factory harness (no CI agent)', if: SKIP_GUARD,
     env: withEnvVars({ ...harnessFixedEnv(config, null), ...(config.aiReview.enabled ? { FACTORY_ANSWER_RUN: ANSWER_RUN, FACTORY_DISMISS_RUN: DISMISS_RUN } : {}) }),
-    run: runHarnessScript('false', '', null, prefixes, 'local', config.stack.formatCommand !== undefined, aiRender(config), envVarNames(), config.ci.enabled),
+    run: runHarnessScript('false', '', null, prefixes, 'local', config.stack.formatCommand !== undefined, aiRender(config), envVarNames(), config.ci.enabled, netOn(config)),
   };
 }
 
@@ -374,7 +377,29 @@ function depsStep(config: FactoryConfig): Step[] {
   const cmd = config.stack.installCommand;
   if (cmd === undefined) return [];
   stackCommandPrefixes(config);
+  // The limit on: the install runs as factory-code through the trusted CLI, which needs the trusted step's env (the prelude is
+  // loaded). So the step holds GH_TOKEN: the prelude signs gh in, and the stop comment needs it. The install never gets it
+  // (run-tests starts the account's command with `env -i`, after `unset GH_TOKEN GITHUB_TOKEN`). A prelude without the
+  // token was not feasible: the failure comment of net_stop could not be posted.
+  if (netOn(config)) return [{ id: 'deps', name: 'Install dependencies (as factory-code; this step holds the job token, the install never gets it; isolated from later steps)', if: SKIP_GUARD, env: TRUSTED_ENV(), run: depsScript(cmd, true) }];
   return [{ id: 'deps', name: 'Install dependencies (no secrets, isolated from later steps)', if: SKIP_GUARD, run: depsScript(cmd) }];
+}
+
+/**
+ * The network limit's set-up step of the run job (only with the limit on): accounts, rules and the proxy, before any step
+ * that runs repository code. The deploy job has no step of its own for it (the workflow's size limit): its `predeploy`
+ * step, the first trusted step there, ends with net_setup. The mode and the lists are literals of the render, from the protected config (the config step compares
+ * the fingerprint that covers them); the default registry is part of the deps list.
+ */
+function netStep(config: FactoryConfig): Step[] {
+  if (!netOn(config)) return [];
+  return [{ id: 'net', name: 'Set up the network limit (trusted, before any repository code)', if: SKIP_GUARD, env: { ...TRUSTED_ENV(), ...netEnv(config) }, run: netSetupScript() }];
+}
+/** What net_setup reads: the mode and the lists, literals of the render (empty with the limit off). */
+function netEnv(config: FactoryConfig): Record<string, string> {
+  if (!netOn(config)) return {};
+  const lists = networkLists(config);
+  return { FACTORY_NET_MODE: config.network!.mode, FACTORY_NET_DEPS: lists.deps.join(' '), FACTORY_NET_TESTS: lists.tests.join(' '), FACTORY_NET_AGENT: agentHosts(config).join(' ') };
 }
 
 /** Uploads the evidence files the trusted persist step staged (never the agent-writable workspace folder). */
@@ -497,7 +522,8 @@ export function renderWorkflow(config: FactoryConfig, adapter: HarnessAdapter, o
     const strip = opts.keepComments === true ? (s: string): string => s : withoutComments;
     const yaml = renderDoc(config, adapter, opts.inlinePrelude === true ? strip : (s) => strip(withLoader(s)));
     const bytes = Buffer.byteLength(yaml);
-    if (!opts.keepComments && bytes > WORKFLOW_MAX_BYTES) {
+    // inlinePrelude is for tests that read the steps' logic: the shipped render (the loader in place of the prelude) is what GitHub runs.
+    if (!opts.keepComments && opts.inlinePrelude !== true && bytes > WORKFLOW_MAX_BYTES) {
       throw new Error(`the rendered workflow is ${bytes} bytes; GitHub does not run a workflow file over 500 KB`);
     }
     return yaml;
@@ -598,7 +624,7 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
           // jira.tickets: resolve refused a dispatch of a delivered ticket (the run-side jira-report says so on the ticket).
           ...(jiraTicketsKey(config) === undefined ? {} : { jira_stop: '${{ steps.resolve.outputs.jira_stop }}' }),
         },
-        steps: [...prepSteps(config, adapter, true), ...depsStep(config), run, artifactStep()],
+        steps: [...prepSteps(config, adapter, true), ...netStep(config), ...depsStep(config), run, artifactStep()],
       },
       deploy: {
         needs: ['gate', 'run'],
@@ -618,14 +644,14 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
           ...prepSteps(config, adapter, false),
           // Trusted checks FIRST (no secrets): the stage must be deploy and the evidence complete; outputs the
           // verified remote tip.
-          { id: 'predeploy', name: 'Check stage and evidence before deploy', if: SKIP_GUARD, env: { ...TRUSTED_ENV(config.ci.enabled), FACTORY_VERIFIED_CODE: VERIFIED_CODE, FACTORY_JOB_ENVIRONMENT: config.deploy.environment }, run: predeployScript(auth === null, ai, config.ci.enabled) },
+          { id: 'predeploy', name: 'Check stage and evidence before deploy', if: SKIP_GUARD, env: { ...TRUSTED_ENV(config.ci.enabled), FACTORY_VERIFIED_CODE: VERIFIED_CODE, FACTORY_JOB_ENVIRONMENT: config.deploy.environment, ...netEnv(config) }, run: predeployScript(auth === null, ai, config.ci.enabled, netOn(config)) },
           // The agent runs only to record a missing pre-deploy checkpoint; it never runs the deploy.
           ...deployAgent,
           // Trusted (no deploy secrets): the tree := the verified remote tip, with no untracked or ignored file.
           {
             id: 'restore', name: 'Restore the verified tree', if: SKIP_GUARD,
             env: { ...TRUSTED_ENV(config.ci.enabled), FACTORY_VERIFIED_TIP: '${{ steps.predeploy.outputs.tip }}', FACTORY_VERIFIED_CODE: VERIFIED_CODE },
-            run: restoreStepScript(),
+            run: restoreStepScript(netOn(config)),
           },
           // AFTER the agent step, so the agent cannot alter the installed dependencies the deploy uses.
           ...depsStep(config),
@@ -633,7 +659,7 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
             // Environment secrets reach ONLY this trusted step (deploy.secrets), never the agent step.
             id: 'deploy', name: 'Deploy (trusted)', if: SKIP_GUARD,
             env: withEnvVars({ ...TRUSTED_ENV(config.ci.enabled), FACTORY_VERIFIED_TIP: '${{ steps.predeploy.outputs.tip }}', FACTORY_VERIFIED_CODE: VERIFIED_CODE, ...deploySecrets }),
-            run: deployStepScript(config.deploy.secrets, ai, config.ci.enabled),
+            run: deployStepScript(config.deploy.secrets, ai, config.ci.enabled, netOn(config)),
           },
           artifactStep(),
         ],

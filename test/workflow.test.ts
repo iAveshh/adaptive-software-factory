@@ -13,6 +13,7 @@ import { claudeCodeAdapter, CLAUDE_CODE_VERSION } from '../src/harness/claude-co
 import type { HarnessAdapter } from '../src/harness/types.js';
 import { PINNED_ACTIONS, renderWorkflow, stackCommandPrefixes, WORKFLOW_MAX_BYTES } from '../src/ci/workflow.js';
 import { commandsFingerprint, signInFingerprint } from '../src/ci/sign-in.js';
+import { agentHosts } from '../src/net/hosts.js';
 import { CONFIG_SCRIPT, harnessCommand, MAX_ITERATIONS, MODEL_PLACEHOLDER, PRELUDE_CORE, PRELUDE_LOADER, PRELUDE_SHA256 } from '../src/ci/script.js';
 import { createHash } from 'node:crypto';
 import { main } from '../src/cli/main.js';
@@ -827,7 +828,8 @@ describe('trusted CLI and protected paths (static)', () => {
       expect(r).toContain('--delete');
       expect(r).not.toContain('tgit cat-file');
       // read-tree only ever runs in the fresh authenticated repo with a temporary index (evidence persistence).
-      expect(r).not.toMatch(/tgit read-tree/);
+      // Except the network limit's new .git/index (net_index_rebuild): it feeds no trusted decision.
+      expect(r.replace('tgit read-tree "$from" || return 1', '')).not.toMatch(/tgit read-tree/);
       expect(r).toContain('GIT_INDEX_FILE="$idx" fgit read-tree "$base"');
       expect(r).toContain('PRE_HEAD="$(tgit rev-parse HEAD)"');
       expect(r).toContain('fresh_repo');
@@ -1491,13 +1493,29 @@ describe('AI review in the workflow', () => {
     // gh config folder. Only with a format command: a new copy after the format step.
     // Re-pinned 2026-12-22 (the Claude Code version is in the sign-in fingerprint): only FACTORY_SIGN_IN moved (claude-code; checked
     // by putting the old fingerprint back into the render, which gives the old hash).
+    // Re-pinned 2026-12-21 (main merged into the network limits branch): with the prelude's sha256 masked, these renders are byte
+    // for byte main's; against this branch's renders only main's Claude Code pin and allowed-tool path differ.
+    // Re-pinned 2026-12-22 (main PRs 21-32 merged into the network limits branch): with the prelude's sha256 masked, these renders
+    // are byte for byte main's (checked for these six configs and for one with stack.tools, ci, the second look and the app).
+    // Tool folders closed to the accounts (2026-12-22): re-pinned because the shared prelude learned net_lock_tools; only the
+    // prelude's sha256 differs in an off render (checked by diff).
+    // Row N27's fix (2026-12-22): net_lock_tools became one pass over every writable disk; only the prelude's sha256 differs
+    // (checked with it masked).
+    // Re-pinned 2026-12-22 (main PRs 33-34 merged into the network limits branch, with row N27's default ACL fix): with the
+    // prelude's sha256 masked, these renders are byte for byte main's (checked for these six configs).
+    // Network lock fail-opens (ACL tools by path, vanished files only under the scanned roots, every hop of a PATH link):
+    // only the prelude's sha256 differs (checked by putting the previous one back).
+    // Re-pinned 2026-12-22 (main PRs 35 and 37-39 merged into the network limits branch; the proxy and the self-check also check
+    // the trusted copy): with the prelude's sha256 masked, these renders are byte for byte main's (checked for these six configs).
+    // PATH check (empty entries, hops through writable places under /run): with the prelude's sha256 masked, the six renders are
+    // byte for byte those of the commit before.
     // Re-pinned 2026-12-22 (waits for the Claude API): three env lines in the claude-code steps, and the prelude's sha256 (three
-    // functions indented less, whitespace only); with both undone in the renders, the old values match.
+    // functions indented less, whitespace only); with both undone, these renders are byte for byte main's.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '65a1d98e7a97f7beb55eb6acf313125d41cea12526d00463ec68eb36d7291157'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'c8d4c14703e5bc47635c39067056673762c76171bedd265c4986a75a8e61e53f'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '69c699952d079f34bb48aeca7a99086c9bdfe1084320fc63fd5400f84d295705'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '1b7911526719f898d7ebfa0dc1af572c52845bb82e1c697546963d077aaec0c5'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '01c5d8dfc1b60bf8c9e62f15bd91ceff7cb2447a4ebfc2799780d56fee9a5461'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '8923f49e06bfacbdbed5fa6d2bbd0462c79dbeeb1dcb6a577d9dfa7e4590a9f4'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1556,6 +1574,21 @@ describe('AI review in the workflow', () => {
     // SENDER_LOGIN) before the re-labelled ticket guard.
     // Q2 (2026-12-19): pr_text writes the diff to "$PRT/p" in its own statement and passes --patch-file (the
     // test-integrity line); review_prompt passes the factory's own "$RD/diff.patch".
+    // Network limits, Task 11 (2026-12-21): re-pinned (this test and the one above) because PRELUDE_CORE gained the net_* functions, so the
+    // prelude's sha256 is in every render. Checked before re-pinning: with the prelude hash masked, these six renders are byte for byte
+    // the ones before the task (and the off render pin of Task 2 stayed green).
+    // Task 12 (2026-12-21): re-pinned again, because trusted_tests (in the prelude) now sets its phase and starts run-tests with NET_ARGS.
+    // Checked the same way: with the prelude hash masked, the six renders are still the ones before Batch B. (Re-pinned a third time for
+    // net_give holding the tree before it changes owners.)
+    // Security review of Tasks 11 and 12 (2026-12-21): re-pinned a fourth time (the prelude's text moved: one find by handle for
+    // the hand-over, cron and at, -U, the FXNET_OUT chain, a late stop line). Checked before re-pinning: with the prelude hash
+    // masked, these six renders are byte for byte (same bytes, same size) the ones of the commit before.
+    // Real-runner fixes (2026-12-21, AN1, AN3, AN4): re-pinned a fifth time (net_close, proxy file modes, the hard-link warning). Checked
+    // before re-pinning: the off render pin (prelude hash masked) stayed green, so the off renders differ only in the prelude's sha256.
+    // Task 13 (2026-12-21): re-pinned a sixth time (the agent's proxy port and rules, net_agent_begin and net_agent_end). Checked before
+    // re-pinning: the off render pin (prelude hash masked) stayed green, so the off renders differ only in the prelude's sha256.
+    // Task 14 (2026-12-21): re-pinned a seventh time (net_mark, net_report, net_agent_report, net_prompt, network.json in RECORD_NAMES). Checked
+    // before re-pinning: the off render pin (prelude hash masked) stayed green, so the off renders differ only in the prelude's sha256.
     // Review fixes (2026-12-19): the pull-request diff is made with --text; review_open counts the trusted review diff
     // before the app starts (review integrity, REVIEW_INTEGRITY) and review_prompt passes only that (--integrity).
     // Re-pinned 2026-12-21 for the CI model read at run time (as above); with the prelude hash replaced, only the
@@ -1578,13 +1611,37 @@ describe('AI review in the workflow', () => {
     // gh config folder. Only with a format command: a new copy after the format step.
     // Re-pinned 2026-12-22 (the Claude Code version is in the sign-in fingerprint): only FACTORY_SIGN_IN moved (claude-code; checked
     // by putting the old fingerprint back into the render, which gives the old hash).
+    // Re-pinned 2026-12-21 (main merged into the network limits branch): with the prelude's sha256 masked, these renders are byte
+    // for byte main's; against this branch's renders only main's Claude Code pin and allowed-tool path differ.
+    // Security review of the hand-over (2026-12-22): re-pinned (this test and the one above) because the shared prelude learned to keep
+    // and put back .git/config with the network limit on, and guard_after no longer writes through a link there. Checked before
+    // re-pinning: with the prelude's sha256 masked, all six renders are byte for byte (same size) the ones of the commit before.
+    // Security review of nested repositories (2026-12-22): re-pinned (this test and the one above) because the shared prelude learned
+    // to refuse submodules and remove nested repositories with the network limit on, removes .git/logs and never fetches into a
+    // submodule. Checked before re-pinning: with the prelude's sha256 masked, the renders are byte for byte those of the commit before.
+    // Row N21 (2026-12-22): re-pinned (this test and the one above) because the shared prelude closes RUNS with the network limit on.
+    // Checked before re-pinning: with the prelude's sha256 masked, all six renders are byte for byte those of the commit before.
+    // Re-pinned 2026-12-22 (main PRs 21-32 merged into the network limits branch): with the prelude's sha256 masked, these renders
+    // are byte for byte main's (checked for these six configs and for one with stack.tools, ci, the second look and the app).
+    // Tool folders closed to the accounts (2026-12-22): re-pinned because the shared prelude learned net_lock_tools; only the
+    // prelude's sha256 differs in an off render (checked by diff).
+    // Row N27's fix (2026-12-22): net_lock_tools became one pass over every writable disk; only the prelude's sha256 differs
+    // (checked with it masked).
+    // Re-pinned 2026-12-22 (main PRs 33-34 merged into the network limits branch, with row N27's default ACL fix): with the
+    // prelude's sha256 masked, these renders are byte for byte main's (checked for these six configs).
+    // Network lock fail-opens (ACL tools by path, vanished files only under the scanned roots, every hop of a PATH link):
+    // only the prelude's sha256 differs (checked by putting the previous one back).
+    // Re-pinned 2026-12-22 (main PRs 35 and 37-39 merged into the network limits branch; the proxy and the self-check also check
+    // the trusted copy): with the prelude's sha256 masked, these renders are byte for byte main's (checked for these six configs).
+    // PATH check (empty entries, hops through writable places under /run): with the prelude's sha256 masked, the six renders are
+    // byte for byte those of the commit before.
     // Re-pinned 2026-12-22 (waits for the Claude API): three env lines in the claude-code steps, and the prelude's sha256 (three
-    // functions indented less, whitespace only); with both undone in the renders, the old values match.
+    // functions indented less, whitespace only); with both undone, these renders are byte for byte main's.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '12d92a11b6fd7c465d328dd287aadda7d99b5b597a8bd989c7540514b1861e2a'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '4cebe2d8f12e2765238be78724f5c030bd2fef5936659ea51552f3f92ff27835'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '07db6404c0d5783b4656355e3e68e5126a6b6dc3ca08d94db193cdeb3cf2e77a'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '330834e82a74b2a0671b98dadf860792bd63d3f4b4037b2358413b0b829bab2d'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'bcea9f087cf971ba231e0af22ed12df2834e11081e6ff010976e0476b1d4578e'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '508ab87e2c2a6d30bc56fafbe4068af368facb797ccf168037d09c3ca8962e52'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2536,6 +2593,266 @@ describe('aiReview.levelByTier in the workflow (C3)', () => {
   });
   it('reviewer off: levelByTier renders nothing', () => {
     expect(runOf(render(cfg({ enabled: false, levelByTier: { high: 'max' } })))).not.toContain('${TIER:+--tier');
+  });
+});
+
+describe('network limits in the workflow (Phase 3, Tasks 11 and 12)', () => {
+  // Every step, call and flag is rendered only when network.mode is report or enforce. The one thing that reaches every
+  // render is the prelude (new functions, so a new sha256); the off-render pin above proves nothing else moved.
+  const WIDE = {
+    stack: { language: 'ts', testCommand: 'npm test', buildCommand: 'npm run build', installCommand: 'npm ci', formatCommand: 'npm run fmt' },
+    deploy: { adapter: 'command', command: 'echo', environment: 'staging', secrets: ['DEPLOY_TOKEN'] },
+    aiReview: { enabled: true, depth: 'thorough', e2e: { start: 'npm start', ready: 'http://localhost:8787/', use: ['api', 'browser'], command: 'npm run e2e' } },
+    jira: { projectKey: 'ABC', tickets: true, email: 'f@acme.example', site: 'acme.atlassian.net' },
+  };
+  const NET = { mode: 'enforce', deps: ['registry.example'], tests: ['tests.example'] };
+  const w = (net: Record<string, unknown> | undefined, over: Record<string, unknown> = {}, shipped = false): Obj =>
+    shipped ? parse(renderWorkflow(mk({ ...WIDE, ...(net === undefined ? {} : { network: net }), ...over }), adapter)) as Obj : render(mk({ ...WIDE, ...(net === undefined ? {} : { network: net }), ...over }));
+  const stepOf = (o: Obj, job: string, id: string): Obj | undefined => (o['jobs'][job].steps as Obj[]).find((s) => s['id'] === id);
+  const ids = (o: Obj, job: string): string[] => (o['jobs'][job].steps as Obj[]).map((s) => String(s['id'] ?? s['name']));
+
+  // $RUNNER_TEMP/factory-trusted.mjs is one fixed, writable file with no checksum. Every use of it therefore comes before
+  // anything that runs code of the pull request or an agent (later steps make their own checked copy).
+  it('uses the fixed-path CLI copy only before any step that runs PR code or an agent', () => {
+    const trusted = /^(uses:actions\/(checkout|setup-[a-z]+)|tool-[a-z]+|stack-tools|config|harness-setup|review-tools|env-start|resolve|early|ticket|stale|restart|report|Validate factory config|Check the Jira token)$/;
+    for (const net of [undefined, NET]) {
+      const o = w(net, { ci: { enabled: true }, stack: { ...WIDE.stack, tools: { node: '22', python: '3.12' } } }, true);
+      for (const [job, j] of Object.entries(o['jobs'] as Obj)) {
+        const list = j.steps as Obj[];
+        const last = list.map((s) => String(s['run'] ?? '').includes('RUNNER_TEMP/factory-trusted.mjs')).lastIndexOf(true);
+        const before = list.slice(0, last + 1).map((s) => String(s['id'] ?? (s['uses'] ? `uses:${String(s['uses']).split('@')[0]}` : s['name'])));
+        expect(before.filter((n) => !trusted.test(n)), job).toEqual([]);
+        if (job === 'run' || job === 'deploy') expect(before).toContain('config');
+      }
+    }
+  });
+
+  it('has no set-up step, no limit text and no FX_NET anywhere without a network section, or with the mode off', () => {
+    for (const net of [undefined, { mode: 'off' }, { mode: 'off', deps: ['registry.example'] }]) {
+      // The shipped render: the prelude (which holds the functions) is the loader there, so what is left is what each step adds.
+      const text = renderWorkflow(mk({ ...WIDE, ...(net === undefined ? {} : { network: net }) }), adapter);
+      const o = parse(text) as Obj;
+      for (const job of ['run', 'deploy']) expect(ids(o, job), JSON.stringify(net)).not.toContain('net');
+      for (const f of ['net_setup', 'net_begin', 'net_end', 'FX_NET', 'FACTORY_NET', '--as factory-code', 'factory-net']) expect(text, `${JSON.stringify(net)} ${f}`).not.toContain(f);
+    }
+  });
+
+  it.each(['report', 'enforce'])('mode %s: a set-up step before any repository code in the run job; in the deploy job predeploy ends with it', (mode) => {
+    const o = w({ ...NET, mode }, {}, true);
+    const run = ids(o, 'run');
+    expect(run.indexOf('net')).toBeGreaterThan(run.indexOf('ticket'));
+    expect(run.indexOf('net')).toBeLessThan(run.indexOf('deps'));
+    expect(run.indexOf('net')).toBeLessThan(run.indexOf('harness'));
+    const s = stepOf(o, 'run', 'net')!;
+    expect(s['if']).toBe("env.FACTORY_SKIP != '1'");
+    // Lists and mode are literals of the render (the fingerprint covers them); the default registry is added to deps.
+    const want = { FACTORY_NET_MODE: mode, FACTORY_NET_DEPS: 'registry.npmjs.org registry.example', FACTORY_NET_TESTS: 'tests.example' };
+    expect(s['env']).toMatchObject(want);
+    expect(s['run']).toMatch(/\nnet_setup\n$/);
+    expect(s['run']).toContain('\nFX_NET=1\n');
+    // Expressions only in env and if, never in the script.
+    expect(s['run']).not.toContain('${{');
+    expect(s['shell']).toBe('env -u BASH_ENV -u ENV bash --noprofile --norc -eo pipefail {0}');
+    // The deploy job: no step of its own (size). Predeploy is its first step that loads the prelude, and nothing runs before it.
+    const dep = ids(o, 'deploy');
+    expect(dep).not.toContain('net');
+    const pre = stepOf(o, 'deploy', 'predeploy')!;
+    expect(pre['env']).toMatchObject(want);
+    expect(pre['run']).toMatch(/\nnet_setup\n$/);
+    expect(pre['run']).toContain('\nFX_NET=1\n');
+    for (const later of ['harness', 'restore', 'deps', 'deploy']) expect(dep.indexOf('predeploy'), later).toBeLessThan(dep.indexOf(later));
+    // The set-up comes after predeploy's own refusals (a deploy that is refused makes no account).
+    expect(pre['run'].lastIndexOf('net_setup')).toBeGreaterThan(pre['run'].lastIndexOf('need_agent=1'));
+  });
+  it('the default registry is part of the deps list rendered into the step', () => {
+    expect(stepOf(w({ mode: 'enforce' }, {}, true), 'run', 'net')!['env']).toMatchObject({ FACTORY_NET_DEPS: 'registry.npmjs.org', FACTORY_NET_TESTS: '' });
+  });
+  it('a render with the limit on: every trusted step that loads the prelude says so (FX_NET), so a lost FACTORY_NET stops it', () => {
+    const o = w(NET, {}, true);
+    for (const [job, id] of [['run', 'harness'], ['run', 'deps'], ['run', 'net'], ['deploy', 'harness'], ['deploy', 'predeploy'], ['deploy', 'restore'], ['deploy', 'deploy']]) {
+      expect(stepOf(o, job!, id!)!['run'], `${job} ${id}`).toContain('\nFX_NET=1\n');
+    }
+  });
+  it('Task 12: deps is the trusted install as factory-code, with no secret reaching the account; tests and format get a phase', () => {
+    const o = w(NET, {}, true);
+    for (const job of ['run', 'deploy']) {
+      const d = stepOf(o, job, 'deps')!;
+      const r = d['run'] as string;
+      expect(r).toContain('net_begin deps');
+      expect(r).toContain('( unset GH_TOKEN GITHUB_TOKEN; tcli run-tests --install --change "$ID" --evidence-dir "$OUT_DIR" --config "$FACTORY_CONFIG" "${NET_ARGS[@]}"');
+      expect(r.indexOf('net_begin deps')).toBeGreaterThan(r.indexOf('rf_snap\n'));
+      expect(r.indexOf('net_end')).toBeGreaterThan(r.indexOf('tcli run-tests --install'));
+      expect(r.indexOf('net_end')).toBeLessThan(r.indexOf('rf_restore'));
+      // The old direct run of the install command is gone from this render.
+      expect(r).not.toContain('setsid npm ci');
+      // The step now loads the prelude, so it holds the token the prelude needs; the account never gets it.
+      expect(d['env']).toMatchObject({ GH_TOKEN: '${{ github.token }}' });
+      // The name says so: it must not claim "no secrets" for a step that holds the job token (the prelude signs in gh, and a
+      // stop comment needs it; a token-less prelude was not feasible, see docs/onboarding.md "Network limits").
+      expect(d['name']).not.toContain('no secrets');
+      expect(d['name']).toContain('holds the job token');
+    }
+    const h = stepOf(o, 'run', 'harness')!['run'] as string;
+    const tf = h.slice(h.indexOf('\ntrusted_format() {'), h.indexOf('\n}\n', h.indexOf('\ntrusted_format() {')));
+    expect(tf).toContain('net_begin format');
+    expect(tf).toContain('tcli run-format --config "$FACTORY_CONFIG"');
+    expect(tf).toContain('"${NET_ARGS[@]}"');
+    expect(tf.indexOf('net_begin format')).toBeGreaterThan(tf.indexOf('rf_snap'));
+    expect(tf.indexOf('net_end')).toBeGreaterThan(tf.indexOf('tcli run-format'));
+    expect(tf.indexOf('net_end')).toBeLessThan(tf.indexOf('rf_restore'));
+  });
+  it('Task 12: trusted_tests (in the prelude) sets its phase, hands the tree over, runs as factory-code, and takes it back', () => {
+    const t = PRELUDE_CORE.slice(PRELUDE_CORE.indexOf('\ntrusted_tests() {'), PRELUDE_CORE.indexOf('\n}\n', PRELUDE_CORE.indexOf('\ntrusted_tests() {')));
+    expect(t).toContain('net_begin "$phase"');
+    expect(t).toContain('"${NET_ARGS[@]}"');
+    expect(t).toContain('phase=baseline');
+    expect(t).toContain('phase=deps');
+    expect(t.indexOf('net_begin')).toBeGreaterThan(t.indexOf('hide_evidence'));
+    expect(t.indexOf('net_begin')).toBeLessThan(t.indexOf('tcli run-tests'));
+    expect(t.indexOf('net_end')).toBeGreaterThan(t.indexOf('tcli run-tests'));
+    expect(t.indexOf('net_end')).toBeLessThan(t.lastIndexOf('unhide_evidence ||'));
+  });
+  it('Task 13: the agent runs as factory-agent: begin before the launch, the account prefix in front of setsid, the take before the session kill', () => {
+    const o = w(NET, {}, true);
+    for (const job of ['run', 'deploy']) {
+      const h = stepOf(o, job, 'harness')!['run'] as string;
+      const launch = h.indexOf('"${AGENT_CMD[@]}" setsid -w timeout -k 30 "$HARNESS_TIMEOUT" env PATH="${FACTORY_STACK_PATH:-$PATH}" "${AGENT[@]}" ');
+      expect(launch, job).toBeGreaterThan(-1);
+      // The reviewer's own command (stage ai-review) stays the runner's user's; with an app under review it gets REVIEW_ENV.
+      if (job === 'run') expect(h).toContain('setsid timeout -k 30 "$HARNESS_TIMEOUT" env -u GH_TOKEN -u GITHUB_TOKEN GIT_CONFIG_GLOBAL=/dev/null "${REVIEW_ENV[@]}" "${REVIEW_CMD[@]}"');
+      const begin = h.indexOf('net_agent_begin "$stage" || return 1');
+      expect(begin, job).toBeGreaterThan(h.indexOf('work_open || return 1'));
+      expect(begin, job).toBeLessThan(launch);
+      const end = h.indexOf('net_agent_end "$stage" || viol=1', launch);
+      expect(end, job).toBeGreaterThan(launch);
+      // The account's processes are gone and the tree is the runner's before the trusted checks of the run begin.
+      expect(end, job).toBeLessThan(h.indexOf('kill_session "$pid" || viol=1', launch));
+      expect(end, job).toBeLessThan(h.indexOf('work_close || viol=1', launch));
+    }
+    // The set-up step and predeploy carry the agent's host list as a literal of the render.
+    const net = stepOf(o, 'run', 'net')!['env'] as Record<string, string>;
+    expect(net['FACTORY_NET_AGENT']).toBe('api.anthropic.com github.com api.github.com');
+    expect((stepOf(o, 'deploy', 'predeploy')!['env'] as Record<string, string>)['FACTORY_NET_AGENT']).toBe(net['FACTORY_NET_AGENT']);
+  });
+  it('Task 13: with the mode off the agent\'s command line is the one of today (no prefix, no begin or end)', () => {
+    for (const net of [undefined, { mode: 'off' }]) {
+      const text = renderWorkflow(mk({ ...WIDE, ...(net === undefined ? {} : { network: net }) }), adapter);
+      for (const f of ['net_agent', 'AGENT_CMD', 'FACTORY_NET_AGENT', 'setsid -w']) expect(text, `${JSON.stringify(net)} ${f}`).not.toContain(f);
+      expect(text).toContain('setsid timeout -k 30 "$HARNESS_TIMEOUT" env PATH="${FACTORY_STACK_PATH:-$PATH}" "${AGENT[@]}" ');
+    }
+  });
+  it('Task 13: the agent\'s host list: the model provider, GitHub, and OpenRouter instead of Anthropic for an OpenRouter key', () => {
+    expect(agentHosts(mk({ ...WIDE, network: NET }))).toEqual(['api.anthropic.com', 'github.com', 'api.github.com']);
+    expect(agentHosts(mk({ ...WIDE, network: NET, harness: undefined, agents: [{ harness: 'claude-code', auth: 'claude-licence' }] }))).toEqual(['api.anthropic.com', 'github.com', 'api.github.com']);
+    expect(agentHosts(mk({ ...WIDE, network: NET, harness: undefined, agents: [{ harness: 'claude-code', auth: 'openrouter-key', model: 'anthropic/claude-sonnet-4.5' }] }))).toEqual(['openrouter.ai', 'github.com', 'api.github.com']);
+    // Telemetry hosts are not on it: Claude Code answers without them (row N13).
+    expect(agentHosts(mk({ ...WIDE, network: NET })).join(' ')).not.toMatch(/datadog|statsig|sentry/);
+  });
+  it('Task 14: the record. network.json is saved and put back around agent runs only with the limit on; it is reported after each limited run', () => {
+    const on = w(NET, {}, true);
+    const h = stepOf(on, 'run', 'harness')!['run'] as string;
+    expect(h).toMatch(/\nTRUSTED_RECORDS=\(ticket\.md baseline\.json cost\.json ai-review\.json ai-review-replies\.json ai-review-decisions\.json ai-review-posted\.json network\.json\)\n/);
+    expect(stepOf(w(NET, { aiReview: { enabled: false } }, true), 'run', 'harness')!['run']).toContain('\nTRUSTED_RECORDS=(ticket.md baseline.json cost.json network.json)\n');
+    for (const net of [undefined, { mode: 'off' }]) expect(stepOf(w(net, { aiReview: { enabled: false } }, true), 'run', 'harness')!['run']).toContain('\nTRUSTED_RECORDS=(ticket.md baseline.json cost.json)\n');
+    // The agent's run: its proxy's lines are reported once the records are back (the agent cannot have written the saved copy).
+    for (const job of ['run', 'deploy']) {
+      const r = stepOf(on, job, 'harness')!['run'] as string;
+      const rep = r.indexOf('net_agent_report "$stage"', r.indexOf('net_agent_end "$stage" || viol=1'));
+      expect(rep, job).toBeGreaterThan(r.indexOf('records_restore || viol=1', r.indexOf('net_agent_end "$stage" || viol=1')));
+      expect(rep, job).toBeLessThan(r.indexOf('persist_evidence "$stage"'));
+    }
+    // The build prompt names the limit once, in one line, only when it is on.
+    expect(h).toContain('\n  net_prompt\n');
+    expect(h.indexOf('\n  net_prompt\n')).toBeGreaterThan(h.indexOf('  FACTORY_PROMPT="'));
+    for (const f of ['net_report', 'net_prompt', 'net_agent_report', 'network.json']) expect(renderWorkflow(mk({ ...WIDE }), adapter), f).not.toContain(f);
+  });
+  it('Task 14: trusted_tests, trusted_format and the deps step report their run (after the evidence folder is back)', () => {
+    const t = PRELUDE_CORE.slice(PRELUDE_CORE.indexOf('\ntrusted_tests() {'), PRELUDE_CORE.indexOf('\n}\n', PRELUDE_CORE.indexOf('\ntrusted_tests() {')));
+    expect(t).toContain('net_report "${STAGE:-run}" "$phase" proxy');
+    expect(t.indexOf('net_report')).toBeGreaterThan(t.indexOf('unhide_evidence ||'));
+    expect(t.indexOf('net_report')).toBeGreaterThan(t.indexOf('net_end'));
+    const on = w(NET, {}, true);
+    const h = stepOf(on, 'run', 'harness')!['run'] as string;
+    const tf = h.slice(h.indexOf('\ntrusted_format() {'), h.indexOf('\n}\n', h.indexOf('\ntrusted_format() {')));
+    expect(tf).toContain('net_report "${STAGE:-run}" format proxy');
+    expect(tf.indexOf('net_report')).toBeGreaterThan(tf.indexOf('net_end'));
+    for (const job of ['run', 'deploy']) {
+      const d = stepOf(on, job, 'deps')!['run'] as string;
+      expect(d).toContain('net_report "${STAGE:-run}" deps proxy');
+      // The evidence folder is back where it was before the record is written.
+      expect(d.indexOf('net_report')).toBeGreaterThan(d.indexOf('mv -T -- "$EVH/fe" factory-evidence'));
+    }
+    // With the limit off the deps step has none of it.
+    expect(stepOf(w({ mode: 'off' }, {}, true), 'run', 'deps')!['run']).not.toContain('net_report');
+  });
+  it('Task 14: the pull-request body gets --network-file only with the limit on (a workflow rendered before still builds the body)', () => {
+    const body = (o: Obj): string => { const h = stepOf(o, 'run', 'harness')!['run'] as string; return h.slice(h.indexOf('\npr_text() {'), h.indexOf('\n}\n', h.indexOf('\npr_text() {'))); };
+    const on = body(w(NET, {}, true));
+    expect(on).toContain('--base "$BASE_SHA" --network-file "$PRT/$ID/network.json"');
+    expect(on).toMatch(/for n in [^;\n]* network\.json; do fgit cat-file blob/);
+    for (const net of [undefined, { mode: 'off' }]) {
+      const off = body(w(net, {}, true));
+      expect(off).not.toContain('network');
+      expect(off).toMatch(/--base "\$BASE_SHA"$/);
+    }
+  });
+  it('size: the largest render with the limit on is at most 4,000 bytes larger than the same config with the mode off', () => {
+    for (const a of [adapter]) {
+      const off = Buffer.byteLength(renderWorkflow(mk({ ...WIDE, network: { ...NET, mode: 'off' } }), a));
+      const on = Buffer.byteLength(renderWorkflow(mk({ ...WIDE, network: NET }), a));
+      expect(on - off).toBeGreaterThan(0);
+      expect(on - off).toBeLessThanOrEqual(4000);
+      expect(on).toBeLessThan(460_000);
+    }
+  });
+  it.each(['report', 'enforce'])('mode %s together with the client\'s CI and local resources: all three reach the render and every script parses', (mode) => {
+    const image = `postgres:16.4@sha256:${'a'.repeat(64)}`;
+    const env: ResolvedEnv = { services: [{ id: 'fx-db', image, ports: ['5432:5432'], env: {} }], steps: [], vars: { FACTORY_DB_URL: 'postgres://localhost:5432/x' }, images: [image] };
+    const c = mk({ ...WIDE, network: { ...NET, mode }, ci: { enabled: true }, environments: { resources: { db: { local: { pack: 'container@1', image, port: 5432 } } } } });
+    const o = parse(renderWorkflow(c, adapter, { env })) as Obj;
+    const h = stepOf(o, 'run', 'harness')!;
+    expect(h['env']).toMatchObject({ FACTORY_CI: '1', FACTORY_ENV_NAMES: 'FACTORY_DB_URL' });
+    expect(h['run']).toContain('\nFX_NET=1\n');
+    expect(h['run']).toContain('ci_claim() {');
+    for (const id of ['predeploy', 'restore', 'deploy']) expect(stepOf(o, 'deploy', id)!['run'], id).toContain('\nFX_NET=1\n');
+    for (const job of Object.values(o['jobs'] as Obj)) {
+      for (const st of (job.steps ?? []) as Obj[]) if (st['run'] !== undefined) execFileSync('bash', ['-n'], { input: st['run'] as string });
+    }
+  });
+  it('the app under AI review with the limit on: its own account\'s words, no app.pid, its outputs linked in, the reviewer\'s environment, the report after the check', () => {
+    for (const secondLook of [false, true]) {
+      const over = { aiReview: { ...WIDE.aiReview, secondLook: { enabled: secondLook } } };
+      const on = stepOf(w(NET, over, true), 'run', 'harness')!['run'] as string;
+      expect(on).toContain('tcli review e2e start "${REVIEW_AS[@]}"');
+      expect(on).toContain('tcli review e2e command "${REVIEW_AS[@]}"');
+      expect(on).not.toContain('app.pid');
+      expect(on).toContain('ln -T -- "$RD/app/$o" "factory-work/e2e/$o"');
+      expect(on).toContain('GIT_CONFIG_GLOBAL=/dev/null "${REVIEW_ENV[@]}" "${REVIEW_CMD[@]}" > "$result" &');
+      expect(on.includes('GIT_CONFIG_GLOBAL=/dev/null "${REVIEW_ENV[@]}" "${cmd[@]}" > "$sl" &')).toBe(secondLook);
+      const check = on.indexOf('review_check || viol=1; fi\n');
+      expect(check).toBeGreaterThan(-1);
+      expect(on.indexOf('if [ "$stage" = ai-review ] && [ "$viol" -eq 0 ]; then net_review_report; fi\n')).toBeGreaterThan(check);
+      // The app is stopped (net_agent_end) before the reviewer's session is killed and the second look runs.
+      expect(on.indexOf('net_agent_end "$stage"')).toBeLessThan(on.indexOf('kill_session "$pid" || viol=1'));
+      for (const net of [undefined, { mode: 'off' }]) {
+        const off = stepOf(w(net, over, true), 'run', 'harness')!['run'] as string;
+        for (const x of ['REVIEW_AS', 'REVIEW_ENV', 'net_review']) expect(off, x).not.toContain(x);
+        expect(off).toContain('cp -- factory-work/e2e/app.pid "$RD/app.pid"');
+        expect(off).toContain('tcli review e2e start)" || rc=$?');
+      }
+    }
+  });
+  it('with the limit on and no app under review, nothing of the app\'s account is rendered', () => {
+    const run = stepOf(w(NET, { aiReview: { enabled: true } }, true), 'run', 'harness')!['run'] as string;
+    for (const x of ['REVIEW_AS', 'net_review']) expect(run, x).not.toContain(x);
+    // The reviewer's git settings are set all the same.
+    expect(run).toContain('GIT_CONFIG_GLOBAL=/dev/null "${REVIEW_ENV[@]}" "${REVIEW_CMD[@]}" > "$result" &');
+  });
+  it('the shipped render loads the prelude and carries none of the net functions itself', () => {
+    const yaml = renderWorkflow(mk({ ...WIDE, network: NET }), adapter);
+    expect(yaml).not.toContain('net_setup_run() {');
+    expect(PRELUDE_CORE).toContain('\nnet_setup_run() {');
+    expect(yaml).toContain('net_setup\n');
   });
 });
 

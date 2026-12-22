@@ -11,7 +11,7 @@ export const IMAGE_RE = /^[a-z0-9][a-z0-9._/-]{0,199}(:[A-Za-z0-9._-]{1,128})?@s
  */
 export const RESERVED_RESOURCE_NAMES: readonly string[] = [
   'ticket', 'state', 'change', 'sign', 'credential', 'jira', 'verified', 'deploy', 'answer', 'tool', 'trusted', 'job',
-  'review', 'playwright', 'evidence', 'env', 'ci', 'status',
+  'review', 'playwright', 'evidence', 'env', 'ci', 'status', 'net',
   'config', 'local', 'pr', 'gh', 'git', 'node', 'cli', 'skip', 'branch', 'stage', 'prompt', 'version', 'prelude',
   'commands', 'requesters', 'dismiss', 'workflow', 'stack',
 ];

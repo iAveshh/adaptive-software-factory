@@ -267,6 +267,54 @@ describe('grade: a symlink in the tip', { timeout: 300_000 }, () => {
   });
 });
 
+describe('grade: helper modules a mustChange test file imports', { timeout: 300_000 }, () => {
+  it('a helper under test/ that a kept mustChange file imports (also through another helper) is kept; an unimported test file is still removed', () => {
+    const s = seed();
+    put(s, 'package.json', JSON.stringify({ name: 'g', version: '1.0.0', private: true, scripts: { test: 'node --test' } }));
+    put(s, 'test/seed.test.js', "const t = require('node:test');\nt('a', () => {});\nt('b', () => {});\n");
+    const ticket = meta({ check: { command: 'node test/hidden.test.js', mustChange: ['test/seed.test.js'] } });
+    const tip = patched(s, {
+      'src/greet.js': SOLUTION,
+      'test/seed.test.js': "const t = require('node:test');\nconst { h } = require('./helpers.js');\nt('a', () => { if (!h()) throw new Error('x'); });\nt('b', () => {});\n",
+      'test/helpers.js': "exports.h = () => require('./support/deep.js').d;\n",
+      'test/support/deep.js': 'exports.d = true;\n',
+    });
+    const r = grade({ tipDir: tip, hiddenDir: hidden(), seedDir: s, ticket });
+    expect(r, r.output).toMatchObject({ seedTests: true, pass: true });
+    // A dummy that nothing imports cannot refill the count (the tip's seed.test.js here runs no test).
+    const dummies: Record<string, string> = {};
+    for (let i = 0; i < 5; i++) dummies[`test/dummy${i}.test.js`] = "require('node:test')('d', () => {});\n";
+    const bad = patched(tip, { 'test/seed.test.js': "process.exit(0);\n", ...dummies });
+    expect(grade({ tipDir: bad, hiddenDir: hidden(), seedDir: s, ticket }), 'dummies').toMatchObject({ seedTests: false, pass: false });
+  });
+});
+
+const BENCH = process.env['BENCH_SET'] ?? '/home/user/factory-bench';
+describe.skipIf(!existsSync(join(BENCH, 'tickets', '2.md')))('grade: the bench set, solutions that add a helper module', { timeout: 300_000 }, () => {
+  /** The reference solution of a ticket, with a helper module that a mustChange test file imports. */
+  function withHelper(id: string, testFile: string, helperPath: string, importPath: string): { tip: string; seedDir: string; ticket: TicketMeta; hiddenDir: string } {
+    const seedDir = join(BENCH, 'seeds', 'todo-api');
+    const ticket = parseTicketMeta(id, readFileSync(join(BENCH, 'tickets', `${id}.md`), 'utf8'));
+    const tip = tmp();
+    cpSync(seedDir, tip, { recursive: true });
+    expect(spawnSync('git', ['apply', join(BENCH, 'reference', `${id}.patch`)], { cwd: tip }).status).toBe(0);
+    put(tip, helperPath, 'export const HELPER = true;\n');
+    const t = readFileSync(join(tip, testFile), 'utf8');
+    put(tip, testFile, `import { HELPER } from '${importPath}';\nif (!HELPER) throw new Error('helper');\n${t}`);
+    return { tip, seedDir, ticket, hiddenDir: join(BENCH, 'hidden', id) };
+  }
+  it('ticket 2 with test/helpers.js passes', () => {
+    const w = withHelper('2', 'test/todos.test.js', 'test/helpers.js', './helpers.js');
+    const r = grade({ tipDir: w.tip, hiddenDir: w.hiddenDir, seedDir: w.seedDir, ticket: w.ticket });
+    expect(r, r.output).toMatchObject({ pass: true, seedTests: true, hidden: true });
+  });
+  it('ticket 3 with test/support/auth.js passes', () => {
+    const w = withHelper('3', 'test/server.test.js', 'test/support/auth.js', './support/auth.js');
+    const r = grade({ tipDir: w.tip, hiddenDir: w.hiddenDir, seedDir: w.seedDir, ticket: w.ticket });
+    expect(r, r.output).toMatchObject({ pass: true, seedTests: true, hidden: true });
+  });
+});
+
 describe('grade: the tip\'s code is run with care', { timeout: 300_000 }, () => {
   it('npm ci runs no install script of the tip', () => {
     const s = seed();
