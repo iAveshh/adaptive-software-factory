@@ -30,6 +30,17 @@ Steps:
 
 Owner decision of 2026-12-21 (`docs/decisions.md`). Merged (factory PR 22; trial PR 120): the Claude Code pin is 2.1.354, the onboarding guide names Sonnet 5.6, and the trial repository's `localModel` is `claude-sonnet-5-6`. Seen on a GitHub runner: a 3-case review-bench run (50905271348). Not yet seen: a whole factory change with Sonnet 5.6. The review bench's default model is `claude-sonnet-5-6`; past figures stay on the models they were measured on.
 
+## A project's own `.github` folder (2026-12-21)
+
+Owner decision of 2026-12-21: fix the install's collisions with a project's own files, then read `.github` and suggest settings; no starter files. Plan `docs/superpowers/plans/2026-12-21-github-files.md`, rules in `docs/decisions.md`. Built and reviewed on branch `claude/project-thread-yhmrhz`, pull request open, not merged.
+
+- [x] Collisions: CODEOWNERS, Dependabot bumps, pinned SHAs, path-filtered checks, more protected paths.
+- [x] Conventional titles and the project's pull-request template.
+- [x] Suggestions and warnings from the workflows (install and `validate-config`).
+- [ ] Merge, then install on the trial repository and look at trial PR 89 again.
+- [ ] See `titleStyle: conventional` and a project template on real GitHub.
+- [ ] Decide on symlinked `CLAUDE.md`, `AGENTS.md` and `.claude/skills` (13 of 54 sampled repositories).
+
 ## AI reviewer hardening (2026-12-20)
 
 **What was reviewed.** A Fable 5.2 agent audited the AI reviewer's code and ran probes against it (`docs/superpowers/specs/2026-12-20-ai-reviewer-audit.md`); an Opus agent with web research wrote a study of how the industry reviews pull requests with AI (`docs/superpowers/specs/2026-12-20-ai-reviewer-industry-research.md`). The decisions made from them are in the design `docs/superpowers/specs/2026-12-20-ai-reviewer-hardening-design.md`; the plan is `docs/superpowers/plans/2026-12-20-ai-reviewer-hardening.md`.

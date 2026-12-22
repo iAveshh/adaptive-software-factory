@@ -120,8 +120,22 @@ Other flags: `--pins <file.json>` (action SHA pins, see below), `--default-branc
 What it does:
 
 - `factory.yaml` (scaffold, only if absent; never overwritten), `.github/workflows/factory.yml`, `.factory/factory.mjs` (0755), `.factory/prelude.sh` (the trusted steps' shared shell code, loaded by the workflow from the default branch only when its sha256 matches), `.factory/MANIFEST.json` (factory version, hashes, shipped third-party entries).
+- A version bump of the factory's own actions in `factory.yml` (Dependabot, or a `# v7.0.1` comment) is not a local edit: the next install writes the file again and says which ref or comment it dropped. A plain re-install never turns a commit SHA back into a tag: when `--pins` has no entry for an action and every use of it in the file has the same SHA, that SHA is kept and the install says so. `--pins` always wins. `--force` on a file with local edits is different: it writes the factory's own refs (tags), so pass `--pins` with it.
 - Harness files: `.claude/skills/*`, `.claude/agents/*` are factory-managed (hash-tracked). `.claude/settings.json` is merged and re-serialised with 2-space indentation (the client's scalar values win, arrays are unioned with the client's entries first, objects merge recursively; each of our hooks is added unless the exact event, matcher, command and `if` already exist, and a warning is printed if the client has our command under a different matcher). `CLAUDE.md` gets one `@AGENTS.md` line; `AGENTS.md` gets a block between `<!-- BEGIN adaptive-factory -->` and `<!-- END adaptive-factory -->`.
-- With `--owner`, `.github/CODEOWNERS` gets a managed block (`# BEGIN/END adaptive-factory`; CODEOWNERS is last-match-wins, so every install moves the block to the end of the file and warns if client entries followed it) assigning the owner to `/.factory/`, `/.claude/`, `/.github/workflows/`, `/.github/actions/`, `/.github/CODEOWNERS`, `/factory.yaml`, `/CODEOWNERS`, `/docs/CODEOWNERS`, the harness customisation paths `/.github/skills/`, `/.github/agents/`, `/.github/hooks/`, `/.github/copilot/`, `/.github/copilot-instructions.md`, `/.github/instructions/`, `/.github/mcp.json`, `/.mcp.json`, `/.agents/`, `/.opencode/`, `/opencode.json`, `/opencode.jsonc`, `/AGENTS.md`, `/CLAUDE.md`, and the dependency and git configuration `/.github/dependabot.yml`, `/.github/dependabot.yaml`, `/.npmrc`, `/.gitattributes`, `/.gitmodules`, `/.yarnrc*`, `/bunfig.toml` (exactly `PROTECTED_OWNED_PATHS`, the same list the workflow guard protects). Instruction files are policy: a PR that edits them stops the factory until a human merges it; the installer rewrites only the managed block between the BEGIN/END markers, which is a consultant action outside the workflow. Without it you get a warning: protected paths then rely on the workflow guard alone. Do not skip this for a real client.
+- With `--owner`, CODEOWNERS gets a managed block in the file GitHub already reads (the first of `.github/CODEOWNERS`, `CODEOWNERS`, `docs/CODEOWNERS`; `.github/CODEOWNERS` when there is none). If that file is `CODEOWNERS` or `docs/CODEOWNERS` and it is a symlink, or sits in a symlinked folder, no rules are written and the install says how to add them. The install warns when another of these files is ignored. The block (`# BEGIN/END adaptive-factory`; CODEOWNERS is last-match-wins, so every install moves the block to the end of the file and warns if client entries followed it) assigns the owner to `/.factory/`, `/.claude/`, `/.github/workflows/`, `/.github/actions/`, `/.github/CODEOWNERS`, `/factory.yaml`, `/CODEOWNERS`, `/docs/CODEOWNERS`, the harness customisation paths `/.github/skills/`, `/.github/agents/`, `/.github/hooks/`, `/.github/copilot/`, `/.github/copilot-instructions.md`, `/.github/instructions/`, `/.github/mcp.json`, `/.mcp.json`, `/.agents/`, `/.opencode/`, `/opencode.json`, `/opencode.jsonc`, `/AGENTS.md`, `/CLAUDE.md`, and the dependency and git configuration `/.github/dependabot.yml`, `/.github/dependabot.yaml`, `/.npmrc`, `/.gitattributes`, `/.gitmodules`, `/.yarnrc*`, `/bunfig.toml`, and the project's CI scripts and the Renovate, zizmor and actionlint config `/.github/scripts/`, `/.github/renovate.json`, `/.github/renovate.json5`, `/renovate.json`, `/renovate.json5`, `/.renovaterc`, `/.renovaterc.json`, `/.github/zizmor.yml`, `/.github/zizmor.yaml`, `/zizmor.yml`, `/zizmor.yaml`, `/.github/actionlint.yml`, `/.github/actionlint.yaml` (exactly `PROTECTED_OWNED_PATHS`, the same list the workflow guard protects). Instruction files are policy: a PR that edits them stops the factory until a human merges it; the installer rewrites only the managed block between the BEGIN/END markers, which is a consultant action outside the workflow. Without it you get a warning: protected paths then rely on the workflow guard alone. Do not skip this for a real client.
+
+### What the install reads in your `.github` folder
+
+The install reads your workflows, issue forms and Dependabot file and prints `suggest:` lines: a setting, why, and the YAML to paste into `factory.yaml` where there is one. It never writes a suggestion into your files, and it is silent about a setting you already made.
+
+| Suggestion | When |
+|---|---|
+| `ci` with `requiredChecks` | jobs of your `pull_request` workflows check out the code and have a name that can be known. Jobs that may not report on every factory pull request (path, branch or type filters, an `if`), can fail without counting (`continue-on-error`) or hold credentials are left out, with the reason |
+| `pullRequest.titleStyle: conventional` | a workflow uses `amannn/action-semantic-pull-request` |
+| `environments` | a job starts a database or cache (service containers and container images only; a service started by a script or `docker compose` is not seen) |
+| high-tier `tiers.rules` | the repository has migrations, Terraform, dbt models, DAGs, Helm templates or API definitions that no high rule covers |
+
+Check each one before you use it. The install also warns when its issue form would hide your organisation's default forms, when a check in `ci.requiredChecks` may never report, and when `actions/stale` would close a pull request that waits for approval; `validate-config` repeats the last two on every run. When Dependabot updates your actions it also says how to leave out `factory.yml` (`exclude-paths`; from GitHub's documentation, not yet tried on a real repository).
 
 ## Using Copilot
 
@@ -538,6 +552,17 @@ Every spec (`spec.md`) and pull-request description (`pr.md`) has a title line a
 - **Repository type.** The skills tell the agent what the sections should cover (front-end: screenshots, accessibility, browser support; back-end/API: contract changes, backward-compatible migrations, feature flags, monitoring; data pipeline: schema changes, backfill, data checks, downstream consumers). This is guidance, not checked; reviewers check it.
 - **Older changes.** `evidence init` marks new changes `docStandard: 2` in `meta.json` (changes marked `1` are checked as before, without the `AC` lines). A change started before the update keeps the old format and is not checked. The marker is a record, not a security gate: in CI the agent could delete it, like the other evidence files (see docs/workflow.md, "Evidence records versus security gates").
 
+**Pull-request titles.** The default is `<title> (<id>)`, with the Jira id first when there is one. For a project whose check asks for Conventional Commits titles, set:
+
+```yaml
+pullRequest:
+  titleStyle: conventional
+```
+
+The title is then `fix: <title> (KAN-6, issue-12)`: the type stays in front and the ids go to the end. A title without a type gets `chore:`, which never triggers a release by accident. A pull request that has no finished `pr.md` yet can carry a plain title until its next update.
+
+**Your pull-request template.** When the repository has one, the agent answers its headings in one last optional section of `pr.md`, `## Project template`. It ticks only what is true and leaves statements made in a person's name (a CLA, "I tested this myself") for the person.
+
 ## Pin the actions to commit SHAs
 
 The generated workflow references three actions by tag, which can move. Pin them with commit SHAs by giving the installer a pins file. Look the SHAs up yourself (the installer cannot fabricate them) and create `actions.pins.json` in the factory repo (or anywhere outside the client repo):
@@ -559,7 +584,7 @@ On 2026-12-19 the `v7` tags pointed to `actions/checkout` `3d3c42e5aac5ba805825d
 
 The three actions run on Node 24, so a self-hosted runner must be version 2.327.1 or later. A pins file written for the earlier `@v4` refs is refused (`unknown action pin key`): update its keys and SHAs together.
 
-Re-run the install with `--pins actions.pins.json`. The workflow is then rendered with `uses: actions/checkout@<sha>`; keys must be exactly the tag refs above, values 40-character lowercase hex. The installer warns for every action still pinned by tag. Because the pins file is passed on each run, later re-installs stay idempotent and the workflow is never treated as locally edited. Do not edit the generated workflow by hand.
+Re-run the install with `--pins actions.pins.json`. The workflow is then rendered with `uses: actions/checkout@<sha>`; keys must be exactly the tag refs above, values 40-character lowercase hex. The installer warns for every action still pinned by tag. A later install without `--pins` keeps the SHAs that are in the file, but `--force` on a file with local edits writes the factory's own refs, so pass `--pins` with it. Because the pins file is passed on each run, later re-installs stay idempotent and the workflow is never treated as locally edited. Do not edit the generated workflow by hand.
 
 **The client's own tools.** Where the client uses Prettier, the installer adds a managed block to `.prettierignore`. Where it uses ESLint, add `.factory/**` to its ignores by hand (the installer warns). The default branch is read from the `origin` remote; pass `--default-branch` if the warning says it was not found.
 

@@ -10,6 +10,7 @@ import { hasDefaultRegistry } from '../net/hosts.js';
 import { missingOnDefaultWarnings } from '../client-ci/read.js';
 import { FACTORY_JOB_NAMES, FACTORY_WORKFLOW_FILES } from '../ci/workflow.js';
 import { spawnRunner } from './runner.js';
+import { githubRunWarnings, readGithubFiles } from '../install/github-files.js';
 import { checkRegistry } from '../third-party/registry.js';
 import { folderHash } from '../env/packs.js';
 import { configImages, imageEntryKey } from '../env/resolve.js';
@@ -230,6 +231,7 @@ export async function validateConfig(argv: string[]): Promise<number> {
   for (const w of ciEnvironmentWarnings(cfg)) process.stderr.write(`warning: ${w}\n`);
   for (const w of ciWorkflowPermissionWarnings(cfg, readWorkflowFiles())) process.stderr.write(`warning: ${w}\n`);
   for (const w of tierLevelWarnings(cfg)) process.stderr.write(`warning: ${w}\n`);
+  for (const w of githubRunWarnings(readGithubFiles('.'), cfg)) process.stderr.write(`warning: ${w}\n`);
   // --remote [--repo o/r]: the repository settings the factory relies on, read with the caller's gh (warnings only).
   if (v['remote'] === true) {
     const branch = cfg.codeHost.defaultBranch;

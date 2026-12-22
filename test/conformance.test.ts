@@ -435,6 +435,21 @@ describe('(f) the PROTECTED path list is one list', () => {
     expect([...PROTECTED_PATHS]).toContain('factory-packs');
     expect(docs()).toContain('factory-packs');
   });
+  it('the scripts, Renovate, zizmor and actionlint files of .github are protected, and only they', () => {
+    const paths = ['.github/scripts', '.github/renovate.json', '.github/renovate.json5', 'renovate.json', 'renovate.json5', '.renovaterc', '.renovaterc.json',
+      '.github/zizmor.yml', '.github/zizmor.yaml', 'zizmor.yml', 'zizmor.yaml', '.github/actionlint.yml', '.github/actionlint.yaml'];
+    const m = /\nPROTECTED_RE=\$'(.*)'\n/.exec(runHarnessScript('cmd'))!;
+    const re = new RegExp(m[1]!.replace(/\\\\/g, '\\').replace('\\t', '\t'));
+    for (const p of paths) {
+      expect(script(), `script ${p}`).toContain(p);
+      expect([...PROTECTED_PATHS], `local ${p}`).toContain(p);
+      expect(docs(), `docs ${p}`).toContain(p);
+      expect(re.test(`100644 blob abc\t${p === '.github/scripts' ? `${p}/a.sh` : p}`), `regex ${p}`).toBe(true);
+    }
+    for (const p of ['src/.github-scripts.ts', 'my-renovate.json', '.github/scripts-old/a.sh', 'src/renovate.json', 'renovate.json.bak']) {
+      expect(re.test(`100644 blob abc\t${p}`), p).toBe(false);
+    }
+  });
   it('the script list has no duplicates', () => {
     expect(script().length).toBe(new Set(script()).size);
   });
