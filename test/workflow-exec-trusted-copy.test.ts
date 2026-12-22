@@ -34,7 +34,7 @@ TDIR="" TSUM="" BASE_SHA=base GITDIR="$PWD/git" WORKTREE="$PWD"
 fresh_repo() { :; }
 fetch_base() { :; }
 fgit() { cat "src/\${3#*:}"; }
-${fn('extract_trusted')}${fn('tcli')}${before}
+${fn('extract_trusted')}${fn('trusted_ok')}${fn('tcli')}${before}
 extract_trusted || echo "extract failed" >&2
 d="$TDIR"
 [ -z "$d" ] || chmod 755 "$d"

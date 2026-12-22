@@ -1,13 +1,14 @@
 import { spawn as nodeSpawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { forwardedEnv, minimalEnv } from '../cli/run-tests.js';
+import { forwardedEnv, homeFor, minimalEnv, proxyEnv, sudoPath, type RunAs } from '../cli/run-tests.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { projectShell } from '../stack/shell.js';
-import { killTree, releaseChild, stopWindowsApp, type AppContext } from '../stack/win-processes.js';
+import { killTree, stopWindowsApp, type AppContext } from '../stack/win-processes.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { clean, oneLine, PR_DESCRIPTION, type Finding } from './findings.js';
 import { ReviewHttpRefused } from './http.js';
+import { openOutput } from './outputs.js';
 
 export const E2E_DIR = 'factory-work/e2e';
 export const APP_PID = `${E2E_DIR}/app.pid`;
@@ -19,6 +20,8 @@ export const START_FINDINGS = 'factory-work/review/e2e-start-findings.json';
 const LOG_LINES = 40;
 const OUTPUT_CAP = 64 * 1024;
 const CHECK_TIMEOUT_MS = 300_000;
+/** The most of a log the finding's tail is taken from: the app (PR code) can write without end. */
+const TAIL_BYTES = 256 * 1024;
 
 export type FetchFn = (url: string, init: { redirect: 'manual'; signal: AbortSignal }) => Promise<{ status: number }>;
 export interface SpawnedApp {
@@ -28,6 +31,36 @@ export interface SpawnedApp {
   unref(): void;
 }
 export type AppSpawn = (command: string, args: string[], opts: { cwd: string; env: Record<string, string>; detached: true; stdio: ['ignore', number, number] }) => SpawnedApp;
+
+/**
+ * Network limits: the app and the e2e command run as another account, in that account's own copy of the tree (`tree`,
+ * which the runner's user cannot enter), and their output goes to files in `out` (the runner's user's, opened by
+ * openOutput).
+ */
+export interface OtherAccount {
+  as: RunAs;
+  tree: string;
+  out: string;
+}
+
+/**
+ * `sudo -n -u <account> -- env -i <environment> sh -c 'cd into the tree, then sh -c <cmd>'`, to be spawned with cwd `/`.
+ * The tree and the command are arguments, never part of the script text. The environment is on a command line other
+ * accounts can read, so it holds no token or key; sudo itself gets a PATH only.
+ */
+export function asSpawn(o: { as: RunAs; tree: string; env: Record<string, string | undefined>; cmd: string; /** sudoPath of the step. */ path: string }): { command: string; args: string[]; env: Record<string, string> } {
+  const kv = Object.entries(o.env).filter((e): e is [string, string] => e[1] !== undefined).map(([k, v]) => `${k}=${v}`);
+  return {
+    command: 'sudo',
+    args: ['-n', '-u', o.as.account, '--', 'env', '-i', ...kv, projectShell(), '-c', `cd -- "$1" && exec ${projectShell()} -c "$2"`, 'sh', o.tree, o.cmd],
+    env: { PATH: o.path },
+  };
+}
+
+/** Kills processes of the account through sudo (the runner's user may not signal them): all of them, or one session's. */
+function killAs(as: RunAs, path: string, sid?: number): void {
+  spawnSync('sudo', ['-n', 'pkill', '-KILL', ...(sid === undefined ? [] : ['-s', String(sid)]), '-u', as.account], { stdio: 'ignore', env: { PATH: path }, timeout: 10_000 });
+}
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
@@ -48,7 +81,14 @@ export function assertLocalReady(ready: string): void {
 function logTail(logPath: string, secrets: string[], n = LOG_LINES): string {
   let text = '';
   try {
-    text = readFileSync(logPath, 'utf8');
+    const fd = openSync(logPath, 'r');
+    try {
+      const size = fstatSync(fd).size;
+      const buf = Buffer.alloc(Math.min(size, TAIL_BYTES));
+      text = buf.subarray(0, readSync(fd, buf, 0, buf.length, size - buf.length)).toString('utf8');
+    } finally {
+      closeSync(fd);
+    }
   } catch {
     return '';
   }
@@ -108,7 +148,7 @@ function notReady(ready: string, timeoutMs: number, tail: string, secrets: strin
  */
 export async function startApp(o: {
   cmd: string; ready: string; timeoutMs: number; cwd: string; env: NodeJS.ProcessEnv;
-  fetchImpl?: FetchFn; spawnImpl?: AppSpawn; logPath?: string; pollMs?: number;
+  fetchImpl?: FetchFn; spawnImpl?: AppSpawn; logPath?: string; pollMs?: number; other?: OtherAccount;
   /** Called once the port is found free, right before the app is started. */
   onSpawn?: () => void;
 }): Promise<{ ok: true; pid: number; exited?: () => boolean } | { ok: false; finding: Finding; portInUse?: true }> {
@@ -123,18 +163,23 @@ export async function startApp(o: {
     /* nothing answers: the port is free */
   }
   o.onSpawn?.();
-  const logPath = o.logPath ?? join(o.cwd, APP_LOG);
-  const home = join(o.cwd, E2E_DIR, 'home');
-  mkdirSync(home, { recursive: true });
-  mkdirSync(join(logPath, '..'), { recursive: true });
-  const env = { ...minimalEnv(home, o.env), ...forwardedEnv(o.env) };
-  const fd = openSync(logPath, 'w');
+  const other = o.other;
+  const logPath = other === undefined ? (o.logPath ?? join(o.cwd, APP_LOG)) : join(other.out, 'app.log');
+  // As another account: its own home (made by the limit's set-up), the limit's proxy variables, and nothing written here.
+  const home = other === undefined ? join(o.cwd, E2E_DIR, 'home') : homeFor(other.as, 'factory-app-').home;
+  if (other === undefined) {
+    mkdirSync(home, { recursive: true });
+    mkdirSync(join(logPath, '..'), { recursive: true });
+  }
+  const env = { ...minimalEnv(home, o.env, other !== undefined), ...(other?.as.proxy === undefined ? {} : proxyEnv(other.as.proxy)), ...forwardedEnv(o.env) };
+  const fd = other === undefined ? openSync(logPath, 'w') : openOutput(other.out, 'app.log');
   let child: SpawnedApp;
   let exited = false;
   const startedAt = Date.now();
   let spawnError: string | undefined;
   try {
-    child = (o.spawnImpl ?? (nodeSpawn as unknown as AppSpawn))(projectShell(), ['-c', o.cmd], { cwd: o.cwd, env, detached: true, stdio: ['ignore', fd, fd] });
+    const w = other === undefined ? { command: projectShell(), args: ['-c', o.cmd], env } : asSpawn({ as: other.as, tree: other.tree, env, cmd: o.cmd, path: sudoPath(o.env) });
+    child = (o.spawnImpl ?? (nodeSpawn as unknown as AppSpawn))(w.command, w.args, { cwd: other === undefined ? o.cwd : '/', env: w.env, detached: true, stdio: ['ignore', fd, fd] });
     child.on('exit', () => { exited = true; });
     child.on('error', (e) => { exited = true; spawnError = e.message; });
   } finally {
@@ -164,7 +209,17 @@ export async function startApp(o: {
     }
     await sleep(pollMs);
   }
-  if (pid !== undefined) {
+  if (other !== undefined) {
+    // By user: whatever the app started goes, also what left its session.
+    killAs(other.as, sudoPath(o.env));
+    if (pid !== undefined) {
+      try {
+        process.kill(-pid, 'SIGKILL');
+      } catch {
+        /* gone */
+      }
+    }
+  } else if (pid !== undefined) {
     const left = stopApp(pid, 500, { cwd: o.cwd, ready: o.ready, startedAt, exited: () => exited });
     if (left !== null) process.stderr.write(`${left}\n`);
   }
@@ -216,8 +271,12 @@ export function stopApp(pid: number, graceMs = 5000, ctx: AppContext = {}): stri
   return null;
 }
 
-/** Runs one check command (sh -c) in its own process group with `env` as given; the output is scrubbed and capped. */
-export function runCheck(cmd: string, cwd: string, env: NodeJS.ProcessEnv, timeoutMs = CHECK_TIMEOUT_MS): Promise<{ exitCode: number; output: string }> {
+/**
+ * Runs one check command (sh -c) in its own process group with `env` as given; the output is scrubbed and capped. With
+ * `other` it runs as that account in its tree (not `cwd`), and when it ends or times out only its own session is killed,
+ * so the app of the same account lives on.
+ */
+export function runCheck(cmd: string, cwd: string, env: NodeJS.ProcessEnv, timeoutMs = CHECK_TIMEOUT_MS, other?: OtherAccount): Promise<{ exitCode: number; output: string }> {
   const secrets = secretValuesFrom(env);
   return new Promise((resolve) => {
     let out = '';
@@ -231,7 +290,13 @@ export function runCheck(cmd: string, cwd: string, env: NodeJS.ProcessEnv, timeo
       if (text.length > OUTPUT_CAP) text = '[output truncated]\n' + text.slice(-OUTPUT_CAP);
       resolve({ exitCode, output: text });
     };
+    let sessionKilled = false;
     const kill = (child: ChildProcess): void => {
+      // A pid of 0 or 1 would name our own session or init's.
+      if (other !== undefined && !sessionKilled && child.pid !== undefined && child.pid > 1) {
+        sessionKilled = true;
+        killAs(other.as, sudoPath(), child.pid);
+      }
       try {
         killTree(child, 'SIGKILL');
       } catch {
@@ -240,7 +305,8 @@ export function runCheck(cmd: string, cwd: string, env: NodeJS.ProcessEnv, timeo
     };
     let child;
     try {
-      child = nodeSpawn(projectShell(), ['-c', cmd], { cwd, env: env as Record<string, string>, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      const w = other === undefined ? { command: projectShell(), args: ['-c', cmd], env: env as Record<string, string> } : asSpawn({ as: other.as, tree: other.tree, env, cmd, path: sudoPath() });
+      child = nodeSpawn(w.command, w.args, { cwd: other === undefined ? cwd : '/', env: w.env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (e) {
       finish(-1, `spawn failed: ${(e as Error).message}`);
       return;
@@ -259,7 +325,10 @@ export function runCheck(cmd: string, cwd: string, env: NodeJS.ProcessEnv, timeo
     });
     timer = setTimeout(() => {
       kill(child);
-      releaseChild(child);
+      // A process that left the session may still hold the pipes: they must not keep this process running.
+      child.stdout.destroy();
+      child.stderr.destroy();
+      child.unref();
       finish(-1, '\ntimed out');
     }, timeoutMs);
   });

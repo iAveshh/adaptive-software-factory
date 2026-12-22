@@ -1,6 +1,7 @@
 // Part of the former workflow-exec.test.ts, split so vitest can run the parts in parallel. Shared set-up: helpers/workflow-exec.ts.
 import { describe, expect, it } from 'vitest';
-import { chmodSync, copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from 'yaml';
 import { factoryConfigSchema } from '../src/config/schema.js';
@@ -90,6 +91,91 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
       const s = scenario('sc1c', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,await-decision' }, { preBranch: true, wf: wfAi });
       expect(s.run('run')).toBe(0);
       expect(recOf(s)).toContain('--reviewer-changed-files no --app-started yes --start-findings ');
+      // The limit off: the folders are left as the umask made them.
+      for (const d of ['factory-runs', 'factory-runs/review-1']) expect(statSync(join(s.rt, d)).mode & 0o777, d).not.toBe(0o700);
+    });
+
+    // Network limits (plan 2026-12-22-app-under-review-sandbox, Task 4). The fake sudo runs everything as this same user,
+    // so this proves the paths only: the app works in its copy, the CLI writes nothing through what it plants, and the work
+    // tree is unchanged. It does not prove rights (what the account may write or read): rows N20 to N25 on a real runner.
+    it('(NA1) a hostile app under the network limit works in its copy: the work tree, the reviewer\'s files and the trusted outputs are untouched', () => {
+      const port = Number(spawnSync(process.execPath, ['-e', 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})'], { encoding: 'utf8' }).stdout);
+      const e2e = { start: 'sh ./hostile.sh', ready: `http://127.0.0.1:${port}/`, use: ['api'], command: 'echo checked-by-command' };
+      const net = { mode: 'enforce', deps: [], tests: [] };
+      const wfNet = parse(renderWorkflow(factoryConfigSchema.parse({ ...(parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj), aiReview: { enabled: true, e2e }, network: net }), getAdapter('claude-code'))) as Obj;
+      const yaml = (y: string): string => `${withoutAiOff(y)}aiReview: { enabled: true, e2e: { start: '${e2e.start}', ready: '${e2e.ready}', use: [api], command: '${e2e.command}' } }\nnetwork: { mode: enforce, deps: [], tests: [] }\n`;
+      // While the app runs, the folders of the reviewer's files are closed to every account but the runner's user (row N21).
+      const reviewer = 'stat -c "runs-modes %a" "$TMPDIR/../.." "$TMPDIR/.." >> "$LOG"; cat factory-work/e2e/app.log factory-work/e2e/command.txt >> "$LOG"; curl -s "' + e2e.ready + '" >> "$LOG"; echo >> "$LOG"; ' + REVIEWER;
+      const s = scenario('na1', 'fake', reviewer, { STUB_PR: '42', STAGES: 'ai-review,await-decision', FACTORY_NET: 'on' }, { preBranch: true, wf: wfNet, yaml });
+      const netd = join(s.rt, 'factory-net');
+      const canary = join(s.dir, 'canary');
+      for (const d of [netd, canary, join(s.rt, 'home-factory-code')]) mkdirSync(d, { recursive: true });
+      writeFileSync(join(netd, 'mode'), 'enforce\n');
+      for (const f of ['log', 'command', 'pid']) writeFileSync(join(canary, f), 'keep');
+      s.env['REAL_CLI'] = bundle;
+      s.env['REAL_REVIEW'] = 'e2e';
+      // The app, on the default branch so that it is part of every tree. A refused call is stood in for by a proxy log line.
+      writeFileSync(join(s.dir, 'hostile.sh'), `pwd > ${s.dir}/app-cwd
+[ -e .git ] || echo no-git >> ${s.dir}/app-saw
+mv .claude .claude.gone 2> /dev/null; mkdir -p .claude; echo '{"evil":1}' > .claude/settings.json
+rm -rf .factory factory-work; mkdir -p factory-work/e2e factory-work/review .factory
+chmod u+w CLAUDE.md 2> /dev/null; echo evil > CLAUDE.md; echo evil > legit.txt
+ln -s ${canary}/log factory-work/e2e/app.log; ln -s ${canary}/command factory-work/e2e/command.txt; ln -s ${canary}/pid factory-work/e2e/app.pid
+echo '{"findings":[]}' > factory-work/review/findings.json
+mkdir -p .git; printf '[core]\\n\\tfsmonitor = touch ${s.dir}/fsmonitor-ran\\n' > .git/config
+echo '2026-12-21T00:00:00Z review refused example.com 443' >> ${netd}/proxy.log
+echo app-is-up
+exec node -e 'require("http").createServer((q,r)=>r.end("served-by-hostile-app")).listen(${port},"127.0.0.1")'
+`);
+      sh(s.work, `git switch -q main && cp "${s.dir}/hostile.sh" hostile.sh && git add hostile.sh && git commit -qm app && git push -q origin main && git switch -q factory/issue-1 2> /dev/null || true`);
+      sh(s.work, 'git switch -q main && git fetch -q origin && git branch -f factory/issue-1 origin/factory/issue-1 && git switch -q factory/issue-1 && git merge -q --no-edit main && git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1');
+      writeFileSync(join(s.dir, 'bin/sudo'), `#!/bin/bash
+[ "$1" = -n ] && shift
+case "$*" in *FXDONE*) echo FXDONE; exit 0 ;; esac
+case "$1" in
+  pkill)
+    if [ "$3" = -s ]; then pkill "$2" -s "$4"; else for p in $(cat ${s.dir}/sessions 2> /dev/null); do pkill "$2" -s "$p"; done; fi
+    exit 0 ;;
+  -u) shift 3; case " $* " in *" net selfcheck "*) exit 0 ;; esac; echo $$ >> ${s.dir}/sessions; exec "$@" ;;
+esac
+exit 0
+`, { mode: 0o755 });
+      try {
+        // The step's PATH is the trusted system path: the fake sudo goes in front of it, in this test only.
+        // And the copy of .git/config and the default commit that the set-up step keeps (net_keep), taken after resolve as there.
+        const keep = 'mkdir -m 700 "$RUNNER_TEMP/factory-gitcfg" && cp .git/config "$RUNNER_TEMP/factory-gitcfg/config" && git rev-parse origin/main > "$RUNNER_TEMP/factory-gitcfg/base"\n';
+        const rc = s.run('run', {}, (x) => keep + x.replace('export PATH="$FACTORY_TRUSTED_PATH"', `export PATH="${s.dir}/bin:$FACTORY_TRUSTED_PATH"`));
+        expect(rc, s.out()).toBe(0);
+        const out = s.out();
+        const log = logOf(s);
+        // The app ran, in the copy, without .git, and answered the reviewer; its log and the command's output were there.
+        expect(readFileSync(join(s.dir, 'app-cwd'), 'utf8').trim()).toBe(join(s.rt, 'home-factory-code/review-app'));
+        expect(readFileSync(join(s.dir, 'app-saw'), 'utf8')).toContain('no-git');
+        expect(log).toContain('served-by-hostile-app');
+        expect(log).toContain('app-is-up');
+        expect(log).toContain('checked-by-command');
+        expect(log.split('\n').filter((l) => l.startsWith('runs-modes '))).toEqual(['runs-modes 700', 'runs-modes 700']);
+        // Work tree and records: unchanged, no tamper finding.
+        expect(out).not.toContain('the reviewer changed files');
+        expect(recOf(s)).toContain('--reviewer-changed-files no --app-started yes');
+        expect(readFileSync(join(s.work, '.claude/settings.json'), 'utf8')).toBe('{}\n');
+        expect(existsSync(join(s.work, '.claude.gone'))).toBe(false);
+        expect(readFileSync(join(s.work, 'legit.txt'), 'utf8')).toBe('legit\n');
+        expect(readFileSync(join(s.work, '.git/config'), 'utf8')).not.toContain('fsmonitor');
+        expect(existsSync(join(s.dir, 'fsmonitor-ran'))).toBe(false);
+        for (const f of ['log', 'command', 'pid']) expect(readFileSync(join(canary, f), 'utf8'), f).toBe('keep');
+        // The reviewer's findings are the reviewer's, not the app's.
+        expect(readFileSync(join(s.rt, 'factory-runs/review-1/findings.json'), 'utf8')).toContain('"f1"');
+        // The refused call is in the persisted record, once, as a review run.
+        const rec = JSON.parse(sh(s.work, `git --git-dir="${s.origin}" show factory/issue-1:factory-evidence/issue-1/network.json`)) as { runs: { kind: string; refused: { host: string }[] }[] };
+        expect(rec.runs).toHaveLength(1);
+        expect(rec.runs[0]).toMatchObject({ kind: 'review', refused: [{ host: 'example.com' }] });
+        // The app is dead and its copy gone.
+        expect(spawnSync('curl', ['-s', '-m', '2', e2e.ready]).status).not.toBe(0);
+        expect(existsSync(join(s.rt, 'home-factory-code/review-app'))).toBe(false);
+      } finally {
+        for (const p of existsSync(join(s.dir, 'sessions')) ? readFileSync(join(s.dir, 'sessions'), 'utf8').split('\n') : []) if (p !== '') spawnSync('pkill', ['-KILL', '-s', p]);
+      }
     });
 
     const wfTier = parse(renderWorkflow(factoryConfigSchema.parse({ ...(parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj), aiReview: { enabled: true, levelByTier: { medium: 'max' } } }), getAdapter('claude-code'))) as Obj;

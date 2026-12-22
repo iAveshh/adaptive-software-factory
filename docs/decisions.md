@@ -260,6 +260,48 @@ Owner decision of 2026-12-21: Sonnet 5.6 (`claude-sonnet-5-6`) and Haiku 5.5 (`c
 3. **Clients still choose any model.** The factory forces none.
 4. **Effort.** The default effort is medium on Sonnet 5.6 where Sonnet 5.5 used high. The factory sets no effort, so cost and depth can differ from old figures.
 
+## 2026-12-21: network limits, the agent as `factory-agent` and the report (Tasks 13 and 14)
+
+Made by the builder where the plan did not decide; each is the most conservative choice and open for the owner to change.
+
+1. The agent gets its own proxy port (8898) and a list fixed in code: the model provider, `github.com`, `api.github.com`. There is no `agent` key in `factory.yaml` (the plan's rule), so a repository cannot widen it. Cost: a client whose agent needs another host (a package registry in an agent's own shell, a documentation site) fails that call until the owner adds a key later.
+2. Claude Code's telemetry host (`http-intake.logs.us5.datadoghq.com`, seen in row N13) is NOT on the agent's list. Refusing it is harmless (the call succeeds without it) and every refused telemetry call shows in the facts as an `agent` call. Allowing it would send usage data to a third party from the client's runner. To change it: add the host to `agentHosts` in `src/net/hosts.ts` and re-render.
+3. In enforce mode every other call of the agent is refused by the firewall (loopback is open, as for `factory-code`). The plan said "the agent's network stays open in version 1"; the task asked for model traffic through the proxy only, so this follows the task. A tool of the agent that ignores `HTTPS_PROXY` has no route and fails (Node's `fetch`, row N5).
+4. The reviewer's run (stage `ai-review`) and the second look keep running as the runner's user (see the Task 15 entry below).
+5. A new Claude Code install writes `network: { mode: report }` (the owner's approved default); a Copilot install writes no `network` key; a re-install never touches it.
+6. A failed network report records the run as unknown (`--unknown`), and if that fails the record is removed: never a count that is not true. The text of the unknown line changed to `Network: unknown (a run's log could not be read in full)`.
+7. The first `deps` run of a change with no evidence folder yet is not recorded in `network.json` (no folder is made for it).
+
+## 2026-12-21: Task 15 (the app under AI review) reverted after review
+
+Commit ec816ae ran the app and `aiReview.e2e.command` as `factory-code`; an Opus review found that the app could get back to the runner's user (git `safe.directory=*` for the reviewer on a tree owned by `factory-code`, and the review CLI writing through links the app planted). It was reverted (fe34d83): the app under review runs as the runner's user and is not limited.
+
+Redesign: the next entry.
+
+## 2026-12-21: the app under AI review runs in its own copy of the tree (Task 15, second try)
+
+Plan `docs/superpowers/plans/2026-12-22-app-under-review-sandbox.md`. Built offline. Rows N15 (re-run), N20 and N22 to N26 of `acceptance/network-limits.md` passed on a real runner (2026-12-22; N25 written down, no new finding); N21 failed in part first (the app could list and read the run's folder under `RUNNER_TEMP`), and passed on its re-run after the fix (422f457). With `network.mode` `report` or `enforce`, `aiReview.e2e.start` and `aiReview.e2e.command` run as `factory-code` in that copy. In `enforce` it has loopback only; `report` refuses no host (calls outside the list are only recorded).
+
+1. No hand-over and no `safe.directory`: the work tree never changes owner for the review.
+2. The copy is a `tar` pipe (the runner's user reads, `factory-code` unpacks into its own home), without `./.git` and `./factory-work`. No root. Cost if wrong: an app that needs `.git` (a version from `git describe`) does not start and gives the `e2e-app-start` finding.
+3. A file with more than one hard link that the take-back skipped gets a new inode before the app starts (`factory net own`), and the tree is then checked: nothing in it is another account's or writable by group or others.
+4. `.git/config` is put back before the reviewer. Also, in every render, `guard_before` now puts back a `.git/config` that differs from the start of the step (a new file moved over it, with a warning; the run goes on). Before, only `guard_after` compared it. A difference at that point could not have been legitimate: `guard_after` already failed on it. A later security review found that this was not enough: `factory-code` owns the whole tree, `.git` included, during `deps` and the trusted runs, and the next step read its "snapshot" from the file the account had written (a `filter` there plus a nested `.gitattributes` runs as the runner's user). So, with the limit on, the set-up step keeps `.git/config` and the default-branch commit in `$RUNNER_TEMP/factory-gitcfg` (mode 700, the runner's user's) before any code of the pull request runs; every later step takes those two and the origin URL from that copy and puts `.git/config` back when it starts; every take-back of the tree (`net_take`) puts it back and removes git's side files before any git command of the runner's user; a `.git` that is no longer the work tree's own folder stops the step; and `guard_after` treats a link there as a change and replaces the file instead of writing through it. Cost: a change to `.git/config` that an install or test script makes on purpose (a hooks path, for example) does not survive the run. With the limit off nothing of this applies, and none is claimed: the install and the tests run as the runner's user, so they are already code as that user. The deploy command is not limited either way.
+5. The reviewer's browser goes through the code proxy port, whose list is empty (WebSocket included, seen offline with Playwright 1.63.0 and 1.65.2). Loopback stays direct.
+6. `review e2e stop` stays pid-only; with the limit on the shell stops the app by account and no pid file is written.
+7. With the limit off, and in local runs, nothing of this runs.
+8. Builder: the copy is removed through `find` (folders without write permission are opened first), not a bare `rm -rf`: the protected paths are read-only when the copy is made, so the next review of the same job could not have removed it.
+9. Builder: the step stops if `.git` of the work tree is a link or not a folder (`factory net own` does not follow links, so a `.git` that leads into the account's home would pass its check).
+
+What stays open: loopback is open to the app (every port the runner's user listens on, row N25); the app's pages and answers still reach the reviewer as text (prompt injection is unchanged); an ignored link in the work tree that leads to a place the account can write (for example under `/tmp`) is not looked for; the reviewer stays the runner's user, with `sudo`.
+
+## 2026-12-22: network limits, nested repositories and submodules
+
+A security review found that git, run by the runner's user, looks into a nested repository named by a gitlink and runs that repository's filters and `core.fsmonitor`. With the limit on: a gitlink on the branch is refused (submodules are not supported), every nested `.git` and `.git/modules` are removed at each take-back and step start, `.git/index` is rebuilt, `.git/logs` is removed by `scrub_git`, `diff-files` gets `--ignore-submodules=all` (`diff.ignoreSubmodules` has no effect on it or on `git add`, git 2.43), and `tgit` / `fgit` never fetch into submodules (also with the limit off). Cost if wrong: a client with submodules must keep `network.mode: off`; a dependency that needs its nested `.git` at test time breaks. A later review added: `scrub_git` opens closed folders in `.git` first, removes `FETCH_HEAD` and every link in `.git`, and stops the step when something cannot be removed or made (also with the limit off); with the limit on the reviewer's git has `safe.bareRepository=explicit`, with or without an app under review.
+
+## 2026-12-22: network limits, the run's folders are closed to the accounts (row N21)
+
+With the limit on, `$RUNNER_TEMP/factory-runs` is made mode 700 by the shared prelude of every trusted step, and the review folder (`review-<n>`) mode 700 where it is made. Everything in them (the reviewer's command line and prompt, the review log, the agents' results) is read by the runner's user only: the app's log is written through a handle the CLI opens, and the evidence artifact comes from another folder. Files keep the default mode (a closed folder is enough, and a umask would also change files of the work tree). With the limit off nothing changes. Cost if wrong: a step that reads these files as another account fails with `Permission denied`.
+
 ## 2026-12-21: fitting into a project's own `.github` folder
 
 Owner decision of 2026-12-21: first stop the install from breaking a project's own files, then read `.github` and suggest settings; no starter files. The rest was decided by Claude the same day under the owner's "decide for yourself". Plan: `docs/superpowers/plans/2026-12-21-github-files.md`.
@@ -289,6 +331,14 @@ Decided by Claude, following the owner's rule that the factory drops into any pr
 2. **The protected list does not grow with a client's links.** Cost if wrong: the same as 1; the gain is one fixed list in the installer, the workflow and local runs.
 3. **`CLAUDE.md` linked to `.github/copilot-instructions.md` needs `AGENTS.md` linked there too.** An `@AGENTS.md` import could resolve from `.github/`; not tried with the real Claude Code.
 
+## 2026-12-22: main PRs 21 to 32 merged into the network limits branch
+
+1. A command run as `factory-code` (install, tests, format, the app under review) gets the stack PATH and the toolchain variables, but not the runner's package folders, which that account cannot write: they default to its own home, and its `.local/bin` and `.cargo/bin` are added to the PATH. Cost if wrong: a package the job put in the runner's home before the limit (a setup step's global install) is not seen through those variables.
+2. The agent as `factory-agent` is started like the agent without the limit: the program from the trusted PATH (`agent_program`), its environment with the stack PATH.
+3. `/bin/sh` runs project commands also under an account (`sudo ... env -i`).
+4. A new install writes `network: { mode: report }` only when the detected stack has a default package registry (TypeScript, JavaScript). Before this merge every new Claude Code install did; with main's stack detection a `python`, `go` or `other` install would then fail `validate-config`. Cost if wrong: those clients start without the report until someone adds the section.
+5. `sudo` for an account's command is found on the step's own PATH, never on the stack PATH the command gets (a tool or user folder there could hold a planted `sudo` that would run as the runner's user). Found by test NA1 during the merge.
+
 ## 2026-12-22: a changed copy of the trusted CLI is never run
 
 Decided by Claude under the owner's "decide for yourself". Agents, repository tests, the format command and the reviewed app run as the same user as the factory, so they can rewrite the factory's copy of its CLI and `factory.yaml`. Seen in the code, not on a real run.
@@ -298,3 +348,5 @@ Decided by Claude under the owner's "decide for yourself". Agents, repository te
 3. **Not closed:** a process that outlives its run and swaps the file between the check and its use. That needs another user account for untrusted code.
 
 A client gets this with a fresh install. The agent gets no new right.
+
+With the network limit on (merge of this change into that branch): the proxy and the self-check start the copy without `tcli`, so they make the same check (`trusted_ok`) and do not start a changed one.

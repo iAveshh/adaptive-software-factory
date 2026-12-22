@@ -60,7 +60,7 @@ describe('a forged kind, mode or stage', () => {
   });
   it('a record with a truncated run reads as unknown', () => {
     const r: NetworkRecord = { runs: [{ stage: 'build', kind: 'tests', mode: 'enforce', truncated: true, refused: [{ host: '?', count: 0 }] }] };
-    expect(networkFactLine(r, 'enforce')).toBe('Network: unknown (the log was too long)');
+    expect(networkFactLine(r, 'enforce')).toBe("Network: unknown (a run's log could not be read in full)");
   });
 });
 
@@ -155,6 +155,62 @@ describe('factory net report', () => {
     expect((await run(args.map((a) => (a === 'tests' ? 'lunch' : a)))).code).toBe(2);
     expect((await run(args.map((a) => (a === '0' ? '-1' : a)))).code).toBe(2);
     expect((await run(args.map((a) => (a === 'build' ? 'a b' : a)))).code).toBe(2);
+  });
+});
+
+describe('factory net report: the agent kind, --unknown, and factory net line (Task 14)', () => {
+  const dirs: string[] = [];
+  afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
+  const tmp = (): string => {
+    const d = mkdtempSync(join(tmpdir(), 'net-line-'));
+    dirs.push(d);
+    return d;
+  };
+  async function cmd(args: string[]): Promise<{ code: number; out: string }> {
+    const chunks: string[] = [];
+    const real = process.stdout.write.bind(process.stdout);
+    process.stdout.write = ((c: string | Uint8Array) => (chunks.push(String(c)), true)) as typeof process.stdout.write;
+    try {
+      return { code: await main(args), out: chunks.join('') };
+    } finally {
+      process.stdout.write = real;
+    }
+  }
+  it('the agent is a kind of run: its refused hosts are recorded and shown under "agent"', async () => {
+    const d = tmp();
+    const [plog, record] = [join(d, 'agent-proxy.log'), join(d, 'network.json')];
+    writeFileSync(plog, '2026-12-20T10:00:00.000Z agent refused http-intake.logs.us5.datadoghq.com 443\n');
+    const r = await cmd(['net', 'report', '--proxy-log', plog, '--kernel-log', join(d, 'none'), '--from-line', '0', '--stage', 'build', '--kind', 'agent', '--mode', 'enforce', '--record', record]);
+    expect(r.code).toBe(0);
+    const got = networkRecordSchema.parse(JSON.parse(readFileSync(record, 'utf8')));
+    expect(networkFactLine(got, 'enforce')!.split('\n')[0]).toBe('Network: 1 call refused (agent: `http-intake.logs.us5.datadoghq.com`)');
+  });
+  it('--unknown records a run whose log could not be read: the facts say unknown, never "no call refused"', async () => {
+    const d = tmp();
+    const record = join(d, 'network.json');
+    const r = await cmd(['net', 'report', '--unknown', '--stage', 'build', '--kind', 'tests', '--mode', 'enforce', '--record', record]);
+    expect(r.code).toBe(0);
+    expect(r.out.trim()).toBe('0');
+    expect(JSON.parse(readFileSync(record, 'utf8'))).toEqual({ runs: [{ stage: 'build', kind: 'tests', mode: 'enforce', truncated: true, refused: [{ host: '?', count: 0 }] }] });
+    expect(networkFactLine(JSON.parse(readFileSync(record, 'utf8')) as NetworkRecord, 'enforce')).toBe("Network: unknown (a run's log could not be read in full)");
+    // The same checks as a normal report: a bad kind is a usage error, a corrupt record an error.
+    expect((await cmd(['net', 'report', '--unknown', '--stage', 'build', '--kind', 'lunch', '--mode', 'enforce', '--record', record])).code).toBe(2);
+    writeFileSync(record, '{corrupt');
+    expect((await cmd(['net', 'report', '--unknown', '--stage', 'build', '--kind', 'tests', '--mode', 'enforce', '--record', record])).code).toBe(1);
+  });
+  it('net line prints the facts lines of a record; a missing or corrupt record reads as unknown; mode off prints nothing', async () => {
+    const d = tmp();
+    const record = join(d, 'network.json');
+    expect((await cmd(['net', 'line', '--record', record, '--mode', 'enforce'])).out).toBe('Network: unknown (no record)\n');
+    writeFileSync(record, JSON.stringify({ runs: [{ stage: 'build', kind: 'tests', mode: 'enforce', refused: [{ host: 'a.example', count: 2 }] }] }));
+    const a = await cmd(['net', 'line', '--record', record, '--mode', 'enforce']);
+    expect(a.code).toBe(0);
+    expect(a.out).toBe('Network: 2 calls refused (tests: `a.example`)\nDeploy network: reported, not enforced\n');
+    expect((await cmd(['net', 'line', '--record', record, '--mode', 'report'])).out).toContain('(reported, not enforced)');
+    expect((await cmd(['net', 'line', '--record', record, '--mode', 'off'])).out).toBe('');
+    writeFileSync(record, '{corrupt');
+    expect((await cmd(['net', 'line', '--record', record, '--mode', 'enforce'])).out).toBe('Network: unknown (the record could not be read)\n');
+    expect((await cmd(['net', 'line', '--record', record, '--mode', 'nope'])).code).toBe(2);
   });
 });
 

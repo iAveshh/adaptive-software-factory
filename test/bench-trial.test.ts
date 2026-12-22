@@ -1,6 +1,6 @@
 // Row T1 (offline): the bench's trial runner on the pipeline helper, with the stub agent.
 import { describe, expect, it } from 'vitest';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runTrial, splitTicket } from './bench/trial.js';
@@ -40,6 +40,13 @@ describe('runTrial (row T1)', { timeout: 600_000 }, () => {
     // The seed folder and the yaml given are the ones used, not the built-in ones.
     expect(JSON.parse(readFileSync(join(r.tipDir, 'factory-evidence/issue-1/deploy.json'), 'utf8'))).toMatchObject({ command: 'node deploy2.js', success: true });
   });
+  it('the trial repo carries the factory skills and agents where Claude Code looks for them', () => {
+    const r = runTrial({ ...base(), approve: 'none' });
+    for (const f of ['.claude/skills/factory-intake/SKILL.md', '.claude/skills/factory-build/SKILL.md', '.claude/agents/reviewer.md']) {
+      expect(existsSync(join(r.tipDir, f)), f).toBe(true);
+    }
+    expect(readFileSync(join(r.tipDir, '.claude/skills/factory-intake/SKILL.md'), 'utf8')).toContain('factory-intake');
+  });
   it('approve none ends at the first wait, await-spec-approval', () => {
     const r = runTrial({ ...base(), approve: 'none' });
     expect(r.ended).toBe('wait');
@@ -50,6 +57,17 @@ describe('runTrial (row T1)', { timeout: 600_000 }, () => {
     const r = runTrial({ ...base(), approve: 'spec-plan' });
     expect(r.ended).toBe('wait');
     expect(r.stage).toBe('await-deploy-approval');
+  });
+  it('a high-tier change: approve all answers the review gate (a reviewer not known to the stub gets write access) and ends done', () => {
+    const r = runTrial({ ...base(), yaml: base().yaml.replace('reviewers: [rev1]', 'reviewers: [replace-with-reviewer-login]'), env: { AGENT_FILE: 'src/auth/login.js' } });
+    expect(r.stage).toBe('done');
+    expect(r.ended).toBe('done');
+    expect(r.refusedGh).toEqual([]);
+  });
+  it('a high-tier change: approve spec-plan still stops at await-review', () => {
+    const r = runTrial({ ...base(), approve: 'spec-plan', env: { AGENT_FILE: 'src/auth/login.js' } });
+    expect(r.ended).toBe('wait');
+    expect(r.stage).toBe('await-review');
   });
   it('maxJobs 2 ends max-jobs', () => {
     const r = runTrial({ ...base(), maxJobs: 2 });
@@ -101,6 +119,38 @@ describe('what the agent can see (finding: the hold-out must not be reachable)',
     expect(seen['PATH']).toBeTruthy();
     // What the wrapper needs still arrives.
     expect(seen['BENCH_SHARE_USD']).toBe('0.07');
+  });
+});
+
+describe('a licence trial (real run 50877917175: "Invalid API key" because the helper\'s fake key stayed in the agent\'s environment)', { timeout: 600_000 }, () => {
+  it('has the OAuth token and no ANTHROPIC_API_KEY at all', () => {
+    const d = mkdtempSync(join(root, 'dump-'));
+    const dump = join(d, 'env.txt');
+    const f = join(d, 'claude');
+    writeFileSync(f, `#!/bin/sh\nenv > "${dump}"\nexit 1\n`, { mode: 0o755 });
+    runTrial({ ...base(), yaml: base().yaml.replace('harness: claude-code', 'agents:\n  - harness: claude-code\n    auth: claude-licence'), agentBin: f, env: { CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-canary' } });
+    const names = readFileSync(dump, 'utf8').split('\n').filter((l) => l.includes('=')).map((l) => l.slice(0, l.indexOf('=')));
+    expect(names).toContain('CLAUDE_CODE_OAUTH_TOKEN');
+    expect(readFileSync(dump, 'utf8').split('\n').filter((l) => l.startsWith('ANTHROPIC_API_KEY=') && l.length > 'ANTHROPIC_API_KEY='.length)).toEqual([]);
+  });
+  it('a seed that names anthropic-key auth (the bench seed does) is switched to licence auth, so the agent starts and sees the OAuth token', () => {
+    const d = mkdtempSync(join(root, 'dump-'));
+    const dump = join(d, 'env.txt');
+    const f = join(d, 'claude');
+    writeFileSync(f, `#!/bin/sh\nenv > "${dump}"\nexit 1\n`, { mode: 0o755 });
+    const seedLike = base().yaml.replace('harness: claude-code', 'agents:\n  - harness: claude-code\n    auth: anthropic-key');
+    expect(seedLike).toContain('auth: anthropic-key');
+    runTrial({ ...base(), yaml: seedLike, agentBin: f, env: { CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-canary' } });
+    expect(existsSync(dump)).toBe(true);
+    expect(readFileSync(dump, 'utf8')).toContain('CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-canary');
+  });
+  it('an API-key trial keeps its key', () => {
+    const d = mkdtempSync(join(root, 'dump-'));
+    const dump = join(d, 'env.txt');
+    const f = join(d, 'claude');
+    writeFileSync(f, `#!/bin/sh\nenv > "${dump}"\nexit 1\n`, { mode: 0o755 });
+    runTrial({ ...base(), agentBin: f, env: { ANTHROPIC_API_KEY: 'sk-ant-api03-real-canary' } });
+    expect(readFileSync(dump, 'utf8')).toContain('ANTHROPIC_API_KEY=sk-ant-api03-real-canary');
   });
 });
 

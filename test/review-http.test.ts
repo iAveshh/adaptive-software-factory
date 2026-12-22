@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import { EventEmitter } from 'node:events';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -157,6 +158,49 @@ describe('screenshot driver', () => {
     expect(calls[0]!.command).toBe(process.execPath);
     expect(calls[0]!.opts.shell).toBe(false);
     for (const k of ['GH_TOKEN', 'ANTHROPIC_API_KEY', 'NODE_OPTIONS']) expect(Object.keys(calls[0]!.opts.env)).not.toContain(k);
+  });
+
+  it('gives the driver the trusted PATH, not the reviewer stack PATH', async () => {
+    let path = '';
+    const spawnImpl: SpawnLike = (_c, _a, opts) => { path = opts.env['PATH'] ?? ''; return stubChild(0); };
+    await runScreenshot({ url: 'http://localhost:8787/x', origin: ORIGIN, n: 1, playwrightDir: '/opt/pw', cwd: '/w', secrets: [], spawnImpl, parentEnv: { PATH: '/stack/bin:/usr/bin', FACTORY_TRUSTED_PATH: '/usr/bin:/bin', HOME: '/h' } });
+    expect(path).toBe('/usr/bin:/bin');
+  });
+});
+
+describe('the browser under the network limit (H8)', () => {
+  /** The driver with a stand-in Playwright that only writes down what the browser was launched with. */
+  const launched = (proxy?: string): unknown => {
+    const dir = mkdtempSync(join(tmpdir(), 'pw-fake-'));
+    try {
+      writeFileSync(join(dir, 'index.js'), 'exports.chromium = { launch: async (o) => { require("fs").writeFileSync(__dirname + "/launch.json", JSON.stringify(o === undefined ? "none" : o)); throw new Error("stop here"); } };');
+      const a = screenshotArgv({ url: 'http://localhost:8787/', origin: ORIGIN, n: 1, playwrightDir: dir, proxy });
+      spawnSync(a.command, a.args, { cwd: dir });
+      return JSON.parse(readFileSync(join(dir, 'launch.json'), 'utf8'));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it('launches through the proxy with loopback direct and no WebRTC around it; without a proxy, as before', () => {
+    expect(launched('http://127.0.0.1:8899')).toEqual({ proxy: { server: 'http://127.0.0.1:8899', bypass: 'localhost,127.0.0.1' }, args: ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] });
+    expect(launched()).toBe('none');
+  });
+
+  const run = async (parentEnv: NodeJS.ProcessEnv): Promise<string[]> => {
+    let args: string[] = [];
+    const spawnImpl: SpawnLike = (_c, a) => { args = a; return stubChild(0); };
+    await runScreenshot({ url: 'http://localhost:8787/x', origin: ORIGIN, n: 1, playwrightDir: '/opt/pw', cwd: '/w', secrets: [], spawnImpl, parentEnv });
+    return args;
+  };
+
+  it('FACTORY_REVIEW_PROXY reaches the driver; unset or empty, no proxy argument', async () => {
+    expect((await run({ FACTORY_REVIEW_PROXY: 'http://127.0.0.1:8899' })).at(-1)).toBe('http://127.0.0.1:8899');
+    for (const env of [{}, { FACTORY_REVIEW_PROXY: '' }]) expect((await run(env)).at(-1)).toBe('factory-work/e2e/review-e2e-1.png');
+  });
+
+  it('a proxy that is not on 127.0.0.1 runs nothing', async () => {
+    for (const p of ['http://example.com:80', 'http://127.0.0.1:8899/x', 'https://127.0.0.1:1']) await expect(run({ FACTORY_REVIEW_PROXY: p }), p).rejects.toThrow(ReviewHttpRefused);
   });
 });
 

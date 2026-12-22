@@ -4,7 +4,8 @@
 import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { hiddenLeftBehind } from './grade.js';
-import { ISSUE, LABELED, pipeline, root, sh } from '../helpers/workflow-exec-pipeline.js';
+import { parse as parseYaml } from 'yaml';
+import { COMMENT, ISSUE, LABELED, pipeline, root, sh } from '../helpers/workflow-exec-pipeline.js';
 
 export type TrialEnd = 'done' | 'wait' | 'failed-run' | 'guard-stop' | 'max-jobs' | 'ceiling';
 
@@ -30,7 +31,7 @@ export interface TrialOptions {
   /** A file put on the path as `claude`. */
   agentBin: string;
   maxJobs: number;
-  /** Which gates the runner approves. 'none' stops at the first one. */
+  /** Which gates the runner approves. 'none' stops at the first one. 'all' also answers the high-tier review gate and the deploy gate. */
   approve: 'all' | 'spec-plan' | 'none';
   /** Extra environment for every job (for example the budget wrapper's variables). Names and values as given. */
   env?: NodeJS.ProcessEnv;
@@ -63,10 +64,15 @@ export function runTrial(o: TrialOptions): TrialRun {
   if (left.length > 0) throw new Error(`bench: hidden files of an earlier grade phase are still there (${left.join(', ')}); remove them first`);
   counter += 1;
   // The jobs get an allow-list of the operator's names (never BENCH_SET in the job's own environment; same-user /proc/<ancestor>/environ still shows it, so real-model trials run only in the CI split) and a HOME of their own.
-  const p = pipeline(`trial${counter}`, { seedDir: o.seedDir, yaml: o.yaml, agentBin: o.agentBin, isolateEnv: AGENT_ENV_NAMES });
+  const licence = Boolean(o.env?.['CLAUDE_CODE_OAUTH_TOKEN']) && !o.env?.['ANTHROPIC_API_KEY'];
+  // The seed names API-key sign-in; a licence trial signs in with the OAuth token instead.
+  const yaml = licence ? o.yaml.replace(/auth:\s*anthropic-key/g, 'auth: claude-licence') : o.yaml;
+  const p = pipeline(`trial${counter}`, { seedDir: o.seedDir, yaml, agentBin: o.agentBin, isolateEnv: AGENT_ENV_NAMES });
   // Only the wrapper and this runner know this file; the wrapper writes it when it refuses to start at share 0.
   const ceilingMark = join(mkdtempSync(join(root, 'mark-')), 'ceiling');
-  const jobEnv = { ...(o.env ?? {}), BENCH_CEILING_MARK: ceilingMark };
+  // A licence trial (OAuth token, no API key) must not see the helper's stand-in ANTHROPIC_API_KEY: Claude Code prefers an
+  // API key and answers "Invalid API key" (real run 50877917175). An undefined value removes the name from the job's environment.
+  const jobEnv = { ...(licence ? { ANTHROPIC_API_KEY: undefined } : {}), ...(o.env ?? {}), BENCH_CEILING_MARK: ceilingMark };
   const { title, body } = splitTicket(o.ticket);
   p.setGh((s) => { s['ticketTitle'] = title; s['ticketBody'] = body; });
   let jobs = 0;
@@ -99,8 +105,16 @@ export function runTrial(o: TrialOptions): TrialRun {
       if (o.approve !== 'all') { stage = 'await-deploy-approval'; ended = 'wait'; break; }
       p.approve('deploy');
       next = { kind: 'deploy', event: LABELED };
+    } else if (stage === 'await-review' && o.approve === 'all') {
+      // A high-tier change waits for a configured reviewer's approving review, then a /factory comment resumes it. The
+      // stub forge gets that reviewer (any login the yaml names) with write access, as a real reviewer would have.
+      const login = ((parseYaml(o.yaml) as { reviewers?: unknown[] } | null)?.reviewers ?? []).find((r): r is string => typeof r === 'string');
+      if (login === undefined) { ended = 'wait'; break; }
+      p.setGh((s) => { (s['perms'] as Record<string, string>)[login] = 'write'; });
+      p.review(login, 'APPROVED');
+      next = { kind: 'run', event: COMMENT };
     } else {
-      // Any other stage (a wait for a decision or a review): the runner never approves those.
+      // Any other stage (a wait for a decision): the runner never approves those.
       ended = 'wait';
     }
   }
