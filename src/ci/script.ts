@@ -5,6 +5,7 @@
  * reaches a script through the step's `env:` and is used only as a quoted shell variable, so ticket titles,
  * branch names and comment text can never become shell code.
  */
+import type { FactoryConfig } from '../config/schema.js';
 import { CI_RESULTS_NOTE, COMMAND_NOTES, envNote, FORMAT_NOTE, projectCommandsText, promptText } from '../local/prompt.js';
 import { PR_SOURCES } from '../cli/pr-body.js';
 import { SECOND_LOOK_NOTE } from '../review/second-look.js';
@@ -273,7 +274,37 @@ SUMS="$(sha256sum -- "$FGH" "$FGT" "$FND" | cut -d' ' -f1 | tr '\\n' ' ')"
   echo "FACTORY_TOOL_SUMS=$SUMS"
 } >> "$GITHUB_ENV"
 export FACTORY_GH="$FGH" FACTORY_GIT="$FGT" FACTORY_NODE="$FND" FACTORY_TRUSTED_PATH="$TP" FACTORY_TOOL_SUMS="$SUMS"
+# For project commands only (the install step, the tests, the builder, the deploy command), never for trusted code:
+# the runner's home and the PATH with the declared tools first and the user's package programs last.
+SP="\${FACTORY_TOOL_DIRS:+$FACTORY_TOOL_DIRS:}$TP:$HOME/.local/bin:$HOME/.cargo/bin"
+{
+  echo "FACTORY_STACK_HOME=$HOME"
+  echo "FACTORY_STACK_PATH=$SP"
+} >> "$GITHUB_ENV"
+export FACTORY_STACK_HOME="$HOME" FACTORY_STACK_PATH="$SP"
 `;
+
+/**
+ * Step `stack-tools` (stack.tools, after the setup actions and before the config step): writes the folders of the
+ * declared tools to FACTORY_TOOL_DIRS, which the config step puts first on the stack PATH. env: PYTHON_PATH (python).
+ */
+export function stackToolsScript(tools: NonNullable<FactoryConfig['stack']['tools']>): string {
+  const found: [keyof typeof tools, string][] = [
+    ['python', '"${PYTHON_PATH:-}"'],
+    ['java', '"${JAVA_HOME:+$JAVA_HOME/bin/java}"'],
+    ['go', '"$(command -v go || true)"'],
+    ['dotnet', '"$(command -v dotnet || true)"'],
+    ['node', '"$(command -v node || true)"'],
+  ];
+  return `set -euo pipefail
+DIRS=""
+add() {
+  if [ -z "$2" ] || [ ! -x "$2" ]; then echo "::error::stack.tools: $1 was not found after its setup step"; exit 1; fi
+  DIRS="\${DIRS:+$DIRS:}\${2%/*}"
+}
+${found.filter(([name]) => tools[name] !== undefined).map(([name, program]) => `add ${name} ${program}\n`).join('')}echo "FACTORY_TOOL_DIRS=$DIRS" >> "$GITHUB_ENV"
+`;
+}
 
 /** Step `config`: factory.yaml always comes from the default branch, never the PR head the agent can edit. */
 export const CONFIG_SCRIPT = `set -euo pipefail
@@ -2293,6 +2324,12 @@ unset FX_PRELUDE
 `;
 
 /**
+ * In front of a project command in a shell step: what the install step installed (RESOLVE_TOOLS). For that process
+ * only; with the variables unset (an older config step) the step's own PATH applies.
+ */
+const STACK_ENV = 'env PATH="${FACTORY_STACK_PATH:-$PATH}"';
+
+/**
  * `agent`: the script runs an agent (the run job's loop, the deploy job's harness step), so it gets run_harness and the
  * functions only it uses; the deploy job's other steps run none and leave them out (the workflow size limit).
  */
@@ -2300,11 +2337,23 @@ function prelude(command: string, head = '', projectCommands: string[] = [], for
   // For the agent's prompt only. Single-quoted into a variable, so a quote or backslash in a command stays text.
   const commands = shellQuote(projectCommandsText(projectCommands));
   const rv = ai !== null && loop ? ai : null;
+  // harnessCommand: the program's name, then its arguments.
+  const [program = ''] = command.split(' ');
+  const programArgs = command.slice(program.length);
   return `set -euo pipefail
 PROJECT_COMMANDS=${commands}
 ${head}FORMAT_NOTE=${shellQuote((format ? FORMAT_NOTE : '') + envNote(envNames))}
 FX_AI=${ai === null ? '""' : '1'}
-${trustedRecords(ai !== null)}${TRUSTED_TOOLS}${PRELUDE_CORE}${format ? TRUSTED_FORMAT : ''}${agent ? `# factory-work/ is the agent's place inside the repository: the ticket copy and its drafts. Git ignores it, and it
+${trustedRecords(ai !== null)}${TRUSTED_TOOLS}${PRELUDE_CORE}${format ? TRUSTED_FORMAT : ''}${agent ? `# The agent program comes from the trusted PATH, never the stack PATH (a package install can plant one there); a node
+# script is started with the trusted node, not with the first node of the stack PATH.
+agent_program() {
+  local p l=""
+  p="$(command -v "$1")" || { echo "::error::$1 was not found on the trusted PATH"; return 1; }
+  AGENT=("$p")
+  IFS= read -r -n 128 l < "$p" 2> /dev/null || true
+  case "$l" in '#!'*node*) tool_ok NODE; AGENT=("$FACTORY_NODE" "$p") ;; esac
+}
+# factory-work/ is the agent's place inside the repository: the ticket copy and its drafts. Git ignores it, and it
 # exists only while the agent runs, so tests and deploy never see it.
 work_close() {
   # Unlock real directories only (find does not follow links), each before it is read.
@@ -2342,6 +2391,7 @@ ${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv)}run_harness() {
     comment "Factory stopped: $EV/checkpoints.json on factory/$ID cannot be read as a list of checkpoints (it was changed by hand or by the agent). The agent was not run. Restore the file from an earlier commit of the branch, or delete it, and comment /factory."
     return 1
   fi
+  agent_program ${program} || return 1
   guard_before || return 1
   records_save || return 1
   work_open || return 1
@@ -2367,13 +2417,13 @@ ${rv.secondLook === true ? '    SL_FROZEN=""\n    SL_OUT=""\n    SL_RESULT=""\n'
   # From the launch until the evidence is persisted, any failure rewinds the own branch to its pre-run tip.
   REWIND_PENDING=1
 ${rv !== null && (rv.e2eStart || rv.e2eCommand) ? '  if [ "$stage" = ai-review ]; then review_e2e; fi\n' : ''}${rv === null ? '' : '  if [ "$stage" = ai-review ]; then review_prompt || viol=1; fi\n'}  set +e
-${rv === null ? `  setsid timeout -k 30 "$HARNESS_TIMEOUT" ${command} > "$result" &
+${rv === null ? `  setsid timeout -k 30 "$HARNESS_TIMEOUT" ${STACK_ENV} "\${AGENT[@]}"${programArgs} > "$result" &
 ` : `  # The reviewer's command line comes from the trusted CLI (harness-args), never from the builder's allowance.
   if [ "$stage" = ai-review ]; then
     # No GitHub token and no git credential helper reach the reviewer: it never talks to GitHub.
     setsid timeout -k 30 "$HARNESS_TIMEOUT" env -u GH_TOKEN -u GITHUB_TOKEN GIT_CONFIG_GLOBAL=/dev/null "\${REVIEW_CMD[@]}" > "$result" &
   else
-    setsid timeout -k 30 "$HARNESS_TIMEOUT" ${command} > "$result" &
+    setsid timeout -k 30 "$HARNESS_TIMEOUT" ${STACK_ENV} "\${AGENT[@]}"${programArgs} > "$result" &
   fi
 `}  pid=$!
   wait "$pid"
@@ -3911,7 +3961,7 @@ if [ -e factory-evidence ] || [ -L factory-evidence ]; then mv -T -- factory-evi
 chmod 000 "$EVH"
 rf_snap
 set +e
-env -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY -u GITHUB_STATE -u BASH_ENV -u ENV setsid ${cmd} < /dev/null &
+env -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY -u GITHUB_STATE -u BASH_ENV -u ENV setsid ${STACK_ENV} ${cmd} < /dev/null &
 pid=$!
 wait "$pid"
 rc=$?

@@ -10,6 +10,7 @@ import { PINNED_ACTIONS, renderWorkflow } from '../ci/workflow.js';
 import { PRELUDE_CORE, PRELUDE_PATH } from '../ci/script.js';
 import { loadConfig } from '../config/load.js';
 import { configProblems } from '../cli/stage.js';
+import { detectStack, TEST_COMMAND_UNSET, type DetectedStack } from './detect.js';
 import { githubSuggestions, githubWarnings, readGithubFiles, type Suggestion } from './github-files.js';
 import { loadProfile, type Profile } from '../env/profile.js';
 import { NAME_RE } from '../env/names.js';
@@ -457,7 +458,67 @@ function actionsOnTags(workflow: string): string[] {
 
 // ---------- scaffold ----------
 
-function scaffold(client: string, harness: Harness, auth: AuthKind, model: string | undefined, branch: string, entries: ThirdPartyEntry[]): string {
+/** A file name of the project as text: no control character, so it cannot start a new line of factory.yaml. */
+const oneLine = (s: string): string => s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '');
+
+/** What the installer says about the stack commands it wrote into a new factory.yaml. */
+function stackWarnings(found: DetectedStack | null): string[] {
+  if (found === null) return ['factory.yaml: could not tell the project type; set stack.testCommand (and stack.installCommand if dependencies must be installed); validate-config fails until you do'];
+  const also = found.also.length > 0 ? ` (also seen: ${oneLine(found.also.join(', '))})` : '';
+  const warning = found.warning === undefined ? undefined : oneLine(found.warning);
+  if (found.testCommand === TEST_COMMAND_UNSET) return [`factory.yaml: ${warning}${also}; set stack.testCommand; validate-config fails until you do`];
+  return [`factory.yaml: stack commands were guessed from ${oneLine(found.from)}${also}; check them`, ...(warning === undefined ? [] : [`factory.yaml: ${warning}`])];
+}
+
+/** git's own answer about one path; false also when it cannot answer (not a repository, no git). */
+function gitIgnores(root: string, path: string): boolean {
+  try {
+    // Without the global ignore file of the person installing: the runner that deploys does not have it.
+    execFileSync('git', ['-C', root, '-c', 'core.excludesFile=/dev/null', 'check-ignore', '-q', '--no-index', '--', path], { stdio: 'ignore', timeout: 15_000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The deploy job runs the install command and then refuses a file git does not know (deploy_tree_ok in
+ * src/ci/script.ts): what a guessed command leaves in the project must be ignored or committed.
+ */
+function installLeftovers(root: string, command: string | undefined): string[] {
+  if (command === undefined) return [];
+  const has = (name: string): boolean => existsSync(join(root, name));
+  const refuses = 'the install command creates it, and a deploy refuses files git does not know';
+  const ignore = (pattern: string, ...samples: string[]): string[] =>
+    samples.every((p) => gitIgnores(root, p)) ? [] : [`add ${pattern} to .gitignore: ${refuses}`];
+  const commit = (file: string): string[] => (has(file) || gitIgnores(root, file) ? [] : [`commit ${file}: ${refuses}`]);
+
+  if (command.endsWith('pip install -e .')) return ignore('*.egg-info/', 'x.egg-info/PKG-INFO', ...(has('src') ? ['src/x.egg-info/PKG-INFO'] : []));
+  if (/^(npm|yarn|npx --yes (pnpm@10|corepack yarn)) /.test(command)) {
+    // `npm install` is guessed only without a lock file, and always writes one.
+    return [...ignore('node_modules/', 'node_modules/x'), ...(command === 'npm install' ? [`commit package-lock.json: ${refuses}`] : [])];
+  }
+  if (command === 'dotnet restore') return ignore('obj/', 'obj/x');
+  if (command.startsWith('composer install')) return [...ignore('vendor/', 'vendor/x'), ...commit('composer.lock')];
+  if (command === 'cargo fetch') return commit('Cargo.lock');
+  return [];
+}
+
+/** The `stack:` block: the detected commands, or a placeholder that validate-config refuses. */
+function stackBlock(found: DetectedStack | null): string {
+  const note = found === null ? '' : `  # found from ${oneLine(found.from)}; check it`;
+  const unset = found === null || found.testCommand === TEST_COMMAND_UNSET;
+  const optional = (key: string, value: string | undefined): string => (value === undefined ? '' : `  ${key}: ${value}${note}\n`);
+  const tools = Object.entries(found?.tools ?? {}).map(([k, v]) => `    ${k}: ${JSON.stringify(v)}\n`).join('');
+  return `stack:
+  language: ${found?.language ?? 'other'}   # the project's primary language
+  testCommand: ${unset ? `${TEST_COMMAND_UNSET}  # TODO: the command that runs the full test suite` : `${found.testCommand}${note}`}
+  # formatCommand: <your command>   # optional: the factory formats the agent's changes with it
+${found?.buildCommand === undefined ? '  # buildCommand: <your command>   # TODO: optional build command\n' : optional('buildCommand', found.buildCommand)}  # Dependency install, run by the workflow's trusted deps step with NO secrets (install scripts run repo code).
+${optional('installCommand', found?.installCommand)}${tools === '' ? '' : `  tools:\n${tools}`}`;
+}
+
+function scaffold(client: string, harness: Harness, auth: AuthKind, model: string | undefined, branch: string, entries: ThirdPartyEntry[], stack: DetectedStack | null): string {
   const q = (s: string): string => JSON.stringify(s);
   const tp = stringifyYaml(entries.map((e) => ({ name: e.name, version: e.version, license: e.license, reviewedAt: e.reviewedAt, source: e.source })), { lineWidth: 0 })
     .trimEnd().split('\n').map((l) => `  ${l}`).join('\n');
@@ -471,14 +532,7 @@ agents:
 ${model === undefined ? '' : `    model: ${q(model)}
 `}${harness === 'copilot' ? `    # TODO: pin the Copilot CLI version you tested (exact semver). validate-config fails until you do; then re-run \`factory install\` to refresh the workflow.
     version: "TODO-pin-the-version"
-` : ''}stack:
-  language: typescript   # TODO: the client's primary language
-  testCommand: npm test  # TODO: the command that runs the full test suite
-  # formatCommand: npm run format   # optional: the factory formats the agent's changes with it
-  # buildCommand: npm run build   # TODO: optional build command
-  # Dependency install, run by the workflow's trusted deps step with NO secrets (install scripts run repo code).
-  installCommand: npm ci
-codeHost:
+` : ''}${stackBlock(stack)}codeHost:
   kind: github
   defaultBranch: ${q(branch)}
 deploy:
@@ -643,7 +697,9 @@ export function installFactory(opts: InstallOptions): InstallResult {
     if (auth === 'openai-compatible') {
       throw new Error('auth openai-compatible needs baseUrl, secret and model: write the agents entry in factory.yaml by hand (docs/onboarding.md), then re-run the install');
     }
-    const text = scaffold(opts.client, opts.harness, auth, opts.model, branch, shipped);
+    const stack = detectStack(root);
+    const text = scaffold(opts.client, opts.harness, auth, opts.model, branch, shipped, stack);
+    result.warnings.push(...stackWarnings(stack), ...installLeftovers(root, stack?.installCommand));
     if (found === undefined) result.warnings.push("factory.yaml: could not find the default branch, wrote 'main'; check codeHost.defaultBranch or re-run with --default-branch");
     const parsed = parseYaml(text) as { agents: Record<string, unknown>[] } & Record<string, unknown>;
     if (opts.harness === 'copilot') {
@@ -796,7 +852,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
   if (usesPrettier(root)) {
     const ignorePath = '.prettierignore';
     const existing = readExisting(safePath(root, ignorePath), ignorePath);
-    const entries = ['.factory/', 'factory-evidence/', ...installFiles.map((f) => f.path).filter((x) => x !== 'CLAUDE.md')];
+    const entries = ['.factory/', 'factory-evidence/', 'factory.yaml', ...installFiles.map((f) => f.path).filter((x) => x !== 'CLAUDE.md')];
     const content = applyBlock(existing?.toString('utf8'), BEGIN_HASH, END_HASH, entries, ignorePath);
     ops.push({ path: ignorePath, content: Buffer.from(content), managed: false });
   }
@@ -927,7 +983,8 @@ export function installFactory(opts: InstallOptions): InstallResult {
   let cliHash = sha256(cli);
   const wfRefs = renderedRefs(pins);
   // The recorded refs belong to the recorded hash of factory.yml: a kept file keeps both.
-  let workflowActions: unknown = wfRefs;
+  // Only the actions this workflow uses: the tool actions are there only with stack.tools.
+  let workflowActions: unknown = Object.fromEntries(Object.entries(wfRefs).filter(([name]) => wfText.includes(`uses: ${name}@`)));
   for (const op of ops) {
     const abs = safePath(root, op.path);
     const existing = readExisting(abs, op.path);
@@ -996,6 +1053,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
       result.skipped.push(d.op.path);
     }
   }
+  result.next.push('see every setting and what is still missing: node .factory/factory.mjs settings --remote --repo <owner>/<repo>');
   return result;
 }
 

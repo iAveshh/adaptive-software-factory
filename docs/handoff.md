@@ -127,6 +127,10 @@ Last test results for this code (2026-12-19, after factory PRs 3, 4 and 5 merged
 
 6. **The front door design (2026-12-21):** the design `docs/superpowers/specs/2026-12-21-front-door-design.md` is approved (2026-12-21). This repository may publish releases (owner, 2026-12-21); a client still needs the owner's written permission. Nothing is open for the owner here. See "Front door" below.
 
+### Any project by configuration alone (2026-12-22)
+
+The owner wants to place the factory in another project, change only settings, and have it run. `factory install` now looks at the project, writes the matching commands and says what to check; `stack.tools` sets language versions; `factory settings` and `docs/settings.md` list every setting in one place. Python, Go, Rust, Java and .NET were seen on GitHub's runner (`acceptance/portability.md`). Design and plan: `docs/superpowers/plans/2026-12-22-any-project-by-config.md`. Still to do: a real ticket on a Python project (needs the owner to create the private repository `factory-trial-python` and set its `ANTHROPIC_API_KEY`), one `model` setting for all agents, and a stop before spending when a model needs a newer Claude Code.
+
 ### Front door: hide the factory's complexity (2026-12-21, design only)
 
 The owner wants the factory easy to adopt, with its complexity hidden, and chose "commands plus an AI assistant": `factory setup`, `check`, `settings`, `update`, and an assistant on top that can prepare pull requests but never approves, merges or changes GitHub settings. Design: `docs/superpowers/specs/2026-12-21-front-door-design.md`, reviewed twice by Opus. The owner approved it on 2026-12-21; nothing is built yet. Plan for batch 1: `docs/superpowers/plans/2026-12-21-front-door-foundation.md`. It starts after the portability work and the `.github` install fixes, because all three change `src/install/install.ts`. Two faults found on the way, not fixed: a re-install without `--pins` turns pinned actions back into tags (it warns), and a changed `advisor.model` is not applied by a re-install (no warning).
@@ -143,7 +147,7 @@ Once every open real-GitHub row is run (or written down as not testable), the li
 
 ### Found while fitting the install into real repositories (2026-12-21)
 
-The install now works with a project's own `.github` files (`docs/decisions.md`, 2026-12-21; plan `docs/superpowers/plans/2026-12-21-github-files.md`; branch `claude/project-thread-yhmrhz`, not merged yet). Open:
+The install now works with a project's own `.github` files (`docs/decisions.md`, 2026-12-21; plan `docs/superpowers/plans/2026-12-21-github-files.md`; merged, factory PR 24, 2026-12-22). Open:
 
 - **Symlinked agent files stop the install.** 13 of 54 sampled public repositories keep `CLAUDE.md`, `AGENTS.md` or `.claude/skills` as a symlink, and the install refuses to write through one. That is safe, but the person has to replace the link first. Decide whether the install should handle the common case (`CLAUDE.md` linked to `AGENTS.md`).
 - **Not seen on real GitHub:** `pullRequest.titleStyle: conventional`, the `## Project template` section, Dependabot's `exclude-paths`.

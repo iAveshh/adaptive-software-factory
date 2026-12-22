@@ -45,6 +45,9 @@ export function usePipelineBundle(): void {
   }, 120_000); // every job's workspace, runner temp and system temp live under root
 }
 
+/** What stackEnv adds to the environment of project commands in a workflow run (src/stack/env.ts). */
+export const STACK_KEYS = ['PYTHONUSERBASE', 'GOMODCACHE', 'CARGO_HOME', 'RUSTUP_HOME', 'POETRY_VIRTUALENVS_PATH', 'WORKON_HOME', 'UV_PYTHON_INSTALL_DIR', 'JAVA_HOME', 'DOTNET_ROOT', 'GOTOOLCHAIN'];
+
 const sh = (cwd: string, cmd: string, env: NodeJS.ProcessEnv = process.env): string => {
   const r = spawnSync('bash', ['-ec', cmd], { cwd, env, encoding: 'utf8' });
   if (r.status !== 0) throw new Error(`${cmd}\n${r.stderr}`);

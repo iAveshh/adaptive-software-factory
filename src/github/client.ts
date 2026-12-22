@@ -686,6 +686,70 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
     return { classic, rules };
   }
 
+  // ---- what `factory settings --remote` reads: GET only, and of secrets the NAMES only ----
+
+  /** The repository and whether an organisation owns it; null when it cannot be read (then a 404 below says nothing). */
+  async repository(): Promise<{ organisation: boolean } | null> {
+    const { stdout, exitCode } = await this.run('gh', ['api', `repos/${this.repo}`]);
+    if (exitCode !== 0) return null;
+    try {
+      return { organisation: (JSON.parse(stdout) as { owner?: { type?: unknown } } | null)?.owner?.type === 'Organization' };
+    } catch {
+      return { organisation: false };
+    }
+  }
+
+  /** The secret names of one list; null when it cannot be read (403 and 404: it needs admin access). */
+  private async secretNames(path: string): Promise<string[] | null> {
+    try {
+      const { items } = pagesOf(await this.gh(['api', `repos/${this.repo}/${path}?per_page=100`, '--paginate', '--slurp']), 'secrets');
+      return items.map((x) => (x as { name?: unknown } | null)?.name).filter((n): n is string => typeof n === 'string');
+    } catch {
+      return null;
+    }
+  }
+
+  repoSecretNames(): Promise<string[] | null> {
+    return this.secretNames('actions/secrets');
+  }
+
+  /** Organisation secrets shared with this repository. */
+  orgSecretNames(): Promise<string[] | null> {
+    return this.secretNames('actions/organization-secrets');
+  }
+
+  environmentSecretNames(environment: string): Promise<string[] | null> {
+    return this.secretNames(`environments/${encodeURIComponent(environment)}/secrets`);
+  }
+
+  /** `missing` only on a 404. */
+  async labelState(name: string): Promise<'ok' | 'missing' | 'unreadable'> {
+    const { stdout, exitCode } = await this.run('gh', ['api', `repos/${this.repo}/labels/${encodeURIComponent(name)}`]);
+    if (exitCode === 0) return 'ok';
+    return isNotFound(stdout) ? 'missing' : 'unreadable';
+  }
+
+  /** The environment and whether it names a required reviewer; `missing` only on a 404. */
+  async environmentState(name: string): Promise<{ state: 'ok' | 'missing' | 'unreadable'; reviewers: boolean }> {
+    const { stdout, exitCode } = await this.run('gh', ['api', `repos/${this.repo}/environments/${encodeURIComponent(name)}`]);
+    if (exitCode !== 0) return { state: isNotFound(stdout) ? 'missing' : 'unreadable', reviewers: false };
+    try {
+      return { state: 'ok', reviewers: hasReviewers(JSON.parse(stdout)) };
+    } catch {
+      return { state: 'unreadable', reviewers: false };
+    }
+  }
+
+  /** "Allow GitHub Actions to create and approve pull requests"; null when it cannot be read (it needs admin access). */
+  async actionsMayOpenPullRequests(): Promise<boolean | null> {
+    try {
+      const o = JSON.parse(await this.gh(['api', `repos/${this.repo}/actions/permissions/workflow`])) as { can_approve_pull_request_reviews?: unknown } | null;
+      return typeof o?.can_approve_pull_request_reviews === 'boolean' ? o.can_approve_pull_request_reviews : null;
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * Every issue comment with a string body and a valid created_at. Fails (throws) when the comments cannot be read:
    * the caller must fail closed, never assume "none".
@@ -752,13 +816,17 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
    * fail closed. UNVERIFIED(cc-env-rules): the `protection_rules[]` shape, and that the job token can read it.
    */
   async environmentHasReviewers(name: string): Promise<boolean> {
-    const out = await this.gh(['api', `repos/${this.repo}/environments/${encodeURIComponent(name)}`]);
-    const rules = (JSON.parse(out) as { protection_rules?: unknown } | null)?.protection_rules;
-    if (!Array.isArray(rules)) return false;
-    return (rules as ({ type?: unknown; reviewers?: unknown } | null)[]).some(
-      (r) => r?.type === 'required_reviewers' && Array.isArray(r.reviewers) && r.reviewers.length > 0,
-    );
+    return hasReviewers(JSON.parse(await this.gh(['api', `repos/${this.repo}/environments/${encodeURIComponent(name)}`])));
   }
+}
+
+/** An environment (REST) with a required-reviewers rule that names at least one reviewer. */
+function hasReviewers(environment: unknown): boolean {
+  const rules = (environment as { protection_rules?: unknown } | null)?.protection_rules;
+  if (!Array.isArray(rules)) return false;
+  return (rules as ({ type?: unknown; reviewers?: unknown } | null)[]).some(
+    (r) => r?.type === 'required_reviewers' && Array.isArray(r.reviewers) && r.reviewers.length > 0,
+  );
 }
 
 /**

@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { parse } from 'yaml';
 import { factoryConfigSchema, type FactoryConfig } from '../src/config/schema.js';
 import { getAdapter } from '../src/harness/index.js';
@@ -313,7 +313,7 @@ describe('sign-in drift: the workflow carries a fingerprint of agents[0] that fa
     for (const [job, j] of Object.entries(wf['jobs'] as Obj)) {
       for (const s of j.steps as Obj[]) {
         const run = String(s['run'] ?? '');
-        if (!/\bclaude -p\b/.test(run)) {
+        if (!/"\$\{AGENT\[@\]\}" -p\b/.test(run)) {
           expect(s['env']?.['FACTORY_SIGN_IN'], `${job}/${s['id']}`).toBeUndefined();
           continue;
         }
@@ -439,6 +439,7 @@ describe('jobs', () => {
       expect(await run(commandsFingerprint(loadConfig(join(dir, 'factory.yaml'))))).toBe(0);
       expect(await run(commandsFingerprint(mk({ stack: { language: 'ts', testCommand: 'npm run other' } })))).toBe(1);
       expect(out).toContain('re-run the factory install');
+      expect(out).toContain('stack.tools');
       expect(await run('')).toBe(1);
     } finally {
       for (const x of spies) x.mockRestore();
@@ -1396,6 +1397,8 @@ describe('AI review in the workflow', () => {
   const sha = (s: string): string => execFileSync('sha256sum', { input: s, encoding: 'utf8' }).split(' ')[0]!;
 
   it('on, default: the render is the one before round 2, byte for byte', () => {
+    // Re-pinned for stack environments (2026-12-21): the config step publishes FACTORY_STACK_HOME and FACTORY_STACK_PATH, and the builder agent's line runs with them; nothing else moved (render diff checked).
+    // Re-pinned after that change's review: the agent program is found on the trusted PATH (agent_program) and BUNDLE_PATH is gone.
     // Taken after the /dismiss change and before AI reviewer round 2 (lows, reviewer model per level, second look).
     // With none of the round 2 settings used, a client with the reviewer on gets the same workflow as before round 2.
     // No task of round 2 may edit these values.
@@ -1406,9 +1409,9 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-21: the Claude Code pin moved to 2.1.354 (the claude-code values only).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'faafa78b1ee10f5ef3eb30122be72db8d130b8bb12324b9f03ee3f56efa5e179'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '90228e0354d04e065b2703688ae8fe43a4cf283a7b977f8b8a16b1e2a2240050'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '3c6d2a3ae3e6935bfbf803067afce39bb74720106de900ea0ca38094b973e660'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '75372d706833252e3f876c4dd7624f17a4ccdf2746d2c7e5efca6ba579e0b03f'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '50b49d0e0602007847c323c059798fb000a9d7edf7ed4508e8c8bcc932668378'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '2d55911b4b6873271d77d65d9b4ee97645d4bc2102d87703c3267fd51133fa76'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1454,6 +1457,8 @@ describe('AI review in the workflow', () => {
     // Re-pinned for the client's CI (C1, Task 20): the shared prelude learned ci_commits and ci_rounds, so FACTORY_PRELUDE (and
     // the sha256 the loader checks) changed. The rest of each off render is byte for byte the same; checked by substituting the
     // old prelude hash for the new one in the render and comparing with the render before (cmp), for all three configs.
+    // Re-pinned for stack environments (2026-12-21): the config step publishes FACTORY_STACK_HOME and FACTORY_STACK_PATH, and the builder agent's line runs with them; nothing else moved (render diff checked).
+    // Re-pinned after that change's review: the agent program is found on the trusted PATH (agent_program) and BUNDLE_PATH is gone.
     // Re-pinned for the CI review fixes (2026-12-21): ci_commits marks the commits the factory made (<sha>:f), so only FACTORY_PRELUDE
     // (and the sha256 the loader checks) changed; checked as before: with the prelude hash replaced by a marker, the old and new
     // renders of all six configs (off and on) are byte for byte the same (cmp).
@@ -1471,9 +1476,9 @@ describe('AI review in the workflow', () => {
     // and actionlint paths, so only the prelude's sha256 moved (checked by substituting the old hash in the render).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'c6ec0f1e91a903ed1facbca1c66dcca36112741f138cac95942ce7ece15d355c'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'c2b631da86b10fef319ddec0c453a241463654ecd7f6b53a1609fcf7b40c1a39'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '264d50c371126af94d3dab116eff94d15126697c2b06d7a2b23382faa808c21e'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '91f3f18de8eb297f40286f9ab1cb5cad894e25a0b7c691ea8fedd447a8e33b73'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '759833367d1a32beaf683efa3ca5585e17223b39caee24bf9aa2060a0bda1f1e'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'ef24d014f886694988eaff9429c3c62f285cd0805df16af9e8dcd12ea74990a2'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -1968,10 +1973,10 @@ describe('off render pin (Batch B, network limits and client CI)', () => {
     ['copilot-licence', { ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot'],
   ];
   const PINNED: Record<string, string> = {
-    'anthropic-key': '8b444ae7c4bbc19cd837dc5424755931189fa04433d9c981fe4a48ac1f358de2',
-    'claude-licence': 'd97c6ca1fcc20bd22186525aee2b69b46a756f814967bc5f3a7a7523f20b697c',
-    'openrouter-key': '004010400f47c2c8e5a791612c821e0b3508c56e549e8c6212d5ef1109fbc763',
-    'copilot-licence': '62b19bee21b73bba22c0785fcc228c43521627718d26b46e2929b6dcf202b555',
+    'anthropic-key': '26aeed851eefd020790e6c9e29d03d1110d2a2bc074deaf4abe4a533fdc51a14',
+    'claude-licence': 'bd02ebbbb5f72ee0736b497fa33a18fbbe5ab80f7e752ed49758b0a7e33d4da7',
+    'openrouter-key': '416e93111e474b008530ba5d57ce7e7bb7edc1508949203d64b366e0b3dbf704',
+    'copilot-licence': 'b22265646d24f93ccd335b685264b5b65616b2e4d3f595ab7ccfcc4facad7688',
   };
   const pinOf = (c: Record<string, unknown>, h: 'claude-code' | 'copilot'): string =>
     createHash('sha256').update(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h)).split(PRELUDE_SHA256).join('PRELUDE')).digest('hex');
@@ -1980,6 +1985,8 @@ describe('off render pin (Batch B, network limits and client CI)', () => {
   // the prelude hash replaced. copilot-licence did not move.
   // The three claude-code kinds were re-pinned in AI reviewer round 3 (2026-12-21): the reviewer is on by default for
   // claude-code, and review_record changed (the factory's facts go to `review record` by flag). copilot-licence did not move.
+  // Re-pinned for stack environments (2026-12-21): the config step publishes FACTORY_STACK_HOME and FACTORY_STACK_PATH, and the builder agent's line runs with them; nothing else moved (render diff checked).
+  // Re-pinned after that change's review: the agent program is found on the trusted PATH (agent_program) and BUNDLE_PATH is gone.
   // Re-pinned 2026-12-21: the Claude Code pin moved to 2.1.354 (the claude-code values only; the only change in the render).
   it('off render, prelude hash aside, is the render before Batch B', () => {
     for (const [name, c, h] of kinds) expect(pinOf(c, h), name).toBe(PINNED[name]);
@@ -2404,5 +2411,171 @@ describe('aiReview.levelByTier in the workflow (C3)', () => {
   });
   it('reviewer off: levelByTier renders nothing', () => {
     expect(runOf(render(cfg({ enabled: false, levelByTier: { high: 'max' } })))).not.toContain('${TIER:+--tier');
+  });
+});
+
+describe('project commands get the stack PATH', () => {
+  const sum = (f: string) => execFileSync('sha256sum', [f], { encoding: 'utf8' }).split(' ')[0]!;
+
+  it('the config step publishes the real home and the stack PATH: declared tools, the trusted PATH, the user folders', () => {
+    const block = CONFIG_SCRIPT.slice(CONFIG_SCRIPT.indexOf('TP=/usr/local/sbin'), CONFIG_SCRIPT.indexOf('if [ -z "${FACTORY_GH:-}" ]'));
+    for (const tools of ['', '/opt/py/bin:/opt/jdk/bin']) {
+      const d = mkdtempSync(join(tmpdir(), 'stk-'));
+      const genv = join(d, 'genv');
+      const out = execFileSync('bash', ['-c', `set -euo pipefail\n${block}\nprintf '%s\\n' "$FACTORY_STACK_HOME" "$FACTORY_STACK_PATH" "$FACTORY_TRUSTED_PATH"`],
+        { env: { PATH: process.env['PATH']!, HOME: d, GITHUB_ENV: genv, ...(tools === '' ? {} : { FACTORY_TOOL_DIRS: tools }) }, encoding: 'utf8' });
+      const [home, stack, trusted] = out.split('\n');
+      expect(home).toBe(d);
+      expect(stack).toBe(`${tools === '' ? '' : `${tools}:`}${trusted}:${d}/.local/bin:${d}/.cargo/bin`);
+      expect(readFileSync(genv, 'utf8')).toContain(`FACTORY_STACK_HOME=${d}\nFACTORY_STACK_PATH=${stack}\n`);
+    }
+  });
+
+  const deps = (over: Record<string, string>): string => {
+    const d = mkdtempSync(join(tmpdir(), 'dep-'));
+    const tool = join(d, 'tool');
+    writeFileSync(tool, '#!/bin/bash\n', { mode: 0o755 });
+    const script = depsStepRun(mk({ stack: { language: 'ts', testCommand: 'npm test', installCommand: 'printenv PATH' } }));
+    const env = {
+      PATH: process.env['PATH']!, HOME: d, RUNNER_TEMP: d, GITHUB_ENV: join(d, 'genv'),
+      FACTORY_GH: tool, FACTORY_GIT: tool, FACTORY_NODE: tool, FACTORY_TRUSTED_PATH: '/usr/bin:/bin',
+      FACTORY_TOOL_SUMS: `${sum(tool)} ${sum(tool)} ${sum(tool)} `, ...over,
+    };
+    writeFileSync(env.GITHUB_ENV, '');
+    const r = spawnSync('bash', ['-c', script], { cwd: d, env, encoding: 'utf8' });
+    return r.stdout;
+  };
+  const depsStepRun = (c: FactoryConfig): string => (render(c)['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'deps')!['run'];
+
+  it('the install step runs with them', () => {
+    expect(deps({ FACTORY_STACK_HOME: '/home/r', FACTORY_STACK_PATH: '/s/bin:/usr/bin:/bin' })).toBe('/s/bin:/usr/bin:/bin\n');
+  });
+  it('the install step keeps its own PATH when the variables are unset', () => {
+    expect(deps({})).toBe('/usr/bin:/bin\n');
+  });
+  /** The harness step's own lines that pick the agent program and launch the builder, run with planted programs. */
+  const launch = (adapter: 'claude-code' | 'copilot', program: string, script: string): string => {
+    const d = mkdtempSync(join(tmpdir(), 'agent-'));
+    const put = (path: string, text: string): void => { mkdirSync(dirname(join(d, path)), { recursive: true }); writeFileSync(join(d, path), text, { mode: 0o755 }); };
+    const cfg = mk(adapter === 'copilot' ? { harness: undefined, agents: [{ harness: 'copilot', auth: 'copilot-licence', version: '1.2.3' }], aiReview: { enabled: false } } : {});
+    const run = (parse(renderWorkflow(cfg, getAdapter(adapter))) as Obj)['jobs']['run']['steps'].find((s: Obj) => s['id'] === 'harness')['run'] as string;
+    const lines = run.split('\n');
+    const from = lines.findIndex((l) => l === 'agent_program() {');
+    const fn = lines.slice(from, lines.indexOf('}', from) + 1).join('\n');
+    const pick = lines.find((l) => l.includes(`agent_program ${program} `))!;
+    const start = lines.find((l) => l.includes('setsid timeout -k 30 "$HARNESS_TIMEOUT"') && !l.includes('REVIEW_CMD'))!;
+    expect(from, 'agent_program').toBeGreaterThanOrEqual(0);
+    put(`trusted/${program}`, script);
+    put(`planted/${program}`, '#!/bin/bash\necho PLANTED\n');
+    put('planted/node', '#!/bin/bash\necho PLANTED NODE\n');
+    const test = `set -euo pipefail\ntool_ok() { :; }\n${fn}\nrun() {\n${pick}\n${start}\nwait $!\n}\nrun\ncat "$result"`;
+    return execFileSync('bash', ['-c', test], {
+      encoding: 'utf8',
+      env: {
+        PATH: `${join(d, 'trusted')}:/usr/bin:/bin`, FACTORY_STACK_PATH: `${join(d, 'planted')}:${join(d, 'trusted')}:/usr/bin:/bin`,
+        FACTORY_NODE: process.execPath, HARNESS_TIMEOUT: '30', FACTORY_PROMPT: 'p', result: join(d, 'result'),
+      },
+    });
+  };
+  it('a planted claude is never started', () => {
+    expect(launch('claude-code', 'claude', '#!/bin/bash\necho TRUSTED\n')).toBe('TRUSTED\n');
+  });
+  it('a node-script agent is started by the trusted node, not a planted one', () => {
+    expect(launch('copilot', 'copilot', '#!/usr/bin/env node\nprocess.stdout.write("TRUSTED\\n");\n')).toBe('TRUSTED\n');
+  });
+  it('the builder agent gets them, the reviewer does not', () => {
+    const on = render({ ...config, aiReview: { ...config.aiReview, enabled: true } });
+    for (const job of ['run', 'deploy']) {
+      const run = (on['jobs'][job].steps as Obj[]).find((s) => s['id'] === 'harness')!['run'] as string;
+      const launches = run.split('\n').filter((l) => l.includes('setsid timeout -k 30 "$HARNESS_TIMEOUT"'));
+      const builder = launches.filter((l) => !l.includes('REVIEW_CMD'));
+      expect(builder.length, job).toBeGreaterThan(0);
+      for (const l of builder) expect(l, job).toContain('env PATH="${FACTORY_STACK_PATH:-$PATH}" "${AGENT[@]}" -p ');
+      for (const l of launches.filter((x) => x.includes('REVIEW_CMD'))) expect(l, job).not.toContain('FACTORY_STACK');
+    }
+  });
+});
+
+describe('stack.tools in the workflow', () => {
+  const TOOLS = { node: '24', python: '3.12', java: '21', go: '1.24', dotnet: '9.0.x' };
+  const withTools = (tools: Record<string, string> = TOOLS): FactoryConfig => mk({ stack: { language: 'ts', testCommand: 'npm test', tools } });
+  const on = render(withTools());
+  const jobSteps = (w: Obj, job: string): Obj[] => w['jobs'][job].steps as Obj[];
+  const label = (s: Obj): string => String(s['id'] ?? String(s['uses']).split('@')[0]);
+  const IF = "github.event_name != 'pull_request' || startsWith(github.event.pull_request.head.ref, 'factory/')";
+
+  it('without tools there is no new step and the fingerprint is the one from before tools existed', () => {
+    for (const job of ['run', 'deploy']) expect(jobSteps(wf, job).map(label).filter((l) => /tool/.test(l))).toEqual([]);
+    expect(commandsFingerprint(config)).toBe('09865f638fba0c937e8a144fb823cb624f8de9f951051405194d7da943258908');
+  });
+  it('the fingerprint changes when a version changes', () => {
+    const a = commandsFingerprint(withTools({ python: '3.12' }));
+    expect(a).not.toBe(commandsFingerprint(config));
+    expect(commandsFingerprint(withTools({ python: '3.13' }))).not.toBe(a);
+    expect(commandsFingerprint(withTools({ go: '3.12' }))).not.toBe(a);
+  });
+  it('run and deploy: checkout, the tool steps, stack-tools, the factory node 22, config; then the rest as before', () => {
+    for (const job of ['run', 'deploy']) {
+      const l = jobSteps(on, job).map(label);
+      expect(l.slice(0, 11), job).toEqual(['actions/checkout', 'tool-node', 'tool-python', 'tool-java', 'tool-go', 'tool-dotnet', 'stack-tools', 'actions/setup-node', 'config', 'harness-setup', 'resolve']);
+      expect(l.slice(8), job).toEqual(jobSteps(wf, job).map(label).slice(2));
+    }
+  });
+  it('no other job has tool steps', () => {
+    const w = render(mk({ stack: { language: 'ts', testCommand: 'npm test', tools: TOOLS }, aiReview: { enabled: true }, jira: { projectKey: 'ABC', tickets: true, site: 'a.atlassian.net' } }));
+    const others = Object.entries(w['jobs'] as Obj).filter(([n]) => n !== 'run' && n !== 'deploy');
+    expect(others.length).toBeGreaterThan(3);
+    for (const [name, j] of others) expect((j.steps as Obj[]).map(label).filter((l) => /tool/.test(l)), name).toEqual([]);
+  });
+  it('each tool is the official action with its version and every cache off', () => {
+    const by = (id: string): Obj => jobSteps(on, 'run').find((s) => s['id'] === id)!;
+    expect(by('tool-node')).toMatchObject({ uses: 'actions/setup-node@v7', with: { 'node-version': '24', 'package-manager-cache': false }, if: IF });
+    expect(by('tool-python')).toMatchObject({ uses: 'actions/setup-python@v7', with: { 'python-version': '3.12', 'update-environment': false }, if: IF });
+    expect(by('tool-java')).toMatchObject({ uses: 'actions/setup-java@v6', with: { distribution: 'temurin', 'java-version': '21' }, if: IF });
+    expect(by('tool-go')).toMatchObject({ uses: 'actions/setup-go@v7', with: { 'go-version': '1.24', cache: false }, if: IF });
+    expect(by('tool-dotnet')).toMatchObject({ uses: 'actions/setup-dotnet@v6', with: { 'dotnet-version': '9.0.x', cache: false }, if: IF });
+    expect(by('stack-tools')['if']).toBe(IF);
+    expect(by('stack-tools')['env']).toEqual({ PYTHON_PATH: '${{ steps.tool-python.outputs.python-path }}' });
+    expect(renderWorkflow(withTools(), adapter)).not.toMatch(/actions\/cache@/);
+  });
+  it('every uses: is in PINNED_ACTIONS and can be pinned', () => {
+    const uses = (w: Obj): string[] => Object.values(w['jobs'] as Obj).flatMap((j: Obj) => (j.steps as Obj[]).filter((s) => s['uses']).map((s) => s['uses'] as string));
+    for (const u of uses(on)) expect(Object.values(PINNED_ACTIONS)).toContain(u);
+    const pins = Object.fromEntries(Object.values(PINNED_ACTIONS).map((r) => [r, 'd'.repeat(40)]));
+    for (const u of uses(parse(renderWorkflow(withTools(), adapter, { pins })) as Obj)) expect(u).toMatch(/@d{40}$/);
+    expect(Object.values(PINNED_ACTIONS)).toEqual(['actions/checkout@v7', 'actions/setup-node@v7', 'actions/upload-artifact@v7', 'actions/setup-python@v7', 'actions/setup-java@v6', 'actions/setup-go@v7', 'actions/setup-dotnet@v6']);
+  });
+
+  /** Runs the stack-tools script with fake programs; returns the exit status, the output and GITHUB_ENV. */
+  const stackTools = (tools: Record<string, string>, present: string[]): { status: number | null; out: string; genv: string; d: string } => {
+    const d = mkdtempSync(join(tmpdir(), 'st-'));
+    for (const p of present) {
+      mkdirSync(join(d, p, 'bin'), { recursive: true });
+      writeFileSync(join(d, p, 'bin', p), '#!/bin/sh\n', { mode: 0o755 });
+    }
+    const script = jobSteps(render(withTools(tools)), 'run').find((s) => s['id'] === 'stack-tools')!['run'] as string;
+    const env = {
+      PATH: present.map((p) => join(d, p, 'bin')).join(':'), GITHUB_ENV: join(d, 'genv'),
+      PYTHON_PATH: present.includes('python') ? join(d, 'python/bin/python') : '',
+      ...(present.includes('java') ? { JAVA_HOME: join(d, 'java') } : {}),
+    };
+    writeFileSync(env.GITHUB_ENV, '');
+    const r = spawnSync('/bin/bash', ['-c', script], { env, encoding: 'utf8' });
+    return { status: r.status, out: r.stdout + r.stderr, genv: readFileSync(env.GITHUB_ENV, 'utf8'), d };
+  };
+  it('stack-tools publishes the folders of the declared tools only, with no trailing colon', () => {
+    const all = stackTools(TOOLS, ['python', 'java', 'go', 'dotnet', 'node']);
+    expect(all.status, all.out).toBe(0);
+    expect(all.genv).toBe(`FACTORY_TOOL_DIRS=${['python', 'java', 'go', 'dotnet', 'node'].map((p) => `${all.d}/${p}/bin`).join(':')}\n`);
+    const one = stackTools({ go: '1.24' }, ['go', 'node', 'python']);
+    expect(one.genv).toBe(`FACTORY_TOOL_DIRS=${one.d}/go/bin\n`);
+  });
+  it('stack-tools fails when a declared tool is not found', () => {
+    for (const k of Object.keys(TOOLS)) {
+      const r = stackTools({ [k]: TOOLS[k as keyof typeof TOOLS] }, []);
+      expect(r.status, k).toBe(1);
+      expect(r.out, k).toContain(`::error::stack.tools: ${k} was not found`);
+      expect(r.genv, k).toBe('');
+    }
   });
 });

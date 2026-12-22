@@ -15,6 +15,7 @@ import { checkRegistry } from '../third-party/registry.js';
 import { folderHash } from '../env/packs.js';
 import { configImages, imageEntryKey } from '../env/resolve.js';
 import { REVIEW_LEVELS } from '../review/level.js';
+import { TEST_COMMAND_UNSET } from '../install/detect.js';
 import { Blocked, config, csv, parse, parsePr, parseTier, required, UsageError } from './context.js';
 
 /** Problems beyond the schema: a configured high tier needs at least one human reviewer (A4). */
@@ -28,7 +29,12 @@ export function configProblems(cfg: FactoryConfig): string[] {
 
 /** Everything validate-config checks beyond the schema; `now` is injectable so tests never depend on the wall clock. */
 export function validateConfigProblems(cfg: FactoryConfig, now: Date = new Date()): string[] {
-  return [...checkRegistry(cfg.thirdParty, now).problems.map((p) => `thirdParty: ${p}`), ...configProblems(cfg), ...aiReviewProblems(cfg), ...environmentsProblems(cfg), ...networkProblems(cfg), ...clientCiProblems(cfg), ...ciProblems(cfg)];
+  return [...checkRegistry(cfg.thirdParty, now).problems.map((p) => `thirdParty: ${p}`), ...configProblems(cfg), ...stackProblems(cfg), ...aiReviewProblems(cfg), ...environmentsProblems(cfg), ...networkProblems(cfg), ...clientCiProblems(cfg), ...ciProblems(cfg)];
+}
+
+/** The installer's placeholder for a project whose type it could not tell. */
+export function stackProblems(cfg: FactoryConfig): string[] {
+  return cfg.stack.testCommand.trim() === TEST_COMMAND_UNSET ? ['stack.testCommand: not set yet; write the command that runs your tests'] : [];
 }
 
 /** An image written in `environments` needs a thirdParty entry of its name and digest (its age is checked with the registry). */

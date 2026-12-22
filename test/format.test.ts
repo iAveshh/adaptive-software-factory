@@ -224,6 +224,15 @@ describe('format: run-format (trusted CLI)', () => {
     expect(t.stdout).toContain('timed out');
   }, 30_000);
 
+  it('a read-only folder left in $HOME does not fail the format', () => {
+    inputs({ 'src/a.js': 'a' }, ['src/a.js']);
+    // Root ignores modes, so this can only fail for another user.
+    setFormat('mkdir -p "$HOME/ro/inner" && chmod 555 "$HOME/ro/inner" "$HOME/ro" && echo A > src/a.js');
+    const r = run();
+    expect(r.code, r.err).toBe(0);
+    expect(readFileSync(join(dir, 'w/keep'), 'utf8')).toBe('100644 src/a.js\0');
+  });
+
   it('without stack.formatCommand it formats nothing and keeps nothing', () => {
     inputs({ 'src/a.js': 'a' }, ['src/a.js']);
     setFormat(null);

@@ -3,7 +3,7 @@ import { ciReviewerHarness, hasCiAgent, JIRA_EMAIL_SECRET, JIRA_SECRET, type Fac
 import type { CiAuth, HarnessAdapter } from '../harness/types.js';
 import {
   CONFIG_SCRIPT, EARLY_FAILURE_SCRIPT, HEALTH_SCRIPT, JIRA_CHECK_SCRIPT, JIRA_REPORT_SCRIPT, PROMPT_PLACEHOLDER, RESTART_SCRIPT, REVIEW_TOOLS_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT, ticketScript, agentSecretCheck,
-  STEP_SHELL, type AiReviewRender, type LoopMode, deployHarnessScript, restoreStepScript, deployStepScript, depsScript, harnessCommand, predeployScript, gateScript,
+  STEP_SHELL, stackToolsScript, type AiReviewRender, type LoopMode, deployHarnessScript, restoreStepScript, deployStepScript, depsScript, harnessCommand, predeployScript, gateScript,
   resolveScript, runHarnessScript, PRELUDE_CORE, PRELUDE_LOADER, PRELUDE_SHA256, envStartScript,
 } from './script.js';
 import type { ResolvedEnv } from '../env/resolve.js';
@@ -18,13 +18,18 @@ export { stackCommandPrefixes };
  * silently change. The installer / onboarding MUST replace them with full commit SHAs (a SHA cannot be fabricated
  * here); a test asserts every `uses:` is listed here with an explicit ref.
  *
- * v7 of all three is node24, so self-hosted runners need 2.327.1 or later. They ran on GitHub-hosted runners in the
+ * All of them are node24, so self-hosted runners need 2.327.1 or later. They ran on GitHub-hosted runners in the
  * 2026-12-11 trial (acceptance/phase1-results.md, step 0.xxii); self-hosted runners were not tried.
  */
 export const PINNED_ACTIONS = {
   'actions/checkout': 'actions/checkout@v7',
   'actions/setup-node': 'actions/setup-node@v7',
   'actions/upload-artifact': 'actions/upload-artifact@v7',
+  // Only with stack.tools.
+  'actions/setup-python': 'actions/setup-python@v7',
+  'actions/setup-java': 'actions/setup-java@v6',
+  'actions/setup-go': 'actions/setup-go@v7',
+  'actions/setup-dotnet': 'actions/setup-dotnet@v6',
 } as const;
 
 type Step = Record<string, unknown>;
@@ -159,6 +164,35 @@ const checkout = (ref?: string): Step => ({ uses: pinned(PINNED_ACTIONS['actions
 // agent-authored code can fill is a way to poison a later job.
 const setupNode = (): Step => ({ uses: pinned(PINNED_ACTIONS['actions/setup-node']), with: { 'node-version': 22, 'package-manager-cache': false } });
 
+/** A factory change's run only: not a pull request of another branch. */
+const CHANGE_REF_IF = "github.event_name != 'pull_request' || startsWith(github.event.pull_request.head.ref, 'factory/')";
+
+/**
+ * stack.tools: the official setup action of each declared tool, every cache off (see setupNode), then the step that
+ * publishes their folders for the config step's stack PATH. They run before the factory's own setup-node, so its Node
+ * stays the one the trusted steps use, and before any repository code.
+ */
+function toolSteps(config: FactoryConfig): Step[] {
+  const tools = config.stack.tools;
+  if (tools === undefined) return [];
+  const setup = (id: string, action: keyof typeof PINNED_ACTIONS, inputs: Record<string, unknown>): Step =>
+    ({ id: `tool-${id}`, uses: pinned(PINNED_ACTIONS[action]), if: CHANGE_REF_IF, with: inputs });
+  const { node, python, java, go, dotnet } = tools;
+  const steps: Step[] = [];
+  if (node !== undefined) steps.push(setup('node', 'actions/setup-node', { 'node-version': node, 'package-manager-cache': false }));
+  // update-environment off: it would set LD_LIBRARY_PATH for every later step, the trusted ones too.
+  if (python !== undefined) steps.push(setup('python', 'actions/setup-python', { 'python-version': python, 'update-environment': false }));
+  if (java !== undefined) steps.push(setup('java', 'actions/setup-java', { distribution: 'temurin', 'java-version': java }));
+  if (go !== undefined) steps.push(setup('go', 'actions/setup-go', { 'go-version': go, cache: false }));
+  if (dotnet !== undefined) steps.push(setup('dotnet', 'actions/setup-dotnet', { 'dotnet-version': dotnet, cache: false }));
+  steps.push({
+    id: 'stack-tools', name: 'Note where the declared tools are', if: CHANGE_REF_IF,
+    ...(python === undefined ? {} : { env: { PYTHON_PATH: '${{ steps.tool-python.outputs.python-path }}' } }),
+    run: stackToolsScript(tools),
+  });
+  return steps;
+}
+
 const EVENT_ENV = {
   EVENT_NAME: '${{ github.event_name }}',
   ISSUE_NUMBER: '${{ github.event.issue.number }}',
@@ -170,6 +204,7 @@ function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: bo
   const jiraKey = jiraTicketsKey(config);
   const steps: Step[] = [
     checkout(),
+    ...toolSteps(config),
     setupNode(),
     {
       id: 'config', name: 'Take factory.yaml from the default branch',
@@ -215,22 +250,23 @@ function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: bo
     });
   }
   // No CI agent (a local-only team): nothing to install.
+  const afterConfig = steps.findIndex((st) => st['id'] === 'config') + 1;
   const setup = !hasCiAgent(config) ? undefined : typeof adapter.ciSetup === 'function' ? adapter.ciSetup(config) : adapter.ciSetup;
   if (activeEnv !== null && activeEnv.steps.length > 0) {
     // Emulators that need a command start here: after the trusted config, before resolve (so before any repository
     // code), with no secret and no token.
-    steps.splice(3, 0, {
+    steps.splice(afterConfig, 0, {
       id: 'env-start', name: 'Start local emulators (trusted, before any repository code)',
-      if: "github.event_name != 'pull_request' || startsWith(github.event.pull_request.head.ref, 'factory/')",
+      if: CHANGE_REF_IF,
       run: envStartScript(activeEnv.steps),
     });
   }
   if (setup && setup.length > 0) {
     // Runs BEFORE resolve (before the PR branch is checked out), from RUNNER_TEMP with npm config neutralised, so an
     // agent-committed .npmrc or package.json cannot redirect the registry or script shell.
-    steps.splice(3, 0, {
+    steps.splice(afterConfig, 0, {
       id: 'harness-setup', name: 'Install and check the harness',
-      if: "github.event_name != 'pull_request' || startsWith(github.event.pull_request.head.ref, 'factory/')",
+      if: CHANGE_REF_IF,
       // Two different paths: npm exits when user and global config are the same file. The second does not exist and
       // only root could create it.
       env: { NPM_CONFIG_USERCONFIG: '/dev/null', NPM_CONFIG_GLOBALCONFIG: '/nonexistent/factory-npmrc' },
@@ -241,7 +277,7 @@ function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: bo
     // Run job only, before resolve as harness-setup: the reviewer's screenshots use this Playwright, never the repository's.
     steps.splice(steps.findIndex((st) => st['id'] === 'resolve'), 0, {
       id: 'review-tools', name: 'Install the reviewer browser (outside the repository)',
-      if: "github.event_name != 'pull_request' || startsWith(github.event.pull_request.head.ref, 'factory/')",
+      if: CHANGE_REF_IF,
       env: { NPM_CONFIG_USERCONFIG: '/dev/null', NPM_CONFIG_GLOBALCONFIG: '/nonexistent/factory-npmrc', PLAYWRIGHT_BROWSERS_PATH: `${TOOLS}/browsers` },
       run: REVIEW_TOOLS_SCRIPT,
     });

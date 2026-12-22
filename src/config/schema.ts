@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { environmentsSchema, safeText } from '../env/schema.js';
 import { isHostName } from '../net/hosts.js';
+import { MIN_NODE_TOOL, TOOL_VERSION_RE } from '../stack/tools.js';
 
 export type Harness = 'claude-code' | 'copilot' | 'cursor';
 export type Tier = 'low' | 'medium' | 'high';
@@ -89,6 +90,24 @@ const secretName = (example: string) => z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$
  */
 const RESERVED_SECRET = /^(?:(?:GITHUB_|GH_|ACTIONS_|RUNNER_|LD_)|(?:PATH|HOME|SHELL|BASH_ENV|ENV|NODE_OPTIONS)$)/;
 
+/**
+ * A tool version of stack.tools, interpolated into the workflow. A string only: unquoted, YAML reads 3.10 as the number
+ * 3.1.
+ */
+const toolVersion = z.string({ error: 'must be a version in quotes, such as "3.12"' }).regex(TOOL_VERSION_RE, 'must be a version such as "3.12" or "22.x"');
+const stackTools = z
+  .strictObject({
+    node: toolVersion
+      // Not a version at all: the message above says so, not this one.
+      .refine((v) => !(Number(v.split('.')[0]) < MIN_NODE_TOOL), `the factory's own tools need Node ${MIN_NODE_TOOL} or later`)
+      .optional(),
+    python: toolVersion.optional(),
+    java: toolVersion.optional(),
+    go: toolVersion.optional(),
+    dotnet: toolVersion.optional(),
+  })
+  .refine((t) => Object.keys(t).length > 0, 'needs at least one tool; remove the line when there is none');
+
 /** `model` is interpolated into the workflow and passed to a harness CLI, so its characters are restricted. */
 export const modelId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/, 'must be a model id of letters, digits and . _ : / - starting with a letter or digit (128 at most)');
 
@@ -173,6 +192,11 @@ export const factoryConfigSchema = z.strictObject({
      * recorded as `baseline.json`. Red: a warning comment, and the run goes on (default true).
      */
     baselineTests: z.boolean().default(true),
+    /**
+     * The language tools the run and deploy jobs install (official setup actions, every cache off) before the
+     * factory's own steps. Absent: what the runner image has. Changing it needs a re-install.
+     */
+    tools: stackTools.optional(),
   }),
   // How pull request titles look: `conventional` for a project whose check asks for Conventional Commits titles.
   pullRequest: z.strictObject({ titleStyle: z.enum(['plain', 'conventional']) }).optional(),

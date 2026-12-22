@@ -485,3 +485,43 @@ describe('parseFacts ci', () => {
     expect(() => parseFacts(JSON.stringify({ ...base, ci: { ...ok, fixRounds: 'x' } }))).toThrow(/ci\.fixRounds/);
   });
 });
+
+describe('stack.tools', () => {
+  const parseTools = (tools: unknown) => {
+    const o = parse(readFileSync(FIXTURE, 'utf8')) as Obj;
+    sub(o, 'stack')['tools'] = tools;
+    return factoryConfigSchema.safeParse(o);
+  };
+  const messages = (tools: unknown): string[] => {
+    const r = parseTools(tools);
+    return r.success ? [] : r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`);
+  };
+
+  it('accepts versions of the five tools and keeps them; absent stays absent', () => {
+    const tools = { node: '22.x', python: '3.12', java: '21', go: '1.24.2', dotnet: '9.0.x' };
+    const r = parseTools(tools);
+    expect(r.success && r.data.stack.tools).toEqual(tools);
+    const plain = factoryConfigSchema.parse(parse(readFileSync(FIXTURE, 'utf8')));
+    expect('tools' in plain.stack).toBe(false);
+  });
+  it('refuses a version written without quotes (YAML reads 3.10 as the number 3.1)', () => {
+    for (const k of ['node', 'python', 'java', 'go', 'dotnet']) {
+      expect(messages(parse(`${k}: 3.10`)), k).toEqual([`stack.tools.${k}: must be a version in quotes, such as "3.12"`]);
+    }
+  });
+  it('refuses what is not a version', () => {
+    for (const v of ['', 'latest', '>=3', '3.x.1', '1.2.3.4', 'v22', '3.12\n', '3.12; echo']) {
+      expect(messages({ python: v }).join(), JSON.stringify(v)).toContain('must be a version such as "3.12"');
+    }
+  });
+  it('refuses a node older than the factory needs', () => {
+    expect(messages({ node: '20' })).toEqual(["stack.tools.node: the factory's own tools need Node 22 or later"]);
+    expect(messages({ node: '18.x' }).join()).toContain('Node 22 or later');
+    expect(messages({ node: '22' })).toEqual([]);
+    expect(messages({ node: '24.1.0' })).toEqual([]);
+  });
+  it('refuses an empty object and an unknown tool', () => {
+    expect(messages({}).join()).toContain('stack.tools: needs at least one tool');
+    expect(messages({ rust: '1.80' }).join()).toContain('rust');
+  });
+});
