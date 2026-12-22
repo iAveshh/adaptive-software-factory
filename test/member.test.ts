@@ -325,6 +325,12 @@ process.exitCode = 7;
     }
   });
 
+  it('says to correct factory.yaml on the default branch when that one names another branch', () => {
+    const s = scene({ '.factory/factory.mjs': recorder, 'factory.yaml': 'codeHost:\n  defaultBranch: trunk\n' });
+    const r = run(s, ['issue-1', '--repo', 'o/r']);
+    expect(r).toEqual({ code: 1, out: '', err: 'factory.yaml on main, the default branch of o/r on GitHub, does not name main as codeHost.defaultBranch: correct codeHost.defaultBranch there and run again\n' });
+  });
+
   it.each(['the project', 'the checkout'])('refuses a tag named origin/<default branch> in %s, which an older factory would trust', (where) => {
     const s = recorded();
     git(s.work, 'tag', 'origin/main');

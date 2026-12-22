@@ -20,6 +20,7 @@ The first numbered release: one package file, built and attested by this reposit
 
 If the factory is already installed in your project:
 
+- `codeHost.defaultBranch` in `factory.yaml` on your default branch must name GitHub's default branch. If it names another, `factory run` refuses: correct it on the default branch.
 - Before you update, let factory runs that are going finish, and approve or cancel deploys that wait for an approval. A change that is still open afterwards needs a person to merge the default branch into its branch (`gh pr update-branch <n>`), and is then verified again. A change verified but not deployed may need its approvals again.
 - Re-run the install once and commit all its files. Until then, runs stop before the agent. If the install reports `.github/workflows/factory.yml` as `skipped` (edited by hand), merge the new workflow by hand or use `--force`.
 - With Claude Code, the AI reviewer is now on unless `factory.yaml` sets `aiReview.enabled: false`. It adds agent runs (cost) per change. Set that line before the re-install to keep it off.

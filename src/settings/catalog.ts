@@ -48,7 +48,7 @@ export const SETTINGS: readonly Setting[] = [
     ['pullRequest.titleStyle', 'not set (plain)', 'How pull request titles look: `conventional` for a project whose check asks for Conventional Commits titles.', { example: 'conventional' }],
     ['client', REQUIRED, 'A name for the project or customer, kept in factory.yaml; no step of the factory reads it today.', { ...NEED, example: 'acme-shop' }],
     ['codeHost.kind', REQUIRED, 'Where the code lives; `github` is the only value.', NEED],
-    ['codeHost.defaultBranch', REQUIRED, 'The branch that local runs, the pull request facts, the CI check reader and `validate-config --remote` treat as the default (the workflow takes it from GitHub itself).', { ...NEED, example: 'main' }],
+    ['codeHost.defaultBranch', REQUIRED, 'The branch that local runs, the pull request facts, the CI check reader and `validate-config --remote` treat as the default (the workflow takes it from GitHub itself); it must be GitHub\'s default branch.', { ...NEED, example: 'main' }],
   ]),
   ...list('Agent and sign-in', [
     ['model', 'not set (each agent picks)', 'The model every agent uses, unless a setting below names another.', { ...R, reinstallNote: 'with Copilot only', example: 'claude-sonnet-5-6' }],

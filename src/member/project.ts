@@ -71,6 +71,15 @@ export async function findProject(o: { cwd: string; repo?: string; run: Runner }
   return { root: top ?? o.cwd, repo, defaultBranch, sha, fork: info.fork === true };
 }
 
+/** `codeHost.defaultBranch` of a factory.yaml text; undefined when it has none or is not YAML. */
+function namedBranch(text: string): unknown {
+  try {
+    return (parseYaml(text) as { codeHost?: { defaultBranch?: unknown } } | null)?.codeHost?.defaultBranch;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * The project's factory compares the checkout with `origin/<default branch>`, from the factory.yaml of the checkout.
  * Refuses a checkout that names another branch, or where a tag or branch of that name stands before the remote one (an
@@ -79,12 +88,16 @@ export async function findProject(o: { cwd: string; repo?: string; run: Runner }
 export async function checkDefaultBranch(p: Project, run: Runner): Promise<void> {
   let named: unknown;
   try {
-    named = (parseYaml(readFileSync(join(p.root, 'factory.yaml'), 'utf8')) as { codeHost?: { defaultBranch?: unknown } } | null)?.codeHost?.defaultBranch;
+    named = namedBranch(readFileSync(join(p.root, 'factory.yaml'), 'utf8'));
   } catch {
     named = undefined;
   }
   const branch = p.defaultBranch;
   if (named !== branch) {
+    const trusted = await trustedFile(p, 'factory.yaml', run);
+    if (trusted !== undefined && namedBranch(trusted.toString('utf8')) !== branch) {
+      throw new ProjectError(`factory.yaml on ${branch}, the default branch of ${p.repo} on GitHub, does not name ${branch} as codeHost.defaultBranch: correct codeHost.defaultBranch there and run again`);
+    }
     throw new ProjectError(`factory.yaml in this checkout does not name ${branch}, the default branch of ${p.repo} on GitHub, as codeHost.defaultBranch: check out ${branch}, update it and run again`);
   }
   const tag = `refs/tags/origin/${branch}`;
