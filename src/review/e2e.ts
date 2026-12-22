@@ -108,6 +108,8 @@ function notReady(ready: string, timeoutMs: number, tail: string, secrets: strin
 export async function startApp(o: {
   cmd: string; ready: string; timeoutMs: number; cwd: string; env: NodeJS.ProcessEnv;
   fetchImpl?: FetchFn; spawnImpl?: AppSpawn; logPath?: string; pollMs?: number;
+  /** Called once the port is found free, right before the app is started. */
+  onSpawn?: () => void;
 }): Promise<{ ok: true; pid: number } | { ok: false; finding: Finding; portInUse?: true }> {
   assertLocalReady(o.ready);
   const secrets = secretValuesFrom(o.env);
@@ -119,6 +121,7 @@ export async function startApp(o: {
   } catch {
     /* nothing answers: the port is free */
   }
+  o.onSpawn?.();
   const logPath = o.logPath ?? join(o.cwd, APP_LOG);
   const home = join(o.cwd, E2E_DIR, 'home');
   mkdirSync(home, { recursive: true });
