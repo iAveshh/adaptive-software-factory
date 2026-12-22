@@ -76,6 +76,7 @@ jobs:
           m="$(stat -c %a /home/runner)"; sudo chmod o+x /home/runner
           for a in factory-agent factory-code; do sudo useradd -M -s /usr/sbin/nologin "$a"; done
           bash "$RUNNER_TEMP/fx/n27-probe.sh" before
+          bash "$RUNNER_TEMP/fx/n27-machine.sh" before
           for a in factory-agent factory-code; do sudo userdel "$a"; done
           sudo chmod "$m" /home/runner
       - name: set-up step (shipped net_setup, enforce)
@@ -90,7 +91,7 @@ jobs:
           FACTORY_NET_AGENT: api.anthropic.com github.com api.github.com
       - name: probe after the set-up (N27)
         if: matrix.row == 'n27'
-        run: bash "$RUNNER_TEMP/fx/n27-probe.sh" after; bash "$RUNNER_TEMP/fx/n27-links.sh"
+        run: bash "$RUNNER_TEMP/fx/n27-probe.sh" after; bash "$RUNNER_TEMP/fx/n27-links.sh"; bash "$RUNNER_TEMP/fx/n27-machine.sh" after
       - name: deps step (shipped)
         run: bash "$RUNNER_TEMP/fx/deps.sh" 2>&1 | tail -15; exit "${PIPESTATUS[0]}"
         env:
