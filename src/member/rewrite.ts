@@ -1,7 +1,7 @@
 // What `settings set` and `update` share: find the installed factory, check a factory.yaml, write the factory files into
 // a clone with the installer, refuse what was edited by hand, and put text into a pull request.
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { PRELUDE_PATH } from '../ci/script.js';
 import type { FullRunner } from '../cli/runner.js';
@@ -117,14 +117,15 @@ export interface RenderOptions {
 /**
  * The id of the version of `path` that the factory wrote: the one in the default branch's history with this sha256.
  * The clone has one commit, so the commits are fetched first, and then only this file's versions.
+ * null when the history could not be read.
  */
-async function writtenBlob(c: Clone, path: string, hash: string | undefined, run: FullRunner): Promise<string | undefined> {
+async function writtenBlob(c: Clone, path: string, hash: string | undefined, run: FullRunner): Promise<string | null | undefined> {
   if (hash === undefined) return undefined;
   const fetch = (args: string[]): ReturnType<FullRunner> => git(run, c.dir, [...signIn(), 'fetch', '-q', '--no-tags', '--no-write-fetch-head', '--filter=blob:none', ...args]);
-  if ((await fetch(['--depth=2147483647', 'origin', c.sha])).exitCode !== 0) return undefined;
+  if ((await fetch(['--depth=2147483647', 'origin', c.sha])).exitCode !== 0) return null;
   const log = await git(run, c.dir, ['log', '-m', '--raw', '--no-abbrev', '--no-renames', '--format=', c.sha, '--', path]);
   const ids = [...new Set(log.stdout.split('\n').map((l) => l.split(' ')[3] ?? '').filter((id) => /[1-9a-f]/.test(id)))].slice(0, MAX_VERSIONS);
-  if (ids.length === 0 || (await fetch(['origin', ...ids])).exitCode !== 0) return undefined;
+  if (log.exitCode !== 0 || (ids.length > 0 && (await fetch(['origin', ...ids])).exitCode !== 0)) return null;
   for (const id of ids) {
     const blob = await git(run, c.dir, ['cat-file', 'blob', id]);
     if (blob.exitCode === 0 && createHash('sha256').update(blob.stdout).digest('hex') === hash) return id;
@@ -135,20 +136,20 @@ async function writtenBlob(c: Clone, path: string, hash: string | undefined, run
 /** What the member would lose of one edited file, on the terminal. The clone holds the new version's file. */
 async function showEdits(c: Clone, file: string, hash: string | undefined, run: FullRunner): Promise<void> {
   const wrote = await writtenBlob(c, file, hash, run);
-  const diff = wrote === undefined
+  const diff = !wrote
     ? await diffOf(c, [file], run)
     : (await git(run, c.dir, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', wrote, `${c.sha}:${file}`])).stdout;
   let lines = shownLines(diff);
   lines = lines.slice(Math.max(0, lines.findIndex((l) => l.startsWith('@@'))));
   let max = MAX_DIFF;
-  if (wrote === undefined) {
+  if (!wrote) {
     // Against the new version, its own changes are in the difference too: what would be lost comes first, and whole.
     const lost = lines.filter((l) => l.startsWith('-'));
     lines = [...lost, ...lines.filter((l) => l.startsWith('+'))];
     max = Math.min(Math.max(lost.length, MAX_DIFF), MAX_LOST);
   }
-  const head = wrote === undefined
-    ? `${file}: the file as the factory wrote it is not in the history, so every "-" line would be lost, and some may be old lines of the factory:`
+  const head = !wrote
+    ? `${file}: the file as the factory wrote it ${wrote === null ? 'could not be read from' : 'is not in'} the history, so every "-" line would be lost, and some may be old lines of the factory:`
     : `${file}: your edits since the factory wrote it ("+" is yours):`;
   const cutOff = lines.length > max ? [`(${lines.length - max} more lines)`] : [];
   process.stderr.write(`${[head, ...lines.slice(0, max).map((l) => l.slice(0, 200)), ...cutOff].join('\n')}\n`);
@@ -180,14 +181,19 @@ export async function render(c: Clone, replaced: string[], d: RenderDeps, now: D
   if (edited.length > 0) {
     o.beforeDiff?.();
     install([...replaced, ...edited]);
+    process.stderr.write('Reading the history of the default branch, to show your edits (a long history takes a while)...\n');
     for (const f of edited) await showEdits(c, f, f === CLI_PATH ? last?.cliSha256 : last?.files[f], d.run);
     const all = [...new Set([...replaced, ...edited])];
     throw new ProjectError(`${edited.join(', ')}: edited by hand, so this ${o.verb} would leave the workflow and the tool not matching, and nothing was changed. Your edits are above. To overwrite, run again with ${all.map((f) => `--replace ${f}`).join(' ')}`);
   }
+  // Where a file of the clone really is: a link of the client can lead to what the install wrote.
+  const real = (f: string): string => (existsSync(join(c.dir, f)) ? realpathSync(join(c.dir, f)) : f);
+  const written = new Set([...here].map(real));
+  const recorded = new Set(Object.keys(last?.files ?? {}).map(real));
   // Not in the last manifest: the factory never wrote it.
-  const own = first.skipped.filter((f) => last !== undefined && !(f in last.files));
+  const own = first.skipped.filter((f) => last !== undefined && !recorded.has(real(f)));
   const skipped = first.skipped.filter((f) => !own.includes(f));
-  const dropped = Object.keys(last?.files ?? {}).filter((f) => !here.has(f) && existsSync(join(c.dir, f)));
+  const dropped = Object.keys(last?.files ?? {}).filter((f) => existsSync(join(c.dir, f)) && !written.has(real(f)));
   const warnings = first.warnings.filter((w) => w.startsWith(`${WORKFLOW}: `) || skipped.some((f) => w.startsWith(`${f}: `)));
   return { files: first.written, skipped, own, dropped, all: first.warnings, warnings: [...warnings.map(forThisCommand), ...own.map((f) => `${f}: your own file; the factory has one of this name, so it was left alone`)] };
 }

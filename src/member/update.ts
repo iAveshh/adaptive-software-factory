@@ -4,7 +4,8 @@
 import { createInterface } from 'node:readline/promises';
 import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseArgs } from 'node:util';
+import { isDeepStrictEqual, parseArgs } from 'node:util';
+import { isMap, isScalar, parseDocument } from 'yaml';
 import type { FullRunner } from '../cli/runner.js';
 import { plain, shellArg, shownProblem } from '../cli/settings.js';
 import type { ThirdPartyEntry } from '../config/schema.js';
@@ -122,20 +123,32 @@ const ENTRY_KEYS = ['license', 'name', 'reviewedAt', 'source', 'version'].join()
 /** Without the version in it: a release's address names its version. */
 const address = (e: ThirdPartyEntry): string => e.source.replaceAll(e.version, '{version}');
 
+/** A comment on the date of entry `i`, or directly above it: a sign that a person set it. True also when in doubt. */
+function dateNoted(text: string, i: number): boolean {
+  const entry = parseDocument(text).getIn(['thirdParty', i], true);
+  const pair = isMap(entry) ? entry.items.find((p) => isScalar(p.key) && p.key.value === 'reviewedAt') : undefined;
+  if (pair === undefined || !isScalar(pair.key) || !isScalar(pair.value)) return true;
+  const line = (at: number): number => text.slice(0, at).split('\n').length - 1;
+  const lines = text.split('\n');
+  const from = line(pair.key.range![0]);
+  return lines[from - 1]?.trim().startsWith('#') === true || lines.slice(from, line(pair.value.range![1]) + 1).some((l) => l.includes('#'));
+}
+
 /**
- * Gives the dependency entries that the installer wrote, and that nobody changed since, this release's version and
- * review date: a date goes old after 180 days. Such an entry differs from the shipped one of its name and source in
- * nothing but the two. A date is never moved back. Returns the entries that changed, as `name@version`.
+ * Gives this release's version and review date to the entries that are still as the last install recorded them (`wrote`,
+ * the manifest's `thirdParty`), with no comment at the date: a date goes old after 180 days. The shipped entry must have
+ * the same source and licence. A date is never moved back. Returns the entries that changed, as `name@version`.
  */
-function refreshDependencies(c: Clone, shipped: ThirdPartyEntry[]): string[] {
+function refreshDependencies(c: Clone, shipped: ThirdPartyEntry[], wrote: unknown): string[] {
   const { file, text } = configFile(c);
   const list = (yamlOf(text) as { thirdParty?: unknown } | null)?.thirdParty;
   let out = text;
   const refreshed: string[] = [];
   for (const [i, e] of (Array.isArray(list) ? (list as ThirdPartyEntry[]) : []).entries()) {
+    if (!Array.isArray(wrote) || !wrote.some((w) => isDeepStrictEqual(e, w))) continue;
     if (typeof e !== 'object' || e === null || Object.keys(e).sort().join() !== ENTRY_KEYS || !Object.values(e).every((v) => typeof v === 'string')) continue;
     const now = shipped.find((s) => s.name === e.name && address(s) === address(e) && s.license === e.license);
-    if (now === undefined || now.reviewedAt < e.reviewedAt) continue;
+    if (now === undefined || now.reviewedAt < e.reviewedAt || dateNoted(text, i)) continue;
     const keys = (['version', 'source', 'reviewedAt'] as const).filter((k) => now[k] !== e[k]);
     try {
       out = keys.reduce((t, k) => setSetting(t, `thirdParty[${i}].${k}`, now[k]), out);
@@ -160,7 +173,7 @@ function checkConfig(p: Project, c: Clone, now: Date): void {
   if (problems.length === 0) return;
   const unknown = problems.some((x) => x.includes('Unrecognized key')) ? ' (remove the line of a setting that this version does not know)' : '';
   const stale = problems.some((x) => x.startsWith('thirdParty: ') && x.includes('older than'))
-    ? ' (`factory update` refreshes only the entries that the installer wrote and nobody changed: review these again and set their reviewedAt)' : '';
+    ? ' (`factory update` refreshes an entry only when it is still as the last install recorded it, with no comment at its date: review these again and set their reviewedAt)' : '';
   throw new ProjectError(`factory.yaml on ${p.defaultBranch} is not ready for factory ${FACTORY_VERSION}, so nothing was changed: ${problems.map(shownProblem).join('; ')}. Correct it on ${p.defaultBranch}${unknown}${stale}, then run \`factory update\` again`);
 }
 
@@ -185,7 +198,7 @@ function pullText(t: Text): string {
   section('Files in this pull request', ...t.written.map((f) => `- ${code(f)}`));
   const { skipped, own, dropped } = t.rendered;
   const listed = (files: string[]): string[] => files.map((f) => `- ${code(f)}`);
-  if (t.refreshed.length > 0) lines.push('', `\`factory.yaml\` now has this release's version and review date for the dependencies that the installer wrote there and nobody changed: ${t.refreshed.map(code).join(', ')}.`);
+  if (t.refreshed.length > 0) lines.push('', `\`factory.yaml\` had these dependency entries as the last install recorded them, with no comment at the date. They now have this release's version and review date: ${t.refreshed.map(code).join(', ')}.`);
   if (skipped.length > 0) {
     section('Left as they are', 'These were edited by hand, so this pull request does not change them:', '', ...listed(skipped), '',
       'To take the new text of one instead: close this pull request, delete its branch and run `factory update --replace <file>`.');
@@ -218,7 +231,7 @@ export async function factoryRuns(p: Project, run: FullRunner): Promise<string |
   return parts.length > 0 ? parts.join(' and ') : undefined;
 }
 
-interface Options { replace: string[]; owner?: string; dryRun: boolean; handedOver: boolean; announced?: boolean }
+interface Options { replace: string[]; wrote?: unknown; owner?: string; dryRun: boolean; handedOver: boolean; announced?: boolean }
 
 /** Writes this version's files into a clone of the default branch and opens the pull request; 'moved' when that branch moved. */
 async function write(p: Project, from: string, o: Options, run: FullRunner, deps: UpdateDeps, now: Date): Promise<number | 'moved'> {
@@ -230,7 +243,7 @@ async function write(p: Project, from: string, o: Options, run: FullRunner, deps
   const c = await cloneDefault(p, run, deps.host);
   try {
     if (c.sha !== p.sha) return 'moved';
-    const refreshed = refreshDependencies(c, shippedEntries(deps.registry));
+    const refreshed = refreshDependencies(c, shippedEntries(deps.registry), o.wrote);
     checkConfig(p, c, now);
     const r: Rendered = await render(c, o.replace, { run, ...(deps.cli === undefined ? {} : { cli: deps.cli }), ...(deps.registry === undefined ? {} : { registry: deps.registry }) }, now, {
       verb: 'update',
@@ -309,7 +322,9 @@ export async function update(argv: string[], cwd: string, run: FullRunner, deps:
   // The default branch may move between reading it and cloning it: then once more.
   for (let attempt = 0; attempt < 2; attempt++) {
     const p = await find();
-    const { manifest: { factoryVersion: from } } = await installedFactory(p, run);
+    const { manifest } = await installedFactory(p, run);
+    const from = manifest.factoryVersion;
+    o.wrote = (manifest as { thirdParty?: unknown }).thirdParty;
     const target = await targetVersion(v.version, run);
     if (compareVersions(from, target) > 0 && v['allow-older'] !== true) {
       throw new ProjectError(`${p.repo} has factory ${from}, which is newer than ${target}, so nothing was changed: add --allow-older to go back to ${target}`);

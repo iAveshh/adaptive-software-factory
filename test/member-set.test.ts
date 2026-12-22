@@ -347,7 +347,8 @@ describe('factory settings set', () => {
     expect(r.err).toMatch(/\(\d+ more lines\)\n/);
     // The install here is not in the history: every line that would be lost is shown, up to 500.
     expect(r.err).toContain('-# mine 400\n');
-    expect(r.err.trim().split('\n').length).toBeLessThanOrEqual(503);
+    // One line says that the history is read, then the head, the diff and how many more.
+    expect(r.err.trim().split('\n').length).toBeLessThanOrEqual(504);
     const ok = await factory(s, ['set', 'stack.testCommand', 'pnpm test', '--replace', file]);
     expect(ok.code, ok.err).toBe(0);
     expect(s.show(added(s), file)).not.toContain('# mine');

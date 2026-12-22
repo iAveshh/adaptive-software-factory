@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { fullRunner, type FullRunner } from '../src/cli/runner.js';
 import { installFactory } from '../src/install/install.js';
 import { memberMain } from '../src/member/main.js';
+import { signIn } from '../src/member/propose.js';
 import { whatIsNew } from '../src/member/update.js';
 import { FACTORY_VERSION } from '../src/version.js';
 import { freshRegistry } from './helpers/fresh-fixture.js';
@@ -532,10 +533,70 @@ describe('factory update: review fixes', () => {
     const s = scene(muchOlder, append(PRELUDE, '# my own step\n'));
     const r = await update(s);
     refused(s, r, 1, /edited by hand/);
-    const lines = r.err.split('\n');
+    const lines = r.err.split('\n').slice(1);
     expect(lines[0]).toBe(`${PRELUDE}: the file as the factory wrote it is not in the history, so every "-" line would be lost, and some may be old lines of the factory:`);
     expect(lines[1]).toBe('-# old line 0');
     expect(r.err).toContain('\n-# my own step\n');
+  });
+
+  /** `.claude/skills` made a link to `.agents/skills` after the install. */
+  const linked: Edit = (d) => {
+    mkdirSync(join(d, '.agents'), { recursive: true });
+    renameSync(join(d, '.claude/skills'), join(d, '.agents/skills'));
+    symlinkSync('../.agents/skills', join(d, '.claude/skills'));
+  };
+
+  it('a file that is reached through a link is not one the factory no longer writes', async () => {
+    const s = scene(older('1.1.0'), linked);
+    const r = await update(s);
+    expect(r.code, r.err).toBe(0);
+    expect(s.posted().body).not.toContain('no longer writes');
+  });
+
+  it('an edited file that is reached through a link is not called the client\'s own', async () => {
+    const s = scene(older('1.1.0'), append(SKILL, 'mine\n'), linked);
+    const r = await update(s);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain('Left as they are, because they were edited by hand:\n  .agents/skills/factory-intake/SKILL.md\n');
+    expect(r.out).not.toContain('Your own files');
+    expect(s.posted().body).not.toContain('no longer writes');
+  });
+
+  it.each([['the commits', '--depth=2147483647'], ['the versions of the file', 'origin']])('says that the history could not be read when the fetch of %s fails', async (_what, arg) => {
+    const s = scene(muchOlder);
+    later(s, append(PRELUDE, '# my own step\n'));
+    const run: FullRunner = async (cmd, args, env) => {
+      const at = args.indexOf('--filter=blob:none');
+      if (cmd === 'git' && at >= 0 && args[at + 1] === arg) return { exitCode: 128, stdout: '', stderr: 'fatal: no network' };
+      return fullRunner(cmd, args, env);
+    };
+    let err = '';
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    vi.spyOn(process.stderr, 'write').mockImplementation((x) => ((err += String(x)), true));
+    expect(await memberMain(['update'], { cwd: s.work, host: pathToFileURL(join(s.dir, 'github')).href, cli, registry, settingsRun: run })).toBe(1);
+    expect(err).toContain(`${PRELUDE}: the file as the factory wrote it could not be read from the history, so every "-" line would be lost`);
+    expect(err).not.toContain('is not in the history');
+  });
+
+  it('says that it reads the history before it does, and every fetch of it signs in', async () => {
+    const s = scene(older('1.1.0'));
+    later(s, (d) => [WF, PRELUDE].forEach((f) => append(f, '# mine\n')(d)));
+    let err = '';
+    const fetches: { args: string[]; said: string }[] = [];
+    const run: FullRunner = async (cmd, args, env) => {
+      if (cmd === 'git' && args.includes('fetch')) fetches.push({ args, said: err });
+      return fullRunner(cmd, args, env);
+    };
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    vi.spyOn(process.stderr, 'write').mockImplementation((x) => ((err += String(x)), true));
+    expect(await memberMain(['update'], { cwd: s.work, host: pathToFileURL(join(s.dir, 'github')).href, cli, registry, settingsRun: run })).toBe(1);
+    const line = 'Reading the history of the default branch, to show your edits (a long history takes a while)...\n';
+    expect(err.split(line)).toHaveLength(2);
+    expect(fetches).toHaveLength(4);
+    for (const f of fetches) {
+      expect(f.said.startsWith(line)).toBe(true);
+      expect(f.args.join(' ')).toContain(signIn().join(' '));
+    }
   });
 
   it('advises --replace for every edited file at once', async () => {
@@ -661,6 +722,8 @@ describe('factory update: review fixes', () => {
   });
 });
 
+const HINT = '(`factory update` refreshes an entry only when it is still as the last install recorded it, with no comment at its date: review these again and set their reviewedAt)';
+
 describe('factory update, 180 days after the install', () => {
   afterEach(() => vi.useRealTimers());
   /** The clock 200 days on, and the registry of a release reviewed then. */
@@ -681,7 +744,7 @@ describe('factory update, 180 days after the install', () => {
     expect(s.show(BRANCH, 'factory.yaml')).toContain('  # our note\n');
     expect(changed(s)).toContain('factory.yaml');
     const versions = (JSON.parse(readFileSync(later, 'utf8')) as { name: string; version: string }[]).filter((e) => ['zod', 'yaml', 'picomatch'].includes(e.name)).map((e) => `\`${e.name}@${e.version}\``);
-    expect(s.posted().body).toContain(`\`factory.yaml\` now has this release's version and review date for the dependencies that the installer wrote there and nobody changed: ${versions.join(', ')}.`);
+    expect(s.posted().body).toContain(`\`factory.yaml\` had these dependency entries as the last install recorded them, with no comment at the date. They now have this release's version and review date: ${versions.join(', ')}.`);
   });
 
   it('refreshes a new version too, whose address names it', async () => {
@@ -701,8 +764,46 @@ describe('factory update, 180 days after the install', () => {
     const s = scene(older('1.1.0'), edit);
     const r = await update(s, [], { registry: aged() });
     refused(s, r, 1, message);
-    expect(r.err).toContain('(`factory update` refreshes only the entries that the installer wrote and nobody changed: review these again and set their reviewedAt)');
+    expect(r.err).toContain(HINT);
     expect(r.err).not.toContain('yaml@');
+  });
+
+  /** The date the install of the template wrote for zod, and the line that holds it. */
+  const zod = (): { day: string; line: string } => {
+    const day = /name: zod\n(?:.*\n)*?\s*reviewedAt: "?([\d-]+)/.exec(read(template, 'factory.yaml'))![1]!;
+    return { day, line: /name: zod\n(?:.*\n)*?(\s*reviewedAt: .*)\n/.exec(read(template, 'factory.yaml'))![1]! };
+  };
+  const zodIs = (change: (entry: string) => string): Edit => (d) => swap('factory.yaml', /  - name: zod\n(    .*\n){4}/, change(/  - name: zod\n(    .*\n){4}/.exec(read(d, 'factory.yaml'))![0]))(d);
+
+  it.each<[string, () => Edit, RegExp]>([
+    ['the version and address a person changed', () => zodIs((e) => e.replaceAll('4.6.7', '3.25.0')), /zod@3\.25\.0: reviewedAt is older/],
+    ['a date a person set, with their note', () => zodIs((e) => e.replace(/reviewedAt: .*/, 'reviewedAt: 2026-01-01 # reviewed by Bob')), /zod@4\.6\.7: reviewedAt is older/],
+    ['a comment on the date', () => zodIs((e) => e.replace(/reviewedAt: .*/, '$& # reviewed by Bob')), /zod@4\.6\.7: reviewedAt is older/],
+    ['a comment directly above the date', () => zodIs((e) => e.replace(/( *)reviewedAt:/, '$1# reviewed by Bob\n$&')), /zod@4\.6\.7: reviewedAt is older/],
+    ['an install that recorded no list', () => manifest((m) => delete m['thirdParty']), /zod@4\.6\.7: reviewedAt is older/],
+    ['an install that recorded no date', () => manifest((m) => m['thirdParty'].forEach((e: Record<string, unknown>) => delete e['reviewedAt'])), /zod@4\.6\.7: reviewedAt is older/],
+    ['a release with another address for it', () => () => {}, /zod@4\.6\.7: reviewedAt is older/],
+    ['a release with another licence for it', () => () => {}, /zod@4\.6\.7: reviewedAt is older/],
+  ])('does not refresh: %s', async (name, edit, message) => {
+    const s = scene(older('1.1.0'), edit());
+    const later = aged();
+    if (name.startsWith('a release')) {
+      const list = JSON.parse(readFileSync(later, 'utf8')) as { name: string; license: string; source: string }[];
+      const e = list.find((x) => x.name === 'zod')!;
+      if (name.includes('address')) e.source = 'https://example.com/zod';
+      else e.license = 'Apache-2.0';
+      writeFileSync(later, JSON.stringify(list));
+    }
+    const r = await update(s, [], { registry: later });
+    refused(s, r, 1, message);
+    expect(r.err).toContain(HINT);
+  });
+
+  it('leaves an entry of the client beside the installed one alone, with no duplicate', async () => {
+    const s = scene(older('1.1.0'), swap('factory.yaml', 'thirdParty:\n', `thirdParty:\n  - name: zod\n    version: 3.25.0\n    license: MIT\n    reviewedAt: ${zod().day}\n    source: https://www.npmjs.com/package/zod/v/3.25.0\n`));
+    const r = await update(s);
+    expect(r.code, r.err).toBe(0);
+    expect(changed(s)).not.toContain('factory.yaml');
   });
 });
 
