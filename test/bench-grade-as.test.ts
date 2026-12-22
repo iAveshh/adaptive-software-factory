@@ -3,7 +3,7 @@
 // No sudo here: a fake runner records the calls (and, where a real step must run, executes the command that sudo would).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { grade, gradeRoot, hiddenLeftBehind, type GradeAs, type TicketMeta } from './bench/grade.js';
@@ -97,6 +97,17 @@ describe('sudoGradeAs', () => {
   });
 });
 
+describe('planted links', () => {
+  it('network() does not write through a link left at its temporary file', () => {
+    const d = tmp();
+    put(d, 'victim', 'keep');
+    symlinkSync(join(d, 'victim'), join(d, 'list.json.tmp'));
+    as([], { listFile: join(d, 'list.json'), hosts: ['registry.npmjs.org'] }).network(true);
+    expect(readFileSync(join(d, 'victim'), 'utf8')).toBe('keep');
+    expect(JSON.parse(readFileSync(join(d, 'list.json'), 'utf8'))).toMatchObject({ hosts: ['registry.npmjs.org'] });
+  });
+});
+
 describe('gradeAsFromEnv', () => {
   it('is undefined without BENCH_GRADE_AS, and refuses a half-set configuration', () => {
     expect(gradeAsFromEnv({})).toBeUndefined();
@@ -115,6 +126,10 @@ describe('grade with the hook', { timeout: 300_000 }, () => {
     const steps = calls.filter((c) => c.args.includes('bash') && c.args.includes('/runner/tmp/bench-as.sh'));
     const cmds = steps.map((c) => c.args[c.args.length - 1]);
     expect(cmds).toEqual(expect.arrayContaining(['npm ci --no-audit --no-fund --ignore-scripts', 'node hidden.check.js', 'npm test']));
+    // The account is handed one step's own folder, never the grade folder that holds the others.
+    const given = calls.filter((c) => c.args.includes('chown') && c.args.includes('bench-grade:')).map((c) => c.args[c.args.length - 1]!);
+    expect(given.length).toBeGreaterThan(0);
+    for (const d of given) expect(d).toMatch(/\/grade-[^/]+\/(base|hidden|seed|format)-[^/]+$/);
     // Each step: give before, reap and take after.
     const kinds = calls.map((c) => (c.args.includes('bash') ? 'step' : c.args.includes('chown') ? (c.args.some((a) => a.startsWith('bench-grade')) ? 'give' : 'take') : c.args.includes('pkill') ? 'kill' : 'other'));
     const first = kinds.indexOf('step');
@@ -128,7 +143,7 @@ describe('grade with the hook', { timeout: 300_000 }, () => {
     take: (d) => { chmodSync(d, 0o700); },
     reap: () => { if (o.reapFails) throw new Error('bench: processes of the account bench-grade survived'); },
     network: () => {},
-    launch: (argv, env) => { chmodSync(argv[2]!, 0o700); const r = spawnSync(argv[0]!, argv.slice(1), { env, encoding: 'utf8' }); return r; },
+    launch: (argv, env) => { chmodSync(join(argv[2]!, '..'), 0o700); const r = spawnSync(argv[0]!, argv.slice(1), { env, encoding: 'utf8' }); return r; },
   });
   for (const [name, o] of [['a surviving process', { reapFails: true }], ['a failed hand-over', { giveFails: true }]] as const) {
     it(`${name}: the grade folder is taken back and removed, and the real error is the one that surfaces (not EACCES)`, () => {
