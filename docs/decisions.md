@@ -267,7 +267,7 @@ Redesign: the next entry.
 
 ## 2026-12-21: the app under AI review runs in its own copy of the tree (Task 15, second try)
 
-Plan `docs/superpowers/plans/2026-12-22-app-under-review-sandbox.md`. Built offline. Rows N15 (re-run), N20 and N22 to N26 of `acceptance/network-limits.md` passed on a real runner (2026-12-22; N25 written down, no new finding); N21 failed in part (the app could list and read the run's folder under `RUNNER_TEMP`), the fix is built and its re-run is pending. With `network.mode` `report` or `enforce`, `aiReview.e2e.start` and `aiReview.e2e.command` run as `factory-code` in that copy. In `enforce` it has loopback only; `report` refuses no host (calls outside the list are only recorded).
+Plan `docs/superpowers/plans/2026-12-22-app-under-review-sandbox.md`. Built offline. Rows N15 (re-run), N20 and N22 to N26 of `acceptance/network-limits.md` passed on a real runner (2026-12-22; N25 written down, no new finding); N21 failed in part first (the app could list and read the run's folder under `RUNNER_TEMP`), and passed on its re-run after the fix (422f457). With `network.mode` `report` or `enforce`, `aiReview.e2e.start` and `aiReview.e2e.command` run as `factory-code` in that copy. In `enforce` it has loopback only; `report` refuses no host (calls outside the list are only recorded).
 
 1. No hand-over and no `safe.directory`: the work tree never changes owner for the review.
 2. The copy is a `tar` pipe (the runner's user reads, `factory-code` unpacks into its own home), without `./.git` and `./factory-work`. No root. Cost if wrong: an app that needs `.git` (a version from `git describe`) does not start and gives the `e2e-app-start` finding.
