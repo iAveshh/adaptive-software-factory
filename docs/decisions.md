@@ -280,3 +280,11 @@ Decided by Claude under the owner's "decide for yourself". Seen on the local rou
 2. **At the pause, `/factory` runs the reviewer again** when the start findings (`e2e-app-start`, `e2e-port-in-use`, `e2e-install-failed`) block and nothing else does, except decisions and reviewer-owed findings. The paused comment says to remove the cause first. Cost if wrong: one review round before the builder's next try, when the change itself broke the start.
 
 A client gets this with a fresh install. The agent gets no new right.
+
+## 2026-12-22: installs where agent files are links
+
+Decided by Claude, following the owner's rule that the factory drops into any project. Plan: `docs/superpowers/plans/2026-12-22-linked-agent-files.md`.
+
+1. **A link is followed only when its target is a protected path of the same kind.** The agent can then not change the factory's own instructions through it. Cost if wrong: a repository with another layout (cal.com's `agents/skills`) has to move a folder first.
+2. **The protected list does not grow with a client's links.** Cost if wrong: the same as 1; the gain is one fixed list in the installer, the workflow and local runs.
+3. **`CLAUDE.md` linked to `.github/copilot-instructions.md` needs `AGENTS.md` linked there too.** An `@AGENTS.md` import could resolve from `.github/`; not tried with the real Claude Code.
