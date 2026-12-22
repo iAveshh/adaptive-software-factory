@@ -155,7 +155,7 @@ The install now works with a project's own `.github` files (`docs/decisions.md`,
 
 - Claude Code licence and terms: reviewed 2026-12-19. Follow "Claude Code terms" in `docs/onboarding.md` (the repository owner's own credential pays; no reselling). Re-read Anthropic's page before each install.
 - A second code owner: one person cannot merge their own factory update or approve a change they ran themselves.
-- Pin the GitHub Actions to commit SHAs (`docs/onboarding.md`).
+- The GitHub Actions are pinned to the reviewed SHAs of `core/action-pins.json` by default. Own pins are optional (`docs/onboarding.md`, "Action pins").
 - Follow the prerequisites in `docs/onboarding.md`, among them: only ephemeral runners, and the setting "Allow GitHub Actions to create and approve pull requests".
 - Confirm the `@modelcontextprotocol/ext-apps` licence before giving a client the status app (`docs/third-party.md`).
 

@@ -10,7 +10,7 @@ See `docs/onboarding.md` for detail on each item.
 
 - [ ] P1. Repository `<owner>/<repo>` created from the contents of `sample-app/` (default branch `main`). Expected: `gh repo view <owner>/<repo>` succeeds.
 - [ ] P2. Secret of the sign-in under test (`docs/onboarding.md`, "Sign-in options"), default: `gh secret set ANTHROPIC_API_KEY --repo <owner>/<repo>` with a dedicated low-limit key; for `claude-licence` `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`; for `openrouter-key` `OPENROUTER_API_KEY`. Expected: `gh secret list --repo <owner>/<repo>` shows it. Record which sign-in was used.
-- [ ] P3. Pins file `actions.pins.json` (onboarding, "Pin the actions to commit SHAs").
+- [ ] P3. Optional: a pins file `actions.pins.json` with your own SHAs (onboarding, "Action pins"). Without it, leave `--pins` out of P4: the install uses the reviewed SHAs.
 - [ ] P4. Install from `FACTORY`: `node dist/factory.mjs install --harness claude-code --target <client-checkout> --client "<name>" --owner @<org>/<team> --pins actions.pins.json`. The sample ships its own `factory.yaml` (`auth: anthropic-key`); for another sign-in edit its `agents` entry first (`--auth`/`--model` only fill a new file). Expected: paths printed as `written` (`factory.yaml` as `unchanged`), a `next:` line naming the secret; no stale-registry refusal.
 - [ ] P5. `factory.yaml` TODOs resolved (`stack.testCommand`, `deploy.command`, `deploy.environment: staging`). Expected: `node .factory/factory.mjs validate-config` prints `ok`.
 - [ ] P6. Branch protection on `main` (code-owner review, status checks, no direct pushes incl. admins).

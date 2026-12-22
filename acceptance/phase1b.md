@@ -10,9 +10,9 @@ See `docs/onboarding.md` ("Using Copilot") for detail.
 
 - [ ] P1. Repository `<owner>/<repo>` created from the contents of `sample-app/` (default branch `main`).
 - [ ] P2. Secret: `gh secret set COPILOT_GITHUB_TOKEN --repo <owner>/<repo>` with a dedicated fine-grained PAT (Copilot Requests permission; NOT a classic `ghp_` token). Expected: `gh secret list --repo <owner>/<repo>` shows it.
-- [ ] P3. Pins file `actions.pins.json` (onboarding, "Pin the actions to commit SHAs").
+- [ ] P3. Optional: a pins file `actions.pins.json` with your own SHAs (onboarding, "Action pins"). Without it, leave `--pins` out of P4: the install uses the reviewed SHAs.
 - [ ] P4. Install: `node dist/factory.mjs install --harness copilot --target <client-checkout> --client "<name>" --owner @<org>/<team> --pins actions.pins.json`. Expected: paths printed as `written`, and a warning that `agents[0].version` is a placeholder. (`--auth` picks another sign-in; then P2 stores that sign-in's secret.)
-- [ ] P5. In `factory.yaml` set `agents[0].version` to `V` (the version tested in step 0), resolve the other TODOs, re-run the P4 command (re-renders the workflow with the pin). Expected: `node .factory/factory.mjs validate-config` prints `ok`; the workflow contains `npm install -g @github/copilot@V`.
+- [ ] P5. In `factory.yaml` set `agents[0].version` to `V` (the version tested in step 0), resolve the other TODOs, run `node dist/factory.mjs install --target <client-checkout>` (re-renders the workflow with the pin). Expected: `node .factory/factory.mjs validate-config` prints `ok`; the workflow contains `npm install -g @github/copilot@V`.
 - [ ] P6. Branch protection on `main` (code-owner review, status checks, no direct pushes incl. admins).
 - [ ] P7. Environment `staging` with required reviewers, or `deploy.approval: label` where the plan refuses them (`docs/onboarding.md`, "Deploy approval").
 - [ ] P8. Labels `factory`, `factory:spec-approved`, `factory:plan-approved` created; with `deploy.approval: label` also `factory:deploy-approved`.

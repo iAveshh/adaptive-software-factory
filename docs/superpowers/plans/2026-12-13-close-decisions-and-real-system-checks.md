@@ -260,7 +260,7 @@ Open: the twenty-five owner decisions at the end of the general design (they abs
 
 ## Next: the front door (design approved 2026-12-21)
 
-Four commands (`setup`, `check`, `settings`, `update`) and an assistant hide the factory's parts from the teams that use it. The owner chose this shape on 2026-12-21. Design: `docs/superpowers/specs/2026-12-21-front-door-design.md`. Not built; the plan for batch 1 is `docs/superpowers/plans/2026-12-21-front-door-foundation.md`; built on 2026-12-22.
+Four commands (`setup`, `check`, `settings`, `update`) and an assistant hide the factory's parts from the teams that use it. The owner chose this shape on 2026-12-21. Design: `docs/superpowers/specs/2026-12-21-front-door-design.md`. Batch 1 (plan `docs/superpowers/plans/2026-12-21-front-door-foundation.md`) is built (2026-12-22), not merged. The rest is not built.
 
 - [x] Owner: approve the design (2026-12-21)
 - [x] Owner, before batch 2: may this repository publish releases? Yes (2026-12-21)
