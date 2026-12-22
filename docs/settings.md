@@ -88,7 +88,7 @@ stack:
 | `pullRequest.titleStyle` | How pull request titles look: `conventional` for a project whose check asks for Conventional Commits titles. Example: `conventional`. | not set (plain) | no |
 | `client` | A name for the project or customer, kept in factory.yaml; no step of the factory reads it today. Example: `acme-shop`. | none (required) | no |
 | `codeHost.kind` | Where the code lives; `github` is the only value. | none (required) | no |
-| `codeHost.defaultBranch` | The branch that local runs, the pull request facts, the CI check reader and `validate-config --remote` treat as the default (the workflow takes it from GitHub itself). Example: `main`. | none (required) | no |
+| `codeHost.defaultBranch` | The branch that local runs, the pull request facts, the CI check reader and `validate-config --remote` treat as the default (the workflow takes it from GitHub itself); it must be GitHub's default branch. Example: `main`. | none (required) | no |
 
 ## Agent and sign-in
 
