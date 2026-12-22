@@ -119,7 +119,7 @@ describe('reinstall', () => {
     spawnSync('git', ['init', '-q', d]);
     writeFileSync(join(d, 'factory.yaml'), stringify(o));
     const harness = factoryConfigSchema.parse(o).harness;
-    installFactory({ target: d, harness, client: 'acme', cliPath: cli, registryPath: registry, defaultBranch: 'main' });
+    installFactory({ target: d, harness, client: o['client'], cliPath: cli, registryPath: registry, defaultBranch: 'main' });
     return JSON.stringify(files(d).sort(([a], [b]) => (a < b ? -1 : 1)));
   }
 
@@ -166,11 +166,13 @@ describe('reinstall', () => {
   /** [path, the change to that setting, what the config has before it] */
   const TABLE: [string, Change, Change?][] = [
     ['client', (o) => { o.client = 'other'; }],
+    ['pullRequest.titleStyle', (o) => { o.pullRequest = { titleStyle: 'conventional' }; }],
     ['harness', (o) => { o.harness = 'claude-code'; delete o.harnessVersion; }, legacy('copilot', { harnessVersion: '1.2.3' })],
     ['harnessVersion', (o) => { o.harnessVersion = '1.2.4'; }, legacy('copilot', { harnessVersion: '1.2.3' })],
     ['agents[].harness', (o) => { o.agents[0] = { harness: 'claude-code', auth: 'anthropic-key' }; }, copilot()],
     ['agents[].auth', (o) => { o.agents[0].auth = 'claude-licence'; }],
-    ['agents[].model', (o) => { o.agents[0].model = 'claude-sonnet-5-5'; }],
+    // Copilot: with Claude Code the model is read when a run starts (the case below).
+    ['agents[].model', (o) => { o.agents[0].model = 'claude-sonnet-5-5'; }, copilot()],
     ['agents[].version', (o) => { o.agents[0].version = '1.2.4'; }, copilot()],
     ['agents[].baseUrl', (o) => { o.agents[0].baseUrl = 'https://other.example.com/v1'; }, endpoint],
     ['agents[].secret', (o) => { o.agents[0].secret = 'OTHER_KEY'; }, endpoint],
@@ -267,6 +269,15 @@ describe('reinstall', () => {
     const after = structuredClone(before);
     change(after);
     expect(byPath.get(path)!.reinstall).toBe(differs(before, after));
+  });
+
+  it('a Claude Code model needs no install again, and the page says who does', () => {
+    const before = rich();
+    const after = structuredClone(before);
+    after.agents[0].model = 'claude-sonnet-5-5';
+    expect(differs(before, after)).toBe(false);
+    expect(byPath.get('agents[].model')!.reinstallNote).toBe('with Copilot only');
+    expect(settingsMarkdown()).toMatch(/\| `agents\[\]\.model` \|.*\| yes, with Copilot only \|/);
   });
 });
 

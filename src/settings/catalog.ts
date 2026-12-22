@@ -23,12 +23,15 @@ export interface Setting {
   required?: true;
   /** Re-running the install is needed for a change to take effect: the installer writes something from it. */
   reinstall: boolean;
+  /** Narrows `reinstall`, when only some setups need it. */
+  reinstallNote?: string;
   example?: string;
 }
 
 interface Extra {
   required?: true;
   reinstall?: true;
+  reinstallNote?: string;
   example?: string;
 }
 
@@ -42,6 +45,7 @@ const BOTH = { required: true, reinstall: true } as const;
 
 export const SETTINGS: readonly Setting[] = [
   ...list('Project', [
+    ['pullRequest.titleStyle', 'not set (plain)', 'How pull request titles look: `conventional` for a project whose check asks for Conventional Commits titles.', { example: 'conventional' }],
     ['client', REQUIRED, 'A name for the project or customer, kept in factory.yaml; no step of the factory reads it today.', { ...NEED, example: 'acme-shop' }],
     ['codeHost.kind', REQUIRED, 'Where the code lives; `github` is the only value.', NEED],
     ['codeHost.defaultBranch', REQUIRED, 'The branch that local runs, the pull request facts, the CI check reader and `validate-config --remote` treat as the default (the workflow takes it from GitHub itself).', { ...NEED, example: 'main' }],
@@ -49,7 +53,7 @@ export const SETTINGS: readonly Setting[] = [
   ...list('Agent and sign-in', [
     ['agents[].harness', 'not set', 'The agent program that runs in CI: `claude-code` or `copilot` (`agents` takes one entry, or none for a team that runs agents on its own machines).', R],
     ['agents[].auth', 'not set', 'How the agent signs in (`anthropic-key`, `claude-licence`, `openrouter-key`, `openai-compatible`, `copilot-licence` or `copilot-org`), which decides the repository secret you need.', R],
-    ['agents[].model', 'not set (the harness picks)', 'The model the CI agent runs on; `openrouter-key` and `openai-compatible` require it.', { ...R, example: 'claude-haiku-5-5' }],
+    ['agents[].model', 'not set (the harness picks)', 'The model the CI agent runs on; `openrouter-key` and `openai-compatible` require it, and with Claude Code each run reads it from the default branch.', { ...R, reinstallNote: 'with Copilot only', example: 'claude-haiku-5-5' }],
     ['agents[].version', 'not set', 'The exact Copilot CLI version CI installs; required for `copilot` and not used to install `claude-code`.', { ...R, example: '1.2.3' }],
     ['agents[].baseUrl', 'not set', 'The https address of your own model endpoint, for `openai-compatible` only.', { ...R, example: 'https://llm.example.com/v1' }],
     ['agents[].secret', 'not set', 'The name of the repository secret that holds your endpoint key, for `openai-compatible` only.', { ...R, example: 'LLM_API_KEY' }],
@@ -58,7 +62,7 @@ export const SETTINGS: readonly Setting[] = [
     ['harness', 'not set', 'The older way to name the agent: give this or `agents`, not both.', R],
     ['harnessVersion', 'not set', 'The older way to pin the Copilot CLI version, used together with `harness`.', R],
     ['advisor.enabled', 'true', 'Lets the agent ask a second model for advice at checkpoints, when the sign-in supports it.', R],
-    ['advisor.model', 'not set', 'The model of that advisor, written to `.claude/settings.json` by the install only when the file has no `advisorModel` yet, so change it there afterwards.', R],
+    ['advisor.model', 'not set', 'The model of that advisor, written to `.claude/settings.json` (`advisorModel`) by the install, which replaces the value there.', R],
   ]),
   ...list('Commands', [
     ['stack.language', REQUIRED, 'The main language of the project, which for now only decides the default package registry of `network`.', { ...BOTH, example: 'python' }],
@@ -177,7 +181,7 @@ export function settingsMarkdown(): string {
     '| Setting | What it does | Default | Install again |',
     '|---|---|---|---|',
     ...SETTINGS.filter((s) => s.group === group).map((s) =>
-      `| \`${s.path}\` | ${cell(s.what)}${s.example === undefined ? '' : ` Example: \`${cell(s.example)}\`.`} | ${cell(s.default)} | ${s.reinstall ? 'yes' : 'no'} |`),
+      `| \`${s.path}\` | ${cell(s.what)}${s.example === undefined ? '' : ` Example: \`${cell(s.example)}\`.`} | ${cell(s.default)} | ${s.reinstall ? `yes${s.reinstallNote === undefined ? '' : `, ${s.reinstallNote}`}` : 'no'} |`),
     '',
   ]);
   return [
