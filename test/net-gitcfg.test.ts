@@ -36,6 +36,9 @@ interface Box {
   ran: () => string[];
 }
 
+/** The set-up step; the box's own tools are under /tmp, which the lock refuses on a PATH (net-tools.test.ts). */
+const setupScript = (): string => netSetupScript().replace(/\nnet_setup\n$/, '\nNET_LOCK_SKIP=()\nnet_setup\n');
+
 function box(name: string): Box {
   const dir = mkdtempSync(join(root, `${name}-`));
   const [work, rt, bin, marks] = ['work', 'rt', 'bin', 'marks'].map((d) => join(dir, d)) as [string, string, string, string];
@@ -82,7 +85,7 @@ function box(name: string): Box {
     dir, work, rt, origin, marks, step, later,
     base: sh(work, 'git rev-parse origin/main'),
     config: readFileSync(join(work, '.git/config'), 'utf8'),
-    setup: () => { const r = step(netSetupScript()); expect(r.status, r.out.slice(-3000)).toBe(0); },
+    setup: () => { const r = step(setupScript()); expect(r.status, r.out.slice(-3000)).toBe(0); },
     ran: () => sh(marks, 'ls').split('\n').filter((l) => l !== ''),
   };
 }
@@ -238,7 +241,7 @@ describe('network limits: a nested repository is never looked into by a trusted 
   it('a gitlink on the branch: the set-up step stops and says submodules are not supported', () => {
     const b = box('sub-setup');
     pushGitlink(b, true);
-    const r = b.step(netSetupScript());
+    const r = b.step(setupScript());
     expect(r.status, r.out.slice(-3000)).toBe(1);
     expect(r.out).toContain('does not support submodules');
     expect(readFileSync(join(b.dir, 'ghenv'), 'utf8')).not.toContain('FACTORY_NET=on');

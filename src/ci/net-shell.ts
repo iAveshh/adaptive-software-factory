@@ -484,77 +484,71 @@ net_close() {
   done
 }
 # Tools are run by name later: as factory-agent (with the job token and the model key), as the runner's user (the review,
-# the deploy command with its secrets) and by the screenshot driver. A hosted runner's tool cache is world-writable, so
-# code of the pull request could put or swap a git, sh or claude there. Before any such code runs, group and other lose
-# write on every folder of the PATHs those use, on the install around each bin folder, on what their links lead to, and
-# on the folders above (not a sticky one). What they could write gets the runner's user as owner, so later steps still
-# can. Checked as both accounts; anything still writable is a failure.
+# the deploy command with its secrets) and by the screenshot driver, and a hosted runner holds world-writable folders in
+# many places. The accounts belong to no group but their own, so they can write what is not theirs only through the "other"
+# bit. Before any code of the pull request runs, every file and folder of every writable disk loses it (sticky ones too);
+# what root owned gets the runner's user as owner, so later steps still write there. Then root and both accounts look
+# again, and anything still writable is a failure. Skipped: the places below (the accounts write there, so no PATH entry may
+# lie in them), the account homes, the work tree they are handed, read-only and pseudo mounts, links, sockets, devices.
+NET_LOCK_ROOTS=(/)
+NET_LOCK_SKIP=(/proc /sys /dev /tmp /var/tmp /run /var/mail/factory-agent /var/mail/factory-code)
+NET_LOCK_FROM=0
+NET_MOUNTS=/proc/self/mounts
 # The folders, ':'-separated: this step's PATH, the trusted and the stack PATH, the declared tools, the trusted programs.
 net_tool_folders() {
   local t
   printf '%s' "$PATH:\${FACTORY_TRUSTED_PATH:-}:\${FACTORY_STACK_PATH:-}:\${FACTORY_TOOL_DIRS:-}"
   for t in "\${FACTORY_GH:-}" "\${FACTORY_GIT:-}" "\${FACTORY_NODE:-}"; do [ -z "$t" ] || printf ':%s' "\${t%/*}"; done
 }
-# Into net_lock_tools' "tree": folder $1 (resolved). For a bin folder also the install around it (lib, node_modules,
-# site-packages); where that is a system folder, only its global npm packages.
-net_lock_tree() {
-  tree[$1]=1
-  case "\${1##*/}" in bin | sbin) ;; *) return 0 ;; esac
-  local up="\${1%/*}"
-  case "\${up:-/}" in
-    / | /usr | /usr/local | /opt | "\${HOME:-/}" | "$NET_RHOME" | "$RUNNER_TEMP") if [ -d "$up/lib/node_modules" ]; then tree[$up/lib/node_modules]=1; fi ;;
-    *) tree[$up]=1 ;;
-  esac
+# 0 when path $1 is one of the other arguments or lies in one.
+net_within() {
+  local p="$1" s
+  shift
+  for s in "$@"; do if [[ "$p" == "$s" || "$p" == "$s"/* ]]; then return 0; fi; done
+  return 1
 }
 net_lock_tools() {
-  local -A one=() tree=() seen=()
-  local list d r l t p n me a out
-  local dirs=() links=() queue=() fresh=() there=()
+  local -A mount=()
+  local list d r mp type opts me a out
+  local skip=("\${NET_LOCK_SKIP[@]}" "$RUNNER_TEMP/home-factory-agent" "$RUNNER_TEMP/home-factory-code" "$WORKTREE")
+  local roots=("\${NET_LOCK_ROOTS[@]}") prune=() at=() dirs=()
+  # A tool folder where the accounts may write could not be closed: refused. (A missing one outside is closed from above.)
   IFS=: read -r -a list <<< "$(net_tool_folders)"
   for d in "\${list[@]}"; do
     [ -n "$d" ] || continue
     [[ "$d" == /* ]] || { echo "::error::a folder on the PATH is not absolute: $d"; return 1; }
-    queue+=("$d")
-    if [ -d "$d" ]; then dirs+=("$d"); fi
+    r="$(readlink -m -- "$d")" || return 1
+    if net_within "$r" "\${skip[@]}"; then echo "::error::a folder on the PATH lies where the network accounts can write: $d"; return 1; fi
+    if [ -d "$r" ]; then dirs+=("$r"); fi
   done
   [ "\${#dirs[@]}" -gt 0 ] || { echo "::error::no tool folder was found on the PATH"; return 1; }
-  while IFS= read -r -d '' r; do net_lock_tree "$r"; done < <(readlink -f -z -- "\${dirs[@]}")
-  while IFS= read -r -d '' l; do links+=("$l"); done < <(find -P "\${!tree[@]}" -maxdepth 1 -type l -print0)
-  queue+=("\${links[@]}")
-  # Every path on the way: each folder above, and for each link among them where it points, until nothing is new.
-  # (find takes many at once, so this stays a few processes; a missing path is only an error it prints.)
-  for ((n = 0; n < 40; n++)); do
-    fresh=()
-    for p in "\${queue[@]}"; do
-      while [ -n "$p" ] && [ -z "\${seen[$p]:-}" ]; do seen[$p]=1; fresh+=("$p"); p="\${p%/*}"; done
-    done
-    queue=()
-    [ "\${#fresh[@]}" -gt 0 ] || break
-    while IFS= read -r -d '' l && IFS= read -r -d '' t; do
-      [[ "$t" == /* ]] || t="\${l%/*}/$t"
-      queue+=("$t")
-    done < <(find -P "\${fresh[@]}" -maxdepth 0 -type l -printf '%p\\0%l\\0' 2> /dev/null)
+  out="$(find -P "\${dirs[@]}" -maxdepth 1 -type l \\( -lname '/tmp/*' -o -lname '/var/tmp/*' -o -lname '/dev/shm/*' \\) -print 2> /dev/null | head -n 5)" || true
+  [ -z "$out" ] || { echo "::error::a tool on the PATH is a link to where the network accounts can write: $(tr '\\n' ' ' <<< "$out")"; return 1; }
+  # Every other disk (/mnt, /opt, ...); the last line of a mount point is the one in force.
+  while read -r _ mp type opts _; do
+    printf -v mp '%b' "$mp"
+    case "$type" in
+      proc | sysfs | devtmpfs | devpts | cgroup | cgroup2 | securityfs | debugfs | tracefs | mqueue | hugetlbfs | pstore | bpf | fusectl | configfs | autofs | binfmt_misc | rpc_pipefs | nsfs | efivarfs) mount[$mp]=skip ;;
+      *) if [[ ",$opts," == *,ro,* ]]; then mount[$mp]=skip; else mount[$mp]=look; fi ;;
+    esac
+  done < "$NET_MOUNTS" || return 1
+  for mp in "\${!mount[@]}"; do
+    [ "$mp" != / ] || continue
+    ! net_within "$mp" "\${skip[@]}" || continue
+    if [ "\${mount[$mp]}" = skip ]; then skip+=("$mp"); elif [ -d "$mp" ]; then roots+=("$mp"); fi
   done
-  for p in "\${!seen[@]}"; do if [ -e "$p" ]; then there+=("$p"); fi; done
-  one[/]=1
-  while IFS= read -r -d '' r; do one[$r]=1; done < <(readlink -f -z -- "\${there[@]}")
-  # A program a link leads to in another bin folder: the install around it too.
-  if [ "\${#links[@]}" -gt 0 ]; then
-    while IFS= read -r -d '' r; do
-      p="\${r%/*}"
-      if [ -f "$r" ]; then case "\${p##*/}" in bin | sbin) net_lock_tree "$p" ;; esac; fi
-    done < <(readlink -e -z -- "\${links[@]}")
-  fi
-  [ "\${#tree[@]}" -gt 0 ] || { echo "::error::no tool folder was found on the PATH"; return 1; }
+  for d in "\${skip[@]}"; do prune+=(-path "$d" -o); done
+  at=("\${roots[@]}" -xdev -ignore_readdir_race \\( "\${prune[@]}" -false \\) -prune -o ! -type l ! -type s ! -type b ! -type c)
   me="$(id -un)"
-  sudo -n find -P "\${!one[@]}" -maxdepth 0 ! -type l -perm /022 ! \\( -type d -perm -1000 \\) -exec chown -h -- "$me" {} \\; -exec chmod go-w -- {} \\; || return 1
-  sudo -n find -P "\${!tree[@]}" -xdev ! -type l -perm /022 -exec chown -h -- "$me" {} + -exec chmod go-w -- {} + || return 1
-  # As each account (-writable asks access(2), as test -w does, so ACLs count). FXDONE: the check itself ran.
+  # Its exit status says nothing that the three looks below do not.
+  sudo -n find -P "\${at[@]}" -perm -o=w \\( -user "$NET_LOCK_FROM" -exec chown -h -- "$me" {} + -o -true \\) -exec chmod o-w -- {} + || true
+  # FXDONE: the look itself ran. As root: also what an account can reach by name in a folder it cannot list.
+  out="$(sudo -n sh -c 'find -P "$@" 2> /dev/null | head -n 5; echo FXDONE' sh "\${at[@]}" -perm -o=w -print)" || return 1
+  [ "$out" = FXDONE ] || { echo "::error::still writable by every account: $(tr '\\n' ' ' <<< "$out")"; return 1; }
+  # As each account (-writable asks access(2), so ACLs count), after a check that it is in no other group.
   for a in factory-code factory-agent; do
-    out="$(sudo -n -u "$a" -- sh -c 'find -P "$@" -maxdepth 0 ! -type l ! \\( -type d -perm -1000 \\) -writable -print 2> /dev/null; echo FXDONE' sh "\${!one[@]}")" || return 1
-    [ "$out" = FXDONE ] || { echo "::error::the account $a can still write a folder or file of the tools: $(head -n 5 <<< "$out" | tr '\\n' ' ')"; return 1; }
-    out="$(sudo -n -u "$a" -- sh -c 'find -P "$@" -xdev ! -type l -writable -print 2> /dev/null | head -n 5; echo FXDONE' sh "\${!tree[@]}")" || return 1
-    [ "$out" = FXDONE ] || { echo "::error::the account $a can still write a folder or file of the tools: $(tr '\\n' ' ' <<< "$out")"; return 1; }
+    out="$(sudo -n -u "$a" -- sh -c 'g="$(id -Gn)"; [ "$g" = "$1" ] || { echo "groups: $g"; exit 0; }; shift; find -P "$@" 2> /dev/null | head -n 5; echo FXDONE' sh "$a" "\${at[@]}" -writable -print)" || return 1
+    [ "$out" = FXDONE ] || { echo "::error::the account $a is in another group or can still write: $(tr '\\n' ' ' <<< "$out")"; return 1; }
   done
 }
 net_setup_run() {

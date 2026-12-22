@@ -1458,11 +1458,13 @@ describe('AI review in the workflow', () => {
     // are byte for byte main's (checked for these six configs and for one with stack.tools, ci, the second look and the app).
     // Tool folders closed to the accounts (2026-12-22): re-pinned because the shared prelude learned net_lock_tools; only the
     // prelude's sha256 differs in an off render (checked by diff).
+    // Row N27's fix (2026-12-22): net_lock_tools became one pass over every writable disk; only the prelude's sha256 differs
+    // (checked with it masked).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'e9ffa0b52c181b18f2879842b6f14b3e662f8cd6f1e5f4a12075524c918aae43'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'ee7c4206b646a173f916fe9233fc69d3977c431811b44ad6ff3683067a802786'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'ee1b1f78c8bf5271b9d9440711b02e645ecf72f5fb70a34d50a007c6b56fcc4b'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '62ca9ad3188d95cd30d67badff59d1fa982bb0f2e95bb3393d160a40632761ed'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '64be2c95f52e0b7a0bbbcd56146dbd970150b72ccaa749b5ed287b8f5901b8e0'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '8ab970e9adaaa760ecf61421cf490b537b055fbd675a21639eb0d040b989ff0f'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1552,11 +1554,13 @@ describe('AI review in the workflow', () => {
     // are byte for byte main's (checked for these six configs and for one with stack.tools, ci, the second look and the app).
     // Tool folders closed to the accounts (2026-12-22): re-pinned because the shared prelude learned net_lock_tools; only the
     // prelude's sha256 differs in an off render (checked by diff).
+    // Row N27's fix (2026-12-22): net_lock_tools became one pass over every writable disk; only the prelude's sha256 differs
+    // (checked with it masked).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'c89d58e26fa3dd17472accfe0bdac671247b0a00144d66f3a263f80a54e47f63'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '8ccd7e0b2d6ce9cfb9932c0a0849d9ac41fe69569d5ce502dd2637192af731e4'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '173e1be71cc38943891f04228322950fbb2dc5b0df7a67a606d18ba63834b702'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '94ce9baeb72019dea64f8f2b487ff37de1e68c2277c63eac518116f42b7bc3fe'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '6816fe980f14ac2750cd29c0e1320a538e77932c7c58772069b9e0a6218f91f0'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'ebd96f754ddb911033412f97c5c727ebf4579f160e4706e163270f43041a9998'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);

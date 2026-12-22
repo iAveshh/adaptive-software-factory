@@ -256,6 +256,8 @@ comment() { echo "COMMENT: $1" >> "$LOG"; }
 # net_setup reads HEAD's tree through it (no submodule): an empty listing.
 tgit() { :; }
 ${NET_FUNCTIONS}
+# net_lock_tools over an empty folder (net-tools.test.ts runs it for real); the box's own tools are under /tmp.
+NET_LOCK_ROOTS=("${rt}") NET_LOCK_SKIP=() NET_MOUNTS=/dev/null
 ${body}
 `;
     return {
