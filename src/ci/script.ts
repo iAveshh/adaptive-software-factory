@@ -10,6 +10,7 @@ import { CI_RESULTS_NOTE, COMMAND_NOTES, envNote, FORMAT_NOTE, projectCommandsTe
 import { PR_SOURCES } from '../cli/pr-body.js';
 import { SECOND_LOOK_NOTE } from '../review/second-look.js';
 import { createHash } from 'node:crypto';
+import { NET_FUNCTIONS, NET_KEEP_DIR } from './net-shell.js';
 import type { StartStep } from '../env/resolve.js';
 
 /**
@@ -43,6 +44,9 @@ const TGIT = `tgit() {
 }
 `;
 
+/** TGIT as the prelude has it: a fetch never goes into a submodule (the one inline copy of TGIT does not fetch). */
+const PRELUDE_TGIT = TGIT.replace('protocol.ext.allow=never "$@"', () => 'protocol.ext.allow=never -c fetch.recurseSubmodules=false "$@"');
+
 /**
  * Absolute real git dir and work tree, captured with plain git BEFORE any agent run and kept in shell variables.
  * tgit pins GIT_DIR and GIT_COMMON_DIR to them, which also neutralises an agent-written .git/commondir file.
@@ -58,11 +62,13 @@ WORKTREE="$(pwd -P)"
  * `git fetch` are hash-verified, so anything read here is authenticated by the SHA it was fetched under.
  */
 const FGIT = `fgit_once() {
+  # The network limit on: diff-files never runs git inside a nested repository (submodules are not supported then).
+  if [ "\${1:-}" = diff-files ] && [ "\${FACTORY_NET:-}" = on ]; then shift; set -- diff-files --ignore-submodules=all "$@"; fi
   GIT_DIR="$FR" GIT_COMMON_DIR="$FR" XDG_CONFIG_HOME=/nonexistent \\
     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_NO_REPLACE_OBJECTS=1 \\
     git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.sshCommand=false -c core.pager=cat \\
     -c core.editor=true -c core.attributesFile=/dev/null -c diff.external= \\
-    -c credential.helper= -c 'credential.helper=!"$FACTORY_GH" auth git-credential' -c protocol.ext.allow=never "$@"
+    -c credential.helper= -c 'credential.helper=!"$FACTORY_GH" auth git-credential' -c protocol.ext.allow=never -c fetch.recurseSubmodules=false "$@"
 }
 # A read of the remote goes through net_try; everything else, a push above all, runs once.
 fgit() {
@@ -74,15 +80,18 @@ fgit() {
  * The trusted CLI spawns git in the (agent-writable) workspace. Environment config entries override .git/config,
  * so planted fsmonitor, hooks, attributes, ssh command, pager or external diff settings never take effect.
  */
-const TCLI = `tcli() {
-  # No trusted copy (extract_trusted failed): nothing runs.
-  [ -n "$TDIR" ] || return 1
-  # Untrusted code runs as the same user and can rewrite the copy: both files must match TSUM at this check (a process
-  # still running could swap them afterwards: the documented same-user limit).
+const TCLI = `# Untrusted code runs as the same user and can rewrite the copy: both files must match TSUM at this check (a process
+# still running could swap them afterwards: the documented same-user limit). Every start of the copy checks here.
+trusted_ok() {
   if [ -z "$TSUM" ] || ! sha256sum -c <<< "$TSUM" &> /dev/null; then
     echo "::error::the trusted copy of the factory CLI or its config changed after it was made; the command was not run" >&2
     return 1
   fi
+}
+tcli() {
+  # No trusted copy (extract_trusted failed): nothing runs.
+  [ -n "$TDIR" ] || return 1
+  trusted_ok || return 1
   GIT_DIR="$GITDIR" GIT_COMMON_DIR="$GITDIR" GIT_WORK_TREE="$WORKTREE" XDG_CONFIG_HOME=/nonexistent \\
     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_NO_REPLACE_OBJECTS=1 \\
     GIT_CONFIG_COUNT=7 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false \\
@@ -947,6 +956,25 @@ trusted_format() {
 `;
 
 /**
+ * TRUSTED_FORMAT with the network limit on (plan Task 12): the formatter runs as factory-code, the way the trusted tests do
+ * (net_begin sets NET_ARGS and the list, hands the tree over and checks; net_end takes it back). Only a render with the
+ * limit on has this text; the one above is unchanged.
+ */
+const trustedFormat = (net: boolean): string => {
+  if (!net) return TRUSTED_FORMAT;
+  const snap = '  rf_snap\n  # As trusted_tests: the values removed from its environment reach run-format on fd 3, to be masked in its output.\n';
+  const call = 'tcli run-format --config "$FACTORY_CONFIG" --tree-file "$d/tree"';
+  const tail = ' --redact-fd 3 3<&0 < /dev/null ) || rc=1\n  tools_dirty\n';
+  const back = '  rf_restore || true\n  unhide_evidence || { echo "::error::could not put the evidence folder back"; exit 1; }\n';
+  for (const x of [snap, call, tail, back]) if (TRUSTED_FORMAT.split(x).length !== 2) throw new Error(`trusted_format changed: ${JSON.stringify(x)} is not there exactly once`);
+  return TRUSTED_FORMAT
+    .replace(snap, () => `  rf_snap\n  net_begin format\n  # As trusted_tests: the values removed from its environment reach run-format on fd 3, to be masked in its output.\n`)
+    .replace(call, () => 'tcli run-format --config "$FACTORY_CONFIG" "${NET_ARGS[@]}" --tree-file "$d/tree"')
+    .replace(tail, () => ' --redact-fd 3 3<&0 < /dev/null ) || rc=1\n  net_end\n  tools_dirty\n')
+    .replace(back, () => `${back}  net_report "\${STAGE:-run}" format proxy\n`);
+};
+
+/**
  * The AI reviewer's part of the workflow (aiReview on). null renders every script exactly as without the reviewer.
  * harness: the CI agent's harness (the reviewer runs on it); e2eStart / e2eCommand: aiReview.e2e.start / .command set.
  */
@@ -966,7 +994,7 @@ const tierArg = (ai: AiReviewRender | null): string => (ai?.tierLevel === true ?
 /** The number of passes of the run loop: the cap, one more for the AI review's wait, two more for the client's CI. */
 const lastIteration = (ai: AiReviewRender | null, ci = true): number => MAX_ITERATIONS + (ai === null ? 0 : 1) + (ci ? 2 : 0);
 
-const trustedRecords = (ai: boolean): string => `TRUSTED_RECORDS=(ticket.md baseline.json cost.json${ai ? ' ai-review.json ai-review-replies.json ai-review-decisions.json ai-review-posted.json' : ''})
+const trustedRecords = (ai: boolean, net = false): string => `TRUSTED_RECORDS=(ticket.md baseline.json cost.json${ai ? ' ai-review.json ai-review-replies.json ai-review-decisions.json ai-review-posted.json' : ''}${net ? ' network.json' : ''})
 `;
 const RECORD_FUNCTIONS = `REC_HOLD=""
 records_save() {
@@ -1002,7 +1030,9 @@ const REVIEW_ARGV = `const j=JSON.parse(require("fs").readFileSync(0,"utf8"));co
  * instead) and records the round. The protected paths (.factory/, factory.yaml, ...) are read-only during the run, as
  * for every agent run (guard_before).
  */
-function reviewFunctions(ai: AiReviewRender): string {
+function reviewFunctions(ai: AiReviewRender, net = false, limit = false): string {
+  // Network limits: the app runs as factory-code in its own copy (net_review_begin sets REVIEW_AS), stopped by account.
+  const as = net ? ' "\${REVIEW_AS[@]}"' : '';
   if (!/^[a-z][a-z-]*$/.test(ai.harness)) throw new Error(`invalid reviewer harness ${JSON.stringify(ai.harness)}`);
   const tier = tierArg(ai);
   return `REVIEW_TREE=""
@@ -1098,7 +1128,7 @@ review_prompt() {
 ${ai.e2eStart || ai.e2eCommand ? `# The app (PR code) and the e2e command start inside the runner-file bracket, before the reviewer; a failure is data.
 review_e2e() {
 ${ai.e2eStart ? `  local so rc=0
-  so="$(tcli review e2e start)" || rc=$?
+  so="$(tcli review e2e start${as})" || rc=$?
   [ -z "$so" ] || printf '%s\\n' "$so"
   if [ "$rc" -ne 0 ]; then echo "::warning::the app could not be started"
   # The fact comes from the trusted command's own stdout (its fixed last line), held in memory: the app is PR code and can
@@ -1107,15 +1137,22 @@ ${ai.e2eStart ? `  local so rc=0
     REVIEW_APP_STARTED=no
     REVIEW_START_FINDING="$(printf '%s\\n' "$so" | sed -n 's/^start-finding=//p' | head -n 1)"
   fi
-  # Kept where the reviewer cannot change it: the app's pid.
+${net ? '' : `  # Kept where the reviewer cannot change it: the app's pid.
   if [ -f factory-work/e2e/app.pid ] && [ ! -L factory-work/e2e/app.pid ]; then cp -- factory-work/e2e/app.pid "$RD/app.pid"; fi
-` : ''}${ai.e2eCommand ? '  tcli review e2e command || echo "::warning::the e2e command could not be run"\n' : ''}  tools_dirty
+`}` : ''}${ai.e2eCommand ? `  tcli review e2e command${as} || echo "::warning::the e2e command could not be run"\n` : ''}${net ? `  # The app's log and the command's output, where the skill names them. factory-work/ is ours: the app cannot reach it.
+  local o
+  mkdir -p factory-work/e2e || true
+  for o in app.log command.txt; do
+    rm -f -- "factory-work/e2e/$o"
+    if [ -f "$RD/app/$o" ] && [ ! -L "$RD/app/$o" ]; then ln -T -- "$RD/app/$o" "factory-work/e2e/$o" 2> /dev/null || cp -- "$RD/app/$o" "factory-work/e2e/$o" || true; fi
+  done
+` : ''}  tools_dirty
 }
 ` : ''}# After the run, before factory-work/ goes: stop the app, keep the outputs (regular files only) under RUNNER_TEMP.
 review_take() {
   local w=factory-work/review f pid
 ${ai.secondLook === true ? '  if [ -n "$SL_FROZEN" ]; then return 0; fi\n' : ''}  unset FACTORY_REVIEW_LOG
-${ai.e2eStart ? `  # The app was started in its own session (review e2e start), its pid kept in $RD: every process of that session is
+${ai.e2eStart && !net ? `  # The app was started in its own session (review e2e start), its pid kept in $RD: every process of that session is
   # killed (one that left the process group too), without writing anything through factory-work/.
   if [ "$1" = ai-review ] && [ -f "$RD/app.pid" ]; then
     pid="$(head -c 32 -- "$RD/app.pid")"
@@ -1158,7 +1195,7 @@ second_look() {
   printf '%s' "$j" | FACTORY_PROMPT="$p" node -e '${REVIEW_ARGV}' > "$RD/second-look-argv" || { echo "::warning::the second look was not run: harness-args gave no usable command"; return 0; }
   mapfile -d '' -t cmd < "$RD/second-look-argv" || return 0
   [ "\${#cmd[@]}" -gt 0 ] || { echo "::warning::the second look was not run: no command"; return 0; }
-  setsid timeout -k 30 600 env -u GH_TOKEN -u GITHUB_TOKEN -u FACTORY_REVIEW_LOG GIT_CONFIG_GLOBAL=/dev/null "\${cmd[@]}" > "$sl" &
+  setsid timeout -k 30 600 env -u GH_TOKEN -u GITHUB_TOKEN -u FACTORY_REVIEW_LOG GIT_CONFIG_GLOBAL=/dev/null${limit ? ' "\${REVIEW_ENV[@]}"' : ''} "\${cmd[@]}" > "$sl" &
   pid=$!
   wait "$pid" || code=$?
   SL_RESULT="$sl"
@@ -1253,9 +1290,11 @@ export GH_REPO="$GITHUB_REPOSITORY"
 gh auth setup-git
 ID="$FACTORY_CHANGE_ID"
 PR="\${FACTORY_PR:-}"
-${TRAP}${RUNNER_FILES}${GIT_ROOTS}${TGIT}${NET_TRY}${FGIT}${TCLI}EV="factory-evidence/$ID"
+${TRAP}${RUNNER_FILES}${GIT_ROOTS}${PRELUDE_TGIT}${NET_TRY}${FGIT}${TCLI}EV="factory-evidence/$ID"
 RUNS="$RUNNER_TEMP/factory-runs"
 mkdir -p "$RUNS"
+# The network limit: the accounts that run repository code must not list or read the run's files (row N21).
+[ "\${FACTORY_NET:-}" != on ] || chmod 700 "$RUNS"
 ITER=0
 TIER=""
 FACTS=""
@@ -1296,9 +1335,21 @@ PROTECTED_RE=$'\\t(\\\\.factory/|factory-packs/|\\\\.claude/|\\\\.github/workflo
 # TRUST MODEL: the workspace .git object database is untrusted after the first agent run. Trust anchors are captured
 # BEFORE any agent run, in shell variables only: the default-branch commit, the origin URL, .git/config, and the
 # blob ids of the protected files at BASE_SHA. Every later trusted read comes from an authenticated fresh repo.
-BASE_SHA="$(tgit rev-parse "origin/$DEFAULT_BRANCH")"
-ORIGIN_URL="$(git config --get remote.origin.url)"
-SNAP_CFG="$(cat "$GITDIR/config"; echo x)"
+# With the network limit on, .git has been in another account's hands since the set-up step: a later step believes only
+# the copy that step kept (net_keep), in a folder of the runner's user alone, made before any code of the pull request ran.
+AGENT_GIT_BAD=""
+if [ "\${FACTORY_NET:-}" = on ]; then
+  NET_KEEP="${NET_KEEP_DIR}"
+  if ! { [ ! -L "$NET_KEEP" ] && SNAP_CFG="$(cat -- "$NET_KEEP/config" && echo x)" && BASE_SHA="$(cat -- "$NET_KEEP/base")" \\
+    && ORIGIN_URL="$(git config -f "$NET_KEEP/config" --get remote.origin.url)" && [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]; }; then
+    echo "::error::the copy of .git/config kept for the network limit is missing"
+    exit 1
+  fi
+else
+  BASE_SHA="$(tgit rev-parse "origin/$DEFAULT_BRANCH")"
+  ORIGIN_URL="$(git config --get remote.origin.url)"
+  SNAP_CFG="$(cat "$GITDIR/config"; echo x)"
+fi
 # New bare repo; everything in it arrives through git fetch, which verifies every object's hash.
 fresh_repo() {
   if [ -n "$FR" ]; then rm -rf "\${FR:?}"; fi
@@ -1324,7 +1375,7 @@ prot_sig() {
 # factory-evidence/<this change id>/. Everything else under factory-evidence/ (other names, subfolders, other change
 # ids, symlinks, mode changes) is part of the signature, so content verified code could reach there cannot change
 # after verification without moving the signature, while evidence-only factory commits keep it.
-RECORD_NAMES='meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md|ticket\\.md|baseline\\.json|ai-review\\.json|ai-review-replies\\.json|ai-review-decisions\\.json|ai-review-posted\\.json|review-findings\\.json|review-e2e\\.md|review-e2e\\.json|review-e2e-log\\.jsonl|review-replies-input\\.json|review-fix-empty\\.json|review-e2e-[0-9]+\\.png'
+RECORD_NAMES='meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md|ticket\\.md|baseline\\.json|ai-review\\.json|ai-review-replies\\.json|ai-review-decisions\\.json|ai-review-posted\\.json|review-findings\\.json|review-e2e\\.md|review-e2e\\.json|review-e2e-log\\.jsonl|review-replies-input\\.json|review-fix-empty\\.json|network\\.json|review-e2e-[0-9]+\\.png'
 code_sig() {
   local idre="\${ID//./\\\\.}"
   fgit cat-file -e "$1^{commit}" 2> /dev/null || return 1
@@ -1878,8 +1929,8 @@ take_outputs() {
 # trusted_tests baseline: the same run, recorded as baseline.json only (run-tests --baseline); TESTS_RAN is left alone.
 # trusted_tests install: stack.installCommand again (C3, after an update merge), the same way, recording nothing.
 trusted_tests() {
-  local rc=0 outs=(test-output.txt test-result.json) flag=()
-  if [ "\${1:-}" = baseline ]; then outs=(baseline.json) flag=(--baseline); elif [ "\${1:-}" = install ]; then outs=() flag=(--install); else TESTS_RAN=""; fi
+  local rc=0 outs=(test-output.txt test-result.json) flag=() phase=tests
+  if [ "\${1:-}" = baseline ]; then outs=(baseline.json) flag=(--baseline) phase=baseline; elif [ "\${1:-}" = install ]; then outs=() flag=(--install) phase=deps; else TESTS_RAN=""; fi
   if [ -L factory-evidence ] || [ -L "$EV" ] || [ ! -d "$EV" ]; then
     echo "::error::the evidence folder is missing or a symlink; no trusted test run"
     return 1
@@ -1893,15 +1944,20 @@ trusted_tests() {
     return 1
   fi
   rf_snap
+  # With the network limit on: this kind of run's list, the tree to factory-code, the self-check (net_begin stops the step
+  # when any of them fails); NET_ARGS makes run-tests start the client's command as that account.
+  net_begin "$phase"
   # The values removed from the test run must still be masked in what it saves: run-tests reads them from a pipe on
   # fd 3 (never argv, a file or its env). The loop runs before the unset; printf is a builtin. A plain pipeline, not
   # <(...), which would leave a second descriptor on the pipe open in the test processes.
   for _factory_n in GH_TOKEN GITHUB_TOKEN \${UNSET_FOR_TESTS:-}; do printf '%s\\0' "\${!_factory_n:-}"; done |
-    ( unset GH_TOKEN GITHUB_TOKEN \${UNSET_FOR_TESTS:-}; tcli run-tests "\${flag[@]}" --change "$ID" --evidence-dir "$OUT_DIR" --config "$FACTORY_CONFIG" --redact-fd 3 3<&0 < /dev/null ) || rc=1
+    ( unset GH_TOKEN GITHUB_TOKEN \${UNSET_FOR_TESTS:-}; tcli run-tests "\${flag[@]}" "\${NET_ARGS[@]}" --change "$ID" --evidence-dir "$OUT_DIR" --config "$FACTORY_CONFIG" --redact-fd 3 3<&0 < /dev/null ) || rc=1
+  net_end
   tools_dirty
   rf_restore || true
   # Fatal (not a test failure): the evidence folder is not the real one, so nothing may be persisted from it.
   unhide_evidence || { echo "::error::could not put the evidence folder back"; exit 1; }
+  net_report "\${STAGE:-run}" "$phase" proxy
   take_outputs "\${outs[@]}" || return 1
   if [ -n "\${flag[*]}" ]; then return "$rc"; fi
   if [ -L "$EV/test-result.json" ] || [ ! -f "$EV/test-result.json" ] || [ -L "$EV/test-output.txt" ] || [ ! -f "$EV/test-output.txt" ]; then
@@ -1920,7 +1976,8 @@ fetch_tip() {
   RTIP="$(own_sha)" || return 1
   [ -n "$RTIP" ] || return 1
   fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/factory/$ID:refs/remotes/tip" || return 1
-  [ "$(fgit rev-parse refs/remotes/tip)" = "$RTIP" ]
+  [ "$(fgit rev-parse refs/remotes/tip)" = "$RTIP" ] || return 1
+  net_tip_ok "$RTIP" || { RTIP=""; return 1; }
 }
 # Work tree := the authenticated remote tip: every untracked and ignored file removed, every tracked file written
 # from the fresh repo (never from the workspace object database), and the branch moved to the tip.
@@ -2001,18 +2058,32 @@ comment() {
   printf 'factory: %s\\n' "\${m//##\\[/ }"
   post_why "$1" || echo "::warning::could not post the comment"
 }
-# Git-side state the agent could abuse. Always cleaned; returns 1 if a forbidden file was present.
+# Git-side state the agent could abuse. Always cleaned; 1 if a forbidden file or a link was present, 2 if something could
+# not be removed or made (the caller stops).
 scrub_git() {
-  local found=0 f
+  local found=0 f links
+  # Folders that were closed are opened first: a hook in a folder without write access would stay.
+  find -P "\${GITDIR:?}" -type d ! -perm -u+rwx -exec chmod u+rwx -- {} \\; || return 2
+  # No link anywhere in .git: git reads and writes through one (FETCH_HEAD, refs, objects).
+  links="$(find -P "$GITDIR" -mindepth 1 -type l -print -delete)" || return 2
+  [ -z "$links" ] || found=1
   for f in commondir gitdir config.worktree objects/info/alternates shallow info/grafts info/attributes; do
     if [ -e "\${GITDIR:?}/$f" ] || [ -L "\${GITDIR:?}/$f" ]; then
       found=1
-      rm -rf "\${GITDIR:?}/\${f:?}"
+      rm -rf "\${GITDIR:?}/\${f:?}" || return 2
     fi
   done
-  rm -rf "\${GITDIR:?}/hooks" "\${GITDIR:?}/info"
-  mkdir "$GITDIR/hooks" "$GITDIR/info"
+  # logs: git writes reflogs through a link that is there.
+  rm -rf "\${GITDIR:?}/hooks" "\${GITDIR:?}/info" "\${GITDIR:?}/logs" "\${GITDIR:?}/FETCH_HEAD" || return 2
+  mkdir "$GITDIR/hooks" "$GITDIR/info" || return 2
   return $found
+}
+# .git/config as it was at the start of this step (SNAP_CFG), written to a new file that is moved over the old one: a link
+# or a second name of the file there is replaced, never written through.
+config_restore() {
+  local t
+  t="$(mktemp "$GITDIR/config.XXXXXX")" || return 1
+  printf '%s' "\${SNAP_CFG%x}" > "$t" && chmod 644 -- "$t" && mv -fT -- "$t" "$GITDIR/config" || { rm -f -- "$t"; return 1; }
 }
 # Stale lock files would make the local rewind fail.
 rm_locks() {
@@ -2099,8 +2170,16 @@ own_sha() {
   ref_sha "$refs" "refs/heads/factory/$ID"
 }
 guard_before() {
-  scrub_git || true
+  local rc=0
+  scrub_git || rc=$?
+  if [ "$rc" -eq 2 ]; then comment "Factory stopped: could not clean .git. The agent was not run."; return 1; fi
   rm_locks
+  # Code of the change may have run since the step began (trusted tests): the agent's git must not read what it left in
+  # .git/config (core.fsmonitor and the like run programs). guard_after compares with the same snapshot.
+  if [ -L "$GITDIR/config" ] || [ "$(cat "$GITDIR/config" 2> /dev/null; echo x)" != "$SNAP_CFG" ]; then
+    echo "::warning::.git/config differs from what it was when this step began; it was put back"
+    if ! config_restore; then comment "Factory stopped: could not put .git/config back. The agent was not run."; return 1; fi
+  fi
   if ! no_replace_refs; then
     tgit for-each-ref --format='%(refname)' refs/replace | while read -r r; do tgit update-ref -d "$r"; done
     comment "Factory stopped: unexpected replace refs were found and removed. The agent was not run."
@@ -2279,14 +2358,17 @@ Factory stopped: $1. Approvals: \${REVOKE_TEXT:-not revoked}. Review the branch 
 }
 # After the run (agent already finished): unlock, restore git-side state, re-check; on violation rewind and fail.
 guard_after() {
-  local viol=0 soft=0 cfg
+  local viol=0 soft=0
   export GH_CONFIG_DIR="$(mktemp -d "$RUNNER_TEMP/gh.XXXXXX")"
   if chmod_protected u+w; then LOCKED=""; else viol=1; fi
   rm_locks
   scrub_git || viol=1
-  cfg="$(cat "$GITDIR/config"; echo x)"
-  if [ "$cfg" != "$SNAP_CFG" ]; then viol=1; fi
-  printf '%s' "\${SNAP_CFG%x}" > "$GITDIR/config" || viol=1
+  # A link counts as a change; the file is replaced, never written through.
+  if [ -L "$GITDIR/config" ] || [ ! -f "$GITDIR/config" ] || [ "$(cat "$GITDIR/config"; echo x)" != "$SNAP_CFG" ]; then viol=1; fi
+  # What net_agent_end already found and put back.
+  [ -z "\${AGENT_GIT_BAD:-}" ] || viol=1
+  AGENT_GIT_BAD=""
+  config_restore || viol=1
   if ! no_replace_refs; then
     viol=1
     tgit for-each-ref --format='%(refname)' refs/replace | while read -r r; do tgit update-ref -d "$r"; done
@@ -2364,6 +2446,7 @@ compute_stage() {
     STAGE="$(tcli next-stage --tier "$TIER" --facts "$FACTS" --approvals '[]' --config "$FACTORY_CONFIG")"
   fi
 }
+${NET_FUNCTIONS}net_resume
 `;
 
 /** Where the config step puts .factory/prelude.sh, and the file the installer writes. */
@@ -2394,10 +2477,12 @@ const STACK_ENV = 'env PATH="${FACTORY_STACK_PATH:-$PATH}"';
  * `agent`: the script runs an agent (the run job's loop, the deploy job's harness step), so it gets run_harness and the
  * functions only it uses; the deploy job's other steps run none and leave them out (the workflow size limit).
  */
-function prelude(command: string, head = '', projectCommands: string[] = [], format = false, ai: AiReviewRender | null = null, loop = false, agent = false, envNames: readonly string[] = [], ci = false): string {
+function prelude(command: string, head = '', projectCommands: string[] = [], format = false, ai: AiReviewRender | null = null, loop = false, agent = false, envNames: readonly string[] = [], ci = false, net = false): string {
   // For the agent's prompt only. Single-quoted into a variable, so a quote or backslash in a command stays text.
   const commands = shellQuote(projectCommandsText(projectCommands));
   const rv = ai !== null && loop ? ai : null;
+  // Network limits with an app under review: its own account and copy, the report at the end.
+  const appNet = net && rv !== null && (rv.e2eStart || rv.e2eCommand);
   const costTier = tierArg(rv);
   // harnessCommand: the program's name, then its arguments.
   const [program = ''] = command.split(' ');
@@ -2406,7 +2491,7 @@ function prelude(command: string, head = '', projectCommands: string[] = [], for
 PROJECT_COMMANDS=${commands}
 ${head}FORMAT_NOTE=${shellQuote((format ? FORMAT_NOTE : '') + envNote(envNames))}
 FX_AI=${ai === null ? '""' : '1'}
-${trustedRecords(ai !== null)}${TRUSTED_TOOLS}${PRELUDE_CORE}${format ? TRUSTED_FORMAT : ''}${agent ? `# The agent program comes from the trusted PATH, never the stack PATH (a package install can plant one there); a node
+${net ? 'FX_NET=1\n' : ''}${trustedRecords(ai !== null, net)}${TRUSTED_TOOLS}${PRELUDE_CORE}${format ? trustedFormat(net) : ''}${agent ? `# The agent program comes from the trusted PATH, never the stack PATH (a package install can plant one there); a node
 # script is started with the trusted node, not with the first node of the stack PATH.
 agent_program() {
   local p l=""
@@ -2440,7 +2525,7 @@ work_open() {
     return 1
   fi
 }
-${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv)}run_harness() {
+${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv, appNet, net)}run_harness() {
   local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid pok attempt why built raced
   result="$RUNS/run-$ITER-$stage.json"
   LAST_RESULT="$result"
@@ -2463,11 +2548,11 @@ ${command.includes(MODEL_ARGS) ? READ_MODEL : ''}  # Verify runs for code that i
   fi
   export FACTORY_STAGE="$stage"
   FACTORY_PROMPT="${SHELL_PROMPT}"
-${rv === null ? '' : `  if [ "$stage" = ai-review ] || [ "$stage" = ai-fix ]; then
+${net ? '  net_prompt\n' : ''}${rv === null ? '' : `  if [ "$stage" = ai-review ] || [ "$stage" = ai-fix ]; then
     RD="$RUNS/review-$ITER"
     rm -rf -- "$RD"
     mkdir -p -- "$RD"
-${rv.secondLook === true ? '    SL_FROZEN=""\n    SL_OUT=""\n    SL_RESULT=""\n' : ''}  fi
+${net ? '    chmod 700 -- "$RD" || return 1\n' : ''}${rv.secondLook === true ? '    SL_FROZEN=""\n    SL_OUT=""\n    SL_RESULT=""\n' : ''}  fi
   if [ "$stage" = ai-review ]; then review_open || return 1; fi
   # What an ai-fix run starts from: the pushed code and the trusted replies record (review_fix_noop).
   if [ "$stage" = ai-fix ]; then
@@ -2475,23 +2560,23 @@ ${rv.secondLook === true ? '    SL_FROZEN=""\n    SL_OUT=""\n    SL_RESULT=""\n'
     FIX_REPLIES="$(cat -- "$EV/ai-review-replies.json" 2> /dev/null || true)"
   fi
 `}  # Own session (setsid) under a timeout, so everything it started can be killed afterwards.
-  rf_snap
+${net ? '  net_agent_begin "$stage" || return 1\n' : ''}  rf_snap
   # From the launch until the evidence is persisted, any failure rewinds the own branch to its pre-run tip.
   REWIND_PENDING=1
 ${rv !== null && (rv.e2eStart || rv.e2eCommand) ? '  if [ "$stage" = ai-review ]; then review_e2e; fi\n' : ''}${rv === null ? '' : '  if [ "$stage" = ai-review ]; then review_prompt || viol=1; fi\n'}  set +e
-${rv === null ? `  setsid timeout -k 30 "$HARNESS_TIMEOUT" ${STACK_ENV} "\${AGENT[@]}"${programArgs} > "$result" &
+${rv === null ? `  ${net ? '"\${AGENT_CMD[@]}" setsid -w' : 'setsid'} timeout -k 30 "$HARNESS_TIMEOUT" ${STACK_ENV} "\${AGENT[@]}"${programArgs} > "$result" &
 ` : `  # The reviewer's command line comes from the trusted CLI (harness-args), never from the builder's allowance.
   if [ "$stage" = ai-review ]; then
     # No GitHub token and no git credential helper reach the reviewer: it never talks to GitHub.
-    setsid timeout -k 30 "$HARNESS_TIMEOUT" env -u GH_TOKEN -u GITHUB_TOKEN GIT_CONFIG_GLOBAL=/dev/null "\${REVIEW_CMD[@]}" > "$result" &
+    setsid timeout -k 30 "$HARNESS_TIMEOUT" env -u GH_TOKEN -u GITHUB_TOKEN GIT_CONFIG_GLOBAL=/dev/null${net ? ' "\${REVIEW_ENV[@]}"' : ''} "\${REVIEW_CMD[@]}" > "$result" &
   else
-    setsid timeout -k 30 "$HARNESS_TIMEOUT" ${STACK_ENV} "\${AGENT[@]}"${programArgs} > "$result" &
+    ${net ? '"\${AGENT_CMD[@]}" setsid -w' : 'setsid'} timeout -k 30 "$HARNESS_TIMEOUT" ${STACK_ENV} "\${AGENT[@]}"${programArgs} > "$result" &
   fi
 `}  pid=$!
   wait "$pid"
   rc=$?
   set -e
-  kill_session "$pid" || viol=1
+${net ? '  net_agent_end "$stage" || viol=1\n' : ''}  kill_session "$pid" || viol=1
 ${rv === null || rv.secondLook !== true ? '' : `  tools_dirty\n  rf_restore || true\n  if [ "$stage" = ai-review ] && [ "$rc" -eq 0 ] && [ "$viol" -eq 0 ] && node -e '${outputCheck()}' "$result" 2> /dev/null; then second_look || viol=1; fi\n`}${rv === null ? '' : '  if [ "$stage" = ai-review ] || [ "$stage" = ai-fix ]; then review_take "$stage" || viol=1; fi\n'}  work_close || viol=1
   tools_dirty
   # The agent's writes to GITHUB_ENV / GITHUB_PATH / GITHUB_OUTPUT never reach a later step.
@@ -2500,7 +2585,7 @@ ${rv === null || rv.secondLook !== true ? '' : `  tools_dirty\n  rf_restore || t
   # A failed re-read leaves no trusted CLI: nothing below runs it, and the run is rewound.
   extract_trusted || viol=1
   records_restore || viol=1
-${rv === null ? '' : '  if [ "$stage" = ai-review ] && [ "$viol" -eq 0 ]; then review_check || viol=1; fi\n'}  if [ "$rc" -ne 0 ]; then bad=1; fi
+${net ? '  net_agent_report "$stage"\n' : ''}${rv === null ? '' : '  if [ "$stage" = ai-review ] && [ "$viol" -eq 0 ]; then review_check || viol=1; fi\n'}${appNet ? '  if [ "$stage" = ai-review ] && [ "$viol" -eq 0 ]; then net_review_report; fi\n' : ''}  if [ "$rc" -ne 0 ]; then bad=1; fi
   # Claude: one JSON object. Copilot: JSONL (undocumented schema). Bad: no JSON object at all, or an error marker.
   if ! node -e '${outputCheck()}' "$result" 2> /dev/null; then bad=1; fi
   if [ "$bad" -ne 0 ]; then
@@ -3166,10 +3251,10 @@ if [ "\${GITHUB_EVENT_NAME:-}" = workflow_dispatch ]${jiraStart ? ' && [ -z "${F
 fi
 `;
 
-export function runHarnessScript(command: string, head = '', credential: string | null = null, projectCommands: string[] = [], mode: LoopMode = 'agent', format = false, ai: AiReviewRender | null = null, envNames: readonly string[] = [], ci = false): string {
+export function runHarnessScript(command: string, head = '', credential: string | null = null, projectCommands: string[] = [], mode: LoopMode = 'agent', format = false, ai: AiReviewRender | null = null, envNames: readonly string[] = [], ci = false, net = false): string {
   if (credential !== null && !ENV_NAME.test(credential)) throw new Error(`invalid credential env name ${JSON.stringify(credential)}`);
   if (mode === 'local' && credential !== null) throw new Error('the local-mode loop holds no credential');
-  return `${prelude(command, head, projectCommands, format, ai, true, true, envNames, ci)}
+  return `${prelude(command, head, projectCommands, format, ai, true, true, envNames, ci, net)}
 # LOCAL_MODE: the loop of a locally run change (factory:local) or of a factory with no CI agent; no agent runs.
 ${loopModeHead(mode, credential)}${mode === 'agent' ? '' : localFunctions(format, ai)}${SIGN_IN_CHECK}# The trusted tests run in this step: the agent credential is removed from the process that runs them.
 UNSET_FOR_TESTS="${credential ?? ''}"
@@ -3279,13 +3364,13 @@ pr_text() {
   local n
   fetch_tip || return 1
   PRT="$(mktemp -d "$RUNNER_TEMP/prt.XXXXXX")" && mkdir "$PRT/$ID" || return 1
-  for n in ${PR_SOURCES.join(' ')}; do fgit cat-file blob "refs/remotes/tip:$EV/$n" > "$PRT/$ID/$n" 2> /dev/null || rm -f "$PRT/$ID/$n"; done
+  for n in ${PR_SOURCES.join(' ')}${net ? ' network.json' : ''}; do fgit cat-file blob "refs/remotes/tip:$EV/$n" > "$PRT/$ID/$n" 2> /dev/null || rm -f "$PRT/$ID/$n"; done
   fgit fetch -q --no-tags "$ORIGIN_URL" "$BASE_SHA" && fgit diff --numstat "$BASE_SHA...$RTIP" -- . ':(exclude)factory-evidence' > "$PRT/n" 2> /dev/null || rm -f "$PRT/n"
   # The patch for the test-integrity line, in its own statement: a failure removes only "$PRT/p" (the line says unknown).
   # --text: a file with a NUL byte or a -diff attribute shows its lines, so a skip marker in it cannot hide.
   fgit diff -M -U0 --text --no-color --no-ext-diff --no-textconv "$BASE_SHA...$RTIP" -- . ':(exclude)factory-evidence' > "$PRT/p" 2> /dev/null || rm -f "$PRT/p"
   tcli pr-body --change "$ID" --evidence-dir "$PRT" --numstat-file "$PRT/n" --patch-file "$PRT/p" --title-out "$PRT/t" --body-out "$PRT/b" --config "$FACTORY_CONFIG" \\
-    --repo "$GITHUB_REPOSITORY" --git-dir "$FR" --tip "$RTIP" --base "$BASE_SHA"
+    --repo "$GITHUB_REPOSITORY" --git-dir "$FR" --tip "$RTIP" --base "$BASE_SHA"${net ? ' --network-file "$PRT/$ID/network.json"' : ''}
 }
 # Opens the pull request after intake (trusted; the agent never needs gh pr create).
 open_pr() {
@@ -3898,8 +3983,8 @@ tcli evidence verify --change "$ID" --exclude deploy.json --config "$FACTORY_CON
  * Step `predeploy` of the deploy job (trusted, no secrets): stage and evidence checks first; sets the step output
  * need_agent=1 when the pre-deploy checkpoint is missing, so the agent step runs only to record it.
  */
-export function predeployScript(noCiAgent = false, ai: AiReviewRender | null = null, ci = false): string {
-  return `${prelude('false', '', [], false, ai)}
+export function predeployScript(noCiAgent = false, ai: AiReviewRender | null = null, ci = false, net = false): string {
+  return `${prelude('false', '', [], false, ai, false, false, [], false, net)}
 NO_CI_AGENT=${noCiAgent ? '1' : '""'}
 # FIRST: with deploy.approval: environment, an environment without required reviewers approves nothing, so refuse.
 if ! tcli deploy-gate --repo "$GITHUB_REPOSITORY" --config "$FACTORY_CONFIG" --environment="\${FACTORY_JOB_ENVIRONMENT:-}"; then
@@ -3934,7 +4019,7 @@ elif [ -n "$NO_CI_AGENT" ] || [ "\${FACTORY_LOCAL:-0}" = 1 ]; then
 else
   echo "need_agent=1" >> "$GITHUB_OUTPUT"
 fi
-`;
+${net ? '# The network limit (render with the limit on): accounts, rules and proxy, before the agent, the install, the tests and the deploy.\nnet_setup\n' : ''}`;
 }
 
 /**
@@ -3943,8 +4028,8 @@ fi
  * from the authenticated remote tip and must then hold NO untracked or ignored file and equal the verified commit
  * (plus evidence-only commits), independent of what persist_evidence did.
  */
-export function restoreStepScript(): string {
-  return `${prelude('false')}
+export function restoreStepScript(net = false): string {
+  return `${prelude('false', '', [], false, null, false, false, [], false, net)}
 restore_tree || { echo "::error::could not restore the work tree to the remote tip"; exit 1; }
 if ! deploy_tree_ok strict; then
   [ -n "$COMMENTED" ] || comment "Factory stopped: the work tree could not be restored to the verified commit; nothing was deployed."
@@ -3954,8 +4039,8 @@ fi
 }
 
 /** Step `harness` of the deploy job: one factory-deploy run that only records the pre-deploy checkpoint. */
-export function deployHarnessScript(command: string, head = '', _credential: string | null = null, projectCommands: string[] = [], _mode: LoopMode = 'agent', _format = false, ai: AiReviewRender | null = null, envNames: readonly string[] = [], ci = false): string {
-  return `${prelude(command, head, projectCommands, false, ai, false, true, envNames, ci)}
+export function deployHarnessScript(command: string, head = '', _credential: string | null = null, projectCommands: string[] = [], _mode: LoopMode = 'agent', _format = false, ai: AiReviewRender | null = null, envNames: readonly string[] = [], ci = false, net = false): string {
+  return `${prelude(command, head, projectCommands, false, ai, false, true, envNames, ci, net)}
 ${SIGN_IN_CHECK}[ -n "$PR" ] || { echo "::error::no pull request for $ID; refusing to deploy"; exit 1; }
 effective_tier
 evidence_times
@@ -3974,9 +4059,9 @@ fi
  * Step \`deploy\` of the deploy job (trusted): re-checks, then runs the trusted \`deploy\` with FACTORY_DEPLOY_ALLOWED=1
  * and without GH_TOKEN (the deploy command sees only the deploy.secrets environment secrets), then persists deploy.json.
  */
-export function deployStepScript(secretNames: string[] = [], ai: AiReviewRender | null = null, ci = false): string {
+export function deployStepScript(secretNames: string[] = [], ai: AiReviewRender | null = null, ci = false, net = false): string {
   const unset = secretNames.filter((n) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(n)).join(' ');
-  return `${prelude('false', '', [], false, ai)}
+  return `${prelude('false', '', [], false, ai, false, false, [], false, net)}
 ${deployChecks(ci)}tcli checkpoint check --change "$ID" --before deploy --config "$FACTORY_CONFIG"
 if ! deploy_tree_ok; then
   [ -n "$COMMENTED" ] || comment "Factory stopped: the code to deploy differs from the verified commit (a change after verification, or a dirty work tree); nothing was deployed."
@@ -4028,7 +4113,8 @@ export const STEP_SHELL = 'env -u BASH_ENV -u ENV bash --noprofile --norc -eo pi
  * restored (rf_restore), so nothing it writes there (BASH_ENV, LD_PRELOAD, PATH entries, outputs) reaches a later
  * step even when it found the file paths through /proc.
  */
-export function depsScript(cmd: string): string {
+export function depsScript(cmd: string, net = false): string {
+  if (net) return depsNetScript();
   return `set -euo pipefail
 ${TRUSTED_TOOLS}${RUNNER_FILES}# The evidence folder is hidden from the install scripts (I-1; see hide_evidence in the harness steps).
 # A failed move stops the step (set -e) before anything is removed: the live folder is never deleted.
@@ -4058,6 +4144,54 @@ fi
 if [ -e "$EVH/fe" ] || [ -L "$EVH/fe" ]; then mv -T -- "$EVH/fe" factory-evidence; fi
 rmdir -- "$EVH"
 exit "$rc"
+`;
+}
+
+/**
+ * Step `deps` with the network limit on (plan Task 12): the same bracket as above (evidence folder hidden, runner files
+ * restored), but the install is `run-tests --install` as factory-code, on the deps list, with the tree handed to that
+ * account and taken back after its processes are killed. The step loads the prelude (the functions are there), so its
+ * env holds the trusted step's token; the install never sees it (the CLI's child is `sudo -u factory-code env -i`).
+ */
+function depsNetScript(): string {
+  return `${prelude('false', '', [], false, null, false, false, [], false, true)}
+# The evidence folder is hidden from the install scripts (I-1). A failed move stops the step (set -e) before anything is removed.
+EVH="$(mktemp -d "$RUNNER_TEMP/evhold.XXXXXX")"
+if [ -e factory-evidence ] || [ -L factory-evidence ]; then mv -T -- factory-evidence "$EVH/fe"; fi
+chmod 000 "$EVH"
+out_dir
+rf_snap
+net_begin deps
+set +e
+( unset GH_TOKEN GITHUB_TOKEN; tcli run-tests --install --change "$ID" --evidence-dir "$OUT_DIR" --config "$FACTORY_CONFIG" "\${NET_ARGS[@]}" < /dev/null ) &
+pid=$!
+wait "$pid"
+rc=$?
+set -e
+net_end
+tools_dirty
+rf_restore || true
+chmod 700 "$EVH"
+rm -rf -- factory-evidence 2> /dev/null || true
+if [ -e factory-evidence ] || [ -L factory-evidence ]; then
+  echo "::error::could not remove the factory-evidence/ the install created while the evidence folder was hidden; failing closed"
+  exit 1
+fi
+if [ -e "$EVH/fe" ] || [ -L "$EVH/fe" ]; then mv -T -- "$EVH/fe" factory-evidence; fi
+rmdir -- "$EVH"
+net_report "\${STAGE:-run}" deps proxy
+exit "$rc"
+`;
+}
+
+/**
+ * The network limit's set-up step (plan Task 11): accounts, rules and the proxy, before any repository code. It carries
+ * the prelude, which holds the functions, so the lists and the mode arrive in its env (rendered from the protected config;
+ * the config step compares the fingerprint that covers them).
+ */
+export function netSetupScript(): string {
+  return `${prelude('false', '', [], false, null, false, false, [], false, true)}
+net_setup
 `;
 }
 

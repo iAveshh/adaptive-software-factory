@@ -24,6 +24,8 @@ export const CI_OWNED: readonly string[] = [
   'deploy.json', 'test-output.txt', 'test-result.json', 'ai-review.json', 'ai-review-replies.json', 'ai-review-decisions.json', 'ai-review-posted.json',
   // The ticket snapshot (factory run writes it itself at draft-spec, never the agent) and the baseline (CI's).
   'ticket.md', 'baseline.json',
+  // The network record (the workflow's trusted steps write it; a local run has no limit and says so in meta.json).
+  'network.json',
 ];
 const MAX_EVIDENCE = 5 * 1024 * 1024;
 
@@ -149,7 +151,8 @@ export async function protectedViolations(git: Git, worktree: string, start: str
 
 /** The trusted run record: meta.json as before the run plus localRun, and the runs added to cost.json. */
 export function recordRun(e: PreparedEvidence, localRun: { harness: Harness; version: string; model: string | null }, runs: RunCost[]): void {
-  writeEvidence(e.folder, 'meta.json', JSON.stringify({ ...e.meta, localRun }, null, 2));
+  // `network: none`: a member's own machine has no network limit (network design, "Local runs"); the facts never claim one.
+  writeEvidence(e.folder, 'meta.json', JSON.stringify({ ...e.meta, localRun: { ...localRun, network: 'none' } }, null, 2));
   const prior = e.cost === null ? null : parseCost(e.cost);
   writeEvidence(e.folder, 'cost.json', JSON.stringify(addRuns(prior, runs, runs.some((r) => r.costUsd !== null))));
 }

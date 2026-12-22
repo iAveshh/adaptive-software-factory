@@ -6,13 +6,18 @@
 //   BENCH_MODEL    model name, recorded with each trial
 //   BENCH_CEILING_USD  spend ceiling of the whole pass
 //   BENCH_OUT      folder for the results
+// Optional (the CI job `run` of factory-bench's bench.yml sets them; see `saveRun`):
+//   BENCH_FACTORY_COMMIT, BENCH_HARNESS_VERSION   recorded in each trial's run.json for the grade job
+//   HTTPS_PROXY, HTTP_PROXY, NO_PROXY             passed to the agent jobs by name and value (the account's only way out)
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { parse as parseYaml } from 'yaml';
 import { describe, expect, it } from 'vitest';
 import { CLAUDE, root, usePipelineBundle } from '../helpers/workflow-exec-pipeline.js';
 import { realBinFor, wrapperLauncher } from './budget.js';
 import { safeName } from './grade.js';
 import { runPass } from './pass.js';
+import { saveRun } from './save.js';
 import { runTrial } from './trial.js';
 
 usePipelineBundle();
@@ -53,6 +58,11 @@ describe('bench pass', () => {
     const agent = wrapperLauncher(root);
     // The model credential the real binary needs, by name only; nothing else of this environment reaches the agent.
     const credential = Object.fromEntries(['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'].filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
+    const secrets = Object.values(credential).filter((v): v is string => typeof v === 'string');
+    // The proxy is the account's only way out (CI); the agent jobs get its address, nothing else of the network setup.
+    const proxy = Object.fromEntries(['HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'].filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
+    const real = Boolean(process.env['BENCH_REAL_CLAUDE']);
+    const model = process.env['BENCH_MODEL'] ?? '';
     // A planning number for the share of each run, not a limit: the ceiling is checked between trials, so a trial
     // that makes more runs can overshoot it. The low-limit key of the bench account is the only hard stop.
     const RUNS_PER_TRIAL = 6;
@@ -67,8 +77,14 @@ describe('bench pass', () => {
         const ticket = readFileSync(ticketFile, 'utf8');
         const seedDir = join(set, 'seeds', safeName('ticket app', frontMatter(ticket)['app'] ?? ''));
         const yaml = readFileSync(join(seedDir, 'factory.yaml'), 'utf8');
-        const r = runTrial({ seedDir, yaml, ticket, agentBin: agent, maxJobs: 12, approve: 'all', env: { ...credential, BENCH_REAL_CLAUDE: realBin, BENCH_SHARE_USD: shareUsd.toFixed(2) } });
+        const started = Date.now();
+        const r = runTrial({ seedDir, yaml, ticket, agentBin: agent, maxJobs: 12, approve: 'all', env: { ...credential, ...proxy, ...(real && model ? { ANTHROPIC_MODEL: model } : {}), BENCH_REAL_CLAUDE: realBin, BENCH_SHARE_USD: shareUsd.toFixed(2) } });
         writeFileSync(join(out, `${id}-${t}.json`), JSON.stringify({ id, trial: t, stage: r.stage, jobs: r.jobs, ended: r.ended }, null, 2));
+        const aiReview = (parseYaml(yaml) as { aiReview?: { enabled?: boolean } } | null)?.aiReview?.enabled === true;
+        saveRun(out, id, t, r, {
+          model, factoryCommit: process.env['BENCH_FACTORY_COMMIT'] ?? 'unknown', harnessVersion: process.env['BENCH_HARNESS_VERSION'] ?? 'unknown',
+          wallMs: Date.now() - started, reviewer: aiReview ? 'on' : 'off', network: Object.keys(proxy).length > 0 ? 'model-only' : 'open', refusedGh: r.refusedGh,
+        }, secrets);
         return { ended: r.ended, resultFiles: r.resultFiles };
       },
     });
