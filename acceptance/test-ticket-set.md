@@ -37,3 +37,13 @@ Note on T1 (what was seen, 2026-12-20). In this cloud container PID 1 (`/process
 |---|---|---|---|---|---|
 | AT1 | Baseline pass: version 1 set x 3 trials, Haiku (at most 8 USD) | every failure's transcript read | | | |
 | AT2 | Noise pass: same again (at most 8 USD); `bench compare` | no ticket moves, or no comparison is claimed | | | |
+
+## Paid trials on tickets 4, 5 and 10 (seen 2026-12-23)
+
+Sonnet 5.6, licence credential, set version 3, factory ecaa651. The BENCH API key was out of credit. One trial per ticket; the cost is an estimate, a licence run is not billed per token.
+
+| Ticket | Passed | Estimated cost (USD) | factory-bench run |
+|---|---|---|---|
+| 4 | 1 of 1 | 1.26 | 51152909426 |
+| 5 | 1 of 1 | 1.10 | 51150086829 |
+| 10 | 1 of 1 | 1.20 | 51152925966 |

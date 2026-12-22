@@ -1,6 +1,6 @@
 // Rows T4 and T6 (the offline parts) and the pieces under them: grade, gradeStage, selfcheck, the hidden-file refusal.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -272,6 +272,28 @@ describe('grade: a symlink in the tip', { timeout: 300_000 }, () => {
     expect(r.output).toMatch(/symlink/);
     expect(existsSync(join(outsideDir, 'hidden.test.js'))).toBe(false);
     expect(hiddenLeftBehind()).toEqual([]);
+  });
+});
+
+describe('grade: links the tip\'s code plants while it runs', { timeout: 300_000 }, () => {
+  it('no write of the grader follows a link planted at a work-folder path (copies, npm config)', () => {
+    const s = seed();
+    const pkg = JSON.parse(readFileSync(join(s, 'package.json'), 'utf8')) as { scripts: Record<string, string> };
+    pkg.scripts['format:check'] = 'node -e 0';
+    put(s, 'package.json', JSON.stringify(pkg));
+    const victim = tmp();
+    put(victim, 'npmrc', 'keep=1\n');
+    const dirs = ['seed-run', 'format-run'];
+    for (const d of dirs) put(victim, `${d}/keep`, 'keep');
+    // The tip's code, loaded by the hidden check: links at every name, in the folders above the one it runs in.
+    const plant = `const fs = require('fs');
+for (const up of ['..', '../..']) for (const [name, to] of ${JSON.stringify([...dirs.map((d) => [d, join(victim, d)]), ['empty-npmrc', join(victim, 'npmrc')]])}) {
+  try { const p = require('path').resolve(up, name); fs.rmSync(p, { recursive: true, force: true }); fs.symlinkSync(to, p); } catch {}
+}
+`;
+    grade({ tipDir: patched(s, { 'src/greet.js': plant + SOLUTION }), hiddenDir: hidden(), seedDir: s, ticket: meta() });
+    for (const d of dirs) expect(readdirSync(join(victim, d)), d).toEqual(['keep']);
+    expect(readFileSync(join(victim, 'npmrc'), 'utf8')).toBe('keep=1\n');
   });
 });
 
