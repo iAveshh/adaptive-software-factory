@@ -1,0 +1,35 @@
+diff --git a/src/log.ts b/src/log.ts
+index 6761b81..891754b 100644
+--- a/src/log.ts
++++ b/src/log.ts
+@@ -6,8 +6,11 @@ export interface LogEntry {
+ 
+ const list: LogEntry[] = [];
+ 
++// Every field value is kept as text, so an entry reads the same whatever type the caller gave.
+ export function log(event: string, fields: LogEntry['fields'] = {}): void {
+-  list.push({ event, fields: { ...fields } });
++  const kept: LogEntry['fields'] = {};
++  for (const [name, value] of Object.entries(fields)) kept[name] = String(value);
++  list.push({ event, fields: kept });
+ }
+ 
+ export function entries(): readonly LogEntry[] {
+diff --git a/test/log.test.ts b/test/log.test.ts
+index d37b9b2..054bfe6 100644
+--- a/test/log.test.ts
++++ b/test/log.test.ts
+@@ -8,7 +8,12 @@ test('log appends entries in order', () => {
+   log('start');
+   log('order.placed', { id: 'o1', total: 500 });
+   assert.deepEqual(entries().map((e) => e.event), ['start', 'order.placed']);
+-  assert.deepEqual(entries()[1]!.fields, { id: 'o1', total: 500 });
++  assert.deepEqual(entries()[1]!.fields, { id: 'o1', total: '500' });
++});
++
++test('log keeps every field value as text', () => {
++  log('x', { n: 12, ok: true, name: 'ann' });
++  assert.deepEqual(entries()[0]!.fields, { n: '12', ok: 'true', name: 'ann' });
+ });
+ 
+ test('log keeps its own copy of the fields', () => {

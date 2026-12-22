@@ -36,6 +36,7 @@ describe('gate --kind ci: the await-ci comments', () => {
     expect(f.posted[0]!.split('\n')[0]).toBe(`<!-- factory:await-ci ${code} not-started -->`);
     expect(f.posted[0]).toContain('build');
     expect(f.posted[0]).toContain('push an empty commit');
+    expect(f.posted[0]).toContain('A check whose workflow runs only for certain paths never starts when the change touches none of them: leave such a check out of `ci.requiredChecks`.');
     expect(f.posted[0]).toContain('/factory');
     expect(f.posted[0]!.endsWith('cc @amy')).toBe(true);
     expect(await postGate(f.gh, input('missing', [check('build', 'missing')]))).toBe('skipped');
@@ -46,7 +47,7 @@ describe('gate --kind ci: the await-ci comments', () => {
     const f = fake();
     await postGate(f.gh, input('pending', [check('build', 'pending', 'in_progress')], { waitMinutes: 7 }));
     expect(f.posted[0]).toContain(`factory:await-ci ${code} running -->`);
-    expect(f.posted[0]).toContain('still running after 7 minutes');
+    expect(f.posted[0]).toContain('The required checks build have not finished (the factory\'s run waits at most 7 minutes for them). Comment `/factory` when they have finished.');
   });
 
   it('fix-n: the round about to start, the failed checks, posted once per round', async () => {
@@ -67,6 +68,7 @@ describe('gate --kind ci: the await-ci comments', () => {
       expect(f.posted[0]).toContain(`factory:await-ci ${code} failed -->`);
       expect(f.posted[0]).toContain('/factory fix');
       expect(f.posted[0]).toContain('does not try again by itself');
+      expect(f.posted[0]).toContain('Factory-*');
     }
   });
 

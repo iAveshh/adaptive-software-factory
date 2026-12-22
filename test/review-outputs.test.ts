@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openOutput } from '../src/review/outputs.js';
 import { runCheck, startApp, type FetchFn } from '../src/review/e2e.js';
 import { alive } from './helpers/process.js';
@@ -82,13 +82,24 @@ describe('openOutput', () => {
 });
 
 describe('startApp as another account', () => {
-  it('runs `sudo -n -u <account> -- env -i <environment> sh -c ... sh <tree> <cmd>` from /, with no token, and the command unchanged', async () => {
+  it('sudo is found on the step\'s PATH, never on the stack PATH the app gets', async () => {
+    const planted = join(dir, 'planted');
+    mkdirSync(planted);
+    writeFileSync(join(planted, 'sudo'), `#!/bin/sh\ntouch ${join(dir, 'planted-ran')}\n`);
+    chmodSync(join(planted, 'sudo'), 0o755);
+    const stack = env({ FACTORY_STACK_HOME: dir, FACTORY_STACK_PATH: `${planted}:${process.env['PATH']}` });
+    const r = await startApp({ cmd: 'touch up; sleep 30', ready: 'http://localhost:9/', timeoutMs: 5000, cwd: dir, env: stack, fetchImpl: upWhen(join(tree, 'up')), pollMs: 20, other: other() });
+    expect(existsSync(join(dir, 'planted-ran'))).toBe(false);
+    expect(r.ok).toBe(true);
+    if (r.ok) spawnSync('pkill', ['-KILL', '-s', String(r.pid)]);
+  });
+  it('runs `sudo -n -u <account> -- env -i <environment> /bin/sh -c ... sh <tree> <cmd>` from /, with no token, and the command unchanged', async () => {
     const cmd = `printf '%s' "$PWD|it's \\$HOME" > seen; touch up; sleep 30`;
     const r = await startApp({ cmd, ready: 'http://localhost:9/', timeoutMs: 5000, cwd: dir, env: env(), fetchImpl: upWhen(join(tree, 'up')), pollMs: 20, other: other() });
     expect(r.ok).toBe(true);
     const a = calls()[0]!;
     expect(a.slice(0, 6)).toEqual(['-n', '-u', 'factory-code', '--', 'env', '-i']);
-    expect(a.slice(-6)).toEqual(['sh', '-c', 'cd -- "$1" && exec sh -c "$2"', 'sh', tree, cmd]);
+    expect(a.slice(-6)).toEqual(['/bin/sh', '-c', 'cd -- "$1" && exec /bin/sh -c "$2"', 'sh', tree, cmd]);
     expect(a.join('\n')).not.toContain('ghs_canary_token');
     expect(a).toContain(`HOME=${join(rt, 'home-factory-code')}`);
     expect(a).toContain('HTTPS_PROXY=http://127.0.0.1:8899');
@@ -119,7 +130,10 @@ describe('startApp as another account', () => {
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     writeFileSync(log, '');
+    // The check command's `sudo` is the one on the step's own PATH (sudoPath), so the fake goes there.
+    vi.stubEnv('PATH', env()['PATH']!);
     const c = await runCheck('sleep 30 & echo $! > child; sleep 30', tree, env() as Record<string, string>, 1000, other());
+    vi.unstubAllEnvs();
     expect(c.exitCode).toBe(-1);
     expect(c.output).toContain('timed out');
     const kills = calls().filter((a) => a[1] === 'pkill');

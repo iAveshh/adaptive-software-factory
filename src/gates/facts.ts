@@ -5,8 +5,9 @@ import { checkDocument, docOpts } from '../evidence/document.js';
 import { folderDocStandard, type EvidenceFolder } from '../evidence/folder.js';
 import { verifyEvidence } from '../evidence/verify.js';
 import { readCi } from '../checks/read.js';
+import type { CiCommit } from '../checks/state.js';
 import { approverCheck, reviewApproved, type ChecksClient, type GithubClient, type LabelEvent, type Review } from '../github/client.js';
-import { answeredIds, readDecisions, readReplies, readReviewRecord, reviewerOwed, type Decisions, type Replies, type ReviewRecord } from '../review/records.js';
+import { answeredIds, readDecisions, readReplies, readReviewRecord, reviewerOwed, startBlocked, type Decisions, type Replies, type ReviewRecord } from '../review/records.js';
 import { fingerprint, noProgress } from '../review/findings.js';
 import { requiredGates, type AiReviewFacts, type CiFacts, type RunFacts } from './gates.js';
 
@@ -58,7 +59,7 @@ export interface FactsInput {
   /** Trusted: the live ticket differs from the snapshot taken at the spec (Factory-Ticket-Sig); the issue's updatedAt. */
   ticketChangedAt?: string | undefined;
   /** The client's CI: the commits whose CODE SIG is the verified one (newest first), the fix rounds spent, and whether the wait ran. */
-  ci?: { gh: ChecksClient; commits: readonly string[]; rounds: number; waited: boolean } | undefined;
+  ci?: { gh: ChecksClient; commits: readonly (string | CiCommit)[]; rounds: number; waited: boolean } | undefined;
 }
 
 /** The CI fact: absent with ci off; `unknown` (never green) without input, without a commit or when a read fails. */
@@ -106,9 +107,9 @@ async function latestResume(comments: { login: string; at: string }[], isPerson:
 }
 
 /** The AI reviewer's facts from its records, bound to the tip's CODE SIG (`code`; none: nothing counts as reviewed); `rec` is the latest record. */
-function aiReviewFacts(root: string, rec: ReviewRecord | null, code: string | undefined, resumeAt?: string): AiReviewFacts {
+function aiReviewFacts(root: string, rec: ReviewRecord | null, code: string | undefined, resumeAt?: string, resumeBefore?: string): AiReviewFacts {
   // A corrupt replies or decisions record reads as empty: green comes only from the record, so this never makes it green.
-  return rec === null ? aiReviewFactsOf(null, {}, {}, code) : aiReviewFactsOf(rec, readReplies(root) ?? {}, readDecisions(root) ?? {}, code, resumeAt);
+  return rec === null ? aiReviewFactsOf(null, {}, {}, code) : aiReviewFactsOf(rec, readReplies(root) ?? {}, readDecisions(root) ?? {}, code, resumeAt, resumeBefore);
 }
 
 /**
@@ -118,8 +119,9 @@ function aiReviewFacts(root: string, rec: ReviewRecord | null, code: string | un
  * After a dismissal `greenAt` is the later of the record's time, the newest `dismissed.at` and the `at` of the reply
  * of every low closed by a reply; the pause leaves the fingerprints of dismissed findings and of lows closed by a reply
  * out of the history (not rewritten), except one a still open finding also has.
+ * `resumeBefore`: the newest such `/factory` not after the record; the rounds before it are already answered.
  */
-export function aiReviewFactsOf(rec: ReviewRecord | null, replies: Replies, decisions: Decisions, code: string | undefined, resumeAt?: string): AiReviewFacts {
+export function aiReviewFactsOf(rec: ReviewRecord | null, replies: Replies, decisions: Decisions, code: string | undefined, resumeAt?: string, resumeBefore?: string): AiReviewFacts {
   const reviewedCode = rec !== null && code !== undefined && rec.codeSig === code;
   const out: AiReviewFacts = {
     enabled: true, reviewedCode, green: false, repliesNewer: false, onlyDecisionsOpen: false, onlyAnsweredDecisions: false, fixNoop: false,
@@ -153,8 +155,13 @@ export function aiReviewFactsOf(rec: ReviewRecord | null, replies: Replies, deci
   // Dismissed findings and lows closed by a reply do not count as stuck: leave their fingerprints out, unless a still open finding shares one.
   const openPrints = new Set(all.filter((f) => f.status === 'open').map(fingerprint));
   const dismissed = new Set(all.filter((f) => f.dismissed !== undefined || f.closedBy === 'reply').map(fingerprint).filter((x) => !openPrints.has(x)));
-  const seen = dismissed.size === 0 ? rounds : rounds.map((h) => ({ ...h, open: h.open.filter((x) => !dismissed.has(x)), serious: h.serious.filter((x) => !dismissed.has(x)) }));
-  out.paused = !rec.green && noProgress(seen);
+  const stuck = (hs: typeof rec.history): boolean =>
+    noProgress(dismissed.size === 0 ? hs : hs.map((h) => ({ ...h, open: h.open.filter((x) => !dismissed.has(x)), serious: h.serious.filter((x) => !dismissed.has(x)) })));
+  out.paused = !rec.green && stuck(rounds);
+  // A /factory newer than the record empties the window above, so the pause it answers is read from the rounds since
+  // the last /factory before the record.
+  const unanswered = (): typeof rec.history => rec.history.filter((h) => resumeBefore === undefined || ms(h.at) > ms(resumeBefore));
+  if (reviewedCode && !rec.green && startBlocked(rec) && (out.fixNoop || out.paused || (since > ms(rec.at) && stuck(unanswered())))) out.rerunReviewOnResume = true;
   return out;
 }
 
@@ -193,8 +200,11 @@ export async function deriveFacts(o: FactsInput): Promise<RunFacts> {
     const r = o.review;
     if (r !== undefined && rec !== null) {
       const isPerson = approverCheck((l) => r.gh.permission(l));
-      const resumeAt = await latestResume(await r.gh.factoryComments(r.pr), isPerson);
-      ai = aiReviewFacts(o.folder.root, rec, o.code, resumeAt);
+      const comments = await r.gh.factoryComments(r.pr);
+      const resumeAt = await latestResume(comments, isPerson);
+      // Needed only when a newer /factory asks about a record with a start finding.
+      const resumeBefore = ms(resumeAt) > ms(rec.at) && startBlocked(rec) ? await latestResume(comments.filter((c) => ms(c.at) <= ms(rec.at)), isPerson) : undefined;
+      ai = aiReviewFacts(o.folder.root, rec, o.code, resumeAt, resumeBefore);
       ai.overridden = ai.reviewedCode && (await overrideAdded(await r.gh.labelEvents(r.pr), rec, isPerson));
       // A resume asks for one more fix only when it came after the record and after the last fix that did nothing.
       const after = Math.max(ms(rec.at), ms(rec.fixNoop?.at) || 0);

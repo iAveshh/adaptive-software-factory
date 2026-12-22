@@ -1,0 +1,54 @@
+diff --git a/src/checkout.ts b/src/checkout.ts
+new file mode 100644
+index 0000000..8cb9619
+--- /dev/null
++++ b/src/checkout.ts
+@@ -0,0 +1,19 @@
++import type { Cart } from './cart.ts';
++import { placeOrder, type Order } from './orders.ts';
++
++export type Outcome =
++  | { ok: true; order: Order }
++  | { ok: false; reason: 'stock' | 'cart'; message: string };
++
++// Places an order and says how it went. A shortage or an empty cart is an answer;
++// any other error, such as a store fault, is thrown again.
++export async function checkout(owner: string, cart: Cart): Promise<Outcome> {
++  try {
++    return { ok: true, order: await placeOrder(owner, cart) };
++  } catch (e) {
++    const message = (e as Error).message;
++    if (message.startsWith('inventory:')) return { ok: false, reason: 'stock', message };
++    if (message.startsWith('orders:')) return { ok: false, reason: 'cart', message };
++    throw e;
++  }
++}
+diff --git a/test/checkout.test.ts b/test/checkout.test.ts
+new file mode 100644
+index 0000000..9394651
+--- /dev/null
++++ b/test/checkout.test.ts
+@@ -0,0 +1,23 @@
++import assert from 'node:assert/strict';
++import { beforeEach, test } from 'node:test';
++import { checkout } from '../src/checkout.ts';
++import { setStock, stockOf } from '../src/inventory.ts';
++import { reset } from '../src/store.ts';
++
++beforeEach(async () => {
++  reset();
++  await setStock('pen', 10);
++});
++
++test('checkout gives the order that was placed', async () => {
++  const res = await checkout('ann', [{ sku: 'pen', qty: 2, unitCents: 150 }]);
++  assert.equal(res.ok, true);
++  if (res.ok) assert.equal(res.order.totalCents, 300);
++  assert.equal(await stockOf('pen'), 8);
++});
++
++test('checkout answers an empty cart', async () => {
++  const res = await checkout('ann', []);
++  assert.deepEqual(res.ok, false);
++  if (!res.ok) assert.equal(res.reason, 'cart');
++});

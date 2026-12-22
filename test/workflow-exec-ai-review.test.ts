@@ -467,7 +467,7 @@ exec "${join(bin, 'gh-stub')}" "$@"
         const s = scenario('ci-person-fix', 'fake', BUILDER, { STUB_PR: '42', STAGES: 'await-ci,await-ci', CMD_PENDING: 'fix 78', FACTORY_CI: '1' }, { setup, wf: wfAiCi });
         expect(s.run('run')).toBe(0);
         const log = logOf(s);
-        expect(log).toMatch(/cli ci results --repo o\/r --commits [0-9a-f]{40} --out /);
+        expect(log).toMatch(/cli ci results --repo o\/r --commits [0-9a-f]{40}:f --out /);
         expect(log).toContain('SAW-CI-RESULTS');
         expect(log).toContain('Stage: ai-fix');
       });

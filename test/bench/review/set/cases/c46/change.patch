@@ -1,0 +1,63 @@
+diff --git a/src/inventory.ts b/src/inventory.ts
+index 75061d0..1158cb6 100644
+--- a/src/inventory.ts
++++ b/src/inventory.ts
+@@ -2,6 +2,18 @@ import { get, set } from './store.ts';
+ 
+ const key = (sku: string): string => `stock:${sku}`;
+ 
++// A shortage: which sku ran out and how many are left.
++export class StockError extends Error {
++  readonly sku: string;
++  readonly left: number;
++  constructor(sku: string, left: number) {
++    super(`only ${left} of ${sku} left`);
++    this.name = 'StockError';
++    this.sku = sku;
++    this.left = left;
++  }
++}
++
+ export async function stockOf(sku: string): Promise<number> {
+   const v = await get(key(sku));
+   return v === undefined ? 0 : Number(v);
+@@ -14,7 +26,7 @@ export async function setStock(sku: string, qty: number): Promise<void> {
+ // Takes qty out of stock. Throws when there is not enough; stock is then unchanged.
+ export async function reserve(sku: string, qty: number): Promise<void> {
+   const have = await stockOf(sku);
+-  if (have < qty) throw new Error(`inventory: only ${have} of ${sku} left`);
++  if (have < qty) throw new StockError(sku, have);
+   await set(key(sku), String(have - qty));
+ }
+ 
+diff --git a/test/inventory.test.ts b/test/inventory.test.ts
+index 858f2a1..11f9553 100644
+--- a/test/inventory.test.ts
++++ b/test/inventory.test.ts
+@@ -1,6 +1,6 @@
+ import assert from 'node:assert/strict';
+ import { beforeEach, test } from 'node:test';
+-import { release, reserve, setStock, stockOf } from '../src/inventory.ts';
++import { release, reserve, setStock, StockError, stockOf } from '../src/inventory.ts';
+ import { reset } from '../src/store.ts';
+ 
+ beforeEach(() => reset());
+@@ -26,3 +26,18 @@ test('release puts stock back', async () => {
+   await release('pen', 4);
+   assert.equal(await stockOf('pen'), 5);
+ });
++
++test('a shortage is a StockError that names the sku and how many are left', async () => {
++  await setStock('pen', 3);
++  await assert.rejects(reserve('pen', 5), (e: unknown) => {
++    assert.ok(e instanceof StockError);
++    assert.equal(e.sku, 'pen');
++    assert.equal(e.left, 3);
++    return true;
++  });
++});
++
++test('the message of a shortage has no module name', async () => {
++  await setStock('pen', 3);
++  await assert.rejects(reserve('pen', 5), (e: Error) => e.message === 'only 3 of pen left');
++});

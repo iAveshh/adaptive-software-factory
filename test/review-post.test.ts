@@ -145,6 +145,38 @@ describe('answered decisions in the posts (H4)', () => {
     expect(reviewPayload(record({ findings: [], bodyOnly: [d] }), SHA).body).toContain('(fixed) · **◆ DECISION NEEDED** · Hash the IP?');
   });
 
+  it('an OPEN decision a person answered reads ANSWERED and is not counted in the header; unanswered or wrongly bound ones stay NEEDED and counted', () => {
+    const d = dec();
+    const other = dec({ id: 'd2', title: 'Unanswered?' });
+    const wrong = dec({ id: 'd3', title: 'Wrong fingerprint?' });
+    const decisions: Decisions = { ...answeredBy(d), d3: { login: 'bob', at: 't', text: 'x', fingerprint: 'other' } };
+    const p = reviewPayload(record({ findings: [], bodyOnly: [d, other, wrong] }), SHA, new Set(), true, decisions);
+    expect(p.body).toContain('**◆ DECISION ANSWERED by `alice`** · Hash the IP?');
+    expect(p.body).toContain('**◆ DECISION NEEDED** · Unanswered?');
+    expect(p.body).toContain('**◆ DECISION NEEDED** · Wrong fingerprint?');
+    expect(p.body).toContain('2 decision ·');
+    const only = reviewPayload(record({ findings: [], bodyOnly: [d] }), SHA, new Set(), true, answeredBy(d));
+    expect(only.body).toContain('**◆ DECISION ANSWERED by `alice`**');
+    expect(only.body).not.toContain('DECISION NEEDED');
+    expect(only.body).toContain('0 decision ·');
+    expect(reviewPayload(record({ findings: [], bodyOnly: [d] }), SHA).body).toContain('1 decision ·');
+  });
+
+  it('inline=false: an answered open decision with a line keeps its full text and marker in the body (only bodyOnly entries get the one-liner)', () => {
+    const d = dec({ line: 5 });
+    const p = reviewPayload(record({ findings: [d], bodyOnly: [] }), SHA, new Set(), false, answeredBy(d));
+    expect(p.body).toContain('<!-- factory:finding d1 -->');
+    expect(p.body).toContain('Hash the IP?');
+    expect(p.body).not.toContain('DECISION ANSWERED');
+    expect(p.comments).toEqual([]);
+  });
+
+  it('the header counts every decision not answered, closed or open', () => {
+    const d = dec({ status: 'fixed' });
+    expect(reviewPayload(record({ findings: [], bodyOnly: [d] }), SHA).body).toContain('1 decision ·');
+    expect(reviewPayload(record({ findings: [], bodyOnly: [d] }), SHA, new Set(), true, answeredBy(d)).body).toContain('0 decision ·');
+  });
+
   it('ignores an answer whose login is not a plain login, or bound to another decision', () => {
     const d = dec({ status: 'fixed' });
     expect(reviewPayload(record({ findings: [], bodyOnly: [d] }), SHA, new Set(), true, answeredBy(d, 'x y@evil')).body).toContain('(fixed) · **◆ DECISION NEEDED**');
@@ -1128,6 +1160,24 @@ describe('the paused comment (await-ai-review-help)', () => {
     const noop = { ...rec(), fixNoop: { codeSig: CODE, at: 't' } };
     expect(pausedComment(noop, {}, CODE)).toContain('the builder\'s last fix run changed no code and replied to nothing');
     expect(pausedComment(noop, {}, 'b'.repeat(64))).toContain('the same findings stayed open without progress');
+  });
+
+  it('start findings only: says the app could not be tried and offers to run the reviewer again', () => {
+    const start = (id: string) => f({ id, file: 'PR description', line: undefined, title: 'Start failed' });
+    const noop = (ids: string[]) => pausedComment({ ...record({ findings: [], bodyOnly: ids.map(start) }), fixNoop: { codeSig: CODE, at: 't' } }, {}, CODE);
+    const port = noop(['e2e-port-in-use']);
+    expect(port).toContain('The app could not be tried because its port was already in use. Free the port on the machine that runs the review, then comment `/factory`.\n\nWays on:');
+    expect(port).toContain('(2) comment `/factory` to run the reviewer again;');
+    for (const id of ['e2e-app-start', 'e2e-install-failed']) {
+      const body = noop([id]);
+      expect(body).toContain('The app could not be tried. Check the install and the start command, then comment `/factory`.\n\nWays on:');
+      expect(body).toContain('(2) comment `/factory` to run the reviewer again;');
+    }
+    expect(noop(['e2e-app-start', 'criteria-unverified'])).toContain('(2) comment `/factory` to run the reviewer again;');
+    const mixed = pausedComment(record({ findings: [f()], bodyOnly: [start('e2e-port-in-use')] }), {}, CODE);
+    expect(mixed).toContain('have the builder try the open findings once more');
+    expect(mixed).not.toContain('could not be tried');
+    expect(pausedComment(rec(), {}, CODE)).not.toContain('could not be tried');
   });
 
   it('a pause for the reviewer\'s own omissions says so and offers to run the reviewer again', () => {

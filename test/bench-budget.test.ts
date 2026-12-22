@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { costUnknown, readRunResult, realBinFor, share, spentSoFar, wrapperLauncher, WRAPPER } from './bench/budget.js';
+import { costUnknown, MODEL_NAME, readRunResult, realBinFor, share, spentSoFar, wrapperLauncher, WRAPPER } from './bench/budget.js';
 import { runPass } from './bench/pass.js';
 import { runTrial } from './bench/trial.js';
 import { CLAUDE, factoryYaml, root, usePipelineBundle } from './helpers/workflow-exec-pipeline.js';
@@ -41,10 +41,45 @@ const STREAM = [
 
 describe('readRunResult (a stream-json run, the first paid pilot: cost null, turns 0)', () => {
   it('reads the last result line of stream-json output, and the one object of json output', () => {
-    expect(readRunResult(STREAM)).toEqual({ seen: true, cost: 0.4321, turns: 9, subtype: 'success', isError: false, keys: expect.arrayContaining(['type', 'subtype', 'total_cost_usd', 'num_turns']), resultCount: 1, foreignResults: 0 });
+    expect(readRunResult(STREAM)).toEqual({ seen: true, cost: 0.4321, turns: 9, subtype: 'success', isError: false, keys: expect.arrayContaining(['type', 'subtype', 'total_cost_usd', 'num_turns']), resultCount: 1, foreignResults: 0, models: null });
     expect(readRunResult(JSON.stringify({ type: 'result', subtype: 'error_max_turns', is_error: true, num_turns: 3, total_cost_usd: 0.5 }))).toMatchObject({ seen: true, cost: 0.5, turns: 3, subtype: 'error_max_turns', isError: true });
     // The old test shape: an object with a cost and no type.
     expect(readRunResult('{"total_cost_usd":0.25,"num_turns":4}')).toMatchObject({ seen: true, cost: 0.25, turns: 4 });
+  });
+  it('readRunResult reads modelUsage: names and token counts only', () => {
+    const usage = { 'claude-haiku-5-5': { inputTokens: 10, outputTokens: 5, cacheReadInputTokens: 100, cacheCreationInputTokens: 7, costUSD: 0.01, contextWindow: 200000, note: 'x' } };
+    const r = readRunResult(JSON.stringify({ type: 'result', subtype: 'success', num_turns: 2, total_cost_usd: 0.01, modelUsage: usage }));
+    expect(r.models).toEqual([{ model: 'claude-haiku-5-5', inputTokens: 10, outputTokens: 5, cacheReadTokens: 100, cacheWriteTokens: 7, costUsd: 0.01 }]);
+    expect(JSON.stringify(r)).not.toMatch(/contextWindow|note/);
+    // A count that is no whole number 0 or more is 0; a cost that is no number is null; the entries come in key order.
+    const odd = readRunResult(JSON.stringify({ type: 'result', total_cost_usd: 0.2, modelUsage: { b: { inputTokens: -1, outputTokens: 1.5, cacheReadInputTokens: 'x', cacheCreationInputTokens: 3, costUSD: 'x' }, a: { inputTokens: 4 } } }));
+    expect(odd.models).toEqual([
+      { model: 'b', inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 3, costUsd: null },
+      { model: 'a', inputTokens: 4, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: null },
+    ]);
+    // The record of the last counted result gives the models (the same one as turns).
+    const lines = [
+      { type: 'result', num_turns: 1, total_cost_usd: 0.1, modelUsage: { first: { inputTokens: 1 } } },
+      { type: 'result', num_turns: 2, total_cost_usd: 0.2, modelUsage: { second: { inputTokens: 2 } } },
+    ].map((o) => JSON.stringify(o)).join('\n');
+    expect(readRunResult(lines).models?.map((m) => m.model)).toEqual(['second']);
+  });
+  it('readRunResult keeps a model name only when it matches MODEL_NAME', () => {
+    expect(MODEL_NAME.test('claude-sonnet-5-5')).toBe(true);
+    expect(MODEL_NAME.test('claude-opus-5-5[1m]')).toBe(true);
+    expect(MODEL_NAME.test('us.anthropic/claude-x:0@v1')).toBe(true);
+    const entry = { inputTokens: 1 };
+    const bad = readRunResult(JSON.stringify({ type: 'result', total_cost_usd: 0.1, modelUsage: { 'a b': entry, 'x\ny': entry, [`${'a'.repeat(81)}`]: entry, '-lead': entry, ok: entry } }));
+    expect(bad.models?.map((m) => m.model)).toEqual(['ok']);
+    // 80 letters pass; at most 8 entries are kept.
+    expect(readRunResult(JSON.stringify({ type: 'result', modelUsage: { ['a'.repeat(80)]: entry } })).models).toHaveLength(1);
+    const many = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`m${i}`, entry]));
+    expect(readRunResult(JSON.stringify({ type: 'result', modelUsage: many })).models).toHaveLength(8);
+    // No modelUsage object (or a result that is none) gives null.
+    expect(readRunResult(JSON.stringify({ type: 'result', total_cost_usd: 0.1 })).models).toBeNull();
+    expect(readRunResult(JSON.stringify({ type: 'result', modelUsage: [1] })).models).toBeNull();
+    expect(readRunResult(JSON.stringify({ type: 'result', modelUsage: 'x' })).models).toBeNull();
+    expect(readRunResult('not json').models).toBeNull();
   });
   it('an output with no result record: seen false, cost null, and the NAMES of the last object\'s keys, never a value', () => {
     const cut = STREAM.split('\n').slice(0, 2).join('\n');
@@ -58,7 +93,7 @@ describe('readRunResult (a stream-json run, the first paid pilot: cost null, tur
     expect(keys[0]).toBe('ok_name');
     expect(keys).toHaveLength(40);
     expect(keys.join(',')).not.toMatch(/sk-ant|a b/);
-    expect(readRunResult('')).toEqual({ seen: false, cost: null, turns: null, subtype: null, isError: null, keys: null, resultCount: 0, foreignResults: 0 });
+    expect(readRunResult('')).toEqual({ seen: false, cost: null, turns: null, subtype: null, isError: null, keys: null, resultCount: 0, foreignResults: 0, models: null });
     expect(readRunResult('not json\nat all').keys).toBeNull();
   });
   it('several result lines: the cost is the largest (a lower later one never hides a higher), turns and subtype are the last one\'s', () => {

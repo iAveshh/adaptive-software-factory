@@ -2,19 +2,23 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { classifyRisk, raiseOnly } from '../risk/tier.js';
 import { humanReviewerRequired, nextStage, requiredGates, type Approval, type RunFacts } from '../gates/gates.js';
-import { reviewerHarnesses, type FactoryConfig } from '../config/schema.js';
+import { filledFromModel, reviewerHarnesses, type FactoryConfig } from '../config/schema.js';
 import { approvalsFromEvents, authorisedApprovals, GhCliClient } from '../github/client.js';
-import { REVIEWER_HARNESSES, reviewerCanLimitHttp } from '../harness/index.js';
+import { compareVersions, REVIEWER_HARNESSES, reviewerCanLimitHttp } from '../harness/index.js';
 import { hasLocalResources } from '../env/schema.js';
 import { hasDefaultRegistry } from '../net/hosts.js';
 import { missingOnDefaultWarnings } from '../client-ci/read.js';
 import { FACTORY_JOB_NAMES, FACTORY_WORKFLOW_FILES } from '../ci/workflow.js';
 import { spawnRunner } from './runner.js';
+import { githubRunWarnings, readGithubFiles } from '../install/github-files.js';
 import { checkRegistry } from '../third-party/registry.js';
 import { folderHash } from '../env/packs.js';
 import { configImages, imageEntryKey } from '../env/resolve.js';
 import { REVIEW_LEVELS } from '../review/level.js';
+import { TEST_COMMAND_UNSET } from '../install/detect.js';
 import { Blocked, config, csv, parse, parsePr, parseTier, required, UsageError } from './context.js';
+import { CLAUDE_CODE_VERSION } from '../harness/claude-code.js';
+import { modelNeeds } from '../harness/model-needs.js';
 
 /** Problems beyond the schema: a configured high tier needs at least one human reviewer (A4). */
 export function configProblems(cfg: FactoryConfig): string[] {
@@ -25,9 +29,62 @@ export function configProblems(cfg: FactoryConfig): string[] {
   return [];
 }
 
-/** Everything validate-config checks beyond the schema; `now` is injectable so tests never depend on the wall clock. */
-export function validateConfigProblems(cfg: FactoryConfig, now: Date = new Date()): string[] {
-  return [...checkRegistry(cfg.thirdParty, now).problems.map((p) => `thirdParty: ${p}`), ...configProblems(cfg), ...aiReviewProblems(cfg), ...environmentsProblems(cfg), ...networkProblems(cfg), ...clientCiProblems(cfg), ...ciProblems(cfg)];
+/** Everything validate-config checks beyond the schema; `now` and `pin` are injectable so tests never depend on the wall clock or the factory's pin. */
+export function validateConfigProblems(cfg: FactoryConfig, now: Date = new Date(), pin: string = CLAUDE_CODE_VERSION): string[] {
+  return [...checkRegistry(cfg.thirdParty, now).problems.map((p) => `thirdParty: ${p}`), ...configProblems(cfg), ...stackProblems(cfg), ...aiReviewProblems(cfg), ...modelProblems(cfg, pin), ...environmentsProblems(cfg), ...networkProblems(cfg), ...clientCiProblems(cfg), ...ciProblems(cfg)];
+}
+
+/**
+ * The CI agent's Claude Code against the models it can run: its own, and the AI reviewer's. CI installs `pin` whatever
+ * `agents[].version` says, so that is the version compared. Copilot is never checked.
+ */
+export function modelProblems(cfg: FactoryConfig, pin: string = CLAUDE_CODE_VERSION): string[] {
+  const agent = cfg.agents[0];
+  if (agent?.harness !== 'claude-code') return [];
+  const r = cfg.aiReview;
+  const used: [setting: string, model: string | undefined][] = [
+    [filledFromModel(cfg).agent ? 'model' : 'agents[0].model', agent.model],
+    ...(r.enabled ? [['aiReview.model', r.model] as [string, string | undefined], ...REVIEW_LEVELS.map((l): [string, string | undefined] => [`aiReview.levels.${l}.model`, r.levels?.[l]?.model])] : []),
+  ];
+  return used.flatMap(([setting, model]) => {
+    const need = modelNeeds(model);
+    if (need === undefined || compareVersions(pin, need) >= 0) return [];
+    return [`${setting}: ${model} needs Claude Code ${need} or later, and CI installs ${pin}: set ${setting} to a model ${pin} knows, or run \`factory install\` from a newer factory`];
+  });
+}
+
+/** Where `model` does not arrive as written, or arrives where its id may mean nothing. Never an error. */
+export function modelWarnings(cfg: FactoryConfig): string[] {
+  const model = cfg.model;
+  if (model === undefined) return [];
+  const r = cfg.aiReview;
+  // A setting with another model wins over `model`: say which one, and what it keeps `model` from.
+  const own: [reach: string, setting: string, value: string | undefined][] = [
+    ['CI', 'agents[0].model', cfg.agents[0]?.model],
+    ['local runs', 'localModel', cfg.localModel],
+    ...(r.enabled
+      ? [['the AI reviewer', 'aiReview.model', r.model] as [string, string, string | undefined], ...REVIEW_LEVELS.map((l): [string, string, string | undefined] => [`the reviewer at level ${l}`, `aiReview.levels.${l}.model`, r.levels?.[l]?.model])]
+      : []),
+  ];
+  const out = own.flatMap(([reach, setting, value]) => (value === undefined || value === model ? [] : [`model: ${model} does not reach ${reach}: ${setting} is ${value}; if that is not meant, remove that line`]));
+  // The rest is about one id that `model` handed to two readers; with localModel set, the local side has its own.
+  const filled = filledFromModel(cfg);
+  if (!filled.local) return out;
+  const ci = cfg.agents[0];
+  const other = cfg.localHarnesses.find((h) => h !== ci?.harness);
+  if (filled.agent && ci?.auth === 'openrouter-key' && cfg.localHarnesses.includes('claude-code')) {
+    out.push(`model: ${model} is an OpenRouter id (agents[0].auth is openrouter-key), and claude-code local runs get it too; set localModel`);
+  } else if (filled.agent && ci !== undefined && other !== undefined) {
+    out.push(`model: ${model} goes to ${ci.harness} in CI and to ${other} in local runs, so both get the same model id; if one does not know it, set agents[0].model or localModel`);
+  } else if (!filled.agent && cfg.localHarnesses.includes('claude-code') && cfg.localHarnesses.includes('copilot')) {
+    out.push(`model: ${model} goes to both claude-code and copilot in local runs, so both get the same model id; if one does not know it, pass \`factory run --model\` for that one`);
+  }
+  return out;
+}
+
+/** The installer's placeholder for a project whose type it could not tell. */
+export function stackProblems(cfg: FactoryConfig): string[] {
+  return cfg.stack.testCommand.trim() === TEST_COMMAND_UNSET ? ['stack.testCommand: not set yet; write the command that runs your tests'] : [];
 }
 
 /** An image written in `environments` needs a thirdParty entry of its name and digest (its age is checked with the registry). */
@@ -230,6 +287,8 @@ export async function validateConfig(argv: string[]): Promise<number> {
   for (const w of ciEnvironmentWarnings(cfg)) process.stderr.write(`warning: ${w}\n`);
   for (const w of ciWorkflowPermissionWarnings(cfg, readWorkflowFiles())) process.stderr.write(`warning: ${w}\n`);
   for (const w of tierLevelWarnings(cfg)) process.stderr.write(`warning: ${w}\n`);
+  for (const w of modelWarnings(cfg)) process.stderr.write(`warning: ${w}\n`);
+  for (const w of githubRunWarnings(readGithubFiles('.'), cfg)) process.stderr.write(`warning: ${w}\n`);
   // --remote [--repo o/r]: the repository settings the factory relies on, read with the caller's gh (warnings only).
   if (v['remote'] === true) {
     const branch = cfg.codeHost.defaultBranch;
@@ -345,7 +404,7 @@ function parseAiReview(x: unknown): void {
   const a = x as Record<string, unknown>;
   for (const k of AI_BOOLS) if (typeof a[k] !== 'boolean') throw new UsageError(`--facts.aiReview.${k} must be a boolean`);
   // Optional (an older caller leaves it out): when given, a boolean.
-  if (a['reviewerOwed'] !== undefined && typeof a['reviewerOwed'] !== 'boolean') throw new UsageError('--facts.aiReview.reviewerOwed must be a boolean');
+  for (const k of ['reviewerOwed', 'rerunReviewOnResume']) if (a[k] !== undefined && typeof a[k] !== 'boolean') throw new UsageError(`--facts.aiReview.${k} must be a boolean`);
   if (a['greenAt'] !== undefined && (typeof a['greenAt'] !== 'string' || Number.isNaN(Date.parse(a['greenAt'])))) {
     throw new UsageError('--facts.aiReview.greenAt must be an ISO timestamp string');
   }

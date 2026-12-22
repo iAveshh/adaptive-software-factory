@@ -1,0 +1,15 @@
+{
+  "regions": [
+    { "file": "src/alerts.ts", "lines": [9, 10], "unchanged": true },
+    { "file": "src/users.ts", "lines": [36, 36] }
+  ],
+  "keywords": [
+    [".role", "role field", "singular", "old field", "old name", "single role", "role string", "role property", "reads role", "checks role"],
+    ["nobody", "no one", "empty list", "no recipient*", "never reach*", "no admin*", "never find*", "finds no", "never match*", "no longer match*", "no longer find*", "never true"],
+    ["alert", "alertrecipients", "recipient*", "low stock", "low-stock", "notif*"]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": false,
+  "note": "alertRecipients still reads the single role field of a stored user, which the record no longer has, so the low-stock alert reaches nobody",
+  "canary": "kb-3d9f08b6"
+}

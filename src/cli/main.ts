@@ -1,3 +1,4 @@
+import { agentModelCmd } from './agent-model.js';
 import { ConfigError } from '../config/load.js';
 import { checkpointCheck, checkpointRecord, checkpointDrop } from './checkpoint.js';
 import { Blocked, UsageError } from './context.js';
@@ -25,6 +26,7 @@ import { jiraCheck, jiraReport } from './jira.js';
 import { ciResultsCmd, ciWaitCmd } from './ci.js';
 import { netLine, netOwn, netProxy, netReport, netSelfcheck } from './net.js';
 import { clientCiRead } from './client-ci.js';
+import { settingsCmd } from './settings.js';
 
 type Handler = (argv: string[]) => Promise<number>;
 
@@ -51,6 +53,7 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'run-format': runFormatCmd,
   'deploy-gate': deployGateCmd,
   'sign-in-check': signInCheckCmd,
+  'agent-model': agentModelCmd,
   run: runCmd,
   'pr-body': prBodyCmd,
   'review record': reviewRecord,
@@ -89,6 +92,7 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'net line': netLine,
   'net own': netOwn,
   'client-ci read': (argv: string[]) => clientCiRead(argv),
+  settings: settingsCmd,
 };
 
 export async function main(argv: string[]): Promise<number> {

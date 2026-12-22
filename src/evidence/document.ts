@@ -8,8 +8,11 @@ export const SPEC_HEADINGS: readonly string[] = [
 ];
 export const PR_HEADINGS: readonly string[] = ['Why', 'What changed', 'How verified', 'Risk and rollback', 'Out of scope'];
 
+/** pr.md may end with this section: the answers to the project's pull-request template. */
+const PR_TEMPLATE = 'Project template';
+
 /** Sections that may say "None". */
-const OPTIONAL: ReadonlySet<string> = new Set(['Assumptions', 'Open questions', 'Out of scope']);
+const OPTIONAL: ReadonlySet<string> = new Set(['Assumptions', 'Open questions', 'Out of scope', PR_TEMPLATE]);
 const FILLER = /^(n\/a|na|none|-|tbd|_no response_|(?:\.\s*){3,}|…+)$/;
 
 const isFiller = (body: string): boolean => {
@@ -148,7 +151,7 @@ export function checkDocument(kind: DocKind, text: string, opts: { jiraKey?: str
   }
   const seen = new Set<string>();
   for (const s of sections) {
-    if (!required.includes(s.name)) problems.push(`unknown section: ${s.name}`);
+    if (!required.includes(s.name) && !(kind === 'pr' && s.name === PR_TEMPLATE)) problems.push(`unknown section: ${s.name}`);
     else if (seen.has(s.name)) problems.push(`section out of order: ${s.name}`);
     seen.add(s.name);
   }
@@ -164,5 +167,8 @@ export function checkDocument(kind: DocKind, text: string, opts: { jiraKey?: str
     else last = at;
     if (!OPTIONAL.has(name) && isFiller(sections[at]!.body)) problems.push(`empty section: ${name}`);
   }
+  // The one optional section comes after all the required ones.
+  const template = kind === 'pr' ? sections.findIndex((s) => s.name === PR_TEMPLATE) : -1;
+  if (template >= 0 && template < last) problems.push(`section out of order: ${PR_TEMPLATE}`);
   return problems;
 }

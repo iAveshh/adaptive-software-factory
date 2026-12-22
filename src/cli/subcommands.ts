@@ -21,6 +21,7 @@ export const SUBCOMMANDS = [
   'run-format',
   'deploy-gate',
   'sign-in-check',
+  'agent-model',
   'run',
   'pr-body',
   'review record',
@@ -59,5 +60,6 @@ export const SUBCOMMANDS = [
   'net line',
   'net own',
   'client-ci read',
+  'settings',
 ] as const;
 export type Subcommand = (typeof SUBCOMMANDS)[number];

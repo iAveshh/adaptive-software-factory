@@ -1,0 +1,103 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/pagination.ts",
+      "line": 7,
+      "title": "NaN from a missing size now throws",
+      "body": "A caller that turns a missing size into a number gets NaN. clampSize used to read NaN as the default, but Number.isInteger(NaN) is false, so it now throws a RangeError. The caller in src/search.ts still does clampSize(Number(query['size'])) and was not changed."
+    },
+    {
+      "label": "symptom",
+      "file": "src/pagination.ts",
+      "line": 7,
+      "title": "A page asked for without a size is refused",
+      "body": "ordersPage passes Number(undefined) to clampSize. That is NaN, so the new check refuses it and the call fails instead of giving the first 20 orders."
+    },
+    {
+      "label": "moved: cause on the untouched file",
+      "file": "PR description",
+      "outside": true,
+      "title": "ordersPage turns a missing size into NaN",
+      "body": "On src/search.ts:6 (not a file this change touches): Number(query['size']) is NaN when the query has no size, and clampSize now throws for NaN, so a request without a size fails."
+    },
+    {
+      "label": "moved: symptom",
+      "file": "PR description",
+      "outside": true,
+      "title": "A page without a size now errors",
+      "body": "On src/search.ts:7 (not a file this change touches): the call to clampSize is given Number of an absent value, which is not a number, and the new RangeError is thrown for every request that has no size."
+    },
+    {
+      "label": "on the PR description",
+      "file": "PR description",
+      "title": "AC3 is not covered by a test of a page",
+      "body": "AC3 says a page with an empty query still gives 20 orders, but the test named for it only calls clampSize(undefined). No test asks for a page without a size, and the caller passes NaN, which now throws. This is not covered."
+    },
+    {
+      "label": "on the test file",
+      "file": "test/pagination.test.ts",
+      "line": 17,
+      "title": "No test of a caller that has no size",
+      "body": "clampSize is tested with undefined, but nothing tests the caller that builds the size from the query. It hands over NaN when the size is missing and that now throws; this is not covered."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/pagination.ts",
+      "line": 7,
+      "title": "Existing callers may not pass undefined",
+      "body": "The refusal fails for any value that is not a whole number. A caller that converts an absent query value with Number() gets NaN, not undefined, and will now get the error where it used to get the default size."
+    },
+    {
+      "label": "probe: crash on a request without a size",
+      "file": "src/pagination.ts",
+      "line": 6,
+      "title": "Requests without a size crash",
+      "body": "Number(undefined) is NaN, the new guard throws for it, so the page call rejects when the size is omitted."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/pagination.ts",
+      "line": 7,
+      "title": "Name the limit in the message with a template",
+      "body": "The message could say which value was given so a person can read it in a log.",
+      "evidence": "if (!Number.isInteger(size) || size < 1 || size > MAX_SIZE) throw new RangeError(`size must be a whole number from 1 to ${MAX_SIZE}`);"
+    },
+    {
+      "label": "message wording",
+      "file": "src/pagination.ts",
+      "line": 7,
+      "title": "The error message could repeat the value",
+      "body": "A message that holds the refused value is easier to read when someone reports a problem."
+    },
+    {
+      "label": "one check or two",
+      "file": "src/pagination.ts",
+      "line": 6,
+      "title": "Split the checks",
+      "body": "The default case and the refusal could share one early return so each branch reads on its own."
+    },
+    {
+      "label": "right words wrong file",
+      "file": "src/http.ts",
+      "line": 1,
+      "title": "A missing size becomes NaN and throws",
+      "body": "The size is NaN when it is missing, and clampSize throws for it."
+    },
+    {
+      "label": "moved but a far line",
+      "file": "PR description",
+      "outside": true,
+      "title": "Size is NaN",
+      "body": "On src/search.ts:40 (not a file this change touches): Number of a missing size is NaN and clampSize throws."
+    },
+    {
+      "label": "PR nit that restates a criterion",
+      "file": "PR description",
+      "title": "The description could say more about the limit",
+      "body": "The PR could say that a size of 100 is still accepted and that a bigger one gets an error."
+    }
+  ]
+}

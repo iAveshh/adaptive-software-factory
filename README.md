@@ -62,7 +62,7 @@ Every change gets a tier from the paths it touches and its labels. The agent can
 | `.github/workflows/factory.yml` | the generated workflow |
 | `.claude/`, or `.github/skills` and `.github/agents` | the stage instructions and reviewer, for Claude Code or Copilot |
 | `.github/ISSUE_TEMPLATE/factory-change.yml` | the ticket form (Jira field only when `jira` is set) |
-| `AGENTS.md`, `.github/CODEOWNERS` | a managed block is added; your own content is kept (`CODEOWNERS` only with `--owner`) |
+| `AGENTS.md`, `CODEOWNERS` | a managed block is added; your own content is kept (`CODEOWNERS` only with `--owner`, in the file GitHub already reads: `.github/`, the root or `docs/`) |
 | `CLAUDE.md` (Claude Code) or `.github/copilot-instructions.md` (Copilot) | one line pointing at `AGENTS.md` is added; your own content is kept |
 
 ## Quick start
@@ -109,7 +109,7 @@ node .factory/factory.mjs validate-config
 
 It prints `ok` when the file is complete.
 
-The stack commands, the agent and the sign-in are written into the workflow. **After changing any of them, run the install command again.** The installer reads your default branch from `origin`; if it warns that it could not, pass `--default-branch`.
+The stack commands, the agent and the sign-in are written into the workflow. **After changing any of them, run the install again** (`--target <client-repo>` is enough). One exception: with Claude Code, a changed `model` needs no re-install. The installer reads your default branch from `origin`; if it warns that it could not, pass `--default-branch`.
 
 If your project uses Prettier, the installer adds its files to `.prettierignore`. If it uses ESLint, add `.factory/**` to the ignores yourself.
 
@@ -134,9 +134,12 @@ In the repository settings:
 - **Branches:** protect the default branch (require code-owner review, block direct pushes).
 - **Environments:** create the one named in `deploy.environment` and add required reviewers.
 
-The full procedure, including pinning the actions to commit SHAs: [`docs/onboarding.md`](docs/onboarding.md).
+The full procedure, including the action pins: [`docs/onboarding.md`](docs/onboarding.md).
 
 ## Configuration
+
+Every setting, its default and where it lives (also secrets, labels and repository settings): [`docs/settings.md`](docs/settings.md).
+To see what your project set and what it still needs: `node .factory/factory.mjs settings --remote --repo <owner>/<repo>`.
 
 A complete `factory.yaml` for a TypeScript project:
 
@@ -173,7 +176,7 @@ tiers:
 - `installCommand`, `testCommand` and `buildCommand` must be plain commands, without `;`, `|`, `&`, `$` or redirects.
 - The agent can run exactly those project commands. If you want it to type-check, make that part of the test or build command. It cannot run your formatter, so your own CI is what checks formatting.
 - A project that must build before it tests needs one script that does both.
-- Other languages: the commands are yours, but only a TypeScript project has been tried.
+- Other languages: Python, Go, Rust, Java (Maven) and .NET install and test on GitHub's runner by configuration alone (`acceptance/portability.md`). A whole ticket has only been run on a TypeScript project. Ruby is not supported yet.
 
 ### Agents and sign-ins
 
@@ -187,7 +190,7 @@ tiers:
 | `copilot-licence` | Copilot CLI | `COPILOT_GITHUB_TOKEN` | token with only "Copilot Requests" |
 | `copilot-org` | Copilot CLI | none | billed to the organisation |
 
-Copilot also needs `version` (the exact CLI version you tested). After changing the agent or sign-in, run the install again and commit the workflow.
+Copilot also needs `version` (the exact CLI version you tested). After changing the agent or sign-in, run the install again (`--target <client-repo>` is enough) and commit the workflow. With Claude Code, a changed `model` alone needs no re-install.
 
 A personal licence token stored as a repository secret pays for **every** run on that repository, whoever opened the ticket. For a team, use an API key or `copilot-org`.
 
@@ -289,7 +292,7 @@ Full trust model: [`docs/workflow.md`](docs/workflow.md).
 
 Each run logs what the agent said and what it was denied.
 
-**Updating:** pull this repository, `npm run bundle`, and run the same install command again. Files you edited are skipped with a warning. Then merge the default branch into any change that is still open.
+**Updating:** pull this repository, `npm run bundle`, and run `node dist/factory.mjs install --target <client-repo>`. You do not repeat the other flags. Files you edited are skipped with a warning. Then merge the default branch into any change that is still open.
 
 ## Development
 

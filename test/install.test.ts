@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parse } from 'yaml';
@@ -10,8 +10,14 @@ import { PRELUDE_CORE, PRELUDE_SHA256 } from '../src/ci/script.js';
 import { createHash } from 'node:crypto';
 import { ConfigError, loadConfig } from '../src/config/load.js';
 import { getAdapter } from '../src/harness/index.js';
-import { addProfile, installFactory } from '../src/install/install.js';
+import { addProfile, installFactory, keptShaPins } from '../src/install/install.js';
 import { freshRegistry } from './helpers/fresh-fixture.js';
+
+// One invented model that no Claude Code pin reaches, so install's model problem can be seen; every other id as is.
+vi.mock('../src/harness/model-needs.js', async (original) => {
+  const real = await original<typeof import('../src/harness/model-needs.js')>();
+  return { modelNeeds: (m: string | undefined) => (m === 'claude-test-too-new' ? '99.0.0' : real.modelNeeds(m)) };
+});
 
 const CORE = resolve('core');
 let tmp: string;
@@ -24,6 +30,9 @@ function repo(name: string): string {
   return d;
 }
 const read = (d: string, p: string): string => readFileSync(join(d, p), 'utf8');
+/** The reviewed SHAs the factory ships: what an install renders when nobody chose others. */
+const SHIPPED = (JSON.parse(readFileSync(resolve('core/action-pins.json'), 'utf8')) as { pins: Record<string, string> }).pins;
+const [CO, NODE, UPLOAD] = [SHIPPED['actions/checkout@v7']!, SHIPPED['actions/setup-node@v7']!, SHIPPED['actions/upload-artifact@v7']!];
 const base = (target: string) => ({ target, harness: 'claude-code' as const, client: 'acme', cliPath: cli, registryPath: registry });
 
 beforeAll(() => {
@@ -55,11 +64,11 @@ describe('installFactory: fresh repo', () => {
     expect(JSON.parse(read(d, '.factory/MANIFEST.json')).thirdParty.map((e: { name: string }) => e.name)).toEqual(['zod', 'yaml', 'picomatch']);
     expect(read(d, 'factory.yaml')).toContain('# TODO');
     // The format command is offered commented out: without it the factory formats nothing.
-    expect(read(d, 'factory.yaml')).toContain("  # formatCommand: npm run format   # optional: the factory formats the agent's changes with it\n");
+    expect(read(d, 'factory.yaml')).toContain("  # formatCommand: <your command>   # optional: the factory formats the agent's changes with it\n");
     expect(cfg.stack.formatCommand).toBeUndefined();
     expect(readFileSync(join(d, '.factory/factory.mjs')).equals(readFileSync(cli))).toBe(true);
     expect(statSync(join(d, '.factory/factory.mjs')).mode & 0o111).not.toBe(0);
-    expect(read(d, '.github/workflows/factory.yml')).toBe(renderWorkflow(cfg, getAdapter('claude-code')));
+    expect(read(d, '.github/workflows/factory.yml')).toBe(renderWorkflow(cfg, getAdapter('claude-code'), { pins: SHIPPED }));
     // The trusted steps' shared prelude: the file the workflow loads, with the sha256 rendered into it.
     expect(read(d, '.factory/prelude.sh')).toBe(PRELUDE_CORE);
     expect(read(d, '.github/workflows/factory.yml')).toContain(PRELUDE_SHA256);
@@ -68,7 +77,7 @@ describe('installFactory: fresh repo', () => {
     expect(parse(read(d, '.github/workflows/factory.yml')).name).toBe('factory');
     expect(read(d, 'AGENTS.md')).toContain('<!-- BEGIN adaptive-factory -->');
     expect(read(d, '.github/CODEOWNERS')).toContain('/.factory/ @acme/security');
-    expect(r.warnings.join('\n')).toContain('pinned by tag');
+    expect(r.warnings.join('\n')).not.toContain('pinned by tag');
     expect(r.warnings.join('\n')).not.toContain('CODEOWNERS');
   });
 
@@ -80,7 +89,7 @@ describe('installFactory: fresh repo', () => {
     const m = read(a, '.factory/MANIFEST.json');
     expect(m).toBe(read(b, '.factory/MANIFEST.json'));
     const j = JSON.parse(m);
-    expect(Object.keys(j)).toEqual(['cliSha256', 'factoryVersion', 'files', 'harness', 'thirdParty']);
+    expect(Object.keys(j)).toEqual(['cliSha256', 'factoryVersion', 'files', 'harness', 'pins', 'thirdParty', 'workflowActions', 'writtenPins']);
     expect(Object.keys(j.files)).toContain('.github/workflows/factory.yml');
     expect(m).not.toMatch(/\d{4}-\d{2}-\d{2}T/);
   });
@@ -117,7 +126,7 @@ describe('installFactory: existing client files', () => {
     installFactory(base(d));
     const edited = read(d, 'factory.yaml').replace('client: "acme"', 'client: "edited"');
     writeFileSync(join(d, 'factory.yaml'), edited);
-    const r = installFactory(base(d));
+    const r = installFactory({ ...base(d), client: 'edited' });
     expect(read(d, 'factory.yaml')).toBe(edited);
     expect(r.unchanged).toContain('factory.yaml');
   });
@@ -152,6 +161,28 @@ describe('installFactory: existing client files', () => {
     expect(s.hooks.Stop).toHaveLength(2);
     expect(s.hooks.Stop[1].hooks[0].command).toBe('node .factory/factory.mjs hook stop');
     expect(s.hooks.PreToolUse).toHaveLength(1);
+  });
+
+  it('advisor.model in factory.yaml replaces the one in settings.json, and the change is listed', () => {
+    const d = repo('advisor-model');
+    installFactory(base(d));
+    const setModel = (model: string): void => {
+      const cfg = read(d, 'factory.yaml').replace(/^advisor:\n  enabled: true\n(  model: .*\n)?/m, `advisor:\n  enabled: true\n  model: ${model}\n`);
+      writeFileSync(join(d, 'factory.yaml'), cfg);
+    };
+    const settings = () => JSON.parse(read(d, '.claude/settings.json'));
+    const warning = '.claude/settings.json: advisorModel changed from "opus" to "sonnet" (advisor.model in factory.yaml)';
+    setModel('opus');
+    installFactory(base(d));
+    expect(settings().advisorModel).toBe('opus');
+    setModel('sonnet');
+    const changed = installFactory(base(d));
+    expect(settings().advisorModel).toBe('sonnet');
+    expect(changed.warnings).toContain(warning);
+    expect(changed.written).toContain('.claude/settings.json');
+    const again = installFactory(base(d));
+    expect(again.unchanged).toContain('.claude/settings.json');
+    expect(again.warnings.join('\n')).not.toContain('advisorModel');
   });
 
   it('refuses corrupt settings.json and touches nothing', () => {
@@ -352,9 +383,53 @@ describe('installFactory: review round 1', () => {
     const again = installFactory({ ...base(d), pins });
     expect(again.skipped).toEqual([]);
     expect(again.written).toEqual([]);
-    const partial = installFactory({ ...base(repo('pins2')), pins: { 'actions/checkout@v7': sha('a') } });
-    expect(partial.warnings.join('\n')).toContain('actions/setup-node@v7');
-    expect(partial.warnings.join('\n')).not.toContain('actions/checkout@v7');
+    const two = repo('pins2');
+    const partial = installFactory({ ...base(two), pins: { 'actions/checkout@v7': sha('a') } });
+    expect(partial.warnings.join('\n')).not.toContain('pinned by tag');
+    expect(read(two, '.github/workflows/factory.yml')).toContain(`actions/checkout@${sha('a')}`);
+    expect(read(two, '.github/workflows/factory.yml')).toContain(`actions/setup-node@${NODE}`);
+  });
+
+  it('warns about the tag-pinned actions of this workflow only: a tool action when its tool is declared', () => {
+    const d = repo('pins3');
+    const WF = '.github/workflows/factory.yml';
+    const plain = installFactory(base(d)).warnings.join('\n');
+    expect(plain).not.toContain('actions/setup-python');
+    const p = join(d, 'factory.yaml');
+    writeFileSync(p, readFileSync(p, 'utf8').replace(/^stack:\n/m, 'stack:\n  tools:\n    python: "3.12"\n'));
+    const r = installFactory(base(d));
+    expect(r.warnings.join('\n')).not.toContain('pinned by tag');
+    expect(read(d, WF)).toContain(`actions/setup-python@${SHIPPED['actions/setup-python@v7']}`);
+    // A locally edited workflow that names the actions by tag is kept: the warning names those it uses.
+    writeFileSync(join(d, WF), `${read(d, WF).replace(/@[0-9a-f]{40}/g, (_m) => '@v0')}# mine\n`);
+    const kept = installFactory(base(d));
+    expect(kept.skipped).toEqual([WF]);
+    const tags = kept.warnings.find((w) => w.includes('pinned by tag'))!;
+    expect(tags).toContain('actions/setup-python@v0');
+    expect(tags).not.toContain('actions/setup-java');
+  });
+
+  it('stack.tools: every setup action is pinned to its reviewed SHA by default, and a re-install keeps the SHAs', () => {
+    const d = repo('pins-tools');
+    const WF = '.github/workflows/factory.yml';
+    installFactory(base(d));
+    const p = join(d, 'factory.yaml');
+    writeFileSync(p, readFileSync(p, 'utf8').replace(/^stack:\n/m, 'stack:\n  tools:\n    node: "24"\n    python: "3.12"\n    java: "21"\n    go: "1.24"\n    dotnet: "8.0.x"\n'));
+    const bare = { target: d, cliPath: cli, registryPath: registry };
+    const r = installFactory(bare);
+    const uses = (): string[] => [...read(d, WF).matchAll(/^\s*(?:- )?uses:\s+(\S+)/gm)].map((m) => m[1]!);
+    const reviewed = Object.entries(SHIPPED).map(([ref, sha]) => `${ref.slice(0, ref.indexOf('@'))}@${sha}`);
+    expect([...new Set(uses())].sort()).toEqual([...reviewed].sort());
+    expect(r.warnings.join('\n')).not.toContain('pinned by tag');
+    const rendered = read(d, WF);
+    expect(installFactory(bare).written).toEqual([]);
+    expect(read(d, WF)).toBe(rendered);
+    // A bumped SHA of a setup action stays, as for the others.
+    const bumped = 'd'.repeat(40);
+    writeFileSync(join(d, WF), rendered.replaceAll(SHIPPED['actions/setup-python@v7']!, bumped));
+    const again = installFactory(bare);
+    expect(uses()).toContain(`actions/setup-python@${bumped}`);
+    expect(again.warnings.join('\n')).toContain(`the pinned version of actions/setup-python (${bumped}) was kept`);
   });
 
   it('refuses malformed pins', () => {
@@ -469,14 +544,15 @@ describe('installFactory: sign-in (--auth, --model)', () => {
     expect(r.warnings.join('\n')).toContain(LICENCE);
     expect(r.next.join('\n')).toContain('gh secret set CLAUDE_CODE_OAUTH_TOKEN');
     expect(r.next.join('\n')).not.toContain('ANTHROPIC_API_KEY');
-    expect(read(d, '.github/workflows/factory.yml')).toBe(renderWorkflow(cfg, getAdapter('claude-code')));
+    expect(read(d, '.github/workflows/factory.yml')).toBe(renderWorkflow(cfg, getAdapter('claude-code'), { pins: SHIPPED }));
     expect(read(d, '.github/workflows/factory.yml')).toContain('CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}');
   });
-  it('--model reaches the agents entry and the workflow', () => {
+  it('--model reaches the agents entry; the workflow reads it when a run starts (claude-code)', () => {
     const d = repo('auth-model');
     const r = installFactory({ ...base(d), auth: 'openrouter-key', model: 'anthropic/claude-sonnet-4.5' });
     expect(loadConfig(join(d, 'factory.yaml')).agents).toEqual([{ harness: 'claude-code', auth: 'openrouter-key', model: 'anthropic/claude-sonnet-4.5' }]);
-    expect(read(d, '.github/workflows/factory.yml')).toContain('--model anthropic/claude-sonnet-4.5');
+    expect(read(d, '.github/workflows/factory.yml')).toContain('${AGENT_MODEL:+--model "$AGENT_MODEL"}');
+    expect(read(d, '.github/workflows/factory.yml')).not.toContain('anthropic/claude-sonnet-4.5');
     expect(r.next.join('\n')).toContain('gh secret set OPENROUTER_API_KEY');
   });
   it('copilot-org needs no secret: the next step names none', () => {
@@ -487,6 +563,59 @@ describe('installFactory: sign-in (--auth, --model)', () => {
     expect(r.next.join('\n')).toMatch(/no secret/);
     expect(read(d, '.github/workflows/factory.yml')).toContain('copilot-requests: write');
   });
+  it('--model writes the top-level model, which reaches the agent and local runs', () => {
+    const d = repo('top-model');
+    installFactory({ ...base(d), model: 'claude-sonnet-5-6' });
+    const text = read(d, 'factory.yaml');
+    expect(text).toMatch(/^model: "claude-sonnet-5-6"/m);
+    expect(text).not.toMatch(/^ {4}model:/m);
+    const c = loadConfig(join(d, 'factory.yaml'));
+    expect(c.agents[0]!.model).toBe('claude-sonnet-5-6');
+    expect(c.localModel).toBe('claude-sonnet-5-6');
+    // The workflow reads the model when a run starts; no id is written into it.
+    const workflow = read(d, '.github/workflows/factory.yml');
+    expect(workflow).toContain('${AGENT_MODEL:+--model "$AGENT_MODEL"}');
+    expect(workflow).not.toContain('claude-sonnet-5-6');
+    // Re-installing with the same flag is accepted.
+    expect(() => installFactory({ ...base(d), model: 'claude-sonnet-5-6' })).not.toThrow();
+  });
+
+  it('without --model the scaffold shows model as a commented line', () => {
+    const d = repo('no-model');
+    installFactory(base(d));
+    expect(read(d, 'factory.yaml')).toMatch(/^# model: <model id> /m);
+    expect(loadConfig(join(d, 'factory.yaml')).agents[0]!.model).toBeUndefined();
+  });
+
+  it('a re-install of a project with agents[].model moves nothing', () => {
+    const d = repo('old-model');
+    installFactory(base(d));
+    const yaml = read(d, 'factory.yaml').replace('    auth: anthropic-key\n', '    auth: anthropic-key\n    model: claude-opus-5-5\n');
+    writeFileSync(join(d, 'factory.yaml'), yaml);
+    installFactory(base(d));
+    const workflow = read(d, '.github/workflows/factory.yml');
+    const again = installFactory({ ...base(d), model: 'claude-opus-5-5' });
+    expect(again.written).toEqual([]);
+    expect(read(d, 'factory.yaml')).toBe(yaml);
+    expect(read(d, '.github/workflows/factory.yml')).toBe(workflow);
+    expect(workflow).toContain('${AGENT_MODEL:+--model "$AGENT_MODEL"}');
+    expect(loadConfig(join(d, 'factory.yaml')).agents[0]!.model).toBe('claude-opus-5-5');
+  });
+
+  it('warns, and does not fail, about a model setting that keeps model out or needs a newer Claude Code', () => {
+    const d = repo('model-warnings');
+    installFactory(base(d));
+    const yaml = read(d, 'factory.yaml')
+      .replace(/^# model: .*$/m, 'model: claude-test-too-new\nlocalModel: claude-haiku-5-5')
+      .replace('    auth: anthropic-key\n', '    auth: anthropic-key\n    model: claude-opus-5-5\n');
+    writeFileSync(join(d, 'factory.yaml'), yaml);
+    const w = installFactory(base(d)).warnings.join('\n');
+    expect(w).toContain('factory.yaml: model: claude-test-too-new does not reach CI: agents[0].model is claude-opus-5-5');
+    expect(w).toContain('does not reach local runs: localModel is claude-haiku-5-5');
+    const fresh = repo('model-too-new');
+    expect(installFactory({ ...base(fresh), model: 'claude-test-too-new' }).warnings.join('\n')).toMatch(/^factory\.yaml: model: claude-test-too-new needs Claude Code 99\.0\.0 or later.*validate-config fails/m);
+  });
+
   it('refuses a pair the harness does not support, a missing model, and openai-compatible (written by hand)', () => {
     expect(() => installFactory({ ...base(repo('auth-bad')), auth: 'copilot-org' })).toThrow(/auth copilot-org is not supported for harness claude-code/);
     expect(() => installFactory({ ...base(repo('auth-nomodel')), auth: 'openrouter-key' })).toThrow(/Claude models/);
@@ -547,6 +676,7 @@ describe('installFactory: the network section of a new factory.yaml (Task 14, 20
   it('a new Claude Code install gets network: { mode: report }, with a comment that says what report does', async () => {
     const { validateConfigProblems } = await import('../src/cli/stage.js');
     const d = repo('net-on');
+    writeFileSync(join(d, 'package.json'), '{}');
     installFactory(base(d));
     const text = read(d, 'factory.yaml');
     expect(parse(text).network).toEqual({ mode: 'report' });
@@ -559,6 +689,19 @@ describe('installFactory: the network section of a new factory.yaml (Task 14, 20
     // The workflow has the set-up step: the mode is a literal of the render.
     expect(read(d, '.github/workflows/factory.yml')).toContain('FACTORY_NET_MODE: report');
   });
+  it('a stack with no default package registry gets no network key (validate-config would refuse it), and a comment says how to add it', async () => {
+    const { validateConfigProblems } = await import('../src/cli/stage.js');
+    for (const [name, marker] of [['net-none', undefined], ['net-go', 'go.mod']] as const) {
+      const d = repo(name);
+      if (marker !== undefined) writeFileSync(join(d, marker), 'module x\n');
+      installFactory(base(d));
+      const text = read(d, 'factory.yaml');
+      expect(parse(text).network, name).toBeUndefined();
+      expect(text).toMatch(/\n# Network limits[^\n]*network\.deps[^\n]*\n/);
+      expect(validateConfigProblems(loadConfig(join(d, 'factory.yaml'))).filter((p) => p.startsWith('network'))).toEqual([]);
+      expect(read(d, '.github/workflows/factory.yml')).not.toContain('net_setup');
+    }
+  });
   it('a new Copilot install has no network key (validate-config would refuse it)', () => {
     const d = repo('net-copilot');
     installFactory({ ...base(d), harness: 'copilot' });
@@ -569,6 +712,7 @@ describe('installFactory: the network section of a new factory.yaml (Task 14, 20
   });
   it('a re-install never adds, changes or removes the key (Review Focus 1)', () => {
     const d = repo('net-reinstall');
+    writeFileSync(join(d, 'package.json'), '{}');
     installFactory(base(d));
     // An existing install without the section: the file is left byte for byte, and the workflow has no limit.
     const without = read(d, 'factory.yaml').replace(/\n# Network limits[^\n]*\nnetwork:\n  mode: report\n/, '\n');
@@ -1044,5 +1188,874 @@ describe('profiles: needs through a shipped profile', () => {
     cfg['environments'] = { profile: 'local-only', profileSha256: 'a'.repeat(64), needs: { db: { type: 'postgres' } } };
     writeFileSync(join(d, 'factory.yaml'), JSON.stringify(cfg));
     expect(() => installFactory(base(d))).toThrow(/factory profile add local-only/);
+  });
+});
+
+describe('installFactory: the project keeps its own CODEOWNERS', () => {
+  const owner = '@acme/security';
+  const put = (d: string, p: string, text: string): void => {
+    mkdirSync(join(d, p, '..'), { recursive: true });
+    writeFileSync(join(d, p), text);
+  };
+  const BLOCK_END = '# END adaptive-factory';
+
+  it('root file only: the block is appended there, after the client rules; no .github/CODEOWNERS', () => {
+    const d = repo('co-root');
+    put(d, 'CODEOWNERS', '* @acme/all\n/src/ @acme/dev\n');
+    const r = installFactory({ ...base(d), owner });
+    const t = read(d, 'CODEOWNERS');
+    expect(t.startsWith('* @acme/all\n/src/ @acme/dev\n\n# BEGIN adaptive-factory\n')).toBe(true);
+    expect(t.endsWith(`${BLOCK_END}\n`)).toBe(true);
+    expect(t).toContain(`/.factory/ ${owner}`);
+    expect(existsSync(join(d, '.github/CODEOWNERS'))).toBe(false);
+    expect(r.written).toContain('CODEOWNERS');
+    expect(r.warnings.join('\n')).not.toContain('ignored by GitHub');
+    expect(installFactory({ ...base(d), owner }).written).toEqual([]);
+  });
+
+  it('docs file only, CRLF: the block goes there and the file stays CRLF, block last', () => {
+    const d = repo('co-docs');
+    put(d, 'docs/CODEOWNERS', '* @acme/all\r\n');
+    installFactory({ ...base(d), owner });
+    const t = read(d, 'docs/CODEOWNERS');
+    expect(t.startsWith('* @acme/all\r\n')).toBe(true);
+    expect(t.endsWith(`${BLOCK_END}\r\n`)).toBe(true);
+    expect(t.replace(/\r\n/g, '')).not.toContain('\n');
+    expect(existsSync(join(d, '.github/CODEOWNERS'))).toBe(false);
+    expect(existsSync(join(d, 'CODEOWNERS'))).toBe(false);
+  });
+
+  it('.github and root both present: .github gets the block and a warning says the root file is ignored', () => {
+    const d = repo('co-both');
+    put(d, '.github/CODEOWNERS', '* @acme/gh\n');
+    put(d, 'CODEOWNERS', '* @acme/root\n');
+    const r = installFactory({ ...base(d), owner });
+    expect(read(d, '.github/CODEOWNERS')).toContain('# BEGIN adaptive-factory');
+    expect(read(d, 'CODEOWNERS')).toBe('* @acme/root\n');
+    expect(r.warnings).toContainEqual(expect.stringMatching(/^CODEOWNERS: ignored by GitHub.*\.github\/CODEOWNERS/));
+    expect(r.warnings.join('\n')).not.toContain('not in force');
+  });
+
+  it('a block-only .github/CODEOWNERS that hides the project file: the repair hint, and the repair works', () => {
+    const d = repo('co-repair');
+    installFactory({ ...base(d), owner });
+    put(d, 'CODEOWNERS', '* @acme/all\n');
+    const r = installFactory({ ...base(d), owner });
+    const w = r.warnings.join('\n');
+    expect(w).toContain("the project's rules in CODEOWNERS are not in force since an earlier install");
+    expect(w).toContain('delete .github/CODEOWNERS and re-run the install with --owner');
+    expect(w).not.toContain('ignored by GitHub');
+    rmSync(join(d, '.github/CODEOWNERS'));
+    installFactory({ ...base(d), owner });
+    expect(read(d, 'CODEOWNERS').startsWith('* @acme/all\n')).toBe(true);
+    expect(read(d, 'CODEOWNERS')).toContain('# BEGIN adaptive-factory');
+    expect(existsSync(join(d, '.github/CODEOWNERS'))).toBe(false);
+  });
+
+  it.each([
+    ['a symlinked root CODEOWNERS', (d: string) => {
+      put(d, 'docs/CODEOWNERS', '* @a\n');
+      symlinkSync('docs/CODEOWNERS', join(d, 'CODEOWNERS'));
+    }, 'CODEOWNERS', 'docs/CODEOWNERS', 'replace the link with a regular file'],
+    ['a symlinked docs folder', (d: string) => {
+      put(d, 'site/CODEOWNERS', '* @a\n');
+      symlinkSync('site', join(d, 'docs'));
+    }, 'docs', 'site/CODEOWNERS', 'replace the linked folder with a real folder'],
+  ])('%s: installs, writes no CODEOWNERS through it and says what to do', (_name, setup, link, real, repair) => {
+    const d = repo('co-link');
+    setup(d);
+    const r = installFactory({ ...base(d), owner });
+    expect(r.written).toContain('.factory/factory.mjs');
+    expect(read(d, real)).toBe('* @a\n');
+    expect(existsSync(join(d, '.github/CODEOWNERS'))).toBe(false);
+    const w = r.warnings.find((x) => x.startsWith(`${link} is a symlink`));
+    expect(w).toContain('no factory rules were added');
+    expect(w).toContain(`${repair} and re-run the install with --owner`);
+    expect(w).toContain('/.factory/');
+  });
+
+  it('an earlier regular file gets the block even when a later candidate is a link', () => {
+    const d = repo('co-link-later');
+    put(d, 'CODEOWNERS', '* @a\n');
+    put(d, 'site/CODEOWNERS', '* @b\n');
+    symlinkSync('site', join(d, 'docs'));
+    const r = installFactory({ ...base(d), owner });
+    expect(read(d, 'CODEOWNERS')).toContain('# BEGIN adaptive-factory');
+    expect(read(d, 'site/CODEOWNERS')).toBe('* @b\n');
+    expect(r.warnings.join('\n')).not.toContain('is a symlink');
+  });
+
+  it.each([
+    ['.github/CODEOWNERS', (d: string) => { mkdirSync(join(d, '.github')); symlinkSync('../owners', join(d, '.github/CODEOWNERS')); }],
+    ['.github', (d: string) => { mkdirSync(join(d, 'gh')); symlinkSync('gh', join(d, '.github')); }],
+  ])('a symlinked %s is still refused', (_name, setup) => {
+    const d = repo('co-gh-link');
+    writeFileSync(join(d, 'owners'), '* @a\n');
+    setup(d);
+    expect(() => installFactory({ ...base(d), owner })).toThrow(/symlink/);
+    expect(read(d, 'owners')).toBe('* @a\n');
+  });
+
+  it('root and docs both hidden by a block-only .github/CODEOWNERS: only the root file gets the repair hint', () => {
+    const d = repo('co-repair2');
+    installFactory({ ...base(d), owner });
+    put(d, 'CODEOWNERS', '* @acme/all\n');
+    put(d, 'docs/CODEOWNERS', '* @acme/docs\n');
+    const r = installFactory({ ...base(d), owner });
+    expect(r.warnings.filter((w) => w.includes('not in force'))).toEqual([expect.stringContaining('rules in CODEOWNERS are')]);
+    expect(r.warnings).toContainEqual(expect.stringMatching(/^docs\/CODEOWNERS: ignored by GitHub/));
+  });
+
+  it('a symlink or a folder further down the list never stops the install', () => {
+    const d = repo('co-later');
+    put(d, '.github/CODEOWNERS', '* @a\n');
+    symlinkSync('nowhere', join(d, 'CODEOWNERS'));
+    mkdirSync(join(d, 'docs/CODEOWNERS'), { recursive: true });
+    expect(() => installFactory({ ...base(d), owner })).not.toThrow();
+  });
+});
+
+describe('installFactory: action version bumps in factory.yml', () => {
+  const WF = '.github/workflows/factory.yml';
+  const MAN = '.factory/MANIFEST.json';
+  const sha = (c: string): string => c.repeat(40);
+  const pins = { 'actions/checkout@v7': sha('a'), 'actions/setup-node@v7': sha('b'), 'actions/upload-artifact@v7': sha('c') };
+  const edit = (d: string, f: (t: string) => string): string => {
+    const before = read(d, WF);
+    const after = f(before);
+    expect(after).not.toBe(before);
+    writeFileSync(join(d, WF), after);
+    return after;
+  };
+  const manifest = (d: string): { files: Record<string, string>; workflowActions?: Record<string, string> } => JSON.parse(read(d, MAN));
+
+  it('the manifest records the rendered refs', () => {
+    const d = repo('bump-man');
+    installFactory(base(d));
+    expect(manifest(d).workflowActions).toEqual({ 'actions/checkout': CO, 'actions/setup-node': NODE, 'actions/upload-artifact': UPLOAD });
+    installFactory({ ...base(d), pins });
+    expect(manifest(d).workflowActions).toEqual({ 'actions/checkout': sha('a'), 'actions/setup-node': sha('b'), 'actions/upload-artifact': sha('c') });
+  });
+
+  const PYTHON = SHIPPED['actions/setup-python@v7']!;
+  const TOOL = "stack:\n  tools: { python: '3.12' }\n";
+  const tool = (d: string, on: boolean): void => {
+    const p = join(d, 'factory.yaml');
+    writeFileSync(p, on ? read(d, 'factory.yaml').replace(/^stack:\n/m, TOOL) : read(d, 'factory.yaml').replace(TOOL, 'stack:\n'));
+  };
+
+  it('the manifest records a tool action only with stack.tools', () => {
+    const d = repo('bump-tools');
+    installFactory(base(d));
+    tool(d, true);
+    installFactory(base(d));
+    expect(manifest(d).workflowActions).toMatchObject({ 'actions/setup-python': PYTHON });
+    expect(manifest(d).workflowActions).not.toHaveProperty('actions/setup-go');
+  });
+
+  it('a tool added between two installs: factory.yml still counts as unedited and a bumped pin stays', () => {
+    const d = repo('tool-add');
+    installFactory(base(d));
+    edit(d, (t) => t.replaceAll(CO, sha('d')));
+    tool(d, true);
+    const r = installFactory(base(d));
+    expect(r.skipped).toEqual([]);
+    expect(read(d, WF)).toContain(`actions/setup-python@${PYTHON}`);
+    expect(read(d, WF)).toContain(`actions/checkout@${sha('d')}`);
+    expect(manifest(d).workflowActions).toEqual({ 'actions/checkout': sha('d'), 'actions/setup-node': NODE, 'actions/upload-artifact': UPLOAD, 'actions/setup-python': PYTHON });
+    const w = r.warnings.join('\n');
+    expect(w).toContain(`the pinned version of actions/checkout (${sha('d')}) was kept`);
+    for (const wrong of ['local edits', 'was replaced by', 'pinned by tag', 'actions/setup-python']) expect(w).not.toContain(wrong);
+  });
+
+  it.each([
+    ['the shipped pin', (t: string) => t],
+    ['a bumped SHA with a comment', (t: string) => t.replaceAll(PYTHON, `${sha('e')} # v7.0.9`)],
+    ['a bumped tag', (t: string) => t.replaceAll(PYTHON, 'v8')],
+  ])('a tool removed between two installs, its step with %s: unedited, and nothing is said about the step that is gone', (name, bump) => {
+    const d = repo('tool-remove');
+    installFactory(base(d));
+    tool(d, true);
+    installFactory(base(d));
+    writeFileSync(join(d, WF), bump(read(d, WF)).replaceAll(CO, sha('d')));
+    tool(d, false);
+    const own = name === 'a bumped SHA with a comment';
+    for (let i = 0; i < 2; i++) {
+      const r = installFactory(base(d));
+      expect(r.skipped).toEqual([]);
+      expect(read(d, WF)).not.toContain('actions/setup-python');
+      expect(read(d, WF)).toContain(`actions/checkout@${sha('d')}`);
+      expect(manifest(d).workflowActions).toEqual({ 'actions/checkout': sha('d'), 'actions/setup-node': NODE, 'actions/upload-artifact': UPLOAD });
+      const w = r.warnings.join('\n');
+      for (const wrong of ['local edits', 'was replaced by', 'pinned by tag', 'actions/setup-python']) expect(w).not.toContain(wrong);
+    }
+    // The team's own pin of the tool action is remembered for when the tool is back.
+    tool(d, true);
+    installFactory(base(d));
+    expect(read(d, WF)).toContain(`actions/setup-python@${own ? sha('e') : PYTHON}`);
+  });
+
+  it('a tag bump counts as unedited: the new render is written, with a warning naming the ref', () => {
+    const d = repo('bump-tag');
+    installFactory(base(d));
+    const rendered = read(d, WF);
+    edit(d, (t) => t.replaceAll(`actions/checkout@${CO}`, 'actions/checkout@v8'));
+    const r = installFactory(base(d));
+    expect(r.skipped).toEqual([]);
+    expect(r.written).toContain(WF);
+    expect(read(d, WF)).toBe(rendered);
+    expect(r.warnings).toContainEqual(expect.stringContaining(`actions/checkout@v8 was replaced by actions/checkout@${CO}`));
+  });
+
+  it('a SHA bump with a "# v7.0.1" comment counts as unedited', () => {
+    const d = repo('bump-sha');
+    installFactory({ ...base(d), pins });
+    const rendered = read(d, WF);
+    edit(d, (t) => t.replaceAll(`actions/setup-node@${sha('b')}`, `actions/setup-node@${sha('d')} # v7.0.1`));
+    const r = installFactory({ ...base(d), pins });
+    expect(r.skipped).toEqual([]);
+    expect(read(d, WF)).toBe(rendered);
+    expect(r.warnings).toContainEqual(expect.stringContaining(`actions/setup-node@${sha('d')} was replaced by actions/setup-node@${sha('b')}`));
+  });
+
+  it('mixed refs for one action in several steps', () => {
+    const d = repo('bump-mixed');
+    installFactory(base(d));
+    const rendered = read(d, WF);
+    let n = 0;
+    edit(d, (t) => t.replaceAll(`actions/checkout@${CO}`, () => `actions/checkout@v${8 + (n++ % 2)}`));
+    expect(n).toBeGreaterThan(1);
+    const r = installFactory(base(d));
+    expect(r.skipped).toEqual([]);
+    expect(read(d, WF)).toBe(rendered);
+    expect(r.warnings.join('\n')).toContain('actions/checkout@v8');
+    expect(r.warnings.join('\n')).toContain('actions/checkout@v9');
+  });
+
+  it('an old manifest without workflowActions falls back to the tags', () => {
+    const d = repo('bump-old');
+    installFactory(base(d));
+    const rendered = read(d, WF);
+    // As an install made before this left it: tags in the file, its hash in the manifest, no record of refs or pins.
+    const tagged = rendered.replaceAll(`@${CO}`, '@v7').replaceAll(`@${NODE}`, '@v7').replaceAll(`@${UPLOAD}`, '@v7');
+    writeFileSync(join(d, WF), tagged);
+    const m = manifest(d) as Record<string, unknown> & { files: Record<string, string> };
+    m.files[WF] = createHash('sha256').update(tagged).digest('hex');
+    for (const k of ['workflowActions', 'pins', 'writtenPins']) delete m[k];
+    writeFileSync(join(d, MAN), JSON.stringify(m));
+    edit(d, (t) => t.replaceAll('actions/checkout@v7', 'actions/checkout@v8'));
+    const r = installFactory(base(d));
+    expect(r.skipped).toEqual([]);
+    expect(read(d, WF)).toBe(rendered);
+  });
+
+  const PINNED_BY_TAG = 'pinned by tag';
+
+  it('an old manifest from a --pins install: the same --pins puts the SHAs back', () => {
+    const d = repo('bump-old-pins');
+    installFactory({ ...base(d), pins });
+    const rendered = read(d, WF);
+    const m = manifest(d);
+    delete m.workflowActions;
+    writeFileSync(join(d, MAN), JSON.stringify(m));
+    edit(d, (t) => t.replaceAll(sha('a'), sha('e')));
+    const r = installFactory({ ...base(d), pins });
+    expect(r.skipped).toEqual([]);
+    expect(read(d, WF)).toBe(rendered);
+  });
+
+  it('a re-install without --pins keeps the pinned SHAs and says so', () => {
+    const d = repo('keep-plain');
+    installFactory({ ...base(d), pins });
+    const rendered = read(d, WF);
+    const r = installFactory(base(d));
+    expect(r.skipped).toEqual([]);
+    expect(read(d, WF)).toBe(rendered);
+    expect(r.warnings).toContainEqual(expect.stringContaining(`the pinned version of actions/checkout (${sha('a')}) was kept; --pins`));
+    expect(r.warnings.join('\n')).not.toContain(PINNED_BY_TAG);
+    expect(manifest(d).workflowActions!['actions/checkout']).toBe(sha('a'));
+  });
+
+  it('a SHA bump without --pins is kept, not turned back into a tag', () => {
+    const d = repo('keep-bump');
+    installFactory(base(d));
+    edit(d, (t) => t.replaceAll(`actions/checkout@${CO}`, `actions/checkout@${sha('d')} # v7.0.1`));
+    const r = installFactory(base(d));
+    expect(r.skipped).toEqual([]);
+    expect(read(d, WF)).toContain(`actions/checkout@${sha('d')}\n`);
+    expect(read(d, WF)).not.toContain('actions/checkout@v7');
+    expect(read(d, WF)).not.toContain(CO);
+    expect(manifest(d).workflowActions!['actions/checkout']).toBe(sha('d'));
+    const w = r.warnings.join('\n');
+    expect(w).toContain('the pinned version of actions/checkout');
+    expect(w).toContain(`the comment on actions/checkout@${sha('d')} was dropped`);
+    expect(w).not.toContain('was replaced by');
+    expect(w).not.toContain(PINNED_BY_TAG);
+    expect(read(d, WF)).toContain(`actions/setup-node@${NODE}`);
+    expect(installFactory(base(d)).written).toEqual([]);
+  });
+
+  it('--pins wins over the SHA in the file; an action it does not cover keeps its SHA', () => {
+    const d = repo('keep-pins-win');
+    installFactory({ ...base(d), pins });
+    const r = installFactory({ ...base(d), pins: { 'actions/checkout@v7': sha('f') } });
+    expect(read(d, WF)).toContain(`actions/checkout@${sha('f')}`);
+    expect(read(d, WF)).toContain(`actions/setup-node@${sha('b')}`);
+    expect(r.warnings.join('\n')).not.toContain('pinned version of actions/checkout');
+    expect(r.warnings.join('\n')).toContain('pinned version of actions/setup-node');
+  });
+
+  it('different SHAs for one action: the normal render, with the replaced warning', () => {
+    const d = repo('keep-mixed');
+    installFactory(base(d));
+    const rendered = read(d, WF);
+    let n = 0;
+    edit(d, (t) => t.replaceAll(`actions/checkout@${CO}`, () => `actions/checkout@${sha(n++ % 2 ? 'd' : 'e')}`));
+    const r = installFactory(base(d));
+    expect(read(d, WF)).toBe(rendered);
+    expect(r.warnings.join('\n')).toContain(`actions/checkout@${sha('d')} was replaced by actions/checkout@${CO}`);
+    expect(r.warnings.join('\n')).not.toContain('pinned version of');
+  });
+
+  it('a comment alone on a uses: line is dropped with a warning', () => {
+    const d = repo('bump-comment');
+    installFactory(base(d));
+    const rendered = read(d, WF);
+    edit(d, (t) => t.replace(`actions/checkout@${CO}`, `actions/checkout@${CO} # keep me`));
+    const r = installFactory(base(d));
+    expect(read(d, WF)).toBe(rendered);
+    expect(r.warnings).toContainEqual(expect.stringContaining(`the comment on actions/checkout@${CO} was dropped`));
+  });
+
+  it.each([
+    ['a bump plus one other changed line', (t: string) => t.replaceAll(`actions/checkout@${CO}`, 'actions/checkout@v8').replace('node-version: 22', 'node-version: 24')],
+    ['an unknown action', (t: string) => t.replace(`actions/checkout@${CO}`, `someone/checkout@${CO}`)],
+  ])('%s is still a local edit: kept and reported', (_name, change) => {
+    const d = repo('bump-edit');
+    installFactory(base(d));
+    const recorded = manifest(d);
+    const edited = edit(d, change);
+    for (let i = 0; i < 2; i++) {
+      const r = installFactory(base(d));
+      expect(r.skipped).toEqual([WF]);
+      expect(r.warnings.join('\n')).toContain(`${WF}: local edits detected`);
+      expect(r.warnings.join('\n')).not.toContain('was replaced by');
+      expect(read(d, WF)).toBe(edited);
+      expect(manifest(d).workflowActions).toEqual(recorded.workflowActions);
+      expect(manifest(d).files[WF]).toBe(recorded.files[WF]);
+    }
+  });
+
+  it('a kept file keeps the refs recorded with its hash, so a later bump of it is still recognised', () => {
+    const d = repo('bump-keep');
+    installFactory({ ...base(d), pins });
+    const rendered = read(d, WF);
+    writeFileSync(join(d, WF), `${rendered}# mine\n`);
+    installFactory(base(d)); // other refs, skipped: the manifest must keep the pinned ones
+    expect(manifest(d).workflowActions!['actions/checkout']).toBe(sha('a'));
+    writeFileSync(join(d, WF), rendered.replaceAll(sha('a'), sha('e')));
+    expect(installFactory(base(d)).skipped).toEqual([]);
+  });
+});
+
+describe('keptShaPins', () => {
+  it('reads the commit SHAs an existing workflow pins the factory actions to', () => {
+    const sha = 'a'.repeat(40);
+    const text = `jobs:\n  a:\n    steps:\n      - uses: actions/checkout@${sha} # v7\n      - uses: actions/setup-node@v7\n      - uses: other/action@${sha}\n`;
+    expect(keptShaPins(text)).toEqual({ 'actions/checkout@v7': sha });
+  });
+});
+
+describe('installFactory: the install remembers its answers', () => {
+  const WF = '.github/workflows/factory.yml';
+  const MAN = '.factory/MANIFEST.json';
+  const CO = '.github/CODEOWNERS';
+  const sha = (c: string): string => c.repeat(40);
+  const shipped = (): Record<string, string> => (JSON.parse(readFileSync(join(CORE, 'action-pins.json'), 'utf8')) as { pins: Record<string, string> }).pins;
+  const CHECKOUT = 'actions/checkout@v7';
+  const manifest = (d: string): { harness: string; owner?: string; pins: Record<string, string>; writtenPins: Record<string, string> } => JSON.parse(read(d, MAN));
+  const setManifest = (d: string, f: (m: Record<string, unknown>) => void): void => {
+    const m = JSON.parse(read(d, MAN)) as Record<string, unknown>;
+    f(m);
+    writeFileSync(join(d, MAN), JSON.stringify(m));
+  };
+  /** A re-install that gives only --target. */
+  const bare = (target: string) => ({ target, cliPath: cli, registryPath: registry });
+  const first = (d: string) => installFactory({ ...base(d), owner: '@acme/security' });
+  const checkoutRefs = (d: string): string[] => [...new Set([...read(d, WF).matchAll(/actions\/checkout@([^\s#]+)/g)].map((m) => m[1]!))];
+  const tree = (d: string): Record<string, string> => Object.fromEntries((readdirSync(d, { recursive: true }) as string[])
+    .filter((p) => p !== '.git' && !p.startsWith('.git/') && statSync(join(d, p)).isFile()).sort().map((p) => [p, read(d, p)]));
+  /** A copy of core/ whose shipped pins differ: a later release. */
+  const release = (pins: Record<string, string>): string => {
+    const c = mkdtempSync(join(tmp, 'core-'));
+    cpSync(CORE, c, { recursive: true });
+    writeFileSync(join(c, 'action-pins.json'), JSON.stringify({ reviewedAt: '2026-12-22', pins }));
+    return c;
+  };
+
+  it('a re-install with only --target keeps the owner, the client and the harness', () => {
+    const d = repo('rem');
+    first(d);
+    const before = tree(d);
+    const r = installFactory(bare(d));
+    expect(r.skipped).toEqual([]);
+    expect(r.written).toEqual([]);
+    expect(r.warnings.join('\n')).not.toContain('no --owner given');
+    expect(tree(d)).toEqual(before);
+    expect(manifest(d)).toMatchObject({ owner: '@acme/security', harness: 'claude-code', pins: {}, writtenPins: shipped() });
+  });
+
+  it('the first install without --harness or --client is refused', () => {
+    const d = repo('rem-first');
+    expect(() => installFactory({ ...bare(d), client: 'acme' })).toThrow('--harness is required for a first install');
+    expect(() => installFactory({ ...bare(d), harness: 'claude-code' })).toThrow('--client is required for a first install');
+    expect(tree(d)).toEqual({});
+  });
+
+  it('--harness or --client that differs from factory.yaml is refused', () => {
+    const d = repo('rem-differs');
+    first(d);
+    const before = tree(d);
+    expect(() => installFactory({ ...bare(d), harness: 'copilot' })).toThrow('existing factory.yaml has harness claude-code but --harness is copilot');
+    expect(() => installFactory({ ...bare(d), client: 'other' })).toThrow('existing factory.yaml has client acme but --client is other; edit factory.yaml instead');
+    expect(tree(d)).toEqual(before);
+  });
+
+  it('with agents: [], the harness is the manifest\'s, else the first of localHarnesses', () => {
+    const d = repo('rem-local');
+    first(d);
+    writeFileSync(join(d, 'factory.yaml'), read(d, 'factory.yaml').replace(/agents:\n  - harness: claude-code\n    auth: anthropic-key\n/, 'agents: []\nlocalHarnesses: [copilot, claude-code]\n'));
+    installFactory(bare(d));
+    expect(manifest(d).harness).toBe('claude-code');
+    rmSync(join(d, MAN));
+    installFactory(bare(d));
+    expect(manifest(d).harness).toBe('copilot');
+  });
+
+  it('an install made before this keeps its owner', () => {
+    const d = repo('rem-old-owner');
+    installFactory({ ...base(d), owner: '@acme/leads' });
+    setManifest(d, (m) => { delete m['owner']; delete m['pins']; delete m['writtenPins']; });
+    const block = read(d, CO);
+    const r = installFactory(bare(d));
+    expect(manifest(d).owner).toBe('@acme/leads');
+    expect(read(d, CO)).toBe(block);
+    expect(r.warnings.join('\n')).not.toContain('no --owner given');
+  });
+
+  it.each([
+    ['two owners', (t: string) => t.replace('/.factory/ @acme/security', '/.factory/ @acme/other')],
+    ['a BEGIN without END', (t: string) => t.replace('# END adaptive-factory\n', '')],
+  ])('a block with %s stops the install and changes no file', (_name, change) => {
+    const d = repo('rem-broken');
+    first(d);
+    writeFileSync(join(d, CO), change(read(d, CO)));
+    rmSync(join(d, 'AGENTS.md')); // a file the install would write
+    const before = tree(d);
+    expect(() => installFactory(bare(d))).toThrow(/^\.github\/CODEOWNERS: .*--owner/);
+    expect(tree(d)).toEqual(before);
+  });
+
+  it.each([
+    ['a BEGIN without END', (t: string) => t.replace('# END adaptive-factory\n', '')],
+    ['two END markers', (t: string) => `${t}# END adaptive-factory\n`],
+  ])('a block with %s: the message names a way out that works, and --owner alone stops without a change', (_name, change) => {
+    const d = repo('rem-markers');
+    first(d);
+    const good = read(d, CO);
+    writeFileSync(join(d, CO), change(good));
+    rmSync(join(d, 'AGENTS.md')); // a file the install would write
+    const before = tree(d);
+    expect(() => installFactory(bare(d))).toThrow('fix the markers by hand (or remove the block), then re-run with --owner');
+    expect(() => installFactory({ ...bare(d), owner: '@acme/security' })).toThrow(/^\.github\/CODEOWNERS: malformed .*fix it by hand/);
+    expect(tree(d)).toEqual(before);
+    writeFileSync(join(d, CO), ''); // the block removed
+    installFactory({ ...bare(d), owner: '@acme/security' });
+    expect(read(d, CO)).toBe(good);
+  });
+
+  it('no owner found, but a CODEOWNERS file GitHub no longer reads has the block: the warning names it, and its owner is not taken', () => {
+    const d = repo('rem-ignored');
+    writeFileSync(join(d, 'CODEOWNERS'), '* @acme/all\n');
+    first(d);
+    setManifest(d, (m) => { delete m['owner']; });
+    mkdirSync(join(d, '.github'), { recursive: true });
+    writeFileSync(join(d, CO), '* @acme/all\n');
+    const r = installFactory(bare(d));
+    const w = r.warnings.find((x) => x.startsWith('CODEOWNERS: ') && x.includes('@acme/security'));
+    expect(w).toContain('GitHub reads only .github/CODEOWNERS');
+    expect(w).toContain('--owner @acme/security');
+    expect(r.warnings.join('\n')).toContain('no --owner given');
+    expect(manifest(d)).not.toHaveProperty('owner');
+    expect(read(d, CO)).toBe('* @acme/all\n');
+  });
+
+  it('a block that names another owner than the manifest stops; --owner goes on', () => {
+    const d = repo('rem-other');
+    installFactory({ ...base(d), owner: '@a' });
+    writeFileSync(join(d, CO), read(d, CO).replaceAll(' @a\n', ' @b\n'));
+    const before = tree(d);
+    expect(() => installFactory(bare(d))).toThrow(/@b.*@a.*--owner/);
+    expect(tree(d)).toEqual(before);
+    installFactory({ ...bare(d), owner: '@b' });
+    expect(manifest(d).owner).toBe('@b');
+  });
+
+  it('the owner is read from the CODEOWNERS file the install writes to', () => {
+    const d = repo('rem-root');
+    writeFileSync(join(d, 'CODEOWNERS'), '* @acme/all\n');
+    first(d);
+    setManifest(d, (m) => { delete m['owner']; });
+    installFactory(bare(d));
+    expect(manifest(d).owner).toBe('@acme/security');
+    expect(existsSync(join(d, CO))).toBe(false);
+  });
+
+  it('a linked CODEOWNERS with a remembered owner: warns and goes on', () => {
+    const d = repo('rem-link');
+    first(d);
+    rmSync(join(d, CO));
+    writeFileSync(join(d, 'owners'), '* @a\n');
+    symlinkSync('owners', join(d, 'CODEOWNERS'));
+    const r = installFactory(bare(d));
+    expect(r.warnings.find((w) => w.startsWith('CODEOWNERS is a symlink'))).toContain('@acme/security');
+    expect(read(d, 'owners')).toBe('* @a\n');
+  });
+
+  it('no owner anywhere: today\'s warning and no CODEOWNERS', () => {
+    const d = repo('rem-none');
+    installFactory(base(d));
+    const r = installFactory(bare(d));
+    expect(r.warnings.join('\n')).toContain('no --owner given: no CODEOWNERS written');
+    expect(existsSync(join(d, CO))).toBe(false);
+    expect(manifest(d)).not.toHaveProperty('owner');
+  });
+
+  it('with a remembered owner, the profile and client-pack warnings about a missing --owner do not appear', () => {
+    const d = repo('rem-profile');
+    first(d);
+    const { sha256 } = addProfile({ target: d, name: 'local-only', coreDir: CORE });
+    writeFileSync(join(d, 'factory.yaml'), `${read(d, 'factory.yaml')}environments:\n  profile: local-only\n  profileSha256: ${sha256}\n`);
+    const r = installFactory(bare(d));
+    expect(r.warnings.join('\n')).not.toContain('CODEOWNERS rule');
+  });
+
+  it('the workflow is pinned without --pins', () => {
+    const d = repo('rem-pinned');
+    const r = first(d);
+    const uses = [...read(d, WF).matchAll(/^\s*(?:- )?uses:\s+(\S+)/gm)].map((m) => m[1]!);
+    expect(uses.length).toBeGreaterThan(0);
+    const reviewed = Object.entries(shipped()).map(([ref, s]) => `${ref.slice(0, ref.indexOf('@'))}@${s}`);
+    for (const u of uses) expect(reviewed).toContain(u);
+    expect(r.warnings.join('\n')).not.toContain('pinned by tag');
+    expect(r.warnings.join('\n')).not.toContain('was kept');
+  });
+
+  it('a new shipped SHA is taken', () => {
+    const d = repo('rem-release');
+    const a = { ...shipped(), [CHECKOUT]: sha('a') };
+    installFactory({ ...base(d), coreDir: release(a) });
+    expect(checkoutRefs(d)).toEqual([sha('a')]);
+    const r = installFactory({ ...bare(d), coreDir: release({ ...a, [CHECKOUT]: sha('b') }) });
+    expect(checkoutRefs(d)).toEqual([sha('b')]);
+    expect(r.skipped).toEqual([]);
+    expect(manifest(d).pins).toEqual({});
+  });
+
+  it('a Dependabot bump of one SHA survives a re-install and is listed', () => {
+    const d = repo('rem-bump');
+    first(d);
+    writeFileSync(join(d, WF), read(d, WF).replaceAll(shipped()[CHECKOUT]!, `${sha('d')} # v7.0.9`));
+    for (let i = 0; i < 2; i++) {
+      const r = installFactory(bare(d));
+      expect(r.skipped).toEqual([]);
+      expect(checkoutRefs(d)).toEqual([sha('d')]);
+      expect(r.warnings).toContainEqual(expect.stringContaining(`the pinned version of actions/checkout (${sha('d')}) was kept; --pins shipped takes the reviewed ones`));
+      expect(manifest(d).pins).toEqual({ [CHECKOUT]: sha('d') });
+    }
+  });
+
+  it('own pins stay and are listed; --pins shipped replaces them', () => {
+    const d = repo('rem-own');
+    installFactory({ ...base(d), pins: { [CHECKOUT]: sha('a') } });
+    const r = installFactory(bare(d));
+    expect(checkoutRefs(d)).toEqual([sha('a')]);
+    expect(r.warnings).toContainEqual(expect.stringContaining(`the pinned version of actions/checkout (${sha('a')}) was kept; --pins shipped takes the reviewed ones`));
+    expect(r.warnings.join('\n')).not.toContain('pinned version of actions/setup-node');
+    installFactory({ ...bare(d), pins: 'shipped' });
+    expect(checkoutRefs(d)).toEqual([shipped()[CHECKOUT]]);
+    expect(manifest(d).pins).toEqual({});
+    expect(installFactory(bare(d)).written).toEqual([]);
+  });
+
+  it('an old install with its own pins keeps them, never turned back into tags, also with --force on an edited file', () => {
+    const d = repo('rem-old-pins');
+    installFactory({ ...base(d), pins: { [CHECKOUT]: sha('a') } });
+    setManifest(d, (m) => { delete m['pins']; delete m['writtenPins']; });
+    writeFileSync(join(d, WF), `${read(d, WF)}# mine\n`);
+    const kept = installFactory(bare(d));
+    expect(kept.skipped).toEqual([WF]);
+    expect(manifest(d).pins).toEqual({ [CHECKOUT]: sha('a') });
+    installFactory({ ...bare(d), force: true });
+    expect(checkoutRefs(d)).toEqual([sha('a')]);
+    expect(read(d, WF)).not.toContain('# mine');
+  });
+
+  it('a factory.yml the factory never wrote gives no pins', () => {
+    const d = repo('rem-foreign');
+    mkdirSync(join(d, '.github/workflows'), { recursive: true });
+    writeFileSync(join(d, WF), `jobs:\n  a:\n    steps:\n      - uses: actions/checkout@${sha('9')}\n`);
+    first(d);
+    installFactory(bare(d));
+    expect(manifest(d).pins).toEqual({});
+  });
+
+  it('--pins on a kept file is remembered for the next write', () => {
+    const d = repo('rem-kept-given');
+    first(d);
+    writeFileSync(join(d, WF), `${read(d, WF)}# mine\n`);
+    installFactory({ ...bare(d), pins: { [CHECKOUT]: sha('f') } });
+    installFactory({ ...bare(d), force: true });
+    expect(checkoutRefs(d)).toEqual([sha('f')]);
+  });
+
+  it('a SHA in a kept file does not count as changed again: --pins given later wins at the next write', () => {
+    const d = repo('rem-kept-bump');
+    first(d);
+    writeFileSync(join(d, WF), `${read(d, WF).replaceAll(shipped()[CHECKOUT]!, sha('d'))}# mine\n`);
+    expect(installFactory(bare(d)).skipped).toEqual([WF]);
+    installFactory({ ...bare(d), pins: { [CHECKOUT]: sha('f') } });
+    installFactory({ ...bare(d), force: true });
+    expect(checkoutRefs(d)).toEqual([sha('f')]);
+    expect(manifest(d).pins).toEqual({ [CHECKOUT]: sha('f') });
+  });
+
+  it('own pins are listed on a re-install that keeps the workflow, and the advice works', () => {
+    const d = repo('rem-kept-list');
+    installFactory({ ...base(d), pins: { [CHECKOUT]: sha('a') } });
+    writeFileSync(join(d, WF), `${read(d, WF)}# mine\n`);
+    const same = installFactory(bare(d));
+    expect(same.skipped).toEqual([WF]);
+    expect(same.warnings).toContainEqual(expect.stringContaining(`the pinned version of actions/checkout (${sha('a')}) was kept; --pins shipped with --force`));
+    installFactory({ ...bare(d), pins: { [CHECKOUT]: sha('f') } });
+    const other = installFactory(bare(d)); // the file still has a, the team's pin is now f
+    expect(other.warnings).toContainEqual(expect.stringContaining(`your pin of actions/checkout (${sha('f')}) is remembered, but the file was left as is`));
+    expect(other.warnings.join('\n')).not.toContain(`(${sha('f')}) was kept`);
+    installFactory({ ...bare(d), pins: 'shipped', force: true });
+    expect(checkoutRefs(d)).toEqual([shipped()[CHECKOUT]]);
+    expect(manifest(d).pins).toEqual({});
+  });
+
+  it('a pin for a ref this release does not use stays in the manifest and is named', () => {
+    const d = repo('rem-v6');
+    first(d);
+    setManifest(d, (m) => { m['pins'] = { 'actions/checkout@v6': sha('6') }; });
+    const r = installFactory(bare(d));
+    expect(manifest(d).pins).toEqual({ 'actions/checkout@v6': sha('6') });
+    expect(r.warnings).toContainEqual(expect.stringContaining('actions/checkout@v6'));
+    expect(checkoutRefs(d)).toEqual([shipped()[CHECKOUT]]);
+  });
+
+  it('refuses an unknown key in the pins given', () => {
+    expect(() => installFactory({ ...base(repo('rem-key')), pins: { 'actions/checkout@v4': sha('a') } })).toThrow(/unknown action pin key/);
+  });
+
+  it('the CLI needs only --target for a re-install, and takes --pins shipped', () => {
+    const d = repo('rem-cli');
+    const run = (args: string[]) => spawnSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'install', ...args, '--cli', cli, '--registry', registry], { encoding: 'utf8' });
+    const none = run(['--target', d]);
+    expect(none.status).toBe(1);
+    expect(none.stderr).toContain('--harness is required for a first install');
+    installFactory({ ...base(d), pins: { [CHECKOUT]: sha('a') } });
+    const again = run(['--target', d]);
+    expect(again.status, again.stderr).toBe(0);
+    expect(again.stdout).not.toContain('written');
+    const reviewed = run(['--target', d, '--pins', 'shipped']);
+    expect(reviewed.status, reviewed.stderr).toBe(0);
+    expect(checkoutRefs(d)).toEqual([shipped()[CHECKOUT]]);
+  });
+});
+
+describe('installFactory: stack commands come from the project', () => {
+  const stackWarnings = (w: string[]): string[] => w.filter((x) => /stack commands were guessed|stack\.testCommand/.test(x));
+
+  it('writes the detected commands, says where each came from and parses', () => {
+    const d = repo('detect-go');
+    writeFileSync(join(d, 'go.mod'), 'module x\n');
+    const r = installFactory(base(d));
+    const text = read(d, 'factory.yaml');
+    for (const line of [
+      '  language: go   #',
+      '  testCommand: go test ./...  # found from go.mod; check it\n',
+      '  buildCommand: go build ./...  # found from go.mod; check it\n',
+      '  installCommand: go mod download  # found from go.mod; check it\n',
+    ]) expect(text).toContain(line);
+    expect(stackWarnings(r.warnings)).toEqual(['factory.yaml: stack commands were guessed from go.mod; check them']);
+    expect(loadConfig(join(d, 'factory.yaml')).stack).toMatchObject({ language: 'go', testCommand: 'go test ./...' });
+    expect(text).not.toContain('  tools:');
+  });
+
+  it('names what else it saw, and omits installCommand when there is none', () => {
+    const d = repo('detect-two');
+    writeFileSync(join(d, 'pom.xml'), '<project/>');
+    writeFileSync(join(d, 'Gemfile'), '');
+    const r = installFactory(base(d));
+    expect(stackWarnings(r.warnings)).toEqual(['factory.yaml: stack commands were guessed from pom.xml (also seen: Gemfile); check them']);
+    expect(loadConfig(join(d, 'factory.yaml')).stack.installCommand).toBeUndefined();
+    expect(read(d, 'factory.yaml')).not.toContain('installCommand');
+    expect(read(d, '.github/workflows/factory.yml')).not.toContain('id: deps');
+  });
+
+  it('an unknown project gets a placeholder that validate-config refuses', async () => {
+    const { validateConfigProblems } = await import('../src/cli/stage.js');
+    const d = repo('detect-none');
+    const r = installFactory(base(d));
+    const cfg = loadConfig(join(d, 'factory.yaml'));
+    expect(cfg.stack).toMatchObject({ language: 'other', testCommand: 'factory-test-command-not-set' });
+    expect(cfg.stack.installCommand).toBeUndefined();
+    expect(cfg.stack.buildCommand).toBeUndefined();
+    expect(stackWarnings(r.warnings)).toEqual([expect.stringContaining('set stack.testCommand')]);
+    expect(validateConfigProblems(cfg)).toContain('stack.testCommand: not set yet; write the command that runs your tests');
+  });
+
+  it('the commented example commands name no tool the project may not have', () => {
+    const d = repo('detect-examples');
+    writeFileSync(join(d, 'requirements.txt'), '');
+    installFactory(base(d));
+    const text = read(d, 'factory.yaml');
+    expect(text).toContain('  # formatCommand: <your command>   # optional:');
+    expect(text).toContain('  # buildCommand: <your command>   # TODO: optional build command\n');
+    expect(text).not.toContain('npm run');
+  });
+
+  it('a Ruby project gets the placeholder, no install command, and is told why', () => {
+    const d = repo('detect-ruby');
+    writeFileSync(join(d, 'Gemfile'), '');
+    const r = installFactory(base(d));
+    const cfg = loadConfig(join(d, 'factory.yaml'));
+    expect(cfg.stack).toMatchObject({ language: 'ruby', testCommand: 'factory-test-command-not-set' });
+    expect(cfg.stack.installCommand).toBeUndefined();
+    expect(read(d, 'factory.yaml')).toContain('  testCommand: factory-test-command-not-set  # TODO:');
+    const said = r.warnings.filter((w) => w.startsWith('factory.yaml:')).join('\n');
+    expect(said).toContain('has no Bundler');
+    expect(said).not.toContain('commands were guessed');
+  });
+
+  it('warns to add pytest to the install command of a pyproject.toml that does not mention it', () => {
+    const d = repo('detect-pyproject');
+    writeFileSync(join(d, 'pyproject.toml'), '[project]\nname = "x"\n');
+    const r = installFactory(base(d));
+    expect(r.warnings).toContainEqual(expect.stringContaining('add pytest (and dev extras) to stack.installCommand'));
+  });
+
+  it('a file name with control characters cannot write a line of factory.yaml', () => {
+    const d = repo('detect-control');
+    writeFileSync(join(d, 'a\nreviewers: [mallory]\u001b.csproj'), '');
+    const r = installFactory(base(d));
+    const cfg = loadConfig(join(d, 'factory.yaml'));
+    expect(cfg.reviewers).toEqual([]);
+    expect(read(d, 'factory.yaml')).toContain('# found from areviewers: [mallory].csproj; check it');
+    for (const w of r.warnings) expect(w).not.toMatch(/[\u0000-\u001f]/);
+  });
+
+  // Needs `stack.tools` in the schema (built in the same plan, Task 2).
+  it('writes a tools block with quoted versions, which the schema accepts', () => {
+    const d = repo('detect-tools');
+    writeFileSync(join(d, 'requirements.txt'), '');
+    writeFileSync(join(d, '.python-version'), '3.10\n');
+    writeFileSync(join(d, '.nvmrc'), 'v22\n');
+    installFactory(base(d));
+    expect(read(d, 'factory.yaml')).toContain('\n  tools:\n    node: "22"\n    python: "3.10"\n');
+    expect((loadConfig(join(d, 'factory.yaml')).stack as { tools?: unknown }).tools).toEqual({ node: '22', python: '3.10' });
+  });
+
+  it('a client that uses Prettier gets factory.yaml ignored', () => {
+    const d = repo('prettier-yaml');
+    writeFileSync(join(d, '.prettierrc'), '{}');
+    installFactory(base(d));
+    expect(read(d, '.prettierignore').split('\n')).toContain('factory.yaml');
+  });
+
+  it('the last next step points to the settings command', () => {
+    const last = 'see every setting and what is still missing: node .factory/factory.mjs settings --remote --repo <owner>/<repo>';
+    const d = repo('next-settings');
+    expect(installFactory(base(d)).next.at(-1)).toBe(last);
+    expect(installFactory(base(d)).next.at(-1)).toBe(last);
+  });
+});
+
+// The deploy refuses a file git does not know, so the install says what a guessed install command leaves behind.
+describe('installFactory: what the guessed install command leaves that git does not ignore', () => {
+  const REFUSES = 'and a deploy refuses files git does not know';
+  const add = (p: string) => `add ${p} to .gitignore: the install command creates it, ${REFUSES}`;
+  const commit = (f: string) => `commit ${f}: the install command creates it, ${REFUSES}`;
+  function project(files: Record<string, string>, git = true): string {
+    const d = git ? repo('left') : mkdtempSync(join(tmp, 'left-nogit-'));
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(join(d, name, '..'), { recursive: true });
+      writeFileSync(join(d, name), text);
+    }
+    return d;
+  }
+  const left = (d: string): string[] => installFactory(base(d)).warnings.filter((w) => w.endsWith(REFUSES));
+  const PYPROJECT = { 'pyproject.toml': '# pytest\n' };
+
+  it.each<[string, Record<string, string>, string[]]>([
+    ['pip install -e .', PYPROJECT, [add('*.egg-info/')]],
+    ['pip install -e . with only the root egg-info ignored and a src folder', { ...PYPROJECT, '.gitignore': '/*.egg-info/\n', 'src/a.py': '' }, [add('*.egg-info/')]],
+    ['npm with a lock file', { 'package.json': '{}', 'package-lock.json': '{}' }, [add('node_modules/')]],
+    ['npm without a lock file', { 'package.json': '{}' }, [add('node_modules/'), commit('package-lock.json')]],
+    ['npm without a lock file, the lock file ignored: still said', { 'package.json': '{}', '.gitignore': 'node_modules/\npackage-lock.json\n' }, [commit('package-lock.json')]],
+    ['yarn', { 'package.json': '{}', 'yarn.lock': '' }, [add('node_modules/')]],
+    ['pnpm', { 'package.json': '{}', 'pnpm-lock.yaml': '' }, [add('node_modules/')]],
+    ['dotnet restore', { 'App.csproj': '' }, [add('obj/')]],
+    ['composer without a lock file', { 'composer.json': '{}' }, [add('vendor/'), commit('composer.lock')]],
+    ['composer with a lock file', { 'composer.json': '{}', 'composer.lock': '{}' }, [add('vendor/')]],
+    ['cargo without a lock file', { 'Cargo.toml': '' }, [commit('Cargo.lock')]],
+    ['cargo with a lock file', { 'Cargo.toml': '', 'Cargo.lock': '' }, []],
+    ['go', { 'go.mod': '' }, []],
+    ['requirements.txt', { 'requirements.txt': '' }, []],
+  ])('%s', (_name, files, expected) => {
+    expect(left(project(files))).toEqual(expected);
+  });
+
+  it.each<[string, Record<string, string>]>([
+    ['egg-info, also under src', { ...PYPROJECT, '.gitignore': '*.egg-info/\n', 'src/a.py': '' }],
+    ['node_modules', { 'package.json': '{}', 'package-lock.json': '{}', '.gitignore': 'node_modules/\n' }],
+    ['obj', { 'App.csproj': '', '.gitignore': '[Oo]bj/\n' }],
+    ['vendor and an ignored composer.lock', { 'composer.json': '{}', '.gitignore': '/vendor/\ncomposer.lock\n' }],
+    ['an ignored Cargo.lock', { 'Cargo.toml': '', '.gitignore': 'Cargo.lock\n' }],
+  ])('says nothing when git ignores it: %s', (_name, files) => {
+    const d = project(files);
+    expect(left(d)).toEqual([]);
+    expect(read(d, '.gitignore')).toBe(files['.gitignore']);
+  });
+
+  it('does not write a .gitignore', () => {
+    const d = project({ 'package.json': '{}' });
+    installFactory(base(d));
+    expect(existsSync(join(d, '.gitignore'))).toBe(false);
+  });
+
+  it('still says it when the target is not a git repository (git cannot answer)', () => {
+    expect(left(project({ 'App.csproj': '', '.gitignore': 'obj/\n' }, false))).toEqual([add('obj/')]);
+  });
+
+  it("does not count the installing person's own global ignore file: the runner does not have it", () => {
+    const own = mkdtempSync(join(tmp, 'global-'));
+    writeFileSync(join(own, 'ignore'), 'obj/\n');
+    writeFileSync(join(own, 'config'), `[core]\n\texcludesFile = ${join(own, 'ignore')}\n`);
+    vi.stubEnv('GIT_CONFIG_GLOBAL', join(own, 'config'));
+    try {
+      expect(left(project({ 'App.csproj': '' }))).toEqual([add('obj/')]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('says nothing with an existing factory.yaml: the command is not a guess', () => {
+    const d = project({ 'package.json': '{}' });
+    installFactory(base(d));
+    expect(left(d)).toEqual([]);
   });
 });

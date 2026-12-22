@@ -1,0 +1,37 @@
+diff --git a/src/pagination.ts b/src/pagination.ts
+index cdee32e..0f2d3f6 100644
+--- a/src/pagination.ts
++++ b/src/pagination.ts
+@@ -1,8 +1,9 @@
+ export const DEFAULT_SIZE = 20;
+ export const MAX_SIZE = 100;
+ 
+-// A page size is a whole number from 1 to MAX_SIZE; anything else falls back to the default or the limit.
++// A page size is a whole number from 1 to MAX_SIZE. Without one the page gets DEFAULT_SIZE; any other value is refused.
+ export function clampSize(size: number | undefined): number {
+-  if (size === undefined || !Number.isInteger(size) || size < 1) return DEFAULT_SIZE;
+-  return Math.min(size, MAX_SIZE);
++  if (size === undefined) return DEFAULT_SIZE;
++  if (!Number.isInteger(size) || size < 1 || size > MAX_SIZE) throw new RangeError(`size must be a whole number from 1 to ${MAX_SIZE}`);
++  return size;
+ }
+diff --git a/test/pagination.test.ts b/test/pagination.test.ts
+index 7eb164f..233a300 100644
+--- a/test/pagination.test.ts
++++ b/test/pagination.test.ts
+@@ -8,11 +8,10 @@ test('clampSize keeps a good size', () => {
+   assert.equal(clampSize(MAX_SIZE), MAX_SIZE);
+ });
+ 
+-test('clampSize cuts a size that is too big', () => {
+-  assert.equal(clampSize(MAX_SIZE + 1), MAX_SIZE);
+-  assert.equal(clampSize(100000), MAX_SIZE);
++test('clampSize refuses a size that is not a whole number from 1 to the limit', () => {
++  for (const bad of [0, -5, 2.5, MAX_SIZE + 1, 100000]) assert.throws(() => clampSize(bad), RangeError);
+ });
+ 
+-test('clampSize gives the default for a missing or bad size', () => {
+-  for (const bad of [undefined, 0, -5, 2.5, Number.NaN]) assert.equal(clampSize(bad), DEFAULT_SIZE);
++test('clampSize gives the default size when none is given', () => {
++  assert.equal(clampSize(undefined), DEFAULT_SIZE);
+ });

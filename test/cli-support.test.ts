@@ -1,5 +1,7 @@
-import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
 import { spawnRunner } from '../src/cli/runner.js';
 import { SUBCOMMANDS } from '../src/cli/subcommands.js';
 import { secretValuesFrom } from '../src/evidence/secrets.js';
@@ -13,7 +15,36 @@ describe('version', () => {
 
 describe('SUBCOMMANDS', () => {
   it('lists all commands', () => {
-    expect([...SUBCOMMANDS]).toEqual(['validate-config', 'classify', 'next-stage', 'evidence init', 'evidence write', 'evidence verify', 'evidence raise-tier', 'checkpoint record', 'checkpoint check', 'checkpoint drop', 'deploy', 'hook stop', 'hook pre-deploy', 'facts', 'cost record', 'third-party check', 'install', 'profile add', 'run-tests', 'run-format', 'deploy-gate', 'sign-in-check', 'run', 'pr-body', 'review record', 'review replies', 'review decisions', 'review post', 'harness-args', 'review e2e', 'review http', 'review screenshot', 'review paused', 'review restart', 'review answers', 'review fix-noop', 'review facts', 'review second-look', 'review integrity', 'ticket build', 'ticket snapshot', 'ticket changed', 'ticket guard', 'ticket starter', 'gate', 'command classify', 'command pending', 'command done', 'update plan', 'update done', 'jira report', 'jira check', 'ci wait', 'ci results', 'net proxy', 'net selfcheck', 'net report', 'net line', 'net own', 'client-ci read']);
+    expect([...SUBCOMMANDS]).toEqual(['validate-config', 'classify', 'next-stage', 'evidence init', 'evidence write', 'evidence verify', 'evidence raise-tier', 'checkpoint record', 'checkpoint check', 'checkpoint drop', 'deploy', 'hook stop', 'hook pre-deploy', 'facts', 'cost record', 'third-party check', 'install', 'profile add', 'run-tests', 'run-format', 'deploy-gate', 'sign-in-check', 'agent-model', 'run', 'pr-body', 'review record', 'review replies', 'review decisions', 'review post', 'harness-args', 'review e2e', 'review http', 'review screenshot', 'review paused', 'review restart', 'review answers', 'review fix-noop', 'review facts', 'review second-look', 'review integrity', 'ticket build', 'ticket snapshot', 'ticket changed', 'ticket guard', 'ticket starter', 'gate', 'command classify', 'command pending', 'command done', 'update plan', 'update done', 'jira report', 'jira check', 'ci wait', 'ci results', 'net proxy', 'net selfcheck', 'net report', 'net line', 'net own', 'client-ci read', 'settings']);
+  });
+});
+
+describe('agent-model', () => {
+  const run = async (agents: string): Promise<{ rc: number; out: string }> => {
+    const { main } = await import('../src/cli/main.js');
+    const file = join(mkdtempSync(join(tmpdir(), 'agent-model-')), 'factory.yaml');
+    writeFileSync(file, `client: acme\n${agents}\nstack:\n  language: ts\n  testCommand: npm test\ncodeHost:\n  kind: github\n  defaultBranch: main\ndeploy:\n  adapter: command\n  command: x\n  environment: staging\n`);
+    let out = '';
+    const spies = [vi.spyOn(process.stdout, 'write').mockImplementation((x) => { out += String(x); return true; }), vi.spyOn(process.stderr, 'write').mockImplementation(() => true)];
+    try {
+      return { rc: await main(['agent-model', '--config', file]), out };
+    } finally {
+      for (const s of spies) s.mockRestore();
+    }
+  };
+  it('prints model=<id> of the CI agent, or model= when none is set', async () => {
+    expect(await run('agents:\n  - harness: claude-code\n    auth: anthropic-key\n    model: claude-x')).toEqual({ rc: 0, out: 'model=claude-x\n' });
+    expect(await run('harness: claude-code')).toEqual({ rc: 0, out: 'model=\n' });
+    // The one `model` line for every agent; a model in agents wins over it.
+    expect(await run('model: claude-y\nharness: claude-code')).toEqual({ rc: 0, out: 'model=claude-y\n' });
+    expect(await run('model: claude-y\nagents:\n  - harness: claude-code\n    auth: anthropic-key\n    model: claude-x')).toEqual({ rc: 0, out: 'model=claude-x\n' });
+  });
+  it('fails with no CI agent, and on a model that modelId refuses', async () => {
+    for (const agents of ['agents: []', 'agents:\n  - harness: claude-code\n    auth: anthropic-key\n    model: "claude x; echo hi"']) {
+      const r = await run(agents);
+      expect(r.rc, agents).toBe(1);
+      expect(r.out, agents).not.toContain('model=');
+    }
   });
 });
 

@@ -437,6 +437,12 @@ describe('ai review facts', () => {
     record('x', { findings: [finding('h1', 'high')] });
     expect(ai('x', CODE)['aiReview']).toMatchObject({ fixNoop: false });
   });
+  it('rerunReviewOnResume: only start findings at the pause; absent otherwise', () => {
+    enable(); init('x'); record('x', { findings: [finding('e2e-port-in-use', 'high')] });
+    expect(ai('x', CODE)['aiReview']).not.toHaveProperty('rerunReviewOnResume');
+    expect(run(['review', 'fix-noop', '--change', 'x', '--code', SIG]).code).toBe(0);
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ fixNoop: true, rerunReviewOnResume: true });
+  });
   it('an open low is not only decisions; a newer builder reply counts as newer, an older one does not', () => {
     enable(); init('x'); record('x', { findings: [finding('d1', 'decision'), finding('l1', 'low')] });
     expect(ai('x', CODE)['aiReview']).toMatchObject({ onlyDecisionsOpen: false, repliesNewer: false });
@@ -538,6 +544,10 @@ describe('ai review facts', () => {
     const owed = ns({ ...F, aiReview: { ...F.aiReview, reviewerOwed: 'yes' } });
     expect(owed.code).toBe(2);
     expect(owed.err).toContain('--facts.aiReview.reviewerOwed must be a boolean');
+    const rerun = ns({ ...F, aiReview: { ...F.aiReview, rerunReviewOnResume: 'yes' } });
+    expect(rerun.code).toBe(2);
+    expect(rerun.err).toContain('--facts.aiReview.rerunReviewOnResume must be a boolean');
+    expect(ns({ ...F, aiReview: { ...F.aiReview, onlyDecisionsOpen: false, rerunReviewOnResume: true, resumeRequested: true } }).out.trim()).toBe('ai-review');
     expect(ns({ ...F, aiReview: { ...F.aiReview, onlyDecisionsOpen: false, reviewerOwed: true } }).out.trim()).toBe('await-ai-review-help');
     expect(ns({ ...F, aiReview: { ...F.aiReview, onlyDecisionsOpen: false, reviewerOwed: true, resumeRequested: true } }).out.trim()).toBe('ai-review');
   });
@@ -709,6 +719,86 @@ describe('cost record', () => {
       expect(r.err).toContain('cost.json is corrupt');
       expect(readFileSync(ev(id, 'cost.json'), 'utf8')).toBe(bad);
     }
+  });
+  describe('the list of runs', () => {
+    type Run = { stage: string; model: string | null; costUsd: number | null };
+    const file = (id: string) => JSON.parse(readFileSync(ev(id, 'cost.json'), 'utf8')) as { costUsd: number; reported?: false; runs?: Run[] };
+    const record = (id: string, stage: string, extra: string[] = [], from = OK_RUN) => run(['cost', 'record', '--change', id, '--from', from, '--stage', stage, ...extra]);
+    const config = (agent: string, aiReview?: string) => {
+      const yaml = readFileSync(FIXTURE, 'utf8').replace(/^harness: claude-code$/m, `agents:\n  - harness: claude-code\n    auth: anthropic-key\n${agent}`);
+      writeFileSync(join(dir, 'factory.yaml'), aiReview === undefined ? yaml : `${withoutAiOff(yaml)}aiReview:\n  enabled: true\n${aiReview}`);
+    };
+    it('cost record --stage adds the run and its model, and a second run keeps the first', () => {
+      init('r1');
+      config('    model: claude-a');
+      expect(record('r1', 'build').code).toBe(0);
+      config('    model: claude-b');
+      expect(record('r1', 'verify').code).toBe(0);
+      expect(file('r1')).toEqual({ costUsd: 0.0246, runs: [{ stage: 'build', model: 'claude-a', costUsd: 0.0123 }, { stage: 'verify', model: 'claude-b', costUsd: 0.0123 }] });
+    });
+    it('a review run records the model of its review level, and the second look the model of its own', () => {
+      init('r2');
+      config('    model: claude-agent', '  level: max\n  levels:\n    max:\n      model: claude-max\n    low:\n      model: claude-low\n  secondLook:\n    enabled: true\n    level: low\n');
+      for (const stage of ['ai-review', 'second-look', 'ai-fix']) {
+        const r = record('r2', stage);
+        expect(r.code, r.err).toBe(0);
+      }
+      expect(file('r2').runs!.map((r) => [r.stage, r.model])).toEqual([['ai-review', 'claude-max'], ['second-look', 'claude-low'], ['ai-fix', 'claude-agent']]);
+    });
+    it('--tier picks the level of aiReview.levelByTier', () => {
+      init('r3');
+      config('    model: claude-agent', '  levelByTier:\n    high: max\n  levels:\n    max:\n      model: claude-max\n    balanced:\n      model: claude-bal\n');
+      expect(record('r3', 'ai-review', ['--tier', 'high']).code).toBe(0);
+      expect(record('r3', 'ai-review', ['--tier', 'low']).code).toBe(0);
+      expect(file('r3').runs!.map((r) => r.model)).toEqual(['claude-max', 'claude-bal']);
+      expect(record('r3', 'ai-review', ['--tier', 'huge']).code).not.toBe(0);
+    });
+    it('a failed run that stated its cost is in the list; no model set gives null', () => {
+      init('r4');
+      writeFileSync(join(dir, 'failed.json'), JSON.stringify({ type: 'result', is_error: true, result: 'API Error: 402', total_cost_usd: 0.25 }));
+      expect(record('r4', 'build', [], 'failed.json').code).toBe(1);
+      expect(file('r4')).toEqual({ costUsd: 0.25, runs: [{ stage: 'build', model: null, costUsd: 0.25 }] });
+    });
+    it('without --stage it adds the cost and keeps the list that is there', () => {
+      init('r5');
+      writeFileSync(ev('r5', 'cost.json'), '{"costUsd":1,"runs":[{"stage":"build","model":"claude-a","costUsd":1}]}');
+      expect(rec('r5', OK_RUN).code).toBe(0);
+      expect(file('r5')).toEqual({ costUsd: 1.0123, runs: [{ stage: 'build', model: 'claude-a', costUsd: 1 }] });
+    });
+    it('a cost.json without a list still reads', () => {
+      init('r6');
+      writeFileSync(ev('r6', 'cost.json'), '{"costUsd":1}');
+      expect(record('r6', 'verify').code).toBe(0);
+      expect(file('r6')).toEqual({ costUsd: 1.0123, runs: [{ stage: 'verify', model: null, costUsd: 0.0123 }] });
+    });
+    it('a run of a harness without cost reporting is listed with no cost', () => {
+      writeFileSync(join(dir, 'factory.yaml'), readFileSync(FIXTURE, 'utf8').replace('harness: claude-code', 'harness: copilot\nharnessVersion: 1.2.3'));
+      writeFileSync(join(dir, 'c.jsonl'), '{"type":"assistant.message","content":"ok"}\n');
+      init('r7');
+      expect(record('r7', 'build', [], 'c.jsonl').code).toBe(0);
+      expect(file('r7')).toEqual({ costUsd: 0, reported: false, runs: [{ stage: 'build', model: null, costUsd: null }] });
+    });
+    it('a list that is not a list of runs is corrupt, file untouched', () => {
+      const bad = [
+        '{}', '{"stage":"build"}', '"x"', 'null', '[1]', '[null]', '[{"model":null,"costUsd":1}]', '[{"stage":"","model":null,"costUsd":1}]',
+        '[{"stage":"build","costUsd":1}]', '[{"stage":"build","model":1,"costUsd":1}]', '[{"stage":"build","model":null}]', '[{"stage":"build","model":null,"costUsd":-1}]',
+      ].map((r) => `{"costUsd":1,"runs":${r}}`);
+      init('r8');
+      for (const text of bad) {
+        writeFileSync(ev('r8', 'cost.json'), text);
+        const r = record('r8', 'build');
+        expect(r.code, text).toBe(1);
+        expect(r.err, text).toContain('cost.json is corrupt');
+        expect(readFileSync(ev('r8', 'cost.json'), 'utf8')).toBe(text);
+      }
+    }, 60_000);
+    it('refuses a --stage that is no stage name', () => {
+      init('r9');
+      const r = record('r9', 'Build now');
+      expect(r.code).not.toBe(0);
+      expect(r.err).toContain('--stage');
+      expect(existsSync(ev('r9', 'cost.json'))).toBe(false);
+    });
   });
   it('rounds the sum to 6 decimals', () => {
     init('r');

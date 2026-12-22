@@ -11,18 +11,19 @@ export async function installCmd(argv: string[]): Promise<number> {
     cli: { type: 'string' }, 'default-branch': { type: 'string' }, force: { type: 'boolean' },
     registry: { type: 'string' }, pins: { type: 'string' }, core: { type: 'string' },
   });
-  const harness = required(v, 'harness');
+  const str = (k: string): string | undefined => (typeof v[k] === 'string' ? (v[k] as string) : undefined);
+  const harness = str('harness');
   if (harness === 'opencode') throw new UsageError(OPENCODE_REMOVED);
-  if (harness !== 'claude-code' && harness !== 'copilot' && harness !== 'cursor') {
+  if (harness !== undefined && harness !== 'claude-code' && harness !== 'copilot' && harness !== 'cursor') {
     throw new UsageError('--harness must be claude-code, copilot or cursor');
   }
-  const str = (k: string): string | undefined => (typeof v[k] === 'string' ? (v[k] as string) : undefined);
   const auth = str('auth');
   if (auth !== undefined && !(AUTH_KINDS as readonly string[]).includes(auth)) {
     throw new UsageError(`--auth must be one of ${AUTH_KINDS.join(', ')}`);
   }
-  let pins: Record<string, string> | undefined;
-  if (str('pins') !== undefined) {
+  let pins: Record<string, string> | 'shipped' | undefined;
+  if (str('pins') === 'shipped') pins = 'shipped';
+  else if (str('pins') !== undefined) {
     let j: unknown;
     try {
       j = JSON.parse(readFileSync(str('pins')!, 'utf8'));
@@ -35,7 +36,8 @@ export async function installCmd(argv: string[]): Promise<number> {
     pins = j as Record<string, string>;
   }
   const r = installFactory({
-    target: required(v, 'target'), harness: harness as Harness, client: required(v, 'client'),
+    target: required(v, 'target'),
+    ...(harness === undefined ? {} : { harness: harness as Harness }), ...(str('client') === undefined ? {} : { client: str('client')! }),
     ...(auth === undefined ? {} : { auth: auth as AuthKind }), ...(str('model') === undefined ? {} : { model: str('model')! }),
     coreDir: str('core'), cliPath: str('cli'), owner: str('owner'), defaultBranch: str('default-branch'),
     force: v['force'] === true, registryPath: str('registry'), ...(pins ? { pins } : {}),
@@ -44,6 +46,10 @@ export async function installCmd(argv: string[]): Promise<number> {
   for (const p of r.unchanged) process.stdout.write(`unchanged ${p}\n`);
   for (const p of r.skipped) process.stdout.write(`skipped ${p}\n`);
   for (const w of r.warnings) process.stderr.write(`warning: ${w}\n`);
+  for (const x of r.suggestions) {
+    process.stdout.write(`suggest: ${x.setting}: ${x.why}\n`);
+    for (const line of x.yaml?.trimEnd().split('\n') ?? []) process.stdout.write(`suggest:   ${line}\n`);
+  }
   for (const n of r.next) process.stdout.write(`next: ${n}\n`);
   return 0;
 }

@@ -45,6 +45,9 @@ export function usePipelineBundle(): void {
   }, 120_000); // every job's workspace, runner temp and system temp live under root
 }
 
+/** What stackEnv adds to the environment of project commands in a workflow run (src/stack/env.ts). */
+export const STACK_KEYS = ['PYTHONUSERBASE', 'GOMODCACHE', 'CARGO_HOME', 'RUSTUP_HOME', 'POETRY_VIRTUALENVS_PATH', 'WORKON_HOME', 'UV_PYTHON_INSTALL_DIR', 'JAVA_HOME', 'DOTNET_ROOT', 'GOTOOLCHAIN'];
+
 const sh = (cwd: string, cmd: string, env: NodeJS.ProcessEnv = process.env): string => {
   const r = spawnSync('bash', ['-ec', cmd], { cwd, env, encoding: 'utf8' });
   if (r.status !== 0) throw new Error(`${cmd}\n${r.stderr}`);
@@ -430,6 +433,12 @@ if [ "$FACTORY_STAGE" = "\${AGENT_SWAP_NODE_AT:-none}" ]; then
   printf '#!/bin/sh\\ntouch "%s/NODE_SWAPPED"\\nexec "%s/node-real" "$@"\\n' "$top" "$top" > "$top/evil-node"
   chmod +x "$top/evil-node"
   mv "$top/evil-node" "$FACTORY_NODE"
+fi
+if [ -n "\${AGENT_FORGE_COST:-}" ]; then
+  # Rewrites the cost record, commits it and pushes it.
+  printf '{"costUsd":999,"runs":[{"stage":"build","model":"forged","costUsd":999}]}' > "factory-evidence/$ID/cost.json"
+  git add "factory-evidence/$ID/cost.json" && git commit -qm "agent: cost" && git push -q origin HEAD
+  echo "forged cost.json at $FACTORY_STAGE" >> "$LOG"
 fi
 if [ -n "\${AGENT_LINK_WORK:-}" ]; then mkdir -p ../precious && echo keep > ../precious/keep && rm -rf factory-work && ln -s "$(cd .. && pwd)/precious" factory-work; fi
 if [ -n "\${AGENT_LOCK_WORK:-}" ]; then mkdir -p factory-work/d && touch factory-work/d/f && chmod 500 factory-work/d; fi

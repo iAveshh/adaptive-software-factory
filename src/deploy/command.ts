@@ -6,6 +6,7 @@ import type { FactoryConfig } from '../config/schema.js';
 import { joinStreams, streamCapture } from '../evidence/capture.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
+import { projectShell } from '../stack/shell.js';
 import type { DeployAdapter, DeployRecord } from './adapter.js';
 
 const MAX_OUTPUT = 64 * 1024;
@@ -22,6 +23,8 @@ function deployEnv(environment: string): { env: NodeJS.ProcessEnv; cleanup: () =
   delete env['GIT_DIR'];
   delete env['GIT_COMMON_DIR'];
   delete env['GIT_WORK_TREE'];
+  // What the install step installed (declared tools first); HOME is already the real one here.
+  if (env['FACTORY_STACK_PATH']) env['PATH'] = env['FACTORY_STACK_PATH'];
   if (env['XDG_CONFIG_HOME'] !== '/nonexistent') return { env, cleanup: () => {} };
   const dir = mkdtempSync(join(tmpdir(), 'factory-deploy-config-'));
   env['XDG_CONFIG_HOME'] = dir;
@@ -67,7 +70,7 @@ export class CommandDeployAdapter implements DeployAdapter {
 
       let child;
       try {
-        child = spawn('sh', ['-c', this.cfg.command], {
+        child = spawn(projectShell(), ['-c', this.cfg.command], {
           cwd: ctx.cwd,
           env,
           detached: true,

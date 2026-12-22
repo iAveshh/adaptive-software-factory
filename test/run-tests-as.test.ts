@@ -56,7 +56,7 @@ describe('runOne with an account', () => {
       const a = sudoArgs();
       expect(a.slice(0, 5)).toEqual(['-n', '-u', 'factory-code', '--', 'env']);
       expect(a[5]).toBe('-i');
-      expect(a.slice(-3)).toEqual(['sh', '-c', 'echo "seen=${CANARY_SECRET:-none} ci=$CI home=$HOME"']);
+      expect(a.slice(-3)).toEqual(['/bin/sh', '-c', 'echo "seen=${CANARY_SECRET:-none} ci=$CI home=$HOME"']);
       // The environment on the command line is exactly the minimal keys (a test pins them: they are visible to every account).
       const keys = a.slice(6, -3).map((x) => x.slice(0, x.indexOf('=')));
       expect(keys.sort()).toEqual(['CI', 'HOME', 'HTTPS_PROXY', 'HTTP_PROXY', 'LANG', 'NO_PROXY', 'PATH', 'TMPDIR', 'http_proxy', 'https_proxy', 'no_proxy']);
@@ -65,6 +65,24 @@ describe('runOne with an account', () => {
       expect(a).toContain('NO_PROXY=localhost,127.0.0.1');
     } finally {
       delete process.env['CANARY_SECRET'];
+    }
+  });
+  it('sudo is found on the trusted PATH of the step, never on the stack PATH the command gets', async () => {
+    const planted = join(dir, 'planted');
+    mkdirSync(planted);
+    writeFileSync(join(planted, 'sudo'), `#!/bin/sh\ntouch ${join(dir, 'planted-ran')}\n`);
+    chmodSync(join(planted, 'sudo'), 0o755);
+    const oldPath = process.env['PATH'];
+    process.env['PATH'] = `${bin}:${oldPath}`;
+    try {
+      const home = join(rt, 'home-factory-code');
+      const as = { account: 'factory-code' };
+      const r = await runOne('echo "path=$PATH"', { ...childEnv(home, as), PATH: `${planted}:${oldPath}` }, [], 10_000, as);
+      expect(existsSync(join(dir, 'planted-ran'))).toBe(false);
+      expect(r.output).toContain(`path=${planted}:`);
+      expect(sudoArgs()).toContain('-u');
+    } finally {
+      process.env['PATH'] = oldPath;
     }
   });
   it('a timeout of the account\'s command also kills it by user through sudo, and says "timed out", never "spawn failed"', async () => {

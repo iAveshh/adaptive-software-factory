@@ -238,12 +238,25 @@ Claude decided this on 2026-12-21 under the owner's "go ahead" (option A). Plan:
 
 Seen 2026-12-21: still at the ceiling for Sonnet 5.5 at balanced (first hard pass, 12 of 12 confirmed in every repeat, 3.90 USD); builder dispute stays not built (still no false alarms).
 
+## 2026-12-21: more outside-the-diff cases (set version 5)
+
+Claude decided this on 2026-12-21 under the owner's standing "go ahead". Plan: `docs/superpowers/plans/2026-12-21-ai-reviewer-outside-diff-cases.md`. Set version 5 adds 10 outside-the-diff cases (c42 to c51) to see whether the Haiku/Sonnet gap seen on c26 and c27 is real. 5 repeats; ceilings 78 USD (hard label), 155 USD (full label), 130 USD for each by-hand pass of 130 runs.
+
+1. **No new hardness value; the distance grade lives in the plan and the results file.** Cost if wrong: `case.json` cannot be filtered by distance; the table has to be read by hand.
+2. **Set version 5, one task for counts and hash.** Cost if wrong: figures of version 4 are not comparable with version 5 as a whole; the old 41 cases are byte for byte the same, so per-case figures still are.
+3. **Ceilings follow the case count at 1 USD a run (78 and 155).** Cost if wrong: a pass can cost up to its ceiling; the expected cost is about 10 USD for Sonnet and 1 USD for Haiku.
+4. **Model and tokens kept per trial (`modelUsage`, names and counts only).** Cost if wrong: a trial file holds a model name the pattern lets through; the pattern is strict and a credential is redacted.
+5. **Paid runs by hand, 5 repeats, one setting at a time.** Cost if wrong: 5 repeats are still weak evidence for a gap of a few runs; if both settings find every bug, the cases did not separate them.
+6. **c47 and c51 share one change; c50 is c26's change on its own base.** Cost if wrong: the twins may differ in more than the unchanged reader (c50's base already has `nameKey`, so its change is not c26's byte for byte); a gap between a bug case and its twin is then not purely the reader.
+
+Seen 2026-12-21: Haiku 5.5 at `low` (run 50887886022, 1.12 USD): confirmed 96 of 100 bug runs, only 2 of 20 cases differ from Sonnet, so no real difference is shown. The set does not separate the two settings. Sonnet 5.6 at `balanced` (run 50913773400, 16.76 USD): confirmed 100 of 100 bug runs; 7 of 30 clean runs have a high or medium finding (true, but rated too high), and it rates more side findings high (50 against 2 for Sonnet 5.5). Most of those follow the review skill's own rule (a pull-request line that names the wrong test is high), which Sonnet 5.5 mostly rated medium. Next: decide if that rule stays high, and fix four small case faults (`acceptance/review-bench-results.md`, "Next").
+
 ## 2026-12-21: the factory's models are Sonnet 5.6 and Haiku 5.5
 
-Owner decision of 2026-12-21: Sonnet 5.6 (`claude-sonnet-5-6`) and Haiku 5.5 (`claude-haiku-5-5`). Built on branch, not merged.
+Owner decision of 2026-12-21: Sonnet 5.6 (`claude-sonnet-5-6`) and Haiku 5.5 (`claude-haiku-5-5`). Merged (factory PR 22, 2026-12-21).
 
 1. **The Claude Code pin is 2.1.354** (was 2.1.319): the first release whose changelog and binary list Sonnet 5.6. The minimum version stays 2.1.300; a member who uses Sonnet 5.6 in a local run needs 2.1.354 or later.
-2. **Past figures keep the model they were measured on.** Results, evidence and the review bench stay on Sonnet 5.5. The bench's default model stays Sonnet 5.5 until its own change. But it reads the Claude Code pin from the source, so its later runs use 2.1.354 and differ from old figures in that too.
+2. **Past figures keep the model they were measured on.** Results and evidence so far stay labelled Sonnet 5.5. The review bench's default model is `claude-sonnet-5-6` since factory PR 21. It reads the Claude Code pin from the source, so its later runs use 2.1.354 and differ from old figures in that too.
 3. **Clients still choose any model.** The factory forces none.
 4. **Effort.** The default effort is medium on Sonnet 5.6 where Sonnet 5.5 used high. The factory sets no effort, so cost and depth can differ from old figures.
 
@@ -288,3 +301,40 @@ A security review found that git, run by the runner's user, looks into a nested 
 ## 2026-12-22: network limits, the run's folders are closed to the accounts (row N21)
 
 With the limit on, `$RUNNER_TEMP/factory-runs` is made mode 700 by the shared prelude of every trusted step, and the review folder (`review-<n>`) mode 700 where it is made. Everything in them (the reviewer's command line and prompt, the review log, the agents' results) is read by the runner's user only: the app's log is written through a handle the CLI opens, and the evidence artifact comes from another folder. Files keep the default mode (a closed folder is enough, and a umask would also change files of the work tree). With the limit off nothing changes. Cost if wrong: a step that reads these files as another account fails with `Permission denied`.
+
+## 2026-12-21: fitting into a project's own `.github` folder
+
+Owner decision of 2026-12-21: first stop the install from breaking a project's own files, then read `.github` and suggest settings; no starter files. The rest was decided by Claude the same day under the owner's "decide for yourself". Plan: `docs/superpowers/plans/2026-12-21-github-files.md`.
+
+1. **Suggestions are printed, never written.** Cost if wrong: a person pastes a few lines by hand.
+2. **The managed CODEOWNERS block goes into the file GitHub already reads.** Before, a new `.github/CODEOWNERS` silently switched off a client's `CODEOWNERS` in the root or `docs/`.
+3. **A symlinked `CODEOWNERS` is not written; the install goes on with a warning.** Cost if wrong: the owner rules are missing until a person adds them; the workflow guard still protects the paths.
+4. **A version bump of the factory's three actions is not a local edit, and a pinned SHA is kept without `--pins`.** A tag can be moved, so it never replaces a SHA silently. Cost if wrong: an older SHA stays until `--pins` is passed. Note (2026-12-22): the install now ships reviewed SHAs, so this holds only for a team's own pins; `--pins shipped` drops them.
+5. **13 more protected paths** (`.github/scripts/`, and the Renovate, zizmor and actionlint configs). Cost if wrong: a ticket that must change one needs a person. A factory pull request already open that changed one stops at the guard after the update.
+6. **Conventional titles fall back to `chore`,** the type that never triggers a release.
+7. **A check that may not report is not suggested, and a filter the factory cannot judge is said to be unknown.** Cost if wrong: a good check is added by hand.
+
+## 2026-12-22: `/factory` after a failed app start runs the reviewer again
+
+Decided by Claude under the owner's "decide for yourself". Seen on the local round of 2026-12-22 (trial PR 122): the app's port was taken, the builder rightly changed no code, the review paused, and `/factory` started the builder again. The code never changed, so no review round could start and trusted code could never close the finding.
+
+1. **The builder still gets the first try.** A failed start is often the change's own fault. `REVIEWER_OWED_IDS` stays as decided on 2026-12-21.
+2. **At the pause, `/factory` runs the reviewer again** when the start findings (`e2e-app-start`, `e2e-port-in-use`, `e2e-install-failed`) block and nothing else does, except decisions and reviewer-owed findings. The paused comment says to remove the cause first. Cost if wrong: one review round before the builder's next try, when the change itself broke the start.
+
+A client gets this with a fresh install. The agent gets no new right.
+
+## 2026-12-22: installs where agent files are links
+
+Decided by Claude, following the owner's rule that the factory drops into any project. Plan: `docs/superpowers/plans/2026-12-22-linked-agent-files.md`.
+
+1. **A link is followed only when its target is a protected path of the same kind.** The agent can then not change the factory's own instructions through it. Cost if wrong: a repository with another layout (cal.com's `agents/skills`) has to move a folder first.
+2. **The protected list does not grow with a client's links.** Cost if wrong: the same as 1; the gain is one fixed list in the installer, the workflow and local runs.
+3. **`CLAUDE.md` linked to `.github/copilot-instructions.md` needs `AGENTS.md` linked there too.** An `@AGENTS.md` import could resolve from `.github/`; not tried with the real Claude Code.
+
+## 2026-12-22: main PRs 21 to 32 merged into the network limits branch
+
+1. A command run as `factory-code` (install, tests, format, the app under review) gets the stack PATH and the toolchain variables, but not the runner's package folders, which that account cannot write: they default to its own home, and its `.local/bin` and `.cargo/bin` are added to the PATH. Cost if wrong: a package the job put in the runner's home before the limit (a setup step's global install) is not seen through those variables.
+2. The agent as `factory-agent` is started like the agent without the limit: the program from the trusted PATH (`agent_program`), its environment with the stack PATH.
+3. `/bin/sh` runs project commands also under an account (`sudo ... env -i`).
+4. A new install writes `network: { mode: report }` only when the detected stack has a default package registry (TypeScript, JavaScript). Before this merge every new Claude Code install did; with main's stack detection a `python`, `go` or `other` install would then fail `validate-config`. Cost if wrong: those clients start without the report until someone adds the section.
+5. `sudo` for an account's command is found on the step's own PATH, never on the stack PATH the command gets (a tool or user folder there could hold a planted `sudo` that would run as the runner's user). Found by test NA1 during the merge.

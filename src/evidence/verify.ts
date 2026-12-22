@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Gate, Tier } from '../config/schema.js';
 import { docStandardOf, type EvidenceFolder } from './folder.js';
+import { parseCost } from './cost.js';
 import { checkDocument, docOpts, missingCriteria } from './document.js';
 import { missingCheckpoints, requiredCheckpointsBefore } from '../checkpoints/checkpoints.js';
 import type { DeployRecord } from '../deploy/adapter.js';
@@ -27,14 +28,11 @@ function readNonEmpty(folder: EvidenceFolder, name: string): string | undefined 
   }
 }
 
-/**
- * cost.json shape: `{ "costUsd": <finite number> }`. `{ "costUsd": null }`
- * (cost unknown) is treated as incomplete, as is any other shape.
- */
+/** The shape `parseCost` accepts. `{ "costUsd": null }` (cost unknown) is incomplete, as is any other shape. */
 function costOk(text: string): boolean {
   try {
-    const v = JSON.parse(text) as { costUsd?: unknown } | null;
-    return typeof v?.costUsd === 'number' && Number.isFinite(v.costUsd) && v.costUsd >= 0;
+    parseCost(text);
+    return true;
   } catch {
     return false;
   }

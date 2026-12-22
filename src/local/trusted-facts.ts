@@ -7,6 +7,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { CiCommit } from '../checks/state.js';
 import type { FactoryConfig, Tier } from '../config/schema.js';
 import type { EvidenceFolder } from '../evidence/folder.js';
 import { nextStage, requiredGates, type RunFacts, type Stage } from '../gates/gates.js';
@@ -55,6 +56,36 @@ export async function codeSig(git: Git, commit: string, changeId: string): Promi
   if (records[records.length - 1] === '') records.pop();
   const kept = records.filter((r) => !record.test(r)).map((r) => r + '\0').join('');
   return createHash('sha256').update(kept, 'utf8').digest('hex');
+}
+
+/**
+ * A commit the factory made (as the workflow's ci_commits): a `Factory-*` trailer line anywhere in its message, or a subject
+ * starting "factory: " or "format: ". Every claim, evidence and fix commit of both paths carries a trailer or such a subject.
+ */
+export function isFactoryMessage(message: string): boolean {
+  return /^Factory-[A-Za-z-]+: /m.test(message) || /^(factory|format): /.test(message);
+}
+
+/**
+ * The commits whose checks count for the client's CI (as the workflow's ci_commits): the first-parent commits of `tip`
+ * (newest first, not those of `base`, at most 50) that carry the tip's CODE SIG, up to the first commit with other code.
+ * `factory` marks the commits the factory made: their green run never clears a failure (src/checks/state.ts).
+ */
+export async function ciCommits(git: Git, tip: string, base: string, changeId: string): Promise<CiCommit[]> {
+  const tipSig = await codeSig(git, tip, changeId);
+  const list = (await git(['rev-list', '--first-parent', '--max-count=50', tip, '--not', base])).split('\n').map((l) => l.trim()).filter((l) => /^[0-9a-f]{40}$/.test(l));
+  const out: CiCommit[] = [];
+  for (const sha of list) {
+    let sig: string;
+    try {
+      sig = await codeSig(git, sha, changeId);
+    } catch {
+      break;
+    }
+    if (sig !== tipSig) break;
+    out.push({ sha, ...(isFactoryMessage(await git(['log', '-1', '--format=%B', sha])) ? { factory: true } : {}) });
+  }
+  return out;
 }
 
 const TRAILER = /^Factory-Verified-Code: ([0-9a-f]{64}|none)$/;

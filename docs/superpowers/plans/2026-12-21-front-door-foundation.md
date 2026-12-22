@@ -58,7 +58,7 @@
 **Files:** Create `src/cli/agent-model.ts`. Modify `src/cli/main.ts`, `src/cli/subcommands.ts`, `src/ci/sign-in.ts`, `src/cli/sign-in-check.ts`, `src/ci/workflow.ts` (`harnessStep`), `src/ci/script.ts` (`harnessCommand`, `run_harness`). Test `test/workflow.test.ts`, `test/cli-support.test.ts`, `test/workflow-exec-scripts-1.test.ts`, `test/helpers/workflow-exec.ts`.
 
 **Interfaces:**
-- Produces: `factory agent-model --config <path>` prints one line, `model=<id>`, or `model=` when there is none; with `agents: []` it is an error, exit 1. The prefix is there because an empty or broken CLI file also prints nothing and exits 0. `export const MODEL_PLACEHOLDER = '__FACTORY_MODEL__'` in `src/ci/script.ts`. Shell variable `AGENT_MODEL` (not exported) in `run_harness`.
+- Produces: `factory agent-model --config <path>` prints one line, `model=<id>`, or `model=` when there is none; with `agents: []` it is an error, exit 1. The prefix is there because an empty or broken CLI file also prints nothing and exits 0. `export const MODEL_PLACEHOLDER = '__AGENT_MODEL__'` in `src/ci/script.ts`. Shell variable `AGENT_MODEL` (not exported) in `run_harness`.
 
 - [ ] **Step 1: Write the failing tests**
 

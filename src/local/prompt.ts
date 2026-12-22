@@ -67,7 +67,7 @@ export const LOCAL_RUN_NOTE = 'Local run: never push; the factory pushes for you
  * The agent prompt of one stage: the workflow's FACTORY_PROMPT for the same inputs (test/local-run.test.ts renders the
  * shell and compares), with the local-run note appended for a local run.
  */
-export function stagePrompt(o: { skill: string; changeId: string; stage: Stage; pr: number | null; tier: Tier; facts: RunFacts; projectCommands: string; local: boolean; format?: boolean; envNames?: readonly string[]; command?: CommandNoteKind }): string {
+export function stagePrompt(o: { skill: string; changeId: string; stage: Stage; pr: number | null; tier: Tier; facts: RunFacts; projectCommands: string; local: boolean; format?: boolean; envNames?: readonly string[]; command?: CommandNoteKind; ciResults?: boolean }): string {
   const text = promptText({
     skill: o.skill,
     changeId: o.changeId,
@@ -77,7 +77,7 @@ export function stagePrompt(o: { skill: string; changeId: string; stage: Stage; 
     facts: JSON.stringify(o.facts),
     projectCommands: o.projectCommands,
     format: (o.format === true ? FORMAT_NOTE : '') + envNote(o.envNames ?? []),
-    note: o.command === undefined ? '' : COMMAND_NOTES[o.command],
+    note: (o.command === undefined ? '' : COMMAND_NOTES[o.command]) + (o.ciResults === true ? CI_RESULTS_NOTE : ''),
   });
   return o.local ? `${text} ${LOCAL_RUN_NOTE}` : text;
 }

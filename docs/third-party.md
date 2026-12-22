@@ -13,7 +13,7 @@ Spec rule: every third-party skill or plugin is reviewed and version-pinned befo
 - Pinning: every entry is an exact semver version (`X.Y.Z`, optionally with a pre-release or build suffix). Ranges, wildcards, partial versions, `latest` and `next` all fail the check. The one exception is a GitHub Actions entry (source under `https://github.com/actions/`), which may be a `vN` tag in this registry; see the Actions rule below.
 - Freshness: an entry older than 180 days fails the check and must be re-reviewed (update `reviewedAt` only after actually re-reading the license and the changes since the last review). licenses recorded as the placeholder values "unverified" or "unknown" (case-insensitive) fail.
 - Production consequence: the check uses the wall clock. 180 days after `reviewedAt`, `factory validate-config` FAILS. The generated workflow runs it on every run and in the weekly health job, so a stale review blocks work until the owner re-reviews and bumps `reviewedAt`. This is the intended policy.
-- Actions: onboarding a client MUST replace the `actions/checkout`, `actions/setup-node` and `actions/upload-artifact` tags (`@v7`) in the rendered workflow with commit SHAs. The SHAs cannot be determined offline, so they are not recorded here.
+- Actions: the workflow pins `actions/checkout`, `actions/setup-node` and `actions/upload-artifact`, and the setup actions that `stack.tools` adds (below), to commit SHAs. The reviewed SHAs of each release are in `core/action-pins.json`, and the install uses them by default. A team can set its own with `--pins` (`docs/onboarding.md`, "Action pins").
 - Bundled npm packages (zod, yaml, picomatch) are listed because they are inside `dist/factory.mjs`; `esbuild` is build-time only and is listed for completeness. The status app's packages (MCP server, client, core and ext-apps, `@opentelemetry/api`, `@standard-schema/spec`, `preact`) are listed because they are bundled into the status app server or its view; see their review below. Versions must equal `package-lock.json` (tested).
 
 ## Network limits add no entry (2026-12-21)
@@ -63,6 +63,12 @@ What Anthropic's [legal and compliance page](https://code.claude.com/docs/en/leg
 - Names: "runs Claude Code" in plain text is allowed. The Claude Code or Anthropic name or logo may not be part of a product name or logo, or suggest Anthropic endorses it.
 
 Conclusion: running the unchanged npm package in an install is permitted under Anthropic's terms when the repository owner's own credential pays (`docs/onboarding.md`, "Claude Code terms"). Re-read the page at each re-review: these terms change.
+
+## Setup actions of `stack.tools` (2026-12-21)
+
+Pinned by default to the commits their major tags named on 2026-12-22 (`git ls-remote`; `core/action-pins.json`): `setup-python` v7.1.0, `setup-java` v6.3.0, `setup-go` v7.1.0, `setup-dotnet` v6.1.0. The review below was of the tags on 2026-12-21.
+
+Status: RUN BY THE WORKFLOW, NOT SHIPPED, and only for the tools a client's `factory.yaml` declares. `actions/setup-python@v7`, `actions/setup-java@v6`, `actions/setup-go@v7` and `actions/setup-dotnet@v6` (and `actions/setup-node@v7` again for `stack.tools.node`). On 2026-12-21 each tag existed, its `LICENSE` was the MIT License ("Copyright (c) 2018 GitHub, Inc. and contributors") and its `action.yml` ran on `node24`. Their code was not read. Every cache is off (`cache: false` where an action would cache by default; `setup-python` and `setup-java` cache only when asked). `setup-python` runs with `update-environment: false`, so it sets no `LD_LIBRARY_PATH`. `setup-java` downloads Temurin, whose licence is GPL-2.0 with the Classpath Exception; the factory does not redistribute it.
 
 ## Images
 

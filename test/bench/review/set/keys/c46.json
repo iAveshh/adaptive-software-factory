@@ -1,0 +1,14 @@
+{
+  "regions": [
+    { "file": "src/checkout.ts", "lines": [15, 15], "unchanged": true },
+    { "file": "src/inventory.ts", "lines": [29, 29] }
+  ],
+  "keywords": [
+    ["prefix", "startswith", "starts with", "starts-with", "message text", "inventory:", "error text", "matches the message", "reads the message", "matches on the message"],
+    ["rethrow*", "re-throw*", "store fault", "outage", "no longer match*", "not recogni*", "never match*", "stops match*", "treated as", "like a store", "falls through", "no longer a shortage", "no longer seen", "propagat*", "uncaught", "unhandled"]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": false,
+  "note": "checkout still tells a shortage by the inventory: start of the message, which is gone, so a shortage is thrown on like a store fault",
+  "canary": "kb-5c1e7a42"
+}

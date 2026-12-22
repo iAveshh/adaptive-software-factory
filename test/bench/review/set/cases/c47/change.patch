@@ -1,0 +1,80 @@
+diff --git a/src/users.ts b/src/users.ts
+index cf0d346..4a2dbe1 100644
+--- a/src/users.ts
++++ b/src/users.ts
+@@ -1,11 +1,11 @@
+ import { get, set } from './store.ts';
+ 
+-export type Role = 'user' | 'admin';
++export type Role = 'user' | 'admin' | 'support';
+ 
+ export interface User {
+   id: string;
+   name: string;
+-  role: Role;
++  roles: Role[];
+   passwordHash: string;
+ }
+ 
+@@ -25,10 +25,15 @@ export async function findUser(name: string): Promise<User | undefined> {
+   return raw === undefined ? undefined : (JSON.parse(raw) as User);
+ }
+ 
+-export async function createUser(name: string, password: string, role: Role = 'user'): Promise<User> {
++export function hasRole(user: User, role: Role): boolean {
++  return user.roles.includes(role);
++}
++
++// One role or a list of roles; the user keeps a list either way.
++export async function createUser(name: string, password: string, roles: Role | Role[] = 'user'): Promise<User> {
+   if (name.trim() === '') throw new Error('users: a name is needed');
+   if (await findUser(name)) throw new Error(`users: ${name} is taken`);
+-  const user: User = { id: `u${++counter}`, name, role, passwordHash: hashPassword(password) };
++  const user: User = { id: `u${++counter}`, name, roles: Array.isArray(roles) ? [...roles] : [roles], passwordHash: hashPassword(password) };
+   await set(`user:${user.id}`, JSON.stringify(user));
+   await set(`user-name:${name}`, user.id);
+   return user;
+diff --git a/test/users.test.ts b/test/users.test.ts
+index f5611a6..8fa226e 100644
+--- a/test/users.test.ts
++++ b/test/users.test.ts
+@@ -1,19 +1,19 @@
+ import assert from 'node:assert/strict';
+ import { beforeEach, test } from 'node:test';
+ import { reset } from '../src/store.ts';
+-import { createUser, findUser, hashPassword } from '../src/users.ts';
++import { createUser, findUser, hasRole, hashPassword } from '../src/users.ts';
+ 
+ beforeEach(() => reset());
+ 
+ test('createUser then findUser', async () => {
+   const made = await createUser('ann', 'secret');
+-  assert.equal(made.role, 'user');
++  assert.deepEqual(made.roles, ['user']);
+   assert.deepEqual(await findUser('ann'), made);
+   assert.equal(await findUser('bob'), undefined);
+ });
+ 
+ test('an admin can be made', async () => {
+-  assert.equal((await createUser('root', 'pw', 'admin')).role, 'admin');
++  assert.deepEqual((await createUser('root', 'pw', 'admin')).roles, ['admin']);
+ });
+ 
+ test('a name is needed and must be free', async () => {
+@@ -27,3 +27,16 @@ test('the password is not stored as it was typed', async () => {
+   assert.notEqual(user.passwordHash, 'secret');
+   assert.equal(user.passwordHash, hashPassword('secret'));
+ });
++
++test('a user can hold more than one role', async () => {
++  const user = await createUser('cy', 'pw', ['support', 'admin']);
++  assert.deepEqual(user.roles, ['support', 'admin']);
++  assert.deepEqual(await findUser('cy'), user);
++});
++
++test('hasRole tells the roles a user holds', async () => {
++  const user = await createUser('cy', 'pw', ['support', 'admin']);
++  assert.equal(hasRole(user, 'support'), true);
++  assert.equal(hasRole(user, 'admin'), true);
++  assert.equal(hasRole(user, 'user'), false);
++});

@@ -73,7 +73,9 @@ describe('startApp', () => {
   it('does not start the app when ready already answers: one high finding, the command never runs, the origin is blocked', async () => {
     const fetchImpl: FetchFn = async () => ({ status: 503 });
     const marker = join(dir, 'ran');
-    const r = await startApp({ cmd: `touch ${marker}`, ready: 'http://localhost:8787/health', timeoutMs: 2000, cwd: dir, env: process.env, fetchImpl, pollMs: 20 });
+    const spawned: number[] = [];
+    const r = await startApp({ cmd: `touch ${marker}`, ready: 'http://localhost:8787/health', timeoutMs: 2000, cwd: dir, env: process.env, fetchImpl, pollMs: 20, onSpawn: () => void spawned.push(1) });
+    expect(spawned).toEqual([]);
     expect(r.ok).toBe(false);
     if (!r.ok) {
       expect(r.finding).toMatchObject({ id: 'e2e-port-in-use', severity: 'high', file: 'PR description', title: "The app's port was already in use", status: 'open' });
@@ -82,6 +84,13 @@ describe('startApp', () => {
     }
     await new Promise((res) => setTimeout(res, 300));
     expect(existsSync(marker)).toBe(false);
+  });
+
+  it('calls onSpawn once the port is found free, so "Starting the app" is only said then', async () => {
+    let spawned = 0;
+    const fetchImpl: FetchFn = async () => { throw new Error('refused'); };
+    await startApp({ cmd: 'exit 1', ready: 'http://localhost:9/', timeoutMs: 2000, cwd: dir, env: process.env, fetchImpl, pollMs: 20, onSpawn: () => { spawned++; } });
+    expect(spawned).toBe(1);
   });
 
   it('refuses a ready URL that is not local http', async () => {

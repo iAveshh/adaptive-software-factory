@@ -6,6 +6,7 @@
     "test": "vitest run",
     "build": "tsc -p tsconfig.build.json",
     "bundle": "node scripts/bundle.mjs",
+    "prepack": "npm run bundle",
     "bench": "vitest run --config vitest.bench.config.ts test/bench/run.bench.ts",
     "bench:grade": "vitest run --config vitest.bench.config.ts test/bench/grade.bench.ts",
     "bench:review": "vitest run --config vitest.bench.config.ts test/bench/review/run.bench.ts",
@@ -28,6 +29,11 @@
   "bin": {
     "factory": "dist/factory.mjs"
   },
+  "files": [
+    "dist/factory.mjs",
+    "core",
+    "third-party.json"
+  ],
   "devDependencies": {
     "@types/node": "^26.6.11",
     "@types/picomatch": "^4.0.3",

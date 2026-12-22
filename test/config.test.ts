@@ -439,6 +439,21 @@ describe('aiReview config', () => {
   });
 });
 
+describe('pullRequest config', () => {
+  const load = (pullRequest?: unknown) => loadConfig(writeVariant((o) => { if (pullRequest !== undefined) o.pullRequest = pullRequest; }));
+  it('is absent by default', () => {
+    expect('pullRequest' in load()).toBe(false);
+  });
+  it.each(['plain', 'conventional'])('accepts titleStyle %s', (titleStyle) => {
+    expect(load({ titleStyle }).pullRequest).toEqual({ titleStyle });
+  });
+  it.each([
+    ['no titleStyle', {}],
+    ['another style', { titleStyle: 'gitmoji' }],
+    ['an unknown key', { titleStyle: 'plain', template: true }],
+  ])('refuses %s', (_n, pr) => expect(() => load(pr)).toThrow(ConfigError));
+});
+
 describe('ci config', () => {
   const load = (ci?: unknown) => loadConfig(writeVariant((o) => { if (ci !== undefined) o.ci = ci; }));
   it('defaults: off, ten minutes, no required list', () => {
@@ -468,5 +483,97 @@ describe('parseFacts ci', () => {
     expect(parseFacts(JSON.stringify({ ...base, ci: ok })).ci).toEqual(ok);
     expect(() => parseFacts(JSON.stringify({ ...base, ci: { ...ok, state: 'weird' } }))).toThrow(/ci\.state/);
     expect(() => parseFacts(JSON.stringify({ ...base, ci: { ...ok, fixRounds: 'x' } }))).toThrow(/ci\.fixRounds/);
+  });
+});
+
+describe('stack.tools', () => {
+  const parseTools = (tools: unknown) => {
+    const o = parse(readFileSync(FIXTURE, 'utf8')) as Obj;
+    sub(o, 'stack')['tools'] = tools;
+    return factoryConfigSchema.safeParse(o);
+  };
+  const messages = (tools: unknown): string[] => {
+    const r = parseTools(tools);
+    return r.success ? [] : r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`);
+  };
+
+  it('accepts versions of the five tools and keeps them; absent stays absent', () => {
+    const tools = { node: '22.x', python: '3.12', java: '21', go: '1.24.2', dotnet: '9.0.x' };
+    const r = parseTools(tools);
+    expect(r.success && r.data.stack.tools).toEqual(tools);
+    const plain = factoryConfigSchema.parse(parse(readFileSync(FIXTURE, 'utf8')));
+    expect('tools' in plain.stack).toBe(false);
+  });
+  it('refuses a version written without quotes (YAML reads 3.10 as the number 3.1)', () => {
+    for (const k of ['node', 'python', 'java', 'go', 'dotnet']) {
+      expect(messages(parse(`${k}: 3.10`)), k).toEqual([`stack.tools.${k}: must be a version in quotes, such as "3.12"`]);
+    }
+  });
+  it('refuses what is not a version', () => {
+    for (const v of ['', 'latest', '>=3', '3.x.1', '1.2.3.4', 'v22', '3.12\n', '3.12; echo']) {
+      expect(messages({ python: v }).join(), JSON.stringify(v)).toContain('must be a version such as "3.12"');
+    }
+  });
+  it('refuses a node older than the factory needs', () => {
+    expect(messages({ node: '20' })).toEqual(["stack.tools.node: the factory's own tools need Node 22 or later"]);
+    expect(messages({ node: '18.x' }).join()).toContain('Node 22 or later');
+    expect(messages({ node: '22' })).toEqual([]);
+    expect(messages({ node: '24.1.0' })).toEqual([]);
+  });
+  it('refuses an empty object and an unknown tool', () => {
+    expect(messages({}).join()).toContain('stack.tools: needs at least one tool');
+    expect(messages({ rust: '1.80' }).join()).toContain('rust');
+  });
+});
+
+describe('model: one setting for every agent', () => {
+  const ok = (o: Obj) => {
+    const r = parseCfg(o);
+    if (!r.success) throw new Error(JSON.stringify(r.error.issues));
+    return r.data;
+  };
+  const cc = { harness: 'claude-code', auth: 'anthropic-key' };
+  const M = 'claude-sonnet-5-6';
+
+  it('fills agents[0].model and localModel in the agents form and in the old harness form', () => {
+    for (const o of [{ model: M, agents: [cc] }, { model: M, harness: 'claude-code' }]) {
+      const c = ok(o);
+      expect(c.agents[0]!.model).toBe(M);
+      expect(c.localModel).toBe(M);
+      expect(c.model).toBe(M);
+    }
+  });
+
+  it('lets the specific setting win', () => {
+    const c = ok({ model: M, agents: [{ ...cc, model: 'claude-opus-5-5' }], localModel: 'claude-haiku-5-5' });
+    expect(c.agents[0]!.model).toBe('claude-opus-5-5');
+    expect(c.localModel).toBe('claude-haiku-5-5');
+  });
+
+  it('fills localModel for a local-only team (agents: [])', () => {
+    const c = ok({ model: M, agents: [], localHarnesses: ['claude-code'] });
+    expect(c.agents).toEqual([]);
+    expect(c.localModel).toBe(M);
+  });
+
+  it('is enough where a sign-in needs a model (OpenRouter, openai-compatible)', () => {
+    const router = { model: 'anthropic/claude-sonnet-5.6', agents: [{ harness: 'claude-code', auth: 'openrouter-key' }] };
+    expect(ok(router).agents[0]!.model).toBe('anthropic/claude-sonnet-5.6');
+    expect(errors({ model: M, agents: router.agents })).toContain('agents.0.model: claude-code on OpenRouter');
+    expect(ok({ model: 'x', agents: [{ harness: 'copilot', auth: 'openrouter-key', version: '1.2.3' }] }).agents[0]!.model).toBe('x');
+    expect(ok({ model: 'x', agents: [without(compatible, 'model')] }).agents[0]!.model).toBe('x');
+  });
+
+  it('refuses a model id with characters a command line would read', () => {
+    expect(errors({ model: 'a b', agents: [cc] })).toContain('model: must be a model id');
+  });
+
+  it('adds no key to a config without it', () => {
+    for (const o of [{ agents: [cc] }, { harness: 'claude-code' }]) {
+      const c = ok(o);
+      expect('model' in c).toBe(false);
+      expect('localModel' in c).toBe(false);
+      expect('model' in c.agents[0]!).toBe(false);
+    }
   });
 });

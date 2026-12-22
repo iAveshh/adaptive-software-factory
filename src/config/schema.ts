@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { environmentsSchema, safeText } from '../env/schema.js';
 import { isHostName } from '../net/hosts.js';
+import { MIN_NODE_TOOL, TOOL_VERSION_RE } from '../stack/tools.js';
 
 export type Harness = 'claude-code' | 'copilot' | 'cursor';
 export type Tier = 'low' | 'medium' | 'high';
@@ -89,6 +90,24 @@ const secretName = (example: string) => z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$
  */
 const RESERVED_SECRET = /^(?:(?:GITHUB_|GH_|ACTIONS_|RUNNER_|LD_)|(?:PATH|HOME|SHELL|BASH_ENV|ENV|NODE_OPTIONS)$)/;
 
+/**
+ * A tool version of stack.tools, interpolated into the workflow. A string only: unquoted, YAML reads 3.10 as the number
+ * 3.1.
+ */
+const toolVersion = z.string({ error: 'must be a version in quotes, such as "3.12"' }).regex(TOOL_VERSION_RE, 'must be a version such as "3.12" or "22.x"');
+const stackTools = z
+  .strictObject({
+    node: toolVersion
+      // Not a version at all: the message above says so, not this one.
+      .refine((v) => !(Number(v.split('.')[0]) < MIN_NODE_TOOL), `the factory's own tools need Node ${MIN_NODE_TOOL} or later`)
+      .optional(),
+    python: toolVersion.optional(),
+    java: toolVersion.optional(),
+    go: toolVersion.optional(),
+    dotnet: toolVersion.optional(),
+  })
+  .refine((t) => Object.keys(t).length > 0, 'needs at least one tool; remove the line when there is none');
+
 /** `model` is interpolated into the workflow and passed to a harness CLI, so its characters are restricted. */
 export const modelId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/, 'must be a model id of letters, digits and . _ : / - starting with a letter or digit (128 at most)');
 
@@ -139,6 +158,12 @@ const hostEntry = z.string().refine(isHostName, { error: (iss) => `${JSON.string
 
 export type NetworkMode = 'off' | 'report' | 'enforce';
 
+/** Which settings of a parsed config were filled from `model` (they cannot be told apart by value). */
+const FILLED = new WeakMap<object, { agent: boolean; local: boolean }>();
+export function filledFromModel(c: object): { agent: boolean; local: boolean } {
+  return FILLED.get(c) ?? { agent: false, local: false };
+}
+
 export const factoryConfigSchema = z.strictObject({
   client: z.string().min(1),
   /** The single-agent form; `agents` is the other. Exactly one of the two must be given. */
@@ -149,7 +174,9 @@ export const factoryConfigSchema = z.strictObject({
   agents: z.array(agentEntry).optional(),
   /** Harnesses members may run locally (`factory run`); the install writes their files too. */
   localHarnesses: z.array(z.enum(LOCAL_HARNESS_IDS, { error: harnessError('must be an implemented harness: claude-code or copilot') })).default([]),
-  /** The model local runs use (`factory run --model` overrides it); default: the harness's own default. */
+  /** The model every agent uses: it fills `agents[0].model` and `localModel` where they are not set. */
+  model: modelId.optional(),
+  /** The model local runs use (`factory run --model` overrides it); default: `model`, else the harness's own default. */
   localModel: modelId.optional(),
   stack: z.strictObject({
     language: z.string().min(1),
@@ -173,7 +200,14 @@ export const factoryConfigSchema = z.strictObject({
      * recorded as `baseline.json`. Red: a warning comment, and the run goes on (default true).
      */
     baselineTests: z.boolean().default(true),
+    /**
+     * The language tools the run and deploy jobs install (official setup actions, every cache off) before the
+     * factory's own steps. Absent: what the runner image has. Changing it needs a re-install.
+     */
+    tools: stackTools.optional(),
   }),
+  // How pull request titles look: `conventional` for a project whose check asks for Conventional Commits titles.
+  pullRequest: z.strictObject({ titleStyle: z.enum(['plain', 'conventional']) }).optional(),
   codeHost: z.strictObject({
     kind: z.literal('github'),
     defaultBranch: z.string().min(1),
@@ -376,15 +410,16 @@ export const factoryConfigSchema = z.strictObject({
   const at = (key: keyof AgentEntry, message: string) => issue(['agents', 0, key], message);
   if (!AUTH_BY_HARNESS[a.harness].includes(a.auth)) at('auth', `auth ${a.auth} is not supported for harness ${a.harness}`);
   if (a.harness === 'copilot' && a.version === undefined) at('version', 'version is required for copilot (the exact Copilot CLI version you tested, e.g. 1.2.3)');
-  if (a.harness === 'claude-code' && a.auth === 'openrouter-key' && !a.model?.startsWith('anthropic/')) {
+  const model = a.model ?? c.model;
+  if (a.harness === 'claude-code' && a.auth === 'openrouter-key' && !model?.startsWith('anthropic/')) {
     at('model', 'claude-code on OpenRouter runs Claude models only: set model to an anthropic/ id');
   }
-  if (a.harness === 'copilot' && a.auth === 'openrouter-key' && a.model === undefined) at('model', 'model is required for openrouter-key');
+  if (a.harness === 'copilot' && a.auth === 'openrouter-key' && model === undefined) at('model', 'model is required for openrouter-key');
   for (const key of ['baseUrl', 'secret'] as const) {
     if (a.auth === 'openai-compatible' && a[key] === undefined) at(key, `${key} is required for openai-compatible`);
     if (a.auth !== 'openai-compatible' && a[key] !== undefined) at(key, `${key} is only allowed with auth openai-compatible`);
   }
-  if (a.auth === 'openai-compatible' && a.model === undefined) at('model', 'model is required for openai-compatible');
+  if (a.auth === 'openai-compatible' && model === undefined) at('model', 'model is required for openai-compatible');
   // OPENROUTER_API_KEY stays allowed: an OpenRouter key is itself an OpenAI-compatible endpoint key, so pointing
   // openai-compatible at OpenRouter with it hands it to no one it was not meant for.
   if (a.secret !== undefined && OTHER_SIGN_IN_SECRETS.includes(a.secret)) {
@@ -400,12 +435,16 @@ export const factoryConfigSchema = z.strictObject({
     auth: id === 'copilot' ? 'copilot-licence' : 'anthropic-key',
     ...(c.harnessVersion === undefined ? {} : { version: c.harnessVersion }),
   });
-  const agents: AgentEntry[] = c.agents ?? [legacy(c.harness!)];
+  // `model` fills what is not set, here, so every reader of the two specific settings sees it.
+  const agents: AgentEntry[] = (c.agents ?? [legacy(c.harness!)]).map((a) => (a.model === undefined && c.model !== undefined ? { ...a, model: c.model } : a));
+  const localModel = c.localModel ?? c.model;
   const first = agents[0];
   const id: Harness = first?.harness ?? c.localHarnesses[0]!;
   const version: string | undefined = first?.version;
   const enabled = c.aiReview.enabled ?? aiReviewDefault({ agents, localHarnesses: c.localHarnesses });
-  return { ...c, agents, harness: id, harnessVersion: version, aiReview: { ...c.aiReview, enabled } };
+  const out = { ...c, ...(localModel === undefined ? {} : { localModel }), agents, harness: id, harnessVersion: version, aiReview: { ...c.aiReview, enabled } };
+  if (c.model !== undefined) FILLED.set(out, { agent: agents.length > 0 && c.agents?.[0]?.model === undefined, local: c.localModel === undefined });
+  return out;
 });
 
 export type ThirdPartyEntry = z.infer<typeof thirdPartyEntry>;

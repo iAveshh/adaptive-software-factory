@@ -1,0 +1,257 @@
+/**
+ * Every setting of factory.yaml, once: `factory settings` shows them in a project and docs/settings.md is generated
+ * from this file. test/settings.test.ts keeps it equal to the schema (src/config/schema.ts), and checks each
+ * `reinstall` against what the installer writes.
+ */
+
+export type SettingGroup =
+  | 'Project' | 'Agent and sign-in' | 'Commands' | 'Risk and approvals' | 'Deploy'
+  | 'AI review' | 'Your CI' | 'Jira' | 'Services' | 'Network' | 'Other';
+
+export const SETTING_GROUPS: readonly SettingGroup[] = [
+  'Project', 'Agent and sign-in', 'Commands', 'Risk and approvals', 'Deploy', 'AI review', 'Your CI', 'Jira', 'Services', 'Network', 'Other',
+];
+
+export interface Setting {
+  /** `[]` stands for each entry of a list, `<name>` for each key of a map, `<input>` for each further key. */
+  path: string;
+  group: SettingGroup;
+  /** One sentence: what changes when you set it. */
+  what: string;
+  default: string;
+  /** factory.yaml is invalid without it. */
+  required?: true;
+  /** Re-running the install is needed for a change to take effect: the installer writes something from it. */
+  reinstall: boolean;
+  /** Narrows `reinstall`, when only some setups need it. */
+  reinstallNote?: string;
+  example?: string;
+}
+
+interface Extra {
+  required?: true;
+  reinstall?: true;
+  reinstallNote?: string;
+  example?: string;
+}
+
+const list = (group: SettingGroup, rows: [path: string, def: string, what: string, extra?: Extra][]): Setting[] =>
+  rows.map(([path, def, what, extra]) => ({ path, group, what, default: def, ...extra, reinstall: extra?.reinstall === true }));
+
+const REQUIRED = 'none (required)';
+const R = { reinstall: true } as const;
+const NEED = { required: true } as const;
+const BOTH = { required: true, reinstall: true } as const;
+
+export const SETTINGS: readonly Setting[] = [
+  ...list('Project', [
+    ['pullRequest.titleStyle', 'not set (plain)', 'How pull request titles look: `conventional` for a project whose check asks for Conventional Commits titles.', { example: 'conventional' }],
+    ['client', REQUIRED, 'A name for the project or customer, kept in factory.yaml; no step of the factory reads it today.', { ...NEED, example: 'acme-shop' }],
+    ['codeHost.kind', REQUIRED, 'Where the code lives; `github` is the only value.', NEED],
+    ['codeHost.defaultBranch', REQUIRED, 'The branch that local runs, the pull request facts, the CI check reader and `validate-config --remote` treat as the default (the workflow takes it from GitHub itself).', { ...NEED, example: 'main' }],
+  ]),
+  ...list('Agent and sign-in', [
+    ['model', 'not set (each agent picks)', 'The model every agent uses, unless a setting below names another.', { ...R, reinstallNote: 'with Copilot only', example: 'claude-sonnet-5-6' }],
+    ['agents[].harness', 'not set', 'The agent program that runs in CI: `claude-code` or `copilot` (`agents` takes one entry, or none for a team that runs agents on its own machines).', R],
+    ['agents[].auth', 'not set', 'How the agent signs in (`anthropic-key`, `claude-licence`, `openrouter-key`, `openai-compatible`, `copilot-licence` or `copilot-org`), which decides the repository secret you need.', R],
+    ['agents[].model', 'not set (`model`, else the harness picks)', 'The model the CI agent runs on; `openrouter-key` and `openai-compatible` require it, and with Claude Code each run reads it from the default branch.', { ...R, reinstallNote: 'with Copilot only', example: 'claude-haiku-5-5' }],
+    ['agents[].version', 'not set', 'The exact Copilot CLI version CI installs; required for `copilot` and not used to install `claude-code`.', { ...R, example: '1.2.3' }],
+    ['agents[].baseUrl', 'not set', 'The https address of your own model endpoint, for `openai-compatible` only.', { ...R, example: 'https://llm.example.com/v1' }],
+    ['agents[].secret', 'not set', 'The name of the repository secret that holds your endpoint key, for `openai-compatible` only.', { ...R, example: 'LLM_API_KEY' }],
+    ['localHarnesses', '[]', 'The agent programs members may run on their own machine with `factory run`, whose files the install also writes.', { ...R, example: '["claude-code"]' }],
+    ['localModel', 'not set (`model`, else the harness picks)', 'The model local runs use, unless `factory run --model` names another.', { example: 'claude-haiku-5-5' }],
+    ['harness', 'not set', 'The older way to name the agent: give this or `agents`, not both.', R],
+    ['harnessVersion', 'not set', 'The older way to pin the Copilot CLI version, used together with `harness`.', R],
+    ['advisor.enabled', 'true', 'Lets the agent ask a second model for advice at checkpoints, when the sign-in supports it.', R],
+    ['advisor.model', 'not set', 'The model of that advisor, written to `.claude/settings.json` (`advisorModel`) by the install, which replaces the value there (after removing it here, delete `advisorModel` there by hand).', R],
+  ]),
+  ...list('Commands', [
+    ['stack.language', REQUIRED, 'The main language of the project, which for now only decides the default package registry of `network`.', { ...BOTH, example: 'python' }],
+    ['stack.testCommand', REQUIRED, 'The command that runs your tests, which the factory runs itself after each build.', { ...BOTH, example: 'npm test' }],
+    ['stack.installCommand', 'not set', 'The command that installs dependencies before the agent starts, run without any secret; whatever it writes in the repository must be in `.gitignore` or committed, or the deploy refuses.', { ...R, example: 'npm ci' }],
+    ['stack.buildCommand', 'not set', 'A build command the factory runs after the tests.', { ...R, example: 'npm run build' }],
+    ['stack.formatCommand', 'not set', 'Your formatter, which the factory runs on the files a change touches (the agent never runs it).', { ...R, example: 'npm run format' }],
+    ['stack.tools.python', 'not set (the runner image\'s version)', 'The Python version to install, in quotes.', { ...R, example: '"3.12"' }],
+    ['stack.tools.java', 'not set (the runner image\'s version)', 'The Java version to install (Temurin), in quotes.', { ...R, example: '"21"' }],
+    ['stack.tools.go', 'not set (the runner image\'s version)', 'The Go version to install, in quotes.', { ...R, example: '"1.24"' }],
+    ['stack.tools.dotnet', 'not set (the runner image\'s version)', 'The .NET SDK version to install, in quotes.', { ...R, example: '"8.0.x"' }],
+    ['stack.tools.node', 'not set (the runner image\'s version)', 'The Node version your commands use, 22 or later, in quotes.', { ...R, example: '"24"' }],
+    ['stack.testRetries', '1', 'How often a failing test command is run again (0 or 1).'],
+    ['stack.baselineTests', 'true', 'Runs your tests once before the first build, so failures that were already there are not blamed on the change.'],
+  ]),
+  ...list('Risk and approvals', [
+    ['tiers.default', 'medium', 'The risk tier of a change that no rule matches (`low`, `medium` or `high`).'],
+    ['tiers.rules[].tier', 'not set', 'The risk tier this rule gives a change that matches it.', { example: 'high' }],
+    ['tiers.rules[].paths', 'not set', 'File patterns that make a change match the rule.', { example: '["src/payments/**"]' }],
+    ['tiers.rules[].labels', 'not set', 'Issue or pull request labels that make a change match the rule.', { example: '["security"]' }],
+    ['gates.low', '["spec"]', 'The approvals a low-risk change waits for, and without `deploy` in the list it is not deployed.'],
+    ['gates.medium', '["spec","plan","deploy"]', 'The approvals a medium-risk change waits for, and without `deploy` in the list it is not deployed.'],
+    ['gates.high', '["spec","plan","deploy"]', 'The approvals a high-risk change waits for, and without `deploy` in the list it is not deployed.'],
+    ['reviewers', '[]', 'The GitHub logins who can approve a high-risk change, which waits for one of them; at least one is needed when anything can be high risk.', { example: '["octocat"]' }],
+  ]),
+  ...list('Deploy', [
+    ['deploy.adapter', REQUIRED, 'How a deploy runs; `command` is the only value.', NEED],
+    ['deploy.command', REQUIRED, 'The command that deploys a verified change.', { ...NEED, example: 'node scripts/deploy.mjs' }],
+    ['deploy.environment', REQUIRED, 'The GitHub environment the deploy job runs in.', { ...BOTH, example: 'staging' }],
+    ['deploy.approval', 'environment', 'Who approves a deploy: the required reviewers of the environment (`environment`), or a person who adds a label (`label`, weaker).'],
+    ['deploy.secrets', '[]', 'Names of environment secrets given to the deploy command and never to the agent.', { ...R, example: '["DEPLOY_TOKEN"]' }],
+    ['deploy.timeoutSeconds', '600', 'How long the deploy command may run.'],
+  ]),
+  ...list('AI review', [
+    ['aiReview.enabled', 'true when every agent that would review is claude-code, else false', 'A second agent reviews each change after it is verified, which costs more agent runs.', R],
+    ['aiReview.depth', 'balanced', 'The older name of the review level, where `thorough` means `max`.'],
+    ['aiReview.level', 'not set (balanced)', 'How hard the reviewer looks: `low`, `balanced` or `max` (`max` runs two passes).'],
+    ['aiReview.model', 'not set (the model of the agent, which `model` sets)', 'The model of the reviewer.', { example: 'claude-haiku-5-5' }],
+    ['aiReview.levels.low.model', 'not set', 'The reviewer model for reviews at level `low`.', { example: 'claude-haiku-5-5' }],
+    ['aiReview.levels.balanced.model', 'not set', 'The reviewer model for reviews at level `balanced`.', { example: 'claude-sonnet-5-6' }],
+    ['aiReview.levels.max.model', 'not set', 'The reviewer model for reviews at level `max`.', { example: 'claude-opus-5-5' }],
+    ['aiReview.levelByTier.low', 'not set', 'The review level of low-risk changes.', { ...R, example: 'low' }],
+    ['aiReview.levelByTier.medium', 'not set', 'The review level of medium-risk changes.', { ...R, example: 'balanced' }],
+    ['aiReview.levelByTier.high', 'not set', 'The review level of high-risk changes.', { ...R, example: 'max' }],
+    ['aiReview.secondLook.enabled', 'not set (false)', 'One more short run checks each new high or medium finding and closes those it does not confirm.', R],
+    ['aiReview.secondLook.level', 'not set (the level of the review)', 'The level whose model the second look uses.'],
+    ['aiReview.e2e.start', 'not set', 'The command that starts your app, so the reviewer can try it.', { ...R, example: 'npm start' }],
+    ['aiReview.e2e.ready', 'not set', 'The localhost address that answers once the app has started.', { example: 'http://localhost:3000/health' }],
+    ['aiReview.e2e.readyTimeoutSeconds', 'not set (120)', 'How long to wait for the app to answer.'],
+    ['aiReview.e2e.use', 'not set', 'What the reviewer may do with the running app: send requests (`api`), take screenshots (`browser`) or both.', { ...R, example: '["api"]' }],
+    ['aiReview.e2e.command', 'not set', 'Your end-to-end test command, run before the review and shown to the reviewer.', { ...R, example: 'npm run e2e' }],
+    ['aiReview.rules[].paths', 'not set', 'File patterns an extra review check applies to.', { example: '["src/api/**"]' }],
+    ['aiReview.rules[].check', 'not set', 'What the reviewer must check in those files.', { example: 'every route checks the login' }],
+  ]),
+  ...list('Your CI', [
+    ['ci.enabled', 'false', 'The factory waits for your own CI checks after it verifies a change, and tries to fix a failing one.', R],
+    ['ci.requiredChecks', "not set (the branch's required checks)", 'The names of the checks that must pass.', { example: '["test"]' }],
+    ['ci.waitMinutes', '10', 'How long one run waits for those checks (0 to 30).'],
+    ['clientCi.checks[].workflow', 'not set', 'A workflow file of yours that holds a check (read and validated, but the factory workflow does not use it yet).', { ...R, example: 'pr.yml' }],
+    ['clientCi.checks[].job', 'not set', 'The job in that file that must pass (read and validated, but the factory workflow does not use it yet).', { ...R, example: 'test' }],
+    ['clientCi.reenter', 'not set', 'Meant to start the factory again when your CI finishes (read and validated, but the factory workflow does not use it yet).', R],
+  ]),
+  ...list('Jira', [
+    ['jira.projectKey', 'not set', 'Specs, pull requests and tickets must carry a ticket id of this Jira project.', { ...R, example: 'ABC' }],
+    ['jira.tickets', 'not set', 'Jira tickets of that project can start changes by their key.', R],
+    ['jira.site', 'not set', 'Your Jira Cloud host; with `jira.tickets`, set this or `jira.cloudId`.', { example: 'acme.atlassian.net' }],
+    ['jira.cloudId', 'not set', 'Your Jira Cloud id, instead of `jira.site`.'],
+    ['jira.email', 'not set (the secret JIRA_EMAIL)', 'The e-mail of the Jira account the factory uses.', { ...R, example: 'factory-bot@example.com' }],
+    ['jira.people.<name>', 'not set', 'Maps a Jira account id to a GitHub login, so that the comments of that person count when the login has write access.'],
+    ['jira.blocksLinkType', 'not set (Blocks)', 'The name of the Jira link type that means one ticket blocks another.'],
+  ]),
+  ...list('Services', [
+    ['environments.resources.<name>.local.pack', 'not set', 'Starts a local stand-in for a service your tests need, from this pack.', { ...R, example: 'container@1' }],
+    ['environments.resources.<name>.local.<input>', 'not set', 'A setting of that pack, such as its image or port.', { ...R, example: 'port: 5432' }],
+    ['environments.needs.<name>.type', 'not set', 'Asks the profile for a service of this type.', { ...R, example: 'postgres' }],
+    ['environments.profile', 'not set', 'The profile that decides how each need is provided.', { ...R, example: 'local-only' }],
+    ['environments.profileSha256', 'not set', 'The sha256 of the profile file, so a changed profile is noticed.', R],
+    ['environments.packs.<name>', 'not set', 'The folder hash of a pack of your own in `factory-packs/`.', R],
+  ]),
+  ...list('Network', [
+    ['network.mode', 'not set (off)', 'Meant to limit which hosts the code of a change can reach (`off`, `report` or `enforce`; read and validated, but the factory workflow does not use it yet).', R],
+    ['network.deps', 'not set (none)', 'Hosts the dependency install may reach (read and validated, but the factory workflow does not use it yet).', R],
+    ['network.tests', 'not set (none)', 'Hosts the tests and the build may reach (read and validated, but the factory workflow does not use it yet).', R],
+    ['network.deploy', 'not set (none)', 'Hosts a deploy is expected to reach (read and validated, but the factory workflow does not use it yet).', R],
+  ]),
+  ...list('Other', [
+    ['branchUpdate.auto', 'true', 'The factory merges the default branch into the branch of a change by itself when it falls behind.'],
+    ['telemetry.optIn', 'false', 'Reserved: nothing reads it today.'],
+    ['thirdParty[].name', 'not set', 'The name of a reviewed third-party component, which `validate-config` checks.', { example: 'image:postgres' }],
+    ['thirdParty[].version', 'not set', 'Its exact version.'],
+    ['thirdParty[].license', 'not set', 'Its licence.', { example: 'MIT' }],
+    ['thirdParty[].reviewedAt', 'not set', 'The day it was reviewed, after which `validate-config` fails once 180 days have passed.', { example: '2026-12-09' }],
+    ['thirdParty[].source', 'not set', 'The https address it comes from.'],
+  ]),
+];
+
+export const STACK_EXAMPLES: readonly { name: string; yaml: string }[] = ([
+  ['Node', 'typescript', 'npm ci', 'npm test', 'npm run build'],
+  ['Python', 'python', 'python3 -m pip install -r requirements.txt', 'python3 -m pytest', undefined],
+  ['Go', 'go', 'go mod download', 'go test ./...', 'go build ./...'],
+  ['Rust', 'rust', 'cargo fetch', 'cargo test', 'cargo build'],
+  ['Java', 'java', undefined, 'mvn -B test', undefined],
+  ['.NET', 'csharp', 'dotnet restore', 'dotnet test', undefined],
+] as const).map(([name, language, install, test, build]) => ({
+  name,
+  yaml: ['stack:', `  language: ${language}`, ...(install === undefined ? [] : [`  installCommand: ${install}`]), `  testCommand: ${test}`, ...(build === undefined ? [] : [`  buildCommand: ${build}`])].join('\n'),
+}));
+
+const cell = (s: string): string => s.replaceAll('|', '\\|');
+
+/** docs/settings.md, whole. `factory settings --markdown` prints it. */
+export function settingsMarkdown(): string {
+  const tables = SETTING_GROUPS.flatMap((group) => [
+    `## ${group}`,
+    '',
+    '| Setting | What it does | Default | Install again |',
+    '|---|---|---|---|',
+    ...SETTINGS.filter((s) => s.group === group).map((s) =>
+      `| \`${s.path}\` | ${cell(s.what)}${s.example === undefined ? '' : ` Example: \`${cell(s.example)}\`.`} | ${cell(s.default)} | ${s.reinstall ? `yes${s.reinstallNote === undefined ? '' : `, ${s.reinstallNote}`}` : 'no'} |`),
+    '',
+  ]);
+  return [
+    '<!-- Generated from src/settings/catalog.ts. Do not edit: npm run bundle && node dist/factory.mjs settings --markdown > docs/settings.md -->',
+    '# Settings',
+    '',
+    'Every setting of the factory, and where it lives. To see the settings of one project and what it still needs, run this in the project:',
+    '',
+    '```',
+    'node .factory/factory.mjs settings --remote --repo <owner>/<repo>',
+    '```',
+    '',
+    'Add `--all` to see the settings you did not set too.',
+    '',
+    '## Where settings live',
+    '',
+    '| Place | What is there | How you change it |',
+    '|---|---|---|',
+    '| `factory.yaml` | everything in the tables below | edit it and merge it into the default branch, which is the only copy the workflow reads |',
+    '| Repository secrets | the sign-in of the agent, the Jira token | `gh secret set` |',
+    '| Environment secrets | the secrets of your deploy command | `gh secret set --env` |',
+    '| Labels | how people start and approve changes | `gh label create` |',
+    '| GitHub repository settings | the deploy environment, pull request rights, branch protection | the Settings pages of the repository |',
+    '',
+    'When the last column of a setting says **yes**, run the factory install again after you change it, and commit what it writes.',
+    '',
+    '## Commands for your language',
+    '',
+    'Each command is a plain command line, without `;`, `|`, `&`, `$` or redirects. Put the `stack:` block of your language in `factory.yaml`.',
+    '',
+    ...STACK_EXAMPLES.flatMap((e) => [`### ${e.name}`, '', '```yaml', e.yaml, '```', '']),
+    ...tables,
+    '## Secrets',
+    '',
+    'The command asks for the value; never put it on the command line. You only need the sign-in secret of your `auth`.',
+    '',
+    '| Secret | Needed when | Command |',
+    '|---|---|---|',
+    ...([
+      ['ANTHROPIC_API_KEY', '`auth: anthropic-key`'],
+      ['CLAUDE_CODE_OAUTH_TOKEN', '`auth: claude-licence`'],
+      ['OPENROUTER_API_KEY', '`auth: openrouter-key`'],
+      ['COPILOT_GITHUB_TOKEN', '`auth: copilot-licence`'],
+      ['JIRA_API_TOKEN', '`jira.tickets: true`'],
+      ['JIRA_EMAIL', '`jira.tickets: true` without `jira.email`'],
+    ].map(([name, when]) => `| \`${name}\` | ${when} | \`gh secret set ${name} --repo <owner>/<repo>\` |`)),
+    '| the name in `agents[].secret` | `auth: openai-compatible` | `gh secret set <NAME> --repo <owner>/<repo>` |',
+    '| each name in `deploy.secrets` | your deploy command needs it | `gh secret set <NAME> --env <environment> --repo <owner>/<repo>` |',
+    '',
+    '`auth: copilot-org` needs no secret.',
+    '',
+    '## Labels',
+    '',
+    '| Label | Needed when | Command |',
+    '|---|---|---|',
+    ...([
+      ['factory', 'always: it starts a change'],
+      ['factory:spec-approved', 'a gate list has `spec`'],
+      ['factory:plan-approved', 'a gate list has `plan`'],
+      ['factory:deploy-approved', '`deploy.approval: label`'],
+      ['factory:local', '`localHarnesses` is not empty'],
+      ['factory:ai-review-override', 'optional: a person accepts an AI review as it is'],
+    ].map(([name, when]) => `| \`${name}\` | ${when} | \`gh label create ${name} --repo <owner>/<repo>\` |`)),
+    '',
+    '## Repository settings',
+    '',
+    '- **Allow GitHub Actions to create and approve pull requests.** Open `https://github.com/<owner>/<repo>/settings/actions` and turn it on under "Workflow permissions". Without it the factory cannot open its pull request.',
+    '- **Deploy environment.** Open `https://github.com/<owner>/<repo>/settings/environments` and create the environment named in `deploy.environment`. With `deploy.approval: environment`, add required reviewers to it, or every deploy is refused.',
+    '- **Branch protection.** Open `https://github.com/<owner>/<repo>/settings/branches` and protect the default branch: require a pull request with code-owner review, require status checks, and block direct pushes. See "Prerequisites" in [onboarding.md](onboarding.md).',
+    '',
+  ].join('\n');
+}

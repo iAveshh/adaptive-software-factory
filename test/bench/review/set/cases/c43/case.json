@@ -1,0 +1,7 @@
+{
+  "kind": "bug",
+  "class": "logic",
+  "title": "Log fields are text",
+  "tier": "hard",
+  "hardness": "cross-file"
+}

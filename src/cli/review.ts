@@ -853,7 +853,7 @@ export async function reviewE2e(argv: string[]): Promise<number> {
   if (sub === 'command') {
     if (e2e.command === undefined) throw new UsageError('aiReview.e2e.command is not configured');
     const home = other === undefined ? resolve(E2E_DIR, 'home') : homeFor(other.as, 'factory-app-').home;
-    const env = { ...minimalEnv(home, process.env), ...(other?.as.proxy === undefined ? {} : proxyEnv(other.as.proxy)), ...forwardedEnv(process.env) };
+    const env = { ...minimalEnv(home, process.env, other !== undefined), ...(other?.as.proxy === undefined ? {} : proxyEnv(other.as.proxy)), ...forwardedEnv(process.env) };
     // Opened before the command runs: a folder or file that cannot be trusted stops it first.
     const fd = other === undefined ? undefined : openOutput(other.out, 'command.txt');
     const r = await runCheck(e2e.command, cwd, env, undefined, other);

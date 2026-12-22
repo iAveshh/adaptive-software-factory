@@ -43,6 +43,18 @@ describe('checkDocument', () => {
     expect(checkDocument('pr', without(goodPr, '## How verified'))).toContain('missing section: How verified');
     expect(checkDocument('pr', goodSpec)).toContain('unknown section: Problem');
   });
+  it('pr.md: Project template is optional, last and may say None', () => {
+    const tail = (body: string): string => `${goodPr}\n## Project template\n\n${body}\n`;
+    expect(checkDocument('pr', tail('### Checklist\n\n- [x] Tests added'))).toEqual([]);
+    expect(checkDocument('pr', tail('None'))).toEqual([]);
+    expect(PR_HEADINGS).not.toContain('Project template');
+    const before = goodPr.replace('## Out of scope', '## Project template\n\nNone\n\n## Out of scope');
+    expect(checkDocument('pr', before)).toEqual(['section out of order: Project template']);
+    const first = goodPr.replace('## Why', '## Project template\n\nNone\n\n## Why');
+    expect(checkDocument('pr', first)).toEqual(['section out of order: Project template']);
+    expect(checkDocument('pr', `${tail('None')}\n## Project template\n\nNone\n`)).toContain('section out of order: Project template');
+    expect(checkDocument('spec', `${goodSpec}\n## Project template\n\nNone\n`)).toContain('unknown section: Project template');
+  });
   it('with a Jira key the spec title must carry a valid id', () => {
     expect(checkDocument('spec', goodSpec, { jiraKey: 'ABC' })).toContain('spec title needs a Jira id like ABC-123');
     expect(checkDocument('spec', titled('# Show TB sizes (issue-19, #19, ABC-42)'), { jiraKey: 'ABC' })).toEqual([]);

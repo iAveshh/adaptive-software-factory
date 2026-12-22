@@ -1,8 +1,9 @@
 import { spawn as nodeSpawn, spawnSync } from 'node:child_process';
 import { appendFileSync, closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { forwardedEnv, homeFor, minimalEnv, proxyEnv, type RunAs } from '../cli/run-tests.js';
+import { forwardedEnv, homeFor, minimalEnv, proxyEnv, sudoPath, type RunAs } from '../cli/run-tests.js';
 import { scrubSecrets } from '../evidence/scrub.js';
+import { projectShell } from '../stack/shell.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { clean, oneLine, PR_DESCRIPTION, type Finding } from './findings.js';
 import { ReviewHttpRefused } from './http.js';
@@ -46,18 +47,18 @@ export interface OtherAccount {
  * The tree and the command are arguments, never part of the script text. The environment is on a command line other
  * accounts can read, so it holds no token or key; sudo itself gets a PATH only.
  */
-export function asSpawn(o: { as: RunAs; tree: string; env: Record<string, string | undefined>; cmd: string }): { command: string; args: string[]; env: Record<string, string> } {
+export function asSpawn(o: { as: RunAs; tree: string; env: Record<string, string | undefined>; cmd: string; /** sudoPath of the step. */ path: string }): { command: string; args: string[]; env: Record<string, string> } {
   const kv = Object.entries(o.env).filter((e): e is [string, string] => e[1] !== undefined).map(([k, v]) => `${k}=${v}`);
   return {
     command: 'sudo',
-    args: ['-n', '-u', o.as.account, '--', 'env', '-i', ...kv, 'sh', '-c', 'cd -- "$1" && exec sh -c "$2"', 'sh', o.tree, o.cmd],
-    env: { PATH: o.env['PATH'] ?? '/usr/local/bin:/usr/bin:/bin' },
+    args: ['-n', '-u', o.as.account, '--', 'env', '-i', ...kv, projectShell(), '-c', `cd -- "$1" && exec ${projectShell()} -c "$2"`, 'sh', o.tree, o.cmd],
+    env: { PATH: o.path },
   };
 }
 
 /** Kills processes of the account through sudo (the runner's user may not signal them): all of them, or one session's. */
-function killAs(as: RunAs, path: string | undefined, sid?: number): void {
-  spawnSync('sudo', ['-n', 'pkill', '-KILL', ...(sid === undefined ? [] : ['-s', String(sid)]), '-u', as.account], { stdio: 'ignore', env: { PATH: path ?? '/usr/local/bin:/usr/bin:/bin' }, timeout: 10_000 });
+function killAs(as: RunAs, path: string, sid?: number): void {
+  spawnSync('sudo', ['-n', 'pkill', '-KILL', ...(sid === undefined ? [] : ['-s', String(sid)]), '-u', as.account], { stdio: 'ignore', env: { PATH: path }, timeout: 10_000 });
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -147,6 +148,8 @@ function notReady(ready: string, timeoutMs: number, tail: string, secrets: strin
 export async function startApp(o: {
   cmd: string; ready: string; timeoutMs: number; cwd: string; env: NodeJS.ProcessEnv;
   fetchImpl?: FetchFn; spawnImpl?: AppSpawn; logPath?: string; pollMs?: number; other?: OtherAccount;
+  /** Called once the port is found free, right before the app is started. */
+  onSpawn?: () => void;
 }): Promise<{ ok: true; pid: number } | { ok: false; finding: Finding; portInUse?: true }> {
   assertLocalReady(o.ready);
   const secrets = secretValuesFrom(o.env);
@@ -158,6 +161,7 @@ export async function startApp(o: {
   } catch {
     /* nothing answers: the port is free */
   }
+  o.onSpawn?.();
   const other = o.other;
   const logPath = other === undefined ? (o.logPath ?? join(o.cwd, APP_LOG)) : join(other.out, 'app.log');
   // As another account: its own home (made by the limit's set-up), the limit's proxy variables, and nothing written here.
@@ -166,13 +170,13 @@ export async function startApp(o: {
     mkdirSync(home, { recursive: true });
     mkdirSync(join(logPath, '..'), { recursive: true });
   }
-  const env = { ...minimalEnv(home, o.env), ...(other?.as.proxy === undefined ? {} : proxyEnv(other.as.proxy)), ...forwardedEnv(o.env) };
+  const env = { ...minimalEnv(home, o.env, other !== undefined), ...(other?.as.proxy === undefined ? {} : proxyEnv(other.as.proxy)), ...forwardedEnv(o.env) };
   const fd = other === undefined ? openSync(logPath, 'w') : openOutput(other.out, 'app.log');
   let child: SpawnedApp;
   let exited = false;
   let spawnError: string | undefined;
   try {
-    const w = other === undefined ? { command: 'sh', args: ['-c', o.cmd], env } : asSpawn({ as: other.as, tree: other.tree, env, cmd: o.cmd });
+    const w = other === undefined ? { command: projectShell(), args: ['-c', o.cmd], env } : asSpawn({ as: other.as, tree: other.tree, env, cmd: o.cmd, path: sudoPath(o.env) });
     child = (o.spawnImpl ?? (nodeSpawn as unknown as AppSpawn))(w.command, w.args, { cwd: other === undefined ? o.cwd : '/', env: w.env, detached: true, stdio: ['ignore', fd, fd] });
     child.on('exit', () => { exited = true; });
     child.on('error', (e) => { exited = true; spawnError = e.message; });
@@ -205,7 +209,7 @@ export async function startApp(o: {
   }
   if (other !== undefined) {
     // By user: whatever the app started goes, also what left its session.
-    killAs(other.as, env['PATH']);
+    killAs(other.as, sudoPath(o.env));
     if (pid !== undefined) {
       try {
         process.kill(-pid, 'SIGKILL');
@@ -281,7 +285,7 @@ export function runCheck(cmd: string, cwd: string, env: NodeJS.ProcessEnv, timeo
       // A pid of 0 or 1 would name our own session or init's.
       if (other !== undefined && !sessionKilled && child.pid !== undefined && child.pid > 1) {
         sessionKilled = true;
-        killAs(other.as, env['PATH'], child.pid);
+        killAs(other.as, sudoPath(), child.pid);
       }
       try {
         if (child.pid) process.kill(-child.pid, 'SIGKILL');
@@ -291,7 +295,7 @@ export function runCheck(cmd: string, cwd: string, env: NodeJS.ProcessEnv, timeo
     };
     let child;
     try {
-      const w = other === undefined ? { command: 'sh', args: ['-c', cmd], env: env as Record<string, string> } : asSpawn({ as: other.as, tree: other.tree, env, cmd });
+      const w = other === undefined ? { command: projectShell(), args: ['-c', cmd], env: env as Record<string, string> } : asSpawn({ as: other.as, tree: other.tree, env, cmd, path: sudoPath() });
       child = nodeSpawn(w.command, w.args, { cwd: other === undefined ? cwd : '/', env: w.env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (e) {
       finish(-1, `spawn failed: ${(e as Error).message}`);

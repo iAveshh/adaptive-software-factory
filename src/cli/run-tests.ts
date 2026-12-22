@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { closeSync, existsSync, fstatSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { joinStreams, streamCapture } from '../evidence/capture.js';
@@ -7,6 +7,9 @@ import { writeEvidence } from '../evidence/folder.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { RESERVED_RESOURCE_NAMES } from '../env/names.js';
+import { stackEnv } from '../stack/env.js';
+import { removeTree } from '../stack/remove-tree.js';
+import { projectShell } from '../stack/shell.js';
 import { Blocked, COMMON_OPTS, UsageError, config, folderFor, parse, requireInitialised } from './context.js';
 
 export const MAX_OUTPUT = 256 * 1024;
@@ -14,16 +17,17 @@ const TIMEOUT_MS = 20 * 60 * 1000;
 
 /**
  * The minimal environment for the test and build commands, built explicitly (never inherited): PATH, a fresh HOME,
- * TMPDIR, CI=1 and LANG. No tokens or keys reach the child. This keeps credentials out of test output and evidence;
+ * TMPDIR, CI=1 and LANG (in the workflow also stackEnv: the installed packages). No tokens or keys reach the child. This keeps credentials out of test output and evidence;
  * it is NOT a sandbox against the code under test, which the agent wrote and which runs with the runner's uid.
  */
-export function minimalEnv(home: string, parent: NodeJS.ProcessEnv = process.env): Record<string, string> {
+export function minimalEnv(home: string, parent: NodeJS.ProcessEnv = process.env, account = false): Record<string, string> {
   return {
     PATH: parent['PATH'] ?? '/usr/local/bin:/usr/bin:/bin',
     HOME: home,
     TMPDIR: home,
     CI: '1',
     LANG: parent['LANG'] ?? 'C.UTF-8',
+    ...stackEnv(parent, account ? home : undefined),
   };
 }
 
@@ -35,6 +39,14 @@ export function minimalEnv(home: string, parent: NodeJS.ProcessEnv = process.env
 export interface RunAs {
   account: string;
   proxy?: string | undefined;
+}
+
+/**
+ * The PATH `sudo` itself is found on (and `env` after it): the step's own, never the stack PATH the account's command gets.
+ * A tool folder of the stack PATH can hold a planted `sudo`, which would run as the runner's user.
+ */
+export function sudoPath(parent: NodeJS.ProcessEnv = process.env): string {
+  return parent['PATH'] ?? '/usr/local/bin:/usr/bin:/bin';
 }
 
 /** The proxy variables of an account's environment; `NO_PROXY` keeps loopback direct. */
@@ -64,7 +76,7 @@ export function runAsFrom(v: Record<string, unknown>): RunAs | undefined {
 export function homeFor(as: RunAs | undefined, prefix: string): { home: string; done: () => void } {
   if (as === undefined) {
     const home = mkdtempSync(join(tmpdir(), prefix));
-    return { home, done: () => rmSync(home, { recursive: true, force: true }) };
+    return { home, done: () => removeTree(home) };
   }
   const base = process.env['RUNNER_TEMP'];
   const home = base === undefined || base === '' ? '' : join(base, `home-${as.account}`);
@@ -74,7 +86,7 @@ export function homeFor(as: RunAs | undefined, prefix: string): { home: string; 
 
 /** The environment the client's command gets: the minimal one, with the proxy when the limit has one. */
 export function childEnv(home: string, as: RunAs | undefined): Record<string, string> {
-  return { ...minimalEnv(home), ...(as?.proxy === undefined ? {} : proxyEnv(as.proxy)) };
+  return { ...minimalEnv(home, process.env, as !== undefined), ...(as?.proxy === undefined ? {} : proxyEnv(as.proxy)) };
 }
 
 const FORWARD_RE = /^FACTORY_[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$/;
@@ -112,9 +124,9 @@ export function runOne(command: string, env: Record<string, string>, secrets: st
     let child;
     try {
       child = as === undefined
-        ? spawn('sh', ['-c', command], { cwd: process.cwd(), env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
-        // sudo itself gets only a PATH; the child's environment is the argument list of env -i (nothing secret is in it).
-        : spawn('sudo', ['-n', '-u', as.account, '--', 'env', '-i', ...Object.entries(env).map(([k, v]) => `${k}=${v}`), 'sh', '-c', command], { cwd: process.cwd(), env: { PATH: env['PATH'] ?? '/usr/local/bin:/usr/bin:/bin' }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+        ? spawn(projectShell(), ['-c', command], { cwd: process.cwd(), env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+        // sudo itself gets only a PATH (sudoPath); the child's environment is the argument list of env -i (nothing secret is in it).
+        : spawn('sudo', ['-n', '-u', as.account, '--', 'env', '-i', ...Object.entries(env).map(([k, v]) => `${k}=${v}`), projectShell(), '-c', command], { cwd: process.cwd(), env: { PATH: sudoPath() }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (e) {
       resolve({ exitCode: null, output: `spawn failed: ${(e as Error).message}`, timedOut: false, cut: false });
       return;
@@ -135,7 +147,7 @@ export function runOne(command: string, env: Record<string, string>, secrets: st
     const timer = setTimeout(() => {
       timedOut = true;
       // An account's process may not be signalled by the runner's user (EPERM): kill it by user through sudo as well.
-      if (as !== undefined) spawnSync('sudo', ['-n', 'pkill', '-KILL', '-u', as.account], { stdio: 'ignore', env: { PATH: env['PATH'] ?? '/usr/local/bin:/usr/bin:/bin' }, timeout: 10_000 });
+      if (as !== undefined) spawnSync('sudo', ['-n', 'pkill', '-KILL', '-u', as.account], { stdio: 'ignore', env: { PATH: sudoPath() }, timeout: 10_000 });
       try {
         if (child.pid) process.kill(-child.pid, 'SIGKILL');
       } catch {

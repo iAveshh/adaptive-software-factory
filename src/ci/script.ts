@@ -5,6 +5,7 @@
  * reaches a script through the step's `env:` and is used only as a quoted shell variable, so ticket titles,
  * branch names and comment text can never become shell code.
  */
+import type { FactoryConfig } from '../config/schema.js';
 import { CI_RESULTS_NOTE, COMMAND_NOTES, envNote, FORMAT_NOTE, projectCommandsText, promptText } from '../local/prompt.js';
 import { PR_SOURCES } from '../cli/pr-body.js';
 import { SECOND_LOOK_NOTE } from '../review/second-look.js';
@@ -80,6 +81,8 @@ fgit() {
  * so planted fsmonitor, hooks, attributes, ssh command, pager or external diff settings never take effect.
  */
 const TCLI = `tcli() {
+  # No trusted copy (extract_trusted failed): nothing runs.
+  [ -n "$TDIR" ] || return 1
   GIT_DIR="$GITDIR" GIT_COMMON_DIR="$GITDIR" GIT_WORK_TREE="$WORKTREE" XDG_CONFIG_HOME=/nonexistent \\
     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_NO_REPLACE_OBJECTS=1 \\
     GIT_CONFIG_COUNT=7 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false \\
@@ -279,7 +282,37 @@ SUMS="$(sha256sum -- "$FGH" "$FGT" "$FND" | cut -d' ' -f1 | tr '\\n' ' ')"
   echo "FACTORY_TOOL_SUMS=$SUMS"
 } >> "$GITHUB_ENV"
 export FACTORY_GH="$FGH" FACTORY_GIT="$FGT" FACTORY_NODE="$FND" FACTORY_TRUSTED_PATH="$TP" FACTORY_TOOL_SUMS="$SUMS"
+# For project commands only (the install step, the tests, the builder, the deploy command), never for trusted code:
+# the runner's home and the PATH with the declared tools first and the user's package programs last.
+SP="\${FACTORY_TOOL_DIRS:+$FACTORY_TOOL_DIRS:}$TP:$HOME/.local/bin:$HOME/.cargo/bin"
+{
+  echo "FACTORY_STACK_HOME=$HOME"
+  echo "FACTORY_STACK_PATH=$SP"
+} >> "$GITHUB_ENV"
+export FACTORY_STACK_HOME="$HOME" FACTORY_STACK_PATH="$SP"
 `;
+
+/**
+ * Step `stack-tools` (stack.tools, after the setup actions and before the config step): writes the folders of the
+ * declared tools to FACTORY_TOOL_DIRS, which the config step puts first on the stack PATH. env: PYTHON_PATH (python).
+ */
+export function stackToolsScript(tools: NonNullable<FactoryConfig['stack']['tools']>): string {
+  const found: [keyof typeof tools, string][] = [
+    ['python', '"${PYTHON_PATH:-}"'],
+    ['java', '"${JAVA_HOME:+$JAVA_HOME/bin/java}"'],
+    ['go', '"$(command -v go || true)"'],
+    ['dotnet', '"$(command -v dotnet || true)"'],
+    ['node', '"$(command -v node || true)"'],
+  ];
+  return `set -euo pipefail
+DIRS=""
+add() {
+  if [ -z "$2" ] || [ ! -x "$2" ]; then echo "::error::stack.tools: $1 was not found after its setup step"; exit 1; fi
+  DIRS="\${DIRS:+$DIRS:}\${2%/*}"
+}
+${found.filter(([name]) => tools[name] !== undefined).map(([name, program]) => `add ${name} ${program}\n`).join('')}echo "FACTORY_TOOL_DIRS=$DIRS" >> "$GITHUB_ENV"
+`;
+}
 
 /** Step `config`: factory.yaml always comes from the default branch, never the PR head the agent can edit. */
 export const CONFIG_SCRIPT = `set -euo pipefail
@@ -675,9 +708,38 @@ export function shellQuote(arg: string): string {
 /** Marker the adapter is called with; rendered as the shell variable holding the assembled prompt. */
 export const PROMPT_PLACEHOLDER = '__FACTORY_PROMPT__';
 
+/** Marker given as the adapter's model: the builder's model is read from factory.yaml when a run starts. */
+export const MODEL_PLACEHOLDER = '__AGENT_MODEL__';
+/** `--model` only when factory.yaml sets one: run_harness's AGENT_MODEL is one quoted argument, or no argument at all. */
+const MODEL_ARGS = '${AGENT_MODEL:+--model "$AGENT_MODEL"}';
+
 export function harnessCommand(h: { command: string; args: string[] }): string {
-  return [h.command, ...h.args.map((a) => (a === PROMPT_PLACEHOLDER ? '"$FACTORY_PROMPT"' : shellQuote(a)))].join(' ');
+  const words = [h.command];
+  for (let i = 0; i < h.args.length; i++) {
+    const a = h.args[i]!;
+    if (a === '--model' && h.args[i + 1] === MODEL_PLACEHOLDER) {
+      words.push(MODEL_ARGS);
+      i++;
+    } else if (a.includes(MODEL_PLACEHOLDER)) {
+      throw new Error('the model placeholder may only stand as the value of --model');
+    } else words.push(a === PROMPT_PLACEHOLDER ? '"$FACTORY_PROMPT"' : shellQuote(a));
+  }
+  return words.join(' ');
 }
+
+/**
+ * In run_harness, only when the command takes the model: a new trusted copy first, because repository code (the baseline
+ * tests, an install) ran as the same user since the loop's own extract. Every step is checked here: run_harness is called
+ * under `if !`, where errexit is off. Anything but one `model=` line stops before the agent starts.
+ */
+const READ_MODEL = `  local AGENT_MODEL=""
+  if ! { extract_trusted && AGENT_MODEL="$(tcli agent-model --config "$FACTORY_CONFIG")" \\
+    && case "$AGENT_MODEL" in *$'\\n'*) false ;; model=*) ;; *) false ;; esac; }; then
+    echo "::error::the agent's model could not be read from factory.yaml on the default branch; check agents in factory.yaml there, then comment /factory"
+    return 1
+  fi
+  AGENT_MODEL="\${AGENT_MODEL#model=}"
+`;
 
 /**
  * Shared bash functions of both harness steps. env: FACTORY_CHANGE_ID, FACTORY_PR, FACTORY_CONFIG,
@@ -909,16 +971,21 @@ const trustedFormat = (net: boolean): string => {
  */
 export interface AiReviewRender { harness: string; e2eStart: boolean; e2eCommand: boolean; /** jira.tickets: a dispatch may start a Jira change. */ jiraStart?: boolean; /** aiReview.secondLook.enabled: the second look runs in the reviewer's bracket. */ secondLook?: boolean; /** aiReview.levelByTier: the review commands get --tier "$TIER" (C3). */ tierLevel?: boolean }
 
+/** aiReview.levelByTier: the trusted tier reaches the commands that pick the level; unset, the text is as before. */
+const tierArg = (ai: AiReviewRender | null): string => (ai?.tierLevel === true ? ' ${TIER:+--tier "$TIER"}' : '');
+
 /**
- * Records only trusted steps write: the ticket snapshot (ticket.md) and the baseline (baseline.json), and with the AI
+ * Records only trusted steps write: the ticket snapshot (ticket.md), the baseline (baseline.json) and the cost and runs
+ * (cost.json: restored before `cost record`, so an agent's own write is dropped), and with the AI
  * reviewer on its records (review record, replies, post, restart --count). Around every agent run they are saved and
  * put back as they were, so a record an agent wrote (a forged ticket, a forged green, a forged answer) is never
  * persisted; persist_evidence also removes one that is missing from the workspace (an agent's push).
+ * Accepted race: a member's first local cost.json, pushed while a CI job that has none persists, is removed by that persist.
  */
 /** The number of passes of the run loop: the cap, one more for the AI review's wait, two more for the client's CI. */
 const lastIteration = (ai: AiReviewRender | null, ci = true): number => MAX_ITERATIONS + (ai === null ? 0 : 1) + (ci ? 2 : 0);
 
-const trustedRecords = (ai: boolean, net = false): string => `TRUSTED_RECORDS=(ticket.md baseline.json${ai ? ' ai-review.json ai-review-replies.json ai-review-decisions.json ai-review-posted.json' : ''}${net ? ' network.json' : ''})
+const trustedRecords = (ai: boolean, net = false): string => `TRUSTED_RECORDS=(ticket.md baseline.json cost.json${ai ? ' ai-review.json ai-review-replies.json ai-review-decisions.json ai-review-posted.json' : ''}${net ? ' network.json' : ''})
 `;
 const RECORD_FUNCTIONS = `REC_HOLD=""
 records_save() {
@@ -958,8 +1025,7 @@ function reviewFunctions(ai: AiReviewRender, net = false, limit = false): string
   // Network limits: the app runs as factory-code in its own copy (net_review_begin sets REVIEW_AS), stopped by account.
   const as = net ? ' "\${REVIEW_AS[@]}"' : '';
   if (!/^[a-z][a-z-]*$/.test(ai.harness)) throw new Error(`invalid reviewer harness ${JSON.stringify(ai.harness)}`);
-  // aiReview.levelByTier: the trusted tier reaches the commands that pick the level; unset, the text is as before.
-  const tier = ai.tierLevel === true ? ' ${TIER:+--tier "$TIER"}' : '';
+  const tier = tierArg(ai);
   return `REVIEW_TREE=""
 REVIEW_TAMPER=""
 REVIEW_SUM=""
@@ -1248,8 +1314,8 @@ TDIR=""
 HARNESS_TIMEOUT=1200
 # Paths the agent must never change; nonexistent ones are fine as pathspecs.
 # The OpenCode paths stay although its support was removed (2026-12-16): a member's local OpenCode would read them.
-PROTECTED=(.factory factory-packs .claude .github/workflows .github/actions .github/skills .github/agents .github/hooks .github/copilot .github/instructions .agents .opencode opencode.json opencode.jsonc .github/copilot-instructions.md .github/mcp.json .mcp.json AGENTS.md CLAUDE.md factory.yaml CODEOWNERS .github/CODEOWNERS docs/CODEOWNERS .github/dependabot.yml .github/dependabot.yaml .npmrc .gitattributes .gitmodules '.yarnrc*' bunfig.toml)
-PROTECTED_RE=$'\\t(\\\\.factory/|factory-packs/|\\\\.claude/|\\\\.github/workflows/|\\\\.github/actions/|\\\\.github/(skills|agents|hooks|copilot|instructions)/|\\\\.agents/|\\\\.opencode/|opencode\\\\.jsonc?$|\\\\.github/copilot-instructions\\\\.md$|\\\\.github/mcp\\\\.json$|\\\\.mcp\\\\.json$|AGENTS\\\\.md$|CLAUDE\\\\.md$|factory\\\\.yaml$|CODEOWNERS$|\\\\.github/CODEOWNERS$|docs/CODEOWNERS$|\\\\.github/dependabot\\\\.ya?ml$|\\\\.npmrc$|\\\\.gitattributes$|\\\\.gitmodules$|bunfig\\\\.toml$|\\\\.yarnrc[^/]*$)'
+PROTECTED=(.factory factory-packs .claude .github/workflows .github/actions .github/skills .github/agents .github/hooks .github/copilot .github/instructions .agents .opencode opencode.json opencode.jsonc .github/copilot-instructions.md .github/mcp.json .mcp.json AGENTS.md CLAUDE.md factory.yaml CODEOWNERS .github/CODEOWNERS docs/CODEOWNERS .github/dependabot.yml .github/dependabot.yaml .npmrc .gitattributes .gitmodules '.yarnrc*' bunfig.toml .github/scripts .github/renovate.json .github/renovate.json5 renovate.json renovate.json5 .renovaterc .renovaterc.json .github/zizmor.yml .github/zizmor.yaml zizmor.yml zizmor.yaml .github/actionlint.yml .github/actionlint.yaml)
+PROTECTED_RE=$'\\t(\\\\.factory/|factory-packs/|\\\\.claude/|\\\\.github/workflows/|\\\\.github/actions/|\\\\.github/(skills|agents|hooks|copilot|instructions)/|\\\\.agents/|\\\\.opencode/|opencode\\\\.jsonc?$|\\\\.github/copilot-instructions\\\\.md$|\\\\.github/mcp\\\\.json$|\\\\.mcp\\\\.json$|AGENTS\\\\.md$|CLAUDE\\\\.md$|factory\\\\.yaml$|CODEOWNERS$|\\\\.github/CODEOWNERS$|docs/CODEOWNERS$|\\\\.github/dependabot\\\\.ya?ml$|\\\\.npmrc$|\\\\.gitattributes$|\\\\.gitmodules$|bunfig\\\\.toml$|\\\\.yarnrc[^/]*$|\\\\.github/scripts/|\\\\.github/renovate\\\\.json5?$|renovate\\\\.json5?$|\\\\.renovaterc(\\\\.json)?$|\\\\.github/zizmor\\\\.ya?ml$|zizmor\\\\.ya?ml$|\\\\.github/actionlint\\\\.ya?ml$)'
 # TRUST MODEL: the workspace .git object database is untrusted after the first agent run. Trust anchors are captured
 # BEFORE any agent run, in shell variables only: the default-branch commit, the origin URL, .git/config, and the
 # blob ids of the protected files at BASE_SHA. Every later trusted read comes from an authenticated fresh repo.
@@ -1271,7 +1337,7 @@ fi
 # New bare repo; everything in it arrives through git fetch, which verifies every object's hash.
 fresh_repo() {
   if [ -n "$FR" ]; then rm -rf "\${FR:?}"; fi
-  FR="$(mktemp -d "$RUNNER_TEMP/fresh.XXXXXX")"
+  FR="$(mktemp -d "$RUNNER_TEMP/fresh.XXXXXX")" || return 1
   fgit init -q --bare "$FR"
 }
 fetch_base() {
@@ -1344,13 +1410,21 @@ BASE_LS="$(prot_sig "$BASE_SHA")"
 # Fresh read-only copy of the trusted CLI and config, authenticated by BASE_SHA; called at the start of every
 # iteration and again right after each run.
 extract_trusted() {
-  fresh_repo
-  fetch_base
-  TDIR="$(mktemp -d "$RUNNER_TEMP/factory-trusted.XXXXXX")"
-  fgit cat-file blob "$BASE_SHA:.factory/factory.mjs" > "$TDIR/factory-trusted.mjs"
-  fgit cat-file blob "$BASE_SHA:factory.yaml" > "$TDIR/factory.yaml"
-  chmod 0444 "$TDIR/factory-trusted.mjs" "$TDIR/factory.yaml"
-  chmod 0555 "$TDIR"
+  # Each step returns on failure: a caller under \`if !\` has errexit off. TDIR and FACTORY_CONFIG stay empty until
+  # both files were read, so a failed call never leaves an earlier copy (a later run's code could have rewritten it).
+  local d
+  TDIR=""
+  export FACTORY_CONFIG=""
+  fresh_repo || return 1
+  fetch_base || return 1
+  d="$(mktemp -d "$RUNNER_TEMP/factory-trusted.XXXXXX")" || return 1
+  fgit cat-file blob "$BASE_SHA:.factory/factory.mjs" > "$d/factory-trusted.mjs" || return 1
+  fgit cat-file blob "$BASE_SHA:factory.yaml" > "$d/factory.yaml" || return 1
+  # An empty CLI would exit 0 and do nothing.
+  [ -s "$d/factory-trusted.mjs" ] && [ -s "$d/factory.yaml" ] || return 1
+  chmod 0444 "$d/factory-trusted.mjs" "$d/factory.yaml" || return 1
+  chmod 0555 "$d" || return 1
+  TDIR="$d"
   export FACTORY_CONFIG="$TDIR/factory.yaml"
 }
 extract_trusted
@@ -1459,24 +1533,42 @@ evidence_times() {
 }
 # The client's CI: CI_COMMITS (comma-separated, newest first, at most 50): the first-parent commits of the remote tip that
 # carry the tip's CODE SIG, up to the first commit with other code. So an evidence-only factory commit, or a person's empty
-# commit that starts the client's CI, keeps the checks of the code they were made for.
+# commit that starts the client's CI, keeps the checks of the code they were made for. A commit the factory made (a Factory-*
+# trailer, or a subject starting "factory: " or "format: ") is listed as <sha>:f: its green run never clears a failure, only
+# a report on a commit without that marker does (src/checks/state.ts). The marker is read from the message, so a commit
+# the builder agent pushes itself (no trailer) counts as ordinary.
 ci_commits() {
-  local c s list=""
+  local c s m first list=""
   CI_COMMITS=""
   while IFS= read -r c; do
     [[ "$c" =~ ^[0-9a-f]{40}$ ]] || continue
     s="$(code_sig "$c")" || break
     [ "$s" = "$TIP_CODE" ] || break
+    m="$(fgit log -1 --format=%B "$c" 2> /dev/null || true)"
+    IFS= read -r first <<< "$m" || true
+    if printf '%s\n' "$m" | grep -Eq '^Factory-[A-Za-z-]+: ' || [[ "$first" =~ ^(factory|format):\  ]]; then c="$c:f"; fi
     list="$list,$c"
   done < <(fgit rev-list --first-parent --max-count=50 refs/remotes/tip --not "$BASE_SHA" 2> /dev/null || true)
   CI_COMMITS="\${list#,}"
 }
-# CI_ROUNDS: the Factory-Ci-Fix claims on this change's own commits (every claim counts, also two for one code). In local
-# mode no round is automatic: 2 means the rounds are used up, so the stage is await-ci and /factory fix runs the round.
+# CI_ROUNDS: the Factory-Ci-Fix claims on this change's own commits (every claim counts, also two for one code; a round that
+# ran on the current code and left it unchanged makes it 2, see below). In local mode no round is automatic: 2 means the rounds are used up, so the stage is await-ci and /factory fix runs the round.
 ci_rounds() {
   CI_ROUNDS="$(fgit log --format=%B refs/remotes/tip --not "$BASE_SHA" 2> /dev/null | grep -Ec '^Factory-Ci-Fix: [0-9a-f]{64}$' || true)"
   [[ "$CI_ROUNDS" =~ ^[0-9]{1,6}$ ]] || CI_ROUNDS=2
   if [ "$CI_ROUNDS" -gt 99 ]; then CI_ROUNDS=99; fi
+  # A round that ran on this very code and left it unchanged is not repeated by the next event. Its proof is the builder's
+  # evidence commit after the claim (the first "ai-fix" one; later ones belong to later runs) with the same code. A claim
+  # without one never got its builder run or its evidence, also when other commits came after it: that round is retried.
+  local hit c
+  if [[ "$TIP_CODE" =~ ^[0-9a-f]{64}$ ]]; then
+    while IFS= read -r hit; do
+      [ -n "$hit" ] || continue
+      c=""
+      IFS= read -r c < <(fgit log --topo-order --reverse --format=%H --grep="^factory: evidence for $ID (ai-fix)\\$" "$hit..refs/remotes/tip" --not "$BASE_SHA" 2> /dev/null || true) || true
+      if [ -n "$c" ] && [ "$(code_sig "$c")" = "$TIP_CODE" ]; then CI_ROUNDS=2; break; fi
+    done < <(fgit log --format=%H --grep="^Factory-Ci-Fix: $TIP_CODE\\$" refs/remotes/tip --not "$BASE_SHA" 2> /dev/null || true)
+  fi
   if [ -n "\${LOCAL_MODE:-}" ]; then CI_ROUNDS=2; fi
 }
 # High tier: the commits PR reviews were made on (REST commit_id) whose CODE SIG equals TIP_CODE, comma-separated in
@@ -2355,6 +2447,12 @@ unset FX_PRELUDE
 `;
 
 /**
+ * In front of a project command in a shell step: what the install step installed (RESOLVE_TOOLS). For that process
+ * only; with the variables unset (an older config step) the step's own PATH applies.
+ */
+const STACK_ENV = 'env PATH="${FACTORY_STACK_PATH:-$PATH}"';
+
+/**
  * `agent`: the script runs an agent (the run job's loop, the deploy job's harness step), so it gets run_harness and the
  * functions only it uses; the deploy job's other steps run none and leave them out (the workflow size limit).
  */
@@ -2364,11 +2462,24 @@ function prelude(command: string, head = '', projectCommands: string[] = [], for
   const rv = ai !== null && loop ? ai : null;
   // Network limits with an app under review: its own account and copy, the report at the end.
   const appNet = net && rv !== null && (rv.e2eStart || rv.e2eCommand);
+  const costTier = tierArg(rv);
+  // harnessCommand: the program's name, then its arguments.
+  const [program = ''] = command.split(' ');
+  const programArgs = command.slice(program.length);
   return `set -euo pipefail
 PROJECT_COMMANDS=${commands}
 ${head}FORMAT_NOTE=${shellQuote((format ? FORMAT_NOTE : '') + envNote(envNames))}
 FX_AI=${ai === null ? '""' : '1'}
-${net ? 'FX_NET=1\n' : ''}${trustedRecords(ai !== null, net)}${TRUSTED_TOOLS}${PRELUDE_CORE}${format ? trustedFormat(net) : ''}${agent ? `# factory-work/ is the agent's place inside the repository: the ticket copy and its drafts. Git ignores it, and it
+${net ? 'FX_NET=1\n' : ''}${trustedRecords(ai !== null, net)}${TRUSTED_TOOLS}${PRELUDE_CORE}${format ? trustedFormat(net) : ''}${agent ? `# The agent program comes from the trusted PATH, never the stack PATH (a package install can plant one there); a node
+# script is started with the trusted node, not with the first node of the stack PATH.
+agent_program() {
+  local p l=""
+  p="$(command -v "$1")" || { echo "::error::$1 was not found on the trusted PATH"; return 1; }
+  AGENT=("$p")
+  IFS= read -r -n 128 l < "$p" 2> /dev/null || true
+  case "$l" in '#!'*node*) tool_ok NODE; AGENT=("$FACTORY_NODE" "$p") ;; esac
+}
+# factory-work/ is the agent's place inside the repository: the ticket copy and its drafts. Git ignores it, and it
 # exists only while the agent runs, so tests and deploy never see it.
 work_close() {
   # Unlock real directories only (find does not follow links), each before it is read.
@@ -2401,11 +2512,12 @@ ${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv, appNet, net)}run_har
     echo "::error::no agent runs for a locally run change"
     return 1
   fi
-  # Verify runs for code that is not verified yet: an earlier pre-deploy record was about other code (checkpoint drop).
+${command.includes(MODEL_ARGS) ? READ_MODEL : ''}  # Verify runs for code that is not verified yet: an earlier pre-deploy record was about other code (checkpoint drop).
   if [ "$stage" = verify ] && [ -e "$EV/checkpoints.json" ] && ! tcli checkpoint drop --change "$ID" --id pre-deploy --config "$FACTORY_CONFIG" > /dev/null; then
     comment "Factory stopped: $EV/checkpoints.json on factory/$ID cannot be read as a list of checkpoints (it was changed by hand or by the agent). The agent was not run. Restore the file from an earlier commit of the branch, or delete it, and comment /factory."
     return 1
   fi
+  agent_program ${program} || return 1
   guard_before || return 1
   records_save || return 1
   work_open || return 1
@@ -2431,13 +2543,13 @@ ${net ? '  net_agent_begin "$stage" || return 1\n' : ''}  rf_snap
   # From the launch until the evidence is persisted, any failure rewinds the own branch to its pre-run tip.
   REWIND_PENDING=1
 ${rv !== null && (rv.e2eStart || rv.e2eCommand) ? '  if [ "$stage" = ai-review ]; then review_e2e; fi\n' : ''}${rv === null ? '' : '  if [ "$stage" = ai-review ]; then review_prompt || viol=1; fi\n'}  set +e
-${rv === null ? `  ${net ? '"\${AGENT_CMD[@]}" setsid -w' : 'setsid'} timeout -k 30 "$HARNESS_TIMEOUT" ${command} > "$result" &
+${rv === null ? `  ${net ? '"\${AGENT_CMD[@]}" setsid -w' : 'setsid'} timeout -k 30 "$HARNESS_TIMEOUT" ${STACK_ENV} "\${AGENT[@]}"${programArgs} > "$result" &
 ` : `  # The reviewer's command line comes from the trusted CLI (harness-args), never from the builder's allowance.
   if [ "$stage" = ai-review ]; then
     # No GitHub token and no git credential helper reach the reviewer: it never talks to GitHub.
     setsid timeout -k 30 "$HARNESS_TIMEOUT" env -u GH_TOKEN -u GITHUB_TOKEN GIT_CONFIG_GLOBAL=/dev/null${net ? ' "\${REVIEW_ENV[@]}"' : ''} "\${REVIEW_CMD[@]}" > "$result" &
   else
-    ${net ? '"\${AGENT_CMD[@]}" setsid -w' : 'setsid'} timeout -k 30 "$HARNESS_TIMEOUT" ${command} > "$result" &
+    ${net ? '"\${AGENT_CMD[@]}" setsid -w' : 'setsid'} timeout -k 30 "$HARNESS_TIMEOUT" ${STACK_ENV} "\${AGENT[@]}"${programArgs} > "$result" &
   fi
 `}  pid=$!
   wait "$pid"
@@ -2449,7 +2561,8 @@ ${rv === null || rv.secondLook !== true ? '' : `  if [ "$stage" = ai-review ] &&
   # The agent's writes to GITHUB_ENV / GITHUB_PATH / GITHUB_OUTPUT never reach a later step.
   rf_restore || true
   guard_after || viol=1
-  extract_trusted
+  # A failed re-read leaves no trusted CLI: nothing below runs it, and the run is rewound.
+  extract_trusted || viol=1
   records_restore || viol=1
 ${net ? '  net_agent_report "$stage"\n' : ''}${rv === null ? '' : '  if [ "$stage" = ai-review ] && [ "$viol" -eq 0 ]; then review_check || viol=1; fi\n'}${appNet ? '  if [ "$stage" = ai-review ] && [ "$viol" -eq 0 ]; then net_review_report; fi\n' : ''}  if [ "$rc" -ne 0 ]; then bad=1; fi
   # Claude: one JSON object. Copilot: JSONL (undocumented schema). Bad: no JSON object at all, or an error marker.
@@ -2458,7 +2571,7 @@ ${net ? '  net_agent_report "$stage"\n' : ''}${rv === null ? '' : '  if [ "$stag
     echo "::error::the $stage agent run failed (exit status $rc); what it reported follows"
     node -e '${reportSay(600)}${REPORT_ERROR}' "$result" 2> /dev/null || echo "agent: no readable output"
   fi
-  if ! tcli cost record --change "$ID" --from "$result" --config "$FACTORY_CONFIG"; then
+  if [ -n "$TDIR" ] && ! tcli cost record --change "$ID" --from "$result" --config "$FACTORY_CONFIG" --stage "$stage"${costTier}; then
     if [ "$bad" -eq 0 ] && [ "$viol" -eq 0 ]; then
       echo "::error::cost record failed after a successful run"
       bad=1
@@ -2466,7 +2579,7 @@ ${net ? '  net_agent_report "$stage"\n' : ''}${rv === null ? '' : '  if [ "$stag
       echo "::warning::cost record refused the failed run (its message says whether the cost was recorded); the failure stands"
     fi
   fi
-${rv === null || rv.secondLook !== true ? '' : '  if [ -n "$SL_RESULT" ]; then tcli cost record --change "$ID" --from "$SL_RESULT" --config "$FACTORY_CONFIG" || echo "::warning::the cost of the second look could not be recorded"; fi\n'}  if [ "$viol" -ne 0 ]; then
+${rv === null || rv.secondLook !== true ? '' : '  if [ -n "$SL_RESULT" ] && [ -n "$TDIR" ]; then tcli cost record --change "$ID" --from "$SL_RESULT" --config "$FACTORY_CONFIG" --stage second-look' + costTier + ' || echo "::warning::the cost of the second look could not be recorded"; fi\n'}  if [ "$viol" -ne 0 ]; then
     rewind_unpersisted "the agent run could not be contained"
     return 1
   fi
@@ -3693,6 +3806,7 @@ function ciFunctions(ai: AiReviewRender | null): string {
 CI_JOB_SECONDS=${ai === null ? 3600 : 5400}
 CI_WAITED=no
 CI_FIX_RUN=""
+CI_FIX_SIG=""
 CI_REREAD=""
 VERIFY_RAN=""
 CI_WAIT_MIN="$(tcli validate-config --ci-wait-minutes --config "$FACTORY_CONFIG" 2> /dev/null || echo 0)"
@@ -3749,6 +3863,15 @@ function ciArms(ai: AiReviewRender | null): string {
       continue
       ;;
     ci-fix)
+      # A round that fixed nothing (the code is the one the round was claimed for) ends at await-ci: a second round on the same
+      # code would do the same. The comment says the factory does not try again (rounds used up). ci_rounds reads this from the
+      # round's evidence commit; CI_FIX_SIG is only a backstop for when the persist made no commit.
+      if [ -n "$CI_FIX_SIG" ] && [ "$CI_FIX_SIG" = "$TIP_CODE" ]; then
+        echo "::notice::the fix round changed no code; this run ends at await-ci"
+        gate ci --code "\${TIP_CODE:-unknown}" --commits "$CI_COMMITS" --rounds 2 --waited "$CI_WAITED"
+        DONE=1
+        break
+      fi
       # The client's CI failed on the verified code: one fix round of the builder, with the failed checks as a file. It starts
       # only with 20 minutes of job time left (the fix, its verify and the checks need them); else this run ends at await-ci
       # and the next run fixes, and no round is spent.
@@ -3777,6 +3900,7 @@ function ciArms(ai: AiReviewRender | null): string {
       fi
       # Exactly what a person's /factory fix sets (cmd_pending): the stage ai-fix without review replies, the note, the input
       # folder with ci-results.md; the builder skill. After the run these are reset (CI_FIX_RUN).
+      CI_FIX_SIG="$TIP_CODE"
       STAGE=ai-fix
       HUMAN_FIX=1
       CMD_NOTE=${shellQuote(COMMAND_NOTES['ci-fix'])}
@@ -3814,7 +3938,11 @@ if [ "$STAGE" = done ] && [ -n "\${PREDEPLOY:-}" ]; then
 fi
 if [ "$STAGE" != deploy ]; then
   echo "::error::next-stage is $STAGE, not deploy; refusing"
-  exit 1
+${ci ? `  # The client's CI is the reason: say so on the pull request, once per code and case. This job never waits: with
+  # CI_WAITED=yes a running or missing check reads as await-ci, never ci, and gets the running or not-started comment. It
+  # starts no fix round, so a failure gets the "failed" comment (--rounds 2).
+  case "$STAGE" in ci-fix | await-ci) tcli gate --repo "$GITHUB_REPOSITORY" --pr "$PR" --requesters "" --id "$ID" --tier "$TIER" --config "$FACTORY_CONFIG" --kind ci --code "\${TIP_CODE:-unknown}" --commits "$CI_COMMITS" --rounds 2 --waited yes \${LOCAL_MODE:+--local} || echo "::warning::the CI comment could not be posted" ;; esac
+` : ''}  exit 1
 fi
 tcli evidence verify --change "$ID" --exclude deploy.json --config "$FACTORY_CONFIG"
 `;
@@ -3961,7 +4089,7 @@ if [ -e factory-evidence ] || [ -L factory-evidence ]; then mv -T -- factory-evi
 chmod 000 "$EVH"
 rf_snap
 set +e
-env -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY -u GITHUB_STATE -u BASH_ENV -u ENV setsid ${cmd} < /dev/null &
+env -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY -u GITHUB_STATE -u BASH_ENV -u ENV setsid ${STACK_ENV} ${cmd} < /dev/null &
 pid=$!
 wait "$pid"
 rc=$?

@@ -8,6 +8,7 @@ import { freshFixture, freshRegistry } from './helpers/fresh-fixture.js';
 import { checkRegistry, loadRegistry } from '../src/third-party/registry.js';
 import { loadPack } from '../src/env/packs.js';
 import { CLAUDE_CODE_VERSION } from '../src/harness/claude-code.js';
+import { PINNED_ACTIONS } from '../src/ci/workflow.js';
 
 const NOW = new Date('2026-12-10T00:00:00Z');
 const e = (o: Partial<ThirdPartyEntry> = {}): ThirdPartyEntry => ({
@@ -92,9 +93,15 @@ describe('committed third-party.json', () => {
     const newest = Math.max(...entries.map((x) => Date.parse(x.reviewedAt)));
     expect(checkRegistry(entries, new Date(newest + 100 * 86400000)).problems).toEqual([]);
   });
-  // The day of the newest review in the registry (Claude Code, 2026-12-21).
+  // The day of the newest review in the registry (Claude Code and the setup actions of stack.tools, 2026-12-21).
   it('passes with an injected now of 2026-12-21', () => {
     expect(checkRegistry(entries, new Date('2026-12-21T00:00:00Z'))).toEqual({ ok: true, problems: [] });
+  });
+  it('every action the workflow can use is reviewed at the ref it is used at', () => {
+    for (const ref of Object.values(PINNED_ACTIONS)) {
+      const [name, version] = ref.split('@');
+      expect(entries.some((x) => x.name === name && x.version === version), ref).toBe(true);
+    }
   });
   it('the Claude Code entry is the version the workflow installs, under Anthropic\'s terms', () => {
     const cc = entries.filter((x) => x.name === '@anthropic-ai/claude-code');
@@ -171,5 +178,15 @@ describe('CLI', () => {
   });
   it('validate-config still passes on the fixture', () => {
     expect(run(['validate-config']).code).toBe(0);
+  });
+});
+
+describe('core/action-pins.json', () => {
+  it('has exactly the refs of PINNED_ACTIONS, each a 40-character lowercase hex SHA', () => {
+    const file = JSON.parse(readFileSync(resolve('core/action-pins.json'), 'utf8')) as { reviewedAt: string; pins: Record<string, string> };
+    expect(Object.keys(file).sort()).toEqual(['pins', 'reviewedAt']);
+    expect(file.reviewedAt).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(Object.keys(file.pins).sort()).toEqual(Object.values(PINNED_ACTIONS).sort());
+    for (const v of Object.values(file.pins)) expect(v).toMatch(/^[0-9a-f]{40}$/);
   });
 });

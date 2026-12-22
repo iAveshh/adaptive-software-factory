@@ -130,7 +130,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     const s = scenario('poison', 'real', `${poison}; ${WRITE_SPEC}`);
     expect(s.run('run')).toBe(0);
     expect(existsSync(`${s.log}.pwned`)).toBe(false);
-    expect(JSON.parse(readFileSync(join(s.work, 'factory-evidence/issue-1/cost.json'), 'utf8'))).toEqual({ costUsd: 0.0123 });
+    expect(JSON.parse(readFileSync(join(s.work, 'factory-evidence/issue-1/cost.json'), 'utf8'))).toEqual({ costUsd: 0.0123, runs: [{ stage: 'draft-spec', model: null, costUsd: 0.0123 }] });
   });
   it('(N2) a branch switch by the agent fails the job; a new branch without protected paths is left alone', () => {
     const s = scenario('newref', 'real', 'git switch -q -c evil; echo x > f.txt; git add f.txt; git commit -qm e; git push -q origin HEAD; cat "$FIXTURE"');

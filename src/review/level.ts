@@ -33,6 +33,15 @@ export function secondLookLevel(ai: Ai, tier?: Tier): ReviewLevel {
   return ai.secondLook?.level ?? reviewLevel(ai, tier);
 }
 
+/**
+ * The model a run of `stage` gets from factory.yaml: for `ai-review` and `second-look` the model of its review level
+ * (else `aiReview.model`), else the harness's agent entry's. Undefined: no model is passed.
+ */
+export function runModel(cfg: FactoryConfig, harness: string, stage: string, tier?: Tier): string | undefined {
+  const level = stage === 'ai-review' ? reviewLevel(cfg.aiReview, tier) : stage === 'second-look' ? secondLookLevel(cfg.aiReview, tier) : undefined;
+  return (level === undefined ? undefined : levelModel(cfg.aiReview, level)) ?? cfg.agents?.find((a) => a.harness === harness)?.model;
+}
+
 /** The record's `depth` for a level: `thorough` for `max`, else `balanced`. */
 export function depthOf(level: ReviewLevel): 'balanced' | 'thorough' {
   return level === 'max' ? 'thorough' : 'balanced';

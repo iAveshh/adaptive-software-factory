@@ -4,16 +4,17 @@ import { agentSecretName, hasCiAgent, type FactoryConfig } from '../config/schem
 import { hasLocalResources } from '../env/schema.js';
 
 /**
- * What the workflow fixes at install from `agents[0]`: the harness step's env and secret, `--model`, the base URL and
- * the version pin. The factory reads factory.yaml again at run time (and records that in meta.json), so the render
- * puts this fingerprint into every harness step and `sign-in-check` compares it before the agent starts. It covers the
- * secret's NAME only, never a value. The legacy `harness` / `harnessVersion` form is already normalised into
- * `agents` by the schema. With no CI agent (`agents: []`) it is the hash of `["none"]`.
+ * What the workflow fixes at install from `agents[0]`: the harness step's env and secret, the base URL and the version
+ * pin, and for Copilot the model (`--model`, `COPILOT_MODEL`). The Claude Code model is not fixed: the trusted shell
+ * reads it when a run starts (agent-model), so it is left out. The factory reads factory.yaml again at run time (and
+ * records that in meta.json), so the render puts this fingerprint into every harness step and `sign-in-check` compares
+ * it before the agent starts. It covers the secret's NAME only, never a value. The legacy `harness` / `harnessVersion`
+ * form is already normalised into `agents` by the schema. With no CI agent (`agents: []`) it is the hash of `["none"]`.
  */
 export function signInFingerprint(config: FactoryConfig): string {
   if (!hasCiAgent(config)) return createHash('sha256').update(JSON.stringify(['none'])).digest('hex');
   const a = config.agents[0]!;
-  const parts = [a.harness, a.auth, a.model ?? null, a.version ?? null, a.baseUrl ?? null, agentSecretName(a)];
+  const parts = [a.harness, a.auth, ...(a.harness === 'copilot' ? [a.model ?? null] : []), a.version ?? null, a.baseUrl ?? null, agentSecretName(a)];
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
 
@@ -27,6 +28,9 @@ export function commandsFingerprint(config: FactoryConfig): string {
   // formatCommand only when set: the workflow renders the format step (and its prompt note) for it, and an install
   // without it keeps the fingerprint it had before the field existed.
   const parts: unknown[] = [testCommand, buildCommand ?? null, installCommand ?? null, ...(formatCommand === undefined ? [] : [formatCommand])];
+  // Declared tools are rendered as setup steps. Absent adds nothing.
+  const tools = config.stack.tools;
+  if (tools !== undefined) parts.push({ tools: [tools.node ?? null, tools.python ?? null, tools.java ?? null, tools.go ?? null, tools.dotnet ?? null] });
   // With the AI reviewer on, the render also fixes the review loop, the restart job and which e2e steps run (and the
   // Playwright install for browser checks). Off adds nothing, so the fingerprint of a workflow without it is unchanged.
   const r = config.aiReview;
