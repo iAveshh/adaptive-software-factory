@@ -324,6 +324,60 @@ describe('network limits: a nested repository is never looked into by a trusted 
   });
 });
 
+describe('network limits: what code of the pull request planted in .git is removed, or the step stops', { timeout: 120_000 }, () => {
+  const hook = (b: Box, lock: string): string => `mkdir -p .git/hooks && printf '#!/bin/sh\\ntouch ${b.marks}/hook\\n' > .git/hooks/post-checkout && chmod 755 .git/hooks/post-checkout && chmod 555 ${lock}`;
+
+  it.each([['.git/hooks'], ['.git/hooks .git'], ['.git/info']])('a planted hook or file, %s left closed, is still removed', (lock) => {
+    const b = box('closed');
+    b.setup();
+    const r = b.later(`net_begin tests\necho x > .git/info/grafts\n${hook(b, lock)}\nnet_end\necho DONE\n`);
+    spawnSync('chmod', ['-R', 'u+rwx', join(b.work, '.git')]);
+    expect(r.status, r.out).toBe(0);
+    expect(existsSync(join(b.work, '.git/hooks/post-checkout'))).toBe(false);
+    expect(existsSync(join(b.work, '.git/info/grafts'))).toBe(false);
+  });
+
+  it.each([['rm', 'hooks'], ['rm', 'info'], ['mkdir', 'hooks']])('the take-back fails when %s fails on .git/%s', (cmd, name) => {
+    const b = box('stuck');
+    b.setup();
+    const r = b.later(`net_begin tests\n${cmd}() { case "$*" in *.git/${name}*) return 1 ;; esac; command ${cmd} "$@"; }\nnet_end\necho AFTER\n`);
+    expect(r.status, r.out).not.toBe(0);
+    expect(r.out).not.toContain('AFTER\n');
+  });
+
+  it('.git/FETCH_HEAD as a link is not written through by the next fetch', () => {
+    const b = box('fetchhead');
+    b.setup();
+    const outside = join(b.dir, 'outside');
+    writeFileSync(outside, 'outside\n');
+    const r = b.later(`net_begin tests\nln -sf "${outside}" .git/FETCH_HEAD\nnet_end\ntgit fetch -q "$ORIGIN_URL" main\n`);
+    expect(r.status, r.out).toBe(0);
+    expect(readFileSync(outside, 'utf8')).toBe('outside\n');
+  });
+
+  it('a link anywhere in .git is removed, and counts as a change by the agent', () => {
+    const b = box('links');
+    b.setup();
+    const outside = join(b.dir, 'outside');
+    writeFileSync(outside, 'outside\n');
+    const r = b.later(`net_agent_begin build\nmkdir -p .git/refs/x/y && ln -s "${outside}" .git/refs/x/y/z && ln -s "${b.dir}" .git/elsewhere\nnet_agent_end build\necho "BAD=$AGENT_GIT_BAD"\n`);
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain('BAD=1');
+    expect(sh(b.work, 'find .git -type l')).toBe('');
+    expect(readFileSync(outside, 'utf8')).toBe('outside\n');
+    expect(existsSync(b.dir)).toBe(true);
+  });
+
+  it('the reviewer\'s git, with no app under review, does not take a bare repository it merely finds', () => {
+    const b = box('bare');
+    b.setup();
+    const r = b.later('net_agent_begin ai-review\ngit init -q --bare bare\nif env "${REVIEW_ENV[@]}" git -C bare rev-parse --git-dir; then echo OPEN; else echo REFUSED; fi\necho "HOOKS=$(env "${REVIEW_ENV[@]}" git config core.hooksPath)"\n');
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain('REFUSED');
+    expect(r.out).toContain('HOOKS=/dev/null');
+  });
+});
+
 describe('guard_after and .git/config', { timeout: 60_000 }, () => {
   const fn = (name: string): string => new RegExp(`^${name}\\(\\) \\{\\n[\\s\\S]*?\\n\\}\\n`, 'm').exec(PRELUDE_CORE)![0];
   const run = (how: 'same' | 'changed' | 'link' | 'agent'): { out: string; cfg: string; outside: string } => {

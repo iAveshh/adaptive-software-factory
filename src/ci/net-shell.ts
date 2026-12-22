@@ -127,7 +127,10 @@ net_take() {
 net_git_back() {
   NET_GIT_BAD=""
   if [ -L "$WORKTREE/.git" ] || [ ! -d "$WORKTREE/.git" ] || [ "$GITDIR" != "$WORKTREE/.git" ]; then echo "::error::.git of the work tree is not a folder of its own"; return 1; fi
-  scrub_git || NET_GIT_BAD=1
+  local rc=0
+  scrub_git || rc=$?
+  if [ "$rc" -eq 2 ]; then echo "::error::.git of the work tree could not be cleaned"; return 1; fi
+  [ "$rc" -eq 0 ] || NET_GIT_BAD=1
   if [ -L "$GITDIR/config" ] || [ ! -f "$GITDIR/config" ] || [ "$(cat -- "$GITDIR/config"; echo x)" != "$SNAP_CFG" ]; then NET_GIT_BAD=1; fi
   config_restore || return 1
   net_nested_remove || return 1
@@ -342,23 +345,26 @@ net_agent_end() {
 }
 # The app under AI review and the e2e command are PR code: they run as factory-code in that account's own copy of the tree
 # (no .git, no factory-work), with loopback only. The work tree never changes hands, the reviewer stays the runner's user.
-# The three functions do nothing when the limit is off or the step starts no app (review_e2e not rendered).
+# The three functions do nothing when the limit is off; with a step that starts no app (review_e2e not rendered),
+# net_review_begin sets only the reviewer's git settings and the other two do nothing.
 # net_review_begin (net_agent_begin ai-review): REVIEW_AS are the words for review e2e start and command, REVIEW_ENV the
-# reviewer's environment (its own temp folder, the browser's proxy, git without fsmonitor and hooks). On any failure the
+# reviewer's environment (git without fsmonitor, hooks and bare repositories it merely finds; with an app, its own temp
+# folder and the browser's proxy). On any failure the
 # account is killed, the comment says so, and it returns 1: neither the app nor the reviewer is started.
 net_review_begin() {
   REVIEW_AS=()
   REVIEW_ENV=()
   REVIEW_COPY=""
   net_active || return 0
-  declare -F review_e2e > /dev/null || return 0
+  local git_env=(GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null GIT_CONFIG_KEY_2=safe.bareRepository GIT_CONFIG_VALUE_2=explicit)
+  if ! declare -F review_e2e > /dev/null; then REVIEW_ENV=("\${git_env[@]}"); return 0; fi
   if ! net_review_copy; then
     net_kill factory-code || true
     comment "${NET_STOP_COMMENT}"
     return 1
   fi
   REVIEW_AS=(--as factory-code --proxy "http://127.0.0.1:$NET_PORT" --tree "$REVIEW_COPY" --out "$RD/app")
-  REVIEW_ENV=(TMPDIR="$RD/tmp" CLAUDE_CODE_TMPDIR="$RD/tmp" FACTORY_REVIEW_PROXY="http://127.0.0.1:$NET_PORT" GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null)
+  REVIEW_ENV=(TMPDIR="$RD/tmp" CLAUDE_CODE_TMPDIR="$RD/tmp" FACTORY_REVIEW_PROXY="http://127.0.0.1:$NET_PORT" "\${git_env[@]}")
 }
 # Removes a copy, as the account (never root). Folders that came read-only from the work tree (the protected paths are locked
 # at this point), or that the app closed, are opened first. A link the account put there is removed, not followed.
@@ -370,8 +376,10 @@ net_review_copy() {
   net_kill factory-code && net_phase review || return 1
   # Tests ran with .git owned by the account: its config is put back before the reviewer's git reads it.
   if [ "$GITDIR" != "$WORKTREE/.git" ] || [ -L "$GITDIR" ] || [ ! -d "$GITDIR" ]; then echo "::error::.git of the work tree is not a folder of its own"; return 1; fi
+  local rc=0
+  scrub_git || rc=$?
+  [ "$rc" -ne 2 ] || return 1
   config_restore || return 1
-  scrub_git || true
   # A file the take-back skipped (more than one hard link) must not stay writable to the account while the reviewer reads.
   tcli net own --tree "$WORKTREE" || return 1
   # As the account: a link it planted here gains it nothing.

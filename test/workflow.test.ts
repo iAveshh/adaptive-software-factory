@@ -1410,9 +1410,9 @@ describe('AI review in the workflow', () => {
     // for byte main's; against this branch's renders only main's Claude Code pin and allowed-tool path differ.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '58f0b592ff1f1b4b3c1519322058c83136a45ccd074b97996972a799c403fa62'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '5d68398889e3485fa2c53d98032b7405cf233f7a075f4509605e413ee32b02c1'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '31891fd2491371ddb705f906e678b04e6914866d406e034115beb9fd93414a35'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '9a4e3553383e3081d24f8762968fe31baf0e7f87b82cf7a57169420c92576f85'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'b0d2157e982165d56006bd801ecc2d9f9915f25d82a08e33e8de093bf74e9487'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'd7da6f9866768046e588cd2b7294bd35b1a73a0e188d54a2f556dd6dcf56bb0a'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1489,9 +1489,9 @@ describe('AI review in the workflow', () => {
     // submodule. Checked before re-pinning: with the prelude's sha256 masked, the renders are byte for byte those of the commit before.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '2d1a92acb3ee0cc4c231a4af90dacb4e398cbb94f405016e890343c1c6cc9254'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '485f33939ba3dd14914bad8cbd255b7314a87cfbbd3d0cb0fcfa7c8dd7e69cdf'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '3244f50f4a01af736e1dd99f8c70acc10f499af48f839d6821340bb3df715c84'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'c2c508d6a6ab6a1f7e5eaf4a257adf29019791d6245491e5ea57834bb7bb0f38'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '2a806f4a4089516ffa6750b2659362ebd898a57fd10943c01c79936472c9b931'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '8d24ee3f2aaa3b4c3773466437eaf75f8c6ab1b4484a7c0e5551f283cceeae3e'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2657,7 +2657,9 @@ describe('network limits in the workflow (Phase 3, Tasks 11 and 12)', () => {
   });
   it('with the limit on and no app under review, nothing of the app\'s account is rendered', () => {
     const run = stepOf(w(NET, { aiReview: { enabled: true } }, true), 'run', 'harness')!['run'] as string;
-    for (const x of ['REVIEW_AS', 'REVIEW_ENV', 'net_review']) expect(run, x).not.toContain(x);
+    for (const x of ['REVIEW_AS', 'net_review']) expect(run, x).not.toContain(x);
+    // The reviewer's git settings are set all the same.
+    expect(run).toContain('GIT_CONFIG_GLOBAL=/dev/null "${REVIEW_ENV[@]}" "${REVIEW_CMD[@]}" > "$result" &');
   });
   it('the shipped render loads the prelude and carries none of the net functions itself', () => {
     const yaml = renderWorkflow(mk({ ...WIDE, network: NET }), adapter);

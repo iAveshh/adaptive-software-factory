@@ -954,7 +954,7 @@ const REVIEW_ARGV = `const j=JSON.parse(require("fs").readFileSync(0,"utf8"));co
  * instead) and records the round. The protected paths (.factory/, factory.yaml, ...) are read-only during the run, as
  * for every agent run (guard_before).
  */
-function reviewFunctions(ai: AiReviewRender, net = false): string {
+function reviewFunctions(ai: AiReviewRender, net = false, limit = false): string {
   // Network limits: the app runs as factory-code in its own copy (net_review_begin sets REVIEW_AS), stopped by account.
   const as = net ? ' "\${REVIEW_AS[@]}"' : '';
   if (!/^[a-z][a-z-]*$/.test(ai.harness)) throw new Error(`invalid reviewer harness ${JSON.stringify(ai.harness)}`);
@@ -1117,7 +1117,7 @@ second_look() {
   printf '%s' "$j" | FACTORY_PROMPT="$p" node -e '${REVIEW_ARGV}' > "$RD/second-look-argv" || { echo "::warning::the second look was not run: harness-args gave no usable command"; return 0; }
   mapfile -d '' -t cmd < "$RD/second-look-argv" || return 0
   [ "\${#cmd[@]}" -gt 0 ] || { echo "::warning::the second look was not run: no command"; return 0; }
-  setsid timeout -k 30 600 env -u GH_TOKEN -u GITHUB_TOKEN -u FACTORY_REVIEW_LOG GIT_CONFIG_GLOBAL=/dev/null${net && (ai.e2eStart || ai.e2eCommand) ? ' "\${REVIEW_ENV[@]}"' : ''} "\${cmd[@]}" > "$sl" &
+  setsid timeout -k 30 600 env -u GH_TOKEN -u GITHUB_TOKEN -u FACTORY_REVIEW_LOG GIT_CONFIG_GLOBAL=/dev/null${limit ? ' "\${REVIEW_ENV[@]}"' : ''} "\${cmd[@]}" > "$sl" &
   pid=$!
   wait "$pid" || code=$?
   SL_RESULT="$sl"
@@ -1943,18 +1943,24 @@ comment() {
   printf 'factory: %s\\n' "\${m//##\\[/ }"
   post_why "$1" || echo "::warning::could not post the comment"
 }
-# Git-side state the agent could abuse. Always cleaned; returns 1 if a forbidden file was present.
+# Git-side state the agent could abuse. Always cleaned; 1 if a forbidden file or a link was present, 2 if something could
+# not be removed or made (the caller stops).
 scrub_git() {
-  local found=0 f
+  local found=0 f links
+  # Folders that were closed are opened first: a hook in a folder without write access would stay.
+  find -P "\${GITDIR:?}" -type d ! -perm -u+rwx -exec chmod u+rwx -- {} \\; || return 2
+  # No link anywhere in .git: git reads and writes through one (FETCH_HEAD, refs, objects).
+  links="$(find -P "$GITDIR" -mindepth 1 -type l -print -delete)" || return 2
+  [ -z "$links" ] || found=1
   for f in commondir gitdir config.worktree objects/info/alternates shallow info/grafts info/attributes; do
     if [ -e "\${GITDIR:?}/$f" ] || [ -L "\${GITDIR:?}/$f" ]; then
       found=1
-      rm -rf "\${GITDIR:?}/\${f:?}"
+      rm -rf "\${GITDIR:?}/\${f:?}" || return 2
     fi
   done
   # logs: git writes reflogs through a link that is there.
-  rm -rf "\${GITDIR:?}/hooks" "\${GITDIR:?}/info" "\${GITDIR:?}/logs"
-  mkdir "$GITDIR/hooks" "$GITDIR/info"
+  rm -rf "\${GITDIR:?}/hooks" "\${GITDIR:?}/info" "\${GITDIR:?}/logs" "\${GITDIR:?}/FETCH_HEAD" || return 2
+  mkdir "$GITDIR/hooks" "$GITDIR/info" || return 2
   return $found
 }
 # .git/config as it was at the start of this step (SNAP_CFG), written to a new file that is moved over the old one: a link
@@ -2049,7 +2055,9 @@ own_sha() {
   ref_sha "$refs" "refs/heads/factory/$ID"
 }
 guard_before() {
-  scrub_git || true
+  local rc=0
+  scrub_git || rc=$?
+  if [ "$rc" -eq 2 ]; then comment "Factory stopped: could not clean .git. The agent was not run."; return 1; fi
   rm_locks
   # Code of the change may have run since the step began (trusted tests): the agent's git must not read what it left in
   # .git/config (core.fsmonitor and the like run programs). guard_after compares with the same snapshot.
@@ -2352,7 +2360,7 @@ function prelude(command: string, head = '', projectCommands: string[] = [], for
   // For the agent's prompt only. Single-quoted into a variable, so a quote or backslash in a command stays text.
   const commands = shellQuote(projectCommandsText(projectCommands));
   const rv = ai !== null && loop ? ai : null;
-  // Network limits with an app under review: its own account and copy, the reviewer's environment, the report at the end.
+  // Network limits with an app under review: its own account and copy, the report at the end.
   const appNet = net && rv !== null && (rv.e2eStart || rv.e2eCommand);
   return `set -euo pipefail
 PROJECT_COMMANDS=${commands}
@@ -2383,7 +2391,7 @@ work_open() {
     return 1
   fi
 }
-${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv, appNet)}run_harness() {
+${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv, appNet, net)}run_harness() {
   local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid pok attempt why built raced
   result="$RUNS/run-$ITER-$stage.json"
   LAST_RESULT="$result"
@@ -2425,7 +2433,7 @@ ${rv === null ? `  ${net ? '"\${AGENT_CMD[@]}" setsid -w' : 'setsid'} timeout -k
 ` : `  # The reviewer's command line comes from the trusted CLI (harness-args), never from the builder's allowance.
   if [ "$stage" = ai-review ]; then
     # No GitHub token and no git credential helper reach the reviewer: it never talks to GitHub.
-    setsid timeout -k 30 "$HARNESS_TIMEOUT" env -u GH_TOKEN -u GITHUB_TOKEN GIT_CONFIG_GLOBAL=/dev/null${appNet ? ' "\${REVIEW_ENV[@]}"' : ''} "\${REVIEW_CMD[@]}" > "$result" &
+    setsid timeout -k 30 "$HARNESS_TIMEOUT" env -u GH_TOKEN -u GITHUB_TOKEN GIT_CONFIG_GLOBAL=/dev/null${net ? ' "\${REVIEW_ENV[@]}"' : ''} "\${REVIEW_CMD[@]}" > "$result" &
   else
     ${net ? '"\${AGENT_CMD[@]}" setsid -w' : 'setsid'} timeout -k 30 "$HARNESS_TIMEOUT" ${command} > "$result" &
   fi

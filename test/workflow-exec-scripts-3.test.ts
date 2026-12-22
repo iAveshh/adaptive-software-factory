@@ -957,7 +957,7 @@ review_e2e() { :; }
     expect(r.out).toContain('{"phase":"review","mode":"enforce","hosts":[]}');
     expect(r.out).toContain('MARKED');
     expect(r.out).toContain(`AS=[--as factory-code --proxy http://127.0.0.1:8899 --tree ${copyOf(b)} --out ${b.rt}/rd/app]`);
-    expect(r.out).toContain(`ENV=[TMPDIR=${b.rt}/rd/tmp CLAUDE_CODE_TMPDIR=${b.rt}/rd/tmp FACTORY_REVIEW_PROXY=http://127.0.0.1:8899 GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null]`);
+    expect(r.out).toContain(`ENV=[TMPDIR=${b.rt}/rd/tmp CLAUDE_CODE_TMPDIR=${b.rt}/rd/tmp FACTORY_REVIEW_PROXY=http://127.0.0.1:8899 GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null GIT_CONFIG_KEY_2=safe.bareRepository GIT_CONFIG_VALUE_2=explicit]`);
     for (const d of ['app', 'tmp']) expect(modeOf(join(b.rt, 'rd', d)), d).toBe('700');
     const copy = copyOf(b);
     expect(readFileSync(join(copy, 'node_modules/p/index.js'), 'utf8')).toBe('m');
