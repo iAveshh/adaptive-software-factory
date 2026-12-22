@@ -51,7 +51,7 @@ import { scrubSecrets } from '../evidence/scrub.js';
 import type { Finding } from '../review/findings.js';
 import { readSpecText, reviewFactsText } from '../review/prompt-facts.js';
 import { readReplies, readReviewRecord } from '../review/records.js';
-import { levelModel, reviewLevel, secondLookLevel } from '../review/level.js';
+import { localRunModel, reviewLevel } from '../review/level.js';
 import { candidatesFromRaw, SECOND_LOOK_INPUT, SECOND_LOOK_NOTE, SECOND_LOOK_SKILL, secondLookInput } from '../review/second-look.js';
 import { appendReviewLog, installDeps, COMMAND_OUT, E2E_DIR, REVIEW_LOG_ENV, runCheck, startApp, stopApp } from '../review/e2e.js';
 import { isJiraChange, issueNumberOf } from '../change-id.js';
@@ -862,9 +862,8 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       throw new Stop(`the AI review runs locally only with ${REVIEWER_HARNESSES.join(', ')}: ${adapter.id} has no reviewer allowance (use --harness ${REVIEWER_HARNESSES[0]})`);
     }
     // The reviewer's model as CI orders it: the level's model (else aiReview.model), then localModel, then the agent entry's.
-    const entryModel = config.agents.find((a) => a.harness === adapter.id)?.model;
-    const model = o.model ?? (reviewing ? levelModel(config.aiReview, reviewLevel(config.aiReview, st.tier)) : undefined) ?? config.localModel ?? entryModel;
-    const secondModel = o.model ?? (reviewing ? levelModel(config.aiReview, secondLookLevel(config.aiReview, st.tier)) : undefined) ?? config.localModel ?? entryModel;
+    const model = o.model ?? localRunModel(config, adapter.id, stage, st.tier);
+    const secondModel = o.model ?? localRunModel(config, adapter.id, reviewing ? 'second-look' : stage, st.tier);
     // A Claude Code that does not know a model runs it anyway, at a higher cost: stop before the factory:local label, the
     // /factory revise or fix claim and any model spend. Earlier steps (a branch update, the answer to a refused command)
     // may already have pushed or posted.

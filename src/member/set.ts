@@ -10,13 +10,13 @@ import type { FullRunner } from '../cli/runner.js';
 import { plain, shellArg, shownProblem, shownWritten } from '../cli/settings.js';
 import { modelWarnings, validateConfigProblems } from '../cli/stage.js';
 import { ConfigError, parseConfig } from '../config/load.js';
-import type { FactoryConfig, Tier } from '../config/schema.js';
-import { compareVersions } from '../harness/index.js';
+import { factoryConfigSchema, REVIEWER_HARNESSES, type FactoryConfig, type Harness, type Tier } from '../config/schema.js';
+import { compareVersions, getAdapter } from '../harness/index.js';
 import { installFactory, type InstallResult } from '../install/install.js';
-import { levelModel, reviewLevel, secondLookLevel } from '../review/level.js';
+import { localRunModel, runModel } from '../review/level.js';
 import type { Setting } from '../settings/catalog.js';
 import { SETTINGS } from '../settings/catalog.js';
-import { catalogEntry, EditError, getSetting, readValue, segmentsOf, setSetting, unsetSetting } from '../settings/edit.js';
+import { catalogEntry, EditError, getSetting, readValue, segmentsOf, setSetting, unsetSetting, type Segment } from '../settings/edit.js';
 import { FACTORY_VERSION } from '../version.js';
 import { CLI_PATH, MANIFEST, manifestOf, ownCli, ownCliHash, RELEASES, WORKFLOW } from './check.js';
 import { findProject, ProjectError, trustedFile, validRepo, type Project } from './project.js';
@@ -192,29 +192,95 @@ interface Plan {
   before: unknown;
   after: unknown;
   warnings: string[];
-  /** What else a change of `model` reaches. */
+  /** What else a change of a model setting reaches. */
   reach: string[];
 }
 
+/** The settings that give an agent its model. */
+const MODEL_SETTINGS = ['model', 'agents[].model', 'localModel'];
+const REVIEWER = 'the AI reviewer';
+const ADVISOR = 'the advisor';
+
+/** The model one run of the reviewer or the advisor gets; `own` when it does not come from the agent's run. */
+interface Use { role: string; key: string; model: string | undefined; own: boolean; used: boolean }
+
 /**
- * The AI reviewer and the advisor, when the change moves the model they run on because they have none of their own. The
- * reviewer takes `aiReview.levels.<level>.model`, else `aiReview.model`, else the model of the run (`agents[0].model` in
- * CI, `localModel` locally; `model` fills both). The advisor takes `advisor.model`; without it, its fallback is the
- * `reviewer` subagent, which has no model of its own and runs on the model of the run.
+ * Every model the reviewer and the advisor resolve to, in CI and in local runs. The reviewer takes the model of its
+ * review level, else `aiReview.model`, else the model of the run. The advisor takes `advisor.model` where the agent has
+ * an advisor of its own; else its fallback is the `reviewer` subagent, which runs on the model of the run.
  */
-function alsoReached(before: FactoryConfig | undefined, after: FactoryConfig | undefined): string[] {
-  const reviewer = 'the AI reviewer';
-  const advisor = 'the advisor';
-  // A file that cannot be read in full: no way to tell, so both.
-  if (before === undefined || after === undefined) return [reviewer, advisor];
-  if (before.agents[0]?.model === after.agents[0]?.model && before.localModel === after.localModel) return [];
-  const ai = after.aiReview;
+function uses(cfg: FactoryConfig): Use[] {
+  const out: Use[] = [];
   const tiers: Tier[] = ['low', 'medium', 'high'];
-  const levels = tiers.flatMap((t) => [reviewLevel(ai, t), ...(ai.secondLook?.enabled === true ? [secondLookLevel(ai, t)] : [])]);
+  const places: [local: boolean, harness: Harness][] = [...cfg.agents.map((a): [boolean, Harness] => [false, a.harness]), ...cfg.localHarnesses.map((h): [boolean, Harness] => [true, h])];
+  for (const [local, h] of places) {
+    const run = local ? localRunModel : runModel;
+    const adapter = getAdapter(h);
+    const advisor = adapter.advisor === 'native' && (local || adapter.ciAuth(cfg.agents[0]!).advisor) ? cfg.advisor.model : undefined;
+    out.push({ role: ADVISOR, key: `${ADVISOR} ${local} ${h}`, model: advisor ?? run(cfg, h, 'build'), own: advisor !== undefined, used: cfg.advisor.enabled });
+    if (!(REVIEWER_HARNESSES as readonly Harness[]).includes(h)) continue;
+    for (const tier of tiers) {
+      for (const stage of ['ai-review', 'second-look']) {
+        const model = run(cfg, h, stage, tier);
+        // Its own when it stays without any model of the run.
+        const own = run({ ...cfg, localModel: undefined, agents: [] }, h, stage, tier) !== undefined;
+        out.push({ role: REVIEWER, key: `${REVIEWER} ${local} ${h} ${tier} ${stage}`, model, own, used: cfg.aiReview.enabled && (stage === 'ai-review' || cfg.aiReview.secondLook?.enabled === true) });
+      }
+    }
+  }
+  return out;
+}
+
+/** The reviewer and the advisor in use whose model the change moves through the model of their run. */
+function alsoReached(before: FactoryConfig | undefined, after: FactoryConfig | undefined): string[] {
+  // A file that cannot be read in full: no way to tell, so both.
+  if (before === undefined || after === undefined) return [REVIEWER, ADVISOR];
+  const was = new Map(uses(before).map((u) => [u.key, u]));
+  const moved = uses(after).filter((u) => u.used && !u.own && was.has(u.key) && was.get(u.key)!.model !== u.model);
+  return [REVIEWER, ADVISOR].filter((role) => moved.some((u) => u.role === role));
+}
+
+const sentence = (reach: string[]): string => `This also changes the model of ${reach.join(' and ')}.`;
+
+/** `['tiers', 'rules', 1, 'tier']` as a person types it. */
+const nameOf = (segments: Segment[]): string =>
+  segments.map((s, i) => (typeof s === 'number' ? `[${s}]` : /^[A-Za-z_][A-Za-z0-9_-]*$/.test(s) ? `${i === 0 ? '' : '.'}${s}` : `[${JSON.stringify(s)}]`)).join('');
+
+/** The settings that the schema needs and the file does not hold. */
+function missingIn(data: unknown): Segment[][] {
+  const r = factoryConfigSchema.safeParse(data);
+  if (r.success) return [];
+  return r.error.issues
+    .filter((i) => ['invalid_type', 'invalid_value', 'invalid_union'].includes(i.code))
+    .map((i) => i.path as Segment[])
+    .filter((path) => path.length > 0 && getSetting(data, path) === undefined);
+}
+
+const listed = (names: string[]): string => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)!}`);
+
+/** Why the new file is not valid: a setting that is missing beside another says so in plain words. */
+function notValid(changes: Change[], before: unknown, after: unknown, added: string[]): string {
+  const had = missingIn(before).map(nameOf);
+  const missing = missingIn(after).filter((m) => !had.includes(nameOf(m)));
+  if (missing.length === 0) return `factory.yaml would not be valid, so nothing was changed: ${added.map(shownProblem).join('; ')}`;
+  const names = missing.map(nameOf);
+  const parent = missing[0]!.slice(0, -1);
+  const sets = changes.filter((c) => c.typed !== undefined);
+  // What was removed is needed by what stays.
+  const removed = changes.some((c) => c.typed === undefined && names.some((n) => n === c.name || n.startsWith(`${c.name}.`)));
+  if (removed || sets.length === 0) {
+    const where = parent.length === 0 ? '' : ` while ${plain(nameOf(parent))} has other settings`;
+    return `factory.yaml would not be valid, so nothing was changed: ${listed(names.map(plain))} ${names.length > 1 ? 'are' : 'is'} needed${where}`;
+  }
+  const near = sets.filter((c) => isDeepStrictEqual(segmentsOf(c.name)!.slice(0, parent.length), parent));
+  const given = (near.length > 0 ? near : sets).map((c) => c.name);
+  const together = [...names, ...given].map((n) => `${shellArg(plain(n))} <value>`).join(' ');
+  const rest = added.filter((x) => !names.some((n) => x.startsWith(`${n.replace(/\[(\d+)\]/g, '.$1')}: `)));
+  const them = names.length > 1 ? 'them' : 'it';
   return [
-    ...(ai.enabled && levels.some((l) => levelModel(ai, l) === undefined) ? [reviewer] : []),
-    ...(after.advisor.enabled && after.advisor.model === undefined ? [advisor] : []),
-  ];
+    `${listed(names.map(plain))} ${names.length > 1 ? 'are' : 'is'} not set, and ${listed(given.map(plain))} ${given.length > 1 ? 'need' : 'needs'} ${them}, so nothing was changed. Give them together: factory settings set ${together}`,
+    ...rest.map(shownProblem),
+  ].join('; ');
 }
 
 /** Reads the default branch and checks the change. */
@@ -234,14 +300,14 @@ async function plan(p: Project, a: Args, d: Deps, now: Date): Promise<Plan> {
   const had = judge(yaml, now, pin);
   const next = judge(text, now, pin);
   const added = next.problems.filter((x) => !had.problems.includes(x));
-  if (added.length > 0) throw new ProjectError(`factory.yaml would not be valid, so nothing was changed: ${added.map(shownProblem).join('; ')}`);
+  if (added.length > 0) throw new ProjectError(notValid(a.changes, before, after, added));
   const render = a.changes.some((c) => needsRender(c.entry, [before, after]));
   if (old) {
     const no = a.changes.filter((c) => !V1_1_0.settings.includes(c.entry.path));
     if (render || no.length > 0) throw new ProjectError(`${p.repo} has factory ${manifest.factoryVersion}, and this change needs more than factory.yaml: run \`factory update\` first`);
   }
   if (!render && a.replace.length > 0) throw new WrongUse('--replace has no use here: this change does not write the workflow again');
-  const reach = a.changes.some((c) => c.entry.path === 'model') ? alsoReached(had.cfg, next.cfg) : [];
+  const reach = a.changes.some((c) => MODEL_SETTINGS.includes(c.entry.path)) ? alsoReached(had.cfg, next.cfg) : [];
   return { render, text, before, after, warnings: next.cfg === undefined ? [] : modelWarnings(next.cfg), reach };
 }
 
@@ -261,6 +327,20 @@ const forThisCommand = (warning: string): string =>
     .replace(/^([^:]+)(: .*)re-run with --force to overwrite$/s, '$1$2run this again with --replace $1 to overwrite it')
     .replace(/; --pins shipped with --force, .*$/s, '; `factory install --pins shipped --force` takes the reviewed ones');
 
+/** Of the files an install left alone: those that differ only because .gitattributes checked them out with CRLF. */
+async function crlfOnly(c: Clone, files: string[], run: FullRunner): Promise<string[]> {
+  const out: string[] = [];
+  for (const file of files) {
+    if (!readFileSync(join(c.dir, file)).includes('\r\n')) continue;
+    const attr = await git(run, c.dir, ['check-attr', 'eol', '--', file]);
+    // Unchanged for git: what is different from the commit is the line endings alone.
+    if (attr.stdout.trim().endsWith(': crlf') && (await git(run, c.dir, ['diff', '--quiet', '--', file])).exitCode === 0) out.push(file);
+  }
+  return out;
+}
+
+const eolLines = (files: string[]): string => files.map((f) => `\`${f} text eol=lf\``).join(', ');
+
 /** Writes the workflow and the other factory files again; the files that changed. */
 async function render(c: Clone, a: Args, d: Deps, now: Date, old: string): Promise<{ files: string[]; warnings: string[] }> {
   const install = (replace: string[]): InstallResult => {
@@ -274,6 +354,10 @@ async function render(c: Clone, a: Args, d: Deps, now: Date, old: string): Promi
     }
   };
   const first = install(a.replace);
+  const crlf = await crlfOnly(c, first.skipped, d.run);
+  if (crlf.some((f) => GUARDED.includes(f))) {
+    throw new ProjectError(`.gitattributes gives ${crlf.join(', ')} CRLF line endings, so the factory takes ${crlf.length > 1 ? 'them' : 'it'} for edited by hand, and nothing was changed. Add to the end of .gitattributes, in a pull request of its own, then run this again: ${eolLines(crlf)}`);
+  }
   const edited = first.skipped.filter((f) => GUARDED.includes(f));
   if (edited.length > 0) {
     // With the old factory.yaml, so the diff holds what was edited by hand and not what the setting changes.
@@ -286,7 +370,14 @@ async function render(c: Clone, a: Args, d: Deps, now: Date, old: string): Promi
   }
   // What a rewrite takes away from the workflow, and the files that were left alone.
   const warnings = first.warnings.filter((w) => w.startsWith(`${WORKFLOW}: `) || first.skipped.some((f) => w.startsWith(`${f}: `)));
-  return { files: first.written, warnings: warnings.map(forThisCommand) };
+  const ofCrlf = (w: string): string | undefined => crlf.find((f) => w.startsWith(`${f}: `));
+  return {
+    files: first.written,
+    warnings: warnings.map((w) => {
+      const file = ofCrlf(w);
+      return file === undefined ? forThisCommand(w) : `${file}: left as is, because .gitattributes gives it CRLF line endings; add ${eolLines([file])} there`;
+    }),
+  };
 }
 
 // ---------- the pull request ----------
@@ -316,9 +407,9 @@ async function openChanges(p: Project, run: FullRunner): Promise<boolean | undef
 }
 
 function body(a: Args, pl: Plan, files: string[], warnings: string[], open: boolean | undefined): string {
-  const unsafe = a.changes.filter((c) => c.entry.safe !== true || (c.entry.path === 'model' && pl.reach.length > 0));
+  const unsafe = a.changes.filter((c) => c.entry.safe !== true);
   const lines = unsafe.length === 0 ? [] : [`**This can lower a protection:** ${unsafe.map((c) => code(plain(c.name))).join(', ')}`, ''];
-  if (pl.reach.length > 0) lines.push(`This change of \`model\` also changes the model of ${pl.reach.join(' and of ')}, which ${pl.reach.length > 1 ? 'have none of their own' : 'has none of its own'}.`, '');
+  if (pl.reach.length > 0) lines.push(`**${sentence(pl.reach)}**`, '');
   lines.push(`\`factory settings ${a.changes[0]!.typed === undefined ? 'unset' : 'set'}\` changes \`factory.yaml\`.`, '');
   for (const c of a.changes) {
     lines.push(`- ${code(plain(c.name))}: ${c.entry.what}`, `  - Old: ${code(valueOf(pl.before, c.name))}`, `  - New: ${code(valueOf(pl.after, c.name))}`);
@@ -389,6 +480,7 @@ export async function changeSettings(argv: string[], unset: boolean, d: Deps, no
       const files = [...new Set(['factory.yaml', ...rendered.files])];
       const warnings = [...pl.warnings, ...rendered.warnings];
       for (const x of a.changes) say(`${plain(x.name)}: ${valueOf(pl.before, x.name)} -> ${valueOf(pl.after, x.name)}`);
+      if (pl.reach.length > 0) say(sentence(pl.reach));
       for (const w of warnings) process.stderr.write(`warning: ${shownProblem(w)}\n`);
       if (a.dryRun) {
         say(shownLines(await diffOf(c, files, d.run)).join('\n'));

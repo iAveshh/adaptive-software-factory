@@ -174,7 +174,7 @@ describe('factory settings set', () => {
     const s = scene();
     const r = await factory(s, ['set', 'model', 'claude-sonnet-5-6']);
     expect(r, r.err).toMatchObject({ code: 0, err: '' });
-    expect(r.out).toBe('model: not set -> "claude-sonnet-5-6"\nOpened pull request #12: https://github.com/o/r/pull/12\nThe change applies after you merge it into main.\n');
+    expect(r.out).toBe('model: not set -> "claude-sonnet-5-6"\nThis also changes the model of the AI reviewer and the advisor.\nOpened pull request #12: https://github.com/o/r/pull/12\nThe change applies after you merge it into main.\n');
     const branch = added(s);
     expect(branch).toMatch(/^factory-settings\/model-[0-9a-f]{8}$/);
     expect(changed(s)).toEqual(['factory.yaml']);
@@ -183,8 +183,7 @@ describe('factory settings set', () => {
     expect(git(s.origin, 'log', '-1', '--format=%an <%ae> %cn <%ce>', branch)).toBe('Mem Ber <member@example.com> Mem Ber <member@example.com>');
     expect(s.posted()).toMatchObject({ title: 'factory: set model', head: branch, base: 'main' });
     expect(s.posted().body).toBe([
-      '**This can lower a protection:** `model`', '',
-      'This change of `model` also changes the model of the AI reviewer and of the advisor, which have none of their own.', '',
+      '**This also changes the model of the AI reviewer and the advisor.**', '',
       '`factory settings set` changes `factory.yaml`.', '',
       '- `model`: The model every agent uses, unless a setting below names another.', '  - Old: `not set`', '  - New: `"claude-sonnet-5-6"`', '',
       'The workflow was not written again: this change needs only `factory.yaml`.',
@@ -403,7 +402,7 @@ describe('factory settings set', () => {
     const r = await factory(s, ['set', 'model', 'claude-sonnet-5-6']);
     expect(r.code).toBe(1);
     expect(r.err).toContain(`the branch ${added(s)} is on GitHub, but the pull request was not opened (Validation Failed): open it with \`gh pr create --repo o/r --base main --head ${added(s)} --fill\``);
-    expect(git(s.origin, 'log', '-1', '--format=%B', added(s))).toContain('factory: set model\n\n**This can lower a protection:** `model`');
+    expect(git(s.origin, 'log', '-1', '--format=%B', added(s))).toContain('factory: set model\n\n**This also changes the model of the AI reviewer and the advisor.**');
     // Again, without a pull request: the branch is there with another commit.
     await new Promise((done) => setTimeout(done, 1100));
     s.mode({});
@@ -683,38 +682,141 @@ describe('a change of model that reaches the reviewer or the advisor', () => {
   const review = (line: string) => swap('factory.yaml', /aiReview:\n {2}enabled: true/, `aiReview:\n  enabled: true\n  ${line}`);
   const ci = swap('factory.yaml', '    auth: anthropic-key\n', '    auth: anthropic-key\n    model: claude-haiku-5-5\n');
   const local = append('factory.yaml', 'localModel: claude-haiku-5-5\n');
+  const members = append('factory.yaml', 'localHarnesses: [claude-code]\n');
   const all = (...edits: ((d: string) => void)[]) => (d: string): void => edits.forEach((e) => e(d));
-  const BOTH = 'the AI reviewer and of the advisor, which have none of their own';
-  const REVIEWER = 'the AI reviewer, which has none of its own';
-  const ADVISOR = 'the advisor, which has none of its own';
+  const BOTH = 'the AI reviewer and the advisor';
+  const REVIEWER = 'the AI reviewer';
+  const ADVISOR = 'the advisor';
+  const MODEL = ['set', 'model', 'claude-sonnet-5-6'];
+  const CI = ['set', 'agents[0].model', 'claude-sonnet-5-6'];
+  const LOCAL = ['set', 'localModel', 'claude-sonnet-5-6'];
 
   it.each([
-    ['the installed file', all(), BOTH],
-    ['both off', all(OFF.advisor, OFF.review), undefined],
-    ['both with a model of their own', all(own, review('model: claude-opus-5-5')), undefined],
-    ['the reviewer with no model', all(OFF.advisor), REVIEWER],
-    ['aiReview.model', all(OFF.advisor, review('model: claude-opus-5-5')), undefined],
-    ['a model for the level in use', all(OFF.advisor, review('levels:\n    balanced:\n      model: claude-opus-5-5')), undefined],
-    ['a model for another level only', all(OFF.advisor, review('levels:\n    max:\n      model: claude-opus-5-5')), REVIEWER],
-    ['a tier whose level has no model', all(OFF.advisor, review('levels:\n    balanced:\n      model: claude-opus-5-5\n  levelByTier:\n    high: max')), REVIEWER],
-    ['a second look whose level has no model', all(OFF.advisor, review('levels:\n    balanced:\n      model: claude-opus-5-5\n  secondLook:\n    enabled: true\n    level: low')), REVIEWER],
-    ['agents[0].model and localModel', all(ci, local), undefined],
-    ['agents[0].model only: local runs still follow model', all(ci), BOTH],
-    ['localModel only: CI still follows model', all(local), BOTH],
-    ['the advisor with no model', all(OFF.review), ADVISOR],
-    ['advisor.model', all(OFF.review, own), undefined],
-  ] as const)('%s', async (_name, edit, reach) => {
+    ['the installed file', MODEL, all(), BOTH],
+    ['both off', MODEL, all(OFF.advisor, OFF.review), undefined],
+    ['both with a model of their own', MODEL, all(own, review('model: claude-opus-5-5')), undefined],
+    ['the reviewer with no model', MODEL, all(OFF.advisor), REVIEWER],
+    ['aiReview.model', MODEL, all(OFF.advisor, review('model: claude-opus-5-5')), undefined],
+    ['a model for the level in use', MODEL, all(OFF.advisor, review('levels:\n    balanced:\n      model: claude-opus-5-5')), undefined],
+    ['a model for another level only', MODEL, all(OFF.advisor, review('levels:\n    max:\n      model: claude-opus-5-5')), REVIEWER],
+    ['a tier whose level has no model', MODEL, all(OFF.advisor, review('levels:\n    balanced:\n      model: claude-opus-5-5\n  levelByTier:\n    high: max')), REVIEWER],
+    ['a second look whose level has no model', MODEL, all(OFF.advisor, review('levels:\n    balanced:\n      model: claude-opus-5-5\n  secondLook:\n    enabled: true\n    level: low')), REVIEWER],
+    ['agents[0].model and localModel', MODEL, all(ci, local, members), undefined],
+    ['agents[0].model only: local runs still follow model', MODEL, all(ci, members), BOTH],
+    ['agents[0].model and no local runs', MODEL, all(ci), undefined],
+    ['localModel only: CI still follows model', MODEL, all(local), BOTH],
+    ['the advisor with no model', MODEL, all(OFF.review), ADVISOR],
+    ['advisor.model', MODEL, all(OFF.review, own), undefined],
+    ['agents[0].model, set', CI, all(), BOTH],
+    ['agents[0].model, unset', ['unset', 'agents[0].model'], all(ci), BOTH],
+    ['agents[0].model, both with their own', CI, all(own, review('model: claude-opus-5-5')), undefined],
+    ['agents[0].model to the model it already resolves to', CI, all(append('factory.yaml', 'model: claude-sonnet-5-6\n')), undefined],
+    ['agents[0].model, both off', CI, all(OFF.advisor, OFF.review), undefined],
+    ['localModel without local runs', LOCAL, all(), undefined],
+    ['localModel with local runs', LOCAL, all(members), BOTH],
+    ['localModel, unset', ['unset', 'localModel'], all(members, local), BOTH],
+    // The advisor's own model is a setting of Claude Code, which this local agent has: only the reviewer moves.
+    ['localModel, the advisor with its own model', LOCAL, all(members, own), REVIEWER],
+    ['localModel, a copilot member: no reviewer, and advisor.model is not its', LOCAL, all(append('factory.yaml', 'localHarnesses: [copilot]\n'), own, review('model: claude-opus-5-5')), ADVISOR],
+    ['advisor.model set in the same change', [...CI, 'advisor.model', 'claude-opus-5-5'], all(OFF.review), undefined],
+  ] as const)('%s', async (_name, args, edit, reach) => {
     const s = scene(edit);
-    const r = await factory(s, ['set', 'model', 'claude-sonnet-5-6']);
+    const r = await factory(s, [...args]);
     expect(r.code, r.err).toBe(0);
     const body = s.posted().body;
     if (reach === undefined) {
-      expect(body).not.toContain('lower a protection');
       expect(body).not.toContain('also changes the model');
+      expect(r.out).not.toContain('also changes the model');
     } else {
-      expect(body.split('\n')[0]).toBe('**This can lower a protection:** `model`');
-      expect(body).toContain(`This change of \`model\` also changes the model of ${reach}.`);
+      const sentence = `This also changes the model of ${reach}.`;
+      expect(body).toContain(`**${sentence}**`);
+      expect(body.match(/also changes the model/g)).toHaveLength(1);
+      expect(r.out).toContain(`\n${sentence}\n`);
+      // advisor.model is itself a setting that can lower a protection; otherwise this is the first line.
+      if (!(args as readonly string[]).includes('advisor.model')) expect(body.split('\n')[0]).toBe(`**${sentence}**`);
     }
+  });
+
+  it('with another unsafe setting the protection line comes first and this one second', async () => {
+    const s = scene();
+    const r = await factory(s, ['set', 'model', 'claude-sonnet-5-6', 'deploy.timeoutSeconds', '900']);
+    expect(r.code, r.err).toBe(0);
+    expect(s.posted().body.split('\n').slice(0, 4)).toEqual(['**This can lower a protection:** `deploy.timeoutSeconds`', '', '**This also changes the model of the AI reviewer and the advisor.**', '']);
+  });
+
+  it('--dry-run prints the sentence too', async () => {
+    const s = scene();
+    const r = await factory(s, ['set', 'model', 'claude-sonnet-5-6', '--dry-run']);
+    expect(r.out).toContain('\nThis also changes the model of the AI reviewer and the advisor.\n');
+  });
+});
+
+describe('a setting that needs a neighbour', () => {
+  it('jira.people without Jira settings names what is missing and what to give together', async () => {
+    const s = scene();
+    const r = await factory(s, ['set', 'jira.people.abc123', 'octo']);
+    refused(s, r, 1, /nothing was changed/);
+    expect(r.err).toContain('jira.projectKey is not set, and jira.people.abc123 needs it, so nothing was changed. Give them together: factory settings set jira.projectKey <value> jira.people.abc123 <value>');
+    expect(r.err).not.toContain('undefined');
+    const both = await factory(s, ['set', 'jira.projectKey', 'ABC', 'jira.people.abc123', 'octo']);
+    expect(both.code, both.err).toBe(0);
+  });
+
+  it.each([
+    [['set', 'tiers.rules[1].paths', '["a/**"]'], 'tiers.rules[1].tier is not set, and tiers.rules[1].paths needs it'],
+    [['set', 'aiReview.rules[0].check', 'look'], 'aiReview.rules[0].paths is not set, and aiReview.rules[0].check needs it'],
+    [['set', 'thirdParty[3].name', 'x'], 'thirdParty[3].version, thirdParty[3].license, thirdParty[3].reviewedAt and thirdParty[3].source are not set, and thirdParty[3].name needs them'],
+  ])('%j', async (args, message) => {
+    const s = scene();
+    const r = await factory(s, args);
+    refused(s, r, 1, /nothing was changed/);
+    expect(r.err).toContain(message);
+    expect(r.err).not.toContain('undefined');
+  });
+
+  it.each([
+    ['stack.testCommand', 'stack'],
+    ['jira.projectKey', 'jira'],
+  ])('unset %s says it is needed', async (name, parent) => {
+    const s = scene(append('factory.yaml', 'jira:\n  projectKey: ABC\n  site: acme.atlassian.net\n'));
+    const r = await factory(s, ['unset', name]);
+    refused(s, r, 1, /nothing was changed/);
+    expect(r.err).toContain(`nothing was changed: ${name} is needed while ${parent} has other settings`);
+    expect(r.err).not.toContain('undefined');
+  });
+});
+
+describe('a .gitattributes with eol=crlf for factory files', () => {
+  const attributes = (text: string) => (d: string): void => writeFileSync(join(d, '.gitattributes'), text);
+
+  it.each([
+    ['.factory/** text eol=crlf\n.github/** text eol=crlf\n', [WF, '.factory/prelude.sh', '.factory/factory.mjs']],
+    ['* text=auto eol=crlf\n', [WF, '.factory/prelude.sh', '.factory/factory.mjs']],
+    [`${WF} text eol=crlf\n`, [WF]],
+  ])('names the line endings and the lines to add (%j)', async (text, files) => {
+    const s = scene(attributes(text));
+    const r = await factory(s, ['set', 'stack.testCommand', 'pnpm test']);
+    refused(s, r, 1, /CRLF line endings/);
+    for (const f of files) expect(r.err).toContain(`\`${f} text eol=lf\``);
+    expect(r.err).toContain('.gitattributes');
+    expect(r.err).not.toContain('edited by hand, so');
+    expect(r.err.trim().split('\n').filter((l) => !l.startsWith('warning: '))).toHaveLength(1);
+  });
+
+  it('works once those lines are added', async () => {
+    const fixed = [WF, '.factory/prelude.sh', '.factory/factory.mjs'].map((f) => `${f} text eol=lf\n`).join('');
+    const s = scene(attributes(`* text=auto eol=crlf\n${fixed}`));
+    const r = await factory(s, ['set', 'stack.testCommand', 'pnpm test']);
+    expect(r.code, r.err).toBe(0);
+    expect(changed(s)).toEqual(['.factory/MANIFEST.json', WF, 'factory.yaml']);
+    expect(r.err).not.toContain('local edits');
+  });
+
+  it('a change of factory.yaml alone changes one line', async () => {
+    const s = scene(attributes('* text=auto eol=crlf\n'));
+    const r = await factory(s, ['set', 'model', 'claude-sonnet-5-6']);
+    expect(r.code, r.err).toBe(0);
+    expect(lines(s, 'factory.yaml')).toEqual(['+model: claude-sonnet-5-6']);
   });
 });
 
