@@ -213,8 +213,9 @@ export function stopWindowsApp(startedPid: number, ctx: AppContext, tools: WinTo
     const folder = last.startsWith('factory-run-') ? last : undefined;
     const search = startedAt !== undefined && (folder !== undefined || port !== undefined);
     if (started === undefined && !search) return null;
-    /** The started process and its descendants as seen so far: pid to creation time. */
-    const tree = new Map<number, number>();
+    /** Every process found so far, by pid and creation time; `end` is when it was gone, at the latest. */
+    const seen = new Map<string, { pid: number; created: number; end: number }>();
+    const key = (p: WinProcess): string => `${p.pid}:${p.created}`;
     for (let round = 0; ; round++) {
       let procs: WinProcess[];
       try {
@@ -234,14 +235,20 @@ export function stopWindowsApp(startedPid: number, ctx: AppContext, tools: WinTo
       }
       const byPid = new Map(procs.map((p) => [p.pid, p]));
       const own = ownChain(procs, tools);
+      const now = Date.now();
+      for (const s of seen.values()) s.end = byPid.get(s.pid)?.created === s.created ? Infinity : Math.min(s.end, now);
       const mayBe = (p: WinProcess): boolean => killable(p.pid) && !own.has(p.pid);
       const may = (p: WinProcess): boolean => mayBe(p) && (startedAt === undefined || p.created >= startedAt);
       const candidates = procs.filter(may);
       // In the first round the started pid is still ours (its handle is open); later the creation time must match too.
-      // A child made just before its parent was killed is found by the dead parent's pid.
-      const ours = withDescendants(procs.filter((p) => mayBe(p) && ((round === 0 && p.pid === started) || tree.get(p.pid) === p.created
-        || (!byPid.has(p.ppid) && p.created >= (tree.get(p.ppid) ?? Infinity)))), candidates);
-      for (const p of ours) tree.set(p.pid, p.created);
+      // A child made before its parent was gone is found by the dead parent's pid. A process that has that pid now is
+      // another one (another creation time), and its own children are younger than it.
+      const orphaned = (p: WinProcess): boolean => {
+        const holder = byPid.get(p.ppid);
+        return [...seen.values()].some((s) => s.pid === p.ppid && p.created >= s.created && p.created <= s.end
+          && holder?.created !== s.created && p.created < (holder?.created ?? Infinity));
+      };
+      const ours = withDescendants(procs.filter((p) => mayBe(p) && ((round === 0 && p.pid === started) || seen.has(key(p)) || orphaned(p))), candidates);
       const matches = !search ? [] : candidates.filter((p) => (folder !== undefined && runFolders(p).includes(folder))
         || (listening.includes(p.pid) && !otherRun(p, byPid, folder)));
       const found = withDescendants([...ours, ...matches], candidates);
@@ -251,8 +258,9 @@ export function stopWindowsApp(startedPid: number, ctx: AppContext, tools: WinTo
         if (started !== undefined && byPid.has(started)) return `warning: ${where} may still be running (${listed([started], byPid)} was not stopped); stop it yourself.`;
         return portUnknown ? `warning: could not check port ${port} (netstat), so ${where} may still be running; check it and stop it yourself.` : null;
       }
+      for (const p of found) if (!seen.has(key(p))) seen.set(key(p), { pid: p.pid, created: p.created, end: Infinity });
       if (round === ROUNDS) return `warning: ${where} may still be running (${listed(found.map((p) => p.pid), byPid)}); stop it yourself.`;
-      for (const p of found) tools.taskkill(p.pid, false);
+      for (const p of found) if (tools.taskkill(p.pid, false)) seen.get(key(p))!.end = Date.now();
       tools.pause(ROUND_PAUSE_MS);
     }
   } catch {

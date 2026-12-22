@@ -112,7 +112,7 @@ async function removeCheck() {
     check('the record of the other, moved worktree survived', list.includes('factory-wincheck-other-'));
   } finally {
     // Only what this function made.
-    for (const p of [run, repo, outside, `${other}-moved`]) removeDir(p);
+    for (const p of [run, repo, outside, other, `${other}-moved`]) removeDir(p);
   }
 }
 

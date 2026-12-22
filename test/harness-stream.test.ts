@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { getAdapter } from '../src/harness/index.js';
 import { spawnStreaming, streamHandler } from '../src/local/run.js';
@@ -113,5 +113,17 @@ describe('spawnStreaming', () => {
     expect(r.exitCode).toBe(0);
     expect(lines).toEqual(['café']);
     expect(r.stdout).toBe('café\n');
+  });
+});
+
+describe('spawnStreaming and a signal', () => {
+  it.each(['SIGINT', 'SIGTERM'] as const)('reports %s, though the harness ends with 0; without one there is no such field', async (sig) => {
+    expect('signalled' in (await spawnStreaming('true', [], { cwd: '.', env: process.env, timeoutMs: 10_000, onLine: () => {} }))).toBe(false);
+    const before = process.listeners(sig);
+    let ready = false;
+    const done = spawnStreaming('sh', ['-c', `trap "exit 0" ${sig.slice(3)}; echo ready; sleep 5 >/dev/null & wait`], { cwd: '.', env: process.env, timeoutMs: 20_000, onLine: () => { ready = true; } });
+    await vi.waitFor(() => expect(ready).toBe(true));
+    process.listeners(sig).filter((l) => !before.includes(l))[0]!(sig);
+    expect(await done).toMatchObject({ exitCode: 0, signalled: true, timedOut: false });
   });
 });

@@ -81,7 +81,7 @@ export interface RunOptions {
 }
 
 /** Runs the harness; after `timeoutMs` its whole process group is killed and `timedOut` is true. */
-export type SpawnHarness = (cmd: string, args: string[], o: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number; onLine?: (line: string) => void }) => Promise<{ exitCode: number; stdout: string; timedOut: boolean }>;
+export type SpawnHarness = (cmd: string, args: string[], o: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number; onLine?: (line: string) => void }) => Promise<{ exitCode: number; stdout: string; timedOut: boolean; signalled?: boolean }>;
 
 export interface RunDeps {
   /** With the relation reads and a REST issue comment (GhCliClient) items 5 and 8 work as in CI; a client without them reads no relations. */
@@ -175,7 +175,7 @@ const FORCE_MS = 3000;
  * (so a timeout kills everything it started) with no stdin (the prompt is an argument); Ctrl-C and SIGTERM to this
  * command are passed on to that group. On Windows each of these is one forced kill of the harness's process tree; a
  * process that kill does not reach can hold the output open, so the result is then forced after FORCE_MS. After a
- * signal the exit code there is 130, whatever the harness ended with.
+ * signal the result says `signalled`, and the exit code on Windows is 130, whatever the harness ended with.
  */
 export const spawnStreaming: SpawnHarness = (cmd, args, o) =>
   new Promise((resolve) => {
@@ -240,7 +240,7 @@ export const spawnStreaming: SpawnHarness = (cmd, args, o) =>
       group('SIGKILL');
       if (hard !== undefined) clearTimeout(hard);
       // On Windows the harness may have ended with 0 before the signal's kill: an aborted run must not go on to push.
-      resolve({ ...r, ...(signalled && process.platform === 'win32' ? { exitCode: 130 } : {}), timedOut });
+      resolve({ ...r, ...(signalled && process.platform === 'win32' ? { exitCode: 130 } : {}), timedOut, ...(signalled ? { signalled } : {}) });
     };
     child.on('error', (e) => done({ exitCode: 127, stdout: `spawn failed: ${e.message}` }));
     child.on('close', (code) => done({ exitCode: code ?? 1, stdout }));
@@ -1053,6 +1053,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     // The second look (local): its verdicts and its cost; its own result never reaches the Stop below.
     let verdicts: unknown[] | undefined;
     let secondRun: { costUsd: number | null } | null = null;
+    let secondSignalled = false;
     try {
       if (reviewing) {
         unlock = makeReadOnly(path, REVIEW_READ_ONLY);
@@ -1093,7 +1094,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         if (facts !== '') h = buildCommand(`${prompt} ${facts}`);
       }
       result = await (d.spawnHarness ?? spawnStreaming)(h.command, h.args, { cwd: path, env: harnessEnv, timeoutMs: minutes * 60_000, ...(onLine === undefined ? {} : { onLine }) });
-      if (reviewing && config.aiReview.secondLook?.enabled === true && !result.timedOut && result.exitCode === 0 && !adapter.parseRun(result.stdout).isError) {
+      if (reviewing && config.aiReview.secondLook?.enabled === true && !result.signalled && !result.timedOut && result.exitCode === 0 && !adapter.parseRun(result.stdout).isError) {
         // Still under the read-only lock: the app is stopped once, here (the finally does not stop it again).
         if (appPid !== null) {
           stopStarted(appPid);
@@ -1123,6 +1124,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
             delete slEnv['FACTORY_PLAYWRIGHT_DIR'];
             // Its stream goes through the same handler (readable lines, not raw stream-json); the verdicts are read from its stdout and its file only.
             const second = await (d.spawnHarness ?? spawnStreaming)(sh.command, sh.args, { cwd: path, env: slEnv, timeoutMs: 600_000, ...(onLine === undefined ? {} : { onLine }) });
+            secondSignalled = second.signalled === true;
             const sr = adapter.parseRun(second.stdout);
             secondRun = { costUsd: adapter.costReporting ? sr.costUsd : null };
             if (second.exitCode !== 0 || second.timedOut || sr.isError) out('The second look did not finish; every finding stands.');
@@ -1137,10 +1139,13 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       unlock?.();
     }
     const kept = `the worktree is kept at ${path}`;
-    if (result.timedOut) {
+    // After Ctrl-C or SIGTERM nothing is committed or pushed, however the agent ended.
+    const signalled = result.signalled === true || secondSignalled;
+    if (signalled || result.timedOut) {
       out(`The worktree is kept at ${path}.`);
       const hooks = changedHooks(commonDir!, hooksBefore);
       if (hooks.length > 0) out(`The agent changed the hooks or info files of your git directory (${hooks.join(', ')}); inspect them before your next git command.`);
+      if (signalled) throw new Stop('the run was interrupted (Ctrl-C or SIGTERM); nothing was pushed', 130);
       throw new Stop(`the agent did not finish within ${minutes} minutes; nothing was pushed`);
     }
 

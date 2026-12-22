@@ -1456,6 +1456,23 @@ exit \${SL_EXIT:-0} ;; esac
       expect(committed(s).findings.map((f) => f.id)).toEqual(['f1']);
       expect('verdicts' in committed(s)).toBe(false);
     }, 60_000);
+    it.each([['the reviewer', 1], ['the second look', 2]])('ai-review, second look on: Ctrl-C or SIGTERM during %s commits and pushes nothing (exit 130)', async (_what, at) => {
+      const s = scenario(`ai-second-look-signal-${at}`, SECOND_LOCAL + REVIEWER, { yaml: SL_YAML });
+      await verifiedBranch(s);
+      const tip = s.remoteTip(BR);
+      let runs = 0;
+      // The real stub runs; the run number `at` is then reported as signalled, though it ended with 0.
+      const spawnHarness: SpawnHarness = async (cmd, args, o) => {
+        const p = spawnSync(cmd, args, { cwd: o.cwd, env: o.env, encoding: 'utf8' });
+        return { exitCode: p.status ?? 1, stdout: p.stdout, timedOut: false, ...(++runs === at ? { signalled: true } : {}) };
+      };
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), { ...app([]), spawnHarness });
+      expect(r.code, r.err).toBe(130);
+      expect(r.err).toContain('nothing was pushed');
+      expect(runs).toBe(at);
+      expect(s.remoteTip(BR)).toBe(tip);
+      expect(sh(s.work, `git rev-parse ${BR}`, s.env)).toBe(tip);
+    }, 60_000);
     it('ai-review, second look on: a change outside factory-work/ by the second look is the one tamper finding, with no verdicts', async () => {
       const s = scenario('ai-second-look-tamper', SECOND_LOCAL.replace('exit ', 'echo evil >> code.txt\nexit ') + REVIEWER, { yaml: SL_YAML });
       await verifiedBranch(s);

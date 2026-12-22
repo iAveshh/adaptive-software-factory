@@ -195,6 +195,56 @@ describe('stopWindowsApp', () => {
     expect(f.killed).toEqual([100, 101]);
   });
 
+  it('tries a child of an orphaned root that survived again', () => {
+    const f = fake([proc(200, 999, `node ${RUN}\\a.js`), proc(201, 200, 'workerd', START + 20)], { stubborn: [201] });
+    expect(stopWindowsApp(100, ctx, f.tools)).toContain('node.exe 201');
+    expect(f.killed.filter((p) => p === 201).length).toBeGreaterThan(1);
+  });
+
+  it('stops a child of an orphaned root started between the list and the kill', () => {
+    const f = fake([proc(200, 999, `node ${RUN}\\a.js`)]);
+    const first = f.tools.snapshot;
+    let n = 0;
+    f.tools.snapshot = () => (n++ === 1 ? [proc(201, 200, 'late', START + 20)] : first());
+    expect(stopWindowsApp(100, ctx, f.tools)).toBeNull();
+    expect(f.killed).toEqual([200, 201]);
+  });
+
+  /** The second list is `later`; all other lists are the fake machine's. */
+  const secondList = (f: ReturnType<typeof fake>, later: () => WinProcess[]): void => {
+    const first = f.tools.snapshot;
+    let n = 0;
+    f.tools.snapshot = () => (n++ === 1 ? later() : first());
+  };
+
+  it('leaves a process whose dead parent pid was last used by ours before this child was made', () => {
+    const f = fake([proc(100, 500, 'sh', START)]);
+    // Made long after the kill of 100 returned: its parent was a later process with that pid.
+    secondList(f, () => [proc(101, 100, 'editor', Date.now() + 60_000)]);
+    expect(stopWindowsApp(100, ctx, f.tools)).toBeNull();
+    expect(f.killed).toEqual([100]);
+  });
+
+  it('takes the limit from when a parent that survived its kill was first seen gone', () => {
+    const f = fake([proc(100, 500, 'sh', START)], { stubborn: [100] });
+    let late = 0;
+    secondList(f, () => {
+      late = Date.now();
+      while (Date.now() === late);
+      // Made after the first kill, but while the parent was still alive.
+      return [proc(101, 100, 'late', late)];
+    });
+    stopWindowsApp(100, ctx, f.tools);
+    expect(f.killed).toContain(101);
+  });
+
+  it('finds a child of ours when another process already has the dead parent pid, and leaves that one and its children', () => {
+    const f = fake([proc(100, 500, 'sh', START)]);
+    secondList(f, () => [proc(100, 999, 'somebody', START + 100), proc(101, 100, 'late', START + 20), proc(102, 100, 'theirs', START + 200)]);
+    expect(stopWindowsApp(100, ctx, f.tools)).toBeNull();
+    expect(f.killed).toEqual([100, 101]);
+  });
+
   it.each([
     ['with nothing to search', {}],
     ['with a folder and port', ctx],

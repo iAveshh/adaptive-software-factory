@@ -11,7 +11,8 @@ export interface RemoveRunFolder {
   warn: (line: string) => void;
 }
 
-const exists = (path: string): Promise<boolean> => lstat(path).then(() => true, () => false);
+/** Only ENOENT means gone: after any other error the folder may still be there. */
+const exists = (path: string): Promise<boolean> => lstat(path).then(() => true, (e: NodeJS.ErrnoException) => e.code !== 'ENOENT');
 
 /**
  * Removes a run's worktree. Never throws.

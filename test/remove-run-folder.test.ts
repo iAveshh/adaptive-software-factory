@@ -72,6 +72,15 @@ describe('removeRunFolder', () => {
     expect(warnings).toEqual([expect.stringContaining('EBUSY')]);
   });
 
+  it('on win32, takes an lstat error other than ENOENT for a folder that may still be there: it warns and calls no git command', async () => {
+    const file = join(dir, 'file');
+    writeFileSync(file, 'x');
+    // lstat of a path below a file fails with ENOTDIR.
+    await remove({ platform: 'win32', tmp: file, path: join(file, 'factory-run-x'), rm: async () => {} });
+    expect(calls).toEqual([]);
+    expect(warnings).toEqual([expect.stringContaining('could not remove')]);
+  });
+
   it.each(['dir', 'junction'] as const)('never follows a %s link out of the folder', async (type) => {
     symlinkSync(outside, join(run, 'node_modules', 'link'), type);
     await remove();
