@@ -10,13 +10,14 @@ import { ghClient, validateConfigProblems } from './stage.js';
 
 const MAX_VALUE = 200;
 /** Control characters, line separators and the characters that reorder text on a terminal. */
-const CONTROL = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g;
 export const plain = (s: string): string => s.replace(CONTROL, '');
 
-function clean(v: unknown): unknown {
-  if (typeof v === 'string') return masked(plain(v));
-  if (Array.isArray(v)) return v.map(clean);
-  if (v !== null && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [plain(k), clean(x)]));
+/** `v` with `text` applied to every string and `key` to every key. */
+function clean(v: unknown, text: (s: string) => string, key: (s: string) => string): unknown {
+  if (typeof v === 'string') return text(v);
+  if (Array.isArray(v)) return v.map((x) => clean(x, text, key));
+  if (v !== null && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [key(k), clean(x, text, key)]));
   return v;
 }
 
@@ -47,10 +48,18 @@ const masked = (s: string): string => PASSWORDS.reduce((out, [re, to]) => out.re
 export const shownProblem = (s: string): string => scrubSecrets(masked(plain(s)));
 export const deployPlaceholder = (cfg: FactoryConfig): boolean => /TODO: set the deploy command/.test(cfg.deploy.command);
 
+export const cut = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 3)}...` : s);
+
 /** A value of factory.yaml as one line of JSON, at most MAX_VALUE characters. */
-function shown(v: unknown): string {
-  const s = scrubSecrets(JSON.stringify(clean(v)) ?? 'null');
-  return s.length > MAX_VALUE ? `${s.slice(0, MAX_VALUE - 3)}...` : s;
+export function shown(v: unknown): string {
+  return cut(scrubSecrets(JSON.stringify(clean(v, (s) => masked(plain(s)), plain)) ?? 'null'), MAX_VALUE);
+}
+
+/** Like `shown`, but with control characters as escapes instead of removed: the value as it is written. */
+export function shownWritten(v: unknown, max: number): string {
+  // JSON escapes only the characters below U+0020; the others are escaped here.
+  const json = (JSON.stringify(clean(v, masked, (k) => k)) ?? 'null').replace(CONTROL, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  return cut(scrubSecrets(json), max);
 }
 
 const isMap = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -131,7 +140,7 @@ export interface Need {
 }
 
 const state = (s: 'ok' | 'missing' | 'unreadable'): Status => (s === 'unreadable' ? UNCHECKED : s);
-const shellArg = (s: string): string => (/^[A-Za-z0-9._-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
+export const shellArg = (s: string): string => (/^[A-Za-z0-9._-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
 
 async function findSecret(gh: GhCliClient, organisation: boolean, name: string, environment?: string): Promise<{ status: Status; note?: string }> {
   const lists: (string[] | null)[] = [await gh.repoSecretNames()];

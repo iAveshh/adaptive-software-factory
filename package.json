@@ -1,6 +1,6 @@
 {
   "name": "adaptive-software-factory",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Adaptive software factory: risk-tiered gates, evidence and deploy tooling for AI-assisted delivery",
   "scripts": {
     "test": "vitest run",

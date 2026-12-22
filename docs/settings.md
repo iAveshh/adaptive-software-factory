@@ -13,13 +13,19 @@ Add `--all` to see the settings you did not set too.
 
 | Place | What is there | How you change it |
 |---|---|---|
-| `factory.yaml` | everything in the tables below | edit it and merge it into the default branch, which is the only copy the workflow reads |
+| `factory.yaml` | everything in the tables below | `factory settings set <name> <value>`, which opens a pull request; or edit it by hand. It applies once it is merged into the default branch, the only copy the workflow reads |
 | Repository secrets | the sign-in of the agent, the Jira token | `gh secret set` |
 | Environment secrets | the secrets of your deploy command | `gh secret set --env` |
 | Labels | how people start and approve changes | `gh label create` |
 | GitHub repository settings | the deploy environment, pull request rights, branch protection | the Settings pages of the repository |
 
-When the last column of a setting says **yes**, run the factory install again after you change it, and commit what it writes.
+With the `factory` command, change a setting like this, and `factory settings unset <name>` puts it back to its default:
+
+```
+factory settings set <name> <value>
+```
+
+It opens a pull request, and when the last column of a setting says **yes** that pull request holds the files the install writes too. By hand, without the package: edit `factory.yaml`, and for a **yes** setting run the factory install again and commit what it writes.
 
 ## Commands for your language
 
@@ -211,10 +217,10 @@ stack:
 
 | Setting | What it does | Default | Install again |
 |---|---|---|---|
-| `network.mode` | Meant to limit which hosts the code of a change can reach (`off`, `report` or `enforce`; read and validated, but the factory workflow does not use it yet). | not set (off) | yes |
-| `network.deps` | Hosts the dependency install may reach (read and validated, but the factory workflow does not use it yet). | not set (none) | yes |
-| `network.tests` | Hosts the tests and the build may reach (read and validated, but the factory workflow does not use it yet). | not set (none) | yes |
-| `network.deploy` | Hosts a deploy is expected to reach (read and validated, but the factory workflow does not use it yet). | not set (none) | yes |
+| `network.mode` | Limits which hosts the factory workflow lets the code of a change reach (Claude Code only, not in `factory run`): under `enforce` the install, tests, build and format reach only the hosts of `network.deps` and `network.tests`, the agent only its model provider and GitHub, the app under AI review only its own machine; `report` refuses no host and records what it would refuse, but the agent and these runs are already separate accounts without `sudo` or Docker; `off` is no limit. | not set (off) | yes |
+| `network.deps` | Hosts the dependency install may reach under `enforce` (`registry.npmjs.org` is added for TypeScript and JavaScript). | not set (none) | yes |
+| `network.tests` | Hosts the tests, build and format runs may reach under `enforce`. | not set (none) | yes |
+| `network.deploy` | Hosts a deploy is expected to reach (a note for readers: the deploy is not limited and is not held to this list). | not set (none) | yes |
 
 ## Other
 

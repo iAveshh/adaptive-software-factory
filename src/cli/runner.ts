@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { accessSync, constants, statSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
 import type { CommandRunner } from '../github/client.js';
@@ -53,21 +53,40 @@ export function toolPath(cmd: string, env: NodeJS.ProcessEnv = process.env, plat
   return findOnPath(cmd, env, platform) ?? (platform === 'win32' ? win32 : posix).join('/not-on-PATH', cmd);
 }
 
-/** Runs a command without a shell; resolves with collected stdout and the exit code (1 on spawn failure). */
-export const spawnRunner: CommandRunner = (cmd, args) =>
+/** Like CommandRunner, and also gives stderr and takes more environment (`undefined` removes a variable). */
+export type FullRunner = (cmd: string, args: string[], env?: Record<string, string | undefined>) => Promise<{ stdout: string; stderr: string; exitCode: number }>;
+
+const running = new Set<ChildProcess>();
+/** Ends what fullRunner started and has not finished, for a program that is told to stop. */
+export const stopRunning = (): void => running.forEach((c) => void c.kill());
+
+/** Runs a command without a shell; resolves with what it printed and the exit code (1 on spawn failure). */
+export const fullRunner: FullRunner = (cmd, args, env) =>
   new Promise((resolve) => {
     let stdout = '';
-    let child;
+    let stderr = '';
+    const failed = (e: Error): void => resolve({ stdout: `spawn failed: ${e.message}`, stderr, exitCode: 1 });
+    let child: ChildProcess;
     try {
-      child = spawn(toolPath(cmd), args, { stdio: ['ignore', 'pipe', 'pipe'], shell: false });
+      child = spawn(toolPath(cmd), args, { stdio: ['ignore', 'pipe', 'pipe'], shell: false, ...(env === undefined ? {} : { env: { ...process.env, ...env } }) });
     } catch (e) {
-      resolve({ stdout: `spawn failed: ${(e as Error).message}`, exitCode: 1 });
+      failed(e as Error);
       return;
     }
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (d: string) => (stdout += d));
-    // stderr is drained (so the child never blocks) but kept out of stdout.
-    child.stderr.resume();
-    child.on('error', (e) => resolve({ stdout: `spawn failed: ${e.message}`, exitCode: 1 }));
-    child.on('close', (code) => resolve({ stdout, exitCode: code ?? 1 }));
+    running.add(child);
+    child.stdout!.setEncoding('utf8');
+    child.stdout!.on('data', (d: string) => (stdout += d));
+    // Always read, so the child never blocks; kept apart from stdout.
+    child.stderr!.setEncoding('utf8');
+    child.stderr!.on('data', (d: string) => (stderr += d));
+    child.on('error', failed);
+    child.on('close', (code) => {
+      running.delete(child);
+      resolve({ stdout, stderr, exitCode: code ?? 1 });
+    });
   });
+
+export const spawnRunner: CommandRunner = async (cmd, args) => {
+  const { stdout, exitCode } = await fullRunner(cmd, args);
+  return { stdout, exitCode };
+};

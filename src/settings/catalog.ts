@@ -25,6 +25,10 @@ export interface Setting {
   reinstall: boolean;
   /** Narrows `reinstall`, when only some setups need it. */
   reinstallNote?: string;
+  /** `reinstallNote` for code: the install is needed only when the CI agent is this one. */
+  reinstallFor?: 'copilot';
+  /** A change cannot weaken a protection; every other setting is marked as one that can. */
+  safe?: true;
   example?: string;
 }
 
@@ -32,6 +36,8 @@ interface Extra {
   required?: true;
   reinstall?: true;
   reinstallNote?: string;
+  reinstallFor?: 'copilot';
+  safe?: true;
   example?: string;
 }
 
@@ -46,20 +52,20 @@ const BOTH = { required: true, reinstall: true } as const;
 export const SETTINGS: readonly Setting[] = [
   ...list('Project', [
     ['pullRequest.titleStyle', 'not set (plain)', 'How pull request titles look: `conventional` for a project whose check asks for Conventional Commits titles.', { example: 'conventional' }],
-    ['client', REQUIRED, 'A name for the project or customer, kept in factory.yaml; no step of the factory reads it today.', { ...NEED, example: 'acme-shop' }],
+    ['client', REQUIRED, 'A name for the project or customer, kept in factory.yaml; no step of the factory reads it today.', { ...NEED, safe: true, example: 'acme-shop' }],
     ['codeHost.kind', REQUIRED, 'Where the code lives; `github` is the only value.', NEED],
     ['codeHost.defaultBranch', REQUIRED, 'The branch that local runs, the pull request facts, the CI check reader and `validate-config --remote` treat as the default (the workflow takes it from GitHub itself); it must be GitHub\'s default branch.', { ...NEED, example: 'main' }],
   ]),
   ...list('Agent and sign-in', [
-    ['model', 'not set (each agent picks)', 'The model every agent uses, unless a setting below names another.', { ...R, reinstallNote: 'with Copilot only', example: 'claude-sonnet-5-6' }],
+    ['model', 'not set (each agent picks)', 'The model every agent uses, unless a setting below names another.', { ...R, reinstallNote: 'with Copilot only', reinstallFor: 'copilot', safe: true, example: 'claude-sonnet-5-6' }],
     ['agents[].harness', 'not set', 'The agent program that runs in CI: `claude-code` or `copilot` (`agents` takes one entry, or none for a team that runs agents on its own machines).', R],
     ['agents[].auth', 'not set', 'How the agent signs in (`anthropic-key`, `claude-licence`, `openrouter-key`, `openai-compatible`, `copilot-licence` or `copilot-org`), which decides the repository secret you need.', R],
-    ['agents[].model', 'not set (`model`, else the harness picks)', 'The model the CI agent runs on; `openrouter-key` and `openai-compatible` require it, and with Claude Code each run reads it from the default branch.', { ...R, reinstallNote: 'with Copilot only', example: 'claude-haiku-5-5' }],
+    ['agents[].model', 'not set (`model`, else the harness picks)', 'The model the CI agent runs on; `openrouter-key` and `openai-compatible` require it, and with Claude Code each run reads it from the default branch.', { ...R, reinstallNote: 'with Copilot only', reinstallFor: 'copilot', safe: true, example: 'claude-haiku-5-5' }],
     ['agents[].version', 'not set', 'The exact Copilot CLI version CI installs; required for `copilot` and not used to install `claude-code`.', { ...R, example: '1.2.3' }],
     ['agents[].baseUrl', 'not set', 'The https address of your own model endpoint, for `openai-compatible` only.', { ...R, example: 'https://llm.example.com/v1' }],
     ['agents[].secret', 'not set', 'The name of the repository secret that holds your endpoint key, for `openai-compatible` only.', { ...R, example: 'LLM_API_KEY' }],
     ['localHarnesses', '[]', 'The agent programs members may run on their own machine with `factory run`, whose files the install also writes.', { ...R, example: '["claude-code"]' }],
-    ['localModel', 'not set (`model`, else the harness picks)', 'The model local runs use, unless `factory run --model` names another.', { example: 'claude-haiku-5-5' }],
+    ['localModel', 'not set (`model`, else the harness picks)', 'The model local runs use, unless `factory run --model` names another.', { safe: true, example: 'claude-haiku-5-5' }],
     ['harness', 'not set', 'The older way to name the agent: give this or `agents`, not both.', R],
     ['harnessVersion', 'not set', 'The older way to pin the Copilot CLI version, used together with `harness`.', R],
     ['advisor.enabled', 'true', 'Lets the agent ask a second model for advice at checkpoints, when the sign-in supports it.', R],
@@ -76,7 +82,7 @@ export const SETTINGS: readonly Setting[] = [
     ['stack.tools.go', 'not set (the runner image\'s version)', 'The Go version to install, in quotes.', { ...R, example: '"1.24"' }],
     ['stack.tools.dotnet', 'not set (the runner image\'s version)', 'The .NET SDK version to install, in quotes.', { ...R, example: '"8.0.x"' }],
     ['stack.tools.node', 'not set (the runner image\'s version)', 'The Node version your commands use, 22 or later, in quotes.', { ...R, example: '"24"' }],
-    ['stack.testRetries', '1', 'How often a failing test command is run again (0 or 1).'],
+    ['stack.testRetries', '1', 'How often a failing test command is run again (0 or 1).', { safe: true }],
     ['stack.baselineTests', 'true', 'Runs your tests once before the first build, so failures that were already there are not blamed on the change.'],
   ]),
   ...list('Risk and approvals', [
@@ -121,7 +127,7 @@ export const SETTINGS: readonly Setting[] = [
   ...list('Your CI', [
     ['ci.enabled', 'false', 'The factory waits for your own CI checks after it verifies a change, and tries to fix a failing one.', R],
     ['ci.requiredChecks', "not set (the branch's required checks)", 'The names of the checks that must pass.', { example: '["test"]' }],
-    ['ci.waitMinutes', '10', 'How long one run waits for those checks (0 to 30).'],
+    ['ci.waitMinutes', '10', 'How long one run waits for those checks (0 to 30).', { safe: true }],
     ['clientCi.checks[].workflow', 'not set', 'A workflow file of yours that holds a check (read and validated, but the factory workflow does not use it yet).', { ...R, example: 'pr.yml' }],
     ['clientCi.checks[].job', 'not set', 'The job in that file that must pass (read and validated, but the factory workflow does not use it yet).', { ...R, example: 'test' }],
     ['clientCi.reenter', 'not set', 'Meant to start the factory again when your CI finishes (read and validated, but the factory workflow does not use it yet).', R],
@@ -144,10 +150,10 @@ export const SETTINGS: readonly Setting[] = [
     ['environments.packs.<name>', 'not set', 'The folder hash of a pack of your own in `factory-packs/`.', R],
   ]),
   ...list('Network', [
-    ['network.mode', 'not set (off)', 'Meant to limit which hosts the code of a change can reach (`off`, `report` or `enforce`; read and validated, but the factory workflow does not use it yet).', R],
-    ['network.deps', 'not set (none)', 'Hosts the dependency install may reach (read and validated, but the factory workflow does not use it yet).', R],
-    ['network.tests', 'not set (none)', 'Hosts the tests and the build may reach (read and validated, but the factory workflow does not use it yet).', R],
-    ['network.deploy', 'not set (none)', 'Hosts a deploy is expected to reach (read and validated, but the factory workflow does not use it yet).', R],
+    ['network.mode', 'not set (off)', 'Limits which hosts the factory workflow lets the code of a change reach (Claude Code only, not in `factory run`): under `enforce` the install, tests, build and format reach only the hosts of `network.deps` and `network.tests`, the agent only its model provider and GitHub, the app under AI review only its own machine; `report` refuses no host and records what it would refuse, but the agent and these runs are already separate accounts without `sudo` or Docker; `off` is no limit.', R],
+    ['network.deps', 'not set (none)', 'Hosts the dependency install may reach under `enforce` (`registry.npmjs.org` is added for TypeScript and JavaScript).', R],
+    ['network.tests', 'not set (none)', 'Hosts the tests, build and format runs may reach under `enforce`.', R],
+    ['network.deploy', 'not set (none)', 'Hosts a deploy is expected to reach (a note for readers: the deploy is not limited and is not held to this list).', R],
   ]),
   ...list('Other', [
     ['branchUpdate.auto', 'true', 'The factory merges the default branch into the branch of a change by itself when it falls behind.'],
@@ -201,13 +207,19 @@ export function settingsMarkdown(): string {
     '',
     '| Place | What is there | How you change it |',
     '|---|---|---|',
-    '| `factory.yaml` | everything in the tables below | edit it and merge it into the default branch, which is the only copy the workflow reads |',
+    '| `factory.yaml` | everything in the tables below | `factory settings set <name> <value>`, which opens a pull request; or edit it by hand. It applies once it is merged into the default branch, the only copy the workflow reads |',
     '| Repository secrets | the sign-in of the agent, the Jira token | `gh secret set` |',
     '| Environment secrets | the secrets of your deploy command | `gh secret set --env` |',
     '| Labels | how people start and approve changes | `gh label create` |',
     '| GitHub repository settings | the deploy environment, pull request rights, branch protection | the Settings pages of the repository |',
     '',
-    'When the last column of a setting says **yes**, run the factory install again after you change it, and commit what it writes.',
+    'With the `factory` command, change a setting like this, and `factory settings unset <name>` puts it back to its default:',
+    '',
+    '```',
+    'factory settings set <name> <value>',
+    '```',
+    '',
+    'It opens a pull request, and when the last column of a setting says **yes** that pull request holds the files the install writes too. By hand, without the package: edit `factory.yaml`, and for a **yes** setting run the factory install again and commit what it writes.',
     '',
     '## Commands for your language',
     '',
