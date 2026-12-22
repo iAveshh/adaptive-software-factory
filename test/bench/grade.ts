@@ -390,11 +390,16 @@ export function grade(o: { tipDir: string; hiddenDir: string; seedDir: string; t
         output += `bench: the seed's tests ran ${ran} tests, the seed runs ${seedCount}\n`;
       }
     }
-    // 3. The format check, where the seed has one, on the tip as it is.
+    // 3. The format check, where the seed has one, on a fresh copy of the tip as delivered (the test files it added are
+    //    still there), with the seed's setup.
     const fmt = formatCommand(o.seedDir, pm);
     let format: boolean | null = null;
     if (fmt) {
-      const f = run(b, fmt, stepEnv(work, false));
+      const c = join(work, 'format-run');
+      const fc = freshCopy(o.tipDir, c, pm, work, o.seedDir);
+      output += fc.output;
+      restoreSeedSetup(o.seedDir, c, mustChange);
+      const f = fc.ok ? run(c, fmt, stepEnv(work, false)) : { ok: false, output: '' };
       format = f.ok;
       output += f.output;
     }
