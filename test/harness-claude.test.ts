@@ -18,7 +18,9 @@ const config = factoryConfigSchema.parse({
 });
 const adapter = getAdapter('claude-code');
 
-const NO_WAIT = { CLAUDE_CODE_DISABLE_CRON: '1', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' };
+/** The waits for an answer of the Claude API, in milliseconds. */
+const API_WAITS = { CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS: '60000', API_TIMEOUT_MS: '180000', CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS: '90000' };
+const NO_WAIT = { CLAUDE_CODE_DISABLE_CRON: '1', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1', ...API_WAITS };
 
 describe('loadCoreBundle', () => {
   it('reads sorted skills, agents and AGENTS.md', () => {
@@ -119,6 +121,12 @@ describe('headless', () => {
     const denied = r.args[r.args.indexOf('--disallowedTools') + 1]!.split(',');
     for (const t of ['ScheduleWakeup', 'CronCreate', 'Monitor']) expect(denied, t).toContain(t);
     expect(denied, 'the reviewer is a subagent').not.toContain('Agent');
+  });
+  it('a request the Claude API does not answer is asked again soon: in CI, in a local run and for the reviewer', () => {
+    for (const extra of [{}, { local: true }, { reviewer: { browser: false } }]) {
+      const r = adapter.headless('p', { cwd: '/x', advisorEnabled: true, ...extra });
+      expect(r.env, JSON.stringify(extra)).toEqual(NO_WAIT);
+    }
   });
   it('overrides and advisor off', () => {
     const r = adapter.headless('p', { cwd: '/x', advisorEnabled: false, maxTurns: 5, maxBudgetUsd: 2 });

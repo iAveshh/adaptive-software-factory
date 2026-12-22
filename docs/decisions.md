@@ -298,3 +298,12 @@ Decided by Claude under the owner's "decide for yourself". Agents, repository te
 3. **Not closed:** a process that outlives its run and swaps the file between the check and its use. That needs another user account for untrusted code.
 
 A client gets this with a fresh install. The agent gets no new right.
+
+## 2026-12-22: ask the Claude API again after one minute without an answer
+
+Decided by Claude. Seen on the trial repo: a reviewer's request got no answer for about 10 minutes, twice in one review. Claude Code 2.1.354 waits 180 s, then asks once more and waits up to 10 more minutes, so stalled requests ate the AI reviewer's whole 1200 s limit.
+
+1. **Every Claude Code run (CI, reviewer, local) sets three waits.** `CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS` 60 s for the first answer, `API_TIMEOUT_MS` 180 s for the one retry and for a non-streaming request, `CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS` 90 s for an answer that stops arriving (the API's keep-alive pings count as arriving). Cost if wrong: a request that really needs more than 3 minutes before its first byte fails with "No response from API" and the run must be started again.
+2. **The shared prelude lost some indentation** (three functions, whitespace only). The new env lines took one test render, with the prelude inline, over GitHub's 500 KB; comment lines are already left out of every render, so shortening them frees nothing. Cost if wrong: none for a run, bash reads the prelude the same.
+
+A client gets this with a fresh install. The agent gets no new right.

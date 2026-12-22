@@ -227,8 +227,11 @@ describe('sign-in (agents[0] through adapter.ciAuth)', () => {
     it('the harness steps of run and deploy carry exactly that env plus the non-credential keys', () => {
       // The name of the variable that holds the secret reference (none for copilot-org), never its value.
       const named = Object.entries(row.env).find(([, v]) => v.includes('secrets.'))?.[0] ?? '';
-      // Claude Code is also told not to schedule or background anything.
-      const noWait = c.agents[0]!.harness === 'claude-code' ? { CLAUDE_CODE_DISABLE_CRON: '1', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' } : {};
+      // Claude Code is also told not to schedule or background anything, and how long to wait for an answer.
+      const noWait = c.agents[0]!.harness === 'claude-code' ? {
+        CLAUDE_CODE_DISABLE_CRON: '1', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1',
+        CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS: '60000', API_TIMEOUT_MS: '180000', CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS: '90000',
+      } : {};
       expect(hs('deploy')['env']).toEqual({ ...NON_CREDENTIAL, ...noWait, FACTORY_CREDENTIAL_ENV: named, ...row.env });
       const runEnv = { ...row.env, ...(named === '' ? {} : { [named]: SL(row.secret!) }) };
       expect(hs('run')['env']).toEqual({ ...NON_CREDENTIAL, ...noWait, FACTORY_CREDENTIAL_ENV: named, ...runEnv });
@@ -612,6 +615,14 @@ describe('harness step', () => {
       expect(step['env']['CLAUDE_CODE_DISABLE_BACKGROUND_TASKS'], job).toBe('1');
       expect(step['run'], job).toContain('Never wait, poll or schedule anything');
       expect(step['run'], job).toContain('HARNESS_TIMEOUT=1200');
+    }
+  });
+  it('every Claude agent step asks the Claude API again after one minute without an answer', () => {
+    for (const job of ['run', 'deploy']) {
+      const env = harnessStep(job)['env'];
+      expect(env['CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS'], job).toBe('60000');
+      expect(env['API_TIMEOUT_MS'], job).toBe('180000');
+      expect(env['CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS'], job).toBe('90000');
     }
   });
   it('advisor disabled sets CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1', () => {
@@ -1480,11 +1491,13 @@ describe('AI review in the workflow', () => {
     // gh config folder. Only with a format command: a new copy after the format step.
     // Re-pinned 2026-12-22 (the Claude Code version is in the sign-in fingerprint): only FACTORY_SIGN_IN moved (claude-code; checked
     // by putting the old fingerprint back into the render, which gives the old hash).
+    // Re-pinned 2026-12-22 (waits for the Claude API): three env lines in the claude-code steps, and the prelude's sha256 (three
+    // functions indented less, whitespace only); with both undone in the renders, the old values match.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '5e2c6965167091585560a667b62e71b7f2a74977ae23852cbe834bd9b0fa9f97'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '2a7cdcdc9365f4a356427527833620cdbe3f96639ee19e4facbd1366a21d7ca7'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'c856d673fa3372fef6c5025055fd40cda164c73ea4a4ed79976594b223674fa5'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '65a1d98e7a97f7beb55eb6acf313125d41cea12526d00463ec68eb36d7291157'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'c8d4c14703e5bc47635c39067056673762c76171bedd265c4986a75a8e61e53f'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '69c699952d079f34bb48aeca7a99086c9bdfe1084320fc63fd5400f84d295705'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1565,11 +1578,13 @@ describe('AI review in the workflow', () => {
     // gh config folder. Only with a format command: a new copy after the format step.
     // Re-pinned 2026-12-22 (the Claude Code version is in the sign-in fingerprint): only FACTORY_SIGN_IN moved (claude-code; checked
     // by putting the old fingerprint back into the render, which gives the old hash).
+    // Re-pinned 2026-12-22 (waits for the Claude API): three env lines in the claude-code steps, and the prelude's sha256 (three
+    // functions indented less, whitespace only); with both undone in the renders, the old values match.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '771a8cad18153b630a80504e29e35ddb61f6386938021db22f24636af534b509'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '4d7d30e08f6584357e0e96c25163ced283388be5e0d2f19b1962423da571ffd9'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '8fbbb7323be4a58872a40f0ae4c226a629621205990820fcde952a437f78a06e'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '12d92a11b6fd7c465d328dd287aadda7d99b5b597a8bd989c7540514b1861e2a'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '4cebe2d8f12e2765238be78724f5c030bd2fef5936659ea51552f3f92ff27835'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '07db6404c0d5783b4656355e3e68e5126a6b6dc3ca08d94db193cdeb3cf2e77a'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2071,10 +2086,12 @@ describe('off render pin (Batch B, network limits and client CI)', () => {
     ['openrouter-key', { ...base, agents: [{ harness: 'claude-code', auth: 'openrouter-key', model: 'anthropic/claude-sonnet-4' }] }, 'claude-code'],
     ['copilot-licence', { ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot'],
   ];
+  // Re-pinned 2026-12-22 (waits for the Claude API): three env lines in the claude-code steps, and the prelude's sha256 (three
+  // functions indented less, whitespace only); with both undone in the renders, the old values match.
   const PINNED: Record<string, string> = {
-    'anthropic-key': 'c5907017ae7c016189716d05e263aad239683cd50412a1bd3316fc0f3684e90f',
-    'claude-licence': 'f510e730d2f421d18088bcee1da0fb440c8375821f4ec511a4a8a107c8f53707',
-    'openrouter-key': '2925d5d15429ab6b2dfbf9bc0c6174b91c96c2a89a29082bad690b3a6e2756af',
+    'anthropic-key': '93461aba403c934a03359b0357b17e4004a9a08b7449acf2eb4a20e10eab1098',
+    'claude-licence': '020d81b582d8de11ccf1ecf87e47f1fb7102d86bc566717a559693c00e6b6b35',
+    'openrouter-key': '5b7c5b4426c957d268b0bcf9163603c6a0be8dacaf14693514ddd07a37886ad3',
     'copilot-licence': '3785e6bcd90aa21375fb2da1373c7a4395151313dac63e9650d22b8d58bd8750',
   };
   const pinOf = (c: Record<string, unknown>, h: 'claude-code' | 'copilot'): string =>

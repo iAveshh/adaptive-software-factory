@@ -20,6 +20,16 @@ export const CLAUDE_CODE_VERSION = '2.1.354';
 const MIN_VERSION = '2.1.300';
 
 /**
+ * How long every run waits for the Claude API, in ms. Seen on 2.1.354: a request that gets no answer is waited on for 180 s,
+ * then sent once more and waited on for up to 10 minutes, which can use up a run's whole time limit.
+ */
+export const API_WAIT_ENV: Readonly<Record<string, string>> = {
+  CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS: '60000', // the first wait for an answer
+  API_TIMEOUT_MS: '180000', // the one retry, and a non-streaming request
+  CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS: '90000', // an answer that stops arriving (keep-alive pings count as arriving)
+};
+
+/**
  * Shell line failing the job when `claude --version` is below the minimum. A small inline numeric compare in
  * `node -e` (the bundled CLI is not available at install time); fails closed on unparseable output.
  */
@@ -193,7 +203,7 @@ export const claudeCodeAdapter: HarnessAdapter = {
     // (their allow rules and hooks), and no MCP server (none is given). Both flags are in `claude --help` of 2.1.319.
     if (opts.local) args.push('--setting-sources', 'project', '--strict-mcp-config');
     // The documented switches for the same: no /loop or cron, no background tasks.
-    const env: Record<string, string> = { CLAUDE_CODE_DISABLE_CRON: '1', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' };
+    const env: Record<string, string> = { CLAUDE_CODE_DISABLE_CRON: '1', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1', ...API_WAIT_ENV };
     if (!opts.advisorEnabled) env['CLAUDE_CODE_DISABLE_ADVISOR_TOOL'] = '1';
     return { command: 'claude', args, env };
   },

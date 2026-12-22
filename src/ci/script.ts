@@ -1410,18 +1410,18 @@ if [[ "$ID" =~ ^issue-([0-9]+)$ ]]; then ISSUE="\${BASH_REMATCH[1]}"; fi
 # + the issue's labels), recomputed every iteration with the trusted CLI and gh. When it is higher than meta.json's,
 # the trusted raise-tier rewrites meta.json (tier + gates from the config). Sets TIER.
 effective_tier() {
-  local m args=()
-  m="$(meta_tier)"
-  if [ -n "$PR" ]; then args+=(--pr "$PR"); fi
-  if [ -n "$ISSUE" ]; then args+=(--issue "$ISSUE"); fi
-  TIER="$(tcli classify "\${args[@]}" --repo "$GITHUB_REPOSITORY" --floor "$m" --config "$FACTORY_CONFIG")" || return 1
-  if [ "$TIER" != "$m" ] || [ ! -f "$EV/meta.json" ]; then
-    if [ -f "$EV/meta.json" ]; then
-      tcli evidence raise-tier --change "$ID" --tier "$TIER" --config "$FACTORY_CONFIG" > /dev/null || return 1
-    else
-      tcli evidence init --change "$ID" --tier "$TIER" --config "$FACTORY_CONFIG" > /dev/null || return 1
-    fi
+ local m args=()
+ m="$(meta_tier)"
+ if [ -n "$PR" ]; then args+=(--pr "$PR"); fi
+ if [ -n "$ISSUE" ]; then args+=(--issue "$ISSUE"); fi
+ TIER="$(tcli classify "\${args[@]}" --repo "$GITHUB_REPOSITORY" --floor "$m" --config "$FACTORY_CONFIG")" || return 1
+ if [ "$TIER" != "$m" ] || [ ! -f "$EV/meta.json" ]; then
+  if [ -f "$EV/meta.json" ]; then
+   tcli evidence raise-tier --change "$ID" --tier "$TIER" --config "$FACTORY_CONFIG" > /dev/null || return 1
+  else
+   tcli evidence init --change "$ID" --tier "$TIER" --config "$FACTORY_CONFIG" > /dev/null || return 1
   fi
+ fi
 }
 # Trusted spec/plan timestamps: the newest committer date among this change's own commits on the REMOTE factory/<id>
 # branch (read in a fresh authenticated repo; --not BASE_SHA, M1: the trailer names files, not the change, so another
@@ -1439,20 +1439,20 @@ path_time() {
 # oversized file is never persisted (so never named in a trusted trailer) and would hide a change behind a
 # backdated agent commit. Returns 1 (fail closed) otherwise.
 spec_plan_ok() {
-  local n meta mode type blob
-  for n in spec.md plan.md; do
-    meta="$(fgit ls-tree refs/remotes/tip -- "$EV/$n")" || return 1
-    [ -n "$meta" ] || continue
-    read -r mode type blob <<< "\${meta%%$'\t'*}"
-    if [ "$type" != blob ] || { [ "$mode" != 100644 ] && [ "$mode" != 100755 ]; }; then
-      echo "::error::$n on the remote branch is not a regular file"
-      return 1
-    fi
-    if [ "$(fgit cat-file -s "$blob")" -gt 5242880 ]; then
-      echo "::error::$n on the remote branch is larger than 5 MiB"
-      return 1
-    fi
-  done
+ local n meta mode type blob
+ for n in spec.md plan.md; do
+  meta="$(fgit ls-tree refs/remotes/tip -- "$EV/$n")" || return 1
+  [ -n "$meta" ] || continue
+  read -r mode type blob <<< "\${meta%%$'\t'*}"
+  if [ "$type" != blob ] || { [ "$mode" != 100644 ] && [ "$mode" != 100755 ]; }; then
+   echo "::error::$n on the remote branch is not a regular file"
+   return 1
+  fi
+  if [ "$(fgit cat-file -s "$blob")" -gt 5242880 ]; then
+   echo "::error::$n on the remote branch is larger than 5 MiB"
+   return 1
+  fi
+ done
 }
 # The newest Factory-Ticket-Sig on this change's own commits (refs/remotes/tip, not those of the default branch tip: M1),
 # in $FR; empty when none.
@@ -1465,41 +1465,41 @@ ticket_snap() {
 # (the snapshot's signature) and TICKET_CHANGED_AT (the issue's updatedAt when the live ticket the ticket step read,
 # FACTORY_TICKET_SIG, differs from the snapshot).
 evidence_times() {
-  local own
-  SPEC_AT=""
-  PLAN_AT=""
-  TIP_CODE=""
-  CODE_OK=no
-  VERIFIED_AT=""
-  TICKET_SNAP=""
-  TICKET_DIFF=""
-  TICKET_CHANGED_AT=""
-  CI_COMMITS=""
-  CI_ROUNDS=0
-  fresh_repo
-  own="$(own_sha)" || return 1
-  if [ -n "$own" ]; then
-    fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/factory/$ID:refs/remotes/tip" || return 1
-    base_full || return 1
-    TICKET_SNAP="$(ticket_snap)"
-    if [ -n "$TICKET_SNAP" ] && [[ "\${FACTORY_TICKET_SIG:-}" =~ ^[0-9a-f]{64}$ ]] && [ "$TICKET_SNAP" != "$FACTORY_TICKET_SIG" ]; then TICKET_DIFF=1; fi
-    # The time of the latest record of the ticket on this change's own commits (I1): a spec approval must be later.
-    TICKET_CHANGED_AT="$(path_time ticket.md --not "$BASE_SHA")"
-    spec_plan_ok || { comment "Factory stopped: spec.md or plan.md on the branch is a symlink, not a regular file, or larger than 5 MiB."; return 1; }
-    SPEC_AT="$(path_time spec.md --not "$BASE_SHA")"
-    PLAN_AT="$(path_time plan.md --not "$BASE_SHA")"
-    TIP_CODE="$(code_sig refs/remotes/tip)" || return 1
-    if [ "$(verified_trailer refs/remotes/tip)" = "$TIP_CODE" ]; then
-      CODE_OK=yes
-      VERIFIED_AT="$(verified_since "$TIP_CODE")"
-    fi
-    review_commits
-    # The client's CI (FACTORY_CI=1): the commits whose checks count, and the fix rounds spent.
-    if [ "\${FACTORY_CI:-}" = 1 ] && [ "$CODE_OK" = yes ]; then
-      ci_commits
-      ci_rounds
-    fi
+ local own
+ SPEC_AT=""
+ PLAN_AT=""
+ TIP_CODE=""
+ CODE_OK=no
+ VERIFIED_AT=""
+ TICKET_SNAP=""
+ TICKET_DIFF=""
+ TICKET_CHANGED_AT=""
+ CI_COMMITS=""
+ CI_ROUNDS=0
+ fresh_repo
+ own="$(own_sha)" || return 1
+ if [ -n "$own" ]; then
+  fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/factory/$ID:refs/remotes/tip" || return 1
+  base_full || return 1
+  TICKET_SNAP="$(ticket_snap)"
+  if [ -n "$TICKET_SNAP" ] && [[ "\${FACTORY_TICKET_SIG:-}" =~ ^[0-9a-f]{64}$ ]] && [ "$TICKET_SNAP" != "$FACTORY_TICKET_SIG" ]; then TICKET_DIFF=1; fi
+  # The time of the latest record of the ticket on this change's own commits (I1): a spec approval must be later.
+  TICKET_CHANGED_AT="$(path_time ticket.md --not "$BASE_SHA")"
+  spec_plan_ok || { comment "Factory stopped: spec.md or plan.md on the branch is a symlink, not a regular file, or larger than 5 MiB."; return 1; }
+  SPEC_AT="$(path_time spec.md --not "$BASE_SHA")"
+  PLAN_AT="$(path_time plan.md --not "$BASE_SHA")"
+  TIP_CODE="$(code_sig refs/remotes/tip)" || return 1
+  if [ "$(verified_trailer refs/remotes/tip)" = "$TIP_CODE" ]; then
+   CODE_OK=yes
+   VERIFIED_AT="$(verified_since "$TIP_CODE")"
   fi
+  review_commits
+  # The client's CI (FACTORY_CI=1): the commits whose checks count, and the fix rounds spent.
+  if [ "\${FACTORY_CI:-}" = 1 ] && [ "$CODE_OK" = yes ]; then
+   ci_commits
+   ci_rounds
+  fi
+ fi
 }
 # The client's CI: CI_COMMITS (comma-separated, newest first, at most 50): the first-parent commits of the remote tip that
 # carry the tip's CODE SIG, up to the first commit with other code. So an evidence-only factory commit, or a person's empty

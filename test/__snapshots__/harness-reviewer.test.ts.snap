@@ -20,8 +20,11 @@ exports[`without reviewer the headless args are unchanged > claude-code advisor 
   ],
   "command": "claude",
   "env": {
+    "API_TIMEOUT_MS": "180000",
+    "CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS": "90000",
     "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
     "CLAUDE_CODE_DISABLE_CRON": "1",
+    "CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS": "60000",
   },
 }
 `;
@@ -46,9 +49,12 @@ exports[`without reviewer the headless args are unchanged > claude-code ci 1`] =
   ],
   "command": "claude",
   "env": {
+    "API_TIMEOUT_MS": "180000",
+    "CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS": "90000",
     "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1",
     "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
     "CLAUDE_CODE_DISABLE_CRON": "1",
+    "CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS": "60000",
   },
 }
 `;
@@ -79,9 +85,12 @@ exports[`without reviewer the headless args are unchanged > claude-code local 1`
   ],
   "command": "claude",
   "env": {
+    "API_TIMEOUT_MS": "180000",
+    "CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS": "90000",
     "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1",
     "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
     "CLAUDE_CODE_DISABLE_CRON": "1",
+    "CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS": "60000",
   },
 }
 `;
