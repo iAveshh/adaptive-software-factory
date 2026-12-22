@@ -263,4 +263,20 @@ Made by the builder where the plan did not decide; each is the most conservative
 
 Commit ec816ae ran the app and `aiReview.e2e.command` as `factory-code`; an Opus review found that the app could get back to the runner's user (git `safe.directory=*` for the reviewer on a tree owned by `factory-code`, and the review CLI writing through links the app planted). It was reverted (fe34d83): the app under review runs as the runner's user and is not limited.
 
-Redesign (not built): the app and the e2e command run in a separate copy of the tree owned by `factory-code`; their outputs are written under the report folder that only the runner's user can write, with exclusive creation that follows no link.
+Redesign: the next entry.
+
+## 2026-12-21: the app under AI review runs in its own copy of the tree (Task 15, second try)
+
+Plan `docs/superpowers/plans/2026-12-22-app-under-review-sandbox.md`. Built offline, not seen on a real runner (rows N20 to N25 of `acceptance/network-limits.md` are empty). With `network.mode` `report` or `enforce`, `aiReview.e2e.start` and `aiReview.e2e.command` run as `factory-code` with loopback only.
+
+1. No hand-over and no `safe.directory`: the work tree never changes owner for the review.
+2. The copy is a `tar` pipe (the runner's user reads, `factory-code` unpacks into its own home), without `./.git` and `./factory-work`. No root. Cost if wrong: an app that needs `.git` (a version from `git describe`) does not start and gives the `e2e-app-start` finding.
+3. A file with more than one hard link that the take-back skipped gets a new inode before the app starts (`factory net own`), and the tree is then checked: nothing in it is another account's or writable by group or others.
+4. `.git/config` is put back before the reviewer. Also, in every render, `guard_before` now puts back a `.git/config` that differs from the start of the step (a new file moved over it, with a warning; the run goes on). Before, only `guard_after` compared it. A difference at that point could not have been legitimate: `guard_after` already failed on it.
+5. The reviewer's browser goes through the code proxy port, whose list is empty (WebSocket included, seen offline with Playwright 1.63.0 and 1.65.2). Loopback stays direct.
+6. `review e2e stop` stays pid-only; with the limit on the shell stops the app by account and no pid file is written.
+7. With the limit off, and in local runs, nothing of this runs.
+8. Builder: the copy is removed through `find` (folders without write permission are opened first), not a bare `rm -rf`: the protected paths are read-only when the copy is made, so the next review of the same job could not have removed it.
+9. Builder: the step stops if `.git` of the work tree is a link or not a folder (`factory net own` does not follow links, so a `.git` that leads into the account's home would pass its check).
+
+What stays open: loopback is open to the app (every port the runner's user listens on, row N25); the app's pages and answers still reach the reviewer as text (prompt injection is unchanged); an ignored link in the work tree that leads to a place the account can write (for example under `/tmp`) is not looked for; the reviewer stays the runner's user, with `sudo`.
