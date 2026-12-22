@@ -1162,6 +1162,24 @@ describe('the paused comment (await-ai-review-help)', () => {
     expect(pausedComment(noop, {}, 'b'.repeat(64))).toContain('the same findings stayed open without progress');
   });
 
+  it('start findings only: says the app could not be tried and offers to run the reviewer again', () => {
+    const start = (id: string) => f({ id, file: 'PR description', line: undefined, title: 'Start failed' });
+    const noop = (ids: string[]) => pausedComment({ ...record({ findings: [], bodyOnly: ids.map(start) }), fixNoop: { codeSig: CODE, at: 't' } }, {}, CODE);
+    const port = noop(['e2e-port-in-use']);
+    expect(port).toContain('The app could not be tried because its port was already in use. Free the port on the machine that runs the review, then comment `/factory`.\n\nWays on:');
+    expect(port).toContain('(2) comment `/factory` to run the reviewer again;');
+    for (const id of ['e2e-app-start', 'e2e-install-failed']) {
+      const body = noop([id]);
+      expect(body).toContain('The app could not be tried. Check the install and the start command, then comment `/factory`.\n\nWays on:');
+      expect(body).toContain('(2) comment `/factory` to run the reviewer again;');
+    }
+    expect(noop(['e2e-app-start', 'criteria-unverified'])).toContain('(2) comment `/factory` to run the reviewer again;');
+    const mixed = pausedComment(record({ findings: [f()], bodyOnly: [start('e2e-port-in-use')] }), {}, CODE);
+    expect(mixed).toContain('have the builder try the open findings once more');
+    expect(mixed).not.toContain('could not be tried');
+    expect(pausedComment(rec(), {}, CODE)).not.toContain('could not be tried');
+  });
+
   it('a pause for the reviewer\'s own omissions says so and offers to run the reviewer again', () => {
     const owed = f({ id: 'criteria-unverified', file: 'PR description', line: undefined, title: 'Acceptance criteria without a verdict' });
     const body = pausedComment(record({ findings: [], bodyOnly: [owed] }), {}, CODE);

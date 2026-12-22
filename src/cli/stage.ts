@@ -404,7 +404,7 @@ function parseAiReview(x: unknown): void {
   const a = x as Record<string, unknown>;
   for (const k of AI_BOOLS) if (typeof a[k] !== 'boolean') throw new UsageError(`--facts.aiReview.${k} must be a boolean`);
   // Optional (an older caller leaves it out): when given, a boolean.
-  if (a['reviewerOwed'] !== undefined && typeof a['reviewerOwed'] !== 'boolean') throw new UsageError('--facts.aiReview.reviewerOwed must be a boolean');
+  for (const k of ['reviewerOwed', 'rerunReviewOnResume']) if (a[k] !== undefined && typeof a[k] !== 'boolean') throw new UsageError(`--facts.aiReview.${k} must be a boolean`);
   if (a['greenAt'] !== undefined && (typeof a['greenAt'] !== 'string' || Number.isNaN(Date.parse(a['greenAt'])))) {
     throw new UsageError('--facts.aiReview.greenAt must be an ISO timestamp string');
   }
