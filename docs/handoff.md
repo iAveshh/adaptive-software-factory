@@ -141,6 +141,14 @@ Once every open real-GitHub row is run (or written down as not testable), the li
 - **No "spec ready" Jira notice after a local draft-spec.** The local run posts no `factory:spec-ready` marker on the pull request, so the Jira report finds nothing due. CI mode posts it.
 - **Set-up findings stayed open: already fixed on main (SC1, factory PR 9 at 20d6b30).** The trial ran an older install (goshujin 6310d8f, from factory PR 11 at db92e39) that held `e2e-install-failed` and `e2e-port-in-use` open like any carried finding. Re-test once goshujin has main installed.
 
+### Found while fitting the install into real repositories (2026-12-21)
+
+The install now works with a project's own `.github` files (`docs/decisions.md`, 2026-12-21; plan `docs/superpowers/plans/2026-12-21-github-files.md`; branch `claude/project-thread-yhmrhz`, not merged yet). Open:
+
+- **Symlinked agent files stop the install.** 13 of 54 sampled public repositories keep `CLAUDE.md`, `AGENTS.md` or `.claude/skills` as a symlink, and the install refuses to write through one. That is safe, but the person has to replace the link first. Decide whether the install should handle the common case (`CLAUDE.md` linked to `AGENTS.md`).
+- **Not seen on real GitHub:** `pullRequest.titleStyle: conventional`, the `## Project template` section, Dependabot's `exclude-paths`.
+- **After the merge:** clients install again (the shared setup script changed). Trial PR 89 (a Dependabot bump of `factory.yml`) can be looked at again once the trial has this install.
+
 ### Before a first client
 
 - Claude Code licence and terms: reviewed 2026-12-19. Follow "Claude Code terms" in `docs/onboarding.md` (the repository owner's own credential pays; no reselling). Re-read Anthropic's page before each install.

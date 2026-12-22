@@ -44,6 +44,10 @@ export async function installCmd(argv: string[]): Promise<number> {
   for (const p of r.unchanged) process.stdout.write(`unchanged ${p}\n`);
   for (const p of r.skipped) process.stdout.write(`skipped ${p}\n`);
   for (const w of r.warnings) process.stderr.write(`warning: ${w}\n`);
+  for (const x of r.suggestions) {
+    process.stdout.write(`suggest: ${x.setting}: ${x.why}\n`);
+    for (const line of x.yaml?.trimEnd().split('\n') ?? []) process.stdout.write(`suggest:   ${line}\n`);
+  }
   for (const n of r.next) process.stdout.write(`next: ${n}\n`);
   return 0;
 }
