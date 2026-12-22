@@ -62,7 +62,7 @@ export const SETTINGS: readonly Setting[] = [
     ['harness', 'not set', 'The older way to name the agent: give this or `agents`, not both.', R],
     ['harnessVersion', 'not set', 'The older way to pin the Copilot CLI version, used together with `harness`.', R],
     ['advisor.enabled', 'true', 'Lets the agent ask a second model for advice at checkpoints, when the sign-in supports it.', R],
-    ['advisor.model', 'not set', 'The model of that advisor, written to `.claude/settings.json` (`advisorModel`) by the install, which replaces the value there.', R],
+    ['advisor.model', 'not set', 'The model of that advisor, written to `.claude/settings.json` (`advisorModel`) by the install, which replaces the value there (after removing it here, delete `advisorModel` there by hand).', R],
   ]),
   ...list('Commands', [
     ['stack.language', REQUIRED, 'The main language of the project, which for now only decides the default package registry of `network`.', { ...BOTH, example: 'python' }],

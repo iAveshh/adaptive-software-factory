@@ -105,7 +105,7 @@ stack:
 | `harness` | The older way to name the agent: give this or `agents`, not both. | not set | yes |
 | `harnessVersion` | The older way to pin the Copilot CLI version, used together with `harness`. | not set | yes |
 | `advisor.enabled` | Lets the agent ask a second model for advice at checkpoints, when the sign-in supports it. | true | yes |
-| `advisor.model` | The model of that advisor, written to `.claude/settings.json` (`advisorModel`) by the install, which replaces the value there. | not set | yes |
+| `advisor.model` | The model of that advisor, written to `.claude/settings.json` (`advisorModel`) by the install, which replaces the value there (after removing it here, delete `advisorModel` there by hand). | not set | yes |
 
 ## Commands
 

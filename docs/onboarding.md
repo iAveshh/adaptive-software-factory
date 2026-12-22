@@ -586,7 +586,7 @@ The title is then `fix: <title> (KAN-6, issue-12)`: the type stays in front and 
 
 ## Action pins
 
-The generated workflow uses three actions, and with `stack.tools` also `actions/setup-python`, `setup-java`, `setup-go` and `setup-dotnet` for the tools you declare, each pinned to a commit SHA. Every release of the factory ships reviewed SHAs in `core/action-pins.json`, so you need no pins file. A re-install takes the SHAs of the release you run.
+The generated workflow uses three actions, and with `stack.tools` also `actions/setup-python`, `setup-java`, `setup-go` and `setup-dotnet` for the tools you declare, each pinned to a commit SHA. Every release of the factory ships SHAs in `core/action-pins.json`, so you need no pins file. For the setup actions, the license, the runtime and the release tag were checked, not the code (`docs/third-party.md`). A re-install takes the SHAs of the release you run.
 
 The actions run on Node 24, so a self-hosted runner must be version 2.327.1 or later.
 
