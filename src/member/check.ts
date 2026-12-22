@@ -58,7 +58,7 @@ function watched(run: Runner): { run: Runner; take: () => Why } {
 
 function unread(group: CheckLine['group'], what: string, why: Why): CheckLine {
   if (why === 'admin') return { group, mark: 'unknown', what, admin: true };
-  const said = why === 'plan' ? 'your GitHub plan does not have this for a private repository (upgrade to GitHub Pro, or make it public)' : 'could not be read, try again';
+  const said = why === 'plan' ? "the repository's GitHub plan does not offer this for private repositories" : 'could not be read, try again';
   return { group, mark: 'unknown', what: `${what}: ${said}` };
 }
 
@@ -260,25 +260,35 @@ function covers(pattern: string, path: string): boolean {
   return new RegExp(`${anchored ? '^' : '(?:^|/)'}${body}${under}$`).test(path);
 }
 
-/** Whether one person is the only owner of some factory path, in the CODEOWNERS that GitHub reads. */
-async function onlyOwner(read: Read): Promise<{ path: string; one: boolean } | undefined> {
-  for (const path of CODEOWNERS_PATHS) {
+/** The factory paths with one person as only owner, or with none, in the CODEOWNERS that GitHub reads. */
+async function factoryOwners(read: Read): Promise<{ path: string; one: string[]; none: string[] } | undefined> {
+  for (const [at, path] of CODEOWNERS_PATHS.entries()) {
     const text = await read(path);
     if (text === undefined) continue;
     const rules = text.split('\n').map((l) => l.replace(/#.*/, '').trim().split(/\s+/)).filter(([pattern]) => pattern !== '');
-    const one = PROTECTED_OWNED_PATHS.some((factory) => {
+    // GitHub never reads a CODEOWNERS after this one; one before it would take its place, so that path still counts.
+    const ignored = new Set<string>(CODEOWNERS_PATHS.slice(at + 1).map((p) => `/${p}`));
+    const one: string[] = [];
+    const none: string[] = [];
+    for (const factory of PROTECTED_OWNED_PATHS.filter((p) => !ignored.has(p))) {
       // A folder is judged by a file in it that no rule names.
       const file = factory.slice(1) + (factory.endsWith('/') ? '\u0001' : '');
-      // The last matching rule wins.
-      const owners = new Set([...rules].reverse().find(([pattern]) => covers(pattern!, file))?.slice(1));
+      // The last matching rule wins, also one that names no owner.
+      const rule = [...rules].reverse().find(([pattern]) => covers(pattern!, file));
+      if (rule === undefined) continue;
+      const owners = new Set(rule.slice(1));
       const [first] = owners;
+      if (first === undefined) none.push(factory);
       // A team has a slash.
-      return owners.size === 1 && !first!.includes('/');
-    });
-    return { path, one };
+      else if (owners.size === 1 && !first.includes('/')) one.push(factory);
+    }
+    return { path, one, none };
   }
   return undefined;
 }
+
+/** At most three, then how many more. */
+const named = (paths: string[]): string => `${paths.slice(0, 3).join(', ')}${paths.length > 3 ? ` and ${paths.length - 3} more` : ''}`;
 
 async function branchLines(p: Project, gh: GhCliClient, take: () => Why, files: Why, read: Read | undefined): Promise<CheckLine[]> {
   const b = p.defaultBranch;
@@ -307,8 +317,9 @@ async function branchLines(p: Project, gh: GhCliClient, take: () => Why, files: 
     if (read === undefined) lines.push(unread('GitHub', whose, files));
     else {
       try {
-        const owner = await onlyOwner(read);
-        if (owner?.one === true) lines.push({ group: 'GitHub', mark: 'warning', what: 'one code owner cannot approve their own pull request', fix: `add a second owner, or a team, to the factory lines of ${owner.path}` });
+        const owners = await factoryOwners(read);
+        if (owners !== undefined && owners.none.length > 0) lines.push({ group: 'GitHub', mark: 'warning', what: `${named(owners.none)} ${owners.none.length === 1 ? 'has' : 'have'} no code owner`, fix: `to move the factory block back to the end of ${owners.path}, ${REINSTALL}` });
+        if (owners !== undefined && owners.one.length > 0) lines.push({ group: 'GitHub', mark: 'warning', what: `one code owner cannot approve their own pull request: ${named(owners.one)}`, fix: `add a second owner, or a team, to the factory lines of ${owners.path}` });
       } catch {
         lines.push(unread('GitHub', whose, take()));
       }

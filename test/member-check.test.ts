@@ -6,7 +6,7 @@ import { join, relative } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { spawnRunner } from '../src/cli/runner.js';
 import type { CommandRunner } from '../src/github/client.js';
-import { installFactory, type InstallOptions } from '../src/install/install.js';
+import { installFactory, PROTECTED_OWNED_PATHS, type InstallOptions } from '../src/install/install.js';
 import { checkProject, exitCode, render, type CheckLine } from '../src/member/check.js';
 import { memberMain } from '../src/member/main.js';
 import type { Project } from '../src/member/project.js';
@@ -375,6 +375,7 @@ describe('factory check: sign-in', () => {
 });
 
 const GONE = { status: 404, message: 'Not Found' };
+const SOLE = 'one code owner cannot approve their own pull request';
 
 describe('factory check: GitHub', () => {
   const github = async (answers: [RegExp, unknown][], files: Files = {}): Promise<CheckLine[]> => notOk(await check(hub(files, answers))).filter((l) => l.group === 'GitHub');
@@ -416,25 +417,54 @@ describe('factory check: GitHub', () => {
       ]);
     }
     const rules = [[{ type: 'pull_request', parameters: { dismiss_stale_reviews_on_push: true, required_approving_review_count: 1, require_code_owner_review: true } }]];
-    expect((await github([[/protection$/, { status: 403, message: 'no' }], [/^rules/, rules]])).map((l) => l.what)).toEqual(['one code owner cannot approve their own pull request']);
+    expect((await github([[/protection$/, { status: 403, message: 'no' }], [/^rules/, rules]])).map((l) => l.what)).toEqual([expect.stringContaining(SOLE)]);
   });
 
   const owners: [RegExp, unknown] = [/protection$/, { required_pull_request_reviews: { dismiss_stale_reviews: true, required_approving_review_count: 1, require_code_owner_reviews: true } }];
 
   it('warns when code-owner review is required and one person owns the factory files', async () => {
-    expect(await github([owners])).toEqual([{ group: 'GitHub', mark: 'warning', what: 'one code owner cannot approve their own pull request', fix: 'add a second owner, or a team, to the factory lines of .github/CODEOWNERS' }]);
+    expect(await github([owners])).toEqual([{ group: 'GitHub', mark: 'warning', what: `${SOLE}: /.factory/, /factory-packs/, /.claude/ and ${PROTECTED_OWNED_PATHS.length - 2 - 3} more`, fix: 'add a second owner, or a team, to the factory lines of .github/CODEOWNERS' }]);
   });
 
   const two = (): string => healthy['.github/CODEOWNERS']!.replaceAll('@alice', '@alice @bob');
+  const whats = async (codeowners: string): Promise<string[]> => (await github([owners], { '.github/CODEOWNERS': codeowners })).map((l) => l.what);
 
   it('judges each factory path by itself, and the last matching rule wins', async () => {
-    const warned = ['one code owner cannot approve their own pull request'];
-    const whats = async (codeowners: string): Promise<string[]> => (await github([owners], { '.github/CODEOWNERS': codeowners })).map((l) => l.what);
-    for (const rule of ['/factory.yaml @alice', '*.yaml @alice', '/.claude/** @alice', '.github/ @a@example.com']) expect(await whats(`${two()}${rule}\n`), rule).toEqual(warned);
+    expect(await whats(`${two()}/factory.yaml @alice\n`)).toEqual([`${SOLE}: /factory.yaml`]);
+    expect(await whats(`${two()}/factory.yaml @alice\n/AGENTS.md @alice\n/CLAUDE.md @alice\n`)).toEqual([`${SOLE}: /factory.yaml, /AGENTS.md, /CLAUDE.md`]);
+    expect(await whats(`${two()}/factory.yaml @alice\n/AGENTS.md @alice\n/CLAUDE.md @alice\n/.npmrc @alice\n`)).toEqual([`${SOLE}: /factory.yaml, /AGENTS.md, /CLAUDE.md and 1 more`]);
+    for (const rule of ['*.yaml @alice', '/.claude/** @alice', '.github/ @a@example.com']) expect((await whats(`${two()}${rule}\n`))[0], rule).toMatch(new RegExp(`^${SOLE}: /`));
     expect(await whats(`${healthy['.github/CODEOWNERS']!}* @alice @bob\n`)).toEqual([]);
     // A rule for one file inside a factory folder is not the folder's.
     expect(await whats(`${two()}/.claude/settings.json @alice\n/docs/guide/ @alice\n`)).toEqual([]);
-    expect(await whats('* @alice\n')).toEqual(warned);
+    expect((await whats('* @alice\n'))[0]).toMatch(new RegExp(`^${SOLE}: /`));
+  });
+
+  it('leaves out the CODEOWNERS files GitHub does not read, after the one in force', async () => {
+    expect(await whats(`${two()}/docs/ @alice\n`)).toEqual([]);
+    expect(await whats(`${two()}/CODEOWNERS @alice\n`)).toEqual([]);
+    expect(await whats(`${two()}/.github/CODEOWNERS @alice\n`)).toEqual([`${SOLE}: /.github/CODEOWNERS`]);
+    // With the root file in force, one added in .github/ would take its place, so its path still counts.
+    const atRoot = async (rule: string): Promise<string[]> => (await github([owners], { '.github/CODEOWNERS': '', CODEOWNERS: `${two()}${rule}\n` })).map((l) => l.what);
+    expect(await atRoot('/docs/ @alice')).toEqual([]);
+    expect(await atRoot('/.github/CODEOWNERS @alice')).toEqual([`${SOLE}: /.github/CODEOWNERS`]);
+  });
+
+  it('warns when a later rule without owners leaves a factory path unowned', async () => {
+    const fix = `to move the factory block back to the end of .github/CODEOWNERS, ${REINSTALL}`;
+    expect(await github([owners], { '.github/CODEOWNERS': `${two()}/factory.yaml\n` })).toEqual([{ group: 'GitHub', mark: 'warning', what: '/factory.yaml has no code owner', fix }]);
+    expect(await whats(`${two()}/factory.yaml # ours\n/AGENTS.md\n`)).toEqual(['/factory.yaml, /AGENTS.md have no code owner']);
+    // Before the block it is overruled; a file GitHub does not read is not judged.
+    expect(await whats(`/factory.yaml\n${two()}`)).toEqual([]);
+    expect(await whats(`${two()}/docs/\n`)).toEqual([]);
+  });
+
+  it('the fix for a path without an owner works: the install moves the block to the end', async () => {
+    const files = project('unowned', {}, () => {});
+    const co = join(root, 'unowned', '.github', 'CODEOWNERS');
+    writeFileSync(co, `${files['.github/CODEOWNERS']!}/factory.yaml\n`);
+    installFactory({ target: join(root, 'unowned'), cliPath: join(root, 'factory.mjs'), registryPath: freshRegistry(root) });
+    expect(readFileSync(co, 'utf8').indexOf('/factory.yaml\n')).toBeLessThan(readFileSync(co, 'utf8').indexOf('/.factory/ @alice'));
   });
 
   it('does not warn for two owners or a team', async () => {
@@ -509,7 +539,7 @@ describe('factory check: what cannot be read', () => {
 
   it("a plan limit says that GitHub's plan does not have it", async () => {
     const lines = await check(hub({}, [[reads, failures[4]![1]]]));
-    for (const l of remoteOf(lines)) expect(l.what).toMatch(/: your GitHub plan does not have this for a private repository \(upgrade to GitHub Pro, or make it public\)$/);
+    for (const l of remoteOf(lines)) expect(l.what).toMatch(/: the repository's GitHub plan does not offer this for private repositories$/);
     expect(render(lines, 'o/r')).not.toContain('admin to run');
   });
 

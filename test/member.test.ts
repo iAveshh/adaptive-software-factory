@@ -198,6 +198,15 @@ describe('factory: the subcommands of .factory/factory.mjs', () => {
       expect(main).toHaveBeenLastCalledWith(['settings', '--remote', ...given, '--config', config]);
     }
   });
+
+  it('settings --remote with --config does not take the repository of this folder\'s origin', async () => {
+    const s = scene({ 'factory.yaml': 'x: 1\n' });
+    git(s.work, 'remote', 'set-url', 'origin', 'https://github.com/o/r.git');
+    for (const given of [['--config', 'other.yaml'], ['--config=other.yaml']]) {
+      await member(['settings', '--remote', ...given], { cwd: s.work });
+      expect(main).toHaveBeenLastCalledWith(['settings', '--remote', ...given]);
+    }
+  });
 });
 
 describe('findProject', () => {

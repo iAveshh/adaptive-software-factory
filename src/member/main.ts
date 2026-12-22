@@ -92,14 +92,13 @@ async function runTrusted(argv: string[], cwd: string, run: Runner): Promise<num
 /** `factory settings`: the factory.yaml at the top of the checkout; with --remote, the repository of origin. */
 async function settings(argv: string[], cwd: string, run: Runner): Promise<number> {
   if (argv.includes('--markdown')) return main(argv);
+  // A file that was named may belong to another project than this folder.
+  if (argv.some((a) => a === '--config' || a.startsWith('--config='))) return main(argv);
   const root = await checkoutRoot(cwd, run);
-  const extra: string[] = [];
-  if (!argv.some((a) => a === '--config' || a.startsWith('--config='))) {
-    const config = root === undefined ? undefined : join(root, 'factory.yaml');
-    if (config === undefined || !existsSync(config)) throw new ProjectError('this folder has no factory.yaml: go to your project, or pass --config <file>');
-    extra.push('--config', config);
-  }
-  if (argv.includes('--remote') && !argv.some(isRepo) && root !== undefined) extra.push('--repo', await originRepo(root, run));
+  const config = root === undefined ? undefined : join(root, 'factory.yaml');
+  if (root === undefined || config === undefined || !existsSync(config)) throw new ProjectError('this folder has no factory.yaml: go to your project, or pass --config <file>');
+  const extra = ['--config', config];
+  if (argv.includes('--remote') && !argv.some(isRepo)) extra.push('--repo', await originRepo(root, run));
   return main([...argv, ...extra]);
 }
 
