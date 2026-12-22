@@ -6,7 +6,7 @@ import {
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
-import { PINNED_ACTIONS, renderWorkflow } from '../ci/workflow.js';
+import { PINNED_ACTIONS, renderWorkflow, validatePins } from '../ci/workflow.js';
 import { PRELUDE_CORE, PRELUDE_PATH } from '../ci/script.js';
 import { loadConfig } from '../config/load.js';
 import { configProblems } from '../cli/stage.js';
@@ -19,6 +19,7 @@ import { getAdapter, loadCoreBundle } from '../harness/index.js';
 import { checkRegistry, loadRegistry } from '../third-party/registry.js';
 import { FACTORY_VERSION } from '../version.js';
 import { jiraTemplate, TICKET_SECTIONS } from '../ticket-sections.js';
+import { BEGIN_HASH, choosePins, END_HASH, OWNER_RE, remembered } from './remembered.js';
 
 /** Registry entries the install ships into a client repo (looked up by name in third-party.json). */
 /**
@@ -29,8 +30,7 @@ export const SHIPPED_ENTRIES = ['zod', 'yaml', 'picomatch'] as const;
 
 export const BEGIN_MD = '<!-- BEGIN adaptive-factory -->';
 export const END_MD = '<!-- END adaptive-factory -->';
-export const BEGIN_HASH = '# BEGIN adaptive-factory';
-export const END_HASH = '# END adaptive-factory';
+export { BEGIN_HASH, END_HASH };
 
 export const PROTECTED_OWNED_PATHS = [
   '/.factory/', '/factory-packs/', '/.claude/', '/.github/workflows/', '/.github/actions/', '/.github/CODEOWNERS',
@@ -65,11 +65,13 @@ const UNPINNED_VERSION = '0.0.0';
 
 export interface InstallOptions {
   target: string;
-  harness: Harness;
+  /** Needed for a first install; later factory.yaml (with `agents: []`, the manifest) says it. */
+  harness?: Harness;
   /** How the agent signs in; defaults to the harness's own licence or key (DEFAULT_AUTH). */
   auth?: AuthKind;
   model?: string;
-  client: string;
+  /** Needed for a first install; later factory.yaml says it. */
+  client?: string;
   coreDir?: string;
   cliPath?: string;
   owner?: string;
@@ -77,8 +79,8 @@ export interface InstallOptions {
   force?: boolean;
   now?: Date;
   registryPath?: string;
-  /** `owner/repo@tag` -> 40-hex commit SHA for the workflow's actions (see renderWorkflow). */
-  pins?: Record<string, string>;
+  /** `owner/repo@tag` -> 40-hex commit SHA for the workflow's actions (see renderWorkflow); 'shipped' drops the team's own. */
+  pins?: Record<string, string> | 'shipped';
 }
 
 export interface InstallResult {
@@ -124,6 +126,12 @@ interface Manifest {
   files: Record<string, string>;
   /** The ref after `@` of each PINNED_ACTIONS action in the factory.yml that `files` has the hash of. */
   workflowActions?: Record<string, string>;
+  /** The CODEOWNERS owner; absent when none was ever given. */
+  owner?: string;
+  /** The team's own action pins (never the shipped ones). */
+  pins: Record<string, string>;
+  /** The pins the last written factory.yml was rendered with: a SHA in the file that differs was changed by the team. */
+  writtenPins?: Record<string, string>;
   thirdParty: ThirdPartyEntry[];
 }
 
@@ -456,6 +464,16 @@ function actionsOnTags(workflow: string): string[] {
   return [...new Set([...workflow.matchAll(usesRe())].filter((m) => !SHA_RE.test(m[3]!)).map((m) => `${m[2]}@${m[3]}`))];
 }
 
+/** The reviewed commit SHAs this release ships for the workflow's actions. */
+function shippedPins(coreDir: string): Record<string, string> {
+  const path = join(coreDir, 'action-pins.json');
+  const { pins } = JSON.parse(readFileSync(path, 'utf8')) as { pins?: Record<string, string> };
+  const missing = Object.values(PINNED_ACTIONS).filter((ref) => pins?.[ref] === undefined);
+  if (missing.length > 0) throw new Error(`${path} has no pin for ${missing.join(', ')}`);
+  validatePins(pins!);
+  return pins!;
+}
+
 // ---------- scaffold ----------
 
 function scaffold(client: string, harness: Harness, auth: AuthKind, model: string | undefined, branch: string, entries: ThirdPartyEntry[]): string {
@@ -587,7 +605,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
   const result: InstallResult = { written: [], unchanged: [], skipped: [], warnings: [], next: [], suggestions: [] };
   const found = opts.defaultBranch ?? detectDefaultBranch(opts.target);
   const branch = found ?? 'main';
-  if (opts.client.length < 1 || opts.client.length > 100 || !opts.client.trim() || /[\x00-\x1f\x7f]/.test(opts.client)) {
+  if (opts.client !== undefined && (opts.client.length < 1 || opts.client.length > 100 || !opts.client.trim() || /[\x00-\x1f\x7f]/.test(opts.client))) {
     throw new Error('invalid client: 1-100 characters, no control characters or newlines');
   }
   if (
@@ -596,7 +614,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
   ) {
     throw new Error(`invalid default branch: ${JSON.stringify(branch)} (must be a valid git branch name)`);
   }
-  if (opts.owner !== undefined && !/^@[A-Za-z0-9][A-Za-z0-9._\/-]*$/.test(opts.owner)) {
+  if (opts.owner !== undefined && !OWNER_RE.test(opts.owner)) {
     throw new Error(`invalid owner ${JSON.stringify(opts.owner)}: expected @user or @org/team`);
   }
 
@@ -615,7 +633,39 @@ export function installFactory(opts: InstallOptions): InstallResult {
     result.warnings.push('target is not a git work tree; run git init (or point --target at a checkout) before committing');
   }
 
-  const adapter = getAdapter(opts.harness); // throws for cursor
+  // The last install's manifest and factory.yaml come first: they hold the answers a re-install does not give.
+  let prev: Partial<Manifest> = {};
+  const manAbs = safePath(root, '.factory/MANIFEST.json');
+  const manExisting = readExisting(manAbs, '.factory/MANIFEST.json');
+  if (manExisting) {
+    try {
+      const p: unknown = JSON.parse(manExisting.toString('utf8'));
+      if (isObj(p)) prev = p as Partial<Manifest>;
+    } catch {
+      result.warnings.push('.factory/MANIFEST.json is unreadable; local-edit detection is off for this run');
+    }
+  }
+  const prevFiles = isObj(prev.files) ? (prev.files as Record<string, string>) : {};
+
+  const cfgAbs = safePath(root, 'factory.yaml');
+  const cfgExisting = readExisting(cfgAbs, 'factory.yaml');
+  const existingConfig = cfgExisting === undefined ? undefined : loadConfig(cfgAbs);
+  let harness = opts.harness;
+  if (harness === undefined && existingConfig !== undefined) {
+    const local: readonly string[] = existingConfig.localHarnesses;
+    harness = hasCiAgent(existingConfig)
+      ? existingConfig.harness
+      : local.includes(prev.harness ?? '') ? (prev.harness as Harness) : existingConfig.localHarnesses[0];
+  }
+  if (harness === undefined) throw new Error('--harness is required for a first install');
+  const client = existingConfig?.client ?? opts.client;
+  if (client === undefined) throw new Error('--client is required for a first install');
+  const adapter = getAdapter(harness); // throws for cursor
+
+  // GitHub reads one CODEOWNERS only: a new one in .github/ would switch off the project's own.
+  const coPath = CODEOWNERS_PATHS.find((c) => codeownersAt(root, c) !== undefined) ?? CODEOWNERS_PATHS[0];
+  const last = remembered(prev, codeownersText(root, coPath), opts.owner, coPath);
+  const owner = last.owner;
 
   const registryPath = opts.registryPath ?? join(factoryRoot(), 'third-party.json');
   const registry = loadRegistry(registryPath);
@@ -636,18 +686,16 @@ export function installFactory(opts: InstallOptions): InstallResult {
 
   // 2. factory.yaml
   const ops: Op[] = [];
-  const cfgAbs = safePath(root, 'factory.yaml');
-  const cfgExisting = readExisting(cfgAbs, 'factory.yaml');
   let config: FactoryConfig;
   if (cfgExisting === undefined) {
-    const auth = opts.auth ?? DEFAULT_AUTH[opts.harness];
+    const auth = opts.auth ?? DEFAULT_AUTH[harness];
     if (auth === 'openai-compatible') {
       throw new Error('auth openai-compatible needs baseUrl, secret and model: write the agents entry in factory.yaml by hand (docs/onboarding.md), then re-run the install');
     }
-    const text = scaffold(opts.client, opts.harness, auth, opts.model, branch, shipped);
+    const text = scaffold(client, harness, auth, opts.model, branch, shipped);
     if (found === undefined) result.warnings.push("factory.yaml: could not find the default branch, wrote 'main'; check codeHost.defaultBranch or re-run with --default-branch");
     const parsed = parseYaml(text) as { agents: Record<string, unknown>[] } & Record<string, unknown>;
-    if (opts.harness === 'copilot') {
+    if (harness === 'copilot') {
       parsed.agents[0]!['version'] = UNPINNED_VERSION;
       result.warnings.push('factory.yaml: agents[0].version is a placeholder; validate-config fails until you pin the Copilot CLI version you tested, then re-run the install (the generated workflow installs @github/copilot@0.0.0 until then and fails)');
     }
@@ -659,14 +707,17 @@ export function installFactory(opts: InstallOptions): InstallResult {
     for (const p of configProblems(config)) result.warnings.push(`factory.yaml: ${p}; validate-config fails until you add them`);
     ops.push({ path: 'factory.yaml', content: Buffer.from(text), managed: false });
   } else {
-    config = loadConfig(cfgAbs);
+    config = existingConfig!;
     if (!hasCiAgent(config)) {
       // A local-only team: any harness it lists for local runs may install.
-      if (!config.localHarnesses.includes(opts.harness as (typeof config.localHarnesses)[number])) {
-        throw new Error(`existing factory.yaml has no CI agent and localHarnesses does not list ${opts.harness} (it lists ${config.localHarnesses.join(', ')})`);
+      if (!config.localHarnesses.includes(harness as (typeof config.localHarnesses)[number])) {
+        throw new Error(`existing factory.yaml has no CI agent and localHarnesses does not list ${harness} (it lists ${config.localHarnesses.join(', ')})`);
       }
-    } else if (config.harness !== opts.harness) {
-      throw new Error(`existing factory.yaml has harness ${config.harness} but --harness is ${opts.harness}`);
+    } else if (config.harness !== harness) {
+      throw new Error(`existing factory.yaml has harness ${config.harness} but --harness is ${harness}`);
+    }
+    if (opts.client !== undefined && opts.client !== config.client) {
+      throw new Error(`existing factory.yaml has client ${config.client} but --client is ${opts.client}; edit factory.yaml instead`);
     }
     // The file is never modified: a sign-in given on the command line must match it.
     if (!hasCiAgent(config)) {
@@ -730,20 +781,6 @@ export function installFactory(opts: InstallOptions): InstallResult {
   // Item 7: the factory relies on GitHub dismissing approvals given before a later push; checked with the person's gh.
   result.next.push('check that the default branch dismisses stale pull request approvals (warns only): node .factory/factory.mjs validate-config --remote --repo <owner>/<repo>');
 
-  // previous manifest (managed-file hashes)
-  let prev: Partial<Manifest> = {};
-  const manAbs = safePath(root, '.factory/MANIFEST.json');
-  const manExisting = readExisting(manAbs, '.factory/MANIFEST.json');
-  if (manExisting) {
-    try {
-      const p: unknown = JSON.parse(manExisting.toString('utf8'));
-      if (isObj(p)) prev = p as Partial<Manifest>;
-    } catch {
-      result.warnings.push('.factory/MANIFEST.json is unreadable; local-edit detection is off for this run');
-    }
-  }
-  const prevFiles = isObj(prev.files) ? (prev.files as Record<string, string>) : {};
-
   // The project's own .github files, read before anything is written (the first issue form is the install's own).
   const github = readGithubFiles(root);
   result.warnings.push(...githubWarnings(github, config));
@@ -751,7 +788,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
 
   // 3. adapter files: for every harness in agents and localHarnesses (the --harness one first). A path two harnesses
   // share (AGENTS.md) is written once, from the first.
-  const harnesses = [...new Set<Harness>([opts.harness, ...config.agents.map((a) => a.harness), ...config.localHarnesses])];
+  const harnesses = [...new Set<Harness>([harness, ...config.agents.map((a) => a.harness), ...config.localHarnesses])];
   const installFiles = harnesses.flatMap((h) => getAdapter(h).installFiles(core, config))
     .filter((f, i, all) => all.findIndex((g) => g.path === f.path) === i);
   const managedPaths: string[] = [];
@@ -847,7 +884,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
         throw new Error(`environments:\n  - ${(e as Error).message}`);
       }
       if (profile.name !== name) throw new Error(`environments:\n  - factory-packs/profiles/${name}.yaml has name ${profile.name}, expected ${name}`);
-      if (opts.owner === undefined) result.warnings.push("factory-packs/ holds the profile that decides what every project's needs become: add a CODEOWNERS rule naming the factory owner for /factory-packs/ and /factory.yaml and require code-owner review");
+      if (owner === undefined) result.warnings.push("factory-packs/ holds the profile that decides what every project's needs become: add a CODEOWNERS rule naming the factory owner for /factory-packs/ and /factory.yaml and require code-owner review");
     }
     if (Object.keys(config.environments.resources).length > 0 || Object.keys(config.environments.needs).length > 0) {
       try {
@@ -878,7 +915,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
       }
       result.next.push('local resources changed: commit .github/workflows/factory.yml with factory.yaml (the run stops while they differ)');
       const clientPack = Object.values(config.environments.resources).some((r) => existsSync(join(root, 'factory-packs', String(r.local.pack).split('@')[0]!, 'pack.yaml')));
-      if (clientPack && opts.owner === undefined) result.warnings.push('a client pack is in use: add a CODEOWNERS rule for /factory-packs/ (re-run the install with --owner) so a change to it needs review');
+      if (clientPack && owner === undefined) result.warnings.push('a client pack is in use: add a CODEOWNERS rule for /factory-packs/ (re-run the install with --owner) so a change to it needs review');
     }
   }
 
@@ -886,13 +923,20 @@ export function installFactory(opts: InstallOptions): InstallResult {
   const wfPath = '.github/workflows/factory.yml';
   const wfExisting = readExisting(safePath(root, wfPath), wfPath)?.toString('utf8');
   const wfPrev = prevFiles[wfPath];
-  const wfUnedited = wfExisting !== undefined && wfPrev !== undefined && onlyRefsDiffer(wfExisting, wfPrev, prev.workflowActions, opts.pins ?? {});
-  // A SHA is never turned back into a tag: without a --pins entry the file's own SHA stays.
-  const keptPins = wfUnedited ? keptShaPins(wfExisting, opts.pins ?? {}) : {};
-  const pins = { ...keptPins, ...opts.pins };
-  for (const [ref, sha] of Object.entries(keptPins)) {
-    result.warnings.push(`${wfPath}: the pinned version of ${actionRef(ref)[0]} (${sha}) was kept; --pins <file.json> updates it`);
-  }
+  const given = opts.pins;
+  if (given !== undefined && given !== 'shipped') validatePins(given);
+  const shippedShas = shippedPins(coreDir);
+  const wfUnedited = wfExisting !== undefined && wfPrev !== undefined && onlyRefsDiffer(wfExisting, wfPrev, prev.workflowActions, given === 'shipped' ? shippedShas : given ?? {});
+  // The SHAs in the workflow an earlier install wrote (or, with an unreadable manifest, may have written). A SHA is never
+  // turned back into a tag, edited file or not; a factory.yml the factory never wrote gives no pins.
+  const oursBefore = manExisting !== undefined && (wfPrev !== undefined || !isObj(prev.files));
+  const inFile = wfExisting !== undefined && oursBefore ? keptShaPins(wfExisting) : {};
+  const { pins, own } = choosePins({
+    existing: inFile, shipped: shippedShas,
+    ...(given === undefined ? {} : { given }),
+    ...(last.pins === undefined ? {} : { remembered: last.pins }),
+    ...(last.writtenPins === undefined ? {} : { written: last.writtenPins }),
+  });
   const wfText = renderWorkflow(config, adapter, { pins, ...(resolvedEnv === undefined ? {} : { env: resolvedEnv }) });
   ops.push({ path: wfPath, content: Buffer.from(wfText), managed: true, prevHash: wfPrev });
   managedPaths.push(wfPath);
@@ -904,16 +948,14 @@ export function installFactory(opts: InstallOptions): InstallResult {
   managedPaths.push(PRELUDE_PATH);
 
   // 6. CODEOWNERS
-  if (opts.owner !== undefined) {
-    // GitHub reads one CODEOWNERS only: a new one in .github/ would switch off the project's own.
-    const coPath = CODEOWNERS_PATHS.find((c) => codeownersAt(root, c) !== undefined) ?? CODEOWNERS_PATHS[0];
+  if (owner !== undefined) {
     const link = codeownersAt(root, coPath)?.link;
     // A link in .github/ is refused by safePath, as for every other file the factory writes there.
-    if (link !== undefined && coPath !== CODEOWNERS_PATHS[0]) result.warnings.push(linkedCodeownersWarning(link, link !== coPath, opts.owner));
+    if (link !== undefined && coPath !== CODEOWNERS_PATHS[0]) result.warnings.push(linkedCodeownersWarning(link, link !== coPath, owner));
     else {
       const existing = readExisting(safePath(root, coPath), coPath);
       result.warnings.push(...codeownersWarnings(root, coPath, existing?.toString('utf8')));
-      const body = PROTECTED_OWNED_PATHS.map((p) => `${p} ${opts.owner}`);
+      const body = PROTECTED_OWNED_PATHS.map((p) => `${p} ${owner}`);
       const placed = placeBlockLast(existing?.toString('utf8'), BEGIN_HASH, END_HASH, body, coPath);
       if (placed.moved) result.warnings.push(`${coPath}: client CODEOWNERS entries after the managed block were moved above it (CODEOWNERS is last-match-wins, the managed block must be last)`);
       ops.push({ path: coPath, content: Buffer.from(placed.text), managed: false });
@@ -960,8 +1002,14 @@ export function installFactory(opts: InstallOptions): InstallResult {
   if (keptPair.length === 1) {
     result.warnings.push(`${keptPair[0]} was left as is (local edits) but ${keptPair[0] === wfPath ? PRELUDE_PATH : wfPath} was not: the workflow runs ${PRELUDE_PATH} only when it has the hash the workflow was rendered with, so every factory run would stop; re-run with --force`);
   }
-  const manifest: Manifest = { factoryVersion: FACTORY_VERSION, harness: opts.harness, cliSha256: cliHash, files,
+  const wfKept = decided.some((d) => d.op.path === wfPath && d.action === 'skip');
+  // A kept file was not rendered now: what was written last (or, for an install made before this, what it holds) stays.
+  const writtenPins = wfKept ? last.writtenPins ?? inFile : pins;
+  const manifest: Manifest = { factoryVersion: FACTORY_VERSION, harness, cliSha256: cliHash, files,
     ...(isObj(workflowActions) ? { workflowActions: workflowActions as Record<string, string> } : {}),
+    ...(owner === undefined ? {} : { owner }),
+    pins: own,
+    writtenPins,
     thirdParty: [...shipped, ...extraShipped],
   };
   const manifestOp: Op = {
@@ -971,7 +1019,13 @@ export function installFactory(opts: InstallOptions): InstallResult {
   const mExisting = readExisting(manAbs, manifestOp.path);
   decided.push({ op: manifestOp, action: mExisting?.equals(manifestOp.content) ? 'unchanged' : 'write', abs: manAbs });
 
-  const wfKept = decided.some((d) => d.op.path === wfPath && d.action === 'skip');
+  for (const [ref, sha] of Object.entries(own)) {
+    if (!(Object.values(PINNED_ACTIONS) as string[]).includes(ref)) {
+      result.warnings.push(`.factory/MANIFEST.json: your pin of ${ref} (${sha}) is for a ref this release does not use; it is kept there, and --pins shipped drops it`);
+    } else if (!wfKept && (given === undefined || given === 'shipped' || given[ref] === undefined)) {
+      result.warnings.push(`${wfPath}: the pinned version of ${actionRef(ref)[0]} (${sha}) was kept; --pins shipped takes the reviewed ones (--pins <file.json> sets others)`);
+    }
+  }
   const stillTags = actionsOnTags(wfKept ? wfExisting! : wfText);
   if (stillTags.length > 0) {
     result.warnings.push(`workflow actions are pinned by tag, not commit SHA: ${stillTags.join(', ')}; supply --pins <file.json> (docs/onboarding.md) before production use`);

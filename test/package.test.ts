@@ -61,7 +61,8 @@ describe('npm pack', () => {
     const written = first.split('\n').filter((l) => l.startsWith('written ')).map((l) => l.slice('written '.length));
     expect(written).toContain('.github/workflows/factory.yml');
 
-    const second = run(process.execPath, args, tmp).split('\n').filter((l) => /^(written|unchanged|skipped) /.test(l));
+    // A re-install needs only the target: the answers are remembered and the pins ship in the package.
+    const second = run(process.execPath, [join(moved, 'dist', 'factory.mjs'), 'install', '--target', target], tmp).split('\n').filter((l) => /^(written|unchanged|skipped) /.test(l));
     expect(second.sort()).toEqual(written.map((p) => `unchanged ${p}`).sort());
   }, 120_000);
 });

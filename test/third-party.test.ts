@@ -8,6 +8,7 @@ import { freshFixture, freshRegistry } from './helpers/fresh-fixture.js';
 import { checkRegistry, loadRegistry } from '../src/third-party/registry.js';
 import { loadPack } from '../src/env/packs.js';
 import { CLAUDE_CODE_VERSION } from '../src/harness/claude-code.js';
+import { PINNED_ACTIONS } from '../src/ci/workflow.js';
 
 const NOW = new Date('2026-12-10T00:00:00Z');
 const e = (o: Partial<ThirdPartyEntry> = {}): ThirdPartyEntry => ({
@@ -171,5 +172,15 @@ describe('CLI', () => {
   });
   it('validate-config still passes on the fixture', () => {
     expect(run(['validate-config']).code).toBe(0);
+  });
+});
+
+describe('core/action-pins.json', () => {
+  it('has exactly the refs of PINNED_ACTIONS, each a 40-character lowercase hex SHA', () => {
+    const file = JSON.parse(readFileSync(resolve('core/action-pins.json'), 'utf8')) as { reviewedAt: string; pins: Record<string, string> };
+    expect(Object.keys(file).sort()).toEqual(['pins', 'reviewedAt']);
+    expect(file.reviewedAt).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(Object.keys(file.pins).sort()).toEqual(Object.values(PINNED_ACTIONS).sort());
+    for (const v of Object.values(file.pins)) expect(v).toMatch(/^[0-9a-f]{40}$/);
   });
 });

@@ -146,7 +146,7 @@ const pinned = (ref: string): string => {
   return sha === undefined ? ref : `${ref.slice(0, ref.indexOf('@'))}@${sha}`;
 };
 
-function validatePins(pins: Record<string, string>): void {
+export function validatePins(pins: Record<string, string>): void {
   const known = new Set<string>(Object.values(PINNED_ACTIONS));
   for (const [k, v] of Object.entries(pins)) {
     if (!known.has(k)) throw new Error(`unknown action pin key ${JSON.stringify(k)}; expected one of ${[...known].join(', ')}`);
