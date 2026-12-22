@@ -188,14 +188,13 @@ Checked acme/shop on GitHub, its default branch.
 
 Files     ok       version 1.1.0
           ok       22 factory files are as the install left them
-          ok       the workflow runs the prelude.sh it was rendered with
+          ok       prelude.sh matches the workflow
           ok       the workflow matches factory.yaml
 Settings  ok       factory.yaml is valid
 Sign-in   missing  secret ANTHROPIC_API_KEY
                    fix: gh secret set ANTHROPIC_API_KEY --repo acme/shop
 GitHub    ok       label factory
           unknown  whether main dismisses stale pull request approvals
-                   ask an admin to run factory check
 Changes   ok       no open factory changes
 
 7 ok, 1 missing, 0 warnings, 1 unknown.

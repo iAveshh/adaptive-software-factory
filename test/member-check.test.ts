@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { spawnRunner } from '../src/cli/runner.js';
-import { GhCliClient, type CommandRunner } from '../src/github/client.js';
-import { installFactory } from '../src/install/install.js';
+import type { CommandRunner } from '../src/github/client.js';
+import { installFactory, type InstallOptions } from '../src/install/install.js';
 import { checkProject, exitCode, render, type CheckLine } from '../src/member/check.js';
 import { memberMain } from '../src/member/main.js';
 import type { Project } from '../src/member/project.js';
@@ -17,7 +17,7 @@ const NOW = new Date();
 const CLI = '// the member\'s factory.mjs\n';
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex');
 const OWN = sha256(CLI);
-const ASK = 'ask an admin to run factory check';
+const FOOTER = 'Some things could not be read with your login: ask an admin to run factory check.';
 const REINSTALL = 'in a clone of the project: factory install --target . (then commit what it changes)';
 const WORKFLOW = '.github/workflows/factory.yml';
 
@@ -28,25 +28,32 @@ let healthy: Files;
 function walk(dir: string, at = dir): Files {
   return Object.fromEntries(readdirSync(at).flatMap((n) => {
     const p = join(at, n);
-    if (n === '.git') return [];
+    if (n === '.git' || lstatSync(p).isSymbolicLink()) return [];
     return statSync(p).isDirectory() ? Object.entries(walk(dir, p)) : [[relative(dir, p), readFileSync(p, 'utf8')]];
   }));
 }
 
-beforeAll(() => {
-  root = realpathSync(mkdtempSync(join(tmpdir(), 'check-test-')));
-  const target = join(root, 'project');
+/** The files of a set-up project; a link is left out. */
+function project(name: string, extra: Partial<InstallOptions> = {}, before: (target: string) => void = () => {}): Files {
+  const target = join(root, name);
   mkdirSync(target);
-  writeFileSync(join(root, 'factory.mjs'), CLI);
-  const options = { target, harness: 'claude-code' as const, client: 'acme', owner: '@alice', cliPath: join(root, 'factory.mjs'), registryPath: freshRegistry(root) };
+  before(target);
+  const options = { target, harness: 'claude-code' as const, client: 'acme', owner: '@alice', cliPath: join(root, 'factory.mjs'), registryPath: freshRegistry(root), ...extra };
   installFactory(options);
   const yaml = join(target, 'factory.yaml');
   writeFileSync(yaml, readFileSync(yaml, 'utf8')
     .replace(/testCommand: .*/, 'testCommand: npm test')
     .replace(/command: '.*'/, "command: 'node deploy.mjs'")
-    .replace('reviewers: []', 'reviewers: [alice]'));
+    .replace('reviewers: []', 'reviewers: [alice]')
+    .replace('"TODO-pin-the-version"', '"1.0.0"'));
   installFactory(options);
-  healthy = walk(target);
+  return walk(target);
+}
+
+beforeAll(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'check-test-')));
+  writeFileSync(join(root, 'factory.mjs'), CLI);
+  healthy = project('project');
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
@@ -66,8 +73,8 @@ const HEAD = 'a'.repeat(40);
  * A GitHub that answers GET from `files` and a healthy repository. `answers` come first: a body for a path, or an
  * error. Anything but `gh api <path> [--paginate --slurp]` is refused and noted.
  */
-function hub(files: Files = {}, answers: [RegExp, unknown][] = []): Hub {
-  const all = { ...healthy, ...files };
+function hub(files: Files = {}, answers: [RegExp, unknown][] = [], base: Files = healthy, links: Files = {}): Hub {
+  const all = { ...base, ...files };
   for (const [k, v] of Object.entries(files)) if (v === '') delete all[k];
   const writes: string[] = [];
   const calls: string[] = [];
@@ -87,8 +94,22 @@ function hub(files: Files = {}, answers: [RegExp, unknown][] = []): Hub {
   ];
   const answer = (path: string): unknown => {
     const own = [...answers, ...healthyAnswers].find(([re]) => re.test(path));
-    if (/^git\/trees\//.test(path) && !answers.some(([re]) => re.test(path))) {
-      return { truncated: false, tree: Object.entries(all).map(([p, s]) => ({ path: p, type: 'blob', mode: '100644', sha: blobId(s) })) };
+    if (/^git\/trees\/.*recursive=1$/.test(path) && !answers.some(([re]) => re.test(path))) {
+      const entry = (mode: string) => ([p, s]: [string, string]): unknown => ({ path: p, type: 'blob', mode, sha: blobId(s) });
+      return { truncated: false, tree: [...Object.entries(all).map(entry('100644')), ...Object.entries(links).map(entry('120000'))] };
+    }
+    // One folder, as GitHub gives it when the list of the whole tree is cut.
+    const folder = /^git\/trees\/([0-9a-f]+)$/.exec(path);
+    if (folder !== null && own === undefined) {
+      const folders = new Set(['', ...Object.keys(all).flatMap((p) => p.split('/').slice(0, -1).map((_, i, parts) => `${parts.slice(0, i + 1).join('/')}/`))]);
+      const at = folder[1] === HEAD ? '' : [...folders].find((f) => blobId(f) === folder[1])!;
+      const tree = new Map<string, unknown>();
+      for (const [p, s] of Object.entries(all)) {
+        if (!p.startsWith(at)) continue;
+        const [name, ...rest] = p.slice(at.length).split('/') as [string, ...string[]];
+        tree.set(name, rest.length === 0 ? { path: name, type: 'blob', mode: '100644', sha: blobId(s) } : { path: name, type: 'tree', mode: '040000', sha: blobId(`${at}${name}/`) });
+      }
+      return { truncated: false, tree: [...tree.values()] };
     }
     const blob = /^git\/blobs\/(.+)$/.exec(path);
     if (blob !== null && !answers.some(([re]) => re.test(path))) {
@@ -116,7 +137,7 @@ function hub(files: Files = {}, answers: [RegExp, unknown][] = []): Hub {
 const PROJECT: Project = { root: '/nowhere', repo: 'o/r', defaultBranch: 'main', sha: HEAD };
 
 async function check(h: Hub, own: string | null = OWN): Promise<CheckLine[]> {
-  const lines = await checkProject(PROJECT, new GhCliClient(h.run, 'o/r'), h.run, NOW, own);
+  const lines = await checkProject(PROJECT, h.run, NOW, own);
   expect(h.writes).toEqual([]);
   return lines;
 }
@@ -142,7 +163,7 @@ describe('factory check: a healthy project', () => {
     expect([...new Set(lines.map((l) => l.group))]).toEqual(['Files', 'Settings', 'Sign-in', 'GitHub', 'Changes']);
     const files = Object.keys((JSON.parse(healthy['.factory/MANIFEST.json']!) as Manifest).files).length + 1;
     expect(lines.filter((l) => l.group === 'Files').map((l) => l.what)).toEqual([
-      `version ${FACTORY_VERSION}`, `${files} factory files are as the install left them`, 'the workflow runs the prelude.sh it was rendered with', 'the workflow matches factory.yaml',
+      `version ${FACTORY_VERSION}`, `${files} factory files are as the install left them`, 'prelude.sh matches the workflow', 'the workflow matches factory.yaml',
     ]);
   });
 
@@ -200,7 +221,7 @@ describe('factory check: files', () => {
   });
 
   it('a prelude.sh without the hash written in the workflow stops runs; ending newlines do not count', async () => {
-    const what = '.factory/prelude.sh is not the one the workflow was rendered with';
+    const what = '.factory/prelude.sh does not match the workflow';
     const lines = await check(hub({ '.factory/prelude.sh': 'other\n' }));
     expect(notOk(lines)).toContainEqual({ group: 'Files', mark: 'missing', what, fix: REINSTALL, stopsRuns: true });
     const more = await check(hub({ '.factory/prelude.sh': `${healthy['.factory/prelude.sh']!}\n\n` }));
@@ -218,6 +239,52 @@ describe('factory check: files', () => {
   ])('a workflow rendered for another %s setting stops runs', async (_name, from, to) => {
     const lines = await check(hub(yamlWith(from, to)));
     expect(lines).toContainEqual({ group: 'Files', mark: 'missing', what: 'the workflow was rendered for other sign-in or command settings than factory.yaml has', fix: 'in a clone of the project: factory install --target . (then commit what it changes)', stopsRuns: true });
+  });
+
+  it.each(['FACTORY_SIGN_IN', 'FACTORY_COMMANDS'])('a workflow without the %s lines stops runs', async (name) => {
+    const workflow = healthy[WORKFLOW]!.replace(new RegExp(`${name}: \\S+`, 'g'), '');
+    expect(workflow).not.toBe(healthy[WORKFLOW]);
+    const lines = await check(hub({ [WORKFLOW]: workflow }));
+    expect(lines).toContainEqual({ group: 'Files', mark: 'missing', what: 'the workflow was rendered for other sign-in or command settings than factory.yaml has', fix: REINSTALL, stopsRuns: true });
+    expect(lines.map((l) => l.what)).not.toContain('the workflow matches factory.yaml');
+  });
+
+  it('finds the files one folder at a time when GitHub cuts the list of the whole tree', async () => {
+    const h = hub({}, [[/recursive=1$/, { truncated: true, tree: [] }]]);
+    expect(notOk(await check(h))).toEqual([]);
+    expect(h.calls.filter((c) => c.includes('git/trees/')).length).toBeGreaterThan(1);
+  });
+
+  it('a project with a linked CLAUDE.md and .claude/skills is healthy, and a link is no file', async () => {
+    const files = project('linked', {}, (target) => {
+      writeFileSync(join(target, 'AGENTS.md'), '# Agents\n');
+      symlinkSync('AGENTS.md', join(target, 'CLAUDE.md'));
+      mkdirSync(join(target, '.agents', 'skills'), { recursive: true });
+      mkdirSync(join(target, '.claude'));
+      symlinkSync('../.agents/skills', join(target, '.claude', 'skills'));
+    });
+    expect(Object.keys(files).filter((f) => f === 'CLAUDE.md' || f.startsWith('.claude/skills'))).toEqual([]);
+    expect(Object.keys(files).filter((f) => f.startsWith('.agents/skills/')).length).toBeGreaterThan(0);
+    const links = { 'CLAUDE.md': 'AGENTS.md', '.claude/skills': '../.agents/skills' };
+    expect(notOk(await check(hub({}, [], files, links)))).toEqual([]);
+  });
+
+  it('a Copilot project is healthy', async () => {
+    const files = project('copilot', { harness: 'copilot' });
+    const lines = await check(hub({}, [[/^actions\/secrets/, [{ total_count: 1, secrets: [{ name: 'COPILOT_GITHUB_TOKEN' }] }]]], files));
+    expect(notOk(lines)).toEqual([]);
+    expect(lines).toContainEqual({ group: 'Sign-in', mark: 'ok', what: 'secret COPILOT_GITHUB_TOKEN (only its name can be checked)' });
+  });
+
+  it('a project with no agent in CI needs no secret, and says so', async () => {
+    const files = project('no-agent', {}, () => {});
+    const yaml = files['factory.yaml']!.replace(/^agents:\n(?:[ #].*\n)+/m, 'agents: []\nlocalHarnesses: [claude-code]\n');
+    expect(yaml).not.toBe(files['factory.yaml']);
+    writeFileSync(join(root, 'no-agent', 'factory.yaml'), yaml);
+    installFactory({ target: join(root, 'no-agent'), cliPath: join(root, 'factory.mjs'), registryPath: freshRegistry(root) });
+    const lines = await check(hub({}, [], walk(join(root, 'no-agent'))));
+    expect(lines.filter((l) => l.group === 'Sign-in')).toEqual([{ group: 'Sign-in', mark: 'ok', what: 'no agent runs in CI, so no secret is needed' }]);
+    expect(lines).toContainEqual({ group: 'Files', mark: 'ok', what: 'the workflow matches factory.yaml' });
   });
 
   it('does not judge the fingerprints of a project installed by another build', async () => {
@@ -240,6 +307,8 @@ describe('factory check: files', () => {
   });
 });
 
+const OTHER_FIX = "correct factory.yaml on main; your factory is another version, so check with the project's own: node .factory/factory.mjs validate-config";
+
 describe('factory check: settings', () => {
   const unknownSetting = (): Files => ({ 'factory.yaml': `${healthy['factory.yaml']!}newSetting: 1\n` });
 
@@ -254,7 +323,7 @@ describe('factory check: settings', () => {
 
   it('only warns about it when the versions differ', async () => {
     const lines = await check(hub({ ...unknownSetting(), ...manifestWith((m) => (m.factoryVersion = '99.0.0')) }));
-    expect(lines.filter((l) => l.group === 'Settings')).toEqual([{ group: 'Settings', mark: 'warning', what: 'factory.yaml: (root): Unrecognized key: "newSetting"', fix: 'your factory is another version than the project\'s, so this may be no problem' }]);
+    expect(lines.filter((l) => l.group === 'Settings')).toEqual([{ group: 'Settings', mark: 'warning', what: 'factory.yaml: (root): Unrecognized key: "newSetting"', fix: OTHER_FIX }]);
     expect(exitCode(lines)).toBe(0);
   });
 
@@ -269,7 +338,7 @@ describe('factory check: settings', () => {
     expect(line).toMatchObject({ mark: 'missing', stopsRuns: true, fix: 'correct factory.yaml on main' });
     expect(line.what).toMatch(/^thirdParty: \S+: reviewedAt is older than 180 days, re-review$/);
     const other = (await check(hub(old), sha256('another'))).find((l) => l.group === 'Settings')!;
-    expect(other.mark).toBe('warning');
+    expect(other).toEqual({ group: 'Settings', mark: 'warning', what: line.what, fix: OTHER_FIX });
   });
 
   it('the placeholder deploy command stops runs when a gate deploys, and only then', async () => {
@@ -282,7 +351,7 @@ describe('factory check: settings', () => {
 
   it('a codeHost.defaultBranch that is not GitHub\'s stops runs, also with another version', async () => {
     const lines = await check(hub(yamlWith(/defaultBranch: .*/, 'defaultBranch: "trunk"')), sha256('another'));
-    expect(lines).toContainEqual({ group: 'Settings', mark: 'missing', what: 'codeHost.defaultBranch is trunk, but the default branch on GitHub is main', fix: 'set codeHost.defaultBranch to main in factory.yaml on main', stopsRuns: true });
+    expect(lines).toContainEqual({ group: 'Settings', mark: 'missing', what: 'codeHost.defaultBranch is trunk, but the default branch on GitHub is main, so `factory run` stops', fix: 'set codeHost.defaultBranch to main in factory.yaml on main', stopsRuns: true });
   });
 });
 
@@ -301,7 +370,7 @@ describe('factory check: sign-in', () => {
   });
 
   it('secrets that cannot be read are unknown', async () => {
-    expect(await line([[/secrets/, { status: 403, message: 'Forbidden' }]])).toEqual({ group: 'Sign-in', mark: 'unknown', what: SECRET, fix: ASK });
+    expect(await line([[/secrets/, { status: 403, message: 'Forbidden' }]])).toEqual({ group: 'Sign-in', mark: 'unknown', what: SECRET, admin: true });
   });
 });
 
@@ -325,7 +394,7 @@ describe('factory check: GitHub', () => {
 
   it('warns when stale approvals are not dismissed', async () => {
     expect(await github([[/protection$/, { required_pull_request_reviews: { required_approving_review_count: 1 } }]])).toEqual([
-      { group: 'GitHub', mark: 'warning', what: 'main does not dismiss stale pull request approvals', fix: 'turn it on at https://github.com/o/r/settings/branches' },
+      { group: 'GitHub', mark: 'warning', what: 'approvals stay valid after new commits on main', fix: 'turn it on at https://github.com/o/r/settings/branches' },
     ]);
   });
 
@@ -333,7 +402,7 @@ describe('factory check: GitHub', () => {
 
   it('reads "Branch not protected" as no', async () => {
     expect(await github([unprotected])).toEqual([
-      { group: 'GitHub', mark: 'warning', what: 'main does not dismiss stale pull request approvals', fix: 'turn it on at https://github.com/o/r/settings/branches' },
+      { group: 'GitHub', mark: 'warning', what: 'approvals stay valid after new commits on main', fix: 'turn it on at https://github.com/o/r/settings/branches' },
       { group: 'GitHub', mark: 'warning', what: 'no pull request with approval is required on main', fix: 'turn it on at https://github.com/o/r/settings/branches' },
     ]);
   });
@@ -341,18 +410,31 @@ describe('factory check: GitHub', () => {
   it('is unknown when the protection may not be read (403, or a 404 that hides it), unless a ruleset answers', async () => {
     for (const status of [403, 404]) {
       expect(await github([[/protection$/, { status, message: 'Not Found' }]])).toEqual([
-        { group: 'GitHub', mark: 'unknown', what: 'whether main dismisses stale pull request approvals', fix: ASK },
-        { group: 'GitHub', mark: 'unknown', what: 'whether a pull request with approval is required on main', fix: ASK },
+        { group: 'GitHub', mark: 'unknown', what: 'whether main dismisses stale pull request approvals', admin: true },
+        { group: 'GitHub', mark: 'unknown', what: 'whether a pull request with approval is required on main', admin: true },
+        { group: 'GitHub', mark: 'unknown', what: "whether a code owner's approval is required on main", admin: true },
       ]);
     }
-    const rules = [[{ type: 'pull_request', parameters: { dismiss_stale_reviews_on_push: true, required_approving_review_count: 1 } }]];
-    expect(await github([[/protection$/, { status: 403, message: 'no' }], [/^rules/, rules]])).toEqual([]);
+    const rules = [[{ type: 'pull_request', parameters: { dismiss_stale_reviews_on_push: true, required_approving_review_count: 1, require_code_owner_review: true } }]];
+    expect((await github([[/protection$/, { status: 403, message: 'no' }], [/^rules/, rules]])).map((l) => l.what)).toEqual(['one code owner cannot approve their own pull request']);
   });
 
   const owners: [RegExp, unknown] = [/protection$/, { required_pull_request_reviews: { dismiss_stale_reviews: true, required_approving_review_count: 1, require_code_owner_reviews: true } }];
 
   it('warns when code-owner review is required and one person owns the factory files', async () => {
     expect(await github([owners])).toEqual([{ group: 'GitHub', mark: 'warning', what: 'one code owner cannot approve their own pull request', fix: 'add a second owner, or a team, to the factory lines of .github/CODEOWNERS' }]);
+  });
+
+  const two = (): string => healthy['.github/CODEOWNERS']!.replaceAll('@alice', '@alice @bob');
+
+  it('judges each factory path by itself, and the last matching rule wins', async () => {
+    const warned = ['one code owner cannot approve their own pull request'];
+    const whats = async (codeowners: string): Promise<string[]> => (await github([owners], { '.github/CODEOWNERS': codeowners })).map((l) => l.what);
+    for (const rule of ['/factory.yaml @alice', '*.yaml @alice', '/.claude/** @alice', '.github/ @a@example.com']) expect(await whats(`${two()}${rule}\n`), rule).toEqual(warned);
+    expect(await whats(`${healthy['.github/CODEOWNERS']!}* @alice @bob\n`)).toEqual([]);
+    // A rule for one file inside a factory folder is not the folder's.
+    expect(await whats(`${two()}/.claude/settings.json @alice\n/docs/guide/ @alice\n`)).toEqual([]);
+    expect(await whats('* @alice\n')).toEqual(warned);
   });
 
   it('does not warn for two owners or a team', async () => {
@@ -388,7 +470,7 @@ describe('factory check: open changes', () => {
   });
 
   it('is unknown when the list, or a branch, cannot be read', async () => {
-    const unknown = [{ group: 'Changes', mark: 'unknown', what: 'open factory changes', fix: ASK }];
+    const unknown = [{ group: 'Changes', mark: 'unknown', what: 'open factory changes: could not be read, try again' }];
     expect((await check(hub({}, [[/^pulls\?/, { status: 500, message: 'x' }]]))).filter((l) => l.group === 'Changes')).toEqual(unknown);
     expect((await check(hub({}, [[/^pulls\?/, [[pull(1, 'factory/a', 'old')]]], [/ref=old/, 'not json']]))).filter((l) => l.group === 'Changes')).toEqual(unknown);
   });
@@ -397,24 +479,47 @@ describe('factory check: open changes', () => {
 describe('factory check: what cannot be read', () => {
   const reads = /^(?!git\/)/;
   const failures: [string, unknown][] = [
-    ['403', { status: 403, message: 'Forbidden' }],
+    ['403', { status: 403, message: 'Resource not accessible by integration' }],
     ['network', { status: 0, message: 'connect refused' }],
+    ['rate limit', { status: 403, message: 'API rate limit exceeded' }],
     ['bad JSON', 'not json {'],
+    ['plan', { status: 403, message: 'Upgrade to GitHub Pro or make this repository public to enable this feature.' }],
   ];
+  const remoteOf = (lines: CheckLine[]): CheckLine[] => lines.filter((l) => l.group === 'Sign-in' || l.group === 'GitHub' || l.group === 'Changes');
 
-  it.each(failures)('%s: no ok line but those from files and factory.yaml, exit 0, and the admin line is last', async (_name, body) => {
+  it.each(failures)('%s: no ok line but those from files and factory.yaml, and exit 0', async (_name, body) => {
     const lines = await check(hub({}, [[reads, body]]));
-    const remote = lines.filter((l) => l.group === 'Sign-in' || l.group === 'GitHub' || l.group === 'Changes');
-    expect(remote.filter((l) => l.mark !== 'unknown')).toEqual([]);
+    expect(remoteOf(lines).filter((l) => l.mark !== 'unknown')).toEqual([]);
     expect(exitCode(lines)).toBe(0);
-    expect(render(lines, 'o/r').trimEnd().split('\n').at(-1)).toBe('Some things could not be read with your login: ask an admin to run factory check.');
+    expect(render(lines, 'o/r')).not.toMatch(/^ {19}/m);
+  });
+
+  it('403: the admin line is last, and no line repeats it', async () => {
+    const out = render(await check(hub({}, [[reads, failures[0]![1]]])), 'o/r');
+    expect(out.trimEnd().split('\n').at(-1)).toBe(FOOTER);
+    expect(out.match(/ask an admin/g)).toHaveLength(1);
+    expect(out).not.toContain('try again');
+  });
+
+  it.each(failures.slice(1, 4))('%s: each line says to try again, and no admin is named', async (_name, body) => {
+    const lines = await check(hub({}, [[reads, body]]));
+    for (const l of remoteOf(lines)) expect(l.what).toMatch(/: could not be read, try again$/);
+    expect(render(lines, 'o/r')).not.toContain('admin to run');
+  });
+
+  it("a plan limit says that GitHub's plan does not have it", async () => {
+    const lines = await check(hub({}, [[reads, failures[4]![1]]]));
+    for (const l of remoteOf(lines)) expect(l.what).toMatch(/: your GitHub plan does not have this for a private repository \(upgrade to GitHub Pro, or make it public\)$/);
+    expect(render(lines, 'o/r')).not.toContain('admin to run');
   });
 
   it('files that cannot be read are unknown, not a crash', async () => {
     for (const path of [/^git\/trees/, /^git\/blobs/]) {
-      const lines = await check(hub({}, [[path, { status: 500, message: 'x' }]]));
-      expect(lines.filter((l) => l.group === 'Files')).toEqual([{ group: 'Files', mark: 'unknown', what: 'the files of main could not be read', fix: ASK }]);
-      expect(lines.filter((l) => l.group === 'Settings')).toEqual([{ group: 'Settings', mark: 'unknown', what: 'factory.yaml: not checked, the files could not be read', fix: ASK }]);
+      for (const [status, files] of [[500, { what: 'the files of main: could not be read, try again' }], [403, { what: 'the files of main could not be read', admin: true }]] as const) {
+        const lines = await check(hub({}, [[path, { status, message: 'x' }]]));
+        expect(lines.filter((l) => l.group === 'Files')).toEqual([{ group: 'Files', mark: 'unknown', ...files }]);
+        expect(lines.filter((l) => l.group === 'Settings')).toEqual([{ group: 'Settings', mark: 'unknown', what: 'factory.yaml: not checked, the files could not be read', ...(status === 403 ? { admin: true } : {}) }]);
+      }
     }
   });
 

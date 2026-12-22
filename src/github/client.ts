@@ -820,7 +820,9 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
     const { stdout, exitCode } = await this.run('gh', ['api', `repos/${this.repo}/environments/${encodeURIComponent(name)}`]);
     if (exitCode !== 0) return { state: isNotFound(stdout) ? 'missing' : 'unreadable', reviewers: false };
     try {
-      return { state: 'ok', reviewers: hasReviewers(JSON.parse(stdout)) };
+      const environment = JSON.parse(stdout) as unknown;
+      if (typeof environment !== 'object' || environment === null) return { state: 'unreadable', reviewers: false };
+      return { state: 'ok', reviewers: hasReviewers(environment) };
     } catch {
       return { state: 'unreadable', reviewers: false };
     }

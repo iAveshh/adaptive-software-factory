@@ -326,6 +326,12 @@ describe('deploy approval label', () => {
 const rules = (...protection_rules: unknown[]): string => JSON.stringify({ name: 'staging', protection_rules });
 const reviewersRule = { type: 'required_reviewers', reviewers: [{ type: 'User', reviewer: { login: 'alice' } }] };
 
+describe('environmentState', () => {
+  it.each(['null', '"text"', '7', 'not json'])('an answer %s is unreadable, not ok', async (out) => {
+    expect(await new GhCliClient(fake(out).run, 'o/r').environmentState('staging')).toEqual({ state: 'unreadable', reviewers: false });
+  });
+});
+
 describe('environmentHasReviewers', () => {
   it('is true for a required_reviewers rule with a reviewer, and asks the environments endpoint', async () => {
     const { run, calls } = fake(rules({ type: 'wait_timer', wait_timer: 5 }, reviewersRule));

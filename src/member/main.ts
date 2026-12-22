@@ -9,7 +9,6 @@ import { main } from '../cli/main.js';
 import { spawnRunner } from '../cli/runner.js';
 import { plain } from '../cli/settings.js';
 import { SUBCOMMANDS } from '../cli/subcommands.js';
-import { GhCliClient } from '../github/client.js';
 import { FACTORY_VERSION } from '../version.js';
 import { exitCode, inspect, render } from './check.js';
 import { checkoutRoot, checkDefaultBranch, findProject, ProjectError, trustedFile, validRepo, type Runner } from './project.js';
@@ -100,7 +99,7 @@ async function check(argv: string[], cwd: string, run: Runner): Promise<number |
   }
   if (v.repo !== undefined && !validRepo(v.repo)) return undefined;
   const project = await findProject({ cwd, run, ...(v.repo === undefined ? {} : { repo: v.repo }) });
-  const { lines, projectVersion } = await inspect(project, new GhCliClient(run, project.repo), run, new Date());
+  const { lines, projectVersion } = await inspect(project, run, new Date());
   process.stdout.write(v.json === true ? `${JSON.stringify({ repo: project.repo, version: FACTORY_VERSION, projectVersion, lines }, null, 2)}\n` : render(lines, project.repo));
   return exitCode(lines);
 }

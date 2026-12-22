@@ -120,11 +120,12 @@ export async function trustedFile(p: Project, path: string, run: Runner): Promis
   const parts = path.split('/');
   let id = p.sha;
   for (const [i, part] of parts.entries()) {
-    const tree = await api(`repos/${p.repo}/git/trees/${id}`, p.repo, run) as { tree?: { path?: unknown; type?: unknown; mode?: unknown; sha?: unknown }[] } | undefined;
+    const tree = await api(`repos/${p.repo}/git/trees/${id}`, p.repo, run) as { tree?: { path?: unknown; type?: unknown; mode?: unknown; sha?: unknown }[]; truncated?: unknown } | undefined;
     if (!Array.isArray(tree?.tree)) throw new ProjectError(`could not read ${path} of ${p.repo}`);
     const last = i === parts.length - 1;
     // A link (mode 120000) is no file.
     const entry = tree.tree.find((e) => e.path === part && (last ? e.type === 'blob' && e.mode !== '120000' : e.type === 'tree'));
+    if (entry === undefined && tree.truncated === true) throw new ProjectError(`could not read ${path} of ${p.repo}: GitHub cut its list of files`);
     if (entry === undefined || typeof entry.sha !== 'string' || !OBJECT_ID.test(entry.sha)) return undefined;
     id = entry.sha;
   }

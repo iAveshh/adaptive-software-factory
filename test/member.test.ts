@@ -67,7 +67,7 @@ if (rest === 'branches/' + encodeURIComponent(branch)) return answer({ commit: {
 let m = /^git\\/matching-refs\\/(.+)$/.exec(rest);
 if (m) return answer(git('for-each-ref', '--format=%(refname)', 'refs/' + m[1]).toString().split('\\n').filter(Boolean).map((ref) => ({ ref })));
 m = /^git\\/trees\\/([0-9a-f]+)$/.exec(rest);
-if (m) return answer({ tree: git('ls-tree', m[1]).toString().split('\\n').filter(Boolean).map((l) => { const [head, name] = l.split('\\t'); const [mode, type, sha] = head.split(' '); return { path: name, mode, type, sha }; }) });
+if (m) return answer({ truncated: mode.cut === true, tree: git('ls-tree', m[1]).toString().split('\\n').filter(Boolean).map((l) => { const [head, name] = l.split('\\t'); const [mode, type, sha] = head.split(' '); return { path: name, mode, type, sha }; }) });
 m = /^git\\/blobs\\/([0-9a-f]+)$/.exec(rest);
 if (m) return answer({ encoding: 'base64', content: git('cat-file', 'blob', m[1]).toString('base64').replace(/.{60}/g, '$&\\n') });
 answer({ message: 'Not Found', status: '404' }, 1);
@@ -235,6 +235,10 @@ describe('findProject', () => {
     const p = await findProject({ cwd: t.work, repo: 'o/r', run: spawnRunner });
     expect((await trustedFile(p, 'a/b/c.txt', spawnRunner))?.toString()).toBe('trusted\n');
     for (const path of ['a/b/none', 'none/c.txt', 'a/b', 'a/b/c.txt/d']) expect(await trustedFile(p, path, spawnRunner), path).toBeUndefined();
+    // In a cut list, a file that is not found may still be there.
+    t.mode({ cut: true });
+    expect((await trustedFile(p, 'a/b/c.txt', spawnRunner))?.toString()).toBe('trusted\n');
+    await expect(trustedFile(p, 'a/b/none', spawnRunner)).rejects.toThrow('could not read a/b/none of o/r: GitHub cut its list of files');
     t.mode({ status: 500 });
     await expect(trustedFile(p, 'a/b/c.txt', spawnRunner)).rejects.toThrow('could not read o/r with gh');
   });
