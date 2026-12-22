@@ -1,23 +1,26 @@
 // Another version of the factory: its release is downloaded with the member's gh, checked, unpacked into a private
 // temporary folder and started. Nothing of the file is unpacked or started before its sha256 and its GitHub
-// attestation were both right. The sha256 comes from the same release, so the attestation is the proof.
+// attestation were both right. The sha256 comes from the same release, so the attestation is the proof. The file is
+// read once: what is hashed, attested and unpacked are those bytes.
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstatSync, mkdirSync, readFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { constants } from 'node:os';
 import { join } from 'node:path';
-import { findOnPath } from '../cli/runner.js';
 import { compareVersions } from '../harness/index.js';
 import { FACTORY_VERSION } from '../version.js';
 import { RELEASES } from './check.js';
 import { api, ProjectError, type Runner } from './project.js';
 import { tempFolder } from './temp.js';
+import { unpack } from './unpack.js';
 
 export const FACTORY_REPO = 'iAveshh/adaptive-software-factory';
 const SIGNER = `${FACTORY_REPO}/.github/workflows/release.yml`;
 /** The flags of `gh attestation verify` that are used; an older gh lacks the command or some of them. */
 const VERIFY_FLAGS = ['--repo', '--signer-workflow', '--source-ref', '--deny-self-hosted-runners'];
-const VERSION = /^\d+\.\d+\.\d+$/;
+/** `X.Y.Z`, with no leading zero. */
+export const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const PACKAGE = 'adaptive-software-factory';
 const NOTHING_RUN = 'so nothing of it was run';
 
 const noAccess = (): ProjectError => new ProjectError(`your login cannot read ${FACTORY_REPO}, where the releases are: ask for access to it`);
@@ -26,8 +29,13 @@ export interface Release { version: string; notes: string }
 
 /** The published releases, newest first; no draft and no pre-release. */
 async function releases(run: Runner): Promise<Release[]> {
-  const list = await api(`repos/${FACTORY_REPO}/releases?per_page=100`, FACTORY_REPO, run);
-  if (!Array.isArray(list)) throw noAccess();
+  const list: unknown[] = [];
+  for (let page = 1; ; page++) {
+    const more = await api(`repos/${FACTORY_REPO}/releases?per_page=100${page === 1 ? '' : `&page=${page}`}`, FACTORY_REPO, run);
+    if (!Array.isArray(more)) throw noAccess();
+    list.push(...more);
+    if (more.length < 100) break;
+  }
   return (list as { tag_name?: unknown; body?: unknown; draft?: unknown; prerelease?: unknown }[])
     .flatMap((r) => {
       const version = typeof r.tag_name === 'string' && r.tag_name.startsWith('v') ? r.tag_name.slice(1) : '';
@@ -45,29 +53,6 @@ export async function newestRelease(run: Runner): Promise<Release> {
 /** Every release from `from` (not included) to `to`, newest first. The notes are GitHub's text, not yet cleaned. */
 export async function releasesBetween(from: string, to: string, run: Runner): Promise<Release[]> {
   return (await releases(run)).filter((r) => compareVersions(r.version, from) > 0 && compareVersions(r.version, to) <= 0);
-}
-
-/** The tar of the system, by its absolute path: never one that lies in the folder we are in. */
-function tarPath(): string {
-  const found = process.platform === 'win32'
-    // Windows' own: another tar on PATH may take `C:` for the name of a computer.
-    ? join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'tar.exe')
-    : findOnPath('tar', process.env);
-  if (found === undefined) throw new ProjectError('tar is not installed');
-  return found;
-}
-
-/** Only plain files and folders under `package/`: nothing that could be written outside the folder it goes to. */
-async function onlyInside(tar: string, file: string, name: string, run: Runner): Promise<void> {
-  const names = await run(tar, ['-tzf', file]);
-  const types = await run(tar, ['-tvzf', file]);
-  if (names.exitCode !== 0 || types.exitCode !== 0) throw new ProjectError(`${name} could not be unpacked, ${NOTHING_RUN}`);
-  const lines = (s: string): string[] => s.split(/\r?\n/).filter((l) => l !== '');
-  const inside = (entry: string): boolean => entry.startsWith('package/') && !entry.includes('\\') && !entry.split('/').includes('..');
-  // The first letter of a long listing is the kind of entry: a link is `l` or `h`.
-  if (!lines(names.stdout).every(inside) || !lines(types.stdout).every((l) => /^[-d]/.test(l))) {
-    throw new ProjectError(`${name} holds a file that could be written outside its folder, ${NOTHING_RUN}`);
-  }
 }
 
 const isFile = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false })?.isFile() === true;
@@ -93,28 +78,29 @@ async function into(dir: string, version: string, run: Runner): Promise<string> 
   for (const path of [file, `${file}.sha256`]) {
     if (!isFile(path)) throw new ProjectError(`release ${tag} has no file ${path.slice(download.length + 1)}, ${NOTHING_RUN}`);
   }
-  const hash = createHash('sha256').update(readFileSync(file)).digest('hex');
-  // As sha256sum writes it: the sum, two spaces (or a space and `*`), the name.
-  const sums = readFileSync(`${file}.sha256`, 'utf8').split(/\r?\n/);
-  if (!sums.includes(`${hash}  ${name}`) && !sums.includes(`${hash} *${name}`)) throw new ProjectError(`${name} does not have the sha256 of release ${tag}, ${NOTHING_RUN}`);
-  const proof = await run('gh', ['attestation', 'verify', file, '--repo', FACTORY_REPO, '--signer-workflow', SIGNER, '--source-ref', `refs/tags/${tag}`, '--deny-self-hosted-runners']);
+  const bytes = readFileSync(file);
+  const hash = createHash('sha256').update(bytes).digest('hex');
+  // One line, as sha256sum writes it: the sum, two spaces (or a space and `*`), the name.
+  const sums = readFileSync(`${file}.sha256`, 'utf8').split(/\r?\n/).filter((l) => l !== '');
+  if (sums.length !== 1 || (sums[0] !== `${hash}  ${name}` && sums[0] !== `${hash} *${name}`)) throw new ProjectError(`${name} does not have the sha256 of release ${tag}, ${NOTHING_RUN}`);
+  // gh reads a file of its own with exactly the bytes that were hashed.
+  const checked = join(dir, name);
+  writeFileSync(checked, bytes, { mode: 0o600 });
+  const proof = await run('gh', ['attestation', 'verify', checked, '--repo', FACTORY_REPO, '--signer-workflow', SIGNER, '--source-ref', `refs/tags/${tag}`, '--deny-self-hosted-runners']);
   if (proof.exitCode !== 0) throw new ProjectError(`gh could not confirm that the release workflow of ${FACTORY_REPO} built ${name}, ${NOTHING_RUN}`);
 
-  // The same file that was checked: it lies in a folder that no other user can open.
-  const tar = tarPath();
-  await onlyInside(tar, file, name, run);
   const out = join(dir, 'unpacked');
-  mkdirSync(out);
-  if ((await run(tar, ['-xzf', file, '-C', out])).exitCode !== 0) throw new ProjectError(`${name} could not be unpacked, ${NOTHING_RUN}`);
+  const why = unpack(bytes, out);
+  if (why !== undefined) throw new ProjectError(`${name} ${why}, ${NOTHING_RUN}`);
   const entry = join(out, 'package', 'dist', 'factory-member.mjs');
   const manifest = join(out, 'package', 'package.json');
-  let holds: unknown;
+  let holds: { name?: unknown; version?: unknown } | null;
   try {
-    holds = (JSON.parse(readFileSync(manifest, 'utf8')) as { version?: unknown } | null)?.version;
+    holds = JSON.parse(readFileSync(manifest, 'utf8')) as typeof holds;
   } catch {
-    holds = undefined;
+    holds = null;
   }
-  if (holds !== version || !isFile(entry)) throw new ProjectError(`${name} does not hold factory ${version}, ${NOTHING_RUN}`);
+  if (holds?.name !== PACKAGE || holds.version !== version || !isFile(entry)) throw new ProjectError(`${name} does not hold factory ${version}, ${NOTHING_RUN}`);
   return entry;
 }
 
@@ -166,16 +152,20 @@ export function start(file: string, args: string[], cwd: string, env: Record<str
 export async function runRelease(version: string, argv: string[], cwd: string, run: Runner): Promise<number> {
   // A program that was started for another version never starts one itself, so this cannot go round.
   if (process.env['FACTORY_HANDED_OVER'] === '1') {
-    throw new ProjectError(`this is factory ${FACTORY_VERSION}, already started to do this for factory ${version}, and it is not that version: npm install -g ${RELEASES}/v${version}/factory-${version}.tgz, then run this again`);
+    throw new ProjectError(`this is factory ${FACTORY_VERSION}, and FACTORY_HANDED_OVER=1 says it was already started to do this for factory ${version}, which it is not: npm install -g ${RELEASES}/v${version}/factory-${version}.tgz, then run this again (if you set FACTORY_HANDED_OVER yourself, unset it)`);
   }
   process.stderr.write(`getting factory ${version}: it is checked, then it runs this command\n`);
   const release = await fetched(version, run);
+  // Ctrl-\ reaches the program by itself, as Ctrl-C does; this process stays, to remove the folder.
+  const stay = (): void => {};
   try {
     const done = start(release.entry, argv, cwd, { FACTORY_HANDED_OVER: '1' });
     // From here `start` answers the signals: it passes them on, and the folder is removed when the program ends.
+    process.on('SIGQUIT', stay);
     release.unhook();
     return await done;
   } finally {
+    process.off('SIGQUIT', stay);
     release.remove();
   }
 }

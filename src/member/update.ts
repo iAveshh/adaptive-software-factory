@@ -12,7 +12,7 @@ import { FACTORY_VERSION } from '../version.js';
 import { INSTALL, MANIFEST, manifestOf, WORKFLOW } from './check.js';
 import { findProject, ProjectError, trustedFile, validRepo, WrongUse, type Project } from './project.js';
 import { cloneDefault, needWorkflowScope, openPull, propose, type Clone } from './propose.js';
-import { newestRelease, releasesBetween, runRelease, type Release } from './release.js';
+import { newestRelease, releasesBetween, runRelease, VERSION, type Release } from './release.js';
 import { checkReplace, code, cut, fenced, judge, openChanges, render, yamlOf, type Rendered } from './rewrite.js';
 import { FIRST_WITH_COMMANDS } from './set.js';
 
@@ -246,7 +246,7 @@ export async function update(argv: string[], cwd: string, run: FullRunner, deps:
   }
   const v = parsed.values;
   if (v.repo !== undefined && !validRepo(v.repo)) return undefined;
-  if (v.version !== undefined && !/^\d+\.\d+\.\d+$/.test(v.version)) throw new WrongUse(`--version takes a version such as ${FACTORY_VERSION}`);
+  if (v.version !== undefined && !VERSION.test(v.version)) throw new WrongUse(`--version takes a version such as ${FACTORY_VERSION}`);
   checkReplace(v.replace ?? []);
   const o: Options = { replace: v.replace ?? [], dryRun: v['dry-run'] === true, handedOver: process.env['FACTORY_HANDED_OVER'] === '1', ...(v.owner === undefined ? {} : { owner: v.owner }) };
   const find = (): Promise<Project> => findProject({ cwd, run, ...(v.repo === undefined ? {} : { repo: v.repo }) });
@@ -259,6 +259,11 @@ export async function update(argv: string[], cwd: string, run: FullRunner, deps:
     if (compareVersions(from, target) > 0 && v['allow-older'] !== true) {
       throw new ProjectError(`${p.repo} has factory ${from}, which is newer than ${target}, so nothing was changed: add --allow-older to go back to ${target}`);
     }
+    // Only that version can compare the files, so yours asks for no download to do it.
+    if (from === target && target !== FACTORY_VERSION) {
+      say(`${p.repo} already has factory ${target}: there is nothing to update`);
+      return 0;
+    }
     if (!o.dryRun) {
       const pull = await openPull(p, `factory-update/${target}`, run);
       if (pull !== undefined) {
@@ -268,9 +273,8 @@ export async function update(argv: string[], cwd: string, run: FullRunner, deps:
       await needWorkflowScope(run);
     }
     if (target !== FACTORY_VERSION) {
-      if (from !== target) announce(p.repo, from, target, await notesBetween(from, target, run));
-      const why = from === target ? `${p.repo} already has factory ${target}, and only that version can check its files` : `Factory ${target} does this update itself`;
-      say(`${why} (yours is ${FACTORY_VERSION}). It is downloaded, checked, and then runs on this computer with your GitHub login.`);
+      announce(p.repo, from, target, await notesBetween(from, target, run));
+      say(`Factory ${target} does this update itself (yours is ${FACTORY_VERSION}). It is downloaded, checked, and then runs on this computer with your GitHub login.`);
       if (v.yes !== true) {
         const yes = await (deps.ask ?? askTerminal)(`Download and use factory ${target}? [y/N] `);
         if (yes === undefined) throw new WrongUse(`there is no terminal to ask on: add --yes to download and use factory ${target}`);

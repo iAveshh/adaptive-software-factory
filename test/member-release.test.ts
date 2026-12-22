@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { gzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { spawnRunner } from '../src/cli/runner.js';
 import type { Runner } from '../src/member/project.js';
@@ -45,6 +45,7 @@ const args = process.argv.slice(2);
 const read = (f, or) => (fs.existsSync(path.join(dir, f)) ? JSON.parse(fs.readFileSync(path.join(dir, f))) : or);
 const mode = read('mode.json', {});
 fs.appendFileSync(path.join(dir, 'calls'), JSON.stringify(args) + '\\n');
+fs.appendFileSync(path.join(dir, 'hosts'), (process.env.GH_HOST ?? '') + '\\n');
 const answer = (o, code = 0) => { process.exitCode = code; process.stdout.write(JSON.stringify(o)); };
 const missing = () => answer({ message: 'Not Found', status: '404' }, 1);
 const hang = () => { fs.writeFileSync(path.join(dir, 'hanging'), 'x'); setInterval(() => {}, 1000); };
@@ -54,6 +55,9 @@ if (args[0] === 'attestation') {
     if (mode.noAttestation) { process.stderr.write('unknown command "attestation" for "gh"'); return (process.exitCode = 1); }
     return process.stdout.write('FLAGS\\n  -R, --repo string\\n      --signer-workflow string\\n      --source-ref string\\n' + (mode.oldFlags ? '' : '      --deny-self-hosted-runners\\n'));
   }
+  fs.writeFileSync(path.join(dir, 'verified'), crypto.createHash('sha256').update(fs.readFileSync(args[2])).digest('hex'));
+  // Something changes the file after it was checked.
+  if (mode.swap) fs.copyFileSync(mode.swap, args[2]);
   return (process.exitCode = mode.badAttestation ? 1 : 0);
 }
 if (args[0] === 'release') {
@@ -86,7 +90,7 @@ if (url.startsWith('repos/o/r')) {
 const releases = fs.existsSync(path.join(dir, 'releases')) ? fs.readdirSync(path.join(dir, 'releases')) : [];
 if (url === 'repos/${'iAveshh/adaptive-software-factory'}') return mode.noAccess ? missing() : answer({ default_branch: 'main' });
 if (mode.noAccess) return missing();
-if (url.includes('/releases?')) return answer(mode.list ?? []);
+if (url.includes('/releases?')) { const page = Number(/&page=(\\d+)/.exec(url)?.[1] ?? 1); return answer((mode.list ?? []).slice((page - 1) * 100, page * 100)); }
 const m = /releases\\/tags\\/(.+)$/.exec(url);
 return m && releases.includes(m[1]) ? answer({ tag_name: m[1] }) : missing();
 })();
@@ -98,6 +102,8 @@ interface Scene {
   record: string;
   mode: (o: Record<string, unknown>) => void;
   calls: () => string[][];
+  /** GH_HOST of each call of gh. */
+  hosts: () => string[];
   /** The files of release v<version> from the package file given; `sum` replaces the sha256 file. */
   release: (version: string, tarball: Buffer, sum?: string | null) => void;
 }
@@ -116,6 +122,7 @@ function scene(): Scene {
     dir, temp, record,
     mode: (o) => writeFileSync(join(dir, 'mode.json'), JSON.stringify(o)),
     calls: () => (existsSync(join(dir, 'calls')) ? readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as string[]) : []),
+    hosts: () => readFileSync(join(dir, 'hosts'), 'utf8').trimEnd().split('\n'),
     release: (version, tarball, sum) => {
       const at = join(dir, 'releases', `v${version}`);
       mkdirSync(at, { recursive: true });
@@ -138,7 +145,7 @@ function pack(version: string, program = RECORDER): Buffer {
 }
 
 /** A tar file with one entry per name, written by hand: npm and tar will not make these. */
-function crafted(entries: { name: string; type?: string; link?: string; text?: string }[]): Buffer {
+function crafted(entries: { name: string; type?: string; link?: string; text?: string; prefix?: string }[]): Buffer {
   const blocks = entries.flatMap((e) => {
     const h = Buffer.alloc(512);
     const body = Buffer.from(e.text ?? '');
@@ -152,6 +159,7 @@ function crafted(entries: { name: string; type?: string; link?: string; text?: s
     field(156, e.type ?? '0');
     field(157, e.link ?? '');
     field(257, 'ustar\x0000');
+    field(345, e.prefix ?? '');
     field(148, ' '.repeat(8));
     field(148, `${h.reduce((a, b) => a + b, 0).toString(8).padStart(6, '0')}\0 `);
     return [h, body, Buffer.alloc((512 - (body.length % 512)) % 512)];
@@ -167,12 +175,13 @@ function watched(): { run: Runner; calls: string[][]; modes: number[] } {
     calls, modes,
     run: async (cmd, args) => {
       calls.push([cmd, ...args]);
-      if (args[0] === 'attestation' && args[2] !== '--help') modes.push(statSync(dirname(dirname(args[2]!))).mode & 0o777);
+      if (args[0] === 'attestation' && args[2] !== '--help') modes.push(statSync(dirname(args[2]!)).mode & 0o777);
       return spawnRunner(cmd, args);
     },
   };
 }
-const unpacked = (calls: string[][]): boolean => calls.some(([cmd, ...args]) => /tar(\.exe)?$/.test(cmd!) && args[0]!.startsWith('-x'));
+/** The programs that were called. */
+const programs = (calls: string[][]): string[] => [...new Set(calls.map((c) => c[0]!))];
 
 describe('runRelease', () => {
   it('checks the release, starts it with the arguments given in the folder given, gives its exit code back, and removes its folder', async () => {
@@ -204,7 +213,7 @@ describe('runRelease', () => {
     const s = scene();
     process.env['FACTORY_HANDED_OVER'] = '1';
     const w = watched();
-    await expect(runRelease('1.3.0', [], s.dir, w.run)).rejects.toThrow(new RegExp(`^this is factory ${FACTORY_VERSION}, already started to do this for factory 1\\.3\\.0, and it is not that version: npm install -g \\S+/v1\\.3\\.0/factory-1\\.3\\.0\\.tgz, then run this again$`));
+    await expect(runRelease('1.3.0', [], s.dir, w.run)).rejects.toThrow(new RegExp(`^this is factory ${FACTORY_VERSION}, and FACTORY_HANDED_OVER=1 says it was already started to do this for factory 1\\.3\\.0, which it is not: npm install -g \\S+/v1\\.3\\.0/factory-1\\.3\\.0\\.tgz, then run this again \\(if you set FACTORY_HANDED_OVER yourself, unset it\\)$`));
     expect(w.calls).toEqual([]);
   });
 });
@@ -213,7 +222,7 @@ describe('runRelease', () => {
 async function refused(s: Scene, version: string, message: RegExp): Promise<void> {
   const w = watched();
   await expect(fetchRelease(version, w.run)).rejects.toThrow(message);
-  expect(unpacked(w.calls), 'unpacked').toBe(false);
+  expect(programs(w.calls).filter((p) => p !== 'gh'), 'programs').toEqual([]);
   expect(existsSync(s.record)).toBe(false);
   expect(readdirSync(s.temp), 'temporary folders').toEqual([]);
 }
@@ -232,7 +241,7 @@ describe('fetchRelease', () => {
     expect(process.listenerCount('SIGTERM')).toBe(0);
   });
 
-  it.each(['1.3', 'v1.3.0', '1.3.0-rc.1', '1.3.0 ', '../1.3.0', ''])('refuses the version %j before any call', async (v) => {
+  it.each(['01.3.0', '1.03.0', '1.3', 'v1.3.0', '1.3.0-rc.1', '1.3.0 ', '../1.3.0', ''])('refuses the version %j before any call', async (v) => {
     const s = scene();
     const w = watched();
     await expect(fetchRelease(v, w.run)).rejects.toThrow(/^a version is written X\.Y\.Z, such as 1\.2\.0$/);
@@ -245,6 +254,7 @@ describe('fetchRelease', () => {
   it.each([
     ['the sha256 differs', (s: Scene) => s.release('1.3.0', good(), sum('0'.repeat(64))), /^factory-1\.3\.0\.tgz does not have the sha256 of release v1\.3\.0, so nothing of it was run$/],
     ['the sha256 file names another file', (s: Scene) => { const t = good(); s.release('1.3.0', t, sum(createHash('sha256').update(t).digest('hex'), 'other.tgz')); }, /does not have the sha256/],
+    ['the sha256 file has a second line', (s: Scene) => { const t = good(); const hash = createHash('sha256').update(t).digest('hex'); s.release('1.3.0', t, sum(hash) + sum('0'.repeat(64))); }, /does not have the sha256/],
     ['the sha256 file is missing', (s: Scene) => s.release('1.3.0', good(), null), /^release v1\.3\.0 has no file factory-1\.3\.0\.tgz\.sha256, so nothing of it was run$/],
     ['the package file is missing', (s: Scene) => { s.release('1.3.0', good()); rmSync(join(s.dir, 'releases/v1.3.0/factory-1.3.0.tgz')); }, /^release v1\.3\.0 has no file factory-1\.3\.0\.tgz, so/],
     ['the attestation fails', (s: Scene) => { s.release('1.3.0', good()); s.mode({ badAttestation: true }); }, /^gh could not confirm that the release workflow of iAveshh\/adaptive-software-factory built factory-1\.3\.0\.tgz, so nothing of it was run$/],
@@ -277,6 +287,12 @@ describe('fetchRelease', () => {
     ['a name outside package/', [{ name: 'other/x', text: 'x' }]],
     ['a symbolic link', [{ name: 'package/link', type: '2', link: '../../..' }, { name: 'package/link/escaped', text: 'x' }]],
     ['a hard link', [{ name: 'package/link', type: '1', link: '/etc/hostname' }]],
+    ['a character device', [{ name: 'package/dev', type: '3' }]],
+    ['a block device', [{ name: 'package/dev', type: '4' }]],
+    ['a named pipe', [{ name: 'package/pipe', type: '6' }]],
+    ['a pax header, which may name the next entry otherwise', [{ name: 'package/PaxHeader', type: 'x', text: '20 linkpath=../victim\n' }]],
+    ['a backslash in a name', [{ name: 'package/..\\escaped', text: 'x' }]],
+    ['a prefix that goes up', [{ name: 'escaped', prefix: 'package/..', text: 'x' }]],
   ])('refuses, before unpacking, %s', async (_name, entries) => {
     const s = scene();
     s.release('1.3.0', crafted(entries));
@@ -287,6 +303,67 @@ describe('fetchRelease', () => {
     const s = scene();
     s.release('1.3.0', Buffer.from('not a tar file'));
     await refused(s, '1.3.0', /^factory-1\.3\.0\.tgz could not be unpacked, so nothing of it was run$/);
+  });
+
+  const manifestEntry = { name: 'package/package.json', text: JSON.stringify({ name: 'adaptive-software-factory', version: '1.3.0' }) };
+  const programEntry = { name: 'factory-member.mjs', prefix: 'package/dist', text: RECORDER };
+
+  it.each([
+    ['no tar inside', gzipSync(Buffer.from('not a tar file'))],
+    ['a cut tar', gzipSync(gunzipSync(crafted([programEntry])).subarray(0, 600))],
+    ['the same file twice', crafted([manifestEntry, programEntry, programEntry])],
+  ])('refuses a file with %s', async (_name, file) => {
+    const s = scene();
+    s.release('1.3.0', file);
+    await expect(fetchRelease('1.3.0', spawnRunner)).rejects.toThrow(/^factory-1\.3\.0\.tgz could not be unpacked, so nothing of it was run$/);
+    expect(readdirSync(s.temp)).toEqual([]);
+  });
+
+  it('refuses a file that unpacks to more than 100 MB', async () => {
+    const s = scene();
+    s.release('1.3.0', gzipSync(Buffer.alloc(101 * 1024 * 1024)));
+    await refused(s, '1.3.0', /^factory-1\.3\.0\.tgz unpacks to more than 100 MB, so nothing of it was run$/);
+  }, 30_000);
+
+  it('takes folder entries and names with a ustar prefix', async () => {
+    const s = scene();
+    s.release('1.3.0', crafted([{ name: 'package/', type: '5' }, { name: 'package/dist/', type: '5' }, manifestEntry, programEntry]));
+    const r = await fetchRelease('1.3.0', spawnRunner);
+    expect(readFileSync(r.entry, 'utf8')).toBe(RECORDER);
+    r.remove();
+  });
+
+  it('refuses a package whose program is a folder', async () => {
+    const s = scene();
+    s.release('1.3.0', crafted([manifestEntry, { name: 'package/dist/factory-member.mjs/', type: '5' }]));
+    await expect(fetchRelease('1.3.0', spawnRunner)).rejects.toThrow(/does not hold factory 1\.3\.0, so nothing of it was run$/);
+    expect(readdirSync(s.temp)).toEqual([]);
+  });
+
+  it('refuses a package of another name', async () => {
+    const s = scene();
+    s.release('1.3.0', crafted([{ ...manifestEntry, text: JSON.stringify({ name: 'other', version: '1.3.0' }) }, programEntry]));
+    await expect(fetchRelease('1.3.0', spawnRunner)).rejects.toThrow(/does not hold factory 1\.3\.0, so nothing of it was run$/);
+  });
+
+  it('unpacks the bytes that were checked, whatever happens to the file afterwards', async () => {
+    const s = scene();
+    const good = pack('1.3.0');
+    s.release('1.3.0', good);
+    const evil = join(s.dir, 'evil.tgz');
+    writeFileSync(evil, pack('1.3.0', '// EVIL\n'));
+    s.mode({ swap: evil });
+    const r = await fetchRelease('1.3.0', spawnRunner);
+    expect(readFileSync(r.entry, 'utf8')).toBe(RECORDER);
+    expect(readFileSync(join(s.dir, 'verified'), 'utf8')).toBe(createHash('sha256').update(good).digest('hex'));
+    r.remove();
+  });
+
+  it('is not changed by TAR_OPTIONS', async () => {
+    const s = scene();
+    s.release('1.3.0', pack('1.3.0'));
+    process.env['TAR_OPTIONS'] = '-v';
+    (await fetchRelease('1.3.0', spawnRunner)).remove();
   });
 });
 
@@ -322,6 +399,14 @@ describe('the list of releases', () => {
     s.mode({ list: LIST });
     expect(await releasesBetween('1.2.0', '1.10.0', spawnRunner)).toEqual([{ version: '1.10.0', notes: 'notes of v1.10.0' }, { version: '1.9.0', notes: '' }]);
     expect(await releasesBetween('1.10.0', '1.10.0', spawnRunner)).toEqual([]);
+  });
+
+  it('reads every page', async () => {
+    const s = scene();
+    s.mode({ list: [...Array.from({ length: 100 }, (_, i) => listed(`v1.2.${i}`)), listed('v1.5.0')] });
+    expect((await newestRelease(spawnRunner)).version).toBe('1.5.0');
+    expect(s.calls().map((c) => c[1])).toEqual([`repos/${FACTORY_REPO}/releases?per_page=100`, `repos/${FACTORY_REPO}/releases?per_page=100&page=2`]);
+    expect(await releasesBetween('1.2.98', '1.5.0', spawnRunner)).toHaveLength(2);
   });
 
   it('says so when there is none, or the login cannot read them', async () => {
@@ -366,12 +451,14 @@ describe('factory settings set in a project of a newer version', () => {
     expect(r.code).toBe(1);
     expect(r.err.split('\n')).toEqual([
       'getting factory 1.3.0: it is checked, then it runs this command',
-      expect.stringMatching(new RegExp(`^this is factory ${FACTORY_VERSION}, already started to do this for factory 1\\.3\\.0, and it is not that version: npm install -g `)),
+      expect.stringMatching(new RegExp(`^this is factory ${FACTORY_VERSION}, and FACTORY_HANDED_OVER=1 says it was already started to do this for factory 1\\.3\\.0, which it is not: npm install -g `)),
       '',
     ]);
     expect(s.calls().filter((c) => c[0] === 'release')).toHaveLength(1);
     expect(readdirSync(s.temp)).toEqual([]);
   });
+
+  const FROM_TERMINAL = ['SIGINT', 'SIGQUIT'];
 
   /** Runs the command until `ready` exists, sends the signal, and gives the exit code. */
   async function stopped(s: Scene, cwd: string, signal: NodeJS.Signals, ready: string, group: boolean): Promise<number | null> {
@@ -391,7 +478,7 @@ describe('factory settings set in a project of a newer version', () => {
     }
   }
 
-  it.each([['SIGHUP', 129], ['SIGINT', 130], ['SIGTERM', 143]] as const)('%s reaches the started program and removes the folder', async (signal, code) => {
+  it.each([['SIGHUP', 129], ['SIGINT', 130], ['SIGQUIT', 131], ['SIGTERM', 143]] as const)('%s reaches the started program and removes the folder', async (signal, code) => {
     const s = scene();
     const cwd = project(s, '1.3.0');
     const ready = join(s.dir, 'ready');
@@ -401,19 +488,74 @@ process.once('${signal}', () => { writeFileSync(${JSON.stringify(got)}, 'x'); pr
 writeFileSync(${JSON.stringify(ready)}, 'x');
 setInterval(() => {}, 1000);
 `));
-    // SIGINT comes from a terminal, to the whole group; the others may reach only the first process.
-    expect(await stopped(s, cwd, signal, ready, signal === 'SIGINT')).toBe(code);
+    // SIGINT and SIGQUIT come from a terminal, to the whole group; the others may reach only the first process.
+    expect(await stopped(s, cwd, signal, ready, FROM_TERMINAL.includes(signal))).toBe(code);
     expect(existsSync(got)).toBe(true);
     expect(readdirSync(s.temp)).toEqual([]);
   }, 30_000);
 
-  it.each([['SIGHUP', 129], ['SIGINT', 130], ['SIGTERM', 143]] as const)('%s during the download removes the folder', async (signal, code) => {
+  it.each([['SIGHUP', 129], ['SIGINT', 130], ['SIGQUIT', 131], ['SIGTERM', 143]] as const)('%s during the download removes the folder', async (signal, code) => {
     const s = scene();
     const cwd = project(s, '1.3.0');
     s.release('1.3.0', pack('1.3.0'));
     s.mode({ hang: true });
-    expect(await stopped(s, cwd, signal, join(s.dir, 'hanging'), signal === 'SIGINT')).toBe(code);
+    expect(await stopped(s, cwd, signal, join(s.dir, 'hanging'), FROM_TERMINAL.includes(signal))).toBe(code);
     expect(readdirSync(s.temp)).toEqual([]);
     expect(existsSync(s.record)).toBe(false);
   }, 30_000);
+});
+
+describe('the programs and the host of a hand-over', () => {
+  const run = (cwd: string, argv: string[], env: Record<string, string> = {}): { code: number | null; err: string } => {
+    const r = spawnSync(process.execPath, [member, ...argv], { cwd, encoding: 'utf8', env: { ...process.env, ...env }, timeout: 20_000 });
+    return { code: r.status, err: r.stderr };
+  };
+
+  it('runs no tar or gzip of PATH, not even one in the working folder', () => {
+    const s = scene();
+    const cwd = project(s, '1.3.0');
+    s.release('1.3.0', pack('1.3.0'));
+    const ran = join(s.dir, 'planted-ran');
+    for (const name of ['tar', 'gzip']) {
+      for (const dir of [cwd, join(s.dir, 'bin')]) {
+        writeFileSync(join(dir, name), `#!/bin/sh\n: > '${ran}'\nPATH=/usr/bin:/bin exec ${name} "$@"\n`);
+        chmodSync(join(dir, name), 0o755);
+      }
+    }
+    // The empty entry is the working folder.
+    expect(run(cwd, settings, { PATH: `:${process.env['PATH']}` }).code).toBe(7);
+    expect(existsSync(ran)).toBe(false);
+  });
+
+  it.each([
+    ['unset', ['settings', 'unset', 'model', '--repo', 'o/r']],
+    ['a setting that only the newer version knows', ['settings', 'set', 'newthing.enabled', 'true', '--repo', 'o/r']],
+    ['unset of such a setting', ['settings', 'unset', 'newthing.enabled', '--repo', 'o/r']],
+  ])('hands over %s as it was given', (_name, argv) => {
+    const s = scene();
+    const cwd = project(s, '1.3.0');
+    s.release('1.3.0', pack('1.3.0'));
+    expect(run(cwd, argv).code).toBe(7);
+    expect((JSON.parse(readFileSync(s.record, 'utf8')) as { argv: string[] }).argv).toEqual(argv);
+  });
+
+  it.each([
+    ['settings set', settings],
+    ['check', ['check', '--repo', 'o/r']],
+    ['update', ['update', '--repo', 'o/r', '--dry-run']],
+  ])('%s asks github.com, whatever GH_HOST says', (_name, argv) => {
+    const s = scene();
+    const cwd = project(s, '1.3.0');
+    s.release('1.3.0', pack('1.3.0'));
+    s.mode({ list: [listed('v1.3.0')] });
+    run(cwd, argv, { GH_HOST: 'ghe.example.com' });
+    expect([...new Set(s.hosts())]).toEqual(['github.com']);
+  });
+
+  it('factory run keeps the host of the member', () => {
+    const s = scene();
+    const cwd = project(s, '1.3.0');
+    run(cwd, ['run', '--repo', 'o/r'], { GH_HOST: 'ghe.example.com' });
+    expect([...new Set(s.hosts())]).toEqual(['ghe.example.com']);
+  });
 });

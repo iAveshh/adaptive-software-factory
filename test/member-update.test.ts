@@ -544,14 +544,23 @@ writeFileSync(process.env.RECORD, JSON.stringify({ argv: process.argv.slice(2), 
     expect(s.posted().body).toContain('## What is new');
   });
 
-  it('a project that already has the newest release says why that release is still needed', async () => {
+  it('a project that already has the target version: says so, and asks for no download', async () => {
     const s = released();
     manifest((m) => (m['factoryVersion'] = NEXT))(s.work);
     git(s.work, 'commit', '-qam', 'newer');
     git(s.work, 'push', '-q', s.origin, 'main');
-    const r = await update(s, [], { ask: false });
-    expect(r.out).toContain(`o/r already has factory ${NEXT}, and only that version can check its files (yours is ${FACTORY_VERSION}).`);
-    expect(r.out).not.toContain('->');
+    for (const args of [[], ['--version', NEXT, '--yes'], ['--dry-run']]) {
+      const r = await update(s, args);
+      expect(r).toMatchObject({ code: 0, out: `o/r already has factory ${NEXT}: there is nothing to update\n`, err: '', asked: [] });
+    }
+    expect(s.calls()).not.toContain('release download');
+    expect(s.record()).toBeUndefined();
+    expect(s.branches()).toEqual(['main']);
+  });
+
+  it('refuses a --version with a leading zero', async () => {
+    const s = scene();
+    refused(s, await update(s, ['--version', '01.2.0']), 2, /--version takes a version such as/);
   });
 
   it('reads the project again once when the default branch moved', async () => {

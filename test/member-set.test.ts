@@ -260,14 +260,10 @@ describe('factory settings set', () => {
     expect(s.posted().body).toContain('Warnings:\n\n```\nmodel: claude-sonnet-5-6 does not reach CI');
   });
 
+  // Usage and secrets are refused before any call. Names and values are judged after the project is read: a newer
+  // project has its own version do that.
   it.each([
-    [['set', 'nothing', 'x'], 2, /there is no setting `nothing`; did you mean \S+, \S+ or \S+\?/],
-    [['set', 'modle', 'x'], 2, /did you mean model, /],
-    [['set', 'model'], 2, /model has no value/],
-    [['set', 'model', 'a', 'model', 'b'], 2, /name model once/],
-    [['set', 'reviewers', '[a'], 2, /the value of reviewers is not valid YAML/],
     [['set'], 2, /usage: factory settings set/],
-    [['set', 'model', 'x', '--replace', 'README.md'], 2, /--replace takes one of/],
     [['set', 'deploy.command', 'deploy --token ghp_abcdefghijklmnopqrstuvwxyz123456'], 1, /looks like a secret/],
   ] as const)('refuses %j before anything is read', async (args, code, message) => {
     const s = scene();
@@ -275,6 +271,18 @@ describe('factory settings set', () => {
     refused(s, r, code, message);
     expect(r.err).not.toContain('ghp_');
     expect(s.calls()).toBe('');
+  });
+
+  it.each([
+    [['set', 'nothing', 'x'], /there is no setting `nothing`; did you mean \S+, \S+ or \S+\?/],
+    [['set', 'modle', 'x'], /did you mean model, /],
+    [['set', 'model'], /model has no value/],
+    [['set', 'model', 'a', 'model', 'b'], /name model once/],
+    [['set', 'reviewers', '[a'], /the value of reviewers is not valid YAML/],
+    [['set', 'model', 'x', '--replace', 'README.md'], /--replace takes one of/],
+  ] as const)('refuses %j before anything is cloned', async (args, message) => {
+    const s = scene();
+    refused(s, await factory(s, [...args]), 2, message);
   });
 
   it('refuses without the workflow permission when a workflow file will change', async () => {
@@ -907,5 +915,44 @@ describe('factory settings set in a project of another factory', () => {
   it('refuses a project without an install', async () => {
     const s = scene((d) => rmSync(join(d, MANIFEST)));
     refused(s, await factory(s, ['set', 'model', 'claude-sonnet-5-6']), 1, /no readable \.factory\/MANIFEST\.json/);
+  });
+});
+
+describe('factory settings set: attributes and secrets', () => {
+  /** A second commit on the default branch with this .gitattributes. */
+  const attributes = (s: Scene, text: string): void => {
+    writeFileSync(join(s.work, '.gitattributes'), text);
+    git(s.work, 'add', '.gitattributes');
+    git(s.work, 'commit', '-qm', 'attributes');
+    git(s.work, 'push', '-q', s.origin, 'main');
+  };
+  /** The file of a branch, byte for byte. */
+  const blob = (s: Scene, ref: string): string => spawnSync('git', ['--git-dir', s.origin, 'cat-file', 'blob', `${ref}:factory.yaml`], { encoding: 'utf8' }).stdout;
+
+  it.each([
+    ['ident', 'factory.yaml ident\n'],
+    ['working-tree-encoding', 'factory.yaml working-tree-encoding=UTF-16\n'],
+    ['a filter', 'factory.yaml filter=shout\n'],
+  ])('commits factory.yaml as git stores it, whatever %s says', async (_name, text) => {
+    // `ident` would cut what stands between the dollar signs when the file is committed.
+    const s = scene((d) => writeFileSync(join(d, 'factory.yaml'), `# $Id: mine $\n${readFileSync(join(d, 'factory.yaml'), 'utf8')}`));
+    attributes(s, text);
+    writeFileSync(s.global, '[filter "shout"]\n\tclean = tr a-z A-Z\n\tsmudge = tr A-Z a-z\n\trequired = true\n');
+    const r = await factory(s, ['set', 'model', 'claude-sonnet-5-6']);
+    expect(r.code, r.err).toBe(0);
+    expect(blob(s, added(s))).toBe(`${blob(s, 'main')}model: claude-sonnet-5-6\n`);
+  });
+
+  const TOKEN_LIKE = `ghp_${'a1B2'.repeat(9)}`;
+  it.each([
+    [['set', 'newthing.token', TOKEN_LIKE]],
+    [['set', 'newthing.list', `["g\\u0068p_${'a1B2'.repeat(9)}"]`]],
+    [['set', 'newthing.enabled', 'true', 'other', TOKEN_LIKE]],
+  ])('refuses a secret of a setting it does not know before any call, and does not repeat it (%#)', async (argv) => {
+    const s = scene();
+    const r = await factory(s, argv);
+    refused(s, r, 1, /looks like a secret/);
+    expect(r.err).not.toContain('a1B2a1B2');
+    expect(s.calls()).toBe('');
   });
 });

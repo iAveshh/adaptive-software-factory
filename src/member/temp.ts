@@ -5,7 +5,7 @@ import { constants, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stopRunning } from '../cli/runner.js';
 
-const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'] as const;
 
 /** `unhook` leaves the signals to the caller; `remove` removes the folder too. */
 export function tempFolder(): { dir: string; unhook(): void; remove(): void } {

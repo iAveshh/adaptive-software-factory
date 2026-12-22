@@ -111,6 +111,9 @@ export async function memberMain(argv: string[], deps: Partial<Omit<Deps, 'run'>
       process.stdout.write(`${FACTORY_VERSION}\n`);
       return 0;
     }
+    // The factory and its releases are on github.com, whatever host this member's gh is set to. Every gh call of these
+    // commands, and what they start, gets it from here; `run` keeps the member's own.
+    if (command === 'check' || command === 'settings' || command === 'update') process.env['GH_HOST'] = 'github.com';
     // The factory would take the last one, not the one checked here.
     if (command === 'run') return rest.filter(isRepo).length > 1 ? usage('give --repo once') : await runTrusted(rest, cwd, run);
     if (command === 'check') return await check(rest, cwd, run) ?? usage(CHECK_USAGE);

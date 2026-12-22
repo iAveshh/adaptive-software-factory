@@ -54,7 +54,9 @@ export interface Deps {
   registry?: string;
 }
 
-interface Change { name: string; entry: Setting; typed: string | undefined; value: unknown }
+/** A name and, for `set`, the text of its value, as they were typed. */
+interface Word { name: string; typed: string | undefined }
+interface Change extends Word { entry: Setting; value: unknown }
 
 /** The setting names, as a person types one. */
 const NAMES = SETTINGS.map((s) => s.path.replaceAll('[]', '[0]'));
@@ -74,16 +76,30 @@ const nearest = (name: string): string => {
   return `${a}, ${b} or ${c}`;
 };
 
-interface Args { repo?: string; replace: string[]; dryRun: boolean; changes: Change[] }
+interface Args { repo?: string; replace: string[]; dryRun: boolean; words: Word[] }
 
 const isSecret = (s: string): boolean => shownProblem(s) !== plain(s);
 /** A secret in any string of a parsed value, keys too. */
 const holdsSecret = (v: unknown): boolean =>
   typeof v === 'string' ? isSecret(v) : typeof v === 'object' && v !== null && Object.entries(v).some(([k, x]) => isSecret(k) || holdsSecret(x));
 
-/** Only the three options are options: a value may start with a dash. */
+const secretValue = (name: string): ProjectError => new ProjectError(`the value of ${plain(name)} looks like a secret, and secrets do not belong in factory.yaml: set it with gh secret set`);
+
+/** A secret in the value as YAML reads it, where escapes may hide what the text does not show. */
+function hidesSecret(typed: string): boolean {
+  try {
+    return holdsSecret(parseYaml(typed));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The options and the words, and no secret among them. What the names and values mean is not judged here: a newer
+ * project may have settings that yours does not know. Only the three options are options: a value may start with a dash.
+ */
 function parseArgs(argv: string[], unset: boolean): Args {
-  const out: Args = { replace: [], dryRun: false, changes: [] };
+  const out: Args = { replace: [], dryRun: false, words: [] };
   const words: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
@@ -102,7 +118,6 @@ function parseArgs(argv: string[], unset: boolean): Args {
     } else words.push(a);
   }
   if (words.length === 0) throw new WrongUse(SET_USAGE);
-  checkReplace(out.replace);
   for (let i = 0; i < words.length; i += unset ? 1 : 2) {
     const name = words[i]!;
     const typed = unset ? undefined : words[i + 1];
@@ -110,11 +125,20 @@ function parseArgs(argv: string[], unset: boolean): Args {
     if (isSecret(name) || (segmentsOf(name) ?? []).some((s) => isSecret(String(s)))) {
       throw new ProjectError('a setting name looks like a secret, and secrets do not belong in factory.yaml: set it with gh secret set');
     }
-    const secretValue = (): ProjectError => new ProjectError(`the value of ${plain(name)} looks like a secret, and secrets do not belong in factory.yaml: set it with gh secret set`);
-    if (typed !== undefined && isSecret(typed)) throw secretValue();
+    if (typed !== undefined && (isSecret(typed) || hidesSecret(typed))) throw secretValue(name);
+    if (name === '--help' || name === '-h') throw new WrongUse(SET_USAGE);
+    out.words.push({ name, typed });
+  }
+  return out;
+}
+
+/** The changes, by what this version knows of names and values. */
+function changesOf(words: Word[], unset: boolean): Change[] {
+  const changes: Change[] = [];
+  for (const { name, typed } of words) {
     const entry = catalogEntry(name);
-    if (entry === undefined) throw new WrongUse(name === '--help' || name === '-h' ? SET_USAGE : `there is no setting \`${shownProblem(name.slice(0, 100))}\`; did you mean ${nearest(name.slice(0, 100))}?`);
-    if (out.changes.some((c) => c.name === name)) throw new WrongUse(`name ${name} once`);
+    if (entry === undefined) throw new WrongUse(`there is no setting \`${shownProblem(name.slice(0, 100))}\`; did you mean ${nearest(name.slice(0, 100))}?`);
+    if (changes.some((c) => c.name === name)) throw new WrongUse(`name ${name} once`);
     if (!unset && typed === undefined) throw new WrongUse(`${name} has no value: ${SET_USAGE}`);
     let value: unknown;
     try {
@@ -122,11 +146,11 @@ function parseArgs(argv: string[], unset: boolean): Args {
     } catch (e) {
       throw new WrongUse((e as Error).message);
     }
-    // YAML escapes may hide in the typed text what the value then holds.
-    if (holdsSecret(value)) throw secretValue();
-    out.changes.push({ name, entry, typed, value });
+    // As the setting's own type reads it.
+    if (holdsSecret(value)) throw secretValue(name);
+    changes.push({ name, entry, typed, value });
   }
-  return out;
+  return changes;
 }
 
 /** The new factory.yaml. */
@@ -160,6 +184,7 @@ function needsRender(entry: Setting, configs: unknown[]): boolean {
 }
 
 interface Plan {
+  changes: Change[];
   render: boolean;
   /** Undefined when nothing changes. */
   text: string | undefined;
@@ -258,7 +283,7 @@ function notValid(changes: Change[], before: unknown, after: unknown, added: str
 }
 
 /** Reads the default branch and checks the change. */
-async function plan(p: Project, a: Args, d: Deps, now: Date): Promise<Plan | { release: string }> {
+async function plan(p: Project, a: Args, unset: boolean, d: Deps, now: Date): Promise<Plan | { release: string }> {
   const read = async (path: string): Promise<string | undefined> => (await trustedFile(p, path, d.run))?.toString('utf8');
   const yaml = await read('factory.yaml');
   if (yaml === undefined) throw new ProjectError(`${p.repo} has no factory.yaml file on ${p.defaultBranch} (a link is not followed): install the factory first`);
@@ -266,25 +291,27 @@ async function plan(p: Project, a: Args, d: Deps, now: Date): Promise<Plan | { r
   if (manifest === undefined) throw new ProjectError(`${p.repo} has no readable ${MANIFEST} on ${p.defaultBranch}: install the factory first`);
   const by = doer(p.repo, manifest, ownCliHash(d.cli ?? ownCli()));
   if (typeof by === 'object') return by;
+  checkReplace(a.replace);
+  const changes = changesOf(a.words, unset);
   const old = by === '1.1.0';
   // First the edit: it says best what is wrong with a file it cannot read.
-  const text = apply(yaml, a.changes);
+  const text = apply(yaml, changes);
   const before = yamlOf(yaml);
   const after = yamlOf(text);
-  if (isDeepStrictEqual(before, after)) return { render: false, text: undefined, before, after, warnings: [], reach: [] };
+  if (isDeepStrictEqual(before, after)) return { changes, render: false, text: undefined, before, after, warnings: [], reach: [] };
   const pin = old ? V1_1_0.claudeCode : undefined;
   const had = judge(yaml, now, pin);
   const next = judge(text, now, pin);
   const added = next.problems.filter((x) => !had.problems.includes(x));
-  if (added.length > 0) throw new ProjectError(notValid(a.changes, before, after, added));
-  const render = a.changes.some((c) => needsRender(c.entry, [before, after]));
+  if (added.length > 0) throw new ProjectError(notValid(changes, before, after, added));
+  const render = changes.some((c) => needsRender(c.entry, [before, after]));
   if (old) {
-    const no = a.changes.filter((c) => !V1_1_0.settings.includes(c.entry.path));
+    const no = changes.filter((c) => !V1_1_0.settings.includes(c.entry.path));
     if (render || no.length > 0) throw new ProjectError(`${p.repo} has factory ${manifest.factoryVersion}, and this change needs more than factory.yaml: run \`factory update\` first`);
   }
   if (!render && a.replace.length > 0) throw new WrongUse('--replace has no use here: this change does not write the workflow again');
-  const reach = a.changes.some((c) => MODEL_SETTINGS.includes(c.entry.path)) ? alsoReached(had.cfg, next.cfg) : [];
-  return { render, text, before, after, warnings: next.cfg === undefined ? [] : modelWarnings(next.cfg), reach };
+  const reach = changes.some((c) => MODEL_SETTINGS.includes(c.entry.path)) ? alsoReached(had.cfg, next.cfg) : [];
+  return { changes, render, text, before, after, warnings: next.cfg === undefined ? [] : modelWarnings(next.cfg), reach };
 }
 
 // ---------- the pull request ----------
@@ -295,21 +322,21 @@ const valueOf = (data: unknown, name: string, max = MAX_SHOWN): string => {
 };
 
 /** The text of the pull request: names, values and warnings are cut further until GitHub takes it. */
-function body(a: Args, pl: Plan, files: string[], warnings: string[], open: number | undefined): string {
+function body(pl: Plan, files: string[], warnings: string[], open: number | undefined): string {
   for (let max = MAX_SHOWN; max >= 100; max = Math.floor(max / 2)) {
-    const text = bodyOf(a, pl, files, warnings, open, max);
+    const text = bodyOf(pl, files, warnings, open, max);
     if (text.length <= MAX_BODY) return text;
   }
   throw new ProjectError('too many settings for one pull request: change fewer at once');
 }
 
-function bodyOf(a: Args, pl: Plan, files: string[], warnings: string[], open: number | undefined, max: number): string {
+function bodyOf(pl: Plan, files: string[], warnings: string[], open: number | undefined, max: number): string {
   const named = (c: Change): string => code(cut(plain(c.name), max));
-  const unsafe = a.changes.filter((c) => c.entry.safe !== true);
+  const unsafe = pl.changes.filter((c) => c.entry.safe !== true);
   const lines = unsafe.length === 0 ? [] : [`**This can lower a protection:** ${unsafe.map(named).join(', ')}`, ''];
   if (pl.reach.length > 0) lines.push(`**${sentence(pl.reach)}**`, '');
-  lines.push(`\`factory settings ${a.changes[0]!.typed === undefined ? 'unset' : 'set'}\` changes \`factory.yaml\`.`, '');
-  for (const c of a.changes) {
+  lines.push(`\`factory settings ${pl.changes[0]!.typed === undefined ? 'unset' : 'set'}\` changes \`factory.yaml\`.`, '');
+  for (const c of pl.changes) {
     lines.push(`- ${named(c)}: ${c.entry.what}`, `  - Old: ${code(valueOf(pl.before, c.name, max))}`, `  - New: ${code(valueOf(pl.after, c.name, max))}`);
   }
   lines.push('', pl.render
@@ -342,15 +369,15 @@ export async function changeSettings(argv: string[], unset: boolean, d: Deps, no
   // The default branch may move between reading it and cloning it: then once more.
   for (let attempt = 0; attempt < 2; attempt++) {
     const p = await find();
-    const pl = await plan(p, a, d, now);
+    const pl = await plan(p, a, unset, d, now);
     // Another version renders only its own files, so it does the whole command.
     if ('release' in pl) return runRelease(pl.release, ['settings', unset ? 'unset' : 'set', ...argv], d.cwd, d.run);
     if (pl.text === undefined) {
-      say(`nothing to change: ${a.changes.map((c) => `${plain(c.name)} is ${valueOf(pl.before, c.name)}`).join(', ')}`);
+      say(`nothing to change: ${pl.changes.map((c) => `${plain(c.name)} is ${valueOf(pl.before, c.name)}`).join(', ')}`);
       return 0;
     }
-    const names = a.changes.map((c) => c.name);
-    const id = createHash('sha256').update(JSON.stringify([p.sha, a.changes.map((c) => [c.name, c.typed ?? null])])).digest('hex').slice(0, 8);
+    const names = pl.changes.map((c) => c.name);
+    const id = createHash('sha256').update(JSON.stringify([p.sha, pl.changes.map((c) => [c.name, c.typed ?? null])])).digest('hex').slice(0, 8);
     const branch = `factory-settings/${slug(names)}-${id}`;
     if (!a.dryRun) {
       const pull = await openPull(p, branch, d.run);
@@ -366,14 +393,14 @@ export async function changeSettings(argv: string[], unset: boolean, d: Deps, no
       const config = join(c.dir, 'factory.yaml');
       if (!lstatSync(config).isFile()) throw new ProjectError('factory.yaml is a link, which is not followed');
       const old = readFileSync(config, 'utf8');
-      writeFileSync(config, apply(old, a.changes));
+      writeFileSync(config, apply(old, pl.changes));
       // The diff of a hand-edited file is made with the old factory.yaml: it holds the edits, not what the setting changes.
       const rendered = pl.render
         ? await render(c, a.replace, d, now, { verb: 'change', tooOld: `your factory ${FACTORY_VERSION} is too old to write the workflow: run \`factory update\``, beforeDiff: () => writeFileSync(config, old) })
         : { files: [], warnings: [] };
       const files = [...new Set(['factory.yaml', ...rendered.files])];
       const warnings = [...pl.warnings, ...rendered.warnings];
-      for (const x of a.changes) say(`${plain(x.name)}: ${valueOf(pl.before, x.name)} -> ${valueOf(pl.after, x.name)}`);
+      for (const x of pl.changes) say(`${plain(x.name)}: ${valueOf(pl.before, x.name)} -> ${valueOf(pl.after, x.name)}`);
       if (pl.reach.length > 0) say(sentence(pl.reach));
       for (const w of warnings) process.stderr.write(`warning: ${shownProblem(w)}\n`);
       if (a.dryRun) {
@@ -381,7 +408,7 @@ export async function changeSettings(argv: string[], unset: boolean, d: Deps, no
         say('--dry-run: nothing was pushed, and no pull request was opened');
         return 0;
       }
-      const text = body(a, pl, files, warnings, pl.render ? await openChanges(p, d.run) : undefined);
+      const text = body(pl, files, warnings, pl.render ? await openChanges(p, d.run) : undefined);
       const url = await propose(p, c, { branch, title: titleOf(unset ? 'unset' : 'set', names), body: text, files }, d.run);
       const number = /\/(\d+)$/.exec(url)?.[1];
       say(`Opened pull request${number === undefined ? '' : ` #${number}`}: ${url}`);

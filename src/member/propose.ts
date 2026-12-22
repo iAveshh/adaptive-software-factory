@@ -15,9 +15,10 @@ export const WORKFLOW_ADVICE = 'your GitHub login may not change workflow files:
 const OTHER_REPOSITORY = Object.fromEntries(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_COMMON_DIR', 'GIT_NAMESPACE'].map((n) => [n, undefined]));
 /**
  * Over the project's .gitattributes: files are checked out and committed byte for byte as git stores them. Line endings
- * turned into CRLF would look like an edit by hand to the installer.
+ * turned into CRLF would look like an edit by hand to the installer, and a filter (git-lfs) would commit a pointer
+ * whose object no hook uploads.
  */
-const AS_STORED = '* -text -ident !working-tree-encoding\n';
+const AS_STORED = '* -text -ident !filter !working-tree-encoding\n';
 
 const lastLine = (s: string): string => plain(s.trim().split('\n').filter((l) => !l.startsWith('hint:')).pop() ?? '');
 
