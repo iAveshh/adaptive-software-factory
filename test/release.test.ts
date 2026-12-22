@@ -54,6 +54,13 @@ describe('release-check', () => {
     for (const actionPins of ['{}', '{"reviewedAt":"soon"}']) expect(problems({ actionPins }), actionPins).toHaveLength(1);
   });
 
+  it('refuses a review dated in the future', () => {
+    // NOW is 2026-12-22.
+    expect(problems({ actionPins: '{"reviewedAt":"2026-12-22"}' })).toEqual([]);
+    expect(problems({ actionPins: '{"reviewedAt":"2026-12-23"}' })).toEqual([expect.stringContaining('core/action-pins.json')]);
+    expect(problems({ registry: '[{"name":"zod","version":"4.0.0","reviewedAt":"2027-01-01"}]' })).toEqual([expect.stringContaining('zod@4.0.0')]);
+  });
+
   it('gives the change list section of the version', () => {
     expect(releaseNotes(files().changelog, '1.2.0')).toBe('- a\n\n### Needs your attention\n\n- b\n');
   });
@@ -71,8 +78,8 @@ describe('release-check', () => {
   });
 });
 
-interface Step { id?: string; uses?: string; run?: string; with?: Record<string, unknown>; env?: Record<string, string> }
-interface Job { needs?: string; permissions: Record<string, string>; steps: Step[] }
+interface Step { if?: unknown; 'continue-on-error'?: unknown; id?: string; uses?: string; run?: string; with?: Record<string, unknown>; env?: Record<string, string> }
+interface Job { if?: unknown; 'continue-on-error'?: unknown; needs?: string; permissions: Record<string, string>; steps: Step[] }
 const wf = parse(readFileSync('.github/workflows/release.yml', 'utf8')) as { on: unknown; permissions: unknown; defaults: unknown; jobs: { build: Job; publish: Job } };
 const { build, publish } = wf.jobs;
 const step = (job: Job, id: string): Step => {
@@ -85,6 +92,13 @@ const uses = (job: Job, action: string): Step => job.steps.find((s) => s.uses?.s
 describe('the release workflow', () => {
   it('runs only when a version tag is pushed', () => {
     expect(wf.on).toEqual({ push: { tags: ['v*'] } });
+  });
+
+  it('skips no step and goes on after no failure', () => {
+    for (const x of [build, publish, ...build.steps, ...publish.steps]) {
+      expect(x).not.toHaveProperty('if');
+      expect(x).not.toHaveProperty('continue-on-error');
+    }
   });
 
   it('pins every action to a commit', () => {

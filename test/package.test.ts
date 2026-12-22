@@ -44,6 +44,11 @@ describe('npm pack', () => {
     expect(paths.filter((p) => ['test/', 'docs/', 'src/', 'acceptance/', '.env', 'node_modules'].some((part) => p.includes(part)))).toEqual([]);
   });
 
+  it('has no dependencies, so an install of the file fetches nothing', () => {
+    const pkg = JSON.parse(run('tar', ['-xzOf', tarball, 'package/package.json'], tmp)) as Record<string, unknown>;
+    for (const k of ['dependencies', 'optionalDependencies', 'peerDependencies', 'bundleDependencies']) expect(pkg[k], k).toBeUndefined();
+  });
+
   it('installs from the unpacked file, outside the repository and with no node_modules', () => {
     const unpacked = join(tmp, 'unpacked');
     mkdirSync(unpacked);

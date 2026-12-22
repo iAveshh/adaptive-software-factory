@@ -40,7 +40,7 @@ export function releaseProblems(tag, files, now) {
   for (const [what, reviewedAt] of reviews) {
     const age = Math.floor((now.getTime() - Date.parse(`${reviewedAt}T00:00:00Z`)) / DAY_MS);
     // A date that does not parse gives NaN, which is refused too.
-    if (!(age <= MAX_REVIEW_AGE_DAYS)) problems.push(`${what}: reviewedAt ${reviewedAt ?? 'is missing'} is not a date of the last ${MAX_REVIEW_AGE_DAYS} days, review it again`);
+    if (!(age >= 0 && age <= MAX_REVIEW_AGE_DAYS)) problems.push(`${what}: reviewedAt ${reviewedAt ?? 'is missing'} is not a date of the last ${MAX_REVIEW_AGE_DAYS} days, review it again`);
   }
   return problems;
 }
