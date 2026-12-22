@@ -131,7 +131,7 @@ The package is not published to npm (`private: true`). Pack it from a clean chec
 factory install --target <client-repo>
 ```
 
-The client and the harness are read from `factory.yaml`, and the owner from `.factory/MANIFEST.json` and the managed CODEOWNERS block. A `--harness` or `--client` that differs from `factory.yaml` is refused. With `agents: []` the harness is the one of the last install. The install stops, and writes nothing, when the block is broken, names two owners, or names another owner than the manifest: pass `--owner`. A first install needs `--harness` and `--client`.
+The client and the harness are read from `factory.yaml`, and the owner from `.factory/MANIFEST.json` and the managed CODEOWNERS block. A `--harness` or `--client` that differs from `factory.yaml` is refused. With `agents: []` the harness is the one of the last install when `localHarnesses` still lists it, else the first of `localHarnesses`. The install stops, and writes nothing, when the block names two owners, has a line without an owner, or names another owner than the manifest: pass `--owner`. When a marker of the block is missing or doubled, `--owner` is not enough: fix the markers by hand (or remove the block), then re-run with `--owner`. A first install needs `--harness` and `--client`.
 
 Other flags: `--pins <file.json|shipped>` (your own action SHA pins, see below; optional), `--default-branch main`, `--cli <path>` (default `dist/factory.mjs`), `--core <dir>`, `--registry <path>`, `--force`. Each path is printed as `written`, `unchanged` or `skipped`; warnings go to stderr. Exit 1 means refusal (stale registry, unimplemented harness such as `cursor`, missing bundle, invalid `.claude/settings.json`, symlinked path, ...) and nothing is written.
 

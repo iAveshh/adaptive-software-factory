@@ -386,6 +386,15 @@ function onlyManagedBlock(text: string): boolean {
   return at[0] >= 0 && at[1] > at[0] && lines.every((l, i) => l === '' || (i >= at[0] && i <= at[1]));
 }
 
+/** The one owner of the text's factory block; undefined when there is none or the block cannot be read. */
+function ownerOfBlock(text: string | undefined): string | undefined {
+  try {
+    return remembered(undefined, text).owner;
+  } catch {
+    return undefined;
+  }
+}
+
 /** What the project's other CODEOWNERS files lose because GitHub reads only `used`. */
 function codeownersWarnings(root: string, used: string, usedText: string | undefined): string[] {
   const later = CODEOWNERS_PATHS.slice((CODEOWNERS_PATHS as readonly string[]).indexOf(used) + 1).filter((p) => codeownersAt(root, p) !== undefined);
@@ -962,6 +971,11 @@ export function installFactory(opts: InstallOptions): InstallResult {
     }
   } else {
     result.warnings.push('no --owner given: no CODEOWNERS written, protected paths (.factory, .claude, workflows, factory.yaml, harness customisation dirs) rely on the workflow guard alone; add CODEOWNERS and require code-owner review');
+    // Named, never adopted: GitHub no longer reads that block, so its owner may be out of date.
+    for (const p of CODEOWNERS_PATHS.filter((c) => c !== coPath)) {
+      const old = ownerOfBlock(codeownersText(root, p));
+      if (old !== undefined) result.warnings.push(`${p}: holds a factory block that names ${old}, but GitHub reads only ${coPath}, so it is not in force and its owner was not taken; re-run the install with --owner ${old} if that is still right`);
+    }
   }
 
   // Decide skip/write per op (local-edit detection for managed files), then build the manifest.
@@ -1003,8 +1017,8 @@ export function installFactory(opts: InstallOptions): InstallResult {
     result.warnings.push(`${keptPair[0]} was left as is (local edits) but ${keptPair[0] === wfPath ? PRELUDE_PATH : wfPath} was not: the workflow runs ${PRELUDE_PATH} only when it has the hash the workflow was rendered with, so every factory run would stop; re-run with --force`);
   }
   const wfKept = decided.some((d) => d.op.path === wfPath && d.action === 'skip');
-  // A kept file was not rendered now: what was written last (or, for an install made before this, what it holds) stays.
-  const writtenPins = wfKept ? last.writtenPins ?? inFile : pins;
+  // A kept file was not rendered now. The SHAs it holds are recorded as seen, so none counts as changed a second time.
+  const writtenPins = wfKept ? { ...last.writtenPins, ...inFile } : pins;
   const manifest: Manifest = { factoryVersion: FACTORY_VERSION, harness, cliSha256: cliHash, files,
     ...(isObj(workflowActions) ? { workflowActions: workflowActions as Record<string, string> } : {}),
     ...(owner === undefined ? {} : { owner }),
@@ -1022,8 +1036,12 @@ export function installFactory(opts: InstallOptions): InstallResult {
   for (const [ref, sha] of Object.entries(own)) {
     if (!(Object.values(PINNED_ACTIONS) as string[]).includes(ref)) {
       result.warnings.push(`.factory/MANIFEST.json: your pin of ${ref} (${sha}) is for a ref this release does not use; it is kept there, and --pins shipped drops it`);
-    } else if (!wfKept && (given === undefined || given === 'shipped' || given[ref] === undefined)) {
-      result.warnings.push(`${wfPath}: the pinned version of ${actionRef(ref)[0]} (${sha}) was kept; --pins shipped takes the reviewed ones (--pins <file.json> sets others)`);
+    } else if (given === undefined || given === 'shipped' || given[ref] === undefined) {
+      const name = actionRef(ref)[0];
+      if (!wfKept) result.warnings.push(`${wfPath}: the pinned version of ${name} (${sha}) was kept; --pins shipped takes the reviewed ones (--pins <file.json> sets others)`);
+      // A kept file takes other pins only when it is written again.
+      else if (inFile[ref] === sha) result.warnings.push(`${wfPath}: the pinned version of ${name} (${sha}) was kept; --pins shipped with --force, which overwrites local edits, takes the reviewed ones`);
+      else result.warnings.push(`${wfPath}: your pin of ${name} (${sha}) is remembered, but the file was left as is; --force, which overwrites local edits, writes it (with --pins shipped, the reviewed ones)`);
     }
   }
   const stillTags = actionsOnTags(wfKept ? wfExisting! : wfText);

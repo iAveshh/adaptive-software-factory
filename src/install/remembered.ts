@@ -20,8 +20,9 @@ function blockOwner(text: string, path: string): string | undefined {
   const at = (marker: string): number[] => lines.flatMap((l, i) => (l === marker ? [i] : []));
   const [begins, ends] = [at(BEGIN_HASH), at(END_HASH)];
   if (begins.length === 0 && ends.length === 0) return undefined;
-  const stop = (why: string): Error => new Error(`${path}: ${why}, so the install cannot tell the owner; fix the block by hand or pass --owner`);
-  if (begins.length !== 1 || ends.length !== 1 || ends[0]! < begins[0]!) throw stop('the adaptive-factory block is broken (it needs one BEGIN followed by one END marker)');
+  const stop = (why: string, way = 'fix the block by hand or pass --owner'): Error => new Error(`${path}: ${why}, so the install cannot tell the owner; ${way}`);
+  // --owner alone does not help here: the install cannot replace a block whose markers it cannot read.
+  if (begins.length !== 1 || ends.length !== 1 || ends[0]! < begins[0]!) throw stop('the adaptive-factory block is broken (it needs one BEGIN followed by one END marker)', 'fix the markers by hand (or remove the block), then re-run with --owner');
   const owners = new Set(lines.slice(begins[0]! + 1, ends[0]).filter((l) => l !== '' && !l.startsWith('#')).map((l) => l.replace(/^\S+\s*/, '')));
   if (owners.has('')) throw stop('a line of the adaptive-factory block has no owner');
   if (owners.size > 1) throw stop(`the adaptive-factory block names more than one owner (${[...owners].join(', ')})`);

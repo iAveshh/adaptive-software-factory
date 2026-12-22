@@ -1438,6 +1438,40 @@ describe('installFactory: the install remembers its answers', () => {
     expect(tree(d)).toEqual(before);
   });
 
+  it.each([
+    ['a BEGIN without END', (t: string) => t.replace('# END adaptive-factory\n', '')],
+    ['two END markers', (t: string) => `${t}# END adaptive-factory\n`],
+  ])('a block with %s: the message names a way out that works, and --owner alone stops without a change', (_name, change) => {
+    const d = repo('rem-markers');
+    first(d);
+    const good = read(d, CO);
+    writeFileSync(join(d, CO), change(good));
+    rmSync(join(d, 'AGENTS.md')); // a file the install would write
+    const before = tree(d);
+    expect(() => installFactory(bare(d))).toThrow('fix the markers by hand (or remove the block), then re-run with --owner');
+    expect(() => installFactory({ ...bare(d), owner: '@acme/security' })).toThrow(/^\.github\/CODEOWNERS: malformed .*fix it by hand/);
+    expect(tree(d)).toEqual(before);
+    writeFileSync(join(d, CO), ''); // the block removed
+    installFactory({ ...bare(d), owner: '@acme/security' });
+    expect(read(d, CO)).toBe(good);
+  });
+
+  it('no owner found, but a CODEOWNERS file GitHub no longer reads has the block: the warning names it, and its owner is not taken', () => {
+    const d = repo('rem-ignored');
+    writeFileSync(join(d, 'CODEOWNERS'), '* @acme/all\n');
+    first(d);
+    setManifest(d, (m) => { delete m['owner']; });
+    mkdirSync(join(d, '.github'), { recursive: true });
+    writeFileSync(join(d, CO), '* @acme/all\n');
+    const r = installFactory(bare(d));
+    const w = r.warnings.find((x) => x.startsWith('CODEOWNERS: ') && x.includes('@acme/security'));
+    expect(w).toContain('GitHub reads only .github/CODEOWNERS');
+    expect(w).toContain('--owner @acme/security');
+    expect(r.warnings.join('\n')).toContain('no --owner given');
+    expect(manifest(d)).not.toHaveProperty('owner');
+    expect(read(d, CO)).toBe('* @acme/all\n');
+  });
+
   it('a block that names another owner than the manifest stops; --owner goes on', () => {
     const d = repo('rem-other');
     installFactory({ ...base(d), owner: '@a' });
@@ -1565,6 +1599,33 @@ describe('installFactory: the install remembers its answers', () => {
     installFactory({ ...bare(d), pins: { [CHECKOUT]: sha('f') } });
     installFactory({ ...bare(d), force: true });
     expect(checkoutRefs(d)).toEqual([sha('f')]);
+  });
+
+  it('a SHA in a kept file does not count as changed again: --pins given later wins at the next write', () => {
+    const d = repo('rem-kept-bump');
+    first(d);
+    writeFileSync(join(d, WF), `${read(d, WF).replaceAll(shipped()[CHECKOUT]!, sha('d'))}# mine\n`);
+    expect(installFactory(bare(d)).skipped).toEqual([WF]);
+    installFactory({ ...bare(d), pins: { [CHECKOUT]: sha('f') } });
+    installFactory({ ...bare(d), force: true });
+    expect(checkoutRefs(d)).toEqual([sha('f')]);
+    expect(manifest(d).pins).toEqual({ [CHECKOUT]: sha('f') });
+  });
+
+  it('own pins are listed on a re-install that keeps the workflow, and the advice works', () => {
+    const d = repo('rem-kept-list');
+    installFactory({ ...base(d), pins: { [CHECKOUT]: sha('a') } });
+    writeFileSync(join(d, WF), `${read(d, WF)}# mine\n`);
+    const same = installFactory(bare(d));
+    expect(same.skipped).toEqual([WF]);
+    expect(same.warnings).toContainEqual(expect.stringContaining(`the pinned version of actions/checkout (${sha('a')}) was kept; --pins shipped with --force`));
+    installFactory({ ...bare(d), pins: { [CHECKOUT]: sha('f') } });
+    const other = installFactory(bare(d)); // the file still has a, the team's pin is now f
+    expect(other.warnings).toContainEqual(expect.stringContaining(`your pin of actions/checkout (${sha('f')}) is remembered, but the file was left as is`));
+    expect(other.warnings.join('\n')).not.toContain(`(${sha('f')}) was kept`);
+    installFactory({ ...bare(d), pins: 'shipped', force: true });
+    expect(checkoutRefs(d)).toEqual([shipped()[CHECKOUT]]);
+    expect(manifest(d).pins).toEqual({});
   });
 
   it('a pin for a ref this release does not use stays in the manifest and is named', () => {
