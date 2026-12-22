@@ -1,6 +1,6 @@
 {
   "name": "adaptive-software-factory",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Adaptive software factory: risk-tiered gates, evidence and deploy tooling for AI-assisted delivery",
   "scripts": {
     "test": "vitest run",
@@ -26,28 +26,27 @@
   "license": "UNLICENSED",
   "type": "module",
   "bin": {
-    "factory": "dist/factory.mjs"
+    "factory": "dist/factory-member.mjs"
   },
   "files": [
     "dist/factory.mjs",
+    "dist/factory-member.mjs",
     "core",
     "third-party.json"
   ],
   "devDependencies": {
+    "@modelcontextprotocol/client": "2.5.0",
+    "@modelcontextprotocol/ext-apps": "2.0.4",
+    "@modelcontextprotocol/server": "2.5.0",
     "@types/node": "^26.6.11",
     "@types/picomatch": "^4.0.3",
     "esbuild": "0.28.2",
     "jsdom": "31.3.0",
-    "tsx": "^4.23.15",
-    "typescript": "^7.0.2",
-    "vitest": "^5.1.2"
-  },
-  "dependencies": {
-    "@modelcontextprotocol/client": "2.5.0",
-    "@modelcontextprotocol/ext-apps": "2.0.4",
-    "@modelcontextprotocol/server": "2.5.0",
     "picomatch": "^4.0.7",
     "preact": "11.3.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
   },

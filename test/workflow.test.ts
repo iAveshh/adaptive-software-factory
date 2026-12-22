@@ -335,6 +335,16 @@ describe('sign-in drift: the workflow carries a fingerprint of agents[0] that fa
     expect(print({ ...BASE })).toBe(print(BASE));
   });
 
+  it('claude-code: changes with the Claude Code the factory installs; copilot and no CI agent do not', () => {
+    // factory.yaml is read by the default branch's CLI, but an older workflow installs its own, older Claude Code.
+    const cc = agents({ harness: 'claude-code', auth: 'anthropic-key' });
+    expect(signInFingerprint(cc)).toBe(signInFingerprint(cc, CLAUDE_CODE_VERSION));
+    expect(signInFingerprint(cc, '9.9.9')).not.toBe(signInFingerprint(cc));
+    for (const c of [agents({ ...BASE }), mk({ harness: undefined, agents: [], localHarnesses: ['claude-code'] })]) {
+      expect(signInFingerprint(c, '9.9.9')).toBe(signInFingerprint(c));
+    }
+  });
+
   it('the legacy harness / harnessVersion form has the fingerprint of the equivalent agents entry', () => {
     expect(signInFingerprint(mk())).toBe(print({ harness: 'claude-code', auth: 'anthropic-key' }));
     expect(signInFingerprint(mk({ harness: 'copilot', harnessVersion: '1.2.3' }))).toBe(print({ harness: 'copilot', auth: 'copilot-licence', version: '1.2.3' }));
@@ -390,6 +400,7 @@ describe('sign-in drift: the workflow carries a fingerprint of agents[0] that fa
       expect(r.out).toContain('re-run the factory install and commit the workflow');
       // The model is not named: with Claude Code it is not part of the sign-in.
       expect(r.out).toContain('(agents or harness: harness, auth, version,');
+      expect(r.out).toContain('or the factory now installs another Claude Code');
     }
     // Only the model added: it is read when a run starts, so no re-install is needed.
     const model = await check('agents:\n  - harness: claude-code\n    auth: anthropic-key\n    model: claude-x', signInFingerprint(config));
@@ -400,6 +411,7 @@ describe('sign-in drift: the workflow carries a fingerprint of agents[0] that fa
     const copilot = await check('model: gpt-x\nharness: copilot\nharnessVersion: 1.2.3', signInFingerprint(mk({ harness: 'copilot', harnessVersion: '1.2.3' })));
     expect(copilot.rc, copilot.out).toBe(1);
     expect(copilot.out).toContain('(model, agents or harness: harness, auth, model, version,');
+    expect(copilot.out).not.toContain('Claude Code');
   });
 });
 
@@ -1466,9 +1478,11 @@ describe('AI review in the workflow', () => {
     // Same date, after the independent review of that change: the deploy step stops with a comment when no new copy can be made, the install
     // error message is shorter and the prelude's sha256 moved (a comment in tcli). Only with second look on: its tools_dirty calls and new
     // gh config folder. Only with a format command: a new copy after the format step.
+    // Re-pinned 2026-12-22 (the Claude Code version is in the sign-in fingerprint): only FACTORY_SIGN_IN moved (claude-code; checked
+    // by putting the old fingerprint back into the render, which gives the old hash).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'cca94548dcc8d2fc4d46be534d164c0610d1ff30c2944a9354f4857ea60415fc'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '0b7f0bf18d3ff8c10f454d79e95f31734289d32685573d63b2fdbc3d00b1821b'],
       [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'a1ad04086ed0236a33f45c9b90c380c1dec637945c94ba2deb6e009aec9b7bae'],
       [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '1b4763f49c836a78187bd32283a36d1ff614618413813d4c59dd05698892fc30'],
     ];
@@ -1549,9 +1563,11 @@ describe('AI review in the workflow', () => {
     // Same date, after the independent review of that change: the deploy step stops with a comment when no new copy can be made, the install
     // error message is shorter and the prelude's sha256 moved (a comment in tcli). Only with second look on: its tools_dirty calls and new
     // gh config folder. Only with a format command: a new copy after the format step.
+    // Re-pinned 2026-12-22 (the Claude Code version is in the sign-in fingerprint): only FACTORY_SIGN_IN moved (claude-code; checked
+    // by putting the old fingerprint back into the render, which gives the old hash).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '1bd29f754250aa2a95cdf2c3b54edd0daaef33d5804295fd721cf4ac5c96dc0a'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'a3a0a5615d8d13db53d73c6d1aaa4c2a7dfb8a482651bdcb9de8d41f1eaaca7e'],
       [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'c6524a58c200eaf14ba6ff709e2a88b57543932431ab8c6e76c499a732961748'],
       [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '67c1207fad015e00871597d1bec191842c49a67bd99e8fe1161d621d4cee4ce8'],
     ];
@@ -2056,9 +2072,9 @@ describe('off render pin (Batch B, network limits and client CI)', () => {
     ['copilot-licence', { ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot'],
   ];
   const PINNED: Record<string, string> = {
-    'anthropic-key': '2efced091f34660cc131a90a39317bf00cfd21a16269d60fc251ced282df4c3d',
-    'claude-licence': '88a0a16cd44faa64e18111f777e2eb356a335550490d978daff8d1fad168031b',
-    'openrouter-key': 'ccbbf3ad88e0b54094f56aef8ad1fb260ed0a86c9a2b24c31d67ee68ec8f9db0',
+    'anthropic-key': 'c5907017ae7c016189716d05e263aad239683cd50412a1bd3316fc0f3684e90f',
+    'claude-licence': 'f510e730d2f421d18088bcee1da0fb440c8375821f4ec511a4a8a107c8f53707',
+    'openrouter-key': '2925d5d15429ab6b2dfbf9bc0c6174b91c96c2a89a29082bad690b3a6e2756af',
     'copilot-licence': '3785e6bcd90aa21375fb2da1373c7a4395151313dac63e9650d22b8d58bd8750',
   };
   const pinOf = (c: Record<string, unknown>, h: 'claude-code' | 'copilot'): string =>
@@ -2076,6 +2092,8 @@ describe('off render pin (Batch B, network limits and client CI)', () => {
   // Re-pinned 2026-12-22 (the trusted copy is checked before each use): a new copy is taken after the baseline tests, after the
   // install and before the deploy (three added blocks, render diff against main checked); all four.
   // Same date, after its independent review: the deploy step stops with a comment when no new copy can be made; all four.
+  // Re-pinned 2026-12-22 (the Claude Code version is in the sign-in fingerprint): only FACTORY_SIGN_IN of the three claude-code
+  // kinds moved (checked by putting the old fingerprint back into the render). copilot-licence did not move.
   it('off render, prelude hash aside, is the render before Batch B', () => {
     for (const [name, c, h] of kinds) expect(pinOf(c, h), name).toBe(PINNED[name]);
   });
@@ -2288,9 +2306,7 @@ describe('local resources (environments)', () => {
   });
 
   it('commandsFingerprint: unchanged without environments, different with, and different again when a value changes', () => {
-    // Re-pinned 2026-12-21: the CI model is read when a run starts (the three claude-code kinds only: the model read,
-  // the --model expansion and the sign-in fingerprint). copilot-licence did not move.
-  const base = commandsFingerprint(config);
+    const base = commandsFingerprint(config);
     expect(commandsFingerprint(mk({ environments: { resources: {} } }))).toBe(base);
     const a = commandsFingerprint(withEnv());
     expect(a).not.toBe(base);

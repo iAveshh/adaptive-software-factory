@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { networkLists } from '../net/hosts.js';
 import { agentSecretName, hasCiAgent, type FactoryConfig } from '../config/schema.js';
 import { hasLocalResources } from '../env/schema.js';
+import { CLAUDE_CODE_VERSION } from '../harness/claude-code.js';
 
 /**
  * What the workflow fixes at install from `agents[0]`: the harness step's env and secret, the base URL and the version
@@ -10,11 +11,14 @@ import { hasLocalResources } from '../env/schema.js';
  * records that in meta.json), so the render puts this fingerprint into every harness step and `sign-in-check` compares
  * it before the agent starts. It covers the secret's NAME only, never a value. The legacy `harness` / `harnessVersion`
  * form is already normalised into `agents` by the schema. With no CI agent (`agents: []`) it is the hash of `["none"]`.
+ *
+ * For Claude Code it also covers the version the factory installs (`pin`): the model is read at run time and checked
+ * against the running CLI's pin, while an older workflow still installs its own older Claude Code.
  */
-export function signInFingerprint(config: FactoryConfig): string {
+export function signInFingerprint(config: FactoryConfig, pin: string = CLAUDE_CODE_VERSION): string {
   if (!hasCiAgent(config)) return createHash('sha256').update(JSON.stringify(['none'])).digest('hex');
   const a = config.agents[0]!;
-  const parts = [a.harness, a.auth, ...(a.harness === 'copilot' ? [a.model ?? null] : []), a.version ?? null, a.baseUrl ?? null, agentSecretName(a)];
+  const parts = [a.harness, a.auth, a.harness === 'copilot' ? (a.model ?? null) : pin, a.version ?? null, a.baseUrl ?? null, agentSecretName(a)];
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
 

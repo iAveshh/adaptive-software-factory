@@ -1,0 +1,104 @@
+# Releases the factory (not part of what the factory installs in a client repository). Pushing a tag v<version> builds
+# one package from that commit, attests it and publishes it. Before the tag: the commit is on main and a `ci` run
+# started by hand there is green (docs/onboarding.md, "Make a release").
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # Runs the repository's code, so it can only read.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: node scripts/release-check.mjs "$TAG" "$RUNNER_TEMP/release/notes.md"
+      - id: on-main
+        run: |
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main || { echo "::error::the commit of this tag is not on main"; exit 1; }
+      - id: ci-green
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$(git rev-parse HEAD)&per_page=100" > "$RUNNER_TEMP/ci-runs.json"
+          node -e '
+            const { workflow_runs: runs } = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+            const done = runs.filter((r) => r.head_branch === "main" && r.event !== "pull_request" && r.status === "completed");
+            done.sort((a, b) => b.created_at.localeCompare(a.created_at));
+            if (done[0]?.conclusion !== "success") process.exit(1);
+          ' "$RUNNER_TEMP/ci-runs.json" || { echo "::error::the newest completed ci run on main for this commit did not succeed, or there is none: start ci by hand on main, then run this again"; exit 1; }
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run bundle
+      - run: npm run check:third-party
+      - run: |
+          git config --global user.name ci && git config --global user.email ci@example.invalid
+          npx vitest run test/package.test.ts test/bundle.test.ts test/release.test.ts
+      - id: pack
+        run: |
+          VERSION="${TAG#v}"
+          mkdir -p "$RUNNER_TEMP/release"
+          npm pack --pack-destination "$RUNNER_TEMP/release"
+          cd "$RUNNER_TEMP/release"
+          mv "adaptive-software-factory-$VERSION.tgz" "factory-$VERSION.tgz"
+          sha256sum "factory-$VERSION.tgz" > "factory-$VERSION.tgz.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+
+  publish:
+    # Writes, so it has no checkout and installs nothing: it takes only the files the build job made.
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - id: checksum
+        run: |
+          cd release
+          sha256sum --check --strict "factory-${TAG#v}.tgz.sha256"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/*.tgz
+          create-storage-record: false
+      - id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Fails when the release exists: a release is never overwritten.
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --notes-file release/notes.md \
+            "release/factory-${TAG#v}.tgz" "release/factory-${TAG#v}.tgz.sha256"

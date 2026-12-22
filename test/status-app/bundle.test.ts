@@ -4,7 +4,6 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
-// @ts-expect-error plain .mjs build script
 import { buildStatusApp } from '../../scripts/bundle.mjs';
 import { VIEW_URI } from '../../src/status-app/server.js';
 

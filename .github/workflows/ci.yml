@@ -27,11 +27,24 @@ jobs:
     outputs:
       pipeline: ${{ steps.decide.outputs.pipeline }}
       bench: ${{ steps.decide.outputs.bench }}
+      windows: ${{ steps.windows.outputs.windows }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
           persist-credentials: false
+      # The Windows job: by hand, and for a pull request that changes what it packs and installs (or whose changed
+      # files cannot be read).
+      - id: windows
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          changed="$(git diff --name-only HEAD^1 HEAD)" || changed=src/
+          if [ "$EVENT" = workflow_dispatch ] || { [ "$EVENT" = pull_request ] && printf '%s\n' "$changed" | grep -qE '^(src/|core/|scripts/|package(-lock)?\.json$|third-party\.json$|\.github/workflows/ci\.yml$)'; }; then
+            echo windows=true >> "$GITHUB_OUTPUT"
+          else
+            echo windows=false >> "$GITHUB_OUTPUT"
+          fi
       - id: decide
         env:
           EVENT: ${{ github.event_name }}
@@ -76,6 +89,65 @@ jobs:
       - run: npm run typecheck
       - run: npm run bundle
       - run: npm run check:third-party
+
+  windows:
+    # A member's computer can run Windows: pack, install the package globally, and install the factory with it.
+    needs: changes
+    if: needs.changes.outputs.windows == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The package holds the repository's own line endings, as a release built on Linux does.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: pack and install globally
+        run: |
+          mkdir "$RUNNER_TEMP/pack"
+          npm pack --pack-destination "$RUNNER_TEMP/pack"
+          cd "$RUNNER_TEMP/pack"
+          npm install -g ./*.tgz
+      - name: factory --version and factory install, through npm's factory.cmd
+        run: |
+          factory.cmd --version
+          git init -q "$RUNNER_TEMP/client"
+          factory.cmd install --target "$RUNNER_TEMP/client" --harness claude-code --client acme --owner @acme/leads
+          cmp "$RUNNER_TEMP/client/.factory/factory.mjs" "$(npm root -g)/adaptive-software-factory/dist/factory.mjs"
+          second="$(factory.cmd install --target "$RUNNER_TEMP/client")"
+          printf '%s\n' "$second"
+          if grep -q '^skipped ' <<< "$second"; then echo "a second install skipped a file" >&2; exit 1; fi
+      - name: a git.exe and a gh.exe inside the repository never run
+        run: |
+          repo="$RUNNER_TEMP/planted"
+          marker="$RUNNER_TEMP/marker"
+          git init -q "$repo"
+          git -C "$repo" remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          echo 'class P { static int Main() { System.IO.File.AppendAllText(System.Environment.GetEnvironmentVariable("PLANT_MARKER"), "ran"); return 1; } }' > "$RUNNER_TEMP/plant.cs"
+          MSYS_NO_PATHCONV=1 /c/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe /nologo "/out:$(cygpath -w "$repo/git.exe")" "$(cygpath -w "$RUNNER_TEMP/plant.cs")"
+          cp "$repo/git.exe" "$repo/gh.exe"
+          export PLANT_MARKER="$(cygpath -w "$marker")"
+          cd "$repo"
+          # The control: a bare name does find the planted program.
+          node -e "require('child_process').spawnSync('gh')"
+          test -f "$marker"
+          rm "$marker"
+          # Real git finds the repository and real gh, with no token, asks for a sign-in.
+          status=0
+          said="$(GH_TOKEN= GITHUB_TOKEN= factory.cmd run issue-1 2>&1)" || status=$?
+          printf '%s\n' "$said"
+          test "$status" = 1
+          grep -q 'sign in first' <<< "$said"
+          factory.cmd install --target . --harness claude-code --client acme --owner @acme/leads
+          test ! -e "$marker"
 
   test:
     # Every test file except the pipeline ones, in two shards.
