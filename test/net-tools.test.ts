@@ -30,6 +30,17 @@ if [ "$1" = find ] && [ -n "\${FAKE_NO_CHMOD:-}" ]; then exit 0; fi
 exec "$@"
 `;
 
+// The real find; FAKE_FIND_ON picks a call by its arguments, FAKE_FIND_AS the user (root or an account), and that call then
+// also says FAKE_FIND_ERR on stderr and ends with FAKE_FIND_RC.
+const FIND = `#!/bin/bash
+/usr/bin/find "$@"; rc=$?
+if [ -n "\${FAKE_FIND_ON:-}" ] && [ "\${FXA:-root}" = "$FAKE_FIND_AS" ] && [[ " $* " == *" $FAKE_FIND_ON"* ]]; then
+  [ -z "\${FAKE_FIND_ERR:-}" ] || echo "$FAKE_FIND_ERR" >&2
+  exit "\${FAKE_FIND_RC:-1}"
+fi
+exit $rc
+`;
+
 function box() {
   const dir = mkdtempSync(join(root, 'b-'));
   const fakes = join(dir, 'fakes');
@@ -39,6 +50,7 @@ function box() {
   writeFileSync(join(fakes, 'sudo'), SUDO, { mode: 0o755 });
   writeFileSync(join(fakes, 'acc/id'), '#!/bin/sh\necho "${FAKE_GROUPS:-$FXA}"\n', { mode: 0o755 });
   writeFileSync(join(fakes, 'chown'), '#!/bin/sh\necho "$*" >> "$CHOWN_LOG"\n', { mode: 0o755 });
+  writeFileSync(join(fakes, 'find'), FIND, { mode: 0o755 });
   const log = join(dir, 'sudo.log');
   const chownLog = join(dir, 'chown.log');
   const mounts = join(dir, 'mounts');
@@ -59,6 +71,7 @@ function box() {
 WORKTREE="${fs}/work"
 NET_LOCK_ROOTS=("${fs}")
 NET_LOCK_SKIP=("${fs}/tmp" "${fs}/proc")
+NET_LINK_BAD=("${fs}/tmp" /var/tmp /dev/shm)
 NET_LOCK_FROM="$(id -u)"
 NET_MOUNTS="${mounts}"
 ${extra}
@@ -209,9 +222,149 @@ describe('net_lock_tools', () => {
     expect(script).toContain('\nNET_LOCK_SKIP=(/proc /sys /dev /tmp /var/tmp /run /var/mail/factory-agent /var/mail/factory-code)\n');
     expect(script).toContain('\nNET_LOCK_FROM=0\n');
     expect(script).toContain('\nNET_MOUNTS=/proc/self/mounts\n');
+    expect(script).toContain('\nNET_LINK_BAD=(/tmp /var/tmp /dev/shm)\n');
+    expect(script).toContain('\nNET_GETFACL=getfacl\nNET_SETFACL=setfacl\n');
     const body = script.slice(script.indexOf('\nnet_setup_run() {'));
     const at = body.indexOf('net_lock_tools || return 1');
     expect(at).toBeGreaterThan(body.indexOf('useradd'));
     expect(at).toBeLessThan(body.indexOf('net_rules iptables'));
+  });
+});
+
+const sh = (...args: string[]): string => {
+  const r = spawnSync(args[0]!, args.slice(1), { encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`${args.join(' ')}: ${r.stderr}`);
+  return r.stdout;
+};
+const defaults = (path: string): string => sh('getfacl', '-d', '-p', '--', path);
+/** A file made in `dir` now, as a later step would make it (umask 022). */
+const later = (dir: string): number => {
+  sh('bash', '-c', 'umask 022; rm -f -- "$1/later"; : > "$1/later"', 'sh', dir);
+  return statSync(join(dir, 'later')).mode & 0o777;
+};
+
+// Row N27 on a real runner: 45,296 folders had a default ACL giving "other" write, so what was written there after the lock
+// (npm install -g in the deploy) was writable by the accounts.
+describe('net_lock_tools: default ACLs', () => {
+  it('takes "other" write off every default ACL and leaves the rest of it', () => {
+    const b = box();
+    const odd = 'opt/a b\nc\\d';
+    b.dirs('opt/cache/deep', 'opt/group', 'opt/read', 'opt/plain', 'opt/rw', odd, 'tmp/x');
+    for (const d of ['opt/cache', 'opt/cache/deep', odd, 'tmp/x']) sh('setfacl', '-d', '-m', 'u::rwx,g::rwx,o::rwx', join(b.fs, d));
+    sh('setfacl', '-d', '-m', 'g:1234:rwx,o::rwx', join(b.fs, 'opt/group'));
+    sh('setfacl', '-d', '-m', 'o::r-x', join(b.fs, 'opt/read'));
+    sh('setfacl', '-d', '-m', 'o::rw-', join(b.fs, 'opt/rw'));
+    expect(later(join(b.fs, 'opt/cache')) & 0o002).toBe(0o002);
+    rmSync(join(b.fs, 'opt/cache/later'));
+    const r = b.run();
+    expect(r.status, r.out.slice(-3000)).toBe(0);
+    for (const d of ['opt/cache', 'opt/cache/deep', odd]) {
+      expect(defaults(join(b.fs, d)), d).toContain('other::r-x');
+      expect(later(join(b.fs, d)) & 0o002, d).toBe(0);
+    }
+    expect(defaults(join(b.fs, 'opt/group'))).toContain('group:1234:rwx');
+    expect(defaults(join(b.fs, 'opt/group'))).toContain('mask::rwx');
+    expect(defaults(join(b.fs, 'opt/group'))).toContain('other::r-x');
+    expect(defaults(join(b.fs, 'opt/rw'))).toContain('other::r--');
+    expect(defaults(join(b.fs, 'opt/read'))).toContain('other::r-x');
+    // None is given to a folder that had none, and the skipped places keep theirs.
+    expect(defaults(join(b.fs, 'opt/plain'))).not.toContain('other::');
+    expect(defaults(join(b.fs, 'tmp/x'))).toContain('other::rwx');
+  });
+
+  it('fails closed, naming the folder, when setfacl is missing or does nothing and there is such a default ACL', () => {
+    for (const tool of ['/nonexistent/setfacl', 'true']) {
+      const b = box();
+      b.dirs('opt/cache');
+      sh('setfacl', '-d', '-m', 'o::rwx', join(b.fs, 'opt/cache'));
+      const r = b.run({}, `NET_SETFACL=${tool}`);
+      expect(r.status, tool).not.toBe(0);
+      expect(r.out, tool).toContain(join(b.fs, 'opt/cache'));
+      expect(r.out, tool).not.toContain('LOCKED');
+    }
+    const c = box();
+    c.dirs('opt/cache');
+    expect(c.run({}, 'NET_SETFACL=/nonexistent/setfacl').status).toBe(0);
+  });
+
+  it('without getfacl, fails closed on any folder with an ACL and passes where there is none', () => {
+    const b = box();
+    b.dirs('opt/cache');
+    expect(b.run({}, 'NET_GETFACL=/nonexistent/getfacl').status).toBe(0);
+    sh('setfacl', '-d', '-m', 'o::rwx', join(b.fs, 'opt/cache'));
+    const r = b.run({}, 'NET_GETFACL=/nonexistent/getfacl');
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain(join(b.fs, 'opt/cache'));
+    expect(r.out).not.toContain('LOCKED');
+  });
+});
+
+describe('net_lock_tools: a find that fails', () => {
+  const GONE = "find: '/gone/away': No such file or directory";
+  const IO = "find: '/bad/disk': Input/output error";
+  const DENIED = "find: '/closed': Permission denied";
+  const LOOKS = '-perm -o=w -print';
+  const cases: [string, string, string, string, number][] = [
+    // which find, as whom, what it says, expected to pass, exit status
+    [LOOKS, 'root', IO, 'fail', 1],
+    [LOOKS, 'root', DENIED, 'fail', 1],
+    [LOOKS, 'root', '', 'fail', 137],
+    [LOOKS, 'root', GONE, 'pass', 1],
+    [LOOKS, 'factory-code', IO, 'fail', 1],
+    [LOOKS, 'factory-agent', IO, 'fail', 1],
+    [LOOKS, 'factory-code', '', 'fail', 137],
+    [LOOKS, 'factory-code', DENIED, 'pass', 1],
+    [LOOKS, 'factory-agent', GONE, 'pass', 1],
+    ['-exec getfacl', 'root', IO, 'fail', 1],
+    ['-exec getfacl', 'root', "getfacl: /bad/disk: Input/output error", 'fail', 1],
+    ['-exec getfacl', 'root', "getfacl: /gone: No such file or directory", 'pass', 1],
+    ['-maxdepth 1', 'root', IO, 'fail', 1],
+    ['-maxdepth 1', 'root', GONE, 'pass', 1],
+  ];
+  it.each(cases)('%s as %s saying %j: %s', (on, as, err, want, rc) => {
+    const b = box();
+    b.dirs('opt');
+    const r = b.run({ FAKE_FIND_ON: on, FAKE_FIND_AS: as, FAKE_FIND_ERR: err, FAKE_FIND_RC: String(rc) });
+    if (want === 'pass') {
+      expect(r.status, r.out.slice(-3000)).toBe(0);
+      expect(r.out).toContain('LOCKED');
+    } else {
+      expect(r.status).not.toBe(0);
+      expect(r.out).not.toContain('LOCKED');
+    }
+  });
+});
+
+describe('net_lock_tools: links on the PATH', () => {
+  it('resolves them: a relative link, a link through another link, one into an account home or the work tree', () => {
+    for (const make of [
+      (b: ReturnType<typeof box>) => symlinkSync('../../tmp/planted', join(b.fs, 'short/bin/env')),
+      (b: ReturnType<typeof box>) => {
+        symlinkSync('../hop', join(b.fs, 'short/bin/env'));
+        symlinkSync(join(b.fs, 'tmp/planted'), join(b.fs, 'short/hop'));
+      },
+      (b: ReturnType<typeof box>) => symlinkSync(join(b.rt, 'home-factory-code/env'), join(b.fs, 'short/bin/env')),
+      (b: ReturnType<typeof box>) => symlinkSync('../../work/env', join(b.fs, 'short/bin/env')),
+    ]) {
+      const b = box();
+      b.dirs('short/bin', 'tmp');
+      make(b);
+      const r = b.run({ FACTORY_STACK_PATH: join(b.fs, 'short/bin') });
+      expect(r.status, r.out.slice(-3000)).not.toBe(0);
+      expect(r.out).toContain(join(b.fs, 'short/bin/env'));
+      expect(r.out).not.toContain('LOCKED');
+    }
+  });
+
+  it('accepts links that stay outside those places, dangling and looping ones too', () => {
+    const b = box();
+    b.dirs('short/bin', 'lib');
+    b.file('lib/tool', 0o755);
+    symlinkSync('../../lib/tool', join(b.fs, 'short/bin/tool'));
+    symlinkSync('../../nowhere/x', join(b.fs, 'short/bin/dangling'));
+    symlinkSync('loop-b', join(b.fs, 'short/bin/loop-a'));
+    symlinkSync('loop-a', join(b.fs, 'short/bin/loop-b'));
+    const r = b.run({ FACTORY_STACK_PATH: join(b.fs, 'short/bin') });
+    expect(r.status, r.out.slice(-3000)).toBe(0);
   });
 });

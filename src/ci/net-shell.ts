@@ -486,14 +486,28 @@ net_close() {
 # Tools are run by name later: as factory-agent (with the job token and the model key), as the runner's user (the review,
 # the deploy command with its secrets) and by the screenshot driver, and a hosted runner holds world-writable folders in
 # many places. The accounts belong to no group but their own, so they can write what is not theirs only through the "other"
-# bit. Before any code of the pull request runs, every file and folder of every writable disk loses it (sticky ones too);
-# what root owned gets the runner's user as owner, so later steps still write there. Then root and both accounts look
-# again, and anything still writable is a failure. Skipped: the places below (the accounts write there, so no PATH entry may
-# lie in them), the account homes, the work tree they are handed, read-only and pseudo mounts, links, sockets, devices.
+# bit. Before any code of the pull request runs, every file and folder of every writable disk loses it (sticky ones too),
+# and so does every default ACL (what is made in such a folder later would get it back); what root owned gets the runner's
+# user as owner, so later steps still write there. Then root and both accounts look again, and anything still writable is
+# a failure. Skipped: the places below (the accounts write there, so no PATH entry may lie in them), the account homes,
+# the work tree they are handed, read-only and pseudo mounts, links, sockets, devices.
 NET_LOCK_ROOTS=(/)
 NET_LOCK_SKIP=(/proc /sys /dev /tmp /var/tmp /run /var/mail/factory-agent /var/mail/factory-code)
 NET_LOCK_FROM=0
 NET_MOUNTS=/proc/self/mounts
+# A link in a PATH folder may not lead here (nor into an account home or the work tree).
+NET_LINK_BAD=(/tmp /var/tmp /dev/shm)
+NET_GETFACL=getfacl
+NET_SETFACL=setfacl
+# For bash -c: noise, lines, then a command that walks the disk. Passes on that many lines of its output (-0: all), then
+# FXDONE. Only a "noise" error (a file that vanished, a folder an account may not list) is let pass: any other message or a
+# death by signal prints FXFAIL instead.
+NET_RUN='export LC_ALL=C; ok="$1" n="$2"; shift 2; exec 3>&1
+e="$({ "$@" | head -n "$n" >&3; echo "FXRC \${PIPESTATUS[0]}"; } 2>&1)"
+rc="\${e##*FXRC }"
+e="$(grep -v -E -e "^FXRC " -e "^(find|getfacl): .*: ($ok)\$" <<< "$e")"
+if [ -z "$e" ] && [[ "$rc" == @(0|1|123) ]]; then echo FXDONE; else echo "FXFAIL status $rc: $(head -n 5 <<< "$e")"; fi'
+NET_GONE='No such file or directory'
 # The folders, ':'-separated: this step's PATH, the trusted and the stack PATH, the declared tools, the trusted programs.
 net_tool_folders() {
   local t
@@ -506,6 +520,49 @@ net_within() {
   shift
   for s in "$@"; do if [[ "$p" == "$s" || "$p" == "$s"/* ]]; then return 0; fi; done
   return 1
+}
+# No link in the folders "$@" leads, however far, to where the accounts write (a relative target and a chain count).
+net_tool_links() {
+  local links=() to=() bad=() b i
+  mapfile -d '' -t links < <(bash -c "$NET_RUN" sh "$NET_GONE" -0 find -P "$@" -maxdepth 1 -type l -print0)
+  i=$((\${#links[@]} - 1))
+  [ "$i" -ge 0 ] && [ "\${links[$i]}" = $'FXDONE\\n' ] || { echo "::error::the links of the tool folders could not be listed: \${links[*]: -1}"; return 1; }
+  unset "links[$i]"
+  [ "\${#links[@]}" -gt 0 ] || return 0
+  mapfile -d '' -t to < <(for ((i = 0; i < \${#links[@]}; i += 1000)); do readlink -m -z -- "\${links[@]:i:1000}"; done)
+  [ "\${#to[@]}" -eq "\${#links[@]}" ] || { echo "::error::not every link of the tool folders could be resolved"; return 1; }
+  for b in "\${NET_LINK_BAD[@]}" "$RUNNER_TEMP/home-factory-agent" "$RUNNER_TEMP/home-factory-code" "$WORKTREE"; do bad+=("$(readlink -m -- "$b")") || return 1; done
+  for i in "\${!to[@]}"; do
+    ! net_within "\${to[$i]}" "\${bad[@]}" || { echo "::error::a tool on the PATH is a link to where the network accounts can write: \${links[$i]}"; return 1; }
+  done
+}
+# The folders of the find expression "$@" whose default ACL gives "other" write, a line each: the three permissions and
+# the path (escaped as getfacl does). Then FXDONE, or FXFAIL.
+net_default_acls() {
+  sudo -n bash -c "$NET_RUN" sh "$NET_GONE" -0 find -P "$@" -exec "$NET_GETFACL" -d -s -p -- {} + |
+    awk '/^FXFAIL/ { bad = 1 } bad || $0 == "FXDONE" { print; next } /^# file: / { f = substr($0, 9) } /^other::.w./ { print substr($0, 8, 3) " " f }'
+}
+# Takes "other" write off the default ACLs of the folders of the find expression "$@", and keeps the rest of them.
+net_lock_acls() {
+  local list line perm
+  # Without getfacl a default ACL cannot be told apart: any ACL at all stops the run.
+  if ! command -v "$NET_GETFACL" > /dev/null 2>&1; then
+    list="$(sudo -n bash -c "$NET_RUN" sh "$NET_GONE" -0 find -P "$@" -exec ls -ld -- {} + | awk '$1 ~ /[+]$/ || /^FX/')" || return 1
+    [ "$list" = FXDONE ] || { echo "::error::getfacl is not installed (package acl), and a folder may carry a default ACL: $(head -n 5 <<< "$list" | tr '\\n' ' ')"; return 1; }
+    return 0
+  fi
+  list="$(net_default_acls "$@")" || return 1
+  [[ "$list" == *FXDONE ]] || { echo "::error::the default ACLs could not be listed: $(head -n 5 <<< "$list" | tr '\\n' ' ')"; return 1; }
+  [ "$list" != FXDONE ] || return 0
+  command -v "$NET_SETFACL" > /dev/null 2>&1 || { echo "::error::setfacl is not installed, and these default ACLs give every account write: $(head -n 5 <<< "$list" | tr '\\n' ' ')"; return 1; }
+  # -n: the mask stays. A failure here shows in the second listing.
+  for perm in rwx rw- -wx -w-; do
+    while IFS= read -r line; do
+      if [ "\${line:0:4}" = "$perm " ]; then printf '%b\\0' "\${line:4}"; fi
+    done <<< "$list" | sudo -n bash -c 'while mapfile -d "" -n 1000 -t p && [ "\${#p[@]}" -gt 0 ]; do "$@" "\${p[@]}"; done' sh "$NET_SETFACL" -n -m "d:o::\${perm/w/-}" -- || true
+  done
+  list="$(net_default_acls "$@")" || return 1
+  [ "$list" = FXDONE ] || { echo "::error::default ACLs still give every account write: $(head -n 5 <<< "$list" | tr '\\n' ' ')"; return 1; }
 }
 net_lock_tools() {
   local -A mount=()
@@ -522,8 +579,7 @@ net_lock_tools() {
     if [ -d "$r" ]; then dirs+=("$r"); fi
   done
   [ "\${#dirs[@]}" -gt 0 ] || { echo "::error::no tool folder was found on the PATH"; return 1; }
-  out="$(find -P "\${dirs[@]}" -maxdepth 1 -type l \\( -lname '/tmp/*' -o -lname '/var/tmp/*' -o -lname '/dev/shm/*' \\) -print 2> /dev/null | head -n 5)" || true
-  [ -z "$out" ] || { echo "::error::a tool on the PATH is a link to where the network accounts can write: $(tr '\\n' ' ' <<< "$out")"; return 1; }
+  net_tool_links "\${dirs[@]}" || return 1
   # Every other disk (/mnt, /opt, ...); the last line of a mount point is the one in force.
   while read -r _ mp type opts _; do
     printf -v mp '%b' "$mp"
@@ -539,15 +595,16 @@ net_lock_tools() {
   done
   for d in "\${skip[@]}"; do prune+=(-path "$d" -o); done
   at=("\${roots[@]}" -xdev -ignore_readdir_race \\( "\${prune[@]}" -false \\) -prune -o ! -type l ! -type s ! -type b ! -type c)
+  net_lock_acls "\${at[@]}" -type d || return 1
   me="$(id -un)"
   # Its exit status says nothing that the three looks below do not.
   sudo -n find -P "\${at[@]}" -perm -o=w \\( -user "$NET_LOCK_FROM" -exec chown -h -- "$me" {} + -o -true \\) -exec chmod o-w -- {} + || true
-  # FXDONE: the look itself ran. As root: also what an account can reach by name in a folder it cannot list.
-  out="$(sudo -n sh -c 'find -P "$@" 2> /dev/null | head -n 5; echo FXDONE' sh "\${at[@]}" -perm -o=w -print)" || return 1
+  # As root: also what an account can reach by name in a folder it cannot list.
+  out="$(sudo -n bash -c "$NET_RUN" sh "$NET_GONE" 5 find -P "\${at[@]}" -perm -o=w -print)" || return 1
   [ "$out" = FXDONE ] || { echo "::error::still writable by every account: $(tr '\\n' ' ' <<< "$out")"; return 1; }
   # As each account (-writable asks access(2), so ACLs count), after a check that it is in no other group.
   for a in factory-code factory-agent; do
-    out="$(sudo -n -u "$a" -- sh -c 'g="$(id -Gn)"; [ "$g" = "$1" ] || { echo "groups: $g"; exit 0; }; shift; find -P "$@" 2> /dev/null | head -n 5; echo FXDONE' sh "$a" "\${at[@]}" -writable -print)" || return 1
+    out="$(sudo -n -u "$a" -- bash -c 'g="$(id -Gn)"; [ "$g" = "$1" ] || { echo "groups: $g"; exit 0; }; shift; exec bash -c "$@"' sh "$a" "$NET_RUN" sh "$NET_GONE|Permission denied" 5 find -P "\${at[@]}" -writable -print)" || return 1
     [ "$out" = FXDONE ] || { echo "::error::the account $a is in another group or can still write: $(tr '\\n' ' ' <<< "$out")"; return 1; }
   done
 }

@@ -257,7 +257,8 @@ comment() { echo "COMMENT: $1" >> "$LOG"; }
 tgit() { :; }
 ${NET_FUNCTIONS}
 # net_lock_tools over an empty folder (net-tools.test.ts runs it for real); the box's own tools are under /tmp.
-NET_LOCK_ROOTS=("${rt}") NET_LOCK_SKIP=() NET_MOUNTS=/dev/null
+# NET_LINK_BAD: the PATH here holds folders of the checkout the tests run from, which may itself be under /tmp.
+NET_LOCK_ROOTS=("${rt}") NET_LOCK_SKIP=() NET_MOUNTS=/dev/null NET_LINK_BAD=()
 ${body}
 `;
     return {
