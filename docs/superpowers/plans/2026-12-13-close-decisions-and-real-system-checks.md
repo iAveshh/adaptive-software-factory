@@ -32,7 +32,7 @@ Steps:
 |---|---|
 | Language support, project detection, `stack.tools`, `factory settings` | built, reviewed twice by Opus, seen on GitHub's runner (`acceptance/portability.md`); merged, factory PR 27, 2026-12-22 |
 | A real ticket on a Python project | waits for the owner: create the private repository `factory-trial-python`, give the Claude app access, set `ANTHROPIC_API_KEY`, allow Actions to create pull requests |
-| One `model` setting for all agents; stop before spending when a model needs a newer Claude Code | built, reviewed by Opus, tested offline; pull request open |
+| One `model` setting for all agents; stop before spending when a model needs a newer Claude Code | built, reviewed by Opus, tested offline; merged, factory PR 29, 2026-12-22 |
 | Ruby | not planned yet |
 
 ## Models: Sonnet 5.6 and Haiku 5.5 (2026-12-21)

@@ -27,6 +27,79 @@ const COREPACK_YARN = 'npx --yes corepack yarn';
 const DEV_REQUIREMENTS = ['requirements-dev.txt', 'dev-requirements.txt', 'requirements-test.txt'];
 const RUBY_WARNING = "this is a Ruby project, and GitHub's runner has no Bundler and stack.tools does not cover Ruby yet, so no commands were written";
 
+/** Packages that bring pytest: itself, and common plugins that require it (not every `pytest-*` does). */
+const BRINGS_PYTEST = new Set(['pytest', 'pytest-asyncio', 'pytest-cov', 'pytest-django', 'pytest-mock', 'pytest-timeout', 'pytest-xdist']);
+/** Extras and groups that win over file order, best first. */
+const TEST_NAMES = ['test', 'tests', 'testing', 'dev'];
+/** A name that can go into a command as it is. */
+const SAFE_NAME = /^[A-Za-z0-9._-]+$/;
+/** Strings, comments, brackets, `=`, newlines and bare words; commas and blanks are skipped. */
+const TOML_TOKEN = /"""[\s\S]*?(?:"""|$)|\'\'\'[\s\S]*?(?:\'\'\'|$)|"[^"\\\n]*(?:\\.[^"\\\n]*)*"|'[^'\n]*'|#[^\n]*|[\[\]{}=\n]|[^\s"'#[\]{}=,]+/g;
+
+/**
+ * The strings of every array in a TOML text, by dotted key (`project.dependencies`). Not a TOML parser: enough to read
+ * lists of requirements. Strings inside an inline table (`{include-group = "x"}`) are not items of the array.
+ */
+function tomlArrays(text: string): [string, string[]][] {
+  const out: [string, string[]][] = [];
+  const unquote = (token: string): string => token.replace(/^(["'])(.*)\1$/, '$2');
+  let table = '';
+  let line: string[] = [];
+  let open: string[] = [];
+  const end = (): void => {
+    const eq = line.indexOf('=');
+    if (eq < 0) {
+      if (line[0] === '[') table = line.filter((t) => t !== '[' && t !== ']').map(unquote).join('');
+    } else {
+      const key = [table, line.slice(0, eq).map(unquote).join('')].filter(Boolean).join('.');
+      const items: string[] = [];
+      const nest: string[] = [];
+      for (const t of line.slice(eq + 1)) {
+        if (t === '[' || t === '{') nest.push(t);
+        else if (t === ']' || t === '}') nest.pop();
+        else if (nest.join('') === '[' && /^["']/.test(t)) items.push(unquote(t));
+      }
+      out.push([key, items]);
+    }
+    line = [];
+  };
+  for (const [t] of text.matchAll(TOML_TOKEN)) {
+    if (t.startsWith('#')) continue;
+    if (t === '\n') {
+      if (open.length === 0) end();
+      continue;
+    }
+    if (t === '[' || t === '{') open.push(t);
+    else if (t === ']' || t === '}') open.pop();
+    line.push(t);
+  }
+  // An array that is never closed is not read.
+  if (open.length === 0) end();
+  return out;
+}
+
+const bringsPytest = (requirements: string[]): boolean =>
+  requirements.some((r) => BRINGS_PYTEST.has((/^\s*([A-Za-z0-9._-]+)/.exec(r)?.[1] ?? '').toLowerCase().replace(/[-_.]+/g, '-')));
+
+/** Where pyproject.toml lists pytest: the project's own dependencies, an extra, or a dependency group. */
+function pytestIn(toml: string): { project: boolean; extra?: string; group?: string } {
+  const arrays = tomlArrays(toml);
+  const pick = (prefix: string): string | undefined => {
+    const names = arrays
+      .filter(([key, items]) => key.startsWith(prefix) && bringsPytest(items))
+      .map(([key]) => key.slice(prefix.length))
+      .filter((n) => SAFE_NAME.test(n));
+    return TEST_NAMES.find((n) => names.includes(n)) ?? names[0];
+  };
+  const extra = pick('project.optional-dependencies.');
+  const group = pick('dependency-groups.');
+  return {
+    project: arrays.some(([key, items]) => key === 'project.dependencies' && bringsPytest(items)),
+    ...(extra !== undefined && { extra }),
+    ...(group !== undefined && { group }),
+  };
+}
+
 type Commands = Omit<DetectedStack, 'tools' | 'also'>;
 
 /** Root folder only. Symlinks are never followed: a marker is a regular file. */
@@ -89,8 +162,16 @@ export function detectStack(root: string): DetectedStack | null {
   // Editable: a plain `pip install .` copies the package, so the tests would still run the code from before the change.
   const editable = (): Commands | undefined => {
     const c = simple(first('pyproject.toml', 'setup.py'), 'python', 'python3 -m pytest', 'python3 -m pip install -e .');
-    if (c === undefined || ['pyproject.toml', 'setup.py'].some((n) => text(n)?.includes('pytest'))) return c;
-    return { ...c, warning: `${c.from} does not mention pytest: add pytest (and dev extras) to stack.installCommand` };
+    if (c === undefined) return c;
+    const { project, extra, group } = pytestIn(text('pyproject.toml') ?? '');
+    if (project) return c;
+    if (extra !== undefined) return { ...c, installCommand: `python3 -m pip install -e ".[${extra}]"` };
+    if (text('setup.py')?.includes('pytest')) return c;
+    // `pip install --group` needs pip 25.1; the python3 of GitHub's ubuntu-latest has 24.0.
+    const why = group === undefined
+      ? `${c.from} does not list pytest as a dependency`
+      : `${c.from} has pytest in the dependency group ${group}, which needs pip 25.1 or later (GitHub's ubuntu-latest has 24.0)`;
+    return { ...c, warning: `${why}: add pytest (and dev extras) to stack.installCommand` };
   };
 
   // One entry per project type, in the order that decides which one wins.
