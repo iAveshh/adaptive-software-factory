@@ -3,7 +3,6 @@
  * no pgrep or pkill.
  */
 import { spawnSync } from 'node:child_process';
-import { realpathSync } from 'node:fs';
 
 export interface WinProcess {
   pid: number;
@@ -12,13 +11,15 @@ export interface WinProcess {
   /** Creation time in ms since 1970; 0 when unknown. */
   created: number;
   commandLine: string;
+  /** The full path of the program; '' when unknown. */
+  executablePath: string;
 }
 
 export interface WinTools {
   selfPid: number;
   parentPid: number;
-  /** `taskkill /PID <pid> /T /F`; false when it failed. */
-  taskkill(pid: number): boolean;
+  /** `taskkill /PID <pid> /F`, with `/T` (the whole tree) unless `tree` is false; false when it failed. */
+  taskkill(pid: number, tree?: boolean): boolean;
   /** Every process; throws when it cannot be read. */
   snapshot(): WinProcess[];
   /** The pids that listen on the local port; throws when they cannot be read. */
@@ -26,16 +27,16 @@ export interface WinTools {
   pause(ms: number): void;
 }
 
-export type WinExec = (file: string, args: string[]) => { status: number | null; stdout: string; error?: Error };
+export type WinExec = (file: string, args: string[], env?: NodeJS.ProcessEnv) => { status: number | null; stdout: string; error?: Error };
 
-const exec: WinExec = (file, args) => spawnSync(file, args, { encoding: 'utf8', timeout: 30_000, maxBuffer: 64 << 20, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+const exec: WinExec = (file, args, env) => spawnSync(file, args, { encoding: 'utf8', timeout: 30_000, maxBuffer: 64 << 20, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], ...(env === undefined ? {} : { env }) });
 
 /** A constant: nothing from the run goes into it. No double quotes (Windows argument quoting). */
 const SNAPSHOT_SCRIPT = [
   "$ErrorActionPreference='Stop'",
   '[Console]::OutputEncoding=[System.Text.Encoding]::UTF8',
   'Get-CimInstance Win32_Process | ForEach-Object { [pscustomobject]@{ProcessId=$_.ProcessId;ParentProcessId=$_.ParentProcessId;Name=$_.Name;'
-    + 'CreationDate=if($_.CreationDate){([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()}else{0};CommandLine=$_.CommandLine} } | ConvertTo-Json -Compress',
+    + 'CreationDate=if($_.CreationDate){([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()}else{0};CommandLine=$_.CommandLine;ExecutablePath=$_.ExecutablePath} } | ConvertTo-Json -Compress',
 ].join(';');
 
 export function parseSnapshot(json: string): WinProcess[] {
@@ -44,7 +45,7 @@ export function parseSnapshot(json: string): WinProcess[] {
     const row = r as Record<string, unknown>;
     return {
       pid: Number(row['ProcessId']), ppid: Number(row['ParentProcessId']), name: String(row['Name'] ?? ''),
-      created: Number(row['CreationDate'] ?? 0), commandLine: String(row['CommandLine'] ?? ''),
+      created: Number(row['CreationDate'] ?? 0), commandLine: String(row['CommandLine'] ?? ''), executablePath: String(row['ExecutablePath'] ?? ''),
     };
   });
 }
@@ -63,16 +64,18 @@ export function parseNetstat(text: string, port: number): number[] {
 /** The real tools, run by full path so that nothing in the working directory can stand in for them. */
 export function makeWinTools(run: WinExec = exec, env: NodeJS.ProcessEnv = process.env): WinTools {
   const system = `${env['SystemRoot'] ?? 'C:\\Windows'}\\System32`;
-  const read = (file: string, args: string[]): string => {
-    const r = run(file, args);
+  const read = (file: string, args: string[], childEnv?: NodeJS.ProcessEnv): string => {
+    const r = run(file, args, childEnv);
     if (r.error !== undefined || r.status !== 0) throw new Error(`${file} failed (${r.error?.message ?? `exit ${r.status}`})`);
     return r.stdout;
   };
+  // A PSModulePath from PowerShell 7 (the shell factory was started in) can stop Windows PowerShell loading Get-CimInstance.
+  const psEnv = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(env).filter(([name]) => name.toLowerCase() !== 'psmodulepath'));
   return {
     selfPid: process.pid,
     parentPid: process.ppid,
-    taskkill: (pid) => run(`${system}\\taskkill.exe`, ['/PID', String(pid), '/T', '/F']).status === 0,
-    snapshot: () => parseSnapshot(read(`${system}\\WindowsPowerShell\\v1.0\\powershell.exe`, ['-NoProfile', '-NonInteractive', '-Command', SNAPSHOT_SCRIPT])),
+    taskkill: (pid, tree = true) => run(`${system}\\taskkill.exe`, ['/PID', String(pid), ...(tree ? ['/T'] : []), '/F']).status === 0,
+    snapshot: () => parseSnapshot(read(`${system}\\WindowsPowerShell\\v1.0\\powershell.exe`, ['-NoProfile', '-NonInteractive', '-Command', SNAPSHOT_SCRIPT], psEnv())),
     listeners: (port) => parseNetstat(read(`${system}\\netstat.exe`, ['-ano']), port),
     pause: (ms) => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
   };
@@ -103,13 +106,26 @@ export function killTree(child: KillableChild, signal: NodeJS.Signals, platform:
   if (!winTools.taskkill(child.pid)) child.kill('SIGKILL');
 }
 
+/**
+ * Lets go of a child whose result is forced on Windows: a process that taskkill did not reach can hold the child's
+ * output pipes open, which would keep this command from ending. Elsewhere nothing happens.
+ */
+export function releaseChild(child: { stdout?: { destroy(): unknown } | null; stderr?: { destroy(): unknown } | null; unref(): void }): void {
+  if (process.platform !== 'win32') return;
+  child.stdout?.destroy();
+  child.stderr?.destroy();
+  child.unref();
+}
+
 export interface AppContext {
-  /** The folder the app was started in. Command lines are matched only when it is a `factory run` folder. */
+  /** The folder the app was started in. Processes are matched by folder only when it is a `factory run` folder. */
   cwd?: string;
   /** The app's ready URL (already checked to be local). */
   ready?: string;
   /** Date.now() from just before the app was started: nothing older is ever killed by the search. */
   startedAt?: number;
+  /** Whether the started process has exited: its pid is then not killed, Windows may have given it to another. */
+  exited?: () => boolean;
 }
 
 const ROUNDS = 4;
@@ -118,26 +134,39 @@ const ROUND_PAUSE_MS = 500;
 /** Lower case, one `/` for any run of slashes: how command lines and folders are compared. */
 const normal = (s: string): string => s.replace(/[\\/]+/g, '/').toLowerCase();
 
-/** The ways a run folder can stand in a command line: as given, with its long names, and as Git Bash writes it. */
-function folderForms(folder: string): string[] {
-  const paths = [folder];
-  try {
-    paths.push(realpathSync.native(folder)); // the long form of an 8.3 TEMP path
-  } catch {
-    /* gone */
-  }
-  const forms = paths.map((p) => normal(p).replace(/\/$/, ''));
-  return [...new Set([...forms, ...forms.map((f) => f.replace(/^([a-z]):\//, '/$1/'))])];
+/**
+ * The `factory run` folder names a process names, in its command line or its program path: whole path segments, whatever
+ * is before them (a long or 8.3 path, /c/..., /tmp/..., a file URL). The name ends in a random part, so it is unique.
+ */
+function runFolders(p: WinProcess): string[] {
+  return [p.commandLine, p.executablePath].flatMap((s) => [...normal(s).matchAll(/\/(factory-run-[^/"'\s;,:()|&<>?#\]]+)/g)].map((m) => m[1]!));
 }
 
-/** `form` is in `line` as a whole folder name: `x-1` is not found in `x-12`. */
-function names(line: string, form: string): boolean {
-  for (let i = line.indexOf(form); i !== -1; i = line.indexOf(form, i + 1)) {
-    const next = line[i + form.length];
-    if (next === undefined || /[/"'\s;,:)|&<>]/.test(next)) return true;
+/** The process or one of its ancestors names a run folder other than `own`. */
+function otherRun(p: WinProcess, byPid: Map<number, WinProcess>, own: string | undefined): boolean {
+  const seen = new Set<number>();
+  for (let q: WinProcess | undefined = p; q !== undefined && !seen.has(q.pid);) {
+    seen.add(q.pid);
+    if (runFolders(q).some((f) => f !== own)) return true;
+    const parent: WinProcess | undefined = byPid.get(q.ppid);
+    q = parent !== undefined && parent.created <= q.created ? parent : undefined;
   }
   return false;
 }
+
+/** `roots` and their descendants in the list. A "child" older than its parent has the pid of a reused parent. */
+function withDescendants(roots: WinProcess[], procs: WinProcess[]): WinProcess[] {
+  const found = new Map(roots.map((p) => [p.pid, p]));
+  // A Map is iterated in the order of insertion, so the processes added here are walked too.
+  for (const parent of found.values()) {
+    for (const p of procs) if (p.ppid === parent.pid && p.created >= parent.created && !found.has(p.pid)) found.set(p.pid, p);
+  }
+  return [...found.values()];
+}
+
+/** Pids and names only: command lines can hold secrets. */
+const listed = (pids: number[], byPid: Map<number, WinProcess>): string =>
+  pids.map((pid) => `${byPid.get(pid)?.name.replace(/[^\w .-]/g, '') ?? 'pid'} ${pid}`).join(', ');
 
 /** This process and its ancestors. A "parent" younger than its child is a reused pid, not an ancestor. */
 function ownChain(procs: WinProcess[], tools: WinTools): Set<number> {
@@ -156,10 +185,11 @@ function ownChain(procs: WinProcess[], tools: WinTools): Set<number> {
 }
 
 /**
- * Stops the app `factory` started: the tree of the started pid, then, because Git Bash can leave the real app in a tree
- * whose parent is already gone, every process made since the start that names the run folder in its command line or
- * listens on the ready port. Parents are never followed. Returns null, or one line (pids and names only, command lines
- * can hold secrets) about what may still be running. Never throws.
+ * Stops the app `factory` started: the tree of the started pid (unless it has exited), then, because Git Bash can leave
+ * the real app in a tree whose parent is already gone, every process made since the start that names the run folder or
+ * listens on the ready port, and their descendants, one pid at a time. A process that only holds the port and belongs to
+ * another run folder is left. Parents are never killed. Returns null only when nothing that was looked for is left, else
+ * one line (pids and names only) about what may still be running. Never throws.
  */
 export function stopWindowsApp(startedPid: number, ctx: AppContext, tools: WinTools = winTools): string | null {
   const killable = (pid: number): boolean => Number.isSafeInteger(pid) && pid > 4 && pid !== tools.selfPid && pid !== tools.parentPid;
@@ -171,11 +201,12 @@ export function stopWindowsApp(startedPid: number, ctx: AppContext, tools: WinTo
   }
   const where = port === undefined ? 'the app' : `the app on port ${port}`;
   try {
-    if (killable(startedPid)) tools.taskkill(startedPid);
+    if (killable(startedPid) && ctx.exited?.() !== true) tools.taskkill(startedPid);
     const { cwd, startedAt } = ctx;
     if (startedAt === undefined) return null;
-    const forms = cwd !== undefined && /(^|[\\/])factory-run-[^\\/]+[\\/]*$/.test(cwd) ? folderForms(cwd) : [];
-    if (forms.length === 0 && port === undefined) return null;
+    const last = cwd === undefined ? '' : normal(cwd).replace(/\/$/, '').split('/').pop()!;
+    const folder = last.startsWith('factory-run-') ? last : undefined;
+    if (folder === undefined && port === undefined) return null;
     for (let round = 0; ; round++) {
       let procs: WinProcess[];
       try {
@@ -183,21 +214,26 @@ export function stopWindowsApp(startedPid: number, ctx: AppContext, tools: WinTo
       } catch {
         return `warning: could not list the processes (PowerShell), so ${where} may still be running; check it and stop it yourself.`;
       }
-      let listening = new Set<number>();
+      let listening: number[] = [];
+      let portUnknown = false;
       try {
-        if (port !== undefined) listening = new Set(tools.listeners(port));
+        if (port !== undefined) listening = tools.listeners(port);
       } catch {
-        /* the folder rule still applies */
+        portUnknown = true; // the folder rule still applies
       }
+      const byPid = new Map(procs.map((p) => [p.pid, p]));
       const own = ownChain(procs, tools);
-      const found = procs.filter((p) => killable(p.pid) && !own.has(p.pid) && p.created >= startedAt
-        && (listening.has(p.pid) || forms.some((f) => names(normal(p.commandLine), f))));
-      if (found.length === 0) return null;
-      if (round === ROUNDS) {
-        const left = found.map((p) => `${p.name.replace(/[^\w .-]/g, '')} ${p.pid}`).join(', ');
-        return `warning: ${where} may still be running (${left}); stop it yourself.`;
+      const may = (p: WinProcess): boolean => killable(p.pid) && !own.has(p.pid) && p.created >= startedAt;
+      const roots = procs.filter((p) => may(p) && ((folder !== undefined && runFolders(p).includes(folder))
+        || (listening.includes(p.pid) && !otherRun(p, byPid, folder))));
+      const found = withDescendants(roots, procs.filter(may));
+      if (found.length === 0) {
+        // The port was free before the app was started: whatever still holds it was not stopped.
+        if (listening.length > 0) return `warning: something still listens on port ${port} (${listed(listening, byPid)}) and was not stopped; check it and stop it yourself.`;
+        return portUnknown ? `warning: could not check port ${port} (netstat), so ${where} may still be running; check it and stop it yourself.` : null;
       }
-      for (const p of found) tools.taskkill(p.pid);
+      if (round === ROUNDS) return `warning: ${where} may still be running (${listed(found.map((p) => p.pid), byPid)}); stop it yourself.`;
+      for (const p of found) tools.taskkill(p.pid, false);
       tools.pause(ROUND_PAUSE_MS);
     }
   } catch {

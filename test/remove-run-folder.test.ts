@@ -44,10 +44,25 @@ describe('removeRunFolder', () => {
     expect(warnings).toEqual([]);
   });
 
-  it('asks git for long paths on win32', async () => {
+  it('on win32, removes the folder itself and only then has git prune: git never removes it', async () => {
+    const there: boolean[] = [];
+    await remove({ platform: 'win32', git: async (args) => { calls.push(args); there.push(existsSync(run)); return ''; } });
+    expect(calls).toEqual([['worktree', 'prune']]);
+    expect(there).toEqual([false]);
+    expect(warnings).toEqual([]);
+  });
+
+  it('on win32, never follows a link out of the folder', async () => {
+    symlinkSync(outside, join(run, 'node_modules', 'link'), 'junction');
     await remove({ platform: 'win32' });
-    expect(calls[0]).toEqual(['-c', 'core.longpaths=true', 'worktree', 'remove', '--force', run]);
     expect(existsSync(run)).toBe(false);
+    expect(readFileSync(join(outside, 'keep'), 'utf8')).toBe('mine');
+  });
+
+  it('on win32, warns when it cannot remove the folder, and git still does not remove it', async () => {
+    await remove({ platform: 'win32', rm: async () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); } });
+    expect(calls).toEqual([['worktree', 'prune']]);
+    expect(warnings).toEqual([expect.stringContaining('EBUSY')]);
   });
 
   it.each(['dir', 'junction'] as const)('never follows a %s link out of the folder', async (type) => {

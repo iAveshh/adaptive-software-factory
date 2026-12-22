@@ -52,7 +52,7 @@ import { readSpecText, reviewFactsText } from '../review/prompt-facts.js';
 import { readReplies, readReviewRecord } from '../review/records.js';
 import { levelModel, reviewLevel, secondLookLevel } from '../review/level.js';
 import { candidatesFromRaw, SECOND_LOOK_INPUT, SECOND_LOOK_NOTE, SECOND_LOOK_SKILL, secondLookInput } from '../review/second-look.js';
-import { killTree, type AppContext } from '../stack/win-processes.js';
+import { killTree, releaseChild, type AppContext } from '../stack/win-processes.js';
 import { removeRunFolder } from './remove-run-folder.js';
 import { appendReviewLog, installDeps, COMMAND_OUT, E2E_DIR, REVIEW_LOG_ENV, runCheck, startApp, stopApp } from '../review/e2e.js';
 import { isJiraChange, issueNumberOf } from '../change-id.js';
@@ -166,11 +166,15 @@ function envRunner(env: NodeJS.ProcessEnv): CommandRunner {
     });
 }
 
+/** How long spawnStreaming waits on Windows, after a timeout or a signal, before it stops waiting for the output. */
+const FORCE_MS = 3000;
+
 /**
  * The harness streams to the terminal; its stdout is also kept, for the run's cost. With `onLine`, each complete stdout
  * line goes to it instead of the terminal as raw bytes (the caller shows what it wants of the line). It runs in its own process group
  * (so a timeout kills everything it started) with no stdin (the prompt is an argument); Ctrl-C and SIGTERM to this
- * command are passed on to that group. On Windows each of these is one forced kill of the harness's process tree.
+ * command are passed on to that group. On Windows each of these is one forced kill of the harness's process tree; a
+ * process that kill does not reach can hold the output open, so the result is then forced after FORCE_MS.
  */
 export const spawnStreaming: SpawnHarness = (cmd, args, o) =>
   new Promise((resolve) => {
@@ -185,7 +189,19 @@ export const spawnStreaming: SpawnHarness = (cmd, args, o) =>
         /* gone */
       }
     };
-    const onSignal = (sig: NodeJS.Signals): void => group(sig);
+    let forced: NodeJS.Timeout | undefined;
+    let settled = false;
+    const forceLater = (): void => {
+      if (process.platform !== 'win32' || settled) return;
+      forced ??= setTimeout(() => {
+        releaseChild(child);
+        done({ exitCode: child.exitCode ?? 1, stdout });
+      }, FORCE_MS);
+    };
+    const onSignal = (sig: NodeJS.Signals): void => {
+      group(sig);
+      forceLater();
+    };
     process.on('SIGINT', onSignal);
     process.on('SIGTERM', onSignal);
     let hard: NodeJS.Timeout | undefined;
@@ -194,6 +210,7 @@ export const spawnStreaming: SpawnHarness = (cmd, args, o) =>
       group('SIGTERM');
       // On Windows the first call is already a forced kill of the tree.
       if (process.platform !== 'win32') hard = setTimeout(() => group('SIGKILL'), 5000);
+      forceLater();
     }, o.timeoutMs);
     // Decoded as a stream, so a character split across two chunks is not garbled.
     child.stdout.setEncoding('utf8');
@@ -209,7 +226,10 @@ export const spawnStreaming: SpawnHarness = (cmd, args, o) =>
       for (const l of lines) o.onLine(l);
     });
     const done = (r: { exitCode: number; stdout: string }): void => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
+      if (forced !== undefined) clearTimeout(forced);
       if (pending !== '') o.onLine?.(pending);
       process.off('SIGINT', onSignal);
       process.off('SIGTERM', onSignal);
@@ -1019,9 +1039,10 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     let startFinding: object | null = null;
     let appPid: number | null = null;
     let appStartedAt = 0;
+    let appExited: (() => boolean) | undefined;
     const stopStarted = (pid: number): void => {
       const stop = d.stopApp ?? ((p: number, c: AppContext) => stopApp(p, 5000, c));
-      const left = stop(pid, { cwd: path, startedAt: appStartedAt, ...(e2e?.ready === undefined ? {} : { ready: e2e.ready }) });
+      const left = stop(pid, { cwd: path, startedAt: appStartedAt, ...(e2e?.ready === undefined ? {} : { ready: e2e.ready }), ...(appExited === undefined ? {} : { exited: appExited }) });
       if (left) err(left);
     };
     let result: Awaited<ReturnType<SpawnHarness>>;
@@ -1041,8 +1062,10 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
             out(`Starting the app: ${e2e.start}`);
           };
           const app = await (d.startApp ?? startApp)({ cmd: e2e.start, ready: e2e.ready, timeoutMs: e2e.readyTimeoutSeconds * 1000, cwd: path, env, onSpawn });
-          if (app.ok) appPid = app.pid;
-          else {
+          if (app.ok) {
+            appPid = app.pid;
+            appExited = app.exited;
+          } else {
             startFinding = app.finding;
             if (app.portInUse === true) writeFileSync(`${reviewLog}.blocked`, 'port in use\n');
             out('The app did not start; that is recorded as a high finding.');

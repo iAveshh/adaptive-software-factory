@@ -14,17 +14,21 @@ export interface RemoveRunFolder {
 const exists = (path: string): Promise<boolean> => lstat(path).then(() => true, () => false);
 
 /**
- * Removes a run's worktree. git can leave the folder behind (on Windows: paths over 260 characters), so what is left is
- * removed here; fs rm unlinks symlinks and junctions and never goes into them. Never throws.
+ * Removes a run's worktree. Never throws.
+ *
+ * On Windows git does not remove it: `git worktree remove --force` may follow a junction and delete files outside the
+ * folder. fs rm removes it (it unlinks links, and handles paths over 260 characters), then git forgets the worktree.
+ * Elsewhere git removes it, and fs rm removes what git left.
  */
 export async function removeRunFolder(o: RemoveRunFolder): Promise<void> {
   if (!basename(o.path).startsWith('factory-run-') || resolve(dirname(o.path)) !== resolve(o.tmp)) {
     o.warn(`warning: ${o.path} is not a run folder of this run; it was not removed.`);
     return;
   }
-  const long = (o.platform ?? process.platform) === 'win32' ? ['-c', 'core.longpaths=true'] : [];
-  await o.git([...long, 'worktree', 'remove', '--force', o.path]).catch(() => undefined);
-  if (!(await exists(o.path))) return;
+  if ((o.platform ?? process.platform) !== 'win32') {
+    await o.git(['worktree', 'remove', '--force', o.path]).catch(() => undefined);
+    if (!(await exists(o.path))) return;
+  }
   let code = 'unknown error';
   try {
     await (o.rm ?? rm)(o.path, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

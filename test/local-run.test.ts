@@ -1344,6 +1344,7 @@ printf png > factory-work/e2e/review-e2e-1.png`;
       };
       const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), {
         ...app([]),
+        startApp: async (o) => ({ ...(await app([]).startApp!(o) as { ok: true; pid: number }), exited: () => true }),
         git: stuck,
         stopApp: (_pid, ctx) => {
           seen.push(ctx);
@@ -1355,6 +1356,7 @@ printf png > factory-work/e2e/review-e2e-1.png`;
       expect(seen[0]!.ready).toBe('http://localhost:8787');
       expect(seen[0]!.cwd!.startsWith(join(s.tmp, `factory-run-${ID}-`))).toBe(true);
       expect(seen[0]!.startedAt).toBeGreaterThanOrEqual(before);
+      expect(seen[0]!.exited!()).toBe(true);
       expect(r.err).toContain('may still be running (node.exe 9)');
       // git's removal failed: the folder is removed anyway and git forgets the worktree.
       expect(s.worktrees()).toEqual([]);

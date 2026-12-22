@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { forwardedEnv, minimalEnv } from '../cli/run-tests.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { projectShell } from '../stack/shell.js';
-import { killTree, stopWindowsApp, type AppContext } from '../stack/win-processes.js';
+import { killTree, releaseChild, stopWindowsApp, type AppContext } from '../stack/win-processes.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { clean, oneLine, PR_DESCRIPTION, type Finding } from './findings.js';
 import { ReviewHttpRefused } from './http.js';
@@ -111,7 +111,7 @@ export async function startApp(o: {
   fetchImpl?: FetchFn; spawnImpl?: AppSpawn; logPath?: string; pollMs?: number;
   /** Called once the port is found free, right before the app is started. */
   onSpawn?: () => void;
-}): Promise<{ ok: true; pid: number } | { ok: false; finding: Finding; portInUse?: true }> {
+}): Promise<{ ok: true; pid: number; exited?: () => boolean } | { ok: false; finding: Finding; portInUse?: true }> {
   assertLocalReady(o.ready);
   const secrets = secretValuesFrom(o.env);
   const fetchFn: FetchFn = o.fetchImpl ?? ((url, init) => fetch(url, init));
@@ -149,7 +149,7 @@ export async function startApp(o: {
     if (pid !== undefined && !exited) {
       try {
         const res = await fetchFn(o.ready, { redirect: 'manual', signal: AbortSignal.timeout(Math.max(500, Math.min(5000, deadline - Date.now()))) });
-        if (res.status >= 200 && res.status < 400) return { ok: true, pid };
+        if (res.status >= 200 && res.status < 400) return { ok: true, pid, exited: () => exited };
       } catch {
         /* not up yet */
       }
@@ -165,7 +165,7 @@ export async function startApp(o: {
     await sleep(pollMs);
   }
   if (pid !== undefined) {
-    const left = stopApp(pid, 500, { cwd: o.cwd, ready: o.ready, startedAt });
+    const left = stopApp(pid, 500, { cwd: o.cwd, ready: o.ready, startedAt, exited: () => exited });
     if (left !== null) process.stderr.write(`${left}\n`);
   }
   return { ok: false, finding: notReady(o.ready, o.timeoutMs, logTail(logPath, secrets), secrets, why) };
@@ -259,6 +259,7 @@ export function runCheck(cmd: string, cwd: string, env: NodeJS.ProcessEnv, timeo
     });
     timer = setTimeout(() => {
       kill(child);
+      releaseChild(child);
       finish(-1, '\ntimed out');
     }, timeoutMs);
   });

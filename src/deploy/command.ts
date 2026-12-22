@@ -7,7 +7,7 @@ import { joinStreams, streamCapture } from '../evidence/capture.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { projectShell } from '../stack/shell.js';
-import { killTree } from '../stack/win-processes.js';
+import { killTree, releaseChild } from '../stack/win-processes.js';
 import type { DeployAdapter, DeployRecord } from './adapter.js';
 
 const MAX_OUTPUT = 64 * 1024;
@@ -96,7 +96,10 @@ export class CommandDeployAdapter implements DeployAdapter {
           child.kill('SIGKILL');
         }
         // Don't wait on pipes a stray descendant might hold open.
-        setTimeout(() => finish(null), 500).unref();
+        setTimeout(() => {
+          releaseChild(child);
+          finish(null);
+        }, 500).unref();
       }, this.cfg.timeoutSeconds * 1000);
     });
   }

@@ -10,7 +10,7 @@ import { RESERVED_RESOURCE_NAMES } from '../env/names.js';
 import { stackEnv } from '../stack/env.js';
 import { removeTree } from '../stack/remove-tree.js';
 import { projectShell } from '../stack/shell.js';
-import { killTree } from '../stack/win-processes.js';
+import { killTree, releaseChild } from '../stack/win-processes.js';
 import { Blocked, COMMON_OPTS, UsageError, config, folderFor, parse, requireInitialised } from './context.js';
 
 export const MAX_OUTPUT = 256 * 1024;
@@ -90,7 +90,10 @@ export function runOne(command: string, env: Record<string, string>, secrets: st
       } catch {
         child.kill('SIGKILL');
       }
-      setTimeout(() => finish(null, '\ntimed out'), 500).unref();
+      setTimeout(() => {
+        releaseChild(child);
+        finish(null, '\ntimed out');
+      }, 500).unref();
     }, timeoutMs);
   });
 }
