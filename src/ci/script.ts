@@ -9,7 +9,7 @@ import { CI_RESULTS_NOTE, COMMAND_NOTES, envNote, FORMAT_NOTE, projectCommandsTe
 import { PR_SOURCES } from '../cli/pr-body.js';
 import { SECOND_LOOK_NOTE } from '../review/second-look.js';
 import { createHash } from 'node:crypto';
-import { NET_FUNCTIONS } from './net-shell.js';
+import { NET_FUNCTIONS, NET_KEEP_DIR } from './net-shell.js';
 import type { StartStep } from '../env/resolve.js';
 
 /**
@@ -1246,9 +1246,21 @@ PROTECTED_RE=$'\\t(\\\\.factory/|factory-packs/|\\\\.claude/|\\\\.github/workflo
 # TRUST MODEL: the workspace .git object database is untrusted after the first agent run. Trust anchors are captured
 # BEFORE any agent run, in shell variables only: the default-branch commit, the origin URL, .git/config, and the
 # blob ids of the protected files at BASE_SHA. Every later trusted read comes from an authenticated fresh repo.
-BASE_SHA="$(tgit rev-parse "origin/$DEFAULT_BRANCH")"
-ORIGIN_URL="$(git config --get remote.origin.url)"
-SNAP_CFG="$(cat "$GITDIR/config"; echo x)"
+# With the network limit on, .git has been in another account's hands since the set-up step: a later step believes only
+# the copy that step kept (net_keep), in a folder of the runner's user alone, made before any code of the pull request ran.
+AGENT_GIT_BAD=""
+if [ "\${FACTORY_NET:-}" = on ]; then
+  NET_KEEP="${NET_KEEP_DIR}"
+  if ! { [ ! -L "$NET_KEEP" ] && SNAP_CFG="$(cat -- "$NET_KEEP/config" && echo x)" && BASE_SHA="$(cat -- "$NET_KEEP/base")" \\
+    && ORIGIN_URL="$(git config -f "$NET_KEEP/config" --get remote.origin.url)" && [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]; }; then
+    echo "::error::the copy of .git/config kept for the network limit is missing"
+    exit 1
+  fi
+else
+  BASE_SHA="$(tgit rev-parse "origin/$DEFAULT_BRANCH")"
+  ORIGIN_URL="$(git config --get remote.origin.url)"
+  SNAP_CFG="$(cat "$GITDIR/config"; echo x)"
+fi
 # New bare repo; everything in it arrives through git fetch, which verifies every object's hash.
 fresh_repo() {
   if [ -n "$FR" ]; then rm -rf "\${FR:?}"; fi
@@ -2216,14 +2228,17 @@ Factory stopped: $1. Approvals: \${REVOKE_TEXT:-not revoked}. Review the branch 
 }
 # After the run (agent already finished): unlock, restore git-side state, re-check; on violation rewind and fail.
 guard_after() {
-  local viol=0 soft=0 cfg
+  local viol=0 soft=0
   export GH_CONFIG_DIR="$(mktemp -d "$RUNNER_TEMP/gh.XXXXXX")"
   if chmod_protected u+w; then LOCKED=""; else viol=1; fi
   rm_locks
   scrub_git || viol=1
-  cfg="$(cat "$GITDIR/config"; echo x)"
-  if [ "$cfg" != "$SNAP_CFG" ]; then viol=1; fi
-  printf '%s' "\${SNAP_CFG%x}" > "$GITDIR/config" || viol=1
+  # A link counts as a change; the file is replaced, never written through.
+  if [ -L "$GITDIR/config" ] || [ ! -f "$GITDIR/config" ] || [ "$(cat "$GITDIR/config"; echo x)" != "$SNAP_CFG" ]; then viol=1; fi
+  # What net_agent_end already found and put back.
+  [ -z "\${AGENT_GIT_BAD:-}" ] || viol=1
+  AGENT_GIT_BAD=""
+  config_restore || viol=1
   if ! no_replace_refs; then
     viol=1
     tgit for-each-ref --format='%(refname)' refs/replace | while read -r r; do tgit update-ref -d "$r"; done
@@ -2301,7 +2316,8 @@ compute_stage() {
     STAGE="$(tcli next-stage --tier "$TIER" --facts "$FACTS" --approvals '[]' --config "$FACTORY_CONFIG")"
   fi
 }
-${NET_FUNCTIONS}`;
+${NET_FUNCTIONS}net_resume
+`;
 
 /** Where the config step puts .factory/prelude.sh, and the file the installer writes. */
 export const PRELUDE_PATH = '.factory/prelude.sh';

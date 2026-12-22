@@ -160,8 +160,8 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
   it('(N4) trusted CLI git calls ignore an agent-planted fsmonitor even if the restore were skipped', () => {
     const s = scenario('tcli', 'real', `mkdir -p factory-evidence/issue-1; ${SPEC_TO('factory-evidence/issue-1/spec.md')}; git add factory-evidence/issue-1/spec.md; git commit -qm spec; printf "[core]\\n\\tfsmonitor = touch $LOG.marker\\n" >> .git/config; cat "$FIXTURE"`);
     const mutate = (x: string): string => {
-      const y = x.replace('if [ "$cfg" != "$SNAP_CFG" ]; then viol=1; fi', ':').replace('printf \'%s\' "${SNAP_CFG%x}" > "$GITDIR/config" || viol=1', ':');
-      expect(y).not.toBe(x);
+      const y = x.replace(/if \[ -L "\$GITDIR\/config" \] \|\| \[ ! -f .*; then viol=1; fi/, ':').replace('config_restore || viol=1', ':');
+      expect(y).not.toContain('config_restore || viol=1');
       return y;
     };
     expect(s.run('run', {}, mutate)).toBe(0);
@@ -267,7 +267,8 @@ ${body}
       calls: () => readFileSync(log, 'utf8').split('\n').filter((l) => l !== ''),
     };
   };
-  const SETUP_ENV = { FACTORY_NET_MODE: 'enforce', FACTORY_NET_DEPS: 'registry.npmjs.org', FACTORY_NET_TESTS: '' };
+  // SNAP_CFG and BASE_SHA: the prelude's, which net_setup keeps for later steps.
+  const SETUP_ENV = { FACTORY_NET_MODE: 'enforce', FACTORY_NET_DEPS: 'registry.npmjs.org', FACTORY_NET_TESTS: '', SNAP_CFG: '[core]\nx', BASE_SHA: 'a'.repeat(40) };
   /** The proxy stand-in sleeps for 20 seconds; the test stops it. */
   const stopProxy = (b: Box): void => { try { process.kill(Number(readFileSync(join(b.rt, 'factory-net/proxy.pid'), 'utf8')), 'SIGKILL'); } catch { /* not started */ } };
 

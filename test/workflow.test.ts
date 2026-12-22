@@ -1409,9 +1409,9 @@ describe('AI review in the workflow', () => {
     // for byte main's; against this branch's renders only main's Claude Code pin and allowed-tool path differ.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '17429038b45c5d8ebf5f880b6cd3498e27f337ad8cc1ceaf7c900624b9cf9428'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '91e25f9c4510cc84e39c197ec2b247202aeac726c5feefbd89556683df466921'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '39475c27afdf79ef0efe6cda560a96f51dd0fb87feb55ca19dd9b53d003037fa'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '93235b19970cedb7da33a252ad299031c8e9cd206a633d0f7faab3024bfe2c8a'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'de48f61b8072f2435734026cd6f94dad5374f7a7a9cbdd4c70ebbc45f916512c'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '19f3b2fe611426f7c2148797afedbc593791ab1a6aeb3f041e568b9363abeb81'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1480,11 +1480,14 @@ describe('AI review in the workflow', () => {
     // before the app starts (review integrity, REVIEW_INTEGRITY) and review_prompt passes only that (--integrity).
     // Re-pinned 2026-12-21 (main merged into the network limits branch): with the prelude's sha256 masked, these renders are byte
     // for byte main's; against this branch's renders only main's Claude Code pin and allowed-tool path differ.
+    // Security review of the hand-over (2026-12-22): re-pinned (this test and the one above) because the shared prelude learned to keep
+    // and put back .git/config with the network limit on, and guard_after no longer writes through a link there. Checked before
+    // re-pinning: with the prelude's sha256 masked, all six renders are byte for byte (same size) the ones of the commit before.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'f18866f491f9cd2dfc43fc8653577cd852afd07cf322666aa51477bbc8b90c6c'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'bfac247f66181b2e562cbb74a0a7317187864daa82e7ca32ce38cb6d75330859'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '3581924287f9edf62261b169ede9b97ba75aaca66e20c7e4745a7665f4067b71'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '8eaf8a70f6bcdc79c66fa7f9aeeeb2eff773fdeb49d6fd73d6b8f8c7b4f4f0e0'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'defd5863045ed2bf2a3b176d3edd5fe8acb10d7eb751e3c56d7865bfadfd32fc'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '98539a41efd258952f440ab35794401890d62ed70f1cdb35c3f7b63e58de07a2'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);

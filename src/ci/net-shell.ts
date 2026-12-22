@@ -9,6 +9,9 @@
  * (a planted link's target stays untouched), N8 the loopback fallback, N10 `sudo --preserve-env`.
  */
 
+/** The folder (mode 700, the runner's user's) of the copy of .git/config that the steps after set-up believe. */
+export const NET_KEEP_DIR = '$RUNNER_TEMP/factory-gitcfg';
+
 /** The proxy's code port on 127.0.0.1 (version 1 has one port). */
 export const NET_PORT = 8899;
 /** The agent's own proxy port on 127.0.0.1: its list is the model provider and GitHub; factory-code may not use it, nor factory-agent the code port. */
@@ -24,6 +27,9 @@ export const NET_FUNCTIONS = `# Network limits. Needs the prelude's comment(), P
 NETD="$RUNNER_TEMP/factory-net"
 NET_PORT=${NET_PORT}
 NET_AGENT_PORT=${NET_AGENT_PORT}
+# The copy of .git/config and the default commit that later steps believe (net_keep).
+NET_KEEP="${NET_KEEP_DIR}"
+NET_GIT_BAD=""
 NET_HELD=""
 NET_ARGS=()
 AGENT_CMD=()
@@ -109,7 +115,28 @@ net_take() {
   net_kill "$NET_HELD" || return 1
   net_chown "$(id -un)" take || return 1
   net_harden || return 1
+  # Before any git command of ours: the account could write .git. (SNAP_CFG is the prelude's.)
+  [ -z "\${SNAP_CFG:-}" ] || net_git_back || return 1
   NET_HELD=""
+}
+# .git/config is the kept one again (a filter or core.fsmonitor in it runs programs) and git's side files are gone.
+# NET_GIT_BAD: something had been changed. 1 when .git is no longer the work tree's own folder or the file cannot be put back.
+net_git_back() {
+  NET_GIT_BAD=""
+  if [ -L "$WORKTREE/.git" ] || [ ! -d "$WORKTREE/.git" ] || [ "$GITDIR" != "$WORKTREE/.git" ]; then echo "::error::.git of the work tree is not a folder of its own"; return 1; fi
+  scrub_git || NET_GIT_BAD=1
+  if [ -L "$GITDIR/config" ] || [ ! -f "$GITDIR/config" ] || [ "$(cat -- "$GITDIR/config"; echo x)" != "$SNAP_CFG" ]; then NET_GIT_BAD=1; fi
+  config_restore
+}
+# A step that starts with the limit on: the step before may have ended without the take-back.
+net_resume() {
+  [ "\${FACTORY_NET:-}" = on ] || return 0
+  net_git_back || exit 1
+}
+# Called by the set-up step, with the values its prelude read before any code of the pull request ran.
+net_keep() {
+  rm -rf -- "$NET_KEEP" && mkdir -m 700 -- "$NET_KEEP" || return 1
+  ( umask 077; printf '%s' "\${SNAP_CFG%x}" > "$NET_KEEP/config" && printf '%s\\n' "$BASE_SHA" > "$NET_KEEP/base" )
 }
 # The proxy's list file: the phase, the mode and the hosts of a list file (one per line), replaced as a whole.
 net_list_write() {
@@ -263,7 +290,10 @@ net_agent_end() {
   AGENT_CMD=()
   net_active || return 0
   if [ "\${1:-}" = ai-review ]; then net_review_end; return; fi
+  NET_GIT_BAD=""
   net_take || { echo "::error::could not take the work tree back from the agent's account"; return 1; }
+  # For guard_after: the change was put back before it could see it.
+  AGENT_GIT_BAD="$NET_GIT_BAD"
 }
 # The app under AI review and the e2e command are PR code: they run as factory-code in that account's own copy of the tree
 # (no .git, no factory-work), with loopback only. The work tree never changes hands, the reviewer stays the runner's user.
@@ -432,6 +462,7 @@ net_setup_run() {
 net_setup() {
   export FACTORY_NET=on
   case "\${FACTORY_NET_MODE:-}" in report | enforce) ;; *) echo "::error::FACTORY_NET_MODE is not report or enforce"; net_stop ;; esac
+  net_keep || net_stop
   net_setup_run "$FACTORY_NET_MODE" || net_stop
   { echo "FACTORY_NET=on"; echo "FACTORY_NET_MODE=$FACTORY_NET_MODE"; } >> "$GITHUB_ENV" || net_stop
 }

@@ -138,7 +138,9 @@ exit 0
 `, { mode: 0o755 });
       try {
         // The step's PATH is the trusted system path: the fake sudo goes in front of it, in this test only.
-        const rc = s.run('run', {}, (x) => x.replace('export PATH="$FACTORY_TRUSTED_PATH"', `export PATH="${s.dir}/bin:$FACTORY_TRUSTED_PATH"`));
+        // And the copy of .git/config and the default commit that the set-up step keeps (net_keep), taken after resolve as there.
+        const keep = 'mkdir -m 700 "$RUNNER_TEMP/factory-gitcfg" && cp .git/config "$RUNNER_TEMP/factory-gitcfg/config" && git rev-parse origin/main > "$RUNNER_TEMP/factory-gitcfg/base"\n';
+        const rc = s.run('run', {}, (x) => keep + x.replace('export PATH="$FACTORY_TRUSTED_PATH"', `export PATH="${s.dir}/bin:$FACTORY_TRUSTED_PATH"`));
         expect(rc, s.out()).toBe(0);
         const out = s.out();
         const log = logOf(s);
