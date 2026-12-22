@@ -40,7 +40,7 @@ export async function originRepo(top: string, run: Runner): Promise<string> {
 }
 
 /** `gh api <path>` as JSON; undefined for a 404. */
-async function api(path: string, repo: string, run: Runner): Promise<unknown> {
+export async function api(path: string, repo: string, run: Runner): Promise<unknown> {
   const { stdout, exitCode } = await run('gh', ['api', path]);
   type Body = { status?: unknown; message?: unknown } | null;
   let body: Body = null;
@@ -54,7 +54,8 @@ async function api(path: string, repo: string, run: Runner): Promise<unknown> {
   // gh exits 4 when it has no login, and GitHub answers 401 to a login that no longer works.
   if (exitCode === 4 || String(body?.status) === '401') throw new ProjectError('sign in first: gh auth login');
   if (isNotFound(stdout)) return undefined;
-  const why = typeof body?.message === 'string' ? `: ${body.message.slice(0, 200)}` : '';
+  const silent = stdout.trim() === '' ? ': no answer from GitHub, check your network' : '';
+  const why = typeof body?.message === 'string' ? `: ${body.message.slice(0, 200)}` : silent;
   throw new ProjectError(`could not read ${repo} with gh${why}`);
 }
 

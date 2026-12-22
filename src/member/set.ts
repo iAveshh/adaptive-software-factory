@@ -18,9 +18,10 @@ import type { Setting } from '../settings/catalog.js';
 import { SETTINGS } from '../settings/catalog.js';
 import { catalogEntry, EditError, getSetting, readValue, segmentsOf, setSetting, unsetSetting, type Segment } from '../settings/edit.js';
 import { FACTORY_VERSION } from '../version.js';
-import { CLI_PATH, MANIFEST, manifestOf, ownCli, ownCliHash, RELEASES, WORKFLOW } from './check.js';
+import { CLI_PATH, MANIFEST, manifestOf, ownCli, ownCliHash, WORKFLOW } from './check.js';
 import { findProject, ProjectError, trustedFile, validRepo, type Project } from './project.js';
 import { cloneDefault, git, needWorkflowScope, propose, type Clone } from './propose.js';
+import { runRelease } from './release.js';
 
 /** The first release with `settings set` and `update`. */
 export const FIRST_WITH_COMMANDS = '1.2.0';
@@ -170,14 +171,17 @@ function judge(text: string, now: Date, pin: string | undefined): { cfg?: Factor
   }
 }
 
-/** Whether the project's factory is one whose factory.yaml yours may only edit; throws when yours may do nothing. */
-function legacy(repo: string, manifest: { factoryVersion: string; cliSha256: string }, own: string | null): boolean {
+/**
+ * Who does the change: yours (`own`), yours on factory.yaml alone (`1.1.0`), or the release of the project's version,
+ * which has this command too. Throws when none may.
+ */
+function doer(repo: string, manifest: { factoryVersion: string; cliSha256: string }, own: string | null): 'own' | '1.1.0' | { release: string } {
   // The same file, whatever its number.
-  if (manifest.cliSha256 === own) return false;
+  if (manifest.cliSha256 === own) return 'own';
   const v = manifest.factoryVersion;
   const first = compareVersions(v, FIRST_WITH_COMMANDS) >= 0;
-  if (first && v !== FACTORY_VERSION) throw new ProjectError(`${repo} has factory ${v} and yours is ${FACTORY_VERSION}: install that one with npm install -g ${RELEASES}/v${v}/factory-${v}.tgz`);
-  if (!first && v === '1.1.0') return true;
+  if (first && v !== FACTORY_VERSION) return { release: v };
+  if (!first && v === '1.1.0') return '1.1.0';
   throw new ProjectError(`${repo} has another build of factory ${v} than yours: run \`factory update\` first`);
 }
 
@@ -286,13 +290,15 @@ function notValid(changes: Change[], before: unknown, after: unknown, added: str
 }
 
 /** Reads the default branch and checks the change. */
-async function plan(p: Project, a: Args, d: Deps, now: Date): Promise<Plan> {
+async function plan(p: Project, a: Args, d: Deps, now: Date): Promise<Plan | { release: string }> {
   const read = async (path: string): Promise<string | undefined> => (await trustedFile(p, path, d.run))?.toString('utf8');
   const yaml = await read('factory.yaml');
   if (yaml === undefined) throw new ProjectError(`${p.repo} has no factory.yaml file on ${p.defaultBranch} (a link is not followed): install the factory first`);
   const manifest = manifestOf(await read(MANIFEST));
   if (manifest === undefined) throw new ProjectError(`${p.repo} has no readable ${MANIFEST} on ${p.defaultBranch}: install the factory first`);
-  const old = legacy(p.repo, manifest, ownCliHash(d.cli ?? ownCli()));
+  const by = doer(p.repo, manifest, ownCliHash(d.cli ?? ownCli()));
+  if (typeof by === 'object') return by;
+  const old = by === '1.1.0';
   // First the edit: it says best what is wrong with a file it cannot read.
   const text = apply(yaml, a.changes);
   const before = yamlOf(yaml);
@@ -444,6 +450,8 @@ export async function changeSettings(argv: string[], unset: boolean, d: Deps, no
   for (let attempt = 0; attempt < 2; attempt++) {
     const p = await find();
     const pl = await plan(p, a, d, now);
+    // Another version renders only its own files, so it does the whole command.
+    if ('release' in pl) return runRelease(pl.release, ['settings', unset ? 'unset' : 'set', ...argv], d.cwd, d.run);
     if (pl.text === undefined) {
       say(`nothing to change: ${a.changes.map((c) => `${plain(c.name)} is ${valueOf(pl.before, c.name)}`).join(', ')}`);
       return 0;

@@ -1,11 +1,11 @@
 // One change to a project: a clean temporary clone of the default branch, one commit, one push, one pull request, all
 // with the member's own login. The member's checkout is only asked for a name and an e-mail. No hook runs.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { constants, tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { stopRunning, toolPath, type FullRunner } from '../cli/runner.js';
+import { toolPath, type FullRunner } from '../cli/runner.js';
 import { plain, shellArg } from '../cli/settings.js';
 import { ProjectError, type Project } from './project.js';
+import { tempFolder } from './temp.js';
 
 export interface Clone { dir: string; sha: string; remove(): void }
 
@@ -13,7 +13,6 @@ const GITHUB = 'https://github.com';
 export const WORKFLOW_ADVICE = 'your GitHub login may not change workflow files: run `gh auth refresh -s workflow`, then run this again';
 /** Variables that would point git at another repository than the one named. */
 const OTHER_REPOSITORY = Object.fromEntries(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_COMMON_DIR', 'GIT_NAMESPACE'].map((n) => [n, undefined]));
-const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
 /**
  * Over the project's .gitattributes: files are checked out and committed byte for byte as git stores them. Line endings
  * turned into CRLF would look like an edit by hand to the installer.
@@ -34,18 +33,7 @@ const changedAddress = (url: string): ProjectError => new ProjectError(`your git
 
 /** A shallow clone of the default branch in a folder of its own, removed by `remove` and when the program is stopped. */
 export async function cloneDefault(p: Project, run: FullRunner, host: string = GITHUB): Promise<Clone> {
-  const temp = mkdtempSync(join(tmpdir(), 'factory-member-'));
-  const clean = (): void => rmSync(temp, { recursive: true, force: true, maxRetries: 5 });
-  const stop = (signal: NodeJS.Signals): void => {
-    stopRunning();
-    clean();
-    process.exit(128 + constants.signals[signal]);
-  };
-  for (const s of SIGNALS) process.on(s, stop);
-  const remove = (): void => {
-    for (const s of SIGNALS) process.off(s, stop);
-    clean();
-  };
+  const { dir: temp, remove } = tempFolder();
   try {
     mkdirSync(join(temp, 'hooks'));
     // Copied to .git/info before the files are checked out.

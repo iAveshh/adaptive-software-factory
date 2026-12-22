@@ -1,8 +1,7 @@
 // The `factory` command on a member's computer. The factory it runs comes from the default branch, not the checkout.
 // That factory's `run-tests` and `run-format` run the project's own commands, by design.
-import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { constants, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { main } from '../cli/main.js';
@@ -11,6 +10,7 @@ import { plain } from '../cli/settings.js';
 import { SUBCOMMANDS } from '../cli/subcommands.js';
 import { FACTORY_VERSION } from '../version.js';
 import { CLI_PATH, exitCode, inspect, render } from './check.js';
+import { start } from './release.js';
 import { changeSettings, WrongUse, type Deps } from './set.js';
 import { checkoutRoot, checkDefaultBranch, findProject, originRepo, ProjectError, trustedFile, validRepo, type Runner } from './project.js';
 
@@ -39,32 +39,6 @@ function repoOption(argv: string[]): string | undefined {
   const at = argv.findIndex(isRepo);
   if (at < 0) return undefined;
   return argv[at] === '--repo' ? argv[at + 1] : argv[at]!.slice('--repo='.length);
-}
-
-/** Runs the file with node, on this terminal, and gives its exit code. */
-function start(file: string, args: string[], cwd: string): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [file, ...args], { cwd, stdio: 'inherit' });
-    // Ctrl-C reaches the child by itself; this process stays, to give its exit code back and remove the file.
-    const stay = (): void => {};
-    const pass = (signal: NodeJS.Signals): void => void child.kill(signal);
-    process.on('SIGINT', stay);
-    process.on('SIGTERM', pass);
-    process.on('SIGHUP', pass);
-    const done = (): void => {
-      process.off('SIGINT', stay);
-      process.off('SIGTERM', pass);
-      process.off('SIGHUP', pass);
-    };
-    child.on('error', (e) => {
-      done();
-      reject(e);
-    });
-    child.on('close', (code, signal) => {
-      done();
-      resolve(signal === null ? (code ?? 1) : 128 + constants.signals[signal]);
-    });
-  });
 }
 
 /** `factory run`: the default branch's factory, which then checks by itself that the checkout matches it. */

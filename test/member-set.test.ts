@@ -31,7 +31,7 @@ beforeAll(() => {
   writeFileSync(join(template, 'package.json'), JSON.stringify({ scripts: { test: 'node --test' } }));
   installFactory({ target: template, harness: 'claude-code', client: 'acme', owner: '@octo', cliPath: cli, registryPath: registry, defaultBranch: 'main' });
 });
-afterAll(() => rmSync(root, { recursive: true, force: true }));
+afterAll(() => rmSync(root, { recursive: true, force: true }), 60_000);
 afterEach(() => {
   for (const k of Object.keys(process.env)) if (!(k in before)) delete process.env[k];
   Object.assign(process.env, before);
@@ -705,7 +705,7 @@ describe('the size of the pull request text', () => {
 
   it('refuses before the push when even short values are too much', async () => {
     const s = scene(append('factory.yaml', 'jira:\n  site: https://o.atlassian.net\n  projectKey: ABC\n'));
-    const r = await factory(s, ['set', ...Array.from({ length: 450 }, (_, i) => [`jira.people.id${i}`, 'octo']).flat()]);
+    const r = await factory(s, ['set', ...Array.from({ length: 330 }, (_, i) => [`jira.people.id${i}-${'x-'.repeat(25)}`, 'octo']).flat()]);
     refused(s, r, 1, /^too many settings for one pull request: change fewer at once\n$/);
   }, 60_000);
 });
@@ -898,9 +898,10 @@ describe('factory settings set in a project of another factory', () => {
     refused(s, await factory(s, ['set', 'model', 'claude-sonnet-5-6']), 1, /another build of factory .*run `factory update` first/);
   });
 
-  it('names the release of a newer project', async () => {
+  it('gets the release of a newer project', async () => {
     const s = scene(as('1.3.0'));
-    refused(s, await factory(s, ['set', 'model', 'claude-sonnet-5-6']), 1, /o\/r has factory 1\.3\.0 and yours is .*npm install -g \S+v1\.3\.0\/factory-1\.3\.0\.tgz/);
+    refused(s, await factory(s, ['set', 'model', 'claude-sonnet-5-6']), 1, /^getting factory 1\.3\.0: .*\n.*\n$/);
+    expect(s.calls()).toContain('attestation verify --help');
   });
 
   it('refuses a project without an install', async () => {
