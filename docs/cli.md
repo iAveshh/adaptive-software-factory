@@ -65,7 +65,7 @@ Exit codes: 0 ok; 1 blocked/invalid/missing (reasons on stderr, `{"ok":false,"re
 |---|---|
 | `run <change-id>` or `run --issue <n>` | the next agent stage of the change on this machine (`--issue 12` is change `issue-12`). Give one of them, not both |
 | `--harness <id>` | one of `localHarnesses`; default the first |
-| `--model <id>` | the model for the harness; overrides `localModel` in `factory.yaml`, which overrides the `model` of an `agents` entry for the same harness; default: the harness's own. Set a small model (for example `claude-haiku-5-5`) to save licence usage. Recorded in `meta.json` as `localRun.model` |
+| `--model <id>` | the model for the harness; overrides `localModel` in `factory.yaml` (unset, the top-level `model`), which overrides the `model` of an `agents` entry for the same harness; default: the harness's own. Set a small model (for example `claude-haiku-5-5`) to save licence usage. Recorded in `meta.json` as `localRun.model` |
 | `--keep` | keep the worktree after a successful run (a refused run keeps it anyway) |
 | `--timeout <minutes>` | a positive number, default 30; then the agent's process group is killed and nothing is pushed |
 | `--repo <owner/name>` | default: from `origin` (a GitHub URL) |

@@ -3,7 +3,7 @@ import { Blocked, config, parse } from './context.js';
 
 /**
  * Trusted, workflow only, before every agent run. `--fingerprint` is the sign-in the harness step was rendered with;
- * `agents` / `harness` is read from the default branch at run time. When they differ (or there is no fingerprint) the
+ * `model` / `agents` / `harness` is read from the default branch at run time. When they differ (or there is no fingerprint) the
  * agent would run with the installed model and credential while the evidence names the configured ones: refused.
  */
 export async function signInCheckCmd(argv: string[]): Promise<number> {
@@ -22,7 +22,7 @@ export async function signInCheckCmd(argv: string[]): Promise<number> {
   }
   if (v['fingerprint'] !== signInFingerprint(cfg)) {
     const m =
-      'this workflow was not installed for the sign-in factory.yaml configures now (agents or harness: harness, auth, ' +
+      'this workflow was not installed for the sign-in factory.yaml configures now (model, agents or harness: harness, auth, ' +
       'model, version, baseUrl or secret name); re-run the factory install and commit the workflow';
     throw new Blocked(m, [m]);
   }

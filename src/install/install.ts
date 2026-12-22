@@ -9,7 +9,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { PINNED_ACTIONS, renderWorkflow } from '../ci/workflow.js';
 import { PRELUDE_CORE, PRELUDE_PATH } from '../ci/script.js';
 import { loadConfig } from '../config/load.js';
-import { configProblems } from '../cli/stage.js';
+import { configProblems, modelProblems, modelWarnings } from '../cli/stage.js';
 import { detectStack, TEST_COMMAND_UNSET, type DetectedStack } from './detect.js';
 import { githubSuggestions, githubWarnings, readGithubFiles, type Suggestion } from './github-files.js';
 import { loadProfile, type Profile } from '../env/profile.js';
@@ -529,10 +529,10 @@ client: ${q(client)}
 agents:
   - harness: ${harness}
     auth: ${auth}
-${model === undefined ? '' : `    model: ${q(model)}
-`}${harness === 'copilot' ? `    # TODO: pin the Copilot CLI version you tested (exact semver). validate-config fails until you do; then re-run \`factory install\` to refresh the workflow.
+${harness === 'copilot' ? `    # TODO: pin the Copilot CLI version you tested (exact semver). validate-config fails until you do; then re-run \`factory install\` to refresh the workflow.
     version: "TODO-pin-the-version"
-` : ''}${stackBlock(stack)}codeHost:
+` : ''}${model === undefined ? '# model: <model id>   # optional: the model every agent uses; unset, each agent program picks its own' : `model: ${q(model)}   # the model every agent uses`}
+${stackBlock(stack)}codeHost:
   kind: github
   defaultBranch: ${q(branch)}
 deploy:
@@ -759,6 +759,9 @@ export function installFactory(opts: InstallOptions): InstallResult {
     result.warnings.push(`${leftover.join(', ')}: ${OPENCODE_REMOVED}. The factory no longer installs, updates or uses them; delete them in a reviewed commit (they stay protected, so the agent cannot)`);
   }
 
+  // The model settings, as validate-config reads them: people edit factory.yaml, install and commit. Warnings only here.
+  for (const p of modelProblems(config)) result.warnings.push(`factory.yaml: ${p}; validate-config fails until you do`);
+  for (const w of modelWarnings(config)) result.warnings.push(`factory.yaml: ${w}`);
   if (config.localHarnesses.length > 0) result.next.push('create the label for local runs: gh label create factory:local --repo <owner>/<repo>');
 
   // sign-in: who pays, and the one secret to set

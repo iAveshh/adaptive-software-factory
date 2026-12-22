@@ -525,3 +525,55 @@ describe('stack.tools', () => {
     expect(messages({ rust: '1.80' }).join()).toContain('rust');
   });
 });
+
+describe('model: one setting for every agent', () => {
+  const ok = (o: Obj) => {
+    const r = parseCfg(o);
+    if (!r.success) throw new Error(JSON.stringify(r.error.issues));
+    return r.data;
+  };
+  const cc = { harness: 'claude-code', auth: 'anthropic-key' };
+  const M = 'claude-sonnet-5-6';
+
+  it('fills agents[0].model and localModel in the agents form and in the old harness form', () => {
+    for (const o of [{ model: M, agents: [cc] }, { model: M, harness: 'claude-code' }]) {
+      const c = ok(o);
+      expect(c.agents[0]!.model).toBe(M);
+      expect(c.localModel).toBe(M);
+      expect(c.model).toBe(M);
+    }
+  });
+
+  it('lets the specific setting win', () => {
+    const c = ok({ model: M, agents: [{ ...cc, model: 'claude-opus-5-5' }], localModel: 'claude-haiku-5-5' });
+    expect(c.agents[0]!.model).toBe('claude-opus-5-5');
+    expect(c.localModel).toBe('claude-haiku-5-5');
+  });
+
+  it('fills localModel for a local-only team (agents: [])', () => {
+    const c = ok({ model: M, agents: [], localHarnesses: ['claude-code'] });
+    expect(c.agents).toEqual([]);
+    expect(c.localModel).toBe(M);
+  });
+
+  it('is enough where a sign-in needs a model (OpenRouter, openai-compatible)', () => {
+    const router = { model: 'anthropic/claude-sonnet-5.6', agents: [{ harness: 'claude-code', auth: 'openrouter-key' }] };
+    expect(ok(router).agents[0]!.model).toBe('anthropic/claude-sonnet-5.6');
+    expect(errors({ model: M, agents: router.agents })).toContain('agents.0.model: claude-code on OpenRouter');
+    expect(ok({ model: 'x', agents: [{ harness: 'copilot', auth: 'openrouter-key', version: '1.2.3' }] }).agents[0]!.model).toBe('x');
+    expect(ok({ model: 'x', agents: [without(compatible, 'model')] }).agents[0]!.model).toBe('x');
+  });
+
+  it('refuses a model id with characters a command line would read', () => {
+    expect(errors({ model: 'a b', agents: [cc] })).toContain('model: must be a model id');
+  });
+
+  it('adds no key to a config without it', () => {
+    for (const o of [{ agents: [cc] }, { harness: 'claude-code' }]) {
+      const c = ok(o);
+      expect('model' in c).toBe(false);
+      expect('localModel' in c).toBe(false);
+      expect('model' in c.agents[0]!).toBe(false);
+    }
+  });
+});
