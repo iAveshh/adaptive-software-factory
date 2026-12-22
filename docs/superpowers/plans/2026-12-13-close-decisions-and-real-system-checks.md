@@ -46,8 +46,8 @@ Owner decision of 2026-12-21: fix the install's collisions with a project's own 
 - [x] Collisions: CODEOWNERS, Dependabot bumps, pinned SHAs, path-filtered checks, more protected paths.
 - [x] Conventional titles and the project's pull-request template.
 - [x] Suggestions and warnings from the workflows (install and `validate-config`).
-- [ ] Merge, then install on the trial repository and look at trial PR 89 again.
-- [ ] See `titleStyle: conventional` and a project template on real GitHub.
+- [x] Merge, then install on the trial repository (trial PR 123). Trial PR 89 closed itself: Dependabot now leaves `factory.yml` out (PR 125).
+- [x] See `titleStyle: conventional` and a project template on real GitHub (trial PR 126).
 - [ ] Decide on symlinked `CLAUDE.md`, `AGENTS.md` and `.claude/skills` (13 of 54 sampled repositories).
 
 ## AI reviewer hardening (2026-12-20)

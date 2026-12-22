@@ -451,7 +451,7 @@ jobs:
     const g = read({ '.github/dependabot.yml': 'version: 2\nupdates:\n  - package-ecosystem: github-actions\n    directory: /\n' });
     const s = by(githubSuggestions(g, mk(), []), '.github/dependabot.yml')!;
     expect(parse(s.yaml!)).toEqual({ 'exclude-paths': ['.github/workflows/factory.yml'] });
-    expect(s.why).toContain('not verified');
+    expect(s.why).toContain('also changes .github/workflows/factory.yml');
   });
 });
 
