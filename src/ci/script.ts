@@ -77,6 +77,12 @@ fgit() {
 const TCLI = `tcli() {
   # No trusted copy (extract_trusted failed): nothing runs.
   [ -n "$TDIR" ] || return 1
+  # Untrusted code runs as the same user and can rewrite the copy: both files must match TSUM at this check (a process
+  # still running could swap them afterwards: the documented same-user limit).
+  if [ -z "$TSUM" ] || ! sha256sum -c --status <<< "$TSUM" 2> /dev/null; then
+    echo "::error::the trusted copy of the factory CLI or its config changed after it was made; the command was not run" >&2
+    return 1
+  fi
   GIT_DIR="$GITDIR" GIT_COMMON_DIR="$GITDIR" GIT_WORK_TREE="$WORKTREE" XDG_CONFIG_HOME=/nonexistent \\
     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_NO_REPLACE_OBJECTS=1 \\
     GIT_CONFIG_COUNT=7 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false \\
@@ -1139,6 +1145,9 @@ second_look() {
   local -a cmd=()
   review_take ai-review || return 1
   SL_FROZEN=1
+  # The reviewer could have rewritten the trusted copy.
+  export GH_CONFIG_DIR="$(mktemp -d "$RUNNER_TEMP/gh.XXXXXX")"
+  extract_trusted || return 1
   if [ -L factory-work ] || [ -L "$w" ] || [ ! -d "$w" ] || [ ! -f "$RD/findings.json" ]; then return 0; fi
   n="$(tcli review second-look --change "$ID" --findings "$RD/findings.json" --diff "$RD/diff.patch" --changed-files "$RD/changed-files.txt" --out "$RD/second-look-input.json" --config "$FACTORY_CONFIG")" || { echo "::warning::the second look was not run: its list of findings could not be made"; return 0; }
   [[ "$n" =~ ^[1-9][0-9]?$ ]] || return 0
@@ -1154,6 +1163,7 @@ second_look() {
   wait "$pid" || code=$?
   SL_RESULT="$sl"
   kill_session "$pid" || return 1
+  tools_dirty
   if [ "$code" -ne 0 ] || ! node -e '${outputCheck()}' "$sl" 2> /dev/null; then echo "::warning::the second look failed (exit status $code); every finding stands"; return 0; fi
   src="$w/data/second-look.json"
   if [ -L factory-work ] || [ -L "$w" ] || [ -L "$w/data" ] || [ -L "$src" ] || [ ! -f "$src" ]; then echo "::warning::the second look wrote no verdict file; every finding stands"; return 0; fi
@@ -1275,6 +1285,7 @@ STAGE=""
 unset GIT_AUTHOR_DATE GIT_COMMITTER_DATE
 FR=""
 TDIR=""
+TSUM=""
 HARNESS_TIMEOUT=1200
 # Paths the agent must never change; nonexistent ones are fine as pathspecs.
 # The OpenCode paths stay although its support was removed (2026-12-16): a member's local OpenCode would read them.
@@ -1364,8 +1375,10 @@ BASE_LS="$(prot_sig "$BASE_SHA")"
 extract_trusted() {
   # Each step returns on failure: a caller under \`if !\` has errexit off. TDIR and FACTORY_CONFIG stay empty until
   # both files were read, so a failed call never leaves an earlier copy (a later run's code could have rewritten it).
-  local d
+  # TSUM (sha256sum -c lines for tcli; never exported or written) takes its sums from the git blobs, not the files.
+  local d cli cfg
   TDIR=""
+  TSUM=""
   export FACTORY_CONFIG=""
   fresh_repo || return 1
   fetch_base || return 1
@@ -1376,6 +1389,9 @@ extract_trusted() {
   [ -s "$d/factory-trusted.mjs" ] && [ -s "$d/factory.yaml" ] || return 1
   chmod 0444 "$d/factory-trusted.mjs" "$d/factory.yaml" || return 1
   chmod 0555 "$d" || return 1
+  cli="$(fgit cat-file blob "$BASE_SHA:.factory/factory.mjs" | sha256sum)" || return 1
+  cfg="$(fgit cat-file blob "$BASE_SHA:factory.yaml" | sha256sum)" || return 1
+  TSUM="\${cli%-}$d/factory-trusted.mjs"$'\\n'"\${cfg%-}$d/factory.yaml"
   TDIR="$d"
   export FACTORY_CONFIG="$TDIR/factory.yaml"
 }
@@ -2474,7 +2490,7 @@ ${rv === null ? `  setsid timeout -k 30 "$HARNESS_TIMEOUT" ${STACK_ENV} "\${AGEN
   rc=$?
   set -e
   kill_session "$pid" || viol=1
-${rv === null || rv.secondLook !== true ? '' : `  if [ "$stage" = ai-review ] && [ "$rc" -eq 0 ] && [ "$viol" -eq 0 ] && node -e '${outputCheck()}' "$result" 2> /dev/null; then second_look || viol=1; fi\n`}${rv === null ? '' : '  if [ "$stage" = ai-review ] || [ "$stage" = ai-fix ]; then review_take "$stage" || viol=1; fi\n'}  work_close || viol=1
+${rv === null || rv.secondLook !== true ? '' : `  tools_dirty\n  if [ "$stage" = ai-review ] && [ "$rc" -eq 0 ] && [ "$viol" -eq 0 ] && node -e '${outputCheck()}' "$result" 2> /dev/null; then second_look || viol=1; fi\n`}${rv === null ? '' : '  if [ "$stage" = ai-review ] || [ "$stage" = ai-fix ]; then review_take "$stage" || viol=1; fi\n'}  work_close || viol=1
   tools_dirty
   # The agent's writes to GITHUB_ENV / GITHUB_PATH / GITHUB_OUTPUT never reach a later step.
   rf_restore || true
@@ -2543,7 +2559,9 @@ ${format ? `    # Owner's ruling: formatting committed after the verify run revi
       [ -n "$FMT_AGAIN" ] || FMT_AGAIN=1
     fi
 ` : ''}
-    if [ -z "$built" ]; then
+${format ? `    # The formatter could have rewritten the trusted copy. No new one: tcli runs nothing and the test run fails.
+    extract_trusted || :
+` : ''}    if [ -z "$built" ]; then
       echo "::warning::the build run failed or left no code on factory/$ID; it is not counted as built"
     elif ! trusted_tests; then
       TESTED_SIG=""
@@ -2868,7 +2886,9 @@ ${format ? `  trusted_format
 ` : ''}  if [ "$stage" = verify ]; then tested_code; fi
 ${format ? `  if [ "$stage" = verify ] && [ -n "$FMT_COMMITTED" ]; then TESTED_SIG=""; fi
 ` : ''}
-  if ! trusted_tests; then
+${format ? `  # As in run_harness: a new copy after the formatter.
+  extract_trusted || :
+` : ''}  if ! trusted_tests; then
     TESTED_SIG=""
     TESTS_FAILED=1
     echo "::warning::tests failed or produced no result; recorded in test-result.json"
@@ -3229,6 +3249,11 @@ baseline() {
   elif branch_has_code; then why="the branch already had code changes before the first build"
   else
     trusted_tests baseline || rc=$?
+    # The tests could have rewritten the trusted copy.
+    if ! extract_trusted; then
+      comment "Factory stopped: after the baseline tests the trusted copy of the factory CLI could not be made again. The agent was not run. Comment /factory to try again."
+      return 1
+    fi
     # What the tests left must not reach the build agent: a tree that cannot be brought back stops (m3).
     if ! sync_to_pushed; then
       comment "Factory stopped: after the baseline tests the work tree could not be brought back to the code pushed to factory/$ID. The agent was not run. Comment /factory to try again."
@@ -3648,6 +3673,8 @@ ${ci ? '  if [ "$STAGE" = verify ]; then VERIFY_RAN=1; fi\n' : ''}  # The spec i
   # C3/N1: after an update merge in this job, stack.installCommand runs again before a build or verify (no command: at once).
   if [ -n "$DEPS_STALE" ] && { [ "$STAGE" = build ] || [ "$STAGE" = verify ]; }; then
     if trusted_tests install; then DEPS_STALE=""; else echo "::warning::stack.installCommand failed after merging $DEFAULT_BRANCH; no verification is recorded in this job"; fi
+    # The install could have rewritten the trusted copy.
+    extract_trusted || { echo "::error::no new trusted CLI copy after stack.installCommand"; FAILED=1; break; }
   fi
   if [ "$STAGE" = build ] && [ "$BASELINE_ON" = true ] && ! baseline; then
     FAILED=1
@@ -3961,6 +3988,8 @@ if ! trusted_tests; then
   comment "Factory stopped: the trusted test run immediately before the deploy failed or produced no result; nothing was deployed."
   exit 1
 fi
+# A new copy: the tests could have rewritten it.
+extract_trusted || { comment "Factory stopped: after the trusted tests the trusted copy of the factory CLI could not be made again; nothing was deployed. Comment /factory to try again."; exit 1; }
 # The CLI's own deploy checks (evidence, checkpoints, no prior success) against the real evidence folder FIRST; then
 # the evidence folder is hidden and the deploy command runs (I-1), writing deploy.json into OUT_DIR.
 FACTORY_DEPLOY_ALLOWED=1 tcli deploy --change "$ID" --check-only --config "$FACTORY_CONFIG"
