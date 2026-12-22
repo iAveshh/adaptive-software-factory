@@ -97,6 +97,24 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     expect(readFileSync(p.log, 'utf8')).toContain('forged cost.json at draft-plan');
     expect(JSON.parse(p.remoteFile(`${EV}/cost.json`))).toEqual({ costUsd: 0.0246, runs: [own('draft-spec'), own('draft-plan')] });
   });
+  // The job's own copy of the default branch decides the model, so a change on the default branch reaches the next job.
+  it('a model changed on the default branch between two jobs: the next job runs it, and cost.json names both', () => {
+    const p = pipeline('modelchange');
+    const main = join(p.dir, 'main');
+    sh(p.dir, `git clone -q "${p.origin}" "${main}"`);
+    const push = (edit: string): string => sh(main, `git config user.email h@h && git config user.name human && sed -i '${edit}' factory.yaml && git commit -qam model && git push -q origin main`);
+    const used = (stage: string): string[] => [...readFileSync(`${p.log}.prompt-${stage}`, 'utf8').matchAll(/--model (\S+)/g)].map((m) => m[1]!);
+    push('s/^harness: claude-code$/agents:\\n  - harness: claude-code\\n    auth: anthropic-key\\n    model: claude-first/');
+    const j1 = p.job('run', ISSUE);
+    expect(j1.rc, j1.out).toBe(0);
+    expect(used('draft-spec')).toEqual(['claude-first']);
+    push('s/model: claude-first/model: claude-second/');
+    p.approve('spec');
+    const j2 = p.job('run', LABELED);
+    expect(j2.rc, j2.out).toBe(0);
+    expect(used('draft-plan')).toEqual(['claude-second']);
+    expect(JSON.parse(p.remoteFile(`${EV}/cost.json`))).toEqual({ costUsd: 0.0246, runs: [{ stage: 'draft-spec', model: 'claude-first', costUsd: 0.0123 }, { stage: 'draft-plan', model: 'claude-second', costUsd: 0.0123 }] });
+  });
   it('the ticket and drafts live in factory-work/, which is gone after the agent and never committed', () => {
     const p = pipeline('work');
     const r = p.job('run', ISSUE);

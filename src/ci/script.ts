@@ -672,7 +672,7 @@ export function shellQuote(arg: string): string {
 export const PROMPT_PLACEHOLDER = '__FACTORY_PROMPT__';
 
 /** Marker given as the adapter's model: the builder's model is read from factory.yaml when a run starts. */
-export const MODEL_PLACEHOLDER = '__FACTORY_MODEL__';
+export const MODEL_PLACEHOLDER = '__AGENT_MODEL__';
 /** `--model` only when factory.yaml sets one: run_harness's AGENT_MODEL is one quoted argument, or no argument at all. */
 const MODEL_ARGS = '${AGENT_MODEL:+--model "$AGENT_MODEL"}';
 
