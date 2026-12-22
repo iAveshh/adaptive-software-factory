@@ -1487,11 +1487,13 @@ describe('AI review in the workflow', () => {
     // (checked with it masked).
     // Re-pinned 2026-12-22 (main PRs 33-34 merged into the network limits branch, with row N27's default ACL fix): with the
     // prelude's sha256 masked, these renders are byte for byte main's (checked for these six configs).
+    // Network lock fail-opens (ACL tools by path, vanished files only under the scanned roots, every hop of a PATH link):
+    // only the prelude's sha256 differs (checked by putting the previous one back).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '8db8e29eeb519f2d7c28f2be526057bd8464a0e9a861eb183df53b3d5e4644df'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'a202ddd9159caf341a767bbabdb3bed4f3fd7ecd541814361eb0f45db0db3f54'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '029a698e0745548f61e1a8de7c9400f587e33a2cfa93a736d0a8d7b3ad22791f'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '47d741860e02388f4c1fad3a169955f4372404e8ea424424475c53f566f2b41a'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '351c179e896db4e65f402713516a9d1aa23ac4e4d4704e7abb2a002fec6aa60c'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '31e803a2029433d19052f23c7df9136c7065c5991f8c5188ebb0ea31df030f61'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1600,11 +1602,13 @@ describe('AI review in the workflow', () => {
     // (checked with it masked).
     // Re-pinned 2026-12-22 (main PRs 33-34 merged into the network limits branch, with row N27's default ACL fix): with the
     // prelude's sha256 masked, these renders are byte for byte main's (checked for these six configs).
+    // Network lock fail-opens (ACL tools by path, vanished files only under the scanned roots, every hop of a PATH link):
+    // only the prelude's sha256 differs (checked by putting the previous one back).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '748c4d394d5ead45b8802c329f0451e7cd8170a4a48ae87996f4263e61785921'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '55c0e3a1f3e3cb909a78e3257aa3bfe970b2fb0d6087bc9c7fcca388a203dca3'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'aee0276981708ad3334d5824f81726453b05d2c2b5cda93774a9410721ec679b'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '70e6deaf3f8f06105a460eedb8d46a198a1b801f3853b5321b6abe90b8c3bfa7'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '3ba171fce7a2dfc4fbcc4f5640ad8cdb656761c7c8be1841670365f763c3e5ad'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '02efd09e73e14a55bc65d4e4d8d8a0ab48515e984189d3dd2495978fa6d11abd'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);

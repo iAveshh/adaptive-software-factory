@@ -223,7 +223,7 @@ describe('net_lock_tools', () => {
     expect(script).toContain('\nNET_LOCK_FROM=0\n');
     expect(script).toContain('\nNET_MOUNTS=/proc/self/mounts\n');
     expect(script).toContain('\nNET_LINK_BAD=(/tmp /var/tmp /dev/shm)\n');
-    expect(script).toContain('\nNET_GETFACL=getfacl\nNET_SETFACL=setfacl\n');
+    expect(script).toContain('\nNET_GETFACL=/usr/bin/getfacl\nNET_SETFACL=/usr/bin/setfacl\n');
     const body = script.slice(script.indexOf('\nnet_setup_run() {'));
     const at = body.indexOf('net_lock_tools || return 1');
     expect(at).toBeGreaterThan(body.indexOf('useradd'));
@@ -272,8 +272,8 @@ describe('net_lock_tools: default ACLs', () => {
     expect(defaults(join(b.fs, 'tmp/x'))).toContain('other::rwx');
   });
 
-  it('fails closed, naming the folder, when setfacl is missing or does nothing and there is such a default ACL', () => {
-    for (const tool of ['/nonexistent/setfacl', 'true']) {
+  it('fails closed, naming the folder, when setfacl does nothing and there is such a default ACL', () => {
+    for (const tool of ['/usr/bin/true']) {
       const b = box();
       b.dirs('opt/cache');
       sh('setfacl', '-d', '-m', 'o::rwx', join(b.fs, 'opt/cache'));
@@ -282,27 +282,34 @@ describe('net_lock_tools: default ACLs', () => {
       expect(r.out, tool).toContain(join(b.fs, 'opt/cache'));
       expect(r.out, tool).not.toContain('LOCKED');
     }
-    const c = box();
-    c.dirs('opt/cache');
-    expect(c.run({}, 'NET_SETFACL=/nonexistent/setfacl').status).toBe(0);
   });
 
-  it('without getfacl, fails closed on any folder with an ACL and passes where there is none', () => {
-    const b = box();
-    b.dirs('opt/cache');
-    expect(b.run({}, 'NET_GETFACL=/nonexistent/getfacl').status).toBe(0);
-    sh('setfacl', '-d', '-m', 'o::rwx', join(b.fs, 'opt/cache'));
-    const r = b.run({}, 'NET_GETFACL=/nonexistent/getfacl');
-    expect(r.status).not.toBe(0);
-    expect(r.out).toContain(join(b.fs, 'opt/cache'));
-    expect(r.out).not.toContain('LOCKED');
+  it('runs both tools under sudo before the walk, and fails closed when either cannot run, ACLs or none', () => {
+    const ok = box();
+    ok.dirs('opt/cache');
+    expect(ok.run().status).toBe(0);
+    const log = ok.log();
+    expect(log).toContain('-n /usr/bin/getfacl --version');
+    expect(log).toContain('-n /usr/bin/setfacl --version');
+    expect(log.indexOf('/usr/bin/setfacl --version')).toBeLessThan(log.indexOf(' find '));
+    // A binary whose library is missing: the loader's line ends like a vanished file's.
+    const broken = join(ok.dir, 'broken');
+    writeFileSync(broken, '#!/bin/sh\necho "getfacl: libacl.so.1: cannot open shared object file: No such file or directory" >&2\nexit 127\n', { mode: 0o755 });
+    for (const set of [`NET_GETFACL=${broken}`, `NET_SETFACL=${broken}`, 'NET_GETFACL=/nonexistent/getfacl', 'NET_SETFACL=/nonexistent/setfacl', 'NET_GETFACL=getfacl', 'NET_SETFACL=setfacl']) {
+      const b = box();
+      b.dirs('opt/cache');
+      const r = b.run({}, set);
+      expect(r.status, set).not.toBe(0);
+      expect(r.out, set).not.toContain('LOCKED');
+    }
   });
 });
 
 describe('net_lock_tools: a find that fails', () => {
-  const GONE = "find: '/gone/away': No such file or directory";
-  const IO = "find: '/bad/disk': Input/output error";
-  const DENIED = "find: '/closed': Permission denied";
+  // FS stands for the box's scanned root.
+  const GONE = "find: 'FS/gone/away': No such file or directory";
+  const IO = "find: 'FS/bad/disk': Input/output error";
+  const DENIED = "find: 'FS/closed': Permission denied";
   const LOOKS = '-perm -o=w -print';
   const cases: [string, string, string, string, number][] = [
     // which find, as whom, what it says, expected to pass, exit status
@@ -315,16 +322,22 @@ describe('net_lock_tools: a find that fails', () => {
     [LOOKS, 'factory-code', '', 'fail', 137],
     [LOOKS, 'factory-code', DENIED, 'pass', 1],
     [LOOKS, 'factory-agent', GONE, 'pass', 1],
-    ['-exec getfacl', 'root', IO, 'fail', 1],
-    ['-exec getfacl', 'root', "getfacl: /bad/disk: Input/output error", 'fail', 1],
-    ['-exec getfacl', 'root', "getfacl: /gone: No such file or directory", 'pass', 1],
+    ['-exec /usr/bin/getfacl', 'root', IO, 'fail', 1],
+    ['-exec /usr/bin/getfacl', 'root', 'getfacl: FS/bad/disk: Input/output error', 'fail', 1],
+    ['-exec /usr/bin/getfacl', 'root', 'getfacl: FS/gone: No such file or directory', 'pass', 1],
     ['-maxdepth 1', 'root', IO, 'fail', 1],
-    ['-maxdepth 1', 'root', GONE, 'pass', 1],
+    ['-maxdepth 1', 'root', "find: '/usr/bin/gone': No such file or directory", 'pass', 1],
+    // Not a file under what is scanned: the tool itself, or somewhere else.
+    ['-exec /usr/bin/getfacl', 'root', "find: 'getfacl': No such file or directory", 'fail', 1],
+    ['-exec /usr/bin/getfacl', 'root', 'getfacl: libacl.so.1: No such file or directory', 'fail', 1],
+    [LOOKS, 'root', "find: '/gone/away': No such file or directory", 'fail', 1],
+    [LOOKS, 'factory-code', "find: '/closed': Permission denied", 'fail', 1],
+    ['-maxdepth 1', 'root', "find: '/gone/away': No such file or directory", 'fail', 1],
   ];
   it.each(cases)('%s as %s saying %j: %s', (on, as, err, want, rc) => {
     const b = box();
     b.dirs('opt');
-    const r = b.run({ FAKE_FIND_ON: on, FAKE_FIND_AS: as, FAKE_FIND_ERR: err, FAKE_FIND_RC: String(rc) });
+    const r = b.run({ FAKE_FIND_ON: on, FAKE_FIND_AS: as, FAKE_FIND_ERR: err.replace('FS', b.fs), FAKE_FIND_RC: String(rc) });
     if (want === 'pass') {
       expect(r.status, r.out.slice(-3000)).toBe(0);
       expect(r.out).toContain('LOCKED');
@@ -354,6 +367,48 @@ describe('net_lock_tools: links on the PATH', () => {
       expect(r.out).toContain(join(b.fs, 'short/bin/env'));
       expect(r.out).not.toContain('LOCKED');
     }
+  });
+
+  it('checks every hop, not only where the chain ends', () => {
+    for (const make of [
+      // a hop where the accounts write, pointing back out
+      (b: ReturnType<typeof box>) => {
+        symlinkSync('/usr/bin/env', join(b.fs, 'tmp/open/hop'));
+        symlinkSync(join(b.fs, 'tmp/open/hop'), join(b.fs, 'short/bin/env'));
+      },
+      // the same through a folder of the path, with a relative target
+      (b: ReturnType<typeof box>) => {
+        symlinkSync('/usr/bin/env', join(b.fs, 'tmp/open/env'));
+        symlinkSync(join(b.fs, 'tmp/open'), join(b.fs, 'short/dir'));
+        symlinkSync('../dir/env', join(b.fs, 'short/bin/env'));
+      },
+      // two hops away
+      (b: ReturnType<typeof box>) => {
+        symlinkSync('/usr/bin/env', join(b.rt, 'hop'));
+        symlinkSync(join(b.rt, 'hop'), join(b.fs, 'tmp/open/hop'));
+        symlinkSync('../tmp/open/hop', join(b.fs, 'short/mid'));
+        symlinkSync('../mid', join(b.fs, 'short/bin/env'));
+      },
+    ]) {
+      const b = box();
+      b.dirs('short/bin', 'tmp/open');
+      make(b);
+      const r = b.run({ FACTORY_STACK_PATH: join(b.fs, 'short/bin') });
+      expect(r.status, r.out.slice(-3000)).not.toBe(0);
+      expect(r.out).toContain(join(b.fs, 'short/bin/env'));
+      expect(r.out).not.toContain('LOCKED');
+    }
+  });
+
+  it('checks every hop of a PATH folder too', () => {
+    const b = box();
+    b.dirs('tmp/open', 'lib/bin');
+    symlinkSync(join(b.fs, 'lib/bin'), join(b.fs, 'tmp/open/hop'));
+    symlinkSync(join(b.fs, 'tmp/open/hop'), join(b.fs, 'lib/path'));
+    const r = b.run({ FACTORY_STACK_PATH: join(b.fs, 'lib/path') });
+    expect(r.status, r.out.slice(-3000)).not.toBe(0);
+    expect(r.out).toContain(join(b.fs, 'lib/path'));
+    expect(r.out).not.toContain('LOCKED');
   });
 
   it('accepts links that stay outside those places, dangling and looping ones too', () => {

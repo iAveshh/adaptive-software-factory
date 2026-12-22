@@ -37,7 +37,7 @@ interface Box {
 }
 
 /** The set-up step; the box's own tools are under /tmp, which the lock refuses on a PATH (net-tools.test.ts). */
-const setupScript = (): string => netSetupScript().replace(/\nnet_setup\n$/, '\nNET_LOCK_SKIP=()\nnet_setup\n');
+const setupScript = (): string => netSetupScript().replace(/\nnet_setup\n$/, '\nNET_LOCK_SKIP=()\nNET_LINK_BAD=()\nnet_setup\n');
 
 function box(name: string): Box {
   const dir = mkdtempSync(join(root, `${name}-`));
