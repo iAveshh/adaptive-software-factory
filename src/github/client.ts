@@ -741,8 +741,11 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
     };
   }
 
-  /** Whether a pull request with an approval, and one of a code owner, is required: from the same two sources. */
-  async approvalRules(branch: string): Promise<{ required: Tri; codeOwners: Tri }> {
+  /**
+   * Whether a pull request is required at all, with an approval, and with one of a code owner: from the same two sources.
+   * A rule with 0 approvals requires a pull request too.
+   */
+  async approvalRules(branch: string): Promise<{ pullRequest: Tri; required: Tri; codeOwners: Tri }> {
     const { classic, rules } = await this.protection(branch);
     const either = (inClassic: (c: NonNullable<Protection['required_pull_request_reviews']>) => boolean, inRule: (r: Record<string, unknown>) => boolean): Tri => {
       if ((classic !== 'unreadable' && classic && inClassic(classic)) || (rules !== 'unreadable' && rules.some(inRule))) return 'yes';
@@ -750,9 +753,18 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
     };
     const approvals = (v: unknown): boolean => typeof v === 'number' && v > 0;
     return {
+      pullRequest: either(() => true, () => true),
       required: either((c) => approvals(c.required_approving_review_count), (r) => approvals(r['required_approving_review_count'])),
       codeOwners: either((c) => c.require_code_owner_reviews === true, (r) => r['require_code_owner_review'] === true),
     };
+  }
+
+  /** Like `approvalRules().pullRequest`; 'plan': GitHub's plan offers no branch rules for this repository. */
+  async pullRequestRequired(branch: string): Promise<Tri | 'plan'> {
+    const { pullRequest } = await this.approvalRules(branch);
+    if (pullRequest !== 'unreadable') return pullRequest;
+    const { stdout, exitCode } = await this.run('gh', ['api', `repos/${this.repo}/rules/branches/${branch}`]);
+    return exitCode !== 0 && /upgrade to github/i.test(stdout) ? 'plan' : 'unreadable';
   }
 
   /** The id of folder `name` of `dir` ('' for the top) at `ref` (none: the default branch); '' when it is not there. */
@@ -834,13 +846,14 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
   // ---- what `factory settings --remote` reads: GET only, and of secrets the NAMES only ----
 
   /** The repository and whether an organisation owns it; null when it cannot be read (then a 404 below says nothing). */
-  async repository(): Promise<{ organisation: boolean } | null> {
+  async repository(): Promise<{ organisation: boolean; admin: boolean } | null> {
     const { stdout, exitCode } = await this.run('gh', ['api', `repos/${this.repo}`]);
     if (exitCode !== 0) return null;
     try {
-      return { organisation: (JSON.parse(stdout) as { owner?: { type?: unknown } } | null)?.owner?.type === 'Organization' };
+      const o = JSON.parse(stdout) as { owner?: { type?: unknown }; permissions?: { admin?: unknown } } | null;
+      return { organisation: o?.owner?.type === 'Organization', admin: o?.permissions?.admin === true };
     } catch {
-      return { organisation: false };
+      return { organisation: false, admin: false };
     }
   }
 

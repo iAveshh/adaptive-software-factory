@@ -448,6 +448,25 @@ describe('factory check: GitHub', () => {
     expect((await github([[/protection$/, { status: 403, message: 'no' }], [/^rules/, rules]])).map((l) => l.what)).toEqual([expect.stringContaining(SOLE)]);
   });
 
+  const zero = [[{ type: 'pull_request', parameters: { dismiss_stale_reviews_on_push: true, required_approving_review_count: 0, require_code_owner_review: false } }]];
+
+  it.each<[string, [RegExp, unknown][]]>([
+    ['a rule', [unprotected, [/^rules/, zero]]],
+    ['classic protection', [[/protection$/, { required_pull_request_reviews: { dismiss_stale_reviews: true, required_approving_review_count: 0 } }]]],
+  ])('%s with 0 approvals requires a pull request, and says that nobody else has to approve', async (_name, answers) => {
+    const lines = await check(hub({}, answers));
+    expect(notOk(lines)).toEqual([]);
+    expect(lines).toContainEqual({ group: 'GitHub', mark: 'ok', what: 'main requires a pull request, with no approval: nobody else has to approve a change' });
+  });
+
+  it('a rule with 0 approvals, where the classic protection cannot be read, leaves the approval unknown', async () => {
+    expect(await github([[/protection$/, { status: 403, message: 'no' }], [/^rules/, zero]])).toEqual([
+      { group: 'GitHub', mark: 'unknown', what: 'whether a pull request with approval is required on main', admin: true },
+      { group: 'GitHub', mark: 'unknown', what: "whether a code owner's approval is required on main", admin: true },
+    ]);
+    expect((await check(hub({}, [[/protection$/, { status: 403, message: 'no' }], [/^rules/, zero]]))).map((l) => l.what)).toContain('main requires a pull request');
+  });
+
   const owners: [RegExp, unknown] = [/protection$/, { required_pull_request_reviews: { dismiss_stale_reviews: true, required_approving_review_count: 1, require_code_owner_reviews: true } }];
 
   it('warns when code-owner review is required and one person owns the factory files', async () => {

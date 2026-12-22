@@ -128,6 +128,13 @@ type Status = 'ok' | 'missing' | 'could not check (needs admin access)';
 const UNCHECKED: Status = 'could not check (needs admin access)';
 
 export interface Need {
+  kind: 'secret' | 'label' | 'environment' | 'actions';
+  /** The secret's, label's or environment's name, as factory.yaml has it; '' for the Actions switch. */
+  name: string;
+  /** A secret of this environment. */
+  environment?: string;
+  /** The environment must have required reviewers. */
+  reviewed?: boolean;
   /** `secret NAME`, `label NAME`, ... */
   what: string;
   /** The command or page that provides it. */
@@ -162,6 +169,9 @@ export function needs(cfg: FactoryConfig, repo: string, organisation: boolean): 
   const secret = (name: string, env?: string, signIn?: true): void => {
     out.push({
       ...(signIn === undefined ? {} : { signIn }),
+      kind: 'secret',
+      name,
+      ...(env === undefined ? {} : { environment: cfg.deploy.environment }),
       what: `secret ${name}`,
       how: `gh secret set ${name}${env === undefined ? '' : ` --env ${shellArg(env)}`} --repo ${repo}`,
       check: (gh) => findSecret(gh, organisation, name, env === undefined ? undefined : cfg.deploy.environment),
@@ -169,6 +179,8 @@ export function needs(cfg: FactoryConfig, repo: string, organisation: boolean): 
   };
   const label = (name: string, optional?: true): void => {
     out.push({
+      kind: 'label',
+      name,
       what: `label ${name}`,
       how: `gh label create ${name} --repo ${repo}`,
       ...(optional === undefined ? {} : { optional }),
@@ -194,6 +206,9 @@ export function needs(cfg: FactoryConfig, repo: string, organisation: boolean): 
   if (inGates('deploy')) {
     const reviewed = cfg.deploy.approval === 'environment';
     out.push({
+      kind: 'environment',
+      name: cfg.deploy.environment,
+      reviewed,
       what: `environment ${environment}`,
       how: `create it ${reviewed ? 'with required reviewers ' : ''}at https://github.com/${repo}/settings/environments`,
       // With the label approval GitHub creates the environment by itself on the first deploy.
@@ -207,6 +222,8 @@ export function needs(cfg: FactoryConfig, repo: string, organisation: boolean): 
   }
   if (hasCiAgent(cfg)) {
     out.push({
+      kind: 'actions',
+      name: '',
       what: '"Allow GitHub Actions to create and approve pull requests"',
       how: `turn it on at https://github.com/${repo}/settings/actions`,
       check: async (gh) => {
