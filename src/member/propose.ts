@@ -1,0 +1,116 @@
+// One change to a project: a clean temporary clone of the default branch, one commit, one push, one pull request, all
+// with the member's own login. The member's checkout is only asked for a name and an e-mail. No hook runs.
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { constants, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { stopRunning, toolPath, type FullRunner } from '../cli/runner.js';
+import { plain, shellArg } from '../cli/settings.js';
+import { ProjectError, type Project } from './project.js';
+
+export interface Clone { dir: string; sha: string; remove(): void }
+
+const GITHUB = 'https://github.com';
+export const WORKFLOW_ADVICE = 'your GitHub login may not change workflow files: run `gh auth refresh -s workflow`, then run this again';
+/** Variables that would point git at another repository than the one named. */
+const OTHER_REPOSITORY = Object.fromEntries(['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_COMMON_DIR', 'GIT_NAMESPACE'].map((n) => [n, undefined]));
+const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+
+const lastLine = (s: string): string => plain(s.trim().split('\n').filter((l) => !l.startsWith('hint:')).pop() ?? '');
+
+/** git in a clone: no hook, no line ending conversion, and no question on the terminal. */
+export function git(run: FullRunner, dir: string, args: string[], env: Record<string, string | undefined> = {}): ReturnType<FullRunner> {
+  return run('git', ['-C', dir, '-c', `core.hooksPath=${join(dir, '..', 'hooks')}`, '-c', 'core.autocrlf=false', ...args], { ...OTHER_REPOSITORY, GIT_TERMINAL_PROMPT: '0', ...env });
+}
+
+/** For clone and push only: git signs in through gh. git runs the helper with a shell, so the path is quoted. */
+const signIn = (): string[] => ['-c', 'credential.helper=', '-c', `credential.helper=!${shellArg(toolPath('gh'))} auth git-credential`];
+
+const changedAddress = (url: string): ProjectError => new ProjectError(`your git settings change the address ${url} (url.<base>.insteadOf or pushInsteadOf): remove that setting and run again`);
+
+/** A shallow clone of the default branch in a folder of its own, removed by `remove` and when the program is stopped. */
+export async function cloneDefault(p: Project, run: FullRunner, host: string = GITHUB): Promise<Clone> {
+  const temp = mkdtempSync(join(tmpdir(), 'factory-member-'));
+  const clean = (): void => rmSync(temp, { recursive: true, force: true, maxRetries: 5 });
+  const stop = (signal: NodeJS.Signals): void => {
+    stopRunning();
+    clean();
+    process.exit(128 + constants.signals[signal]);
+  };
+  for (const s of SIGNALS) process.on(s, stop);
+  const remove = (): void => {
+    for (const s of SIGNALS) process.off(s, stop);
+    clean();
+  };
+  try {
+    mkdirSync(join(temp, 'hooks'));
+    const dir = join(temp, 'repo');
+    mkdirSync(dir);
+    const url = `${host}/${p.repo}.git`;
+    if ((await git(run, dir, ['ls-remote', '--get-url', url])).stdout.trim() !== url) throw changedAddress(url);
+    const cloned = await git(run, dir, [...signIn(), 'clone', '-q', '--depth', '1', '--branch', p.defaultBranch, '--no-tags', url, '.']);
+    if (cloned.exitCode !== 0) throw new ProjectError(`could not clone ${p.repo}: ${lastLine(cloned.stderr)}`);
+    for (const [key, value] of [['core.autocrlf', 'false'], ['core.hooksPath', join(temp, 'hooks')]]) await git(run, dir, ['config', key!, value!]);
+    if ((await git(run, dir, ['remote', 'get-url', '--push', 'origin'])).stdout.trim() !== url) throw changedAddress(url);
+    const head = await git(run, dir, ['rev-parse', 'HEAD']);
+    return { dir, sha: head.stdout.trim(), remove };
+  } catch (e) {
+    remove();
+    throw e;
+  }
+}
+
+/** Fails with one plain line when the login is known not to have the `workflow` permission. */
+export async function needWorkflowScope(run: FullRunner): Promise<void> {
+  const { stdout, exitCode } = await run('gh', ['api', '-i', 'user']);
+  // Only the classic tokens say what they may; for any other kind the push tells.
+  const scopes = exitCode === 0 ? /^x-oauth-scopes:(.*)$/im.exec(stdout.split(/\r?\n\r?\n/)[0]!)?.[1] : undefined;
+  if (scopes !== undefined && !scopes.split(',').some((s) => s.trim() === 'workflow')) throw new ProjectError(WORKFLOW_ADVICE);
+}
+
+/** The name and e-mail of the member's checkout, for the commit. */
+async function identity(p: Project, run: FullRunner): Promise<{ config: string[]; env: Record<string, undefined> }> {
+  const config: string[] = [];
+  const env: Record<string, undefined> = {};
+  for (const [key, variable] of [['user.name', 'NAME'], ['user.email', 'EMAIL']] as const) {
+    const r = await run('git', ['-C', p.root, 'config', key]);
+    const value = r.stdout.replace(/\n$/, '');
+    if (r.exitCode !== 0 || value === '') continue;
+    config.push('-c', `${key}=${value}`);
+    for (const who of ['AUTHOR', 'COMMITTER']) env[`GIT_${who}_${variable}`] = undefined;
+  }
+  return { config, env };
+}
+
+/** One commit of every change in the clone, one push, one pull request; its address. Never a force push. */
+export async function propose(p: Project, c: Clone, o: { branch: string; title: string; body: string; files: string[] }, run: FullRunner): Promise<string> {
+  const added = await git(run, c.dir, ['add', '-f', '--', ...o.files]);
+  if (added.exitCode !== 0) throw new ProjectError(`could not add the files: ${lastLine(added.stderr)}`);
+  const who = await identity(p, run);
+  // The body is in the commit too, so a pull request opened by hand has it.
+  const made = await git(run, c.dir, [...who.config, 'commit', '-q', '--cleanup=verbatim', '-m', o.title, '-m', o.body], who.env);
+  if (made.exitCode !== 0) throw new ProjectError(`could not commit, so nothing was pushed: ${lastLine(made.stderr)}`);
+  const held = (await git(run, c.dir, ['diff-tree', '-r', '-z', '--name-only', '--no-commit-id', c.sha, 'HEAD'])).stdout.split('\0').filter((f) => f !== '');
+  if (JSON.stringify(held.sort()) !== JSON.stringify([...o.files].sort())) throw new ProjectError('the commit does not hold exactly the files that were written, so nothing was pushed');
+
+  const pushed = await git(run, c.dir, [...signIn(), 'push', '--porcelain', 'origin', `HEAD:refs/heads/${o.branch}`]);
+  const open = `gh pr create --repo ${p.repo} --base ${shellArg(p.defaultBranch)} --head ${o.branch} --fill`;
+  if (pushed.exitCode !== 0) {
+    // With --porcelain the reason is on the line that starts with `!`.
+    const reason = pushed.stdout.split('\n').find((l) => l.startsWith('!'))?.split('\t').pop() ?? lastLine(pushed.stderr);
+    if (/workflow.*(scope|permission)/i.test(`${reason}\n${pushed.stderr}`)) throw new ProjectError(WORKFLOW_ADVICE);
+    if (/^\[rejected\]/.test(reason)) throw new ProjectError(`the branch ${o.branch} is already on GitHub with other commits: open its pull request with \`${open}\`, or delete the branch and run this again`);
+    throw new ProjectError(`could not push to ${p.repo}: ${reason}`);
+  }
+
+  const r = await run('gh', ['api', `repos/${p.repo}/pulls`, '-f', `title=${o.title}`, '-f', `head=${o.branch}`, '-f', `base=${p.defaultBranch}`, '-f', `body=${o.body}`]);
+  type Answer = { html_url?: unknown; message?: unknown } | null;
+  let answer = null as Answer;
+  try {
+    answer = JSON.parse(r.stdout) as Answer;
+  } catch {
+    /* no JSON: handled below */
+  }
+  if (r.exitCode === 0 && typeof answer?.html_url === 'string') return plain(answer.html_url);
+  const why = typeof answer?.message === 'string' ? ` (${answer.message.slice(0, 200)})` : '';
+  throw new ProjectError(`the branch ${o.branch} is on GitHub, but the pull request was not opened${why}: open it with \`${open}\``);
+}

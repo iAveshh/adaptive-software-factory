@@ -79,6 +79,8 @@ export interface InstallOptions {
   owner?: string;
   defaultBranch?: string;
   force?: boolean;
+  /** Overwrites only these edited files, as `force` does. */
+  replace?: string[];
   now?: Date;
   registryPath?: string;
   /** `owner/repo@tag` -> 40-hex commit SHA for the workflow's actions (see renderWorkflow); 'shipped' drops the team's own. */
@@ -1167,7 +1169,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
     if (existing === undefined) action = 'write';
     else if (existing.equals(op.content)) action = 'unchanged';
     else if (!op.managed) action = 'write';
-    else if (opts.force || (op.prevHash !== undefined && sha256(existing) === op.prevHash)) action = 'write';
+    else if (opts.force || opts.replace?.includes(op.path) || (op.prevHash !== undefined && sha256(existing) === op.prevHash)) action = 'write';
     else if (op.path === wfPath && wfUnedited) {
       action = 'write';
       result.warnings.push(...usesWarnings(wfPath, existing.toString('utf8'), wfText, wfRefs));

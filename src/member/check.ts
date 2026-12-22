@@ -1,7 +1,7 @@
 // `factory check`: what is missing or wrong in a project, and the fix. Everything is read at the default branch with
 // the member's gh, GET only; nothing is written, on GitHub or on disk.
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { commandsFingerprint, signInFingerprint } from '../ci/sign-in.js';
@@ -21,10 +21,10 @@ export type Mark = 'ok' | 'missing' | 'warning' | 'unknown';
 export interface CheckLine { group: 'Files' | 'Settings' | 'Sign-in' | 'GitHub' | 'Changes'; mark: Mark; what: string; fix?: string; stopsRuns?: true; admin?: true }
 
 const GROUPS: CheckLine['group'][] = ['Files', 'Settings', 'Sign-in', 'GitHub', 'Changes'];
-const MANIFEST = '.factory/MANIFEST.json';
-const CLI_PATH = '.factory/factory.mjs';
-const WORKFLOW = '.github/workflows/factory.yml';
-const RELEASES = 'https://github.com/iAveshh/adaptive-software-factory/releases/download';
+export const MANIFEST = '.factory/MANIFEST.json';
+export const CLI_PATH = '.factory/factory.mjs';
+export const WORKFLOW = '.github/workflows/factory.yml';
+export const RELEASES = 'https://github.com/iAveshh/adaptive-software-factory/releases/download';
 const REINSTALL = 'in a clone of the project: factory install --target . (then commit what it changes)';
 const INSTALL = 'in a clone of the project: factory install --target . --harness claude-code --client <name> --owner @<you>';
 const ANOTHER = 'your factory is another version';
@@ -64,23 +64,18 @@ function unread(group: CheckLine['group'], what: string, why: Why): CheckLine {
 
 const sha256 = (b: Buffer | string): string => createHash('sha256').update(b).digest('hex');
 
-/** The hash of the factory.mjs that came with this program: what its install writes into a project. */
-function ownCliHash(): string | null {
+/** The factory.mjs that came with this program: what its install writes into a project. */
+export function ownCli(): string | undefined {
   const here = dirname(fileURLToPath(import.meta.url));
   // Next to the bundle, or in dist/ from the source.
-  for (const path of [join(here, 'factory.mjs'), resolve(here, '..', '..', 'dist', 'factory.mjs')]) {
-    try {
-      return sha256(readFileSync(path));
-    } catch {
-      /* not this one */
-    }
-  }
-  return null;
+  return [join(here, 'factory.mjs'), resolve(here, '..', '..', 'dist', 'factory.mjs')].find((path) => existsSync(path));
 }
+
+export const ownCliHash = (path: string | undefined = ownCli()): string | null => (path === undefined ? null : sha256(readFileSync(path)));
 
 interface Manifest { factoryVersion: string; cliSha256: string; files: Record<string, string>; workflowActions?: unknown; writtenPins?: Record<string, string> }
 
-function manifestOf(text: string | undefined): Manifest | undefined {
+export function manifestOf(text: string | undefined): Manifest | undefined {
   try {
     const m = JSON.parse(text ?? '') as Manifest;
     const strings = [m.factoryVersion, m.cliSha256, ...Object.values(m.files)];

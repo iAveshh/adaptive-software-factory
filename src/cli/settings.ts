@@ -48,7 +48,7 @@ export const shownProblem = (s: string): string => scrubSecrets(masked(plain(s))
 export const deployPlaceholder = (cfg: FactoryConfig): boolean => /TODO: set the deploy command/.test(cfg.deploy.command);
 
 /** A value of factory.yaml as one line of JSON, at most MAX_VALUE characters. */
-function shown(v: unknown): string {
+export function shown(v: unknown): string {
   const s = scrubSecrets(JSON.stringify(clean(v)) ?? 'null');
   return s.length > MAX_VALUE ? `${s.slice(0, MAX_VALUE - 3)}...` : s;
 }
@@ -131,7 +131,7 @@ export interface Need {
 }
 
 const state = (s: 'ok' | 'missing' | 'unreadable'): Status => (s === 'unreadable' ? UNCHECKED : s);
-const shellArg = (s: string): string => (/^[A-Za-z0-9._-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
+export const shellArg = (s: string): string => (/^[A-Za-z0-9._-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
 
 async function findSecret(gh: GhCliClient, organisation: boolean, name: string, environment?: string): Promise<{ status: Status; note?: string }> {
   const lists: (string[] | null)[] = [await gh.repoSecretNames()];

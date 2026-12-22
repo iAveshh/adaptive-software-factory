@@ -12,6 +12,19 @@ Each line is `ok`, `missing`, `warning` or `unknown`, in the groups Files, Setti
 
 Exit codes: 1 when a `missing` line stops runs, else 0; 2 for wrong use.
 
+## `factory settings set` and `unset` (the member's program only)
+
+`factory settings set <name> <value> [<name> <value> ...]` changes settings of `factory.yaml` with a pull request, and `factory settings unset <name> ...` puts them back to their default. The names are those of `factory settings` (docs/settings.md), with a number for a list entry (`agents[0].model`) and quotes around a key with other characters (`environments.needs["my.db"].type`). Options: `--repo <owner>/<name>`, `--dry-run` (prints the diff, opens nothing) and `--replace <file>`.
+
+- Everything happens in a temporary clone of the default branch; your checkout is not changed and no git hook runs. The commit has your checkout's name and e-mail, and the pull request is opened with your `gh` login. Nothing is merged.
+- A value is taken as typed where the setting wants text, and read as YAML otherwise. A value that looks like a secret is refused. Only that value changes in the file; where that is not possible (a flow map, an anchor), the line to change by hand is named.
+- The new file is checked before anything is pushed: problems that `validate-config` did not report before refuse the change.
+- A setting that the install writes into files writes the workflow again, in the same pull request. That needs the `workflow` permission (`gh auth refresh -s workflow`). A `factory.yml`, `prelude.sh` or `factory.mjs` edited by hand is shown and left alone, unless you name it with `--replace`.
+- The pull request starts with `This can lower a protection` unless every setting in it is one that cannot.
+- A project on another factory: the same `factory.mjs` goes on. A 1.1.0 project can change settings that need only `factory.yaml`. Anything else asks for `factory update` first, or for the project's newer version.
+
+Exit codes: 0 done or nothing to change; 1 refused; 2 for wrong use.
+
 ## Subcommands
 
 Exit codes: 0 ok; 1 blocked/invalid/missing (reasons on stderr, `{"ok":false,"reasons":[...]}` on stdout for blocked results); 2 usage error.

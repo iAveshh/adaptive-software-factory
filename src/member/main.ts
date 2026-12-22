@@ -6,14 +6,13 @@ import { constants, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { main } from '../cli/main.js';
-import { spawnRunner } from '../cli/runner.js';
+import { fullRunner, spawnRunner, type FullRunner } from '../cli/runner.js';
 import { plain } from '../cli/settings.js';
 import { SUBCOMMANDS } from '../cli/subcommands.js';
 import { FACTORY_VERSION } from '../version.js';
-import { exitCode, inspect, render } from './check.js';
+import { CLI_PATH, exitCode, inspect, render } from './check.js';
+import { changeSettings, WrongUse, type Deps } from './set.js';
 import { checkoutRoot, checkDefaultBranch, findProject, originRepo, ProjectError, trustedFile, validRepo, type Runner } from './project.js';
-
-const CLI_PATH = '.factory/factory.mjs';
 
 const notYet = (instead: string): string => `not available yet; until then, in a clone: factory install --target .${instead}`;
 /** What to do while a command is not built. */
@@ -21,7 +20,7 @@ const NOT_YET: Record<string, string> = { setup: notYet(' --harness claude-code 
 const COMMANDS: [string, string][] = [
   ['setup', `set up the factory in a project (${NOT_YET['setup']})`],
   ['check', 'list what is missing or wrong in a project, and the fix'],
-  ['settings', "show the settings of the project's factory.yaml"],
+  ['settings', "show the settings of the project's factory.yaml, or change one (settings set, settings unset)"],
   ['update', `update the factory in a project (${NOT_YET['update']})`],
   ['run', 'run the next stage of a change on this computer'],
 ];
@@ -119,7 +118,7 @@ async function check(argv: string[], cwd: string, run: Runner): Promise<number |
   return exitCode(lines);
 }
 
-export async function memberMain(argv: string[], deps: { run?: Runner; cwd?: string } = {}): Promise<number> {
+export async function memberMain(argv: string[], deps: Partial<Omit<Deps, 'run'>> & { run?: Runner; settingsRun?: FullRunner } = {}): Promise<number> {
   const run = deps.run ?? spawnRunner;
   const cwd = deps.cwd ?? process.cwd();
   const [command, ...rest] = argv;
@@ -141,11 +140,15 @@ export async function memberMain(argv: string[], deps: { run?: Runner; cwd?: str
     // The factory would take the last one, not the one checked here.
     if (command === 'run') return rest.filter(isRepo).length > 1 ? usage('give --repo once') : await runTrusted(rest, cwd, run);
     if (command === 'check') return await check(rest, cwd, run) ?? usage(CHECK_USAGE);
+    if (command === 'settings' && (rest[0] === 'set' || rest[0] === 'unset')) {
+      return await changeSettings(rest.slice(1), rest[0] === 'unset', { ...deps, cwd, run: deps.settingsRun ?? fullRunner });
+    }
     if (command === 'settings') return await settings(argv, cwd, run);
     if (Object.hasOwn(NOT_YET, command)) return usage(`factory ${command} is ${NOT_YET[command]!}`);
     if (SUBCOMMANDS.some((s) => s.split(' ').every((part, i) => argv[i] === part))) return await main(argv);
     return usage('usage: factory <command> [options]; factory --help lists the commands');
   } catch (e) {
+    if (e instanceof WrongUse) return usage(e.message);
     process.stderr.write(`${e instanceof ProjectError ? '' : 'error: '}${plain((e as Error).message)}\n`);
     return 1;
   }
