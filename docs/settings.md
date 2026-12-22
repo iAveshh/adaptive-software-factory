@@ -85,6 +85,7 @@ stack:
 
 | Setting | What it does | Default | Install again |
 |---|---|---|---|
+| `pullRequest.titleStyle` | How pull request titles look: `conventional` for a project whose check asks for Conventional Commits titles. Example: `conventional`. | not set (plain) | no |
 | `client` | A name for the project or customer, kept in factory.yaml; no step of the factory reads it today. Example: `acme-shop`. | none (required) | no |
 | `codeHost.kind` | Where the code lives; `github` is the only value. | none (required) | no |
 | `codeHost.defaultBranch` | The branch that local runs, the pull request facts, the CI check reader and `validate-config --remote` treat as the default (the workflow takes it from GitHub itself). Example: `main`. | none (required) | no |
@@ -93,10 +94,10 @@ stack:
 
 | Setting | What it does | Default | Install again |
 |---|---|---|---|
-| `model` | The model every agent uses, unless a setting below names another. Example: `claude-sonnet-5-6`. | not set (each agent picks) | yes |
+| `model` | The model every agent uses, unless a setting below names another. Example: `claude-sonnet-5-6`. | not set (each agent picks) | yes, with Copilot only |
 | `agents[].harness` | The agent program that runs in CI: `claude-code` or `copilot` (`agents` takes one entry, or none for a team that runs agents on its own machines). | not set | yes |
 | `agents[].auth` | How the agent signs in (`anthropic-key`, `claude-licence`, `openrouter-key`, `openai-compatible`, `copilot-licence` or `copilot-org`), which decides the repository secret you need. | not set | yes |
-| `agents[].model` | The model the CI agent runs on; `openrouter-key` and `openai-compatible` require it. Example: `claude-haiku-5-5`. | not set (`model`, else the harness picks) | yes |
+| `agents[].model` | The model the CI agent runs on; `openrouter-key` and `openai-compatible` require it, and with Claude Code each run reads it from the default branch. Example: `claude-haiku-5-5`. | not set (`model`, else the harness picks) | yes, with Copilot only |
 | `agents[].version` | The exact Copilot CLI version CI installs; required for `copilot` and not used to install `claude-code`. Example: `1.2.3`. | not set | yes |
 | `agents[].baseUrl` | The https address of your own model endpoint, for `openai-compatible` only. Example: `https://llm.example.com/v1`. | not set | yes |
 | `agents[].secret` | The name of the repository secret that holds your endpoint key, for `openai-compatible` only. Example: `LLM_API_KEY`. | not set | yes |
@@ -105,7 +106,7 @@ stack:
 | `harness` | The older way to name the agent: give this or `agents`, not both. | not set | yes |
 | `harnessVersion` | The older way to pin the Copilot CLI version, used together with `harness`. | not set | yes |
 | `advisor.enabled` | Lets the agent ask a second model for advice at checkpoints, when the sign-in supports it. | true | yes |
-| `advisor.model` | The model of that advisor, written to `.claude/settings.json` by the install only when the file has no `advisorModel` yet, so change it there afterwards. | not set | yes |
+| `advisor.model` | The model of that advisor, written to `.claude/settings.json` (`advisorModel`) by the install, which replaces the value there (after removing it here, delete `advisorModel` there by hand). | not set | yes |
 
 ## Commands
 
@@ -179,7 +180,6 @@ stack:
 | `ci.enabled` | The factory waits for your own CI checks after it verifies a change, and tries to fix a failing one. | false | yes |
 | `ci.requiredChecks` | The names of the checks that must pass. Example: `["test"]`. | not set (the branch's required checks) | no |
 | `ci.waitMinutes` | How long one run waits for those checks (0 to 30). | 10 | no |
-| `pullRequest.titleStyle` | How the factory titles its pull requests: `plain`, or `conventional` (`feat: ...`, `fix: ...`) for a repository that checks titles. Example: `conventional`. | not set (plain) | no |
 | `clientCi.checks[].workflow` | A workflow file of yours that holds a check (read and validated, but the factory workflow does not use it yet). Example: `pr.yml`. | not set | yes |
 | `clientCi.checks[].job` | The job in that file that must pass (read and validated, but the factory workflow does not use it yet). Example: `test`. | not set | yes |
 | `clientCi.reenter` | Meant to start the factory again when your CI finishes (read and validated, but the factory workflow does not use it yet). | not set | yes |

@@ -54,15 +54,15 @@ Against a real provider these have run: `anthropic-key` and `claude-licence` (sp
 
 **Bring your own key.** With `openrouter-key` (either harness) or `openai-compatible` the model provider is a third party, and the job's `GH_TOKEN`, which is in the agent's environment, can reach it if the agent prints its environment. The Copilot CLI does not redact it (it redacts `GITHUB_TOKEN`, `COPILOT_GITHUB_TOKEN` and the provider key only); for `claude-code` the factory sets up no redaction at all.
 
-**The model.** To switch the model, change `model` in factory.yaml. Then run [`factory install`](#install) again. CI's model is fixed in the workflow. Commit factory.yaml together with the regenerated files. Local runs need no re-install.
+**The model.** To switch the model, change `model` in factory.yaml on the default branch. With Claude Code that is all: each agent run reads it before it starts, and needs no re-install. A job reads the default branch as it was when the job started, so a change you make while a job runs applies from the next job. If the model cannot be read, the run stops before the agent. With Copilot the model is fixed in the workflow: run [`factory install`](#install) again and commit factory.yaml together with the regenerated files. Local runs need no re-install.
 
-An existing project first needs a factory version that has this setting. An older one refuses `model`.
+An existing project first needs a factory version that has this setting, and one re-install with it. An older one refuses `model`.
 
 `model` fills `agents[0].model` and `localModel` where they are not set. A specific setting wins. Every install with `--model` before this setting existed wrote `agents[0].model`. Change that line, or remove it. The AI reviewer's `aiReview.model` and `aiReview.levels.*.model` are separate settings. They win over `model` too.
 
 Where the table above says `model` is required, the top-level `model` is enough. Sonnet 5.6 limits which `advisor.model` works: see [Local runs, Set up](#set-up).
 
-**Changing the sign-in.** The workflow fixes the sign-in when it is installed. After any change to `model` or `agents` (or `harness` / `harnessVersion`) in `factory.yaml` (harness, `auth`, `model`, `version`, `baseUrl` or `secret`), re-run the install and commit the workflow. Until then both jobs that run an agent stop before it starts, with a "re-run the factory install" message.
+**Changing the sign-in.** The workflow fixes the sign-in when it is installed. After a change to the harness, `auth`, `version`, `baseUrl` or `secret` in `agents` (or `harness` / `harnessVersion`) in `factory.yaml`, and with Copilot also after a change of the model, re-run the install and commit the workflow. Until then both jobs that run an agent stop before it starts, with a "re-run the factory install" message.
 
 **OpenCode is not supported.** Its support was removed on 2026-12-16 (`docs/decisions.md`). A `factory.yaml` that names `opencode` (as `harness`, in `agents` or in `localHarnesses`) fails with "OpenCode support was removed (2026-12-16); use claude-code or copilot".
 
@@ -124,14 +124,30 @@ agents:
     version: "1.2.3"
 ```
 
-Other flags: `--pins <file.json>` (action SHA pins, see below), `--default-branch main`, `--cli <path>` (default `dist/factory.mjs`), `--core <dir>`, `--registry <path>`, `--force`. Each path is printed as `written`, `unchanged` or `skipped`; warnings go to stderr. Exit 1 means refusal (stale registry, unimplemented harness such as `cursor`, missing bundle, invalid `.claude/settings.json`, symlinked path, ...) and nothing is written.
+**One file that can install.** `npm pack`, run in the factory repo after `npm ci`, writes `adaptive-software-factory-<version>.tgz`. It holds `dist/factory.mjs` (built fresh by the `prepack` script), `core/`, `third-party.json`, `package.json` and `README.md`. Unpack it anywhere (`tar -xzf <file>.tgz`) and run the install from it; it needs Node 22 and git, and no `node_modules` or factory checkout:
+
+```
+node package/dist/factory.mjs install --harness claude-code --target <client-repo> --client "<client name>" --owner @<org>/<team>
+```
+
+The package is not published to npm (`private: true`). Pack it from a clean checkout. A package refuses to install once the oldest `reviewedAt` in its `third-party.json` is more than 180 days old.
+
+**A re-install needs only the target:**
+
+```
+factory install --target <client-repo>
+```
+
+The client and the harness are read from `factory.yaml`, and the owner from `.factory/MANIFEST.json` and the managed CODEOWNERS block. A `--harness` or `--client` that differs from `factory.yaml` is refused. With `agents: []` the harness is the one of the last install when `localHarnesses` still lists it, else the first of `localHarnesses`. The install stops, and writes nothing, when the block names two owners, has a line without an owner, or names another owner than the manifest: pass `--owner`. When a marker of the block is missing or doubled, `--owner` is not enough: fix the markers by hand (or remove the block), then re-run with `--owner`. A first install needs `--harness` and `--client`.
+
+Other flags: `--pins <file.json|shipped>` (your own action SHA pins, see below; optional), `--default-branch main`, `--cli <path>` (default `dist/factory.mjs`), `--core <dir>`, `--registry <path>`, `--force`. Each path is printed as `written`, `unchanged` or `skipped`; warnings go to stderr. Exit 1 means refusal (stale registry, unimplemented harness such as `cursor`, missing bundle, invalid `.claude/settings.json`, symlinked path, ...) and nothing is written.
 
 What it does:
 
-- `factory.yaml` (scaffold, only if absent; never overwritten), `.github/workflows/factory.yml`, `.factory/factory.mjs` (0755), `.factory/prelude.sh` (the trusted steps' shared shell code, loaded by the workflow from the default branch only when its sha256 matches), `.factory/MANIFEST.json` (factory version, hashes, shipped third-party entries).
-- A version bump of the factory's own actions in `factory.yml` (Dependabot, or a `# v7.0.1` comment) is not a local edit: the next install writes the file again and says which ref or comment it dropped. A plain re-install never turns a commit SHA back into a tag: when `--pins` has no entry for an action and every use of it in the file has the same SHA, that SHA is kept and the install says so. `--pins` always wins. `--force` on a file with local edits is different: it writes the factory's own refs (tags), so pass `--pins` with it.
-- Harness files: `.claude/skills/*`, `.claude/agents/*` are factory-managed (hash-tracked). `.claude/settings.json` is merged and re-serialised with 2-space indentation (the client's scalar values win, arrays are unioned with the client's entries first, objects merge recursively; each of our hooks is added unless the exact event, matcher, command and `if` already exist, and a warning is printed if the client has our command under a different matcher). `CLAUDE.md` gets one `@AGENTS.md` line; `AGENTS.md` gets a block between `<!-- BEGIN adaptive-factory -->` and `<!-- END adaptive-factory -->`.
-- With `--owner`, CODEOWNERS gets a managed block in the file GitHub already reads (the first of `.github/CODEOWNERS`, `CODEOWNERS`, `docs/CODEOWNERS`; `.github/CODEOWNERS` when there is none). If that file is `CODEOWNERS` or `docs/CODEOWNERS` and it is a symlink, or sits in a symlinked folder, no rules are written and the install says how to add them. The install warns when another of these files is ignored. The block (`# BEGIN/END adaptive-factory`; CODEOWNERS is last-match-wins, so every install moves the block to the end of the file and warns if client entries followed it) assigns the owner to `/.factory/`, `/.claude/`, `/.github/workflows/`, `/.github/actions/`, `/.github/CODEOWNERS`, `/factory.yaml`, `/CODEOWNERS`, `/docs/CODEOWNERS`, the harness customisation paths `/.github/skills/`, `/.github/agents/`, `/.github/hooks/`, `/.github/copilot/`, `/.github/copilot-instructions.md`, `/.github/instructions/`, `/.github/mcp.json`, `/.mcp.json`, `/.agents/`, `/.opencode/`, `/opencode.json`, `/opencode.jsonc`, `/AGENTS.md`, `/CLAUDE.md`, and the dependency and git configuration `/.github/dependabot.yml`, `/.github/dependabot.yaml`, `/.npmrc`, `/.gitattributes`, `/.gitmodules`, `/.yarnrc*`, `/bunfig.toml`, and the project's CI scripts and the Renovate, zizmor and actionlint config `/.github/scripts/`, `/.github/renovate.json`, `/.github/renovate.json5`, `/renovate.json`, `/renovate.json5`, `/.renovaterc`, `/.renovaterc.json`, `/.github/zizmor.yml`, `/.github/zizmor.yaml`, `/zizmor.yml`, `/zizmor.yaml`, `/.github/actionlint.yml`, `/.github/actionlint.yaml` (exactly `PROTECTED_OWNED_PATHS`, the same list the workflow guard protects). Instruction files are policy: a PR that edits them stops the factory until a human merges it; the installer rewrites only the managed block between the BEGIN/END markers, which is a consultant action outside the workflow. Without it you get a warning: protected paths then rely on the workflow guard alone. Do not skip this for a real client.
+- `factory.yaml` (scaffold, only if absent; never overwritten), `.github/workflows/factory.yml`, `.factory/factory.mjs` (0755), `.factory/prelude.sh` (the trusted steps' shared shell code, loaded by the workflow from the default branch only when its sha256 matches), `.factory/MANIFEST.json` (factory version, hashes, shipped third-party entries, and what a re-install remembers: harness, owner, your own pins and the pins last written).
+- A version bump of the factory's own actions in `factory.yml` (Dependabot, or a `# v7.0.1` comment) is not a local edit: the next install writes the file again and says which ref or comment it dropped. A commit SHA that you or Dependabot put there stays, becomes your own pin and is listed; a tag is replaced by the pinned SHA. `--force` on a file with local edits keeps your own pins too.
+- Harness files: `.claude/skills/*`, `.claude/agents/*` are factory-managed (hash-tracked). `.claude/settings.json` is merged and re-serialised with 2-space indentation (the client's scalar values win, except `advisorModel`, which follows `advisor.model` in `factory.yaml` when that is set and the advisor is on, and a warning lists the change; arrays are unioned with the client's entries first, objects merge recursively; each of our hooks is added unless the exact event, matcher, command and `if` already exist, and a warning is printed if the client has our command under a different matcher). `CLAUDE.md` gets one `@AGENTS.md` line; `AGENTS.md` gets a block between `<!-- BEGIN adaptive-factory -->` and `<!-- END adaptive-factory -->`.
+- With an owner (`--owner`, or the remembered one), CODEOWNERS gets a managed block in the file GitHub already reads (the first of `.github/CODEOWNERS`, `CODEOWNERS`, `docs/CODEOWNERS`; `.github/CODEOWNERS` when there is none). If that file is `CODEOWNERS` or `docs/CODEOWNERS` and it is a symlink, or sits in a symlinked folder, no rules are written and the install says how to add them. The install warns when another of these files is ignored. The block (`# BEGIN/END adaptive-factory`; CODEOWNERS is last-match-wins, so every install moves the block to the end of the file and warns if client entries followed it) assigns the owner to `/.factory/`, `/.claude/`, `/.github/workflows/`, `/.github/actions/`, `/.github/CODEOWNERS`, `/factory.yaml`, `/CODEOWNERS`, `/docs/CODEOWNERS`, the harness customisation paths `/.github/skills/`, `/.github/agents/`, `/.github/hooks/`, `/.github/copilot/`, `/.github/copilot-instructions.md`, `/.github/instructions/`, `/.github/mcp.json`, `/.mcp.json`, `/.agents/`, `/.opencode/`, `/opencode.json`, `/opencode.jsonc`, `/AGENTS.md`, `/CLAUDE.md`, and the dependency and git configuration `/.github/dependabot.yml`, `/.github/dependabot.yaml`, `/.npmrc`, `/.gitattributes`, `/.gitmodules`, `/.yarnrc*`, `/bunfig.toml`, and the project's CI scripts and the Renovate, zizmor and actionlint config `/.github/scripts/`, `/.github/renovate.json`, `/.github/renovate.json5`, `/renovate.json`, `/renovate.json5`, `/.renovaterc`, `/.renovaterc.json`, `/.github/zizmor.yml`, `/.github/zizmor.yaml`, `/zizmor.yml`, `/zizmor.yaml`, `/.github/actionlint.yml`, `/.github/actionlint.yaml` (exactly `PROTECTED_OWNED_PATHS`, the same list the workflow guard protects). Instruction files are policy: a PR that edits them stops the factory until a human merges it; the installer rewrites only the managed block between the BEGIN/END markers, which is a consultant action outside the workflow. Without it you get a warning: protected paths then rely on the workflow guard alone. Do not skip this for a real client.
 
 ### When your agent files are links
 
@@ -579,14 +595,23 @@ The title is then `fix: <title> (KAN-6, issue-12)`: the type stays in front and 
 
 **Your pull-request template.** When the repository has one, the agent answers its headings in one last optional section of `pr.md`, `## Project template`. It ticks only what is true and leaves statements made in a person's name (a CLA, "I tested this myself") for the person.
 
-## Pin the actions to commit SHAs
+## Action pins
 
-The generated workflow references three actions by tag, which can move. Pin them with commit SHAs by giving the installer a pins file. Look the SHAs up yourself (the installer cannot fabricate them) and create `actions.pins.json` in the factory repo (or anywhere outside the client repo):
+The generated workflow uses three actions, and with `stack.tools` also `actions/setup-python`, `setup-java`, `setup-go` and `setup-dotnet` for the tools you declare, each pinned to a commit SHA. Every release of the factory ships SHAs in `core/action-pins.json`, so you need no pins file. For the setup actions, the license, the runtime and the release tag were checked, not the code (`docs/third-party.md`). A re-install takes the SHAs of the release you run.
+
+The actions run on Node 24, so a self-hosted runner must be version 2.327.1 or later.
+
+**Your own pins (optional).** To use other SHAs, look them up yourself and put them in a file outside the client repo:
 
 ```
 gh api repos/actions/checkout/commits/v7 --jq .sha
 gh api repos/actions/setup-node/commits/v7 --jq .sha
 gh api repos/actions/upload-artifact/commits/v7 --jq .sha
+# only for the tools of stack.tools:
+gh api repos/actions/setup-python/commits/v7 --jq .sha
+gh api repos/actions/setup-java/commits/v6 --jq .sha
+gh api repos/actions/setup-go/commits/v7 --jq .sha
+gh api repos/actions/setup-dotnet/commits/v6 --jq .sha
 ```
 ```json
 {
@@ -596,11 +621,11 @@ gh api repos/actions/upload-artifact/commits/v7 --jq .sha
 }
 ```
 
-On 2026-12-19 the `v7` tags pointed to `actions/checkout` `3d3c42e5aac5ba805825da76410c181273ba90b1` (v7.0.1), `actions/setup-node` `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` (v7.2.0) and `actions/upload-artifact` `cf430e030ddbb5b0abf93d22962f4752f3646cd9` (v7.0.2). Run the commands again rather than copying these: a tag can move.
+Run the install with `--pins actions.pins.json` once. Keys must be exactly the tag refs above, values 40-character lowercase hex; a file written for the earlier `@v4` refs is refused (`unknown action pin key`). The install remembers these pins, so later re-installs need no file. It also keeps a SHA that you or Dependabot changed in `factory.yml` after the last install, and, for an install made before this, the SHAs that are in the file. Each of your own pins is listed on every re-install.
 
-The three actions run on Node 24, so a self-hosted runner must be version 2.327.1 or later. A pins file written for the earlier `@v4` refs is refused (`unknown action pin key`): update its keys and SHAs together.
+**Back to the reviewed SHAs:** `factory install --target <client-repo> --pins shipped`.
 
-Re-run the install with `--pins actions.pins.json`. The workflow is then rendered with `uses: actions/checkout@<sha>`; keys must be exactly the tag refs above, values 40-character lowercase hex. The installer warns for every action still pinned by tag. A later install without `--pins` keeps the SHAs that are in the file, but `--force` on a file with local edits writes the factory's own refs, so pass `--pins` with it. Because the pins file is passed on each run, later re-installs stay idempotent and the workflow is never treated as locally edited. Do not edit the generated workflow by hand.
+Do not edit other lines of the generated workflow by hand.
 
 **The client's own tools.** Where the client uses Prettier, the installer adds a managed block to `.prettierignore`. Where it uses ESLint, add `.factory/**` to its ignores by hand (the installer warns). The default branch is read from the `origin` remote; pass `--default-branch` if the warning says it was not found.
 
@@ -754,6 +779,8 @@ The deploy job deploys the PR branch to the environment named in `deploy.environ
 
 ## Updating
 
+**Updating across 2026-12-21 (the CI model is read when a run starts):** re-run the install once and commit all its files. After that, a changed Claude Code `model` needs no re-install.
+
 **Updating across 2026-12-19 (AI reviewer on by default):** after updating, the AI reviewer is on for a Claude Code install unless `factory.yaml` sets `aiReview.enabled: false`. The re-install then renders it into the workflow. It adds agent runs (cost) per change, a `workflow_dispatch` trigger and the restart job. A config with Copilot as the CI agent or a local harness stays off.
 
 Changes in flight when you update a Claude Code install whose `factory.yaml` has no `aiReview.enabled`:
@@ -764,16 +791,16 @@ Changes in flight when you update a Claude Code install whose `factory.yaml` has
 
 **Updating across 2026-12-19 (one queue per change):** before you merge the new workflow, let the factory runs that are going finish, and approve or cancel deploys that wait for an environment approval. A run of the old workflow and one of the new do not wait for each other.
 
-Pull the factory repo, `npm run bundle`, and re-run the same `install` command against the client repo. Unchanged files are reported as such, managed files are refreshed, and any managed file with local edits (differing from both the last install and the new version) is `skipped` with a warning. Use `--force` to overwrite those. Changes in behaviour to expect when updating an install made before sign-in options and deploy approval (re-install: the CLI and the workflow belong together). The required-reviewers check exists only in the new workflow: an old `factory.yml` with the new CLI still deploys in `environment` mode without it. So if the install reports `.github/workflows/factory.yml` as `skipped` (local edits) while it replaces the CLI, merge the new workflow by hand or re-run with `--force` before relying on the check.
+Pull the factory repo, `npm run bundle`, and run `install --target <client-repo>` again. Unchanged files are reported as such, managed files are refreshed, and any managed file with local edits (differing from both the last install and the new version) is `skipped` with a warning. Use `--force` to overwrite those. Changes in behaviour to expect when updating an install made before sign-in options and deploy approval (re-install: the CLI and the workflow belong together). The required-reviewers check exists only in the new workflow: an old `factory.yml` with the new CLI still deploys in `environment` mode without it. So if the install reports `.github/workflows/factory.yml` as `skipped` (local edits) while it replaces the CLI, merge the new workflow by hand or re-run with `--force` before relying on the check.
 
 - A config that lists the agent's secret (for example `ANTHROPIC_API_KEY`) in `deploy.secrets`, in the old `harness:` form too, now fails `validate-config`, which stops every run. Give the deploy command its own secret under another name.
 - The workflow now refuses to start the agent when its secret is empty.
 - A deploy in the default `environment` mode is now refused unless the environment is confirmed to have required reviewers. A repository whose plan refuses the reviewer rule must set `deploy.approval: label`.
 - Renaming `deploy.environment` (even only its letter case) needs a re-install, or the deploy is refused.
-- Changing `agents`, `harness` or `harnessVersion` needs a re-install, or the agent is not run. A `claude-code` `version` is ignored by the install but is part of this check too. Like the reviewers check, this one exists only in the new workflow.
+- Changing `agents`, `harness` or `harnessVersion` needs a re-install, or the agent is not run. The one exception is a Claude Code `model`. A `claude-code` `version` is ignored by the install but is part of this check too. Like the reviewers check, this one exists only in the new workflow.
 
 - Changing `stack.testCommand`, `buildCommand` or `installCommand` needs a re-install, or nothing runs.
 - Specs and pull-request descriptions now follow the documentation standard, and the install adds the ticket form. Changes started before the update keep the old format (no `docStandard` marker). A new change blocks at verify until `pr.md` is well-formed.
 - A change that was open during an update still carries the old `.factory/` and workflow, which are protected files, so its next run stops. Merge the default branch into its branch first; it is then verified again.
 
-After a re-install that rewrites the workflow, pass the same `--pins` file again, and re-review the 180-day registry rule.
+A re-install needs no pins file (see "Action pins"). Re-review the 180-day registry rule.

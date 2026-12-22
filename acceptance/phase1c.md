@@ -12,7 +12,7 @@ See `docs/onboarding.md` ("Using OpenCode") for detail.
 
 - [ ] P1. Repository `<owner>/<repo>` created from the contents of `sample-app/` (default branch `main`).
 - [ ] P2. Secret: `gh secret set ANTHROPIC_API_KEY --repo <owner>/<repo>` with an API key that has a low limit. Expected: `gh secret list --repo <owner>/<repo>` shows it.
-- [ ] P3. Pins file `actions.pins.json` (onboarding, "Pin the actions to commit SHAs").
+- [ ] P3. Pins file `actions.pins.json` (onboarding, "Action pins").
 - [ ] P4. Install: `node dist/factory.mjs install --harness opencode --model M --target <client-checkout> --client "<name>" --owner @<org>/<team> --pins actions.pins.json`. Expected: paths printed as `written`, a warning that `agents[0].version` is a placeholder, and a next step naming `ANTHROPIC_API_KEY`. (`--auth openrouter-key` needs `M` to start with `openrouter/`; then P2 stores `OPENROUTER_API_KEY`.)
 - [ ] P5. In `factory.yaml` set `agents[0].version` to `V` (the version tested in step 0), resolve the other TODOs, re-run the P4 command (re-renders the workflow with the pin). Expected: `node .factory/factory.mjs validate-config` prints `ok`; the workflow contains `npm install -g @opencode/cli@V`.
 - [ ] P6. Branch protection on `main` (code-owner review, status checks, no direct pushes incl. admins).

@@ -75,6 +75,8 @@ fgit() {
  * so planted fsmonitor, hooks, attributes, ssh command, pager or external diff settings never take effect.
  */
 const TCLI = `tcli() {
+  # No trusted copy (extract_trusted failed): nothing runs.
+  [ -n "$TDIR" ] || return 1
   GIT_DIR="$GITDIR" GIT_COMMON_DIR="$GITDIR" GIT_WORK_TREE="$WORKTREE" XDG_CONFIG_HOME=/nonexistent \\
     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_NO_REPLACE_OBJECTS=1 \\
     GIT_CONFIG_COUNT=7 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false \\
@@ -700,9 +702,38 @@ export function shellQuote(arg: string): string {
 /** Marker the adapter is called with; rendered as the shell variable holding the assembled prompt. */
 export const PROMPT_PLACEHOLDER = '__FACTORY_PROMPT__';
 
+/** Marker given as the adapter's model: the builder's model is read from factory.yaml when a run starts. */
+export const MODEL_PLACEHOLDER = '__AGENT_MODEL__';
+/** `--model` only when factory.yaml sets one: run_harness's AGENT_MODEL is one quoted argument, or no argument at all. */
+const MODEL_ARGS = '${AGENT_MODEL:+--model "$AGENT_MODEL"}';
+
 export function harnessCommand(h: { command: string; args: string[] }): string {
-  return [h.command, ...h.args.map((a) => (a === PROMPT_PLACEHOLDER ? '"$FACTORY_PROMPT"' : shellQuote(a)))].join(' ');
+  const words = [h.command];
+  for (let i = 0; i < h.args.length; i++) {
+    const a = h.args[i]!;
+    if (a === '--model' && h.args[i + 1] === MODEL_PLACEHOLDER) {
+      words.push(MODEL_ARGS);
+      i++;
+    } else if (a.includes(MODEL_PLACEHOLDER)) {
+      throw new Error('the model placeholder may only stand as the value of --model');
+    } else words.push(a === PROMPT_PLACEHOLDER ? '"$FACTORY_PROMPT"' : shellQuote(a));
+  }
+  return words.join(' ');
 }
+
+/**
+ * In run_harness, only when the command takes the model: a new trusted copy first, because repository code (the baseline
+ * tests, an install) ran as the same user since the loop's own extract. Every step is checked here: run_harness is called
+ * under `if !`, where errexit is off. Anything but one `model=` line stops before the agent starts.
+ */
+const READ_MODEL = `  local AGENT_MODEL=""
+  if ! { extract_trusted && AGENT_MODEL="$(tcli agent-model --config "$FACTORY_CONFIG")" \\
+    && case "$AGENT_MODEL" in *$'\\n'*) false ;; model=*) ;; *) false ;; esac; }; then
+    echo "::error::the agent's model could not be read from factory.yaml on the default branch; check agents in factory.yaml there, then comment /factory"
+    return 1
+  fi
+  AGENT_MODEL="\${AGENT_MODEL#model=}"
+`;
 
 /**
  * Shared bash functions of both harness steps. env: FACTORY_CHANGE_ID, FACTORY_PR, FACTORY_CONFIG,
@@ -915,16 +946,21 @@ trusted_format() {
  */
 export interface AiReviewRender { harness: string; e2eStart: boolean; e2eCommand: boolean; /** jira.tickets: a dispatch may start a Jira change. */ jiraStart?: boolean; /** aiReview.secondLook.enabled: the second look runs in the reviewer's bracket. */ secondLook?: boolean; /** aiReview.levelByTier: the review commands get --tier "$TIER" (C3). */ tierLevel?: boolean }
 
+/** aiReview.levelByTier: the trusted tier reaches the commands that pick the level; unset, the text is as before. */
+const tierArg = (ai: AiReviewRender | null): string => (ai?.tierLevel === true ? ' ${TIER:+--tier "$TIER"}' : '');
+
 /**
- * Records only trusted steps write: the ticket snapshot (ticket.md) and the baseline (baseline.json), and with the AI
+ * Records only trusted steps write: the ticket snapshot (ticket.md), the baseline (baseline.json) and the cost and runs
+ * (cost.json: restored before `cost record`, so an agent's own write is dropped), and with the AI
  * reviewer on its records (review record, replies, post, restart --count). Around every agent run they are saved and
  * put back as they were, so a record an agent wrote (a forged ticket, a forged green, a forged answer) is never
  * persisted; persist_evidence also removes one that is missing from the workspace (an agent's push).
+ * Accepted race: a member's first local cost.json, pushed while a CI job that has none persists, is removed by that persist.
  */
 /** The number of passes of the run loop: the cap, one more for the AI review's wait, two more for the client's CI. */
 const lastIteration = (ai: AiReviewRender | null, ci = true): number => MAX_ITERATIONS + (ai === null ? 0 : 1) + (ci ? 2 : 0);
 
-const trustedRecords = (ai: boolean): string => `TRUSTED_RECORDS=(ticket.md baseline.json${ai ? ' ai-review.json ai-review-replies.json ai-review-decisions.json ai-review-posted.json' : ''})
+const trustedRecords = (ai: boolean): string => `TRUSTED_RECORDS=(ticket.md baseline.json cost.json${ai ? ' ai-review.json ai-review-replies.json ai-review-decisions.json ai-review-posted.json' : ''})
 `;
 const RECORD_FUNCTIONS = `REC_HOLD=""
 records_save() {
@@ -962,8 +998,7 @@ const REVIEW_ARGV = `const j=JSON.parse(require("fs").readFileSync(0,"utf8"));co
  */
 function reviewFunctions(ai: AiReviewRender): string {
   if (!/^[a-z][a-z-]*$/.test(ai.harness)) throw new Error(`invalid reviewer harness ${JSON.stringify(ai.harness)}`);
-  // aiReview.levelByTier: the trusted tier reaches the commands that pick the level; unset, the text is as before.
-  const tier = ai.tierLevel === true ? ' ${TIER:+--tier "$TIER"}' : '';
+  const tier = tierArg(ai);
   return `REVIEW_TREE=""
 REVIEW_TAMPER=""
 REVIEW_SUM=""
@@ -1254,7 +1289,7 @@ SNAP_CFG="$(cat "$GITDIR/config"; echo x)"
 # New bare repo; everything in it arrives through git fetch, which verifies every object's hash.
 fresh_repo() {
   if [ -n "$FR" ]; then rm -rf "\${FR:?}"; fi
-  FR="$(mktemp -d "$RUNNER_TEMP/fresh.XXXXXX")"
+  FR="$(mktemp -d "$RUNNER_TEMP/fresh.XXXXXX")" || return 1
   fgit init -q --bare "$FR"
 }
 fetch_base() {
@@ -1327,13 +1362,21 @@ BASE_LS="$(prot_sig "$BASE_SHA")"
 # Fresh read-only copy of the trusted CLI and config, authenticated by BASE_SHA; called at the start of every
 # iteration and again right after each run.
 extract_trusted() {
-  fresh_repo
-  fetch_base
-  TDIR="$(mktemp -d "$RUNNER_TEMP/factory-trusted.XXXXXX")"
-  fgit cat-file blob "$BASE_SHA:.factory/factory.mjs" > "$TDIR/factory-trusted.mjs"
-  fgit cat-file blob "$BASE_SHA:factory.yaml" > "$TDIR/factory.yaml"
-  chmod 0444 "$TDIR/factory-trusted.mjs" "$TDIR/factory.yaml"
-  chmod 0555 "$TDIR"
+  # Each step returns on failure: a caller under \`if !\` has errexit off. TDIR and FACTORY_CONFIG stay empty until
+  # both files were read, so a failed call never leaves an earlier copy (a later run's code could have rewritten it).
+  local d
+  TDIR=""
+  export FACTORY_CONFIG=""
+  fresh_repo || return 1
+  fetch_base || return 1
+  d="$(mktemp -d "$RUNNER_TEMP/factory-trusted.XXXXXX")" || return 1
+  fgit cat-file blob "$BASE_SHA:.factory/factory.mjs" > "$d/factory-trusted.mjs" || return 1
+  fgit cat-file blob "$BASE_SHA:factory.yaml" > "$d/factory.yaml" || return 1
+  # An empty CLI would exit 0 and do nothing.
+  [ -s "$d/factory-trusted.mjs" ] && [ -s "$d/factory.yaml" ] || return 1
+  chmod 0444 "$d/factory-trusted.mjs" "$d/factory.yaml" || return 1
+  chmod 0555 "$d" || return 1
+  TDIR="$d"
   export FACTORY_CONFIG="$TDIR/factory.yaml"
 }
 extract_trusted
@@ -2337,6 +2380,7 @@ function prelude(command: string, head = '', projectCommands: string[] = [], for
   // For the agent's prompt only. Single-quoted into a variable, so a quote or backslash in a command stays text.
   const commands = shellQuote(projectCommandsText(projectCommands));
   const rv = ai !== null && loop ? ai : null;
+  const costTier = tierArg(rv);
   // harnessCommand: the program's name, then its arguments.
   const [program = ''] = command.split(' ');
   const programArgs = command.slice(program.length);
@@ -2386,7 +2430,7 @@ ${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv)}run_harness() {
     echo "::error::no agent runs for a locally run change"
     return 1
   fi
-  # Verify runs for code that is not verified yet: an earlier pre-deploy record was about other code (checkpoint drop).
+${command.includes(MODEL_ARGS) ? READ_MODEL : ''}  # Verify runs for code that is not verified yet: an earlier pre-deploy record was about other code (checkpoint drop).
   if [ "$stage" = verify ] && [ -e "$EV/checkpoints.json" ] && ! tcli checkpoint drop --change "$ID" --id pre-deploy --config "$FACTORY_CONFIG" > /dev/null; then
     comment "Factory stopped: $EV/checkpoints.json on factory/$ID cannot be read as a list of checkpoints (it was changed by hand or by the agent). The agent was not run. Restore the file from an earlier commit of the branch, or delete it, and comment /factory."
     return 1
@@ -2435,7 +2479,8 @@ ${rv === null || rv.secondLook !== true ? '' : `  if [ "$stage" = ai-review ] &&
   # The agent's writes to GITHUB_ENV / GITHUB_PATH / GITHUB_OUTPUT never reach a later step.
   rf_restore || true
   guard_after || viol=1
-  extract_trusted
+  # A failed re-read leaves no trusted CLI: nothing below runs it, and the run is rewound.
+  extract_trusted || viol=1
   records_restore || viol=1
 ${rv === null ? '' : '  if [ "$stage" = ai-review ] && [ "$viol" -eq 0 ]; then review_check || viol=1; fi\n'}  if [ "$rc" -ne 0 ]; then bad=1; fi
   # Claude: one JSON object. Copilot: JSONL (undocumented schema). Bad: no JSON object at all, or an error marker.
@@ -2444,7 +2489,7 @@ ${rv === null ? '' : '  if [ "$stage" = ai-review ] && [ "$viol" -eq 0 ]; then r
     echo "::error::the $stage agent run failed (exit status $rc); what it reported follows"
     node -e '${reportSay(600)}${REPORT_ERROR}' "$result" 2> /dev/null || echo "agent: no readable output"
   fi
-  if ! tcli cost record --change "$ID" --from "$result" --config "$FACTORY_CONFIG"; then
+  if [ -n "$TDIR" ] && ! tcli cost record --change "$ID" --from "$result" --config "$FACTORY_CONFIG" --stage "$stage"${costTier}; then
     if [ "$bad" -eq 0 ] && [ "$viol" -eq 0 ]; then
       echo "::error::cost record failed after a successful run"
       bad=1
@@ -2452,7 +2497,7 @@ ${rv === null ? '' : '  if [ "$stage" = ai-review ] && [ "$viol" -eq 0 ]; then r
       echo "::warning::cost record refused the failed run (its message says whether the cost was recorded); the failure stands"
     fi
   fi
-${rv === null || rv.secondLook !== true ? '' : '  if [ -n "$SL_RESULT" ]; then tcli cost record --change "$ID" --from "$SL_RESULT" --config "$FACTORY_CONFIG" || echo "::warning::the cost of the second look could not be recorded"; fi\n'}  if [ "$viol" -ne 0 ]; then
+${rv === null || rv.secondLook !== true ? '' : '  if [ -n "$SL_RESULT" ] && [ -n "$TDIR" ]; then tcli cost record --change "$ID" --from "$SL_RESULT" --config "$FACTORY_CONFIG" --stage second-look' + costTier + ' || echo "::warning::the cost of the second look could not be recorded"; fi\n'}  if [ "$viol" -ne 0 ]; then
     rewind_unpersisted "the agent run could not be contained"
     return 1
   fi

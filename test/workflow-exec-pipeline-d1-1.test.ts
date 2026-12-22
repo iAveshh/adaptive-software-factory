@@ -10,10 +10,17 @@ import type { Obj } from './helpers/workflow-exec-pipeline.js';
 
 usePipelineBundle();
 
+/** Fault injection: the cost record of a good run is refused, so the step fails after the spec was saved. */
+const costFails = (x: string): string => {
+  const at = '! tcli cost record --change "$ID" --from "$result"';
+  expect(x).toContain(at);
+  return x.replace(at, () => `! false ${at.slice(2)}`);
+};
+
 describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000 }, () => {
   it('a restart after a run that failed once the spec was saved still opens the pull request', () => {
     const p = pipeline('nopr');
-    const failed = p.job('run', ISSUE, {}, (x) => x.replace('if ! tcli cost record', 'if ! false tcli cost record'));
+    const failed = p.job('run', ISSUE, {}, costFails);
     expect(failed.rc, failed.out).not.toBe(0);
     expect(p.gh()['pr']).toBeFalsy();
     const again = p.job('run', ISSUE);
@@ -31,7 +38,7 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     expect(p.gh()['issueComments']).toEqual([expect.stringMatching(/^<!-- factory:stopped -->\nFactory run failed at stage draft-spec/)]);
     // A failure with no reason of its own (the trap's fallback) is posted there too.
     const p2 = pipeline('noprtrap');
-    const failed = p2.job('run', ISSUE, {}, (x) => x.replace('if ! tcli cost record', 'if ! false tcli cost record'));
+    const failed = p2.job('run', ISSUE, {}, costFails);
     expect(failed.rc, failed.out).not.toBe(0);
     expect(p2.gh()['issueComments']).toEqual([expect.stringMatching(/^<!-- factory:stopped -->\n/)]);
   });
@@ -75,7 +82,38 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     expect(j2.rc, j2.out).not.toBe(0);
     expect(j2.out).toContain('its cost was recorded');
     // The successful intake run (the fixture's 0.0123) plus the failed run.
-    expect(JSON.parse(p.remoteFile(`${EV}/cost.json`))).toEqual({ costUsd: 0.2623 });
+    expect(JSON.parse(p.remoteFile(`${EV}/cost.json`))).toEqual({ costUsd: 0.2623, runs: [{ stage: 'draft-spec', model: null, costUsd: 0.0123 }, { stage: 'draft-plan', model: null, costUsd: 0.25 }] });
+  });
+  it('an agent that rewrites and pushes cost.json during its run does not change the record', () => {
+    const p = pipeline('forgecost');
+    const forged = { AGENT_FORGE_COST: '1' };
+    const own = (stage: string) => ({ stage, model: null, costUsd: 0.0123 });
+    const j1 = p.job('run', ISSUE, forged);
+    expect(j1.rc, j1.out).toBe(0);
+    expect(JSON.parse(p.remoteFile(`${EV}/cost.json`))).toEqual({ costUsd: 0.0123, runs: [own('draft-spec')] });
+    p.approve('spec');
+    const j2 = p.job('run', LABELED, forged);
+    expect(j2.rc, j2.out).toBe(0);
+    expect(readFileSync(p.log, 'utf8')).toContain('forged cost.json at draft-plan');
+    expect(JSON.parse(p.remoteFile(`${EV}/cost.json`))).toEqual({ costUsd: 0.0246, runs: [own('draft-spec'), own('draft-plan')] });
+  });
+  // The job's own copy of the default branch decides the model, so a change on the default branch reaches the next job.
+  it('a model changed on the default branch between two jobs: the next job runs it, and cost.json names both', () => {
+    const p = pipeline('modelchange');
+    const main = join(p.dir, 'main');
+    sh(p.dir, `git clone -q "${p.origin}" "${main}"`);
+    const push = (edit: string): string => sh(main, `git config user.email h@h && git config user.name human && sed -i '${edit}' factory.yaml && git commit -qam model && git push -q origin main`);
+    const used = (stage: string): string[] => [...readFileSync(`${p.log}.prompt-${stage}`, 'utf8').matchAll(/--model (\S+)/g)].map((m) => m[1]!);
+    push('s/^harness: claude-code$/agents:\\n  - harness: claude-code\\n    auth: anthropic-key\\n    model: claude-first/');
+    const j1 = p.job('run', ISSUE);
+    expect(j1.rc, j1.out).toBe(0);
+    expect(used('draft-spec')).toEqual(['claude-first']);
+    push('s/model: claude-first/model: claude-second/');
+    p.approve('spec');
+    const j2 = p.job('run', LABELED);
+    expect(j2.rc, j2.out).toBe(0);
+    expect(used('draft-plan')).toEqual(['claude-second']);
+    expect(JSON.parse(p.remoteFile(`${EV}/cost.json`))).toEqual({ costUsd: 0.0246, runs: [{ stage: 'draft-spec', model: 'claude-first', costUsd: 0.0123 }, { stage: 'draft-plan', model: 'claude-second', costUsd: 0.0123 }] });
   });
   it('the ticket and drafts live in factory-work/, which is gone after the agent and never committed', () => {
     const p = pipeline('work');
@@ -183,7 +221,7 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     expect(j1.out).toContain('tier medium stage await-spec-approval');
     // A3: the evidence reached the remote through the trusted persist commit, and the workflow opened the PR.
     expect(p.remoteFile(`${EV}/spec.md`)).toContain('# Spec');
-    expect(JSON.parse(p.remoteFile(`${EV}/cost.json`))).toEqual({ costUsd: 0.0123 });
+    expect(JSON.parse(p.remoteFile(`${EV}/cost.json`))).toEqual({ costUsd: 0.0123, runs: [{ stage: 'draft-spec', model: null, costUsd: 0.0123 }] });
     expect(sh(p.dir, `git --git-dir="${p.origin}" log -1 --format='%an %s' refs/heads/factory/issue-1`)).toBe('factory-bot factory: evidence for issue-1 (draft-spec)');
     expect(p.gh()['pr']).toBe(5);
     // The workflow set the title and body from pr.md and what it measured itself.

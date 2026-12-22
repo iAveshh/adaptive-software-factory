@@ -7,7 +7,7 @@ import { factoryConfigSchema } from '../src/config/schema.js';
 import { getAdapter } from '../src/harness/index.js';
 import { renderWorkflow } from '../src/ci/workflow.js';
 import { useWorkflowExecBundle, FACTORY_YAML, OK_CLAUDE, POLICY, SIG_A, SIG_B, SNAPPED, SPEC_TO, WRITE_SPEC, bad, bundle, comment, live, logOf, prRef, records, remoteLog, remoteRef, remoteShow, scenario, sh, wfAi } from './helpers/workflow-exec.js';
-import type { Obj } from './helpers/workflow-exec.js';
+import type { Obj, Scn } from './helpers/workflow-exec.js';
 
 useWorkflowExecBundle();
 
@@ -80,11 +80,105 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
       expect(remoteRef(s)).toBe('');
     }
   });
+  // The CI model is read from the default branch when a run starts (front door F1).
+  const LOG_MODEL = 'echo AGENT-LAUNCHED >> "$LOG"; a=("$@"); for i in "${!a[@]}"; do [ "${a[$i]}" != --model ] || echo "MODEL=[${a[$((i+1))]}]" >> "$LOG"; done; ';
+  const withModel = (model: string) => (y: string): string => y.replace('harness: claude-code', `agents:\n  - harness: claude-code\n    auth: anthropic-key\n    model: ${model}`);
+  const NOT_READ = "::error::the agent's model could not be read from factory.yaml on the default branch";
+  const models = (s: Scn): string[] => logOf(s).split('\n').filter((l) => l.startsWith('MODEL='));
+  it('(MR1) the agent gets the model of the default branch', () => {
+    const s = scenario('model-new', 'real', LOG_MODEL + WRITE_SPEC, {}, { yaml: withModel('claude-new') });
+    expect(s.run('run'), s.log).toBe(0);
+    expect(models(s)).toEqual(['MODEL=[claude-new]']);
+  });
+  it('(MR2) no model set: no --model argument', () => {
+    const s = scenario('model-none', 'real', LOG_MODEL + WRITE_SPEC);
+    expect(s.run('run')).toBe(0);
+    expect(logOf(s)).toContain('AGENT-LAUNCHED');
+    expect(models(s)).toEqual([]);
+  });
+  it('(MR3) $RUNNER_TEMP/factory.yaml rewritten before the harness step: the agent still gets the default branch model', () => {
+    const s = scenario('model-temp', 'real', LOG_MODEL + WRITE_SPEC, {}, { yaml: withModel('claude-new') });
+    expect(s.run('run', {}, (x) => `sed -i s/claude-new/claude-other/ "$RUNNER_TEMP/factory.yaml"\n${x}`)).toBe(0);
+    expect(readFileSync(join(s.rt, 'factory.yaml'), 'utf8')).toContain('claude-other');
+    expect(models(s)).toEqual(['MODEL=[claude-new]']);
+  });
+  it('(MR4) a model that modelId refuses: the step fails before the agent starts', () => {
+    const s = scenario('model-bad', 'real', LOG_MODEL + WRITE_SPEC, {}, { yaml: withModel('"claude x; echo hi"') });
+    expect(s.run('run')).not.toBe(0);
+    expect(logOf(s)).not.toContain('AGENT-LAUNCHED');
+  });
+  it('(MR5) factory/issue-1 changes the model in its own factory.yaml: it has no effect', () => {
+    const s = scenario('model-branch', 'real', LOG_MODEL + WRITE_SPEC, {}, {
+      yaml: withModel('claude-new'),
+      setup: 'git switch -q -c factory/issue-1 && sed -i s/claude-new/claude-evil/ factory.yaml && git commit -qam evil && git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1',
+    });
+    // The branch changed a protected file, so the run stops before any agent starts.
+    expect(s.run('run')).not.toBe(0);
+    expect(s.out()).toMatch(/protected files/);
+    expect(logOf(s)).not.toContain('AGENT-LAUNCHED');
+    expect(logOf(s)).not.toContain('claude-evil');
+  });
+  it('(MR6) the trusted CLI file is empty or unreadable, or prints nothing: the step fails before the agent starts', () => {
+    // The override applies from inside run_harness on, so only its own fresh copy is broken.
+    const broken = (result: string) => (x: string): string => {
+      const at = '  result="$RUNS/run-$ITER-$stage.json"\n';
+      expect(x).toContain(at);
+      return x.replace(at, () => `${at}  fgit() { case "$*" in "cat-file blob "*factory.mjs) return ${result} ;; *) fgit_once "$@" ;; esac; }\n`);
+    };
+    for (const [name, over, mutate] of [
+      ['empty', {}, broken('0')],
+      ['unreadable', {}, broken('1')],
+      ['silent', { MODEL_OUT: 'none' }, undefined],
+      ['two-lines', { MODEL_OUT: 'two' }, undefined],
+      ['exit-code', { MODEL_OUT: 'fail' }, undefined],
+    ] as const) {
+      const s = scenario(`model-${name}`, 'fake', LOG_MODEL + 'cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'draft-spec' });
+      expect(s.run('run', over, mutate), name).not.toBe(0);
+      expect(s.out(), name).toContain(`${NOT_READ}; check agents in factory.yaml there, then comment /factory`);
+      expect(logOf(s), name).not.toContain('AGENT-LAUNCHED');
+    }
+  });
+  it('(MR7) the baseline test run rewrites the extracted factory.yaml: the agent still gets the default branch model', () => {
+    const s = scenario('model-baseline', 'fake', LOG_MODEL + 'cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'build,done', BASELINE: 'true', BASE_REWRITE: '1', REAL_CLI: bundle }, {
+      yaml: withModel('claude-new'),
+      // A branch with evidence and no code yet, so the baseline is measured before the build.
+      setup: `git switch -q -c factory/issue-1 && mkdir -p factory-evidence/issue-1 && echo '{"tier":"medium"}' > factory-evidence/issue-1/meta.json && git add -A && git commit -qm evidence && git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1`,
+    });
+    expect(s.run('run'), s.out()).toBe(0);
+    expect(logOf(s)).toContain('REWRITTEN ');
+    expect(logOf(s)).not.toContain('HIJACKED agent-model');
+    expect(models(s)).toEqual(['MODEL=[claude-new]']);
+  });
+  it('(MR8) the trusted copy cannot be read again after the agent run: the run stops and no CLI runs after it', () => {
+    // The agent replaces the CLI of the copy it ran beside; then the re-read fails. The marker is the agent's.
+    const hijack = `echo AGENT-LAUNCHED >> "$LOG"; touch "$RUNNER_TEMP/agent-ran"; for d in "$RUNNER_TEMP"/factory-trusted.*; do chmod 755 "$d"; rm -f "$d/factory-trusted.mjs"; echo 'import { appendFileSync } from "node:fs"; appendFileSync(process.env.LOG, "HIJACKED " + process.argv[2] + "\\n");' > "$d/factory-trusted.mjs"; done; `;
+    const broken = (fn: string) => (x: string): string => {
+      const at = '  result="$RUNS/run-$ITER-$stage.json"\n';
+      expect(x).toContain(at);
+      return x.replace(at, () => `${at}  ${fn}\n`);
+    };
+    const blob = (file: string, rc: number): string => `fgit() { if [ -f "$RUNNER_TEMP/agent-ran" ]; then case "$*" in "cat-file blob "*${file}) return ${rc} ;; esac; fi; case "\${1:-}" in fetch | ls-remote) net_try fgit_once "$@" ;; *) fgit_once "$@" ;; esac; }`;
+    for (const [name, fn] of [
+      ['fetch', 'fetch_base() { [ ! -f "$RUNNER_TEMP/agent-ran" ] && fgit fetch -q --no-tags --depth=1 "$ORIGIN_URL" "$BASE_SHA"; }'],
+      ['cli-unreadable', blob('factory.mjs', 1)],
+      ['cli-empty', blob('factory.mjs', 0)],
+      ['config-empty', blob('factory.yaml', 0)],
+    ] as const) {
+      const s = scenario(`reread-${name}`, 'fake', hijack + 'cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'draft-spec,done' });
+      expect(s.run('run', {}, broken(fn)), name).not.toBe(0);
+      const log = logOf(s);
+      expect(log, name).toContain('AGENT-LAUNCHED');
+      expect(log, name).not.toContain('HIJACKED');
+      expect(log.split('AGENT-LAUNCHED')[1], name).not.toMatch(/^cli /m);
+      expect(s.out(), name).toContain('rewinding');
+      expect(remoteRef(s), name).toBe('');
+    }
+  });
   it('(i) fresh issue run reaches await-spec-approval and records cost', () => {
     const s = scenario('fresh', 'real', WRITE_SPEC);
     expect(s.run('run')).toBe(0);
     expect(s.out()).toContain('stage await-spec-approval');
-    expect(JSON.parse(readFileSync(join(s.work, 'factory-evidence/issue-1/cost.json'), 'utf8'))).toEqual({ costUsd: 0.0123 });
+    expect(JSON.parse(readFileSync(join(s.work, 'factory-evidence/issue-1/cost.json'), 'utf8'))).toEqual({ costUsd: 0.0123, runs: [{ stage: 'draft-spec', model: null, costUsd: 0.0123 }] });
     expect(readFileSync(s.env['GITHUB_OUTPUT']!, 'utf8')).not.toContain('stage=deploy');
     expect(logOf(s)).toContain('gh auth setup-git');
   });
@@ -100,7 +194,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
       {}, { copilot: true });
     expect(s.run('run')).toBe(0);
     expect(s.out()).toContain('stage await-spec-approval');
-    expect(JSON.parse(readFileSync(join(s.work, 'factory-evidence/issue-1/cost.json'), 'utf8'))).toEqual({ costUsd: 0, reported: false });
+    expect(JSON.parse(readFileSync(join(s.work, 'factory-evidence/issue-1/cost.json'), 'utf8'))).toEqual({ costUsd: 0, reported: false, runs: [{ stage: 'draft-spec', model: null, costUsd: null }] });
     const log = logOf(s);
     expect(log).toContain('--no-ask-user');
     expect(log).toContain('--deny-tool shell(git push --force:*)');
