@@ -290,13 +290,43 @@ describe('fetchRelease', () => {
     ['a character device', [{ name: 'package/dev', type: '3' }]],
     ['a block device', [{ name: 'package/dev', type: '4' }]],
     ['a named pipe', [{ name: 'package/pipe', type: '6' }]],
-    ['a pax header, which may name the next entry otherwise', [{ name: 'package/PaxHeader', type: 'x', text: '20 linkpath=../victim\n' }]],
     ['a backslash in a name', [{ name: 'package/..\\escaped', text: 'x' }]],
     ['a prefix that goes up', [{ name: 'escaped', prefix: 'package/..', text: 'x' }]],
   ])('refuses, before unpacking, %s', async (_name, entries) => {
     const s = scene();
     s.release('1.3.0', crafted(entries));
     await refused(s, '1.3.0', /^factory-1\.3\.0\.tgz holds a file that could be written outside its folder, so nothing of it was run$/);
+  });
+
+  it.each([
+    ['a pax header', { name: 'PaxHeader/a-very-long-name', type: 'x', text: '20 path=package/x\n' }],
+    ['a global pax header', { name: 'package/PaxHeader', type: 'g', text: '20 linkpath=../victim\n' }],
+    ['a GNU long name', { name: '././@LongLink', type: 'L', text: 'package/x' }],
+  ])('refuses %s, and says that the name may be too long', async (_name, entry) => {
+    const s = scene();
+    s.release('1.3.0', crafted([entry]));
+    await refused(s, '1.3.0', /^factory-1\.3\.0\.tgz holds a file name that is too long or not plain ASCII, which is not unpacked here, so nothing of it was run$/);
+  });
+
+  /** `crafted` with one change in the first header; its checksum is made again unless the change is to it. */
+  const changed = (change: (header: Buffer) => void, checksum = true): Buffer => {
+    const tar = gunzipSync(crafted([{ name: 'package/x', text: 'hello' }]));
+    const h = tar.subarray(0, 512);
+    change(h);
+    if (checksum) {
+      h.fill(' ', 148, 156);
+      h.write(`${h.reduce((a, b) => a + b, 0).toString(8).padStart(6, '0')}\0 `, 148);
+    }
+    return gzipSync(tar);
+  };
+  it.each([
+    ['a size that is not octal', changed((h) => void h.write('5xyz\0', 124))],
+    ['a mode that is not octal', changed((h) => void h.write('64a\0', 100))],
+    ['a wrong checksum', changed((h) => void h.write('000001\0 ', 148), false)],
+  ])('refuses a file with %s', async (_name, file) => {
+    const s = scene();
+    s.release('1.3.0', file);
+    await refused(s, '1.3.0', /^factory-1\.3\.0\.tgz could not be unpacked, so nothing of it was run$/);
   });
 
   it('refuses a file that is no package', async () => {
@@ -324,6 +354,15 @@ describe('fetchRelease', () => {
     s.release('1.3.0', gzipSync(Buffer.alloc(101 * 1024 * 1024)));
     await refused(s, '1.3.0', /^factory-1\.3\.0\.tgz unpacks to more than 100 MB, so nothing of it was run$/);
   }, 30_000);
+
+  it('refuses a header that starts with NUL after the package, which is not the end of the file', async () => {
+    const s = scene();
+    const tar = gunzipSync(crafted([manifestEntry, programEntry, { name: 'package/x', text: 'hello' }]));
+    // The third entry's header: the one that names package/x.
+    tar[tar.indexOf('package/x\0')] = 0;
+    s.release('1.3.0', gzipSync(tar));
+    await refused(s, '1.3.0', /^factory-1\.3\.0\.tgz could not be unpacked, so nothing of it was run$/);
+  });
 
   it('takes folder entries and names with a ustar prefix', async () => {
     const s = scene();

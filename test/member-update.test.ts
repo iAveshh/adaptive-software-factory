@@ -794,6 +794,17 @@ writeFileSync(process.env.RECORD, JSON.stringify({ argv: process.argv.slice(2), 
     expect(s.branches()).toEqual(['main']);
   });
 
+  it.each([['--replace', PRELUDE], ['--owner', '@me']])('a project newer than yours is not "nothing to update" with %s: that release does it', async (option, value) => {
+    const s = released();
+    manifest((m) => (m['factoryVersion'] = NEXT))(s.work);
+    git(s.work, 'commit', '-qam', 'newer');
+    git(s.work, 'push', '-q', s.origin, 'main');
+    const r = await update(s, [option, value, '--yes']);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).not.toContain('nothing to update');
+    expect(s.record()?.argv).toEqual(['update', option, value, '--yes', '--version', NEXT]);
+  });
+
   it('refuses a --version with a leading zero', async () => {
     const s = scene();
     refused(s, await update(s, ['--version', '01.2.0']), 2, /--version takes a version such as/);

@@ -313,8 +313,8 @@ export async function update(argv: string[], cwd: string, run: FullRunner, deps:
     if (compareVersions(from, target) > 0 && v['allow-older'] !== true) {
       throw new ProjectError(`${p.repo} has factory ${from}, which is newer than ${target}, so nothing was changed: add --allow-older to go back to ${target}`);
     }
-    // Only that version can compare the files, so yours asks for no download to do it.
-    if (from === target && target !== FACTORY_VERSION) {
+    // Only that version can compare the files, so yours asks for no download to say so. --replace and --owner ask it to write.
+    if (from === target && target !== FACTORY_VERSION && o.replace.length === 0 && o.owner === undefined) {
       say(`${p.repo} already has factory ${target}: there is nothing to update`);
       return 0;
     }

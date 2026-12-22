@@ -112,6 +112,8 @@ function parseArgs(argv: string[], unset: boolean): Args {
     else if (option !== null) {
       const value = option[2] ?? argv[++i];
       if (value === undefined) throw new WrongUse(SET_USAGE);
+      // Before any call, as for a value: it is passed on to the release that does the change.
+      if (option[1] === 'replace' && isSecret(value)) throw secretValue('--replace');
       if (option[1] === 'replace') out.replace.push(value);
       else if (out.repo !== undefined || !validRepo(value)) throw new WrongUse(SET_USAGE);
       else out.repo = value;

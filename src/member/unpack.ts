@@ -12,22 +12,36 @@ interface Entry { path: string[]; folder: boolean; mode: number; body: Buffer }
 /** The text of a header field, which ends at its first NUL. */
 const field = (h: Buffer, at: number, length: number): string => h.subarray(at, at + length).toString('utf8').split('\0')[0]!;
 
-/** The entries of a tar file; 'unsafe' when one could be written outside `package/`, undefined when it is no tar. */
-function entries(tar: Buffer): Entry[] | 'unsafe' | undefined {
+/** A number field: octal digits, then spaces or NUL; NaN for anything else. */
+const octal = (h: Buffer, at: number, length: number): number => {
+  const digits = field(h, at, length).trim();
+  return /^[0-7]+$/.test(digits) ? parseInt(digits, 8) : NaN;
+};
+
+/** The sum of the header's bytes, with its own field (148 to 155) counted as spaces. */
+const checksum = (h: Buffer): number => h.reduce((sum, byte, i) => sum + (i >= 148 && i < 156 ? 32 : byte), 0);
+
+/**
+ * The entries of a tar file; 'unsafe' when one could be written outside `package/`, 'long' for a pax or GNU header (which
+ * `npm pack` writes for a name that a plain entry cannot hold), undefined when it is no tar.
+ */
+function entries(tar: Buffer): Entry[] | 'unsafe' | 'long' | undefined {
   const out: Entry[] = [];
-  // A block of zeros ends the file.
-  for (let at = 0; at + BLOCK <= tar.length && tar[at] !== 0;) {
+  // A whole block of zeros ends the file.
+  for (let at = 0; at + BLOCK <= tar.length && !tar.subarray(at, at + BLOCK).every((b) => b === 0);) {
     const h = tar.subarray(at, at + BLOCK);
-    const size = parseInt(field(h, 124, 12), 8);
+    const size = octal(h, 124, 12);
+    const mode = octal(h, 100, 8);
     at += BLOCK;
-    if (!field(h, 257, 6).startsWith('ustar') || !(size >= 0 && at + size <= tar.length)) return undefined;
+    if (!field(h, 257, 6).startsWith('ustar') || octal(h, 148, 8) !== checksum(h) || Number.isNaN(mode) || !(at + size <= tar.length)) return undefined;
     const prefix = field(h, 345, 155);
     const name = `${prefix === '' ? '' : `${prefix}/`}${field(h, 0, 100)}`;
     const type = field(h, 156, 1);
+    if (['x', 'g', 'L', 'K'].includes(type)) return 'long';
     const path = name.replace(/\/$/, '').split('/');
     const safe = ['', '0', '5'].includes(type) && name.startsWith('package/') && !name.includes('\\') && !path.includes('..');
     if (!safe) return 'unsafe';
-    out.push({ path, folder: type === '5', mode: parseInt(field(h, 100, 8), 8), body: tar.subarray(at, at + size) });
+    out.push({ path, folder: type === '5', mode, body: tar.subarray(at, at + size) });
     at += Math.ceil(size / BLOCK) * BLOCK;
   }
   return out.length === 0 ? undefined : out;
@@ -39,6 +53,7 @@ export function unpack(tgz: Buffer, dir: string): string | undefined {
   try {
     const found = entries(gunzipSync(tgz, { maxOutputLength: MAX_MB * 1024 * 1024 }));
     if (found === 'unsafe') return 'holds a file that could be written outside its folder';
+    if (found === 'long') return 'holds a file name that is too long or not plain ASCII, which is not unpacked here';
     if (found === undefined) return no;
     mkdirSync(dir);
     for (const e of found) {

@@ -265,6 +265,7 @@ describe('factory settings set', () => {
   it.each([
     [['set'], 2, /usage: factory settings set/],
     [['set', 'deploy.command', 'deploy --token ghp_abcdefghijklmnopqrstuvwxyz123456'], 1, /looks like a secret/],
+    [['set', 'model', 'x', '--replace', 'ghp_abcdefghijklmnopqrstuvwxyz123456'], 1, /looks like a secret/],
   ] as const)('refuses %j before anything is read', async (args, code, message) => {
     const s = scene();
     const r = await factory(s, [...args]);
