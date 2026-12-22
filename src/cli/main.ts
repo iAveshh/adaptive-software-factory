@@ -25,7 +25,6 @@ import { updateDone, updatePlan } from './update.js';
 import { jiraCheck, jiraReport } from './jira.js';
 import { ciResultsCmd, ciWaitCmd } from './ci.js';
 import { netLine, netOwn, netProxy, netReport, netSelfcheck } from './net.js';
-import { clientCiRead } from './client-ci.js';
 import { settingsCmd } from './settings.js';
 
 type Handler = (argv: string[]) => Promise<number>;
@@ -91,7 +90,6 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'net report': netReport,
   'net line': netLine,
   'net own': netOwn,
-  'client-ci read': (argv: string[]) => clientCiRead(argv),
   settings: settingsCmd,
 };
 

@@ -57,3 +57,17 @@ Record a result only if you saw it. Leave the Result cell empty until then.
 - A person's `/factory fix` that contradicts the spec is undone by the AI review loop (C1-5). Use `/factory revise` to change the spec first.
 - In one verify run (50794246759) the agent said it recorded the pre-deploy checkpoint as APPROVE without starting a fresh reviewer. Worth a look in the checkpoint skill.
 - PR 79 keeps one open low finding about lockfile churn from the dependency push.
+
+## Client CI follow-up rows (not run)
+
+From `docs/superpowers/plans/2026-12-23-client-ci-one-mechanism.md`. All on the trial repository. "Free" means no model money. R2 to R4 use a scratch pull request pushed by a session, so CI starts by itself; read the result with `node dist/factory.mjs ci results --repo <r> --commits <sha> --out <dir> --config <f>`, where `<f>` is a scratch copy of `factory.yaml` with that row's `requiredChecks`.
+
+| Row | What to do | What must be seen | Cost | Needs the owner | Seen |
+| --- | --- | --- | --- | --- | --- |
+| R1 | On a ticket that runs anyway: push an empty commit while the log shows `ci wait`. | The same run goes on when the check turns green. | no extra | no | |
+| R2 | Two jobs: one with `if: false`; one that `needs` a job that fails. Require each name in turn. | Both report `skipped`. If the second reads as green, a failed CI can pass: decide whether `skipped` still counts, or document `if: always()`. | free | no | |
+| R3 | A commit with an eslint error, a second with a failing test. | `ci-results.md` names file and line for both. | free | no | |
+| R4 | A job posts a `success` check run named `test` on a commit where `test` failed: once with `contents: read`, once with `checks: write`. | Refused the first time; the second time it appears and the state stays `failed`. | free | no | |
+| R5 | `requiredChecks` unset, once with a ruleset and once on a private repository. | The names are read, or the comment says `unreadable`; never green by accident. | free to read; a full run costs a ticket | yes: a ruleset or a private repository | |
+| R6 | CI agent on, one small ticket, a lint rule only the client's CI runs. | One `ci-fix` round fixes it and `test` turns green. | at most 1 USD | yes: the spend | |
+| R7 | The owner presses "Approve workflows to run" on a held run of a good commit. A session never approves, by button or REST. | `test` is green and the merge box accepts it. | free | yes: the click | |

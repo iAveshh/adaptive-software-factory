@@ -1,6 +1,6 @@
 # One client-CI mechanism: keep `ci.enabled`, remove `clientCi`
 
-Status: **proposed, not built.** It needs the owner's yes: on 2026-12-20 the owner approved the `clientCi` design as recommended (`2026-12-20-quality-batch-b.md`), and this plan drops it. Read against `main` at bcceb9f. No trial row was run for this plan.
+Status: **built on branch `claude/project-thread-lqex47`, not merged; pending the owner's decision** (`docs/decisions.md`): on 2026-12-20 the owner approved the `clientCi` design as recommended (`2026-12-20-quality-batch-b.md`), and this plan drops it. Read against `main` at bcceb9f. No trial row was run. Still to check before the trial repository is updated: its `factory.yaml` has no `clientCi` key.
 
 ## Recommendation
 

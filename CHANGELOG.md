@@ -2,6 +2,14 @@
 
 Each release has a section here. Read "Needs your attention" before you update a project.
 
+## Unreleased
+
+- `validate-config` warns, with `ci.enabled`, when a workflow of yours that names `pull_request` uses secrets, `secrets: inherit`, `id-token: write` or a self-hosted runner.
+
+### Needs your attention
+
+- The `clientCi` setting and `factory client-ci read` were removed. They never changed a run. If `factory.yaml` has `clientCi`, delete it before you update, and use `ci.enabled` and `ci.requiredChecks`: the new version refuses the file.
+
 ## 1.2.0 (2026-12-22)
 
 - `factory update` moves a project to a newer factory version with one pull request. It shows what is new and what needs your attention, asks before it downloads a release, and checks the release's sha256 and GitHub attestation. A factory file that was edited by hand is left alone and named; `--replace <file>` overwrites it. It also gives the dependency entries of `factory.yaml` that are still as the last install recorded them, with no comment at the date, the release's version and review date.

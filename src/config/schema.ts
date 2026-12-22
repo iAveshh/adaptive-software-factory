@@ -278,25 +278,6 @@ export const factoryConfigSchema = z.strictObject({
     })
     .optional(),
   /**
-   * The client's own CI inside the loop (docs/superpowers/specs/2026-12-20-client-ci-in-the-loop-design.md). Absent: off,
-   * nothing changes. Each check is a job of one of the client's workflow files, by file name and job name. The names are
-   * data from this protected file, never from a pull request. `reenter` adds the workflow_run trigger (a later task).
-   */
-  clientCi: z
-    .strictObject({
-      checks: z
-        .array(
-          z.strictObject({
-            workflow: z.string().regex(/^[A-Za-z0-9._-]+\.ya?ml$/, 'must be a workflow file name under .github/workflows (letters, digits, . _ -; ending in .yml or .yaml)'),
-            job: z.string().regex(/^[^\u0000-\u001f\u007f]{1,100}$/, 'must be a job name of 1 to 100 characters with no control character'),
-          }),
-        )
-        .min(1, 'needs at least one check')
-        .max(20, 'at most 20 checks'),
-      reenter: z.boolean().optional(),
-    })
-    .optional(),
-  /**
    * Optional Jira: when set, specs, pull requests and tickets carry an id of this project. With `tickets: true` a Jira
    * Cloud ticket of this project starts a change by its key (docs/superpowers/specs/2026-12-19-jira-tickets-design.md).
    * The new fields have no defaults, so a config with only `projectKey` parses exactly as before.
@@ -368,6 +349,11 @@ export const factoryConfigSchema = z.strictObject({
         if (names.indexOf(n) !== i) ctx.addIssue({ code: 'custom', path: ['requiredChecks', i], message: `${n} is listed twice` });
       });
     }),
+}, {
+  // A file from before the key was removed gets the way out, not only "unrecognized key".
+  error: (i) => (i.code === 'unrecognized_keys' && i.keys.includes('clientCi')
+    ? `clientCi was removed (it never changed a run): delete it, and use ci.enabled with ci.requiredChecks${i.keys.length > 1 ? `. Unrecognized keys: ${i.keys.filter((k) => k !== 'clientCi').join(', ')}` : ''}`
+    : undefined),
 }).superRefine((c, ctx) => {
   const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: 'custom', path, message });
   const keepOutOfDeploy = (a: Pick<AgentEntry, 'harness' | 'auth' | 'secret'>): void => {

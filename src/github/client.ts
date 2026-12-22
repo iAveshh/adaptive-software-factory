@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { isResume } from './command.js';
-import type { CheckOutput, JobInfo, RunInfo } from '../client-ci/read.js';
 import type { RelationsClient, RelIssue } from './relations.js';
 
 export type CommandRunner = (cmd: string, args: string[]) => Promise<{ stdout: string; exitCode: number }>;
@@ -922,43 +921,6 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
         ...(typeof c.author_association === 'string' ? { association: c.author_association } : {}), ...(c.user?.type === 'Bot' ? { bot: true } : {}),
         ...(typeof c.updated_at === 'string' ? { updatedAt: c.updated_at } : {}), ...(typeof c.html_url === 'string' ? { url: c.html_url } : {}),
       }));
-  }
-
-  /**
-   * Workflow runs whose head commit is `sha`, every page (client CI, Task 17). Throws on an API error, on a body that is
-   * not the documented shape, and when fewer runs came than `total_count` says (a cut list is never an answer).
-   */
-  async workflowRuns(sha: string): Promise<RunInfo[]> {
-    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha)) throw new Error('workflowRuns: not a full commit sha');
-    const pages = pagesOf(await this.gh(['api', `repos/${this.repo}/actions/runs?head_sha=${sha}&per_page=100`, '--paginate', '--slurp']), 'workflow_runs');
-    const raw = pages.items as Array<{ id?: unknown; path?: unknown; event?: unknown; status?: unknown; conclusion?: unknown; head_repository?: { full_name?: unknown } | null; html_url?: unknown }>;
-    return raw.map((r) => {
-      if (typeof r.id !== 'number' || typeof r.path !== 'string' || typeof r.event !== 'string' || typeof r.status !== 'string') throw new Error('workflowRuns: a run has an unexpected shape');
-      return { id: r.id, workflowPath: r.path, event: r.event, status: r.status, conclusion: typeof r.conclusion === 'string' ? r.conclusion : null, headRepo: typeof r.head_repository?.full_name === 'string' ? r.head_repository.full_name : '', url: typeof r.html_url === 'string' ? r.html_url : null };
-    });
-  }
-
-  /** The latest attempt's jobs of a workflow run, every page; the same rules as workflowRuns. */
-  async runJobs(runId: number): Promise<JobInfo[]> {
-    if (!Number.isSafeInteger(runId) || runId <= 0) throw new Error('runJobs: bad run id');
-    const pages = pagesOf(await this.gh(['api', `repos/${this.repo}/actions/runs/${runId}/jobs?per_page=100`, '--paginate', '--slurp']), 'jobs');
-    const raw = pages.items as Array<{ id?: unknown; name?: unknown; status?: unknown; conclusion?: unknown; html_url?: unknown; started_at?: unknown }>;
-    return raw.map((j) => {
-      if (typeof j.id !== 'number' || typeof j.name !== 'string' || typeof j.status !== 'string') throw new Error('runJobs: a job has an unexpected shape');
-      return { id: j.id, name: j.name, status: j.status, conclusion: typeof j.conclusion === 'string' ? j.conclusion : null, url: typeof j.html_url === 'string' ? j.html_url : null, startedAt: typeof j.started_at === 'string' ? j.started_at : null };
-    });
-  }
-
-  /** A check run's title and summary, and every page of its annotations (the client-CI read). Throws on an API error. */
-  async checkOutput(checkRunId: number): Promise<CheckOutput> {
-    if (!Number.isSafeInteger(checkRunId) || checkRunId <= 0) throw new Error('annotations: bad check run id');
-    const run = JSON.parse(await this.gh(['api', `repos/${this.repo}/check-runs/${checkRunId}`])) as { output?: { title?: unknown; summary?: unknown } | null } | null;
-    const list = (JSON.parse(await this.gh(['api', `repos/${this.repo}/check-runs/${checkRunId}/annotations?per_page=100`, '--paginate', '--slurp'])) as unknown[]).flat() as Array<{ path?: unknown; start_line?: unknown; message?: unknown } | null>;
-    return {
-      title: typeof run?.output?.title === 'string' ? run.output.title : '',
-      summary: typeof run?.output?.summary === 'string' ? run.output.summary : '',
-      annotations: list.map((a) => ({ path: typeof a?.path === 'string' ? a.path : '', line: typeof a?.start_line === 'number' ? a.start_line : 1, message: typeof a?.message === 'string' ? a.message : '' })),
-    };
   }
 
   async revocations(pr: number): Promise<string[]> {

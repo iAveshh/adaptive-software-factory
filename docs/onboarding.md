@@ -429,9 +429,13 @@ ci:
 - **Outside services in your CI.** If `environments` has local resources and `ci.enabled` is on, your own CI must provide the same services (Recipe 2), or tests that need them fail there; `validate-config` warns. A CI fix round does not fix that by skipping or mocking tests: the builder is told to say so in its output instead, and a person adds the service to the CI workflow.
 - **Prerequisite 5.** After a deploy the factory's evidence commit moves the tip, so your branch protection's required checks need one more run before the merge.
 
+`validate-config` also warns when a workflow of yours that names `pull_request` uses a secret other than `GITHUB_TOKEN` (also `secrets['X']`, `toJSON(secrets)`, `secrets: inherit`), has `id-token: write` or runs on a self-hosted runner: once a person starts your CI, agent-written code runs there with that access. The warning is a text search: it cannot tell where a secret is defined (repository, environment or organisation level) or what a reusable workflow from another repository uses, and it does not look at workflows that run only on `push`.
+
+The `clientCi` key of earlier builds was removed. A `factory.yaml` that still has it is refused: delete it and use `ci.enabled` and `ci.requiredChecks`.
+
 See "Client CI (ci.enabled)" in `docs/workflow.md` for the exact rules.
 
-`ci` (this section) is the one the workflow uses today; `clientCi` (further down) is not wired into the workflow yet. Do not name a job of the factory's own workflow (`gate`, `run`, `deploy`, ...) in `ci.requiredChecks`: `validate-config` refuses it.
+Do not name a job of the factory's own workflow (`gate`, `run`, `deploy`, ...) in `ci.requiredChecks`: `validate-config` refuses it.
 
 ## AI review (on by default with Claude Code; switch off with `aiReview.enabled: false`)
 
@@ -624,24 +628,6 @@ network:
 - `factory net selfcheck` blocks only on a refusal-type error or no route (a timeout is not a block and fails the check), and also tries IPv6. The host it asks the proxy to refuse must be refused by the list in force, so for report mode the trusted step runs it against a proxy that reads a list file in `enforce` mode.
 - The proxy decides on the host in the request line (`CONNECT` target or absolute URL), never the `Host` header. Domain fronting (a listed host that is only a front for another site on the same address) and Host-header folding by an upstream are a known limit of a host-name list, as the design says.
 - Known and unbuilt: the proxy waits at most 15 seconds for each read of the request head, not for the head as a whole (a client that sends one byte at a time can hold a connection open), and there is no cap on the number of connections.
-
-## The client's CI (`clientCi`, Claude Code only, not yet in the workflow)
-
-`ci` ("Your CI in the loop", above) is the one the workflow uses today; `clientCi` is not wired yet.
-
-Design: `docs/superpowers/specs/2026-12-20-client-ci-in-the-loop-design.md`. The config is read and checked now, and `factory client-ci read` exists; the workflow does not use either yet, so setting `clientCi` changes nothing at run time today.
-
-```yaml
-clientCi:
-  checks:                          # 1 to 20 jobs of your own workflows that must pass
-    - { workflow: pr.yml, job: test }
-  reenter: false                   # true adds the workflow_run trigger (later)
-```
-
-- A check is a workflow file under `.github/workflows/` and a job name (exact, 100 characters at most, no control character).
-- `validate-config` refuses `factory.yml` and every job name of the factory's own workflow (`gate`, `run`, `deploy`, `restart`, `jira-report`, `jira-report-deploy`, `health`, `client-ci`), and refuses `clientCi` when the CI agent or a local harness is not `claude-code`.
-- It warns when a named workflow file uses a secret other than `GITHUB_TOKEN`. Once a person approves the client's CI, agent-written code runs there with those secrets. It also warns, each as its own line, for `secrets['X']`, `toJSON(secrets)`, `secrets: inherit`, `id-token: write` and a self-hosted runner. The warning is a text search: it cannot tell where a secret is defined (repository, environment or organisation level), or what a reusable workflow from another repository uses. With `--remote` it also warns about a name with no result on the default branch's tip (run `git fetch` first).
-- Adding or changing `clientCi` changes the commands fingerprint, so re-run the install.
 
 ## The documentation standard
 
