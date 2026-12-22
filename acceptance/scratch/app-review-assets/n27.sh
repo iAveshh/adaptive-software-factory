@@ -8,6 +8,18 @@ for p in "$FXORIG" "$FACTORY_STACK_PATH"; do
 done
 echo "N27 umask of a step: $(umask); of the accounts: $(sudo -n -u factory-code -- sh -c umask) $(sudo -n -u factory-agent -- sh -c umask)"
 echo "N27 written by npm install -g: $(find "$(dirname "$FACTORY_NODE")/../lib/node_modules/is-number" -printf '%M %u %f; ')"
+# The package written after the lock: can an account write any of it (by access and by trying), in each global folder it went to?
+for p in "$FXORIG" "$FACTORY_STACK_PATH"; do
+  m="$(PATH="$p" npm root -g)/is-number"
+  echo "N27 later package $m: $(find "$m" | wc -l) paths, with other-write $(find "$m" -perm -o=w | wc -l); folder $(stat -c '%U %a' "$m")"
+  for a in factory-code factory-agent; do
+    echo "N27 later package, $a: reads $(sudo -n -u "$a" -- cat "$m/package.json" 2> /dev/null | wc -c) bytes; writable $(sudo -n -u "$a" -- find "$m" -writable 2> /dev/null | wc -l); append $(sudo -n -u "$a" -- sh -c ': >> "$1/index.js"' sh "$m" 2>&1 | tail -c 60); create $(sudo -n -u "$a" -- sh -c ': > "$1/fxnew"' sh "$m" 2>&1 | tail -c 60); fxnew there: $([ -e "$m/fxnew" ] && echo YES || echo no)"
+  done
+done
+# Control for the default ACLs: what a new file and folder of the runner's user get in the folders that had an open default ACL.
+for d in /opt/hostedtoolcache /opt/pipx_bin /usr/local/bin; do
+  if mkdir "$d/fxd" 2> /dev/null; then : > "$d/fxd/f"; echo "N27 new in $d: $(stat -c '%A' "$d/fxd") $(stat -c '%A' "$d/fxd/f")"; rm -r "$d/fxd"; else echo "N27 new in $d: the runner's user cannot"; fi
+done
 W() { if [ -w "$1" ]; then echo yes; else echo no; fi; }
 for d in "${FACTORY_TOOL_DIRS%%:*}" "$(dirname "$FACTORY_NODE")"; do echo "N27 runner's user can write $d: $(W "$d") ($(stat -c '%U %a' "$d"))"; done
 for a in factory-code factory-agent; do
@@ -49,6 +61,8 @@ tests() {
 }
 tests "tree as it is"
 # The scratch files are no part of the app, and its linter reads every file.
-mv scratch-assets "$RUNNER_TEMP/scratch-assets.away"; mv acceptance/scratch "$RUNNER_TEMP/scratch.away"
-tests "without the scratch files"
+if [ -d acceptance/scratch ]; then
+  mv scratch-assets "$RUNNER_TEMP/scratch-assets.away"; mv acceptance/scratch "$RUNNER_TEMP/scratch.away"
+  tests "without the scratch files"
+fi
 exit 0

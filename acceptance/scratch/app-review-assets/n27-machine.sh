@@ -19,6 +19,9 @@ done
 # What belongs to an account's number (it could chmod it back), and what root sees but an account cannot list.
 echo "N27M $label owned by the accounts' uid or gid outside their places: $(sudo -n find -P / \( -path /proc -o -path /sys -o -path /tmp -o -path /run -o -path "$RUNNER_TEMP/home-*" -o -path '/var/mail/factory-*' \) -prune -o \( -uid "$(id -u factory-code)" -o -uid "$(id -u factory-agent)" -o -gid "$(id -g factory-code)" -o -gid "$(id -g factory-agent)" \) -print 2> /dev/null | tee "$O/own-$label" | wc -l) $(head -3 "$O/own-$label" | tr '\n' ' ')"
 echo "N27M $label root sees with other-write outside those places: $(sudo -n find -P / \( -path /proc -o -path /sys -o -path /tmp -o -path /var/tmp -o -path /run -o -path /dev \) -prune -o ! -type l -perm -o=w -print 2> /dev/null | tee "$O/root-$label" | wc -l) $(head -5 "$O/root-$label" | tr '\n' ' ')"
+# Folders whose default ACL gives "other" write (own count, over every mount; the lock has its own look).
+sudo -n find -P / \( -path /proc -o -path /sys -o -path /tmp -o -path /var/tmp -o -path /run -o -path /dev \) -prune -o -type d -print0 2> /dev/null | sudo -n xargs -0 /usr/bin/getfacl -d -s -p 2> /dev/null | awk '/^# file: /{f=substr($0,9)} /^default:other::.w|^other::.w/{print f}' > "$O/dacl-$label"
+echo "N27M $label folders with other-write in the default ACL: $(wc -l < "$O/dacl-$label") $(head -3 "$O/dacl-$label" | tr '\n' ' ')"
 # What the runner's own user could write before and cannot now.
 find -P / \( -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /tmp -o -path "$RUNNER_TEMP" -o -path "$GITHUB_WORKSPACE" \) -prune -o ! -type l -writable -print 2> /dev/null | sort > "$O/runner-$label"
 echo "N27M $label runner's user can write $(wc -l < "$O/runner-$label") paths outside its temp folder and work tree"

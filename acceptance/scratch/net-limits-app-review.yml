@@ -1,6 +1,8 @@
 # Scratch real-runner rows N15 and N20 to N27 (the app under AI review; what is planted in .git; planted tools). Trial repository only, never installed.
 # The steps are the SHIPPED ones, rendered by acceptance/scratch/gen-app-review.ts into scratch-assets/ (with app-review-assets/).
 # scratch/driver stands for the default branch, so .factory/factory.mjs and .factory/prelude.sh there are the factory branch's.
+# N27 last ran on the private bench repository (its todo app at the root, one job, no `pick`, a paths filter), with one step more:
+# n27-machine.sh again at the end, label "later".
 # Free: no model call. `row` holds the rows to run as a JSON list.
 name: scratch-b
 on:
