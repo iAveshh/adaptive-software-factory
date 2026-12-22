@@ -95,6 +95,10 @@ export interface KillableChild {
  * Kills what a `detached` child started. Off Windows: `signal` to its process group (throws as process.kill does). On
  * Windows: `taskkill /T /F` on its tree, whatever the signal. A child that has exited is left alone there: taskkill
  * cannot reach its children any more, and Windows may give its pid to another process.
+ *
+ * Accepted risk: `/T` follows parent pids without looking at creation times, so it can also kill a process whose own
+ * parent died and left its pid to one of this tree. stopWindowsApp avoids that with a process list; here the list is not
+ * read, because it takes a PowerShell start (seconds, at worst 30) inside a timeout or Ctrl-C handler.
  */
 export function killTree(child: KillableChild, signal: NodeJS.Signals, platform: NodeJS.Platform = process.platform): void {
   if (!child.pid) return;
@@ -185,11 +189,12 @@ function ownChain(procs: WinProcess[], tools: WinTools): Set<number> {
 }
 
 /**
- * Stops the app `factory` started: the tree of the started pid (unless it has exited), then, because Git Bash can leave
- * the real app in a tree whose parent is already gone, every process made since the start that names the run folder or
- * listens on the ready port, and their descendants, one pid at a time. A process that only holds the port and belongs to
- * another run folder is left. Parents are never killed. Returns null only when nothing that was looked for is left, else
- * one line (pids and names only) about what may still be running. Never throws.
+ * Stops the app `factory` started: the started process and its descendants (unless it has exited), and, because Git Bash
+ * can leave the real app in a tree whose parent is already gone, every process made since the start that names the run
+ * folder or listens on the ready port, and their descendants. The trees are found in the process list by creation time
+ * and killed one pid at a time; `taskkill /T` is used on the started pid only when the list cannot be read. A process
+ * that only holds the port and belongs to another run folder is left. Parents are never killed. Returns null only when
+ * nothing that was looked for is left, else one line (pids and names only) about what may still be running. Never throws.
  */
 export function stopWindowsApp(startedPid: number, ctx: AppContext, tools: WinTools = winTools): string | null {
   const killable = (pid: number): boolean => Number.isSafeInteger(pid) && pid > 4 && pid !== tools.selfPid && pid !== tools.parentPid;
@@ -201,35 +206,49 @@ export function stopWindowsApp(startedPid: number, ctx: AppContext, tools: WinTo
   }
   const where = port === undefined ? 'the app' : `the app on port ${port}`;
   try {
-    if (killable(startedPid) && ctx.exited?.() !== true) tools.taskkill(startedPid);
+    // exited() cannot change while this function runs, so whether the process is still there is read from the list.
+    const started = ctx.exited?.() === true ? undefined : startedPid;
     const { cwd, startedAt } = ctx;
-    if (startedAt === undefined) return null;
     const last = cwd === undefined ? '' : normal(cwd).replace(/\/$/, '').split('/').pop()!;
     const folder = last.startsWith('factory-run-') ? last : undefined;
-    if (folder === undefined && port === undefined) return null;
+    const search = startedAt !== undefined && (folder !== undefined || port !== undefined);
+    if (started === undefined && !search) return null;
+    /** The started process and its descendants as seen so far: pid to creation time. */
+    const tree = new Map<number, number>();
     for (let round = 0; ; round++) {
       let procs: WinProcess[];
       try {
         procs = tools.snapshot();
       } catch {
-        return `warning: could not list the processes (PowerShell), so ${where} may still be running; check it and stop it yourself.`;
+        if (round === 0 && started !== undefined && !(killable(started) && tools.taskkill(started))) {
+          return `warning: could not list the processes (PowerShell) and taskkill did not stop pid ${started}, so ${where} may still be running; check it and stop it yourself.`;
+        }
+        return search || round > 0 ? `warning: could not list the processes (PowerShell), so ${where} may still be running; check it and stop it yourself.` : null;
       }
       let listening: number[] = [];
       let portUnknown = false;
       try {
-        if (port !== undefined) listening = tools.listeners(port);
+        if (search && port !== undefined) listening = tools.listeners(port);
       } catch {
         portUnknown = true; // the folder rule still applies
       }
       const byPid = new Map(procs.map((p) => [p.pid, p]));
       const own = ownChain(procs, tools);
-      const may = (p: WinProcess): boolean => killable(p.pid) && !own.has(p.pid) && p.created >= startedAt;
-      const roots = procs.filter((p) => may(p) && ((folder !== undefined && runFolders(p).includes(folder))
-        || (listening.includes(p.pid) && !otherRun(p, byPid, folder))));
-      const found = withDescendants(roots, procs.filter(may));
+      const mayBe = (p: WinProcess): boolean => killable(p.pid) && !own.has(p.pid);
+      const may = (p: WinProcess): boolean => mayBe(p) && (startedAt === undefined || p.created >= startedAt);
+      const candidates = procs.filter(may);
+      // In the first round the started pid is still ours (its handle is open); later the creation time must match too.
+      // A child made just before its parent was killed is found by the dead parent's pid.
+      const ours = withDescendants(procs.filter((p) => mayBe(p) && ((round === 0 && p.pid === started) || tree.get(p.pid) === p.created
+        || (!byPid.has(p.ppid) && p.created >= (tree.get(p.ppid) ?? Infinity)))), candidates);
+      for (const p of ours) tree.set(p.pid, p.created);
+      const matches = !search ? [] : candidates.filter((p) => (folder !== undefined && runFolders(p).includes(folder))
+        || (listening.includes(p.pid) && !otherRun(p, byPid, folder)));
+      const found = withDescendants([...ours, ...matches], candidates);
       if (found.length === 0) {
         // The port was free before the app was started: whatever still holds it was not stopped.
         if (listening.length > 0) return `warning: something still listens on port ${port} (${listed(listening, byPid)}) and was not stopped; check it and stop it yourself.`;
+        if (started !== undefined && byPid.has(started)) return `warning: ${where} may still be running (${listed([started], byPid)} was not stopped); stop it yourself.`;
         return portUnknown ? `warning: could not check port ${port} (netstat), so ${where} may still be running; check it and stop it yourself.` : null;
       }
       if (round === ROUNDS) return `warning: ${where} may still be running (${listed(found.map((p) => p.pid), byPid)}); stop it yourself.`;

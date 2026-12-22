@@ -2,7 +2,7 @@
 // Run in a checkout of the factory after `npm ci`: npx tsx acceptance/windows-check.mjs
 // (needs Node 22, git, and sh.exe from Git for Windows on the PATH)
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -32,6 +32,15 @@ const freePort = () => new Promise((resolve) => {
   });
 });
 const slash = (p) => p.replace(/\\/g, '/');
+// One clean-up step: a failure is printed, and neither hides the results nor stops the other steps.
+const cleanUp = (what, step) => {
+  try {
+    step();
+  } catch (e) {
+    console.log(`could not ${what}: ${e.code ?? e.message}`);
+  }
+};
+const removeDir = (p) => cleanUp(`remove ${p}`, () => rmSync(p, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
 
 async function stopCheck() {
   console.log('\n(a) start a fake app through sh, with a detached grandchild whose parent dies, then stop it');
@@ -65,13 +74,10 @@ require('node:child_process').spawn(process.execPath, [require('node:path').join
     check(`the orphaned server (pid ${pids[0]}) is gone`, pids[0] > 0 && !alive(pids[0]));
     check(`its child (pid ${pids[1]}) is gone`, pids[1] > 0 && !alive(pids[1]));
   }
-  for (const pid of pids) if (pid > 0 && alive(pid)) process.kill(pid); // only the two this script started
+  // Only the two this script started.
+  for (const pid of pids) if (pid > 0 && alive(pid)) cleanUp(`stop pid ${pid}`, () => process.kill(pid));
   await sleep(500);
-  try {
-    rmSync(run, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-  } catch (e) {
-    console.log(`could not remove ${run}: ${e.code}`);
-  }
+  removeDir(run);
 }
 
 async function removeCheck() {
@@ -80,11 +86,15 @@ async function removeCheck() {
   const repo = mkdtempSync(join(tmp, 'factory-wincheck-repo-'));
   const outside = mkdtempSync(join(tmp, 'factory-wincheck-outside-'));
   const run = join(tmp, `factory-run-wincheck-${Date.now().toString(36)}`);
+  // A second worktree of the throwaway repo, moved away before the removal, like one on an unplugged drive.
+  const other = join(tmp, `factory-wincheck-other-${Date.now().toString(36)}`);
   const git = (args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
   try {
     git(['init', '--quiet']);
     git(['-c', 'user.name=check', '-c', 'user.email=check@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '--allow-empty', '--no-verify', '-m', 'check']);
     git(['worktree', 'add', '--quiet', '--detach', run]);
+    git(['worktree', 'add', '--quiet', '--detach', other]);
+    renameSync(other, `${other}-moved`);
     let deep = run;
     while (deep.length < 300) deep = join(deep, 'x'.repeat(50));
     mkdirSync(deep, { recursive: true });
@@ -97,10 +107,12 @@ async function removeCheck() {
     await removeRunFolder({ git: async (args) => git(args), path: run, tmp, warn: (l) => console.log(l) });
     check('the run folder is gone', !existsSync(run));
     check('the marker outside survived', existsSync(marker) && readFileSync(marker, 'utf8') === 'keep me');
-    check('git forgot the worktree', !git(['worktree', 'list']).includes('factory-run-wincheck-'));
+    const list = git(['worktree', 'list']);
+    check('git forgot the worktree', !list.includes('factory-run-wincheck-'));
+    check('the record of the other, moved worktree survived', list.includes('factory-wincheck-other-'));
   } finally {
     // Only what this function made.
-    for (const p of [run, repo, outside]) rmSync(p, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    for (const p of [run, repo, outside, `${other}-moved`]) removeDir(p);
   }
 }
 

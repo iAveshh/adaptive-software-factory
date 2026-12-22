@@ -1340,7 +1340,7 @@ printf png > factory-work/e2e/review-e2e-1.png`;
       const before = Date.now();
       const stuck: RunDeps['git'] = (cwd, env = s.env) => {
         const real = gitRunner(cwd, env);
-        return (args) => (args.includes('remove') && args.includes('worktree') ? Promise.reject(new Error('Filename too long')) : real(args));
+        return (args) => (args.includes('remove') && args.includes('worktree') && existsSync(args.at(-1)!) ? Promise.reject(new Error('Filename too long')) : real(args));
       };
       const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), {
         ...app([]),

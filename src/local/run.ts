@@ -174,12 +174,14 @@ const FORCE_MS = 3000;
  * line goes to it instead of the terminal as raw bytes (the caller shows what it wants of the line). It runs in its own process group
  * (so a timeout kills everything it started) with no stdin (the prompt is an argument); Ctrl-C and SIGTERM to this
  * command are passed on to that group. On Windows each of these is one forced kill of the harness's process tree; a
- * process that kill does not reach can hold the output open, so the result is then forced after FORCE_MS.
+ * process that kill does not reach can hold the output open, so the result is then forced after FORCE_MS. After a
+ * signal the exit code there is 130, whatever the harness ended with.
  */
 export const spawnStreaming: SpawnHarness = (cmd, args, o) =>
   new Promise((resolve) => {
     let stdout = '';
     let timedOut = false;
+    let signalled = false;
     let pending = '';
     const child = spawn(cmd, args, { cwd: o.cwd, env: o.env, stdio: ['ignore', 'pipe', 'inherit'], detached: true });
     const group = (sig: NodeJS.Signals): void => {
@@ -199,6 +201,7 @@ export const spawnStreaming: SpawnHarness = (cmd, args, o) =>
       }, FORCE_MS);
     };
     const onSignal = (sig: NodeJS.Signals): void => {
+      signalled = true;
       group(sig);
       forceLater();
     };
@@ -236,7 +239,8 @@ export const spawnStreaming: SpawnHarness = (cmd, args, o) =>
       // Whatever the agent left running in its group goes too.
       group('SIGKILL');
       if (hard !== undefined) clearTimeout(hard);
-      resolve({ ...r, timedOut });
+      // On Windows the harness may have ended with 0 before the signal's kill: an aborted run must not go on to push.
+      resolve({ ...r, ...(signalled && process.platform === 'win32' ? { exitCode: 130 } : {}), timedOut });
     };
     child.on('error', (e) => done({ exitCode: 127, stdout: `spawn failed: ${e.message}` }));
     child.on('close', (code) => done({ exitCode: code ?? 1, stdout }));

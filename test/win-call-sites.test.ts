@@ -66,19 +66,29 @@ describe('on win32', () => {
     ours[0]!('SIGINT');
     const r = await done;
     expect(r.timedOut).toBe(false);
-    expect(r.exitCode).not.toBe(0);
+    expect(r.exitCode).toBe(130);
     expect(taskkill).toHaveBeenCalledTimes(1);
     expect(process.listeners('SIGINT')).toEqual(before);
   });
 
+  it('spawnStreaming: after Ctrl-C the exit code is 130, even when the harness ends with 0', async () => {
+    taskkill.mockImplementation((pid) => process.kill(pid, 'SIGTERM'));
+    const before = process.listeners('SIGINT');
+    let ready = false;
+    const done = spawnStreaming('sh', ['-c', 'trap "exit 0" TERM; echo ready; sleep 1 >/dev/null & wait'], { cwd: dir, env: process.env, timeoutMs: 20_000, onLine: () => { ready = true; } });
+    await vi.waitFor(() => expect(ready).toBe(true));
+    process.listeners('SIGINT').filter((l) => !before.includes(l))[0]!('SIGINT');
+    expect((await done).exitCode).toBe(130);
+  });
+
   it('stopApp: passes the folder, port and start time to the Windows stop', () => {
     taskkill.mockReturnValue(true);
-    const snapshot = vi.spyOn(winTools, 'snapshot').mockReturnValue([{ pid: 777, ppid: 1, name: 'node.exe', created: 50, commandLine: 'node /t/factory-run-x-1/a.js', executablePath: '' }]);
+    const snapshot = vi.spyOn(winTools, 'snapshot').mockReturnValue([{ pid: 100, ppid: 1, name: 'sh.exe', created: 40, commandLine: 'sh', executablePath: '' }, { pid: 777, ppid: 1, name: 'node.exe', created: 50, commandLine: 'node /t/factory-run-x-1/a.js', executablePath: '' }]);
     vi.spyOn(winTools, 'listeners').mockReturnValue([]);
     vi.spyOn(winTools, 'pause').mockImplementation(() => {});
     const w = stopApp(100, 5000, { cwd: '/t/factory-run-x-1', ready: 'http://localhost:9/', startedAt: 10 });
     expect(w).toContain('node.exe 777');
-    expect(taskkill.mock.calls[0]).toEqual([100]);
+    expect(taskkill).toHaveBeenCalledWith(100, false);
     expect(taskkill).toHaveBeenCalledWith(777, false);
     expect(snapshot).toHaveBeenCalled();
   });
@@ -111,13 +121,13 @@ describe('on win32', () => {
     const cwd = join(dir, 'factory-run-x-1');
     const listeners = vi.spyOn(winTools, 'listeners').mockReturnValue([]);
     vi.spyOn(winTools, 'pause').mockImplementation(() => {});
-    vi.spyOn(winTools, 'snapshot').mockImplementation(() => [{ pid: 777, ppid: 1, name: 'node.exe', created: Date.now() + 1000, commandLine: `node ${cwd}/a.js`, executablePath: '' }]);
+    vi.spyOn(winTools, 'snapshot').mockImplementation(() => [{ pid: 100, ppid: 1, name: 'sh.exe', created: Date.now() + 500, commandLine: 'sh', executablePath: '' }, { pid: 777, ppid: 1, name: 'node.exe', created: Date.now() + 1000, commandLine: `node ${cwd}/a.js`, executablePath: '' }]);
     const err = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
     const fetchImpl: FetchFn = async () => { throw new Error('refused'); };
     const spawnImpl: AppSpawn = () => ({ pid: 100, on: () => {}, unref: () => {} });
     const r = await startApp({ cmd: 'x', ready: 'http://localhost:9/', timeoutMs: 100, cwd, env: process.env, fetchImpl, spawnImpl, pollMs: 20 });
     expect(r.ok).toBe(false);
-    expect(taskkill.mock.calls[0]).toEqual([100]);
+    expect(taskkill).toHaveBeenCalledWith(100, false);
     expect(listeners).toHaveBeenCalledWith(9);
     expect(err.mock.calls.map((c) => String(c[0])).join('')).toContain('node.exe 777');
   });
@@ -175,6 +185,7 @@ describe('on win32, with an orphan that holds the output', () => {
     process.listeners('SIGINT').filter((l) => !listeners.includes(l))[0]!('SIGINT');
     const r = await done;
     expect(r.timedOut).toBe(false);
+    expect(r.exitCode).toBe(130);
     await released(before);
     expect(process.listeners('SIGINT')).toEqual(listeners);
   }, 10_000);
