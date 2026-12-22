@@ -98,6 +98,7 @@ case "$*" in
   "pr list"*) echo '[]' ;;
   "pr create"*) a=("$@"); for i in "\${!a[@]}"; do [ "\${a[$i]}" = --body-file ] && cat -- "\${a[$((i + 1))]}" > "$DIR/pr-body"; done; echo "https://github.com/o/r/pull/7" ;;
   "issue view 1 --repo o/r --json title,body,author") echo '{"title":"Add a thing","body":"Please add it.","author":{"login":"alice"}}' ;;
+  "api repos/o/r") echo '{"default_branch":"main"}' ;;
   "api repos/o/r/issues/1") echo '{"number":1,"title":"Add a thing","body":"Please add it.","user":{"login":"alice"},"labels":[],"assignees":[],"updated_at":"2026-01-02T00:00:00Z","state":"open"}' ;;
   "api repos/o/r/issues/1/comments --paginate --slurp") echo '[[]]' ;;
   *"--json labels"*) echo '{"labels":[]}' ;;
@@ -145,6 +146,7 @@ function fakeGh(o: { pr?: number | null; events?: LabelEvent[]; body?: string; u
     bodies,
     labelEvents: async () => o.events ?? [],
     changedPaths: async () => [],
+    defaultBranch: async () => 'main',
     labels: async () => [],
     issueLabels: async () => [],
     permission: async () => 'write',
@@ -196,6 +198,45 @@ async function run(s: Scn, over: Partial<RunOptions> = {}, gh = fakeGh(), deps: 
   );
   return { code, out, err };
 }
+
+describe('factory run: the default branch it trusts is GitHub\'s', () => {
+  /** A commit on `work` whose factory.yaml would install what it likes, naming `branch` as the default branch. */
+  const evil = (s: Scn, branch: string): void => {
+    sh(s.work, `git checkout -qb evil && sed -i 's/defaultBranch: main/defaultBranch: ${branch}/' factory.yaml && echo '# evil' >> factory.yaml && git commit -qam evil && git push -q origin evil`, s.env);
+    expect(readFileSync(join(s.work, 'factory.yaml'), 'utf8')).toContain(`defaultBranch: ${branch}`);
+  };
+
+  it('refuses a pushed branch whose factory.yaml names itself as the default branch', async () => {
+    const s = scenario('evil-branch', DRAFT_SPEC);
+    evil(s, 'evil');
+    const r = await run(s);
+    expect(r.code).toBe(1);
+    expect(r.err).toBe('factory.yaml in this checkout names evil as codeHost.defaultBranch, but the default branch of o/r on GitHub is main: check out main, update it and run again\n');
+    expect(s.ran()).toBe(false);
+  }, 60_000);
+
+  it('refuses when GitHub\'s default branch cannot be read', async () => {
+    const s = scenario('branch-unread', DRAFT_SPEC);
+    const gh = fakeGh();
+    gh.defaultBranch = async () => {
+      throw new Error('gh: HTTP 500');
+    };
+    const r = await run(s, {}, gh);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('could not read the default branch of o/r from GitHub');
+    expect(s.ran()).toBe(false);
+  }, 60_000);
+
+  it.each(['tag', 'branch'])('a %s named origin/main does not replace the remote main', async (kind) => {
+    const s = scenario(`ambiguous-${kind}`, DRAFT_SPEC);
+    evil(s, 'main');
+    sh(s.work, `git ${kind} origin/main`, s.env);
+    const r = await run(s);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('update your checkout');
+    expect(s.ran()).toBe(false);
+  }, 60_000);
+});
 
 describe('factory run', () => {
   it('draft-spec: runs the agent in a worktree, commits evidence, pushes, opens the PR, labels factory:local', () => {

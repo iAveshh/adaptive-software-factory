@@ -6,6 +6,7 @@ import {
 import path, { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
+import { toolPath } from '../cli/runner.js';
 import { PINNED_ACTIONS, renderWorkflow, validatePins } from '../ci/workflow.js';
 import { PRELUDE_CORE, PRELUDE_PATH } from '../ci/script.js';
 import { loadConfig } from '../config/load.js';
@@ -277,7 +278,7 @@ function atomicWrite(abs: string, content: Buffer, mode: number): void {
 /** True when git checks files out with CRLF line endings and commits them with LF (git's usual setting on Windows). */
 function gitConvertsCrlf(root: string): boolean {
   try {
-    return execFileSync('git', ['-C', root, 'config', '--get', 'core.autocrlf'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000 }).toString().trim() === 'true';
+    return execFileSync(toolPath('git'), ['-C', root, 'config', '--type=bool', '--get', 'core.autocrlf'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000 }).toString().trim() === 'true';
   } catch {
     return false;
   }
@@ -589,7 +590,7 @@ function stackWarnings(found: DetectedStack | null): string[] {
 function gitIgnores(root: string, path: string): boolean {
   try {
     // Without the global ignore file of the person installing: the runner that deploys does not have it.
-    execFileSync('git', ['-C', root, '-c', 'core.excludesFile=/dev/null', 'check-ignore', '-q', '--no-index', '--', path], { stdio: 'ignore', timeout: 15_000 });
+    execFileSync(toolPath('git'), ['-C', root, '-c', 'core.excludesFile=/dev/null', 'check-ignore', '-q', '--no-index', '--', path], { stdio: 'ignore', timeout: 15_000 });
     return true;
   } catch {
     return false;
@@ -688,7 +689,7 @@ ${tp}
 /** The files git tracks in `root`; none when git fails. */
 function trackedFiles(root: string): string[] {
   try {
-    return execFileSync('git', ['-C', root, 'ls-files', '-z'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 60_000, maxBuffer: 256 << 20 })
+    return execFileSync(toolPath('git'), ['-C', root, 'ls-files', '-z'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 60_000, maxBuffer: 256 << 20 })
       .toString().split('\0').filter((f) => f !== '');
   } catch {
     return [];
@@ -699,7 +700,7 @@ function trackedFiles(root: string): string[] {
 function detectDefaultBranch(target: string): string | undefined {
   const git = (args: string[]): string => {
     try {
-      return execFileSync('git', ['-C', target, ...args], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000 }).toString();
+      return execFileSync(toolPath('git'), ['-C', target, ...args], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000 }).toString();
     } catch {
       return '';
     }
@@ -778,7 +779,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
   if (!st.isDirectory()) throw new Error(`target is not a directory: ${opts.target}`);
   const root = realpathSync(opts.target);
   try {
-    execFileSync('git', ['-C', root, 'rev-parse', '--is-inside-work-tree'], { stdio: 'pipe' });
+    execFileSync(toolPath('git'), ['-C', root, 'rev-parse', '--is-inside-work-tree'], { stdio: 'pipe' });
   } catch {
     result.warnings.push('target is not a git work tree; run git init (or point --target at a checkout) before committing');
   }

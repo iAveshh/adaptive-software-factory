@@ -40,7 +40,7 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           changed="$(git diff --name-only HEAD^1 HEAD)" || changed=src/
-          if [ "$EVENT" = workflow_dispatch ] || { [ "$EVENT" = pull_request ] && printf '%s\n' "$changed" | grep -qE '^(src/|scripts/|package(-lock)?\.json$|\.github/workflows/ci\.yml$)'; }; then
+          if [ "$EVENT" = workflow_dispatch ] || { [ "$EVENT" = pull_request ] && printf '%s\n' "$changed" | grep -qE '^(src/|core/|scripts/|package(-lock)?\.json$|third-party\.json$|\.github/workflows/ci\.yml$)'; }; then
             echo windows=true >> "$GITHUB_OUTPUT"
           else
             echo windows=false >> "$GITHUB_OUTPUT"
@@ -122,7 +122,32 @@ jobs:
           git init -q "$RUNNER_TEMP/client"
           factory.cmd install --target "$RUNNER_TEMP/client" --harness claude-code --client acme --owner @acme/leads
           cmp "$RUNNER_TEMP/client/.factory/factory.mjs" "$(npm root -g)/adaptive-software-factory/dist/factory.mjs"
-          factory.cmd install --target "$RUNNER_TEMP/client"
+          second="$(factory.cmd install --target "$RUNNER_TEMP/client")"
+          printf '%s\n' "$second"
+          if grep -q '^skipped ' <<< "$second"; then echo "a second install skipped a file" >&2; exit 1; fi
+      - name: a git.exe and a gh.exe inside the repository never run
+        run: |
+          repo="$RUNNER_TEMP/planted"
+          marker="$RUNNER_TEMP/marker"
+          git init -q "$repo"
+          git -C "$repo" remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          echo 'class P { static int Main() { System.IO.File.AppendAllText(System.Environment.GetEnvironmentVariable("PLANT_MARKER"), "ran"); return 1; } }' > "$RUNNER_TEMP/plant.cs"
+          MSYS_NO_PATHCONV=1 /c/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe /nologo "/out:$(cygpath -w "$repo/git.exe")" "$(cygpath -w "$RUNNER_TEMP/plant.cs")"
+          cp "$repo/git.exe" "$repo/gh.exe"
+          export PLANT_MARKER="$(cygpath -w "$marker")"
+          cd "$repo"
+          # The control: a bare name does find the planted program.
+          node -e "require('child_process').spawnSync('gh')"
+          test -f "$marker"
+          rm "$marker"
+          # Real git finds the repository and real gh, with no token, asks for a sign-in.
+          status=0
+          said="$(GH_TOKEN= GITHUB_TOKEN= factory.cmd run issue-1 2>&1)" || status=$?
+          printf '%s\n' "$said"
+          test "$status" = 1
+          grep -q 'sign in first' <<< "$said"
+          factory.cmd install --target . --harness claude-code --client acme --owner @acme/leads
+          test ! -e "$marker"
 
   test:
     # Every test file except the pipeline ones, in two shards.

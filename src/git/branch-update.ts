@@ -11,7 +11,7 @@
  * Untrusted: file names (they come from the branch), shown to people only in a fenced block (conflictComment).
  */
 import { spawn } from 'node:child_process';
-import { pinnedCommand } from '../cli/runner.js';
+import { toolPath } from '../cli/runner.js';
 import { sliceSafe } from '../cli/pr-body.js';
 
 /** git with these arguments; resolves with stdout and the exit code (a non-zero exit does not reject: merge-tree exits 1 on conflicts). */
@@ -45,7 +45,7 @@ export function spawnGit(env: NodeJS.ProcessEnv, cwd: string | undefined): RunGi
       let stdout = '';
       let child;
       try {
-        child = spawn(pinnedCommand('git', env), [...HARDENED, ...args], { env, cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+        child = spawn(toolPath('git', env), [...HARDENED, ...args], { env, cwd, stdio: ['ignore', 'pipe', 'pipe'] });
       } catch {
         resolve({ stdout: '', code: 127 });
         return;

@@ -186,6 +186,8 @@ function postedId(out: string): number {
 
 /** What a local run (`factory run`) needs on top: labels, the ticket text and the pull request of the branch. */
 export interface LocalGithubClient extends GithubClient, TicketClient {
+  /** The repository's default branch. */
+  defaultBranch(): Promise<string>;
   /** Adds a label to an issue or a pull request. */
   addLabel(n: number, label: string): Promise<void>;
   issueText(n: number): Promise<{ title: string; body: string; author: string }>;
@@ -697,6 +699,12 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
     } catch {
       return { organisation: false };
     }
+  }
+
+  async defaultBranch(): Promise<string> {
+    const o = JSON.parse(await this.gh(['api', `repos/${this.repo}`])) as { default_branch?: unknown } | null;
+    if (typeof o?.default_branch !== 'string' || o.default_branch === '') throw new Error('GitHub named no default branch');
+    return o.default_branch;
   }
 
   /** The secret names of one list; null when it cannot be read (403 and 404: it needs admin access). */

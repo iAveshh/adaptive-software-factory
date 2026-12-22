@@ -259,6 +259,14 @@ describe('installFactory: a checkout with CRLF line endings (git on Windows)', (
     expect(r.unchanged).toEqual(expect.arrayContaining(managed));
   });
 
+  it.each([['true', true], ['yes', true], ['on', true], ['1', true], ['false', false], ['input', false]])('core.autocrlf=%s', (value, converts) => {
+    const d = repo(`crlf-${value}`);
+    installFactory(base(d));
+    spawnSync('git', ['-C', d, 'config', 'core.autocrlf', value]);
+    for (const p of managed) writeFileSync(join(d, p), read(d, p).replaceAll('\n', '\r\n'));
+    expect(installFactory(base(d)).skipped.length === 0).toBe(converts);
+  });
+
   it('stays a local edit when git would keep them', () => {
     expect(installed('crlf-kept', false).skipped).toEqual(expect.arrayContaining(managed));
   });

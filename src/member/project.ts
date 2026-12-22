@@ -1,5 +1,8 @@
 // Which project the member is in, and its default branch's files, read through the member's gh. Nothing here runs
-// or trusts a file of the checkout.
+// a file of the checkout, and factory.yaml there is only compared with what GitHub says.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { parse as parseYaml } from 'yaml';
 import { repoFromUrl } from '../cli/run.js';
 import { plain } from '../cli/settings.js';
 import { isNotFound, type CommandRunner } from '../github/client.js';
@@ -66,6 +69,35 @@ export async function findProject(o: { cwd: string; repo?: string; run: Runner }
   const sha = branch?.commit?.sha;
   if (typeof sha !== 'string' || !OBJECT_ID.test(sha)) throw new ProjectError(`could not read the branch ${defaultBranch} of ${repo}`);
   return { root: top ?? o.cwd, repo, defaultBranch, sha, fork: info.fork === true };
+}
+
+/**
+ * The project's factory compares the checkout with `origin/<default branch>`, from the factory.yaml of the checkout.
+ * Refuses a checkout that names another branch, or where a tag or branch of that name stands before the remote one (an
+ * older installed factory would read it).
+ */
+export async function checkDefaultBranch(p: Project, run: Runner): Promise<void> {
+  let named: unknown;
+  try {
+    named = (parseYaml(readFileSync(join(p.root, 'factory.yaml'), 'utf8')) as { codeHost?: { defaultBranch?: unknown } } | null)?.codeHost?.defaultBranch;
+  } catch {
+    named = undefined;
+  }
+  const branch = p.defaultBranch;
+  if (named !== branch) {
+    throw new ProjectError(`factory.yaml in this checkout does not name ${branch}, the default branch of ${p.repo} on GitHub, as codeHost.defaultBranch: check out ${branch}, update it and run again`);
+  }
+  const tag = `refs/tags/origin/${branch}`;
+  const local = await run('git', ['-C', p.root, 'for-each-ref', '--format=%(refname)', tag, `refs/heads/origin/${branch}`]);
+  if (local.exitCode !== 0) throw new ProjectError('could not read the tags of this checkout');
+  // The factory's fetch also brings the project's tags.
+  const remote = await api(`repos/${p.repo}/git/matching-refs/tags/origin/${branch.split('/').map(encodeURIComponent).join('/')}`, p.repo, run);
+  if (!Array.isArray(remote)) throw new ProjectError(`could not read the tags of ${p.repo}`);
+  const found = local.stdout.split('\n')[0] || ((remote as { ref?: unknown }[]).some((r) => r.ref === tag) ? tag : '');
+  if (found !== '') {
+    const where = local.stdout === '' ? p.repo : 'this checkout';
+    throw new ProjectError(`${found} in ${where} has the name of the remote default branch, so it cannot be told apart from it: delete it and run again`);
+  }
 }
 
 /** A file of the default branch at `sha`, read through gh; undefined when it does not exist. */

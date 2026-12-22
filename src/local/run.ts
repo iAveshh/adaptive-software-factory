@@ -46,6 +46,7 @@ import { loadProfile } from '../env/profile.js';
 import { resolveEnvironments } from '../env/resolve.js';
 import { hasLocalResources } from '../env/schema.js';
 import { minimalEnv } from '../cli/run-tests.js';
+import { toolPath } from '../cli/runner.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import type { Finding } from '../review/findings.js';
 import { readSpecText, reviewFactsText } from '../review/prompt-facts.js';
@@ -144,7 +145,7 @@ export const WAITS_ON: Readonly<Record<string, string>> = {
 export function gitRunner(cwd: string, env: NodeJS.ProcessEnv = process.env): Git {
   return (args) =>
     new Promise((resolve, reject) => {
-      execFile('git', args, { cwd, env, encoding: 'utf8', maxBuffer: 256 << 20 }, (e, stdout, stderr) => {
+      execFile(toolPath('git', env), args, { cwd, env, encoding: 'utf8', maxBuffer: 256 << 20 }, (e, stdout, stderr) => {
         if (e) reject(new Error(`git ${args[0] ?? ''} failed: ${(stderr || e.message).trim()}`));
         else resolve(stdout);
       });
@@ -156,7 +157,7 @@ function envRunner(env: NodeJS.ProcessEnv): CommandRunner {
   return (cmd, args) =>
     new Promise((resolve) => {
       let stdout = '';
-      const child = spawn(cmd, args, { env, stdio: ['ignore', 'pipe', 'ignore'] });
+      const child = spawn(toolPath(cmd, env), args, { env, stdio: ['ignore', 'pipe', 'ignore'] });
       child.stdout.setEncoding('utf8');
       child.stdout.on('data', (d: string) => (stdout += d));
       child.on('error', (e) => resolve({ stdout: `spawn failed: ${e.message}`, exitCode: 1 }));
@@ -567,10 +568,21 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     if (typeof defaultBranch !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(defaultBranch) || defaultBranch.includes('..')) {
       throw new Stop('factory.yaml in this checkout names no valid codeHost.defaultBranch');
     }
+    // The checkout does not choose what is trusted: a pushed branch could name itself.
+    let real: string;
+    try {
+      real = await d.gh.defaultBranch();
+    } catch (e) {
+      throw new Stop(`could not read the default branch of ${o.repo} from GitHub (${firstLine(e)}); nothing was run`);
+    }
+    if (real !== defaultBranch) {
+      throw new Stop(`factory.yaml in this checkout names ${defaultBranch} as codeHost.defaultBranch, but the default branch of ${o.repo} on GitHub is ${cleanLine(real)}: check out ${cleanLine(real)}, update it and run again`);
+    }
     const base = `origin/${defaultBranch}`;
     let baseSha: string;
     try {
-      baseSha = (await g(['rev-parse', '--verify', '-q', `${base}^{commit}`])).trim();
+      // In full: a tag or a local branch named origin/<branch> would win over the short name.
+      baseSha = (await g(['rev-parse', '--verify', '-q', `refs/remotes/${base}^{commit}`])).trim();
     } catch {
       throw new Stop(`${base} does not exist: is ${defaultBranch} the default branch on GitHub?`);
     }

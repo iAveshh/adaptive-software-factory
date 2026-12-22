@@ -14,6 +14,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { toolPath } from '../cli/runner.js';
 
 /** Options of every hardened call: no hooks, no fsmonitor, no attributes file, no external diff, no ext:: transport. */
 export const HARDENED_ARGS: readonly string[] = [
@@ -61,7 +62,7 @@ const read = (f: string): string => {
 /** `git config <scope> --list --includes -z`, or '' when there is nothing to list. */
 function list(scope: '--global' | '--local' | '--worktree', env: NodeJS.ProcessEnv, cwd?: string): string {
   try {
-    return execFileSync('git', [...HARDENED_ARGS, 'config', scope, '--list', '--includes', '-z'], { env, cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 16 << 20 });
+    return execFileSync(toolPath('git', env), [...HARDENED_ARGS, 'config', scope, '--list', '--includes', '-z'], { env, cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 16 << 20 });
   } catch {
     return '';
   }
@@ -88,7 +89,7 @@ export function snapshotGitConfig(env: NodeJS.ProcessEnv, tmp: string, repoFiles
     const value = nl < 0 ? 'true' : entry.slice(nl + 1);
     if (/^include(if\..*)?\.path$/i.test(key)) continue;
     if (key.toLowerCase() === 'core.excludesfile') excludes = value;
-    execFileSync('git', ['config', '-f', global, '--add', key, value], { env, stdio: 'ignore' });
+    execFileSync(toolPath('git', env), ['config', '-f', global, '--add', key, value], { env, stdio: 'ignore' });
   }
   // The ignore file, copied by content (a symlinked target the agent edits does not matter).
   const ignoreSrc = excludes !== null ? excludes.replace(/^~\//, `${home}/`) : join(xdgBase, 'git', 'ignore');

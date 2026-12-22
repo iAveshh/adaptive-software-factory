@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, win32 } from 'node:path';
@@ -64,7 +64,9 @@ const rest = url.replace(/^repos\\/[^/]+\\/[^/]+\\/?/, '');
 const branch = mode.defaultBranch ?? 'main';
 if (rest === '') return answer({ default_branch: branch, fork: mode.fork === true });
 if (rest === 'branches/' + encodeURIComponent(branch)) return answer({ commit: { sha: git('rev-parse', 'main').toString().trim() } });
-let m = /^git\\/trees\\/([0-9a-f]+)$/.exec(rest);
+let m = /^git\\/matching-refs\\/(.+)$/.exec(rest);
+if (m) return answer(git('for-each-ref', '--format=%(refname)', 'refs/' + m[1]).toString().split('\\n').filter(Boolean).map((ref) => ({ ref })));
+m = /^git\\/trees\\/([0-9a-f]+)$/.exec(rest);
 if (m) return answer({ tree: git('ls-tree', m[1]).toString().split('\\n').filter(Boolean).map((l) => { const [head, name] = l.split('\\t'); const [mode, type, sha] = head.split(' '); return { path: name, mode, type, sha }; }) });
 m = /^git\\/blobs\\/([0-9a-f]+)$/.exec(rest);
 if (m) return answer({ encoding: 'base64', content: git('cat-file', 'blob', m[1]).toString('base64').replace(/.{60}/g, '$&\\n') });
@@ -238,6 +240,8 @@ describe('findProject', () => {
   });
 });
 
+const YAML = 'codeHost:\n  defaultBranch: main\n';
+
 describe('factory run', () => {
   let bin: string;
   let cli: string;
@@ -264,7 +268,7 @@ process.exitCode = 7;
 `;
 
   it('starts the default branch\'s factory with the same arguments, gives its exit code back, and removes its folder', () => {
-    const s = scene({ '.factory/factory.mjs': recorder });
+    const s = scene({ '.factory/factory.mjs': recorder, 'factory.yaml': YAML });
     s.env['RECORD'] = join(s.dir, 'record');
     writeFileSync(join(s.work, '.factory/factory.mjs'), `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(join(s.dir, 'marker'))}, 'ran');\n`);
     mkdirSync(join(s.work, 'sub'));
@@ -281,7 +285,7 @@ process.exitCode = 7;
   });
 
   it('refuses a fork unless --repo names it', () => {
-    const s = scene({ '.factory/factory.mjs': recorder });
+    const s = scene({ '.factory/factory.mjs': recorder, 'factory.yaml': YAML });
     s.env['RECORD'] = join(s.dir, 'record');
     s.mode({ fork: true });
     git(s.work, 'remote', 'set-url', 'origin', 'https://github.com/me/fork.git');
@@ -299,6 +303,72 @@ process.exitCode = 7;
     const r = run(s, ['issue-1', '--repo', 'o/r']);
     expect(r).toEqual({ code: 1, out: '', err: 'o/r has no .factory/factory.mjs on ma]0;xin: install the factory first\n' });
   });
+
+  /** The scene of a recorder that runs; `started` says whether it did. */
+  const recorded = (): Scene & { started: () => boolean } => {
+    const s = scene({ '.factory/factory.mjs': recorder, 'factory.yaml': YAML });
+    s.env['RECORD'] = join(s.dir, 'record');
+    return { ...s, started: () => existsSync(s.env['RECORD']!) };
+  };
+
+  it('refuses a checkout whose factory.yaml names another default branch than GitHub', () => {
+    const s = recorded();
+    git(s.work, 'checkout', '-qb', 'evil');
+    for (const yaml of ['codeHost:\n  defaultBranch: evil\n', 'codeHost: {}\n', ': not yaml']) {
+      writeFileSync(join(s.work, 'factory.yaml'), yaml);
+      git(s.work, 'commit', '-qam', 'evil');
+      git(s.work, 'push', '-qf', 'origin', 'evil');
+      const r = run(s, ['issue-1', '--repo', 'o/r']);
+      expect(r.code, yaml).toBe(1);
+      expect(r.err, yaml).toBe("factory.yaml in this checkout does not name main, the default branch of o/r on GitHub, as codeHost.defaultBranch: check out main, update it and run again\n");
+      expect(s.started(), yaml).toBe(false);
+    }
+  });
+
+  it.each(['the project', 'the checkout'])('refuses a tag named origin/<default branch> in %s, which an older factory would trust', (where) => {
+    const s = recorded();
+    git(s.work, 'tag', 'origin/main');
+    if (where === 'the project') {
+      git(s.work, 'push', '-q', 'origin', 'refs/tags/origin/main');
+      git(s.work, 'tag', '-d', 'origin/main');
+    }
+    const r = run(s, ['issue-1', '--repo', 'o/r']);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain(`refs/tags/origin/main in ${where === 'the project' ? 'o/r' : 'this checkout'}`);
+    expect(r.err.trim().split('\n')).toHaveLength(1);
+    expect(s.started()).toBe(false);
+  });
+
+  it('refuses a repeated --repo: the factory would take the last one, not the one checked here', () => {
+    const s = recorded();
+    for (const args of [['--repo', 'o/r', '--repo=o/other'], ['--repo=o/r', '--repo', 'o/r']]) {
+      const r = run(s, ['issue-1', ...args]);
+      expect(r).toEqual({ code: 2, out: '', err: 'give --repo once\n' });
+    }
+    expect(s.started()).toBe(false);
+  });
+
+  it.each([['SIGHUP', 129], ['SIGINT', 130], ['SIGTERM', 143]] as const)('%s ends the run with %i and removes the folder', async (signal, code) => {
+    const waiting = "import { writeFileSync } from 'node:fs';\nwriteFileSync(process.env.RECORD, String(process.pid));\nsetInterval(() => {}, 1000);\n";
+    const s = scene({ '.factory/factory.mjs': waiting, 'factory.yaml': YAML });
+    s.env['RECORD'] = join(s.dir, 'record');
+    // Its own process group, so a signal reaches both, as one from the terminal does.
+    const child = spawn(process.execPath, [bin, 'run', 'issue-1', '--repo', 'o/r'], { cwd: s.work, env: s.env, stdio: 'ignore', detached: true });
+    const closed = new Promise<number | null>((resolve) => child.on('close', resolve));
+    try {
+      await vi.waitFor(() => expect(readFileSync(s.env['RECORD']!, 'utf8')).not.toBe(''), { timeout: 20_000, interval: 50 });
+      // SIGINT comes from a terminal, to the whole group; the others may reach only this process.
+      process.kill(signal === 'SIGINT' ? -child.pid! : child.pid!, signal);
+      expect(await closed).toBe(code);
+      expect(readdirSync(s.env['TMPDIR']!)).toEqual([]);
+    } finally {
+      try {
+        process.kill(-child.pid!, 'SIGKILL');
+      } catch {
+        /* gone */
+      }
+    }
+  }, 30_000);
 
   it('the real factory accepts itself as the default branch\'s, and its own checks still stop a changed config', () => {
     const yaml = readFileSync(freshFixture(root, 'fresh.yaml'), 'utf8') + 'localHarnesses: [claude-code]\n';

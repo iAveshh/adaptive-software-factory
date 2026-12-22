@@ -1,14 +1,15 @@
-// The `factory` command on a member's computer. It never runs code from the checkout.
+// The `factory` command on a member's computer. The factory it runs comes from the default branch, not the checkout.
+// That factory's `run-tests` and `run-format` run the project's own commands, by design.
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { constants, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { main } from '../cli/main.js';
 import { spawnRunner } from '../cli/runner.js';
 import { plain } from '../cli/settings.js';
 import { SUBCOMMANDS } from '../cli/subcommands.js';
 import { FACTORY_VERSION } from '../version.js';
-import { checkoutRoot, findProject, ProjectError, trustedFile, type Runner } from './project.js';
+import { checkoutRoot, checkDefaultBranch, findProject, ProjectError, trustedFile, type Runner } from './project.js';
 
 const CLI_PATH = '.factory/factory.mjs';
 
@@ -28,9 +29,11 @@ function help(all: boolean): string {
   return `${lines.join('\n')}\n`;
 }
 
+const isRepo = (a: string): boolean => a === '--repo' || a.startsWith('--repo=');
+
 /** The value of `--repo <v>` or `--repo=<v>`. */
 function repoOption(argv: string[]): string | undefined {
-  const at = argv.findIndex((a) => a === '--repo' || a.startsWith('--repo='));
+  const at = argv.findIndex(isRepo);
   if (at < 0) return undefined;
   return argv[at] === '--repo' ? argv[at + 1] : argv[at]!.slice('--repo='.length);
 }
@@ -44,17 +47,19 @@ function start(file: string, args: string[], cwd: string): Promise<number> {
     const pass = (signal: NodeJS.Signals): void => void child.kill(signal);
     process.on('SIGINT', stay);
     process.on('SIGTERM', pass);
+    process.on('SIGHUP', pass);
     const done = (): void => {
       process.off('SIGINT', stay);
       process.off('SIGTERM', pass);
+      process.off('SIGHUP', pass);
     };
     child.on('error', (e) => {
       done();
       reject(e);
     });
-    child.on('close', (code) => {
+    child.on('close', (code, signal) => {
       done();
-      resolve(code ?? 1);
+      resolve(signal === null ? (code ?? 1) : 128 + constants.signals[signal]);
     });
   });
 }
@@ -68,6 +73,7 @@ async function runTrusted(argv: string[], cwd: string, run: Runner): Promise<num
   }
   const code = await trustedFile(project, CLI_PATH, run);
   if (code === undefined) throw new ProjectError(`${project.repo} has no ${CLI_PATH} on ${project.defaultBranch}: install the factory first`);
+  await checkDefaultBranch(project, run);
   // mkdtemp makes a folder that only this user can read (mode 0700).
   const dir = mkdtempSync(join(tmpdir(), 'factory-member-'));
   try {
@@ -98,7 +104,8 @@ export async function memberMain(argv: string[], deps: { run?: Runner; cwd?: str
       process.stdout.write(`${FACTORY_VERSION}\n`);
       return 0;
     }
-    if (command === 'run') return await runTrusted(rest, cwd, run);
+    // The factory would take the last one, not the one checked here.
+    if (command === 'run') return rest.filter(isRepo).length > 1 ? usage('give --repo once') : await runTrusted(rest, cwd, run);
     if (command === 'settings') {
       if (rest.some((a) => a === '--config' || a.startsWith('--config='))) return await main(argv);
       const root = await checkoutRoot(cwd, run);
