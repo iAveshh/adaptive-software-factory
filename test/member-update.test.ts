@@ -952,6 +952,40 @@ writeFileSync(process.env.RECORD, JSON.stringify({ argv: process.argv.slice(2), 
     refused(s, await update(s, ['--version', v]), 2, /--version takes a version such as 1\.2\.0/);
   });
 
+  it('without any release, a newer version of yours is used, with no question of a download', async () => {
+    const s = scene(older('1.1.0'));
+    s.mode({ list: [] });
+    const r = await update(s);
+    expect(r, r.err).toMatchObject({ code: 0, asked: [] });
+    expect(r.out.split('\n')[0]).toBe(`iAveshh/adaptive-software-factory has no release yet: yours (${FACTORY_VERSION}) is newer than the project's, so it is used.`);
+    expect(r.out).toContain('Opened pull request #40');
+    expect(s.calls()).not.toContain('release download');
+  });
+
+  it.each([
+    ['the same', (): Edit[] => [], `to write the files of yours again, add \`--version ${FACTORY_VERSION}\` to this command`],
+    ['newer', (): Edit[] => [manifest((m) => { m['factoryVersion'] = '99.0.0'; })], 'update your checkout of the factory, run `npm run bundle` there, then run `node <factory folder>/dist/factory-member.mjs update` here'],
+  ])('without any release, a project of %s version: says so, and what to do', async (_name, edits, todo) => {
+    const s = scene(...edits());
+    s.mode({ list: [] });
+    const r = await update(s);
+    refused(s, r, 1, /has no release yet/);
+    expect(r.err).toContain(todo);
+  });
+
+  it('--replace of a file that the new version no longer writes is left out, with a warning', async () => {
+    const gone = '.claude/skills/factory-old/SKILL.md';
+    const s = scene(older('1.1.0'), (d) => {
+      mkdirSync(join(d, '.claude/skills/factory-old'), { recursive: true });
+      writeFileSync(join(d, gone), 'mine\n');
+      manifest((m) => { m['files'][gone] = sha256('as installed\n'); })(d);
+    });
+    const r = await update(s, ['--replace', gone]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.err).toContain(`warning: ${gone}: the factory no longer writes this file, so --replace does nothing for it\n`);
+    expect(changed(s)).not.toContain(gone);
+  });
+
   it('an option it does not know is wrong use', async () => {
     const s = scene();
     refused(s, await update(s, ['--force']), 2, /usage: factory update/);

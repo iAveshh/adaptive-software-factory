@@ -221,7 +221,7 @@ describe('factory settings set', () => {
     expect(manifest.cliSha256).toBe(JSON.parse(s.show('main', MANIFEST)).cliSha256);
     expect(s.posted().body.split('\n')[0]).toBe('**This can lower a protection:** `stack.testCommand`');
     expect(s.posted().body).toContain(`The workflow and the factory files were written again with factory ${FACTORY_VERSION}. Files in this pull request: \`factory.yaml\`, `);
-    expect(s.posted().body).toContain('Factory changes are open: after you merge this, update their branches from the default branch.');
+    expect(s.posted().body).toContain('Factory changes are open: after you merge this, run `factory update --open-changes` to bring them up to date.');
     expect(s.calls()).toContain('api -i user');
   });
 

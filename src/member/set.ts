@@ -339,7 +339,9 @@ function bodyOf(pl: Plan, files: string[], warnings: string[], open: number | un
   lines.push('', pl.render
     ? `The workflow and the factory files were written again with factory ${FACTORY_VERSION}. Files in this pull request: ${files.map(code).join(', ')}.`
     : 'The workflow was not written again: this change needs only `factory.yaml`.');
-  if (pl.render && open !== 0) lines.push('', `${open === undefined ? 'If factory changes are open' : 'Factory changes are open'}: after you merge this, update their branches from the default branch.`);
+  // Then each open change is behind the default branch.
+  const behind = files.some((f) => f.startsWith('.github/workflows/') || f.startsWith('.factory/'));
+  if (behind && open !== 0) lines.push('', `${open === undefined ? 'If factory changes are open' : 'Factory changes are open'}: after you merge this, run \`factory update --open-changes\` to bring them up to date.`);
   if (warnings.length > 0) {
     const text = cut(warnings.map(shownProblem).join('\n'), max * 4);
     lines.push('', 'Warnings:', '', ...fenced(text));

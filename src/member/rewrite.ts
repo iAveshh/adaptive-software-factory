@@ -172,10 +172,13 @@ export async function render(c: Clone, replaced: string[], d: RenderDeps, now: D
   const last = await manifestNow(c.sha);
   const first = install(replaced);
   const here = new Set([...first.written, ...first.unchanged, ...first.skipped]);
-  const unknown = replaced.find((f) => !here.has(f));
+  // A file that an update no longer writes is left as it is, and so is its --replace.
+  const gone = o.verb === 'update' ? replaced.filter((f) => !here.has(f) && last?.files[f] !== undefined) : [];
+  const named = replaced.filter((f) => !gone.includes(f));
+  const unknown = named.find((f) => !here.has(f));
   if (unknown !== undefined) throw new WrongUse(`--replace ${shownProblem(unknown)}: the factory writes no such file here, so nothing was changed`);
   const managed = manifestOf(readFileSync(join(c.dir, MANIFEST), 'utf8'))?.files ?? {};
-  const always = replaced.find((f) => f !== CLI_PATH && !(f in managed) && !first.skipped.includes(f));
+  const always = named.find((f) => f !== CLI_PATH && !(f in managed) && !first.skipped.includes(f));
   if (always !== undefined) throw new WrongUse(`--replace ${shownProblem(always)}: the factory always writes or merges this file, so --replace does nothing for it; leave it out`);
   const edited = first.skipped.filter((f) => GUARDED.includes(f));
   if (edited.length > 0) {
@@ -195,7 +198,7 @@ export async function render(c: Clone, replaced: string[], d: RenderDeps, now: D
   const skipped = first.skipped.filter((f) => !own.includes(f));
   const dropped = Object.keys(last?.files ?? {}).filter((f) => existsSync(join(c.dir, f)) && !written.has(real(f)));
   const warnings = first.warnings.filter((w) => w.startsWith(`${WORKFLOW}: `) || skipped.some((f) => w.startsWith(`${f}: `)));
-  return { files: first.written, skipped, own, dropped, all: first.warnings, warnings: [...warnings.map(forThisCommand), ...own.map((f) => `${f}: your own file; the factory has one of this name, so it was left alone`)] };
+  return { files: first.written, skipped, own, dropped, all: [...first.warnings, ...gone.map((f) => `${f}: the factory no longer writes this file, so --replace does nothing for it`)], warnings: [...warnings.map(forThisCommand), ...own.map((f) => `${f}: your own file; the factory has one of this name, so it was left alone`)] };
 }
 
 // ---------- text of a pull request ----------

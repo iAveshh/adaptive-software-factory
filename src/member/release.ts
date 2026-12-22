@@ -44,9 +44,11 @@ async function releases(run: Runner): Promise<Release[]> {
     .sort((a, b) => compareVersions(b.version, a.version));
 }
 
+export class NoRelease extends ProjectError {}
+
 export async function newestRelease(run: Runner): Promise<Release> {
   const [first] = await releases(run);
-  if (first === undefined) throw new ProjectError(`${FACTORY_REPO} has no release yet`);
+  if (first === undefined) throw new NoRelease(`${FACTORY_REPO} has no release yet`);
   return first;
 }
 

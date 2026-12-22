@@ -190,6 +190,11 @@ describe('factory check: files', () => {
     expect(notOk(lines)).toEqual([{ group: 'Files', mark: 'warning', what: `the project has factory 1.0.0, older than yours (${FACTORY_VERSION})`, fix: UPDATE }]);
   });
 
+  it('with an older version and an edited file, the version line offers both forms, to choose one', async () => {
+    const lines = await check(hub({ ...manifestWith((m) => (m.factoryVersion = '1.0.0')), '.claude/agents/reviewer.md': 'mine\n' }));
+    expect(notOk(lines)[0]!.fix).toBe('choose one: factory update, or, to also replace every edited factory file: factory update --replace .claude/agents/reviewer.md');
+  });
+
   it('warns when the project has a newer version, with the line that installs it', async () => {
     const lines = await check(hub(manifestWith((m) => (m.factoryVersion = '99.0.0'))));
     expect(notOk(lines)).toEqual([{
@@ -498,7 +503,10 @@ describe('factory check: GitHub', () => {
 });
 
 describe('factory check: open changes', () => {
-  const pull = (number: number, ref: string, sha: string, repo = 'o/r'): unknown => ({ number, head: { ref, sha, repo: { full_name: repo } } });
+  const pull = (number: number, ref: string, sha: string, repo = 'o/r', base = 'main'): unknown => ({ number, head: { ref, sha, repo: { full_name: repo } }, base: { ref: base } });
+  /** The head started from a commit with the same files, so what differs is behind. */
+  const from = (head: string, at = head): [RegExp, unknown] => [new RegExp(`^compare/main\\.\\.\\.${head}\\?`), { merge_base_commit: { sha: at } }];
+  const deployNone: [RegExp, unknown] = [/^contents\/factory-evidence/, { status: 404, message: 'Not Found' }];
   const changes = async (pulls: unknown[], answers: [RegExp, unknown][] = []): Promise<CheckLine[]> =>
     (await check(hub({}, [[/^pulls\?/, [pulls]], ...answers]))).filter((l) => l.group === 'Changes');
 
@@ -509,7 +517,7 @@ describe('factory check: open changes', () => {
 
   it('warns for a change that is behind the workflow or factory files, not for one of a fork', async () => {
     const lines = await changes([pull(31, 'factory/issue-3', 'old'), pull(32, 'factory/issue-4', 'new'), pull(33, 'factory/x', 'old', 'me/r')], [
-      [/^contents\/\.github\?ref=old/, [{ name: 'workflows', type: 'dir', sha: 'w0' }]],
+      [/^contents\/\.github\?ref=old/, [{ name: 'workflows', type: 'dir', sha: 'w0' }]], from('old'), deployNone,
     ]);
     expect(lines).toEqual([
       { group: 'Changes', mark: 'ok', what: '3 open factory changes' },
@@ -520,9 +528,32 @@ describe('factory check: open changes', () => {
   it('a change behind the factory files alone is behind too', async () => {
     const lines = await changes([pull(31, 'factory/issue-3', 'old')], [
       [/^contents$/, [{ name: '.factory', type: 'dir', sha: 'f1' }]],
-      [/^contents\?ref=old/, [{ name: '.factory', type: 'dir', sha: 'f0' }]],
+      [/^contents\?ref=old/, [{ name: '.factory', type: 'dir', sha: 'f0' }]], from('old'), deployNone,
     ]);
     expect(lines.map((l) => l.what)).toContain('#31 (factory/issue-3) is behind the workflow or factory files of main');
+  });
+
+  const oldWorkflow: [RegExp, unknown] = [/^contents\/\.github\?ref=old/, [{ name: 'workflows', type: 'dir', sha: 'w0' }]];
+
+  it('a change that edited the files itself gets no command that cannot repair it', async () => {
+    const lines = await changes([pull(31, 'factory/issue-3', 'old')], [oldWorkflow, from('old', 'start'), deployNone]);
+    expect(lines.slice(1)).toEqual([{
+      group: 'Changes', mark: 'warning', what: '#31 (factory/issue-3) changed the workflow or factory files itself, which stops the factory',
+      fix: 'revert its own changes to .github/workflows and .factory on factory/issue-3, then comment /factory on its pull request',
+    }]);
+  });
+
+  it('a change that is deployed is to be merged, not updated', async () => {
+    const record = { encoding: 'base64', content: Buffer.from('{"success":true}').toString('base64') };
+    const lines = await changes([pull(31, 'factory/issue-3', 'old')], [oldWorkflow, from('old'), [/^contents\/factory-evidence\/issue-3\/deploy\.json\?ref=old$/, record]]);
+    expect(lines.slice(1)).toEqual([{
+      group: 'Changes', mark: 'warning', what: '#31 (factory/issue-3) is behind the workflow or factory files of main, and is already deployed',
+      fix: 'merge it, do not update it: a change deploys once',
+    }]);
+  });
+
+  it('a change that goes into another branch is not compared', async () => {
+    expect(await changes([pull(31, 'factory/issue-3', 'old', 'o/r', 'release')], [oldWorkflow])).toHaveLength(1);
   });
 
   it('looks at 50 and says there are more', async () => {

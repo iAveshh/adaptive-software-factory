@@ -103,6 +103,8 @@ npm ci
 npm run bundle
 ```
 
+`node dist/factory.mjs` has no `check`, `settings set` or `update`: without the installed package, run them as `node <factory folder>/dist/factory-member.mjs <command>` in your project.
+
 ### 2. Install it into your project
 
 Use a clean branch of your project, for example `factory-onboarding`:
@@ -314,7 +316,7 @@ Each run logs what the agent said and what it was denied.
 
 **Updating:** in your clone, run `factory update`, merge its pull request, then run `factory update --open-changes`.
 
-Without the package: pull this repository, `npm run bundle`, and run `node dist/factory.mjs install --target <client-repo>`. You do not repeat the other flags. Files you edited are skipped with a warning. Then merge the default branch into any change that is still open.
+Without the package: pull this repository, `npm run bundle`, and run `node <factory folder>/dist/factory-member.mjs update` in your project (and `update --open-changes` after the merge). By hand instead: `node dist/factory.mjs install --target <client-repo>`. You do not repeat the other flags. Files you edited are skipped with a warning. Then merge the default branch into any change that is still open.
 
 ## Development
 

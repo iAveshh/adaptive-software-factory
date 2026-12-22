@@ -10,7 +10,7 @@ import { deployPlaceholder, needs, plain, shellArg, shownProblem } from '../cli/
 import { validateConfigProblems } from '../cli/stage.js';
 import { ConfigError, parseConfig } from '../config/load.js';
 import { hasCiAgent, type FactoryConfig } from '../config/schema.js';
-import { GhCliClient, type Tri } from '../github/client.js';
+import { GhCliClient, inParallel, type Tri } from '../github/client.js';
 import { compareVersions } from '../harness/index.js';
 import { CODEOWNERS_PATHS, onlyRefsDiffer, PROTECTED_OWNED_PATHS } from '../install/install.js';
 import { catalogEntry } from '../settings/edit.js';
@@ -33,8 +33,6 @@ const REINSTALL = 'in a clone of the project: factory install --target . (then c
 export const INSTALL = 'in a clone of the project: factory install --target . --harness claude-code --client <name> --owner @<you>';
 const ANOTHER = 'your factory is another version';
 const OTHER_VERSION = `${ANOTHER} than the project's`;
-/** Requests for files that run at the same time. */
-const PARALLEL = 8;
 
 /** Why something was not read: the login may not, the repository's GitHub plan, or anything else. */
 type Why = 'admin' | 'plan' | 'other';
@@ -113,15 +111,6 @@ async function reader(p: Project, run: Runner): Promise<Read> {
   };
 }
 
-async function inParallel<T>(items: string[], f: (item: string) => Promise<T>): Promise<T[]> {
-  const out: T[] = [];
-  let next = 0;
-  await Promise.all(Array.from({ length: PARALLEL }, async () => {
-    for (let i = next++; i < items.length; i = next++) out[i] = await f(items[i]!);
-  }));
-  return out;
-}
-
 interface Installed {
   manifest: Manifest | undefined;
   yaml: string;
@@ -144,10 +133,11 @@ async function installed(p: Project, run: Runner): Promise<Installed | 'none'> {
 /** The shortest `factory` command of this project: with --repo when check was given one. */
 type Command = (rest: string) => string;
 
-function versionLine(version: string, factory: Command): CheckLine {
+/** `replace`: `factory update` with its --replace options, when files were edited. */
+function versionLine(version: string, factory: Command, replace: string | undefined): CheckLine {
   const newer = compareVersions(version, FACTORY_VERSION);
   if (newer === 0) return { group: 'Files', mark: 'ok', what: `version ${version}` };
-  if (newer < 0) return { group: 'Files', mark: 'warning', what: `the project has factory ${version}, older than yours (${FACTORY_VERSION})`, fix: factory('update') };
+  if (newer < 0) return { group: 'Files', mark: 'warning', what: `the project has factory ${version}, older than yours (${FACTORY_VERSION})`, fix: replace === undefined ? factory('update') : `choose one: ${factory('update')}, or, to also replace every edited factory file: ${replace}` };
   return { group: 'Files', mark: 'warning', what: `the project has factory ${version}, newer than yours (${FACTORY_VERSION}), which may not know a new setting`, fix: `npm install -g ${RELEASES}/v${version}/factory-${version}.tgz` };
 }
 
@@ -158,7 +148,6 @@ function fileLines(p: Project, i: Installed, cfg: FactoryConfig | undefined, own
   const repair = m === undefined ? REINSTALL : factory('update');
   const gone = (path: string): CheckLine => ({ group: 'Files', mark: 'missing', what: `${path} is not on ${p.defaultBranch}`, fix: repair, stopsRuns: true });
   if (m === undefined) lines.push({ group: 'Files', mark: 'unknown', what: `${MANIFEST} could not be read, so the factory files were not checked` });
-  else lines.push(versionLine(m.factoryVersion, factory));
   for (const path of [WORKFLOW, CLI_PATH]) if (i.files.get(path) === undefined) lines.push(gone(path));
 
   const hash = workflow === undefined ? undefined : /FACTORY_PRELUDE:\s*["']?([0-9a-f]{64})/.exec(workflow)?.[1];
@@ -178,6 +167,7 @@ function fileLines(p: Project, i: Installed, cfg: FactoryConfig | undefined, own
     // One command for all of them: a second update would only find the first one's pull request.
     edited = expected.filter(([path, want]) => i.files.get(path) !== undefined && !asInstalled(path, want)).map(([path]) => path);
     if (edited.length > 0) replace = factory(`update ${edited.map((path) => `--replace ${/^[\w./-]+$/.test(path) ? path : shellArg(path)}`).join(' ')}`);
+    lines.unshift(versionLine(m.factoryVersion, factory, replace));
     let same = 0;
     for (const [path, want] of expected) {
       const text = i.files.get(path);
@@ -218,13 +208,13 @@ function fileLines(p: Project, i: Installed, cfg: FactoryConfig | undefined, own
 
 /** Whether `factory settings set <name>` works for this project: as `set.ts` decides who does the change. */
 function settable(name: string, m: Manifest | undefined, own: string | null): boolean {
-  const entry = catalogEntry(name);
-  if (entry === undefined || m === undefined) return false;
+  if (catalogEntry(name) === undefined || m === undefined) return false;
   const v = m.factoryVersion;
   if (m.cliSha256 === own) return true;
   // A release that has the command does it itself; for 1.1.0 yours changes factory.yaml alone.
   if (compareVersions(v, FIRST_WITH_COMMANDS) >= 0) return v !== FACTORY_VERSION;
-  return v === '1.1.0' && !entry.reinstall;
+  // Only settings that need no re-install are asked about for 1.1.0.
+  return v === '1.1.0';
 }
 
 /**
@@ -366,13 +356,22 @@ async function branchLines(p: Project, gh: GhCliClient, take: () => Why, files: 
 
 async function changeLines(p: Project, gh: GhCliClient, take: () => Why, factory: Command): Promise<CheckLine[]> {
   take();
-  const changes = await gh.openFactoryChanges();
+  const changes = await gh.openFactoryChanges(p.defaultBranch).catch(() => null);
   if (changes === null) return [unread('Changes', 'open factory changes', take())];
   const shown = changes.slice(0, 50);
   const count = shown.length === 0 ? 'no open factory changes' : `${shown.length} open factory change${shown.length === 1 ? '' : 's'}${changes.length > shown.length ? ' and more' : ''}`;
   return [
     { group: 'Changes', mark: 'ok', what: count },
-    ...shown.filter((c) => c.behind).map((c): CheckLine => ({ group: 'Changes', mark: 'warning', what: `#${c.number} (${c.branch}) is behind the workflow or factory files of ${p.defaultBranch}`, fix: factory('update --open-changes') })),
+    ...shown.filter((c) => c.behind).map((c): CheckLine => {
+      const what = `#${c.number} (${c.branch}) is behind the workflow or factory files of ${p.defaultBranch}`;
+      if (c.deployed) return { group: 'Changes', mark: 'warning', what: `${what}, and is already deployed`, fix: 'merge it, do not update it: a change deploys once' };
+      return { group: 'Changes', mark: 'warning', what, fix: factory('update --open-changes') };
+    }),
+    // No update repairs these.
+    ...shown.filter((c) => c.edited && !c.deployed).map((c): CheckLine => ({
+      group: 'Changes', mark: 'warning', what: `#${c.number} (${c.branch}) changed the workflow or factory files itself, which stops the factory`,
+      fix: `revert its own changes to .github/workflows and .factory on ${c.branch}, then comment /factory on its pull request`,
+    })),
   ];
 }
 

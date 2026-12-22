@@ -115,7 +115,7 @@ The approval counts only when it was given after the current code was verified. 
 
 ### From a release
 
-Each version has a release on this repository with one package file, so you need no copy of the repository. It needs Node 22 or later. Install it once per computer; the command is then `factory`, which takes the arguments shown below for `node dist/factory.mjs`. Releases start with 1.1.0; none exists yet.
+Each version has a release on this repository with one package file, so you need no copy of the repository. It needs Node 22 or later. Install it once per computer; the command is then `factory`, which takes the arguments shown below for `node dist/factory.mjs`. Releases start with 1.1.0; none exists yet. The other way round does not hold: `node dist/factory.mjs` has no `check`, `settings set` or `update`: without the installed package, run them as `node <factory folder>/dist/factory-member.mjs <command>` in your project.
 
 `factory --help` lists the commands. Two of them differ from `node dist/factory.mjs`: `factory settings` reads the `factory.yaml` at the top of your checkout (with `--remote` it takes the repository from `origin`, unless you give `--repo`; with `--config <file>` it does not, so give `--repo`), and `factory run` does not start the factory of your checkout. It reads `.factory/factory.mjs` from the project's default branch with your `gh`, and runs that. It stops when `codeHost.defaultBranch` in your checkout's `factory.yaml` is not the project's default branch on GitHub, or when a tag or local branch has the name `origin/<default branch>`. The factory it starts still runs the project's own commands on the change's code (install, tests, formatter), by design. In a clone of a fork `factory run` needs `--repo <owner>/<name>` with the fork's name, because a fork's default branch is not the project's trusted code.
 
@@ -860,13 +860,13 @@ With the `factory` command ([From a release](#from-a-release)), in your clone:
 factory update
 ```
 
-It moves the project to the newest release with one pull request, after it has shown what is new and what needs your attention. It asks before it downloads a release. Before you merge, let factory runs that are going finish, and approve or cancel deploys that wait for an approval. After the merge:
+It moves the project to the newest release with one pull request, after it has shown what is new and what needs your attention. It asks before it downloads a release. While there is no release, it uses your own version when that is newer than the project's. Without the installed package, run `node <factory folder>/dist/factory-member.mjs update` from a checkout of the factory (`npm run bundle` there first). This command is not the comment `/factory update`, which only merges the default branch into one change. Before you merge, let factory runs that are going finish, and approve or cancel deploys that wait for an approval. After the merge:
 
 ```
 factory update --open-changes
 ```
 
-It lists the open `factory/*` pull requests whose workflow or factory files are behind the default branch, asks once, and has GitHub merge the default branch into each with your login. Each update starts a run. A change that was already verified is tested and verified again, and its review and deploy approvals are given again; spec and plan approvals stay. A branch that conflicts, or moved meanwhile, is named and left as it is. It refuses while the update's own pull request is open. Both need the `workflow` permission (`gh auth refresh -s workflow`).
+It lists the open `factory/*` pull requests whose workflow or factory files are behind the default branch, asks once, and has GitHub merge the default branch into each with your login. Each update starts a run. A change that was already verified runs its tests and verification again, and the AI review when it is on (more agent runs). A change that is run locally needs its member's own `factory run` for that. Its review and deploy approvals must be given again; spec and plan approvals stay. A branch that conflicts, or moved meanwhile, is named and left as it is. A change that is already deployed is left out: merge it, because a change deploys once. A change that edited `.github/workflows` or `.factory` itself is named: revert those edits on its branch and comment `/factory`. A pull request into another branch is left alone. It refuses while an update's own pull request is open. Both need the `workflow` permission (`gh auth refresh -s workflow`).
 
 Release 1.1.0 has no `update`: with that package, run `npm install -g` with the address of 1.2.0 or later once.
 

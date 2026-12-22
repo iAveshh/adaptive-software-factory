@@ -16,7 +16,7 @@ import { FACTORY_VERSION } from '../version.js';
 import { WORKFLOW } from './check.js';
 import { findProject, ProjectError, validRepo, WrongUse, type Project } from './project.js';
 import { cloneDefault, needWorkflowScope, openPull, propose, type Clone } from './propose.js';
-import { newestRelease, releasesBetween, runRelease, VERSION, type Release } from './release.js';
+import { FACTORY_REPO, newestRelease, NoRelease, releasesBetween, runRelease, VERSION, type Release } from './release.js';
 import { checkReplace, code, cut, fenced, installedFactory, judge, openPulls, render, yamlOf, type Rendered } from './rewrite.js';
 import { FIRST_WITH_COMMANDS } from './set.js';
 
@@ -90,8 +90,25 @@ function announce(repo: string, from: string, to: string, notes: Notes): void {
   say('');
 }
 
-async function targetVersion(given: string | undefined, run: FullRunner): Promise<string> {
-  const target = given ?? (await newestRelease(run)).version;
+/** Without any release, yours is used when it is newer than the project's `from`. */
+async function newest(from: string, run: FullRunner): Promise<string> {
+  try {
+    return (await newestRelease(run)).version;
+  } catch (e) {
+    if (!(e instanceof NoRelease)) throw e;
+    if (compareVersions(FACTORY_VERSION, from) > 0) {
+      say(`${FACTORY_REPO} has no release yet: yours (${FACTORY_VERSION}) is newer than the project's, so it is used.`);
+      return FACTORY_VERSION;
+    }
+    const todo = from === FACTORY_VERSION
+      ? `to write the files of yours again, add \`--version ${FACTORY_VERSION}\` to this command`
+      : 'update your checkout of the factory, run `npm run bundle` there, then run `node <factory folder>/dist/factory-member.mjs update` here';
+    throw new ProjectError(`${e.message}, and yours (${FACTORY_VERSION}) is not newer than the project's (${from}): ${todo}`);
+  }
+}
+
+async function targetVersion(given: string | undefined, from: string, run: FullRunner): Promise<string> {
+  const target = given ?? await newest(from, run);
   if (compareVersions(target, FIRST_WITH_COMMANDS) >= 0) return target;
   if (given !== undefined) throw new ProjectError(`factory ${target} has no \`factory update\`: the oldest you can update to is ${FIRST_WITH_COMMANDS}`);
   throw new ProjectError(`the newest release is ${target}, which has no \`factory update\`: to use yours, run \`factory update --version ${FACTORY_VERSION}\``);
@@ -325,7 +342,7 @@ export async function update(argv: string[], cwd: string, run: FullRunner, deps:
     const { manifest } = await installedFactory(p, run);
     const from = manifest.factoryVersion;
     o.wrote = (manifest as { thirdParty?: unknown }).thirdParty;
-    const target = await targetVersion(v.version, run);
+    const target = await targetVersion(v.version, from, run);
     if (compareVersions(from, target) > 0 && v['allow-older'] !== true) {
       throw new ProjectError(`${p.repo} has factory ${from}, which is newer than ${target}, so nothing was changed: add --allow-older to go back to ${target}`);
     }
