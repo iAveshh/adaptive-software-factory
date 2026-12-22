@@ -1,0 +1,26 @@
+# Changes
+
+Each release has a section here. Read "Needs your attention" before you update a project.
+
+## 1.1.0 (2026-12-22)
+
+The first numbered release: one package file, built and attested by this repository's release workflow.
+
+- With Claude Code, the CI model is read from `factory.yaml` when a run starts, so a model change is one line and needs no re-install. `cost.json` lists each run's stage and model.
+- A new top-level `model` sets the model every agent uses. `factory settings` lists every setting. A changed `advisor.model` reaches `.claude/settings.json`.
+- The factory runs on any project by configuration: `stack.tools`, `stack.formatCommand`, local services (`environments`) and your own CI (`ci`).
+- An install fits a project's own `.github` files: it suggests settings, follows linked agent files, follows your pull-request title and template, and keeps a SHA that you or Dependabot changed.
+- A re-install needs only the target: the owner and your action pins are remembered, and the action pins ship with the factory.
+- Claude Code 2.1.354, for Sonnet 5.6.
+
+### Needs your attention
+
+If the factory is already installed in your project:
+
+- Before you update, let factory runs that are going finish, and approve or cancel deploys that wait for an approval. A change that is still open afterwards needs a person to merge the default branch into its branch (`gh pr update-branch <n>`), and is then verified again. A change verified but not deployed may need its approvals again.
+- Re-run the install once and commit all its files. Until then, runs stop before the agent. If the install reports `.github/workflows/factory.yml` as `skipped` (edited by hand), merge the new workflow by hand or use `--force`.
+- With Claude Code, the AI reviewer is now on unless `factory.yaml` sets `aiReview.enabled: false`. It adds agent runs (cost) per change. Set that line before the re-install to keep it off.
+- `deploy.secrets` may not name the agent's secret (for example `ANTHROPIC_API_KEY`): give the deploy command its own secret under another name.
+- A deploy in the default `environment` mode is refused unless the environment has required reviewers. A repository whose plan refuses them must set `deploy.approval: label`.
+
+Details: `docs/onboarding.md`, "Updating".

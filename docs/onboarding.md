@@ -105,6 +105,28 @@ The approval counts only when it was given after the current code was verified. 
 
 ## Install
 
+### From a release
+
+Each version has a release on this repository with one package file, so you need no copy of the repository. It needs Node 22 or later. Install it once per computer; the command is then `factory`, which takes the arguments shown below for `node dist/factory.mjs`. Releases start with 1.1.0.
+
+Short, which checks nothing:
+
+```
+npm install -g https://github.com/iAveshh/adaptive-software-factory/releases/download/v<version>/factory-<version>.tgz
+```
+
+Checked: download the file, check that this repository's release workflow built it from the version's tag, then install that file.
+
+```
+gh release download v<version> --repo iAveshh/adaptive-software-factory --pattern 'factory-<version>.tgz'
+gh attestation verify factory-<version>.tgz --repo iAveshh/adaptive-software-factory --signer-workflow iAveshh/adaptive-software-factory/.github/workflows/release.yml --source-ref refs/tags/v<version>
+npm install -g ./factory-<version>.tgz
+```
+
+The release also holds `factory-<version>.tgz.sha256`. It only finds a broken download.
+
+### From this repository
+
 ```
 git -C <client-repo> status            # a clean checkout on a new branch, e.g. factory-onboarding
 node dist/factory.mjs install --harness claude-code --target <client-repo> --client "<client name>" --owner @<org>/<team>
@@ -777,7 +799,19 @@ CI never rewinds a local change, because every commit on its branch is a person'
 
 The deploy job deploys the PR branch to the environment named in `deploy.environment` (staging or sandbox semantics). A post-merge production deployment flow is out of scope for Phase 1; do not point `deploy.environment` at production.
 
+## Make a release
+
+For a maintainer of the factory.
+
+1. In one pull request: set the new version in `package.json`, `package-lock.json` and `src/version.ts`, and add `## <version> (<date>)` to `CHANGELOG.md` with a "### Needs your attention" part. Every `reviewedAt` in `third-party.json` and `core/action-pins.json` must be at most 90 days old. `node scripts/release-check.mjs v<version>` lists what is missing.
+2. After the merge, start the `ci` workflow by hand on `main` (it then runs all tests) and wait until it is green.
+3. Tag that commit `v<version>` and push the tag. The `release` workflow checks the same things, tests, packs, attests the file and publishes the release. It never overwrites a release.
+
+A tag runs the release workflow of its own commit, so only a tag rule in the repository's settings stops a person who may push tags. Set that rule before the first release.
+
 ## Updating
+
+`CHANGELOG.md` lists what each version changed and what needs your attention.
 
 **Updating across 2026-12-21 (the CI model is read when a run starts):** re-run the install once and commit all its files. After that, a changed Claude Code `model` needs no re-install.
 
