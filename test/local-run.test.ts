@@ -9,6 +9,7 @@ import type { CheckReport } from '../src/checks/state.js';
 import type { RelIssue } from '../src/github/relations.js';
 import { stagePrompt } from '../src/local/prompt.js';
 import { gitRunner, nextStep, runLocal, SKILLS, WAITS_ON, type RunDeps, type RunOptions, type SpawnHarness } from '../src/local/run.js';
+import type { AppContext } from '../src/stack/win-processes.js';
 import { STAGES } from '../src/gates/gates.js';
 import { factoryConfigSchema } from '../src/config/schema.js';
 import { codeSig } from '../src/local/trusted-facts.js';
@@ -1373,6 +1374,36 @@ printf png > factory-work/e2e/review-e2e-1.png`;
       expect(again.out).toContain('Waiting for CI to record and post the AI review of issue-1.');
     }, 60_000);
 
+    it('ai-review: the stop gets the run folder, ready URL and start time; its warning is printed; a folder git leaves is removed', async () => {
+      const s = scenario('ai-stop-ctx', REVIEWER, { yaml: AI_YAML });
+      await verifiedBranch(s);
+      const seen: AppContext[] = [];
+      const before = Date.now();
+      const stuck: RunDeps['git'] = (cwd, env = s.env) => {
+        const real = gitRunner(cwd, env);
+        return (args) => (args.includes('remove') && args.includes('worktree') && existsSync(args.at(-1)!) ? Promise.reject(new Error('Filename too long')) : real(args));
+      };
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), {
+        ...app([]),
+        startApp: async (o) => ({ ...(await app([]).startApp!(o) as { ok: true; pid: number }), exited: () => true }),
+        git: stuck,
+        stopApp: (_pid, ctx) => {
+          seen.push(ctx);
+          return 'warning: the app on port 8787 may still be running (node.exe 9); stop it yourself.';
+        },
+      });
+      expect(r.code, r.err).toBe(0);
+      expect(seen).toHaveLength(1);
+      expect(seen[0]!.ready).toBe('http://localhost:8787');
+      expect(seen[0]!.cwd!.startsWith(join(s.tmp, `factory-run-${ID}-`))).toBe(true);
+      expect(seen[0]!.startedAt).toBeGreaterThanOrEqual(before);
+      expect(seen[0]!.exited!()).toBe(true);
+      expect(r.err).toContain('may still be running (node.exe 9)');
+      // git's removal failed: the folder is removed anyway and git forgets the worktree.
+      expect(s.worktrees()).toEqual([]);
+      expect(sh(s.work, 'git worktree list', s.env)).not.toContain('factory-run-');
+    }, 60_000);
+
     const SL_YAML = (y: string): string => `${AI_YAML(y)}  secondLook:\n    enabled: true\n`;
     const LEVEL_YAML = (y: string): string => `${AI_YAML(y)}  level: max\n  levels:\n    max:\n      model: claude-opus-5-5\n`;
     // The second look's run: the stub's case runs first and ends with exit, so it prints its own result line.
@@ -1465,6 +1496,23 @@ exit \${SL_EXIT:-0} ;; esac
       expect(r.out).toContain('The second look did not finish; every finding stands.');
       expect(committed(s).findings.map((f) => f.id)).toEqual(['f1']);
       expect('verdicts' in committed(s)).toBe(false);
+    }, 60_000);
+    it.each([['the reviewer', 1], ['the second look', 2]])('ai-review, second look on: Ctrl-C or SIGTERM during %s commits and pushes nothing (exit 130)', async (_what, at) => {
+      const s = scenario(`ai-second-look-signal-${at}`, SECOND_LOCAL + REVIEWER, { yaml: SL_YAML });
+      await verifiedBranch(s);
+      const tip = s.remoteTip(BR);
+      let runs = 0;
+      // The real stub runs; the run number `at` is then reported as signalled, though it ended with 0.
+      const spawnHarness: SpawnHarness = async (cmd, args, o) => {
+        const p = spawnSync(cmd, args, { cwd: o.cwd, env: o.env, encoding: 'utf8' });
+        return { exitCode: p.status ?? 1, stdout: p.stdout, timedOut: false, ...(++runs === at ? { signalled: true } : {}) };
+      };
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), { ...app([]), spawnHarness });
+      expect(r.code, r.err).toBe(130);
+      expect(r.err).toContain('nothing was pushed');
+      expect(runs).toBe(at);
+      expect(s.remoteTip(BR)).toBe(tip);
+      expect(sh(s.work, `git rev-parse ${BR}`, s.env)).toBe(tip);
     }, 60_000);
     it('ai-review, second look on: a change outside factory-work/ by the second look is the one tamper finding, with no verdicts', async () => {
       const s = scenario('ai-second-look-tamper', SECOND_LOCAL.replace('exit ', 'echo evil >> code.txt\nexit ') + REVIEWER, { yaml: SL_YAML });

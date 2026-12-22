@@ -1473,13 +1473,18 @@ describe('AI review in the workflow', () => {
     // against their merge base (checked for every config, and for the prelude): stack environments plus the CI model read at run time.
     // Re-pinned 2026-12-22 (merge of the client CI fixes, PR 25): PR 25 moved only the prelude's sha256; with it replaced, every
     // render and the prelude equal the word-level three-way merge of both sides' renders (checked for off, on, ci and stack.tools).
+    // Re-pinned 2026-12-22 (the trusted copy is checked before each use): tcli and extract_trusted moved the prelude's sha256, and a new
+    // copy is taken after the baseline tests, after the install and before the deploy; nothing else moved (render diff against main checked).
+    // Same date, after the independent review of that change: the deploy step stops with a comment when no new copy can be made, the install
+    // error message is shorter and the prelude's sha256 moved (tcli: a comment, and no output of the sum check). Only with second look on: its tools_dirty calls and new
+    // gh config folder. Only with a format command: a new copy after the format step.
     // Re-pinned 2026-12-22 (the Claude Code version is in the sign-in fingerprint): only FACTORY_SIGN_IN moved (claude-code; checked
     // by putting the old fingerprint back into the render, which gives the old hash).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '7aa07a2bb32bd925334b51d547951fea747fa196b9fc90269429973cf3da1d11'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'd6d0cf09f992481d83ab3c478c619257e0616741050a7afcb3cd53ebf89c9e25'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '2bdb47e59f7c659fd7e36899d1de53c60d1205be2583fb239c00c1fee44d599e'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '5e2c6965167091585560a667b62e71b7f2a74977ae23852cbe834bd9b0fa9f97'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '2a7cdcdc9365f4a356427527833620cdbe3f96639ee19e4facbd1366a21d7ca7'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'c856d673fa3372fef6c5025055fd40cda164c73ea4a4ed79976594b223674fa5'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1553,13 +1558,18 @@ describe('AI review in the workflow', () => {
     // against their merge base (checked for every config, and for the prelude): stack environments plus the CI model read at run time.
     // Re-pinned 2026-12-22 (merge of the client CI fixes, PR 25): PR 25 moved only the prelude's sha256; with it replaced, every
     // render and the prelude equal the word-level three-way merge of both sides' renders (checked for off, on, ci and stack.tools).
+    // Re-pinned 2026-12-22 (the trusted copy is checked before each use): tcli and extract_trusted moved the prelude's sha256, and a new
+    // copy is taken after the baseline tests, after the install and before the deploy; nothing else moved (render diff against main checked).
+    // Same date, after the independent review of that change: the deploy step stops with a comment when no new copy can be made, the install
+    // error message is shorter and the prelude's sha256 moved (tcli: a comment, and no output of the sum check). Only with second look on: its tools_dirty calls and new
+    // gh config folder. Only with a format command: a new copy after the format step.
     // Re-pinned 2026-12-22 (the Claude Code version is in the sign-in fingerprint): only FACTORY_SIGN_IN moved (claude-code; checked
     // by putting the old fingerprint back into the render, which gives the old hash).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '39ea63f532ec6df8aad948ff535aeea6741ba058dbc0d07f69f3e1ad690c1fa0'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '3f5c55dd346b6afc6b5b90e16ee2c3bafddb0e19e89c9f623d4f471076bf959c'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '51156fd0b6fd2e782a27420eec45a47ca133dbdca0be23611df961af5c46c83c'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '771a8cad18153b630a80504e29e35ddb61f6386938021db22f24636af534b509'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '4d7d30e08f6584357e0e96c25163ced283388be5e0d2f19b1962423da571ffd9'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '8fbbb7323be4a58872a40f0ae4c226a629621205990820fcde952a437f78a06e'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2062,10 +2072,10 @@ describe('off render pin (Batch B, network limits and client CI)', () => {
     ['copilot-licence', { ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot'],
   ];
   const PINNED: Record<string, string> = {
-    'anthropic-key': '98a0947136fe810ab7ac3cf27875134c4ca673ad500d8d9dfaaaaba9c622e7a3',
-    'claude-licence': 'c341433061e40afd5e859597673b2237cbb2df36a451f758bcb6f724c746562c',
-    'openrouter-key': '65a5f06185494c4977a1eb36878767d3b6746f56285af7363f56a33126a87aca',
-    'copilot-licence': '2b9750e9741c54f0cedc73f1d8a2dd00b06ec06f1c351041c6ed6f0366a974a6',
+    'anthropic-key': 'c5907017ae7c016189716d05e263aad239683cd50412a1bd3316fc0f3684e90f',
+    'claude-licence': 'f510e730d2f421d18088bcee1da0fb440c8375821f4ec511a4a8a107c8f53707',
+    'openrouter-key': '2925d5d15429ab6b2dfbf9bc0c6174b91c96c2a89a29082bad690b3a6e2756af',
+    'copilot-licence': '3785e6bcd90aa21375fb2da1373c7a4395151313dac63e9650d22b8d58bd8750',
   };
   const pinOf = (c: Record<string, unknown>, h: 'claude-code' | 'copilot'): string =>
     createHash('sha256').update(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h)).split(PRELUDE_SHA256).join('PRELUDE')).digest('hex');
@@ -2079,6 +2089,9 @@ describe('off render pin (Batch B, network limits and client CI)', () => {
   // Re-pinned 2026-12-21: the Claude Code pin moved to 2.1.354 (the claude-code values only; the only change in the render).
   // Re-pinned 2026-12-21 (failed re-read after the agent run): run_harness's lines after the run and the model read; all four.
   // Re-pinned 2026-12-22 (runs in cost.json): cost record takes --stage, and cost.json is one of TRUSTED_RECORDS; all four.
+  // Re-pinned 2026-12-22 (the trusted copy is checked before each use): a new copy is taken after the baseline tests, after the
+  // install and before the deploy (three added blocks, render diff against main checked); all four.
+  // Same date, after its independent review: the deploy step stops with a comment when no new copy can be made; all four.
   // Re-pinned 2026-12-22 (the Claude Code version is in the sign-in fingerprint): only FACTORY_SIGN_IN of the three claude-code
   // kinds moved (checked by putting the old fingerprint back into the render). copilot-licence did not move.
   it('off render, prelude hash aside, is the render before Batch B', () => {

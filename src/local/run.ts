@@ -53,6 +53,8 @@ import { readSpecText, reviewFactsText } from '../review/prompt-facts.js';
 import { readReplies, readReviewRecord } from '../review/records.js';
 import { localRunModel, reviewLevel } from '../review/level.js';
 import { candidatesFromRaw, SECOND_LOOK_INPUT, SECOND_LOOK_NOTE, SECOND_LOOK_SKILL, secondLookInput } from '../review/second-look.js';
+import { killTree, releaseChild, type AppContext } from '../stack/win-processes.js';
+import { removeRunFolder } from './remove-run-folder.js';
 import { appendReviewLog, installDeps, COMMAND_OUT, E2E_DIR, REVIEW_LOG_ENV, runCheck, startApp, stopApp } from '../review/e2e.js';
 import { isJiraChange, issueNumberOf } from '../change-id.js';
 import { jiraClient, JiraError, type JiraClient, type JiraClientOptions } from '../jira/client.js';
@@ -80,7 +82,7 @@ export interface RunOptions {
 }
 
 /** Runs the harness; after `timeoutMs` its whole process group is killed and `timedOut` is true. */
-export type SpawnHarness = (cmd: string, args: string[], o: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number; onLine?: (line: string) => void }) => Promise<{ exitCode: number; stdout: string; timedOut: boolean }>;
+export type SpawnHarness = (cmd: string, args: string[], o: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number; onLine?: (line: string) => void }) => Promise<{ exitCode: number; stdout: string; timedOut: boolean; signalled?: boolean }>;
 
 export interface RunDeps {
   /** With the relation reads and a REST issue comment (GhCliClient) items 5 and 8 work as in CI; a client without them reads no relations. */
@@ -97,8 +99,8 @@ export interface RunDeps {
   /** Starts the app before a local AI review (default: src/review/e2e.ts startApp). */
   startApp?: typeof startApp;
   installDeps?: typeof installDeps;
-  /** Stops it afterwards (default: stopApp). */
-  stopApp?: (pid: number) => void;
+  /** Stops it afterwards (default: stopApp); a returned line is printed as a warning. */
+  stopApp?: (pid: number, ctx: AppContext) => string | null | void;
   /** The Jira client of a Jira change (default: src/jira/client.ts jiraClient). */
   jira?: (o: JiraClientOptions) => JiraClient;
 }
@@ -165,33 +167,54 @@ function envRunner(env: NodeJS.ProcessEnv): CommandRunner {
     });
 }
 
+/** How long spawnStreaming waits on Windows, after a timeout or a signal, before it stops waiting for the output. */
+const FORCE_MS = 3000;
+
 /**
  * The harness streams to the terminal; its stdout is also kept, for the run's cost. With `onLine`, each complete stdout
  * line goes to it instead of the terminal as raw bytes (the caller shows what it wants of the line). It runs in its own process group
  * (so a timeout kills everything it started) with no stdin (the prompt is an argument); Ctrl-C and SIGTERM to this
- * command are passed on to that group.
+ * command are passed on to that group. On Windows each of these is one forced kill of the harness's process tree; a
+ * process that kill does not reach can hold the output open, so the result is then forced after FORCE_MS. After a
+ * signal the result says `signalled`, and the exit code on Windows is 130, whatever the harness ended with.
  */
 export const spawnStreaming: SpawnHarness = (cmd, args, o) =>
   new Promise((resolve) => {
     let stdout = '';
     let timedOut = false;
+    let signalled = false;
     let pending = '';
     const child = spawn(cmd, args, { cwd: o.cwd, env: o.env, stdio: ['ignore', 'pipe', 'inherit'], detached: true });
     const group = (sig: NodeJS.Signals): void => {
       try {
-        if (child.pid !== undefined) process.kill(-child.pid, sig);
+        killTree(child, sig);
       } catch {
         /* gone */
       }
     };
-    const onSignal = (sig: NodeJS.Signals): void => group(sig);
+    let forced: NodeJS.Timeout | undefined;
+    let settled = false;
+    const forceLater = (): void => {
+      if (process.platform !== 'win32' || settled) return;
+      forced ??= setTimeout(() => {
+        releaseChild(child);
+        done({ exitCode: child.exitCode ?? 1, stdout });
+      }, FORCE_MS);
+    };
+    const onSignal = (sig: NodeJS.Signals): void => {
+      signalled = true;
+      group(sig);
+      forceLater();
+    };
     process.on('SIGINT', onSignal);
     process.on('SIGTERM', onSignal);
     let hard: NodeJS.Timeout | undefined;
     const timer = setTimeout(() => {
       timedOut = true;
       group('SIGTERM');
-      hard = setTimeout(() => group('SIGKILL'), 5000);
+      // On Windows the first call is already a forced kill of the tree.
+      if (process.platform !== 'win32') hard = setTimeout(() => group('SIGKILL'), 5000);
+      forceLater();
     }, o.timeoutMs);
     // Decoded as a stream, so a character split across two chunks is not garbled.
     child.stdout.setEncoding('utf8');
@@ -207,14 +230,18 @@ export const spawnStreaming: SpawnHarness = (cmd, args, o) =>
       for (const l of lines) o.onLine(l);
     });
     const done = (r: { exitCode: number; stdout: string }): void => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
+      if (forced !== undefined) clearTimeout(forced);
       if (pending !== '') o.onLine?.(pending);
       process.off('SIGINT', onSignal);
       process.off('SIGTERM', onSignal);
       // Whatever the agent left running in its group goes too.
       group('SIGKILL');
       if (hard !== undefined) clearTimeout(hard);
-      resolve({ ...r, timedOut });
+      // On Windows the harness may have ended with 0 before the signal's kill: an aborted run must not go on to push.
+      resolve({ ...r, ...(signalled && process.platform === 'win32' ? { exitCode: 130 } : {}), timedOut, ...(signalled ? { signalled } : {}) });
     };
     child.on('error', (e) => done({ exitCode: 127, stdout: `spawn failed: ${e.message}` }));
     child.on('close', (code) => done({ exitCode: code ?? 1, stdout }));
@@ -549,6 +576,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
   let git: Git | null = null;
   let snap: GitSnapshot | null = null;
   let unlock: (() => void) | null = null;
+  let runTmp = '';
   // B1: a /factory command this run claimed, and whether it was answered (a claimed command that fails says so once).
   let claim: { pr: number; kind: CommandNoteKind; id: number } | null = null;
   let claimDone = false;
@@ -670,6 +698,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       if (!behind) throw new Stop(`your local branch ${branch} has commits not on GitHub; push or delete it first`);
     }
     const tmp = (d.tmpdir ?? osTmpdir)();
+    runTmp = tmp;
     const path = join(tmp, `factory-run-${id}-${now().getTime().toString(36)}${randomBytes(4).toString('hex')}`);
     try {
       await g(['worktree', 'add', '--quiet', '-B', branch, path, start]);
@@ -1026,10 +1055,18 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     const onLine = streamHandler(adapter, out, { line: (t) => progress?.line(t) });
     let startFinding: object | null = null;
     let appPid: number | null = null;
+    let appStartedAt = 0;
+    let appExited: (() => boolean) | undefined;
+    const stopStarted = (pid: number): void => {
+      const stop = d.stopApp ?? ((p: number, c: AppContext) => stopApp(p, 5000, c));
+      const left = stop(pid, { cwd: path, startedAt: appStartedAt, ...(e2e?.ready === undefined ? {} : { ready: e2e.ready }), ...(appExited === undefined ? {} : { exited: appExited }) });
+      if (left) err(left);
+    };
     let result: Awaited<ReturnType<SpawnHarness>>;
     // The second look (local): its verdicts and its cost; its own result never reaches the Stop below.
     let verdicts: unknown[] | undefined;
     let secondRun: { costUsd: number | null } | null = null;
+    let secondSignalled = false;
     try {
       if (reviewing) {
         unlock = makeReadOnly(path, REVIEW_READ_ONLY);
@@ -1037,9 +1074,16 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         // credential), as the workflow's review e2e start / command; a failure to start is a finding, not a stop.
         if (installFinding !== null) startFinding = installFinding;
         else if (e2e?.start !== undefined && e2e.ready !== undefined) {
-          const app = await (d.startApp ?? startApp)({ cmd: e2e.start, ready: e2e.ready, timeoutMs: e2e.readyTimeoutSeconds * 1000, cwd: path, env, onSpawn: () => out(`Starting the app: ${e2e.start}`) });
-          if (app.ok) appPid = app.pid;
-          else {
+          appStartedAt = Date.now();
+          const onSpawn = (): void => {
+            appStartedAt = Date.now(); // the port was just found free
+            out(`Starting the app: ${e2e.start}`);
+          };
+          const app = await (d.startApp ?? startApp)({ cmd: e2e.start, ready: e2e.ready, timeoutMs: e2e.readyTimeoutSeconds * 1000, cwd: path, env, onSpawn });
+          if (app.ok) {
+            appPid = app.pid;
+            appExited = app.exited;
+          } else {
             startFinding = app.finding;
             if (app.portInUse === true) writeFileSync(`${reviewLog}.blocked`, 'port in use\n');
             out('The app did not start; that is recorded as a high finding.');
@@ -1063,10 +1107,10 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         if (facts !== '') h = buildCommand(`${prompt} ${facts}`);
       }
       result = await (d.spawnHarness ?? spawnStreaming)(h.command, h.args, { cwd: path, env: harnessEnv, timeoutMs: minutes * 60_000, ...(onLine === undefined ? {} : { onLine }) });
-      if (reviewing && config.aiReview.secondLook?.enabled === true && !result.timedOut && result.exitCode === 0 && !adapter.parseRun(result.stdout).isError) {
+      if (reviewing && config.aiReview.secondLook?.enabled === true && !result.signalled && !result.timedOut && result.exitCode === 0 && !adapter.parseRun(result.stdout).isError) {
         // Still under the read-only lock: the app is stopped once, here (the finally does not stop it again).
         if (appPid !== null) {
-          (d.stopApp ?? stopApp)(appPid);
+          stopStarted(appPid);
           appPid = null;
         }
         const snapshot = snapshotReviewOutputs(path);
@@ -1093,6 +1137,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
             delete slEnv['FACTORY_PLAYWRIGHT_DIR'];
             // Its stream goes through the same handler (readable lines, not raw stream-json); the verdicts are read from its stdout and its file only.
             const second = await (d.spawnHarness ?? spawnStreaming)(sh.command, sh.args, { cwd: path, env: slEnv, timeoutMs: 600_000, ...(onLine === undefined ? {} : { onLine }) });
+            secondSignalled = second.signalled === true;
             const sr = adapter.parseRun(second.stdout);
             secondRun = { costUsd: adapter.costReporting ? sr.costUsd : null };
             if (second.exitCode !== 0 || second.timedOut || sr.isError) out('The second look did not finish; every finding stands.');
@@ -1103,14 +1148,17 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         }
       }
     } finally {
-      if (appPid !== null) (d.stopApp ?? stopApp)(appPid);
+      if (appPid !== null) stopStarted(appPid);
       unlock?.();
     }
     const kept = `the worktree is kept at ${path}`;
-    if (result.timedOut) {
+    // After Ctrl-C or SIGTERM nothing is committed or pushed, however the agent ended.
+    const signalled = result.signalled === true || secondSignalled;
+    if (signalled || result.timedOut) {
       out(`The worktree is kept at ${path}.`);
       const hooks = changedHooks(commonDir!, hooksBefore);
       if (hooks.length > 0) out(`The agent changed the hooks or info files of your git directory (${hooks.join(', ')}); inspect them before your next git command.`);
+      if (signalled) throw new Stop('the run was interrupted (Ctrl-C or SIGTERM); nothing was pushed', 130);
       throw new Stop(`the agent did not finish within ${minutes} minutes; nothing was pushed`);
     }
 
@@ -1275,7 +1323,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
   } finally {
     unlock?.();
     if (worktree !== null && !keepWorktree && git !== null) {
-      await git(['worktree', 'remove', '--force', worktree]).catch(() => undefined);
+      await removeRunFolder({ git, path: worktree, tmp: runTmp, warn: err });
     }
     if (snap !== null) disposeSnapshot(snap);
   }

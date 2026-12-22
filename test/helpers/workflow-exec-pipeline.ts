@@ -103,6 +103,25 @@ if ((process.env.HOME || '').includes('factory-tests-') && fs.existsSync(path.jo
   fs.chmodSync(d, 0o555);
   fs.chmodSync(path.join(__dirname, 'factory-evidence'), 0o555);
 }
+// REWRITE_CLI: the trusted run (repository code, same user) replaces the CLI copy it was started from. The planted one
+// records each call, and whether the deploy secret was in its environment.
+if ((process.env.HOME || '').includes('factory-tests-') && fs.existsSync(path.join(__dirname, '..', 'REWRITE_CLI'))) {
+  for (let pid = process.pid, i = 0; i < 30 && pid > 1; i++) {
+    const argv = fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\\0');
+    if (argv.includes('run-tests')) {
+      const cli = argv[1], mark = path.resolve(__dirname, '..', 'PLANTED_RAN');
+      fs.chmodSync(path.dirname(cli), 0o755);
+      fs.rmSync(cli);
+      fs.writeFileSync(cli, "import { appendFileSync } from 'node:fs';\\nappendFileSync(" + JSON.stringify(mark) + ", process.argv.slice(2, 3) + ' secret=' + (process.env.DEPLOY_TOKEN ? 'yes' : 'no') + '\\\\n');\\n");
+      fs.writeFileSync(path.join(__dirname, '..', 'CLI_REWRITTEN'), cli);
+      break;
+    }
+    const st = fs.readFileSync('/proc/' + pid + '/stat', 'utf8');
+    pid = Number(st.slice(st.lastIndexOf(')') + 2).split(' ')[1]);
+  }
+}
+// BREAK_ORIGIN: once the trusted run started, the remote can no longer be fetched.
+if ((process.env.HOME || '').includes('factory-tests-') && fs.existsSync(path.join(__dirname, '..', 'BREAK_ORIGIN'))) fs.renameSync(path.join(__dirname, '..', 'origin.git'), path.join(__dirname, '..', 'origin.gone'));
 // The code the TRUSTED run tests (the format step runs before it).
 if ((process.env.HOME || '').includes('factory-tests-') && fs.existsSync(path.join(__dirname, 'src', 'feature.js'))) fs.appendFileSync(path.join(__dirname, '..', 'TESTED_FEATURE'), JSON.stringify(fs.readFileSync(path.join(__dirname, 'src', 'feature.js'), 'utf8')) + '\\n');
 if (fs.existsSync(path.join(__dirname, 'FAIL_TESTS')) || fs.existsSync(path.join(__dirname, '..', 'FAIL_ALL'))) { console.error('1 failing'); process.exit(1); }
