@@ -129,8 +129,7 @@ describe('factory: help and version', () => {
       expect(r.code).toBe(0);
       expect(commandLines(r.out), argv.join()).toEqual(['setup', 'check', 'settings', 'update', 'run']);
       expect(r.out).toMatch(/^ {2}setup .*\(not available yet; until then, in a clone: factory install --target \. --harness claude-code --client <name> --owner @<you>\)$/m);
-      expect(r.out).toMatch(/^ {2}update .*\(not available yet; until then, in a clone: factory install --target \.\)$/m);
-      for (const name of ['check', 'settings', 'run']) expect(r.out).not.toMatch(new RegExp(`^ {2}${name} .*not available`, 'm'));
+      for (const name of ['check', 'settings', 'update', 'run']) expect(r.out).not.toMatch(new RegExp(`^ {2}${name} .*not available`, 'm'));
       expect(r.out).not.toContain('evidence write');
     }
   });
@@ -145,7 +144,7 @@ describe('factory: help and version', () => {
   });
 
   it('a command that is not built yet, or no command at all, is wrong use', async () => {
-    for (const argv of [['setup'], ['update'], ['nothing'], ['--nothing']]) {
+    for (const argv of [['setup'], ['nothing'], ['--nothing']]) {
       const r = await member(argv);
       expect(r.code, argv.join()).toBe(2);
       expect(r.err, argv.join()).toMatch(argv[0]!.startsWith('-') || argv[0] === 'nothing' ? /usage/ : /not available yet/);
@@ -153,9 +152,8 @@ describe('factory: help and version', () => {
     expect(main).not.toHaveBeenCalled();
   });
 
-  it('setup and update say what to do until then', async () => {
+  it('setup says what to do until then', async () => {
     expect((await member(['setup'])).err).toBe('factory setup is not available yet; until then, in a clone: factory install --target . --harness claude-code --client <name> --owner @<you>\n');
-    expect((await member(['update'])).err).toBe('factory update is not available yet; until then, in a clone: factory install --target .\n');
   });
 });
 

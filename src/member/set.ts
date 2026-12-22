@@ -5,23 +5,21 @@ import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { parse as parseYaml } from 'yaml';
-import { PRELUDE_PATH } from '../ci/script.js';
 import type { FullRunner } from '../cli/runner.js';
 import { plain, shellArg, shownProblem, shownWritten } from '../cli/settings.js';
-import { modelWarnings, validateConfigProblems } from '../cli/stage.js';
-import { ConfigError, parseConfig } from '../config/load.js';
+import { modelWarnings } from '../cli/stage.js';
 import { factoryConfigSchema, REVIEWER_HARNESSES, type FactoryConfig, type Harness, type Tier } from '../config/schema.js';
 import { compareVersions, getAdapter } from '../harness/index.js';
-import { installFactory, type InstallResult } from '../install/install.js';
 import { localRunModel, runModel } from '../review/level.js';
 import type { Setting } from '../settings/catalog.js';
 import { SETTINGS } from '../settings/catalog.js';
 import { catalogEntry, EditError, getSetting, readValue, segmentsOf, setSetting, unsetSetting, type Segment } from '../settings/edit.js';
 import { FACTORY_VERSION } from '../version.js';
-import { CLI_PATH, MANIFEST, manifestOf, ownCli, ownCliHash, WORKFLOW } from './check.js';
-import { findProject, ProjectError, trustedFile, validRepo, type Project } from './project.js';
-import { cloneDefault, git, needWorkflowScope, propose, type Clone } from './propose.js';
+import { MANIFEST, manifestOf, ownCli, ownCliHash } from './check.js';
+import { findProject, ProjectError, trustedFile, validRepo, WrongUse, type Project } from './project.js';
+import { cloneDefault, needWorkflowScope, openPull, propose } from './propose.js';
 import { runRelease } from './release.js';
+import { checkReplace, code, cut, diffOf, fenced, judge, openChanges, render, shownLines, yamlOf } from './rewrite.js';
 
 /** The first release with `settings set` and `update`. */
 export const FIRST_WITH_COMMANDS = '1.2.0';
@@ -39,11 +37,6 @@ export const V1_1_0 = {
     ci.waitMinutes jira.site jira.cloudId jira.people.<name> jira.blocksLinkType branchUpdate.auto telemetry.optIn
     thirdParty[].name thirdParty[].version thirdParty[].license thirdParty[].reviewedAt thirdParty[].source`.split(/\s+/),
 };
-/** An edited one of these would leave the workflow and the tool not matching, which stops every run. */
-const GUARDED = [WORKFLOW, PRELUDE_PATH, CLI_PATH];
-/** Where the factory's own files are: what `--replace` may name. */
-const FACTORY_FILES = /^\.(claude|agents|github|factory)\//;
-const MAX_DIFF = 60;
 const MAX_TITLE = 200;
 /** A value on the terminal and in the pull request: whole, unless it is huge. */
 const MAX_SHOWN = 4000;
@@ -51,9 +44,6 @@ const MAX_SHOWN = 4000;
 const MAX_BODY = 65_000;
 
 export const SET_USAGE = 'usage: factory settings set <name> <value> [<name> <value> ...] | unset <name> ... [--repo <owner>/<name>] [--dry-run] [--replace <file>]';
-
-/** Wrong use of the command: exit 2. */
-export class WrongUse extends ProjectError {}
 
 export interface Deps {
   cwd: string;
@@ -112,9 +102,7 @@ function parseArgs(argv: string[], unset: boolean): Args {
     } else words.push(a);
   }
   if (words.length === 0) throw new WrongUse(SET_USAGE);
-  for (const file of out.replace) {
-    if (!GUARDED.includes(file) && (!FACTORY_FILES.test(file) || file.split('/').includes('..'))) throw new WrongUse(`--replace takes one of ${GUARDED.join(', ')}, or another factory file that a warning names`);
-  }
+  checkReplace(out.replace);
   for (let i = 0; i < words.length; i += unset ? 1 : 2) {
     const name = words[i]!;
     const typed = unset ? undefined : words[i + 1];
@@ -148,26 +136,6 @@ function apply(text: string, changes: Change[]): string {
   } catch (e) {
     if (e instanceof EditError) throw new ProjectError(e.message);
     throw e;
-  }
-}
-
-function yamlOf(text: string): unknown {
-  try {
-    return parseYaml(text) as unknown;
-  } catch {
-    // The parser quotes the file's text, which may hold a secret.
-    throw new ProjectError('factory.yaml is not valid YAML: correct it by hand');
-  }
-}
-
-/** The config, when the schema takes it, and what validate-config says against it. */
-function judge(text: string, now: Date, pin: string | undefined): { cfg?: FactoryConfig; problems: string[] } {
-  try {
-    const cfg = parseConfig(text, 'factory.yaml');
-    return { cfg, problems: validateConfigProblems(cfg, now, pin) };
-  } catch (e) {
-    if (!(e instanceof ConfigError)) throw e;
-    return { problems: e.message.split('\n').slice(1).map((l) => l.replace(/^\s*-\s*/, '')) };
   }
 }
 
@@ -319,81 +287,15 @@ async function plan(p: Project, a: Args, d: Deps, now: Date): Promise<Plan | { r
   return { render, text, before, after, warnings: next.cfg === undefined ? [] : modelWarnings(next.cfg), reach };
 }
 
-/** The lines of a diff, with no password and no control character. */
-const shownLines = (diff: string): string[] => diff.replace(/\n$/, '').split('\n').map((l) => shownProblem(l));
-
-/** git's diff of what is not committed, of the files given. */
-async function diffOf(c: Clone, files: string[], run: FullRunner): Promise<string> {
-  // A file that is new is in the diff only when git knows of it.
-  await git(run, c.dir, ['add', '-f', '-N', '--', ...files]);
-  return (await git(run, c.dir, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--', ...files])).stdout;
-}
-
-/** The installer's warnings speak of its own `--force`, which this command does not have. */
-const forThisCommand = (warning: string): string =>
-  warning.replace(/^([^:]+)(: .*)re-run with --force to overwrite$/s, '$1$2run this again with --replace $1 to overwrite it');
-
-/** Writes the workflow and the other factory files again; the files that changed. */
-async function render(c: Clone, a: Args, d: Deps, now: Date, old: string): Promise<{ files: string[]; warnings: string[] }> {
-  const install = (replace: string[]): InstallResult => {
-    const cli = d.cli ?? ownCli();
-    try {
-      return installFactory({ target: c.dir, replace, now, ...(cli === undefined ? {} : { cliPath: cli }), ...(d.registry === undefined ? {} : { registryPath: d.registry }) });
-    } catch (e) {
-      const why = (e as Error).message.split('\n').map((l) => l.trim()).join(' ');
-      // A release older than 180 days refuses to install.
-      throw new ProjectError(why.startsWith('third-party registry check failed') ? `your factory ${FACTORY_VERSION} is too old to write the workflow: run \`factory update\` (${why})` : why);
-    }
-  };
-  const first = install(a.replace);
-  const installed = new Set([...first.written, ...first.unchanged, ...first.skipped]);
-  const unknown = a.replace.find((f) => !installed.has(f));
-  if (unknown !== undefined) throw new WrongUse(`--replace ${shownProblem(unknown)}: the factory writes no such file here, so nothing was changed`);
-  const edited = first.skipped.filter((f) => GUARDED.includes(f));
-  if (edited.length > 0) {
-    // With the old factory.yaml, so the diff holds what was edited by hand and not what the setting changes.
-    writeFileSync(join(c.dir, 'factory.yaml'), old);
-    install([...a.replace, ...edited]);
-    const lines = shownLines(await diffOf(c, edited, d.run));
-    const cut = lines.length > MAX_DIFF ? [`(${lines.length - MAX_DIFF} more lines)`] : [];
-    process.stderr.write(`${[...lines.slice(0, MAX_DIFF).map((l) => l.slice(0, 200)), ...cut].join('\n')}\n`);
-    throw new ProjectError(`${edited.join(', ')}: edited by hand, so this change would leave the workflow and the tool not matching, and nothing was changed. To overwrite, run again with ${edited.map((f) => `--replace ${f}`).join(' ')}`);
-  }
-  // What a rewrite takes away from the workflow, and the files that were left alone.
-  const warnings = first.warnings.filter((w) => w.startsWith(`${WORKFLOW}: `) || first.skipped.some((f) => w.startsWith(`${f}: `)));
-  return { files: first.written, warnings: warnings.map(forThisCommand) };
-}
-
 // ---------- the pull request ----------
-
-const fenceFor = (s: string, least: number): string => '`'.repeat(Math.max(least, ...[...s.matchAll(/`+/g)].map((m) => m[0].length + 1)));
-/** A code span that `s`, one line, cannot leave. */
-function code(s: string): string {
-  const fence = fenceFor(s, 1);
-  const pad = s.startsWith('`') || s.endsWith('`') ? ' ' : '';
-  return `${fence}${pad}${s}${pad}${fence}`;
-}
 
 const valueOf = (data: unknown, name: string, max = MAX_SHOWN): string => {
   const v = getSetting(data, segmentsOf(name)!);
   return v === undefined ? 'not set' : shownWritten(v, max);
 };
 
-/** Whether changes are being built; undefined when GitHub does not say. */
-async function openChanges(p: Project, run: FullRunner): Promise<boolean | undefined> {
-  const r = await run('gh', ['api', `repos/${p.repo}/pulls?state=open&per_page=100`]);
-  try {
-    const pulls = JSON.parse(r.stdout) as { head?: { ref?: unknown } }[];
-    return r.exitCode === 0 ? pulls.some((x) => String(x.head?.ref).startsWith('factory/')) : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-const cut = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 3)}...` : s);
-
 /** The text of the pull request: names, values and warnings are cut further until GitHub takes it. */
-function body(a: Args, pl: Plan, files: string[], warnings: string[], open: boolean | undefined): string {
+function body(a: Args, pl: Plan, files: string[], warnings: string[], open: number | undefined): string {
   for (let max = MAX_SHOWN; max >= 100; max = Math.floor(max / 2)) {
     const text = bodyOf(a, pl, files, warnings, open, max);
     if (text.length <= MAX_BODY) return text;
@@ -401,7 +303,7 @@ function body(a: Args, pl: Plan, files: string[], warnings: string[], open: bool
   throw new ProjectError('too many settings for one pull request: change fewer at once');
 }
 
-function bodyOf(a: Args, pl: Plan, files: string[], warnings: string[], open: boolean | undefined, max: number): string {
+function bodyOf(a: Args, pl: Plan, files: string[], warnings: string[], open: number | undefined, max: number): string {
   const named = (c: Change): string => code(cut(plain(c.name), max));
   const unsafe = a.changes.filter((c) => c.entry.safe !== true);
   const lines = unsafe.length === 0 ? [] : [`**This can lower a protection:** ${unsafe.map(named).join(', ')}`, ''];
@@ -413,11 +315,10 @@ function bodyOf(a: Args, pl: Plan, files: string[], warnings: string[], open: bo
   lines.push('', pl.render
     ? `The workflow and the factory files were written again with factory ${FACTORY_VERSION}. Files in this pull request: ${files.map(code).join(', ')}.`
     : 'The workflow was not written again: this change needs only `factory.yaml`.');
-  if (pl.render && open !== false) lines.push('', `${open === true ? 'Factory changes are open' : 'If factory changes are open'}: after you merge this, update their branches from the default branch.`);
+  if (pl.render && open !== 0) lines.push('', `${open === undefined ? 'If factory changes are open' : 'Factory changes are open'}: after you merge this, update their branches from the default branch.`);
   if (warnings.length > 0) {
     const text = cut(warnings.map(shownProblem).join('\n'), max * 4);
-    const fence = fenceFor(text, 3);
-    lines.push('', 'Warnings:', '', fence, text, fence);
+    lines.push('', 'Warnings:', '', ...fenced(text));
   }
   return lines.join('\n');
 }
@@ -431,14 +332,6 @@ function titleOf(verb: string, names: string[]): string {
   const first = plain(names[0]!);
   const room = MAX_TITLE - head.length - more.length;
   return `${head}${first.length > room ? `${first.slice(0, room - 3)}...` : first}${more}`;
-}
-
-/** The open pull request of this branch, if there is one. */
-async function existing(p: Project, branch: string, run: FullRunner): Promise<{ number: number; url: string } | undefined> {
-  const r = await run('gh', ['api', `repos/${p.repo}/pulls?state=open&head=${p.repo.split('/')[0]}:${branch}`]);
-  if (r.exitCode !== 0) throw new ProjectError(`could not read the pull requests of ${p.repo}`);
-  const [pull] = JSON.parse(r.stdout) as { number: number; html_url: string }[];
-  return pull === undefined ? undefined : { number: pull.number, url: plain(pull.html_url) };
 }
 
 const say = (line: string): boolean => process.stdout.write(`${line}\n`);
@@ -460,7 +353,7 @@ export async function changeSettings(argv: string[], unset: boolean, d: Deps, no
     const id = createHash('sha256').update(JSON.stringify([p.sha, a.changes.map((c) => [c.name, c.typed ?? null])])).digest('hex').slice(0, 8);
     const branch = `factory-settings/${slug(names)}-${id}`;
     if (!a.dryRun) {
-      const pull = await existing(p, branch, d.run);
+      const pull = await openPull(p, branch, d.run);
       if (pull !== undefined) {
         say(`Pull request #${pull.number} is already open for this change: ${pull.url}`);
         return 0;
@@ -474,7 +367,10 @@ export async function changeSettings(argv: string[], unset: boolean, d: Deps, no
       if (!lstatSync(config).isFile()) throw new ProjectError('factory.yaml is a link, which is not followed');
       const old = readFileSync(config, 'utf8');
       writeFileSync(config, apply(old, a.changes));
-      const rendered = pl.render ? await render(c, a, d, now, old) : { files: [], warnings: [] };
+      // The diff of a hand-edited file is made with the old factory.yaml: it holds the edits, not what the setting changes.
+      const rendered = pl.render
+        ? await render(c, a.replace, d, now, { verb: 'change', tooOld: `your factory ${FACTORY_VERSION} is too old to write the workflow: run \`factory update\``, beforeDiff: () => writeFileSync(config, old) })
+        : { files: [], warnings: [] };
       const files = [...new Set(['factory.yaml', ...rendered.files])];
       const warnings = [...pl.warnings, ...rendered.warnings];
       for (const x of a.changes) say(`${plain(x.name)}: ${valueOf(pl.before, x.name)} -> ${valueOf(pl.after, x.name)}`);

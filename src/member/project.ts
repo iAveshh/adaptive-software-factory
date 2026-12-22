@@ -18,6 +18,9 @@ export class ProjectError extends Error {
   }
 }
 
+/** Wrong use of a command: exit 2. */
+export class WrongUse extends ProjectError {}
+
 const REPO = /^[\w.-]+\/[\w.-]+$/;
 export const validRepo = (s: string): boolean => REPO.test(s) && !s.split('/').some((p) => p === '.' || p === '..');
 const OBJECT_ID = /^[0-9a-f]{40,64}$/;

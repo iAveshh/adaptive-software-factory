@@ -26,7 +26,7 @@ export const CLI_PATH = '.factory/factory.mjs';
 export const WORKFLOW = '.github/workflows/factory.yml';
 export const RELEASES = 'https://github.com/iAveshh/adaptive-software-factory/releases/download';
 const REINSTALL = 'in a clone of the project: factory install --target . (then commit what it changes)';
-const INSTALL = 'in a clone of the project: factory install --target . --harness claude-code --client <name> --owner @<you>';
+export const INSTALL = 'in a clone of the project: factory install --target . --harness claude-code --client <name> --owner @<you>';
 const ANOTHER = 'your factory is another version';
 const OTHER_VERSION = `${ANOTHER} than the project's`;
 /** Requests for files that run at the same time. */

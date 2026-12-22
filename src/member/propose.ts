@@ -63,6 +63,14 @@ export async function needWorkflowScope(run: FullRunner): Promise<void> {
   if (scopes !== undefined && !scopes.split(',').some((s) => s.trim() === 'workflow')) throw new ProjectError(WORKFLOW_ADVICE);
 }
 
+/** The open pull request of this branch, if there is one. */
+export async function openPull(p: Project, branch: string, run: FullRunner): Promise<{ number: number; url: string } | undefined> {
+  const r = await run('gh', ['api', `repos/${p.repo}/pulls?state=open&head=${p.repo.split('/')[0]}:${branch}`]);
+  if (r.exitCode !== 0) throw new ProjectError(`could not read the pull requests of ${p.repo}`);
+  const [pull] = JSON.parse(r.stdout) as { number: number; html_url: string }[];
+  return pull === undefined ? undefined : { number: pull.number, url: plain(pull.html_url) };
+}
+
 /** The name and e-mail of the member's checkout, for the commit. */
 async function identity(p: Project, run: FullRunner): Promise<{ config: string[]; env: Record<string, undefined> }> {
   const config: string[] = [];

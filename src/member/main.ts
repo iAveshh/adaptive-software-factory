@@ -11,17 +11,17 @@ import { SUBCOMMANDS } from '../cli/subcommands.js';
 import { FACTORY_VERSION } from '../version.js';
 import { CLI_PATH, exitCode, inspect, render } from './check.js';
 import { start } from './release.js';
-import { changeSettings, WrongUse, type Deps } from './set.js';
-import { checkoutRoot, checkDefaultBranch, findProject, originRepo, ProjectError, trustedFile, validRepo, type Runner } from './project.js';
+import { changeSettings, type Deps } from './set.js';
+import { update, UPDATE_USAGE, type UpdateDeps } from './update.js';
+import { checkoutRoot, checkDefaultBranch, findProject, originRepo, ProjectError, trustedFile, validRepo, WrongUse, type Runner } from './project.js';
 
-const notYet = (instead: string): string => `not available yet; until then, in a clone: factory install --target .${instead}`;
 /** What to do while a command is not built. */
-const NOT_YET: Record<string, string> = { setup: notYet(' --harness claude-code --client <name> --owner @<you>'), update: notYet('') };
+const NOT_YET: Record<string, string> = { setup: 'not available yet; until then, in a clone: factory install --target . --harness claude-code --client <name> --owner @<you>' };
 const COMMANDS: [string, string][] = [
   ['setup', `set up the factory in a project (${NOT_YET['setup']})`],
   ['check', 'list what is missing or wrong in a project, and the fix'],
   ['settings', "show the settings of the project's factory.yaml, or change one (settings set, settings unset)"],
-  ['update', `update the factory in a project (${NOT_YET['update']})`],
+  ['update', 'move a project to a newer factory version, with a pull request'],
   ['run', 'run the next stage of a change on this computer'],
 ];
 
@@ -92,7 +92,7 @@ async function check(argv: string[], cwd: string, run: Runner): Promise<number |
   return exitCode(lines);
 }
 
-export async function memberMain(argv: string[], deps: Partial<Omit<Deps, 'run'>> & { run?: Runner; settingsRun?: FullRunner } = {}): Promise<number> {
+export async function memberMain(argv: string[], deps: Partial<Omit<Deps, 'run'>> & Pick<UpdateDeps, 'ask'> & { run?: Runner; settingsRun?: FullRunner } = {}): Promise<number> {
   const run = deps.run ?? spawnRunner;
   const cwd = deps.cwd ?? process.cwd();
   const [command, ...rest] = argv;
@@ -118,6 +118,7 @@ export async function memberMain(argv: string[], deps: Partial<Omit<Deps, 'run'>
       return await changeSettings(rest.slice(1), rest[0] === 'unset', { ...deps, cwd, run: deps.settingsRun ?? fullRunner });
     }
     if (command === 'settings') return await settings(argv, cwd, run);
+    if (command === 'update') return await update(rest, cwd, deps.settingsRun ?? fullRunner, deps) ?? usage(UPDATE_USAGE);
     if (Object.hasOwn(NOT_YET, command)) return usage(`factory ${command} is ${NOT_YET[command]!}`);
     if (SUBCOMMANDS.some((s) => s.split(' ').every((part, i) => argv[i] === part))) return await main(argv);
     return usage('usage: factory <command> [options]; factory --help lists the commands');
