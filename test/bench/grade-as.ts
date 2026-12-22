@@ -2,7 +2,7 @@
 // stay with the runner's user. Test support, never bundled. The launcher is `bench-as.sh` of factory-bench (allow-list
 // environment, no secret); this file only builds the `sudo` calls and never gives the account the results folder.
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
-import { renameSync, writeFileSync } from 'node:fs';
+import { renameSync, rmSync, writeFileSync } from 'node:fs';
 import type { GradeAs } from './grade.js';
 
 export type Spawn = (file: string, args: string[], opts: { env?: NodeJS.ProcessEnv; encoding: 'utf8'; maxBuffer: number }) => SpawnSyncReturns<string>;
@@ -57,7 +57,9 @@ export function sudoGradeAs(o: {
     network(on) {
       if (!o.listFile) return;
       const tmpFile = `${o.listFile}.tmp`;
-      writeFileSync(tmpFile, `${JSON.stringify({ phase: 'bench', mode: 'enforce', hosts: on ? o.hosts ?? [] : [] })}\n`);
+      // Made anew: a file or link already there is removed, never written through.
+      rmSync(tmpFile, { force: true });
+      writeFileSync(tmpFile, `${JSON.stringify({ phase: 'bench', mode: 'enforce', hosts: on ? o.hosts ?? [] : [] })}\n`, { flag: 'wx' });
       renameSync(tmpFile, o.listFile);
     },
   };

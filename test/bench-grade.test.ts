@@ -1,11 +1,11 @@
 // Rows T4 and T6 (the offline parts) and the pieces under them: grade, gradeStage, selfcheck, the hidden-file refusal.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { grade, gradeStage, gradeRoot, hiddenLeftBehind, parseTicketMeta, type TicketMeta } from './bench/grade.js';
-import { selfcheck } from './bench/selfcheck.js';
+import { grade, gradeStage, gradeRoot, hiddenLeftBehind, parseTestCount, parseTicketMeta, type TicketMeta } from './bench/grade.js';
+import { exposures, selfcheck } from './bench/selfcheck.js';
 import { runTrial, type TrialRun } from './bench/trial.js';
 import { CLAUDE, factoryYaml, root, usePipelineBundle } from './helpers/workflow-exec-pipeline.js';
 
@@ -114,6 +114,14 @@ describe('grade', { timeout: 300_000 }, () => {
     expect(good).toMatchObject({ format: true, pass: true });
     const bad = grade({ tipDir: patched(s, { 'src/greet.js': `  ${SOLUTION}` }), hiddenDir: hidden(), seedDir: s, ticket: meta() });
     expect(bad).toMatchObject({ format: false, pass: false });
+  });
+  it('the format check sees the tip as delivered: an unformatted test file the tip added fails it', () => {
+    const s = seed();
+    const pkg = JSON.parse(readFileSync(join(s, 'package.json'), 'utf8'));
+    pkg.scripts['format:check'] = 'node -e "const fs=require(\'fs\');process.exit(fs.readdirSync(\'test\').some(f=>fs.readFileSync(\'test/\'+f,\'utf8\').includes(\'\\t\'))?1:0)"';
+    put(s, 'package.json', JSON.stringify(pkg));
+    const tip = patched(s, { 'src/greet.js': SOLUTION, 'test/new.test.js': '\tprocess.exit(0);\n' });
+    expect(grade({ tipDir: tip, hiddenDir: hidden(), seedDir: s, ticket: meta() })).toMatchObject({ hidden: true, seedTests: true, format: false, pass: false });
   });
   it('the hidden files and the model key are not where the seed\'s tests run, and the work folder is gone afterwards', () => {
     const s = seed();
@@ -267,6 +275,28 @@ describe('grade: a symlink in the tip', { timeout: 300_000 }, () => {
   });
 });
 
+describe('grade: links the tip\'s code plants while it runs', { timeout: 300_000 }, () => {
+  it('no write of the grader follows a link planted at a work-folder path (copies, npm config)', () => {
+    const s = seed();
+    const pkg = JSON.parse(readFileSync(join(s, 'package.json'), 'utf8')) as { scripts: Record<string, string> };
+    pkg.scripts['format:check'] = 'node -e 0';
+    put(s, 'package.json', JSON.stringify(pkg));
+    const victim = tmp();
+    put(victim, 'npmrc', 'keep=1\n');
+    const dirs = ['seed-run', 'format-run'];
+    for (const d of dirs) put(victim, `${d}/keep`, 'keep');
+    // The tip's code, loaded by the hidden check: links at every name, in the folders above the one it runs in.
+    const plant = `const fs = require('fs');
+for (const up of ['..', '../..']) for (const [name, to] of ${JSON.stringify([...dirs.map((d) => [d, join(victim, d)]), ['empty-npmrc', join(victim, 'npmrc')]])}) {
+  try { const p = require('path').resolve(up, name); fs.rmSync(p, { recursive: true, force: true }); fs.symlinkSync(to, p); } catch {}
+}
+`;
+    grade({ tipDir: patched(s, { 'src/greet.js': plant + SOLUTION }), hiddenDir: hidden(), seedDir: s, ticket: meta() });
+    for (const d of dirs) expect(readdirSync(join(victim, d)), d).toEqual(['keep']);
+    expect(readFileSync(join(victim, 'npmrc'), 'utf8')).toBe('keep=1\n');
+  });
+});
+
 describe('grade: helper modules a mustChange test file imports', { timeout: 300_000 }, () => {
   it('a helper under test/ that a kept mustChange file imports (also through another helper) is kept; an unimported test file is still removed', () => {
     const s = seed();
@@ -408,6 +438,12 @@ describe('gradeStage (row T6, the offline part)', { timeout: 600_000 }, () => {
   });
 });
 
+describe('parseTestCount', () => {
+  it('reads a coloured summary line (vitest colours its output when CI is set)', () => {
+    expect(parseTestCount('\x1b[2m      Tests \x1b[22m \x1b[1m\x1b[32m279 passed\x1b[39m\x1b[22m\x1b[90m (279)\x1b[39m\n')).toBe(279);
+  });
+});
+
 describe('selfcheck (row T4, the offline part)', { timeout: 300_000 }, () => {
   /** A set of one ticket: its seed fails, its reference patch passes. */
   function set(): { dir: string; s: string } {
@@ -438,6 +474,18 @@ describe('selfcheck (row T4, the offline part)', { timeout: 300_000 }, () => {
     cpSync(join(dir, 'reference', 'g1.patch'), join(s, 'notes.txt'));
     expect(selfcheck(dir)[0]!.leak.sort()).toEqual(['notes.txt', 'test/copy.js']);
   });
+  it('another seed that already holds the solution (in part of a file) is a leak, unless exposed.json declares it', () => {
+    const { dir } = set();
+    const solution = "exports.shoutLoudly = (n) => ('hi ' + n).toUpperCase();\nexports.whisperQuietly = (n) => ('hi ' + n).toLowerCase();\n";
+    put(dir, 'reference/g1.patch', `--- a/src/greet.js\n+++ b/src/greet.js\n@@ -1 +1,3 @@\n exports.greet = (n) => 'hi ' + n;\n${solution.replace(/^(?=.)/gm, '+')}`);
+    put(dir, 'seeds/other/src/greet.js', `// later code\n${solution}exports.extra = 1;\n`);
+    expect(selfcheck(dir)[0]!.leak).toEqual(['seeds/other/src/greet.js']);
+    put(dir, 'exposed.json', JSON.stringify({ g1: ['other'] }));
+    expect(selfcheck(dir)[0]!.leak).toEqual([]);
+    // In the ticket's own seed it is never excused.
+    put(dir, 'seeds/g/src/greet.js', `exports.greet = (n) => 'hi ' + n;\n${solution}`);
+    expect(selfcheck(dir)[0]!.leak).toEqual(['src/greet.js']);
+  });
   it('a reference patch that does not apply, or a ticket whose seed already passes, shows in the flags', () => {
     const { dir } = set();
     put(dir, 'reference/g1.patch', 'not a patch\n');
@@ -445,5 +493,12 @@ describe('selfcheck (row T4, the offline part)', { timeout: 300_000 }, () => {
     const d2 = set();
     put(d2.dir, 'seeds/g/src/greet.js', SOLUTION);
     expect(selfcheck(d2.dir)[0]).toMatchObject({ seedFails: false });
+  });
+});
+
+const REAL = process.env['BENCH_SET'] ?? '/home/user/factory-bench';
+describe.skipIf(!existsSync(join(REAL, 'exposed.json')))('the bench set: exposed.json', () => {
+  it('declares exactly the seeds that hold another ticket\'s solution', () => {
+    expect(exposures(REAL)).toEqual(JSON.parse(readFileSync(join(REAL, 'exposed.json'), 'utf8')));
   });
 });

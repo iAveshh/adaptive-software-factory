@@ -29,6 +29,15 @@ describe.skipIf(!present)('bench.yml', () => {
     for (const j of Object.values(wf.jobs)) expect(j.permissions).toEqual({ contents: 'read' });
   });
 
+  it('both jobs install pnpm (a runner image has none; the trial-app seeds need it) before any account or firewall rule', () => {
+    const { wf } = load();
+    for (const [n, j] of Object.entries(wf.jobs)) {
+      const at = j.steps.findIndex((s) => /npm install -g "?pnpm@10\.\d+\.\d+/.test(s.run ?? ''));
+      expect(at, n).toBeGreaterThanOrEqual(0);
+      expect(at, n).toBeLessThan(j.steps.findIndex((s) => /^Account bench-/.test(s.name ?? '')));
+    }
+  });
+
   it('is started by hand with the inputs and a stub input that defaults to true', () => {
     const { wf } = load();
     expect(Object.keys(wf.on)).toEqual(['workflow_dispatch']);
@@ -37,15 +46,22 @@ describe.skipIf(!present)('bench.yml', () => {
     expect(inputs['stub']!.default).toBe(true);
   });
 
-  it('job run checks out neither hidden/ nor reference/ (sparse list), job grade does', () => {
+  it('job run checks out neither hidden/ nor reference/, and only the requested tickets\' seeds; job grade does check them out', () => {
     const { wf } = load();
     const run = checkouts(wf.jobs['run']!);
-    expect(run).toHaveLength(1);
-    const list = String(run[0]!.with?.['sparse-checkout'] ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
-    expect(list.length).toBeGreaterThan(0);
-    expect(list).toEqual(expect.arrayContaining(['/tickets/', '/seeds/', '/VERSION']));
-    for (const l of list) expect(l, l).not.toMatch(/hidden|reference/);
-    expect(run[0]!.with?.['sparse-checkout-cone-mode']).toBe(false);
+    expect(run).toHaveLength(2);
+    const list = (s: Step): string[] => String(s.with?.['sparse-checkout'] ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+    // First: what picks the seeds, no seed. Second: the list the pick step printed, nothing else.
+    expect(list(run[0]!)).toEqual(['/tickets/', '/exposed.json', '/.github/']);
+    expect(run[0]!.with?.['path']).toBe('pick');
+    expect(list(run[1]!)).toEqual(['${{ steps.pick.outputs.sparse }}']);
+    for (const c of run) expect(c.with?.['sparse-checkout-cone-mode']).toBe(false);
+    const steps = wf.jobs['run']!.steps;
+    const pick = steps.find((s) => s.name === 'Pick the requested tickets and seeds')!;
+    expect(pick.run).toContain('bench-pick.sh');
+    expect(pick.run).toMatch(/rm -rf "\$GITHUB_WORKSPACE\/pick"/);
+    expect(steps.indexOf(run[0]!)).toBeLessThan(steps.indexOf(pick));
+    expect(steps.indexOf(pick)).toBeLessThan(steps.indexOf(run[1]!));
     const grade = String(checkouts(wf.jobs['grade']!)[0]!.with?.['sparse-checkout'] ?? '');
     expect(grade).toMatch(/\/hidden\//);
     expect(grade).toMatch(/\/reference\//);
@@ -53,10 +69,28 @@ describe.skipIf(!present)('bench.yml', () => {
     for (const st of wf.jobs['run']!.steps) expect(st.run ?? '', st.name).not.toMatch(/\b(cp|mv|rsync|tar)\b[^\n]*(hidden|reference)/);
   });
 
+  it('bench-pick.sh lists only the requested tickets and seeds, and refuses a dispatch whose seeds hold a requested solution', () => {
+    const set = join(dirname(FILE), '..', '..');
+    const pick = (ids: string) => bash(`bash "${join(GH, '..', 'bench-pick.sh')}" "${set}" "${ids}"`);
+    const ok = pick('1,2,4');
+    expect(ok.status, ok.out + ok.err).toBe(0);
+    const lines = ok.out.trim().split('\n');
+    expect(lines.filter((l) => l.startsWith('/seeds/')).sort()).toEqual(['/seeds/pastebin-4/', '/seeds/todo-api/']);
+    expect(lines.filter((l) => l.startsWith('/tickets/')).sort()).toEqual(['/tickets/1.md', '/tickets/2.md', '/tickets/4.md']);
+    expect(lines.join('\n')).not.toMatch(/hidden|reference/);
+    for (const ids of ['4,5', '10,4', '5,10', '1,4,10']) {
+      const r = pick(ids);
+      expect(r.status, ids).not.toBe(0);
+      expect(r.out + r.err, ids).toMatch(/::error::.*separate dispatch/);
+    }
+    expect(pick('99').status).not.toBe(0);
+    expect(pick('../x').status).not.toBe(0);
+  });
+
   it('every checkout has persist-credentials: false', () => {
     const { wf } = load();
     const all = Object.values(wf.jobs).flatMap(checkouts);
-    expect(all).toHaveLength(2);
+    expect(all).toHaveLength(3);
     for (const c of all) expect(c.with?.['persist-credentials']).toBe(false);
   });
 
