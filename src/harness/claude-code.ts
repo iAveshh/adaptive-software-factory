@@ -20,15 +20,12 @@ export const CLAUDE_CODE_VERSION = '2.1.354';
 const MIN_VERSION = '2.1.300';
 
 /**
- * How every run waits for the Claude API. Measured on 2.1.354 against a stand-in API: a request kept open with pings but never
- * answered is dropped after 600 s, and after 300 s with the byte watchdog off. With it off, a request with no reply at all is
- * repeated every API_TIMEOUT_MS up to the retry limit, instead of failing after one retry.
- * A local run keeps the member's own values of these (someone behind a slow proxy).
+ * The reviewer's limit on one answer. The model sometimes writes an answer without end: at Claude Code's own limit (128000
+ * tokens per request, 2.1.354 with claude-sonnet-5-6) that takes about 9.5 minutes, and a second one used up the review's 20
+ * (run 51189009755). At 32000 it ends after about 140 s with stop_reason max_tokens, Claude Code tells the model to go on and
+ * the review finishes. 130 whole reviews of the bench used 2,500 to 6,500 output tokens each, so the cap leaves room.
  */
-export const API_WAIT_ENV: Readonly<Record<string, string>> = {
-  CLAUDE_ENABLE_BYTE_WATCHDOG: '0',
-  API_TIMEOUT_MS: '180000',
-};
+export const REVIEW_MAX_OUTPUT_TOKENS = '32000';
 
 /**
  * Shell line failing the job when `claude --version` is below the minimum. A small inline numeric compare in
@@ -204,8 +201,9 @@ export const claudeCodeAdapter: HarnessAdapter = {
     // (their allow rules and hooks), and no MCP server (none is given). Both flags are in `claude --help` of 2.1.319.
     if (opts.local) args.push('--setting-sources', 'project', '--strict-mcp-config');
     // The documented switches for the same: no /loop or cron, no background tasks.
-    const env: Record<string, string> = { CLAUDE_CODE_DISABLE_CRON: '1', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1', ...API_WAIT_ENV };
+    const env: Record<string, string> = { CLAUDE_CODE_DISABLE_CRON: '1', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' };
     if (!opts.advisorEnabled) env['CLAUDE_CODE_DISABLE_ADVISOR_TOOL'] = '1';
+    if (opts.reviewer) env['CLAUDE_CODE_MAX_OUTPUT_TOKENS'] = REVIEW_MAX_OUTPUT_TOKENS;
     return { command: 'claude', args, env };
   },
 

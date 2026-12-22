@@ -18,7 +18,6 @@ import { requiredGates, type Stage } from '../gates/gates.js';
 import { WORKFLOW_BOT, type ChecksClient, type CommandRunner, type LocalGithubClient } from '../github/client.js';
 import { changedComment, changeSummary, deliveredStop, parentUnreadStop, readTicket, recordHasParent, snapshotRecord, TICKET_HEADER, ticketFile, ticketName, type TicketSnapshot } from '../github/ticket.js';
 import { compareVersions, getAdapter, localVersionOk, REVIEWER_HARNESSES } from '../harness/index.js';
-import { API_WAIT_ENV } from '../harness/claude-code.js';
 import { modelNeeds } from '../harness/model-needs.js';
 import type { HarnessAdapter } from '../harness/types.js';
 import { cleanLine, createProgressWriter, pruneProgress } from './progress.js';
@@ -1022,9 +1021,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     const hrg: RunGit = ((r: RunGit): RunGit => (args) => r([...hardArgs, ...args]))(spawnGit(snap.env, path));
     git = ((r: Git): Git => (args) => r([...hardArgs, ...args]))(gitIn(top, snap.baseEnv));
     const reviewLog = `${path}.review-log.jsonl`;
-    // The member's own waits for the Claude API win over the factory's (a slow proxy); the rest of the harness env wins.
-    const ownWaits = Object.fromEntries(Object.keys(API_WAIT_ENV).flatMap((k) => (env[k] === undefined ? [] : [[k, env[k]]])));
-    const harnessEnv: NodeJS.ProcessEnv = { ...env, ...h.env, ...ownWaits, FACTORY_CHANGE_ID: id, FACTORY_STAGE: stage };
+    const harnessEnv: NodeJS.ProcessEnv = { ...env, ...h.env, FACTORY_CHANGE_ID: id, FACTORY_STAGE: stage };
     // The member's Jira credentials never reach the agent either.
     for (const k of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN', 'JIRA_API_TOKEN', 'JIRA_EMAIL']) delete harnessEnv[k];
     if (reviewing) {

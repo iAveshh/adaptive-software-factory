@@ -6,6 +6,8 @@ import { loadCoreBundle } from '../src/harness/bundle.js';
 import { getAdapter, compareVersions, localVersionOk } from '../src/harness/index.js';
 import { FACTORY_CLI } from '../src/harness/claude-code.js';
 import { factoryConfigSchema } from '../src/config/schema.js';
+import { REVIEW_MAX_OUTPUT_TOKENS } from '../src/harness/claude-code.js';
+import type { HeadlessOpts } from '../src/harness/types.js';
 
 const coreDir = new URL('./fixtures/core-mini', import.meta.url).pathname;
 const fx = (n: string) => readFileSync(new URL(`./fixtures/${n}`, import.meta.url), 'utf8');
@@ -18,9 +20,7 @@ const config = factoryConfigSchema.parse({
 });
 const adapter = getAdapter('claude-code');
 
-/** The waits for an answer of the Claude API, in milliseconds. */
-const API_WAITS = { CLAUDE_ENABLE_BYTE_WATCHDOG: '0', API_TIMEOUT_MS: '180000' };
-const NO_WAIT = { CLAUDE_CODE_DISABLE_CRON: '1', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1', ...API_WAITS };
+const NO_WAIT = { CLAUDE_CODE_DISABLE_CRON: '1', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' };
 
 describe('loadCoreBundle', () => {
   it('reads sorted skills, agents and AGENTS.md', () => {
@@ -122,11 +122,13 @@ describe('headless', () => {
     for (const t of ['ScheduleWakeup', 'CronCreate', 'Monitor']) expect(denied, t).toContain(t);
     expect(denied, 'the reviewer is a subagent').not.toContain('Agent');
   });
-  it('every run gets the same waits for the Claude API: in CI, in a local run and for the reviewer', () => {
-    for (const extra of [{}, { local: true }, { reviewer: { browser: false } }]) {
-      const r = adapter.headless('p', { cwd: '/x', advisorEnabled: true, ...extra });
-      expect(r.env, JSON.stringify(extra)).toEqual(NO_WAIT);
+  it('only the reviewer\'s run has a smaller limit on one answer', () => {
+    const env = (extra: Partial<HeadlessOpts>) => adapter.headless('p', { cwd: '/x', advisorEnabled: true, ...extra }).env;
+    for (const local of [false, true]) {
+      expect(env({ local, reviewer: { browser: false } })).toEqual({ ...NO_WAIT, CLAUDE_CODE_MAX_OUTPUT_TOKENS: '32000' });
+      expect(env({ local })).toEqual(NO_WAIT);
     }
+    expect(REVIEW_MAX_OUTPUT_TOKENS).toBe('32000');
   });
   it('overrides and advisor off', () => {
     const r = adapter.headless('p', { cwd: '/x', advisorEnabled: false, maxTurns: 5, maxBudgetUsd: 2 });

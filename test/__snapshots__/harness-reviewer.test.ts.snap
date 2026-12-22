@@ -20,10 +20,8 @@ exports[`without reviewer the headless args are unchanged > claude-code advisor 
   ],
   "command": "claude",
   "env": {
-    "API_TIMEOUT_MS": "180000",
     "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
     "CLAUDE_CODE_DISABLE_CRON": "1",
-    "CLAUDE_ENABLE_BYTE_WATCHDOG": "0",
   },
 }
 `;
@@ -48,11 +46,9 @@ exports[`without reviewer the headless args are unchanged > claude-code ci 1`] =
   ],
   "command": "claude",
   "env": {
-    "API_TIMEOUT_MS": "180000",
     "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1",
     "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
     "CLAUDE_CODE_DISABLE_CRON": "1",
-    "CLAUDE_ENABLE_BYTE_WATCHDOG": "0",
   },
 }
 `;
@@ -83,11 +79,9 @@ exports[`without reviewer the headless args are unchanged > claude-code local 1`
   ],
   "command": "claude",
   "env": {
-    "API_TIMEOUT_MS": "180000",
     "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1",
     "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
     "CLAUDE_CODE_DISABLE_CRON": "1",
-    "CLAUDE_ENABLE_BYTE_WATCHDOG": "0",
   },
 }
 `;
