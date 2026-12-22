@@ -17,7 +17,7 @@ useWorkflowExecBundle();
  */
 function fakeNetTools(bin: string, work: string, withCwd: boolean): void {
   const rec = withCwd ? 'echo "sudo cwd=$PWD $*" >> "$LOG"' : 'echo "sudo $*" >> "$LOG"';
-  writeFileSync(join(bin, 'sudo'), `#!/bin/bash\n${rec}\ncase " $* " in *" \${FAKE_FAIL:-@@@} "*) exit 1 ;; esac\nif [ "$1 $2 $3 $4" = "-n -u factory-code --" ]; then case "$5" in sh | mkdir | tar) shift 4; exec "$@" ;; esac; fi\nif [ "$1 $2" = "-n find" ]; then shift 2; PATH="$(dirname "$0")/x:$PATH" exec find "$@"; fi\nif [ "$1 $2" = "-n crontab" ] && [ -n "\${FAKE_CRON:-}" ]; then echo "* * * * * job"; fi\nif [ "$1 $2" = "-n atq" ] && [ -n "\${FAKE_AT:-}" ]; then printf '3\\tMon Dec 21 10:00:00 2026 a factory-code\\n'; fi\nexit 0\n`);
+  writeFileSync(join(bin, 'sudo'), `#!/bin/bash\n${rec}\ncase " $* " in *" \${FAKE_FAIL:-@@@} "*) exit 1 ;; esac\ncase "$*" in *FXDONE*) echo FXDONE; exit 0 ;; esac\nif [ "$1 $2 $3 $4" = "-n -u factory-code --" ]; then case "$5" in sh | mkdir | tar) shift 4; exec "$@" ;; esac; fi\nif [ "$1 $2" = "-n find" ]; then shift 2; PATH="$(dirname "$0")/x:$PATH" exec find "$@"; fi\nif [ "$1 $2" = "-n crontab" ] && [ -n "\${FAKE_CRON:-}" ]; then echo "* * * * * job"; fi\nif [ "$1 $2" = "-n atq" ] && [ -n "\${FAKE_AT:-}" ]; then printf '3\\tMon Dec 21 10:00:00 2026 a factory-code\\n'; fi\nexit 0\n`);
   const tool = `#!/bin/bash
 n="$(basename "$0")"; pre=(); own=""
 while [ $# -gt 0 ] && [ "$1" != -- ]; do pre+=("$1"); shift; done
@@ -286,7 +286,8 @@ ${body}
     }
     expect(c.filter((l) => / useradd /.test(l))).toHaveLength(2);
     // Only /home/runner is opened, and only for execute.
-    expect(c.filter((l) => / chmod /.test(l) && !/ 700 /.test(l))).toEqual([`sudo cwd=${b.work} -n chmod o+x /home/runner`]);
+    // (the find of net_lock_tools and what it starts are net-tools.test.ts's)
+    expect(c.filter((l) => / chmod /.test(l) && !/ 700 |^exec | -n find /.test(l))).toEqual([`sudo cwd=${b.work} -n chmod o+x /home/runner`]);
     for (const ipt of ['iptables', 'ip6tables']) {
       const mine = c.filter((l) => new RegExp(` -n ${ipt} `).test(l));
       expect(mine.some((l) => / --uid-owner factory-code -o lo -j ACCEPT/.test(l)), ipt).toBe(true);

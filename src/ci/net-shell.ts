@@ -483,6 +483,80 @@ net_close() {
     if [ -d "$RUNNER_TEMP/$d" ]; then chmod 700 "$RUNNER_TEMP/$d" || return 1; fi
   done
 }
+# Tools are run by name later: as factory-agent (with the job token and the model key), as the runner's user (the review,
+# the deploy command with its secrets) and by the screenshot driver. A hosted runner's tool cache is world-writable, so
+# code of the pull request could put or swap a git, sh or claude there. Before any such code runs, group and other lose
+# write on every folder of the PATHs those use, on the install around each bin folder, on what their links lead to, and
+# on the folders above (not a sticky one). What they could write gets the runner's user as owner, so later steps still
+# can. Checked as both accounts; anything still writable is a failure.
+# The folders, ':'-separated: this step's PATH, the trusted and the stack PATH, the declared tools, the trusted programs.
+net_tool_folders() {
+  local t
+  printf '%s' "$PATH:\${FACTORY_TRUSTED_PATH:-}:\${FACTORY_STACK_PATH:-}:\${FACTORY_TOOL_DIRS:-}"
+  for t in "\${FACTORY_GH:-}" "\${FACTORY_GIT:-}" "\${FACTORY_NODE:-}"; do [ -z "$t" ] || printf ':%s' "\${t%/*}"; done
+}
+# Into net_lock_tools' "tree": folder $1 (resolved). For a bin folder also the install around it (lib, node_modules,
+# site-packages); where that is a system folder, only its global npm packages.
+net_lock_tree() {
+  tree[$1]=1
+  case "\${1##*/}" in bin | sbin) ;; *) return 0 ;; esac
+  local up="\${1%/*}"
+  case "\${up:-/}" in
+    / | /usr | /usr/local | /opt | "\${HOME:-/}" | "$NET_RHOME" | "$RUNNER_TEMP") if [ -d "$up/lib/node_modules" ]; then tree[$up/lib/node_modules]=1; fi ;;
+    *) tree[$up]=1 ;;
+  esac
+}
+net_lock_tools() {
+  local -A one=() tree=() seen=()
+  local list d r l t p n me a out
+  local dirs=() links=() queue=() fresh=() there=()
+  IFS=: read -r -a list <<< "$(net_tool_folders)"
+  for d in "\${list[@]}"; do
+    [ -n "$d" ] || continue
+    [[ "$d" == /* ]] || { echo "::error::a folder on the PATH is not absolute: $d"; return 1; }
+    queue+=("$d")
+    if [ -d "$d" ]; then dirs+=("$d"); fi
+  done
+  [ "\${#dirs[@]}" -gt 0 ] || { echo "::error::no tool folder was found on the PATH"; return 1; }
+  while IFS= read -r -d '' r; do net_lock_tree "$r"; done < <(readlink -f -z -- "\${dirs[@]}")
+  while IFS= read -r -d '' l; do links+=("$l"); done < <(find -P "\${!tree[@]}" -maxdepth 1 -type l -print0)
+  queue+=("\${links[@]}")
+  # Every path on the way: each folder above, and for each link among them where it points, until nothing is new.
+  # (find takes many at once, so this stays a few processes; a missing path is only an error it prints.)
+  for ((n = 0; n < 40; n++)); do
+    fresh=()
+    for p in "\${queue[@]}"; do
+      while [ -n "$p" ] && [ -z "\${seen[$p]:-}" ]; do seen[$p]=1; fresh+=("$p"); p="\${p%/*}"; done
+    done
+    queue=()
+    [ "\${#fresh[@]}" -gt 0 ] || break
+    while IFS= read -r -d '' l && IFS= read -r -d '' t; do
+      [[ "$t" == /* ]] || t="\${l%/*}/$t"
+      queue+=("$t")
+    done < <(find -P "\${fresh[@]}" -maxdepth 0 -type l -printf '%p\\0%l\\0' 2> /dev/null)
+  done
+  for p in "\${!seen[@]}"; do if [ -e "$p" ]; then there+=("$p"); fi; done
+  one[/]=1
+  while IFS= read -r -d '' r; do one[$r]=1; done < <(readlink -f -z -- "\${there[@]}")
+  # A program a link leads to in another bin folder: the install around it too.
+  if [ "\${#links[@]}" -gt 0 ]; then
+    while IFS= read -r -d '' r; do
+      p="\${r%/*}"
+      if [ -f "$r" ]; then case "\${p##*/}" in bin | sbin) net_lock_tree "$p" ;; esac; fi
+    done < <(readlink -e -z -- "\${links[@]}")
+  fi
+  [ "\${#tree[@]}" -gt 0 ] || { echo "::error::no tool folder was found on the PATH"; return 1; }
+  me="$(id -un)"
+  sudo -n find -P "\${!one[@]}" -maxdepth 0 ! -type l -perm /022 ! \\( -type d -perm -1000 \\) -exec chown -h -- "$me" {} \\; -exec chmod go-w -- {} \\; || return 1
+  sudo -n find -P "\${!tree[@]}" -xdev ! -type l -perm /022 -exec chown -h -- "$me" {} + -exec chmod go-w -- {} + || return 1
+  # As each account (-writable asks access(2), as test -w does, so ACLs count). FXDONE: the check itself ran.
+  for a in factory-code factory-agent; do
+    out="$(sudo -n -u "$a" -- sh -c 'find -P "$@" -maxdepth 0 ! -type l ! \\( -type d -perm -1000 \\) -writable -print 2> /dev/null; echo FXDONE' sh "\${!one[@]}")" || return 1
+    [ "$out" = FXDONE ] || { echo "::error::the account $a can still write a folder or file of the tools: $(head -n 5 <<< "$out" | tr '\\n' ' ')"; return 1; }
+    out="$(sudo -n -u "$a" -- sh -c 'find -P "$@" -xdev ! -type l -writable -print 2> /dev/null | head -n 5; echo FXDONE' sh "\${!tree[@]}")" || return 1
+    [ "$out" = FXDONE ] || { echo "::error::the account $a can still write a folder or file of the tools: $(tr '\\n' ' ' <<< "$out")"; return 1; }
+  done
+}
 net_setup_run() {
   local m="$1" u h hosts
   mkdir -p -- "$NETD" && chmod 755 "$NETD" || return 1
@@ -504,6 +578,8 @@ net_setup_run() {
   done
   # The one grant the accounts need to reach the work tree and the tools (N4); execute only, nothing readable.
   sudo -n chmod o+x "$NET_RHOME" || return 1
+  # Before any code of the pull request runs.
+  net_lock_tools || return 1
   net_close || return 1
   net_rules iptables "$m" || return 1
   net_rules ip6tables "$m" || return 1

@@ -50,7 +50,8 @@ function box(name: string): Box {
   writeFileSync(join(work, 'src/a.txt'), 'a\n');
   sh(work, 'git add -A && git commit -qm init && git push -q origin main && git fetch -q origin && git switch -q -c factory/issue-1');
   const fake = (f: string, text: string): void => { writeFileSync(join(bin, f), text); chmodSync(join(bin, f), 0o755); };
-  fake('sudo', '#!/bin/bash\nexit 0\n');
+  // FXDONE: the set-up's check that the accounts can write no tool (net-tools.test.ts runs it for real).
+  fake('sudo', '#!/bin/bash\ncase "$*" in *FXDONE*) echo FXDONE ;; esac\nexit 0\n');
   fake('pgrep', '#!/bin/bash\nexit 1\n');
   fake('setfacl', '#!/bin/bash\nexit 0\n');
   fake('gh', '#!/bin/bash\nexit 0\n');

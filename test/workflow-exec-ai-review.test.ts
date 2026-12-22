@@ -131,6 +131,7 @@ exec node -e 'require("http").createServer((q,r)=>r.end("served-by-hostile-app")
       sh(s.work, 'git switch -q main && git fetch -q origin && git branch -f factory/issue-1 origin/factory/issue-1 && git switch -q factory/issue-1 && git merge -q --no-edit main && git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1');
       writeFileSync(join(s.dir, 'bin/sudo'), `#!/bin/bash
 [ "$1" = -n ] && shift
+case "$*" in *FXDONE*) echo FXDONE; exit 0 ;; esac
 case "$1" in
   pkill)
     if [ "$3" = -s ]; then pkill "$2" -s "$4"; else for p in $(cat ${s.dir}/sessions 2> /dev/null); do pkill "$2" -s "$p"; done; fi

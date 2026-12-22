@@ -214,6 +214,8 @@ export function runScreenshot(o: { url: string; origin: string; n: number; playw
   if (proxy !== undefined && !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(proxy)) throw new ReviewHttpRefused('FACTORY_REVIEW_PROXY must be http://127.0.0.1:<port>');
   const { command, args } = screenshotArgv({ ...o, proxy });
   const env: Record<string, string> = { ...minimalEnv(parent['HOME'] ?? tmpdir(), parent), TMPDIR: tmpdir() };
+  // The trusted PATH, never the reviewer's stack PATH (package and tool folders).
+  if (parent['FACTORY_TRUSTED_PATH']) env['PATH'] = parent['FACTORY_TRUSTED_PATH'];
   if (parent['PLAYWRIGHT_BROWSERS_PATH']) env['PLAYWRIGHT_BROWSERS_PATH'] = parent['PLAYWRIGHT_BROWSERS_PATH'];
   const sp = o.spawnImpl ?? (nodeSpawn as unknown as SpawnLike);
   return new Promise((resolve) => {

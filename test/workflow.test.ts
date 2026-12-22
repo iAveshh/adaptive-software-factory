@@ -1456,11 +1456,13 @@ describe('AI review in the workflow', () => {
     // for byte main's; against this branch's renders only main's Claude Code pin and allowed-tool path differ.
     // Re-pinned 2026-12-22 (main PRs 21-32 merged into the network limits branch): with the prelude's sha256 masked, these renders
     // are byte for byte main's (checked for these six configs and for one with stack.tools, ci, the second look and the app).
+    // Tool folders closed to the accounts (2026-12-22): re-pinned because the shared prelude learned net_lock_tools; only the
+    // prelude's sha256 differs in an off render (checked by diff).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'b1ad870754a6cc989cc5721ce0e8673d48484f6b205a5b92023c65fc67f27977'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'a7b493d1ddfdf6257e827a73be2d5faef97f2d5699c6286b80db162530cfbcaa'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '2a0420ed0d9615912289a5d0fcc4cb7c628fb73a5f7dbc8de855861b19d5fed7'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'e9ffa0b52c181b18f2879842b6f14b3e662f8cd6f1e5f4a12075524c918aae43'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'ee7c4206b646a173f916fe9233fc69d3977c431811b44ad6ff3683067a802786'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'ee1b1f78c8bf5271b9d9440711b02e645ecf72f5fb70a34d50a007c6b56fcc4b'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1548,11 +1550,13 @@ describe('AI review in the workflow', () => {
     // Checked before re-pinning: with the prelude's sha256 masked, all six renders are byte for byte those of the commit before.
     // Re-pinned 2026-12-22 (main PRs 21-32 merged into the network limits branch): with the prelude's sha256 masked, these renders
     // are byte for byte main's (checked for these six configs and for one with stack.tools, ci, the second look and the app).
+    // Tool folders closed to the accounts (2026-12-22): re-pinned because the shared prelude learned net_lock_tools; only the
+    // prelude's sha256 differs in an off render (checked by diff).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'aa18f5e74385db3fac4942befcf33d486cf66e05ef8a2e4216de461ef68d7b24'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'fe460eceb7f60c6ecc1c9f8c01755ae65455ada1e1e16e7ff8824331b0ce4c2b'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '983e99b75b088e0dc6061a4d1df04a704dfacfec626405a4910d2a37cf0f3276'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'c89d58e26fa3dd17472accfe0bdac671247b0a00144d66f3a263f80a54e47f63'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '8ccd7e0b2d6ce9cfb9932c0a0849d9ac41fe69569d5ce502dd2637192af731e4'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '173e1be71cc38943891f04228322950fbb2dc5b0df7a67a606d18ba63834b702'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);

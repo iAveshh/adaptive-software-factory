@@ -159,6 +159,13 @@ describe('screenshot driver', () => {
     expect(calls[0]!.opts.shell).toBe(false);
     for (const k of ['GH_TOKEN', 'ANTHROPIC_API_KEY', 'NODE_OPTIONS']) expect(Object.keys(calls[0]!.opts.env)).not.toContain(k);
   });
+
+  it('gives the driver the trusted PATH, not the reviewer stack PATH', async () => {
+    let path = '';
+    const spawnImpl: SpawnLike = (_c, _a, opts) => { path = opts.env['PATH'] ?? ''; return stubChild(0); };
+    await runScreenshot({ url: 'http://localhost:8787/x', origin: ORIGIN, n: 1, playwrightDir: '/opt/pw', cwd: '/w', secrets: [], spawnImpl, parentEnv: { PATH: '/stack/bin:/usr/bin', FACTORY_TRUSTED_PATH: '/usr/bin:/bin', HOME: '/h' } });
+    expect(path).toBe('/usr/bin:/bin');
+  });
 });
 
 describe('the browser under the network limit (H8)', () => {
