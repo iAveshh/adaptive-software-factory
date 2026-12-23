@@ -172,7 +172,7 @@ export function resolveEnvironments(env: EnvironmentsConfig, src: PackSource, pr
   return { services: services.sort(byId), steps: steps.sort(byId), vars: sortedKeys(vars), images: [...images].sort() };
 }
 
-/** Images of resources written in factory.yaml itself (no pack file needed): for validate-config. */
+/** Images of resources written in zforge.yaml itself (no pack file needed): for validate-config. */
 export function configImages(env: EnvironmentsConfig | undefined): string[] {
   if (env === undefined) return [];
   const found = Object.values(env.resources).map((r) => r.local['image']).filter((i): i is string => typeof i === 'string');

@@ -1,4 +1,4 @@
-// What the parts of `factory setup` share: its flags, what it was started with and what it has written so far.
+// What the parts of `zforge setup` share: its flags, what it was started with and what it has written so far.
 import { parseArgs } from 'node:util';
 import type { FullRunner, OnTerminal } from '../../cli/runner.js';
 import type { InstallOptions } from '../../install/install.js';
@@ -6,11 +6,11 @@ import { SETUP_BRANCH as BRANCH } from '../check.js';
 import type { Project } from '../project.js';
 import { atStop } from '../temp.js';
 
-export const SETUP_USAGE = `usage: factory setup [--repo <owner>/<name>] [--client <name>] [--test <command>] [--install <command|none>] [--build <command|none>] [--agents <key|licence|local>]
+export const SETUP_USAGE = `usage: zforge setup [--repo <owner>/<name>] [--client <name>] [--test <command>] [--install <command|none>] [--build <command|none>] [--agents <key|licence|local>]
   [--deploy <command|none>] [--environment <name>] [--deploy-approval <environment|label>] [--deploy-secret <NAME>]... [--owner <@owner>] [--reviewer <login>]... [--high-risk <path|none>]... [--yes] [--yes-github] [--dry-run]`;
 
 export interface SetupDeps {
-  /** For tests only: where the clone comes from, the factory.mjs and the registry an install takes. */
+  /** For tests only: where the clone comes from, the zforge.mjs and the registry an install takes. */
   host?: string;
   cli?: string;
   registry?: string;
@@ -24,14 +24,14 @@ export interface SetupDeps {
 export type Answers = NonNullable<InstallOptions['answers']>;
 export type Runs = Answers['runs'];
 
-export const TITLE = 'factory: set up';
-export const NOTE = '`factory setup` wrote this.';
-export const FORM = '.github/ISSUE_TEMPLATE/factory-change.yml';
+export const TITLE = 'zforge: set up';
+export const NOTE = '`zforge setup` wrote this.';
+export const FORM = '.github/ISSUE_TEMPLATE/zforge-change.yml';
 export const KEY_PAGE = 'https://console.anthropic.com/settings/keys';
 /** GitHub's limit for an environment. */
 export const MAX_REVIEWERS = 6;
 export const LOGIN = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
-export const DOCS = 'https://github.com/iAveshh/adaptive-software-factory/blob/main/docs';
+export const DOCS = 'https://github.com/iAveshh/zenith-forge/blob/main/docs';
 /** Plans that are known to have no required reviewers for a private repository. Any other plan is not guessed at. */
 export const PLANS_WITHOUT_REVIEWERS = ['free', 'pro', 'team'];
 
@@ -70,7 +70,7 @@ export function writing(x: Context): Progress {
       `Stopped while setting up. Made: ${g.made.join(', ') || 'no GitHub setting yet'}.`,
       ...(g.now === undefined ? [] : [`${g.now} may or may not be made.`]),
       ...(g.pushed ? [`The branch ${BRANCH} is on GitHub; its pull request may not be open yet.`] : []),
-      'To go on, run `factory setup` again: it does what is still missing.',
+      'To go on, run `zforge setup` again: it does what is still missing.',
     ].join('\n')}\n`);
   });
   return g;

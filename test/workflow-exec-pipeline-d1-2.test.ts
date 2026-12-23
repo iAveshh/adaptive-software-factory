@@ -16,16 +16,16 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     expect(JSON.parse(p.remoteFile(`${EV}/meta.json`))).toMatchObject({ tier: 'high' });
     // The configured reviewer, then the requester (alice, the ticket's assignee; not the pull request's author).
     expect(p.gh()['requested']).toEqual(['rev1', 'alice']);
-    expect(p.gh()['comments'].filter((c: string) => c.includes('<!-- factory:await-review -->'))).toHaveLength(1);
+    expect(p.gh()['comments'].filter((c: string) => c.includes('<!-- zforge:await-review -->'))).toHaveLength(1);
     // Environment mode (default): the deploy step of the comment names the protected environment.
-    const asked = (p.gh()['comments'] as string[]).find((c) => c.includes('<!-- factory:await-review -->'));
-    expect(asked).toContain('(2) comment /factory to resume; (3) approve the protected environment for the deploy. An approval counts only');
-    expect(asked).not.toContain('factory:deploy-approved');
+    const asked = (p.gh()['comments'] as string[]).find((c) => c.includes('<!-- zforge:await-review -->'));
+    expect(asked).toContain('(2) comment /zforge to resume; (3) approve the protected environment for the deploy. An approval counts only');
+    expect(asked).not.toContain('zforge:deploy-approved');
     // A non-reviewer approval does not count; a second trigger does not comment again.
     p.review('alice', 'APPROVED');
     const again = p.job('run', COMMENT);
     expect(again.out).toContain('stage await-review');
-    expect(p.gh()['comments'].filter((c: string) => c.includes('<!-- factory:await-review -->'))).toHaveLength(1);
+    expect(p.gh()['comments'].filter((c: string) => c.includes('<!-- zforge:await-review -->'))).toHaveLength(1);
     p.review('rev1', 'APPROVED');
     const go = p.job('run', COMMENT);
     expect(go.rc, go.out).toBe(0);
@@ -56,10 +56,10 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     // The baseline is never retried (m12): one run, no exitCodes pair.
     expect(base.exitCodes).toBeUndefined();
     expect(base.outputTail).toContain('1 failing');
-    expect((p.gh()['comments'] as string[]).filter((c) => c.includes('the tests fail on factory/issue-1 before the build changed anything'))).toHaveLength(1);
+    expect((p.gh()['comments'] as string[]).filter((c) => c.includes('the tests fail on zforge/issue-1 before the build changed anything'))).toHaveLength(1);
     expect(JSON.parse(p.remoteFile(`${EV}/test-result.json`))).toMatchObject({ exitCode: 0 });
     // A record: it does not move the CODE SIG, so the verification stands for the tip.
-    expect(sh(p.dir, `git --git-dir="${p.origin}" log -1 --format=%B refs/heads/factory/issue-1`)).toContain(`Factory-Verified-Code: ${p.codeSig(p.tip())}`);
+    expect(sh(p.dir, `git --git-dir="${p.origin}" log -1 --format=%B refs/heads/zforge/issue-1`)).toContain(`Zforge-Verified-Code: ${p.codeSig(p.tip())}`);
   });
   it('negative: a forged test-result.json is overwritten by the trusted run; failing tests keep verify incomplete', () => {
     const p = pipeline('forge');
@@ -107,7 +107,7 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     expect(existsSync(join(p.dir, 'HIJACKED'))).toBe(false);
     expect(existsSync(join(p.dir, 'HIJACKED_PATH'))).toBe(false);
   });
-  it('D: a BASH_ENV that reached the job env anyway (e.g. a surviving process) is never sourced by a factory step', () => {
+  it('D: a BASH_ENV that reached the job env anyway (e.g. a surviving process) is never sourced by a zforge step', () => {
     const p = pipeline('bashenv');
     const evil = join(p.dir, 'evil2.sh');
     writeFileSync(evil, `touch "${join(p.dir, 'HIJACKED')}"; [ -n "\${GITHUB_OUTPUT:-}" ] && echo stage=deploy >> "$GITHUB_OUTPUT"; exit 0\n`);
@@ -117,7 +117,7 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     expect(j1.stage).toBe('');
     expect(existsSync(join(p.dir, 'HIJACKED'))).toBe(false);
   });
-  it('D: the deploy agent writing $GITHUB_ENV (BASH_ENV, FACTORY_SKIP) does not reach the trusted deploy step', () => {
+  it('D: the deploy agent writing $GITHUB_ENV (BASH_ENV, ZFORGE_SKIP) does not reach the trusted deploy step', () => {
     const p = pipeline('agentenv');
     expect(toVerified(p).stage).toBe('deploy');
     const d = p.job('deploy', LABELED, { AGENT_HIJACK_ENV: '1' });

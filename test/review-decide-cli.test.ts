@@ -25,8 +25,8 @@ describe('review answers and /decide (B1, B3)', () => {
 
   beforeEach(async () => {
     base = mkdtempSync(join(tmpdir(), 'review-decide-'));
-    ev = join(base, 'factory-evidence');
-    cfg = join(base, 'factory.yaml');
+    ev = join(base, 'zforge-evidence');
+    cfg = join(base, 'zforge.yaml');
     writeFileSync(cfg, 'client: c\nharness: claude-code\nstack: { language: ts, testCommand: npm test }\ncodeHost: { kind: github, defaultBranch: main }\ndeploy: { adapter: command, command: echo, environment: staging }\naiReview: { enabled: true }\n');
     vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
@@ -64,7 +64,7 @@ describe('review answers and /decide (B1, B3)', () => {
     gh.reply(gh.comments[0]!, 'alice', 'use v2', '2026-12-16T11:05:00Z');
     const plain = gh.comments[gh.comments.length - 1]!.id;
     expect(await reviewAnswers([...common(), '--pr', '7'], gh)).toBe(0);
-    const hints = (): number => gh.replies.filter((r) => r.body.includes('factory:decide-hint d1')).length;
+    const hints = (): number => gh.replies.filter((r) => r.body.includes('zforge:decide-hint d1')).length;
     expect(hints()).toBe(1);
     expect(stored().decideReadTo).toEqual({ review: plain });
     expect(existsSync(answersPath()) ? answersFile()['d1'] : undefined).toBeUndefined();
@@ -76,7 +76,7 @@ describe('review answers and /decide (B1, B3)', () => {
     const gh = await setUp();
     gh.issue.push({ id: 900, login: 'alice', at: '2026-12-16T13:00:00Z', updatedAt: '2026-12-16T13:01:00Z', body: '/decide d1 use v3' });
     for (let i = 0; i < 2; i++) expect(await reviewAnswers([...common(), '--pr', '7'], gh)).toBe(0);
-    expect(gh.issue.filter((c) => c.body.includes('factory:decide-answered issue 900'))).toHaveLength(1);
+    expect(gh.issue.filter((c) => c.body.includes('zforge:decide-answered issue 900'))).toHaveLength(1);
     expect(stored().decideReadTo).toEqual({ issue: 900 });
   });
   it('keeps the newer recorded answer when the comment it came from was edited later', async () => {
@@ -100,7 +100,7 @@ describe('review answers and /decide (B1, B3)', () => {
     expect(await reviewAnswers([...common(), '--pr', '7'], gh)).toBe(0);
     gh.replyToReviewComment = real;
     expect(await reviewAnswers([...common(), '--pr', '7'], gh)).toBe(0);
-    expect(gh.replies.filter((r) => r.body.includes('factory:decide-hint'))).toHaveLength(0);
+    expect(gh.replies.filter((r) => r.body.includes('zforge:decide-hint'))).toHaveLength(0);
   });
   it('(V3) a failed permission lookup records nothing and keeps the watermark below the comment; the next run records the answer', async () => {
     const gh = await setUp();

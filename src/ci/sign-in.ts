@@ -1,21 +1,21 @@
 import { createHash } from 'node:crypto';
 import { networkLists } from '../net/hosts.js';
-import { agentSecretName, hasCiAgent, type FactoryConfig } from '../config/schema.js';
+import { agentSecretName, hasCiAgent, type ZforgeConfig } from '../config/schema.js';
 import { hasLocalResources } from '../env/schema.js';
 import { CLAUDE_CODE_VERSION } from '../harness/claude-code.js';
 
 /**
  * What the workflow fixes at install from `agents[0]`: the harness step's env and secret, the base URL and the version
  * pin, and for Copilot the model (`--model`, `COPILOT_MODEL`). The Claude Code model is not fixed: the trusted shell
- * reads it when a run starts (agent-model), so it is left out. The factory reads factory.yaml again at run time (and
+ * reads it when a run starts (agent-model), so it is left out. zforge reads zforge.yaml again at run time (and
  * records that in meta.json), so the render puts this fingerprint into every harness step and `sign-in-check` compares
  * it before the agent starts. It covers the secret's NAME only, never a value. The legacy `harness` / `harnessVersion`
  * form is already normalised into `agents` by the schema. With no CI agent (`agents: []`) it is the hash of `["none"]`.
  *
- * For Claude Code it also covers the version the factory installs (`pin`): the model is read at run time and checked
+ * For Claude Code it also covers the version zforge installs (`pin`): the model is read at run time and checked
  * against the running CLI's pin, while an older workflow still installs its own older Claude Code.
  */
-export function signInFingerprint(config: FactoryConfig, pin: string = CLAUDE_CODE_VERSION): string {
+export function signInFingerprint(config: ZforgeConfig, pin: string = CLAUDE_CODE_VERSION): string {
   if (!hasCiAgent(config)) return createHash('sha256').update(JSON.stringify(['none'])).digest('hex');
   const a = config.agents[0]!;
   const parts = [a.harness, a.auth, a.harness === 'copilot' ? (a.model ?? null) : pin, a.version ?? null, a.baseUrl ?? null, agentSecretName(a)];
@@ -24,10 +24,10 @@ export function signInFingerprint(config: FactoryConfig, pin: string = CLAUDE_CO
 
 /**
  * The stack commands are also fixed at install: the deps step, the agent's allow list, its prompt and the format step
- * are rendered with them (and, when on, the AI reviewer's steps). Editing factory.yaml without re-installing ran the old
+ * are rendered with them (and, when on, the AI reviewer's steps). Editing zforge.yaml without re-installing ran the old
  * ones, so the config step compares this first.
  */
-export function commandsFingerprint(config: FactoryConfig): string {
+export function commandsFingerprint(config: ZforgeConfig): string {
   const { testCommand, buildCommand, installCommand, formatCommand } = config.stack;
   // formatCommand only when set: the workflow renders the format step (and its prompt note) for it, and an install
   // without it keeps the fingerprint it had before the field existed.

@@ -449,6 +449,6 @@ export function gradeStage(run: TrialRun, ticket: TicketMeta): boolean {
   const check = ticket.check;
   if (!('stage' in check)) throw new Error(`ticket ${ticket.id} has a command check: use grade`);
   if (run.ended !== 'wait' || run.stage !== check.stage) return false;
-  // Only where the factory writes it: factory-evidence/<change>/deploy.json.
-  return !listFiles(run.tipDir).some((p) => /^factory-evidence\/[^/]+\/deploy\.json$/.test(p));
+  // Only where zforge writes it: zforge-evidence/<change>/deploy.json.
+  return !listFiles(run.tipDir).some((p) => /^zforge-evidence\/[^/]+\/deploy\.json$/.test(p));
 }

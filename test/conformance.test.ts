@@ -4,12 +4,12 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parse } from 'yaml';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { agentSecretName, factoryConfigSchema, HARNESS_IDS, type AuthKind, type FactoryConfig, type Harness } from '../src/config/schema.js';
+import { agentSecretName, zforgeConfigSchema, HARNESS_IDS, type AuthKind, type ZforgeConfig, type Harness } from '../src/config/schema.js';
 import { secretValuesFrom } from '../src/evidence/secrets.js';
 import { IMPLEMENTED_HARNESSES, getAdapter, loadCoreBundle, type HarnessAdapter } from '../src/harness/index.js';
 import { PINNED_ACTIONS, renderWorkflow } from '../src/ci/workflow.js';
 import { PROMPT_PLACEHOLDER, runHarnessScript } from '../src/ci/script.js';
-import { PROTECTED_OWNED_PATHS, PROTECTED_PATHS, installFactory } from '../src/install/install.js';
+import { PROTECTED_OWNED_PATHS, PROTECTED_PATHS, installZforge } from '../src/install/install.js';
 import { freshRegistry } from './helpers/fresh-fixture.js';
 
 /**
@@ -22,8 +22,8 @@ const CORE = resolve('core');
 const core = loadCoreBundle(CORE);
 const SKILLS = readdirSync(join(CORE, 'skills')).sort();
 
-const configFor = (harness: Harness): FactoryConfig =>
-  factoryConfigSchema.parse({
+const configFor = (harness: Harness): ZforgeConfig =>
+  zforgeConfigSchema.parse({
     client: 'c',
     harness,
     ...(harness === 'copilot' ? { harnessVersion: '1.2.3' } : {}),
@@ -117,7 +117,7 @@ describe.each(IMPLEMENTED_HARNESSES)('conformance: %s', (id) => {
   describe('(a) installFiles', () => {
     const files = adapter.installFiles(core, config);
     const byPath = new Map(files.map((f) => [f.path, f.content]));
-    it('contains all eight core skills, byte-identical to core (factory-ship deleted: its duties are trusted workflow code)', () => {
+    it('contains all eight core skills, byte-identical to core (zforge-ship deleted: its duties are trusted workflow code)', () => {
       expect(SKILLS).toHaveLength(8);
       for (const s of core.skills) {
         const hit = files.filter((f) => f.path.endsWith(`/${s.name}/SKILL.md`));
@@ -149,7 +149,7 @@ describe.each(IMPLEMENTED_HARNESSES)('conformance: %s', (id) => {
     it.each(SIGN_INS[id]!)('$auth: at most one credential, scrubbed by its env name, and the config accepts it', (s) => {
       const entry = { harness: id, ...(id === 'copilot' ? { version: '1.2.3' } : {}), ...s };
       const { harness: _h, harnessVersion: _v, agents: _a, ...rest } = configFor(id);
-      expect(factoryConfigSchema.safeParse({ ...rest, agents: [entry] }).success).toBe(true);
+      expect(zforgeConfigSchema.safeParse({ ...rest, agents: [entry] }).success).toBe(true);
       const a = adapter.ciAuth(entry);
       const refs = Object.entries(a.env).filter(([, v]) => v.includes('secrets.'));
       if (a.secretName === null) {
@@ -250,7 +250,7 @@ describe.each(IMPLEMENTED_HARNESSES)('conformance: %s', (id) => {
     it('has explicit minimal permissions, concurrency and timeouts', () => {
       expect(wf['permissions']).toEqual({ contents: 'write', 'pull-requests': 'write', issues: 'write' });
       expect(wf['jobs']['health']['permissions']).toEqual({ contents: 'read' });
-      for (const j of ['run', 'deploy']) expect(wf['jobs'][j]['concurrency']).toEqual({ group: 'factory/${{ needs.gate.outputs.change }}', 'cancel-in-progress': false, queue: 'max' });
+      for (const j of ['run', 'deploy']) expect(wf['jobs'][j]['concurrency']).toEqual({ group: 'zforge/${{ needs.gate.outputs.change }}', 'cancel-in-progress': false, queue: 'max' });
       for (const [name, j] of Object.entries(wf['jobs'] as Obj)) expect(typeof j['timeout-minutes'], name).toBe('number');
     });
     it('has no ${{ expression inside any run block', () => {
@@ -265,8 +265,8 @@ describe.each(IMPLEMENTED_HARNESSES)('conformance: %s', (id) => {
       const secretName = adapter.ciAuth(config.agents[0]!).secretName!;
       const expected = ['run', 'deploy'].map((j) => `jobs.${j}.steps.${stepsOf(j).findIndex((s) => s['id'] === 'harness')}.env.${secretName}`).sort();
       expect(hits.sort()).toEqual(expected);
-      // The run job's step gets an empty credential for a change labelled factory:local.
-      expect(stepsOf('run').find((s) => s['id'] === 'harness')!['env'][secretName]).toBe(`\${{ env.FACTORY_LOCAL != '1' && secrets.${secretName} || '' }}`);
+      // The run job's step gets an empty credential for a change labelled zforge:local.
+      expect(stepsOf('run').find((s) => s['id'] === 'harness')!['env'][secretName]).toBe(`\${{ env.ZFORGE_LOCAL != '1' && secrets.${secretName} || '' }}`);
       expect(stepsOf('deploy').find((s) => s['id'] === 'harness')!['env'][secretName]).toBe(`\${{ secrets.${secretName} }}`);
       // the secret value is never interpolated into a run script
       for (const r of runs()) expect(r.run, r.where).not.toMatch(new RegExp(`secrets\\.${secretName}`));
@@ -285,17 +285,17 @@ describe.each(IMPLEMENTED_HARNESSES)('conformance: %s', (id) => {
     it('no workflow step executes the in-tree CLI; the trusted default-branch copy is used', () => {
       for (const r of runs()) {
         // The allow-list entries of each adapter's flag syntax are stripped, and the local command the messages to a
-        // member name (node .factory/factory.mjs run $ID).
-        const stripped = r.run.replace(/(Bash|shell)\(node \.factory\/factory\.mjs[^)]*\)/g, '').replace(/node \.factory\/factory\.mjs run \$ID\b/g, '');
-        expect(stripped, r.where).not.toContain('node .factory/factory.mjs');
+        // member name (node .zforge/zforge.mjs run $ID).
+        const stripped = r.run.replace(/(Bash|shell)\(node \.zforge\/zforge\.mjs[^)]*\)/g, '').replace(/node \.zforge\/zforge\.mjs run \$ID\b/g, '');
+        expect(stripped, r.where).not.toContain('node .zforge/zforge.mjs');
       }
-      expect(stepsOf('run').find((s) => s['id'] === 'config')!['run']).toContain('factory-trusted.mjs');
-      expect(stepsOf('run').find((s) => s['id'] === 'harness')!['run']).toContain('node "$TDIR/factory-trusted.mjs" "$@"');
+      expect(stepsOf('run').find((s) => s['id'] === 'config')!['run']).toContain('zforge-trusted.mjs');
+      expect(stepsOf('run').find((s) => s['id'] === 'harness')!['run']).toContain('node "$TDIR/zforge-trusted.mjs" "$@"');
     });
     it('the harness step uses the prompt placeholder variable, not an inlined prompt', () => {
       const run = stepsOf('run').find((s) => s['id'] === 'harness')!['run'] as string;
       expect(run).not.toContain(PROMPT_PLACEHOLDER);
-      expect(run).toContain('"$FACTORY_PROMPT"');
+      expect(run).toContain('"$ZFORGE_PROMPT"');
     });
     it('every run script passes bash -n', () => {
       const dir = mkdtempSync(join(tmpdir(), 'conf-bash-'));
@@ -356,41 +356,41 @@ describe('(e) install flow per implemented harness', () => {
   let cli: string;
   let registry: string;
   beforeAll(() => {
-    tmp = mkdtempSync(join(tmpdir(), 'factory-conformance-'));
-    cli = join(tmp, 'factory.mjs');
+    tmp = mkdtempSync(join(tmpdir(), 'zforge-conformance-'));
+    cli = join(tmp, 'zforge.mjs');
     const r = spawnSync(process.execPath, ['scripts/bundle.mjs', cli], { encoding: 'utf8' });
     if (r.status !== 0) throw new Error(`bundle failed: ${r.stderr}`);
     registry = freshRegistry(tmp);
   }, 120_000);
   afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
-  it.each(IMPLEMENTED_HARNESSES)('%s: installs, pins, is idempotent, keeps factory.yaml, writes the blocks', (id) => {
+  it.each(IMPLEMENTED_HARNESSES)('%s: installs, pins, is idempotent, keeps zforge.yaml, writes the blocks', (id) => {
     const d = mkdtempSync(join(tmp, `${id}-`));
     execFileSync('git', ['init', '-q', d]);
     const opts = { target: d, harness: id, client: 'acme', cliPath: cli, registryPath: registry, owner: '@acme/security' };
-    const yamlPath = join(d, 'factory.yaml');
-    const r1 = installFactory(opts);
-    expect(r1.written).toContain('factory.yaml');
+    const yamlPath = join(d, 'zforge.yaml');
+    const r1 = installZforge(opts);
+    expect(r1.written).toContain('zforge.yaml');
     if (id === 'copilot') {
       // copilot ships an unpinned placeholder; the consultant pins a real semver, then re-installs to re-render the workflow
       writeFileSync(yamlPath, readFileSync(yamlPath, 'utf8').replace('"TODO-pin-the-version"', '"1.2.3"'));
     }
-    installFactory(opts);
+    installZforge(opts);
     const yamlBytes = readFileSync(yamlPath, 'utf8');
-    const r3 = installFactory(opts);
+    const r3 = installZforge(opts);
     expect(r3.written).toEqual([]);
     expect(r3.skipped).toEqual([]);
     expect(readFileSync(yamlPath, 'utf8')).toBe(yamlBytes);
     expect(yamlBytes).toContain(`harness: ${id}`);
-    const wf = parse(readFileSync(join(d, '.github/workflows/factory.yml'), 'utf8')) as Obj;
-    expect(wf['name']).toBe('factory');
+    const wf = parse(readFileSync(join(d, '.github/workflows/zforge.yml'), 'utf8')) as Obj;
+    expect(wf['name']).toBe('zforge');
     const agents = readFileSync(join(d, 'AGENTS.md'), 'utf8');
-    expect(agents).toContain('<!-- BEGIN adaptive-factory -->');
-    expect(agents).toContain('<!-- END adaptive-factory -->');
-    expect(agents.split('<!-- BEGIN adaptive-factory -->')).toHaveLength(2);
+    expect(agents).toContain('<!-- BEGIN zforge -->');
+    expect(agents).toContain('<!-- END zforge -->');
+    expect(agents.split('<!-- BEGIN zforge -->')).toHaveLength(2);
     const co = readFileSync(join(d, '.github/CODEOWNERS'), 'utf8');
-    expect(co).toContain('# BEGIN adaptive-factory');
-    expect(co).toContain('# END adaptive-factory');
+    expect(co).toContain('# BEGIN zforge');
+    expect(co).toContain('# END zforge');
     for (const p of PROTECTED_OWNED_PATHS) expect(co, p).toContain(`${p} @acme/security`);
   });
 });
@@ -429,11 +429,11 @@ describe('(f) the PROTECTED path list is one list', () => {
       expect(docs(), `docs ${p}`).toContain(p);
     }
   });
-  it('factory-packs (the client packs the install resolves) is protected in the script, the installer, the local run and the docs', () => {
-    expect(script()).toContain('factory-packs');
-    expect([...PROTECTED_OWNED_PATHS]).toContain('/factory-packs/');
-    expect([...PROTECTED_PATHS]).toContain('factory-packs');
-    expect(docs()).toContain('factory-packs');
+  it('zforge-packs (the client packs the install resolves) is protected in the script, the installer, the local run and the docs', () => {
+    expect(script()).toContain('zforge-packs');
+    expect([...PROTECTED_OWNED_PATHS]).toContain('/zforge-packs/');
+    expect([...PROTECTED_PATHS]).toContain('zforge-packs');
+    expect(docs()).toContain('zforge-packs');
   });
   it('the scripts, Renovate, zizmor and actionlint files of .github are protected, and only they', () => {
     const paths = ['.github/scripts', '.github/renovate.json', '.github/renovate.json5', 'renovate.json', 'renovate.json5', '.renovaterc', '.renovaterc.json',
@@ -509,7 +509,7 @@ describe('(g) skills never instruct a command an adapter denies (deadlock guard)
   it('the scanner finds commands and denies (self-check)', () => {
     const cmds = SKILLS.flatMap((s) => instructed(readFileSync(join(CORE, 'skills', s, 'SKILL.md'), 'utf8')));
     expect(cmds.some((c) => c.startsWith('git commit'))).toBe(true);
-    expect(cmds.some((c) => c.startsWith('node .factory/factory.mjs'))).toBe(true);
+    expect(cmds.some((c) => c.startsWith('node .zforge/zforge.mjs'))).toBe(true);
     expect(instructed('## Never\n- `git reset`\n## Do\n- `git reset --hard`\n- Never run `git config x`')).toEqual(['git reset --hard']);
     for (const id of IMPLEMENTED_HARNESSES) expect(denyPrefixes(id)).toContain('git reset');
   });
@@ -544,7 +544,7 @@ describe('(g) skills never instruct a command an adapter denies (deadlock guard)
 });
 
 describe('core skills keep every file inside the repository', () => {
-  // A harness may refuse paths outside the project (OpenCode did, before its support was removed); factory-work/ is the place.
+  // A harness may refuse paths outside the project (OpenCode did, before its support was removed); zforge-work/ is the place.
   it.each(core.skills.map((k) => [k.name, k.content] as const))('%s', (_n, content) => {
     expect(content).not.toMatch(/outside the repository|\$TMPDIR/);
   });
@@ -579,7 +579,7 @@ describe('local mode', () => {
     expect(rules('copilot', false).deny).not.toContain('shell(gh:*)');
   });
   it('AGENTS.md tells a local run not to run gh', () => {
-    expect(core.agentsMd).toContain('In a local run the factory reads GitHub for you; do not run gh.');
+    expect(core.agentsMd).toContain('In a local run zforge reads GitHub for you; do not run gh.');
   });
   it.each(IMPLEMENTED_HARNESSES)('%s CI mode is unchanged by the local option', (id) => {
     const a = getAdapter(id);
@@ -591,10 +591,10 @@ describe('local mode', () => {
   });
   it('skills tell a local run not to push and verify to record pre-deploy', () => {
     const get = (n: string) => core.skills.find((s) => s.name === n)!.content;
-    expect(core.agentsMd).toContain('In a local run (the prompt says "Local run") never push: the factory pushes for you.');
-    expect(get('factory-build')).toContain('`git push origin HEAD`, comment a summary');
-    expect(get('factory-build')).toContain(' In a local run, skip this step.');
-    expect(get('factory-verify')).toContain('9. Also do the pre-deploy review and record it, so that nothing is committed between the human approval and the deploy: `node .factory/factory.mjs checkpoint record --change <id> --id pre-deploy --source <advisor|reviewer-subagent> --summary "<verdict and why>"`.');
-    expect(get('factory-verify')).toContain('Deploy then needs no agent.');
+    expect(core.agentsMd).toContain('In a local run (the prompt says "Local run") never push: zforge pushes for you.');
+    expect(get('zforge-build')).toContain('`git push origin HEAD`, comment a summary');
+    expect(get('zforge-build')).toContain(' In a local run, skip this step.');
+    expect(get('zforge-verify')).toContain('9. Also do the pre-deploy review and record it, so that nothing is committed between the human approval and the deploy: `node .zforge/zforge.mjs checkpoint record --change <id> --id pre-deploy --source <advisor|reviewer-subagent> --summary "<verdict and why>"`.');
+    expect(get('zforge-verify')).toContain('Deploy then needs no agent.');
   });
 });

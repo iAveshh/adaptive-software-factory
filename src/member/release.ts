@@ -1,4 +1,4 @@
-// Another version of the factory: its release is downloaded with the member's gh, checked, unpacked into a private
+// Another version of zforge: its release is downloaded with the member's gh, checked, unpacked into a private
 // temporary folder and started. Nothing of the file is unpacked or started before its sha256 and its GitHub
 // attestation were both right. The sha256 comes from the same release, so the attestation is the proof. The file is
 // read once: what is hashed, attested and unpacked are those bytes.
@@ -8,22 +8,22 @@ import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { constants } from 'node:os';
 import { join } from 'node:path';
 import { compareVersions } from '../harness/index.js';
-import { FACTORY_VERSION } from '../version.js';
+import { ZFORGE_VERSION } from '../version.js';
 import { RELEASES } from './check.js';
 import { api, ProjectError, type Runner } from './project.js';
 import { tempFolder } from './temp.js';
 import { unpack } from './unpack.js';
 
-export const FACTORY_REPO = 'iAveshh/adaptive-software-factory';
-const SIGNER = `${FACTORY_REPO}/.github/workflows/release.yml`;
+export const ZFORGE_REPO = 'iAveshh/zenith-forge';
+const SIGNER = `${ZFORGE_REPO}/.github/workflows/release.yml`;
 /** The flags of `gh attestation verify` that are used; an older gh lacks the command or some of them. */
 const VERIFY_FLAGS = ['--repo', '--signer-workflow', '--source-ref', '--deny-self-hosted-runners'];
 /** `X.Y.Z`, with no leading zero. */
 export const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
-const PACKAGE = 'adaptive-software-factory';
+const PACKAGE = 'zenith-forge';
 const NOTHING_RUN = 'so nothing of it was run';
 
-const noAccess = (): ProjectError => new ProjectError(`your login cannot read ${FACTORY_REPO}, where the releases are: ask for access to it`);
+const noAccess = (): ProjectError => new ProjectError(`your login cannot read ${ZFORGE_REPO}, where the releases are: ask for access to it`);
 
 export interface Release { version: string; notes: string }
 
@@ -31,7 +31,7 @@ export interface Release { version: string; notes: string }
 async function releases(run: Runner): Promise<Release[]> {
   const list: unknown[] = [];
   for (let page = 1; ; page++) {
-    const more = await api(`repos/${FACTORY_REPO}/releases?per_page=100${page === 1 ? '' : `&page=${page}`}`, FACTORY_REPO, run);
+    const more = await api(`repos/${ZFORGE_REPO}/releases?per_page=100${page === 1 ? '' : `&page=${page}`}`, ZFORGE_REPO, run);
     if (!Array.isArray(more)) throw noAccess();
     list.push(...more);
     if (more.length < 100) break;
@@ -48,7 +48,7 @@ export class NoRelease extends ProjectError {}
 
 export async function newestRelease(run: Runner): Promise<Release> {
   const [first] = await releases(run);
-  if (first === undefined) throw new NoRelease(`${FACTORY_REPO} has no release yet`);
+  if (first === undefined) throw new NoRelease(`${ZFORGE_REPO} has no release yet`);
   return first;
 }
 
@@ -67,15 +67,15 @@ async function into(dir: string, version: string, run: Runner): Promise<string> 
     if (!help.stdout.startsWith('spawn failed')) throw new ProjectError('your gh cannot check where a release comes from, so nothing was downloaded: update gh: https://cli.github.com');
   }
   const tag = `v${version}`;
-  if (await api(`repos/${FACTORY_REPO}/releases/tags/${tag}`, FACTORY_REPO, run) === undefined) {
-    if (await api(`repos/${FACTORY_REPO}`, FACTORY_REPO, run) === undefined) throw noAccess();
-    throw new ProjectError(`there is no release ${tag} of ${FACTORY_REPO}`);
+  if (await api(`repos/${ZFORGE_REPO}/releases/tags/${tag}`, ZFORGE_REPO, run) === undefined) {
+    if (await api(`repos/${ZFORGE_REPO}`, ZFORGE_REPO, run) === undefined) throw noAccess();
+    throw new ProjectError(`there is no release ${tag} of ${ZFORGE_REPO}`);
   }
-  const name = `factory-${version}.tgz`;
+  const name = `zenith-forge-${version}.tgz`;
   const download = join(dir, 'download');
   mkdirSync(download);
-  const got = await run('gh', ['release', 'download', tag, '--repo', FACTORY_REPO, '--pattern', name, '--pattern', `${name}.sha256`, '--dir', download]);
-  if (got.exitCode !== 0) throw new ProjectError(`could not download release ${tag} of ${FACTORY_REPO}: check your network and run this again`);
+  const got = await run('gh', ['release', 'download', tag, '--repo', ZFORGE_REPO, '--pattern', name, '--pattern', `${name}.sha256`, '--dir', download]);
+  if (got.exitCode !== 0) throw new ProjectError(`could not download release ${tag} of ${ZFORGE_REPO}: check your network and run this again`);
   const file = join(download, name);
   for (const path of [file, `${file}.sha256`]) {
     if (!isFile(path)) throw new ProjectError(`release ${tag} has no file ${path.slice(download.length + 1)}, ${NOTHING_RUN}`);
@@ -88,13 +88,13 @@ async function into(dir: string, version: string, run: Runner): Promise<string> 
   // gh reads a file of its own with exactly the bytes that were hashed.
   const checked = join(dir, name);
   writeFileSync(checked, bytes, { mode: 0o600 });
-  const proof = await run('gh', ['attestation', 'verify', checked, '--repo', FACTORY_REPO, '--signer-workflow', SIGNER, '--source-ref', `refs/tags/${tag}`, '--deny-self-hosted-runners']);
-  if (proof.exitCode !== 0) throw new ProjectError(`gh could not confirm that the release workflow of ${FACTORY_REPO} built ${name}, ${NOTHING_RUN}`);
+  const proof = await run('gh', ['attestation', 'verify', checked, '--repo', ZFORGE_REPO, '--signer-workflow', SIGNER, '--source-ref', `refs/tags/${tag}`, '--deny-self-hosted-runners']);
+  if (proof.exitCode !== 0) throw new ProjectError(`gh could not confirm that the release workflow of ${ZFORGE_REPO} built ${name}, ${NOTHING_RUN}`);
 
   const out = join(dir, 'unpacked');
   const why = unpack(bytes, out);
   if (why !== undefined) throw new ProjectError(`${name} ${why}, ${NOTHING_RUN}`);
-  const entry = join(out, 'package', 'dist', 'factory-member.mjs');
+  const entry = join(out, 'package', 'dist', 'zforge-member.mjs');
   const manifest = join(out, 'package', 'package.json');
   let holds: { name?: unknown; version?: unknown } | null;
   try {
@@ -102,13 +102,13 @@ async function into(dir: string, version: string, run: Runner): Promise<string> 
   } catch {
     holds = null;
   }
-  if (holds?.name !== PACKAGE || holds.version !== version || !isFile(entry)) throw new ProjectError(`${name} does not hold factory ${version}, ${NOTHING_RUN}`);
+  if (holds?.name !== PACKAGE || holds.version !== version || !isFile(entry)) throw new ProjectError(`${name} does not hold zforge ${version}, ${NOTHING_RUN}`);
   return entry;
 }
 
 /** `into` a new private folder, which a signal removes until `unhook` or `remove`. */
 async function fetched(version: string, run: Runner): Promise<{ entry: string; unhook(): void; remove(): void }> {
-  if (!VERSION.test(version)) throw new ProjectError('a version is written X.Y.Z, such as 1.2.0');
+  if (!VERSION.test(version)) throw new ProjectError('a version is written X.Y.Z, such as 2.0.1');
   const temp = tempFolder();
   try {
     return { entry: await into(temp.dir, version, run), unhook: temp.unhook, remove: temp.remove };
@@ -154,18 +154,18 @@ export function onThisTerminal(file: string, args: string[], cwd: string, env: R
 export const start = (file: string, args: string[], cwd: string, env: Record<string, string> = {}): Promise<number> =>
   onThisTerminal(process.execPath, [file, ...args], cwd, env);
 
-/** Starts that version's `factory` with these arguments on this terminal; its exit code. */
+/** Starts that version's `zforge` with these arguments on this terminal; its exit code. */
 export async function runRelease(version: string, argv: string[], cwd: string, run: Runner): Promise<number> {
   // A program that was started for another version never starts one itself, so this cannot go round.
-  if (process.env['FACTORY_HANDED_OVER'] === '1') {
-    throw new ProjectError(`this is factory ${FACTORY_VERSION}, and FACTORY_HANDED_OVER=1 says it was already started to do this for factory ${version}, which it is not: npm install -g ${RELEASES}/v${version}/factory-${version}.tgz, then run this again (if you set FACTORY_HANDED_OVER yourself, unset it)`);
+  if (process.env['ZFORGE_HANDED_OVER'] === '1') {
+    throw new ProjectError(`this is zforge ${ZFORGE_VERSION}, and ZFORGE_HANDED_OVER=1 says it was already started to do this for zforge ${version}, which it is not: npm install -g ${RELEASES}/v${version}/zenith-forge-${version}.tgz, then run this again (if you set ZFORGE_HANDED_OVER yourself, unset it)`);
   }
-  process.stderr.write(`getting factory ${version}: it is checked, then it runs this command\n`);
+  process.stderr.write(`getting zforge ${version}: it is checked, then it runs this command\n`);
   const release = await fetched(version, run);
   // Ctrl-\ reaches the program by itself, as Ctrl-C does; this process stays, to remove the folder.
   const stay = (): void => {};
   try {
-    const done = start(release.entry, argv, cwd, { FACTORY_HANDED_OVER: '1' });
+    const done = start(release.entry, argv, cwd, { ZFORGE_HANDED_OVER: '1' });
     // From here `start` answers the signals: it passes them on, and the folder is removed when the program ends.
     process.on('SIGQUIT', stay);
     release.unhook();

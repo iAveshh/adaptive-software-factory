@@ -15,11 +15,11 @@ function run(args: string[], opts: { env?: Record<string, string | undefined>; i
   });
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
-const ev = (id: string, f: string) => join(dir, 'factory-evidence', id, f);
+const ev = (id: string, f: string) => join(dir, 'zforge-evidence', id, f);
 const meta = (id: string) => JSON.parse(readFileSync(ev(id, 'meta.json'), 'utf8')) as Record<string, unknown>;
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'factory-final-'));
+  dir = mkdtempSync(join(tmpdir(), 'zforge-final-'));
   const p = freshFixture(dir);
   // a label rule and a low default so raise/label behaviour is observable
   writeFileSync(p, readFileSync(p, 'utf8').replace('tiers:\n  rules:', 'tiers:\n  rules:\n    - tier: high\n      labels: ["risk:high"]'));
@@ -93,7 +93,7 @@ describe('A1 classify from trusted sources', () => {
 describe('A1 facts --tier is a floor over meta.json', () => {
   it('an agent lowering meta.json does not lower the tier facts verify against', () => {
     run(['evidence', 'init', '--change', 'f1', '--tier', 'medium']);
-    writeFileSync(ev('f1', 'meta.json'), JSON.stringify({ factoryVersion: '1', harness: 'claude-code', tier: 'low', gates: ['spec'] }));
+    writeFileSync(ev('f1', 'meta.json'), JSON.stringify({ zforgeVersion: '1', harness: 'claude-code', tier: 'low', gates: ['spec'] }));
     const r = run(['facts', '--change', 'f1', '--tier', 'medium']);
     expect(r.code, r.err).toBe(0);
     expect(JSON.parse(r.out)['verified']).toBe(false);
@@ -104,7 +104,7 @@ describe('A1 facts --tier is a floor over meta.json', () => {
 // ---------------------------------------------------------------- A2 run-tests
 describe('A2 run-tests (trusted test run with a minimal env)', () => {
   const setStack = (test: string, build?: string) => {
-    const p = join(dir, 'factory.yaml');
+    const p = join(dir, 'zforge.yaml');
     let y = readFileSync(p, 'utf8').replace('testCommand: npm test', `testCommand: ${test}`);
     y = build === undefined ? y.replace(/  buildCommand: .*\n/, '') : y.replace(/buildCommand: .*/, `buildCommand: ${build}`);
     writeFileSync(p, y);
@@ -129,11 +129,11 @@ describe('A2 run-tests (trusted test run with a minimal env)', () => {
     writeFileSync(join(dir, 't.js'), "require('fs').writeFileSync('env.json', JSON.stringify(process.env))");
     setStack('node t.js');
     run(['evidence', 'init', '--change', 'tf', '--tier', 'low']);
-    const r = run(['run-tests', '--change', 'tf'], { env: { FACTORY_ENV_NAMES: 'FACTORY_DB_URL', FACTORY_DB_URL: 'postgres://x', GH_TOKEN: 'ghs_secret_token_value_123456' } });
+    const r = run(['run-tests', '--change', 'tf'], { env: { ZFORGE_ENV_NAMES: 'ZFORGE_DB_URL', ZFORGE_DB_URL: 'postgres://x', GH_TOKEN: 'ghs_secret_token_value_123456' } });
     expect(r.code, r.err).toBe(0);
     const env = JSON.parse(readFileSync(join(dir, 'env.json'), 'utf8')) as Record<string, string>;
-    expect(env['FACTORY_DB_URL']).toBe('postgres://x');
-    expect(env['FACTORY_ENV_NAMES']).toBeUndefined();
+    expect(env['ZFORGE_DB_URL']).toBe('postgres://x');
+    expect(env['ZFORGE_ENV_NAMES']).toBeUndefined();
     expect(JSON.stringify(env)).not.toMatch(/ghs_secret/);
   });
   it('a secret split by the collection cut leaves no fragment in the evidence', () => {
@@ -216,7 +216,7 @@ describe('A2 run-tests (trusted test run with a minimal env)', () => {
 // ---------------------------------------------------------------- item 9: retries and the baseline
 describe('run-tests retries a failing test command once and measures a baseline', () => {
   const setStack = (lines: string) => {
-    const p = join(dir, 'factory.yaml');
+    const p = join(dir, 'zforge.yaml');
     writeFileSync(p, readFileSync(p, 'utf8').replace(/  testCommand: .*\n/, `  testCommand: node t.js\n${lines}`).replace(/  buildCommand: .*\n/, ''));
   };
   /** A test that fails on its first run only (a counter file), or always, or sleeps past the timeout. */
@@ -288,12 +288,12 @@ describe('run-tests retries a failing test command once and measures a baseline'
 });
 
 describe('A2 render: stack commands become allow prefixes; metacharacters are refused; deps step has no secrets', async () => {
-  const { factoryConfigSchema } = await import('../src/config/schema.js');
+  const { zforgeConfigSchema } = await import('../src/config/schema.js');
   const { renderWorkflow, stackCommandPrefixes } = await import('../src/ci/workflow.js');
   const { getAdapter } = await import('../src/harness/index.js');
   const { parse: parseYaml } = await import('yaml');
   const base = { client: 'c', harness: 'claude-code', codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging', secrets: ['DEPLOY_TOKEN'] } };
-  const cfg = (stack: Record<string, string>) => factoryConfigSchema.parse({ ...base, stack: { language: 'ts', ...stack } });
+  const cfg = (stack: Record<string, string>) => zforgeConfigSchema.parse({ ...base, stack: { language: 'ts', ...stack } });
   it('derives prefixes and passes them to both adapters', () => {
     const c = cfg({ testCommand: 'npm test', buildCommand: 'npm run build', installCommand: 'npm ci' });
     expect(stackCommandPrefixes(c)).toEqual(['npm test', 'npm run build', 'npm ci']);
@@ -329,12 +329,12 @@ describe('A2 render: stack commands become allow prefixes; metacharacters are re
     expect(text.match(/secrets\.DEPLOY_TOKEN/g)).toHaveLength(1);
     const deploy = (wf['jobs']['deploy'].steps as Record<string, any>[]).find((s) => s['id'] === 'deploy')!;
     expect(deploy['env']['DEPLOY_TOKEN']).toBe('${{ secrets.DEPLOY_TOKEN }}');
-    expect(deploy['run']).toContain('FACTORY_DEPLOY_ALLOWED=1 tcli deploy');
+    expect(deploy['run']).toContain('ZFORGE_DEPLOY_ALLOWED=1 tcli deploy');
     expect(deploy['run']).toContain('unset GH_TOKEN');
     const agent = (wf['jobs']['deploy'].steps as Record<string, any>[]).find((s) => s['id'] === 'harness')!;
     expect(agent['if']).toContain("steps.predeploy.outputs.need_agent == '1'");
     expect(JSON.stringify(agent)).not.toContain('DEPLOY_TOKEN');
-    expect(JSON.stringify(agent)).not.toContain('FACTORY_DEPLOY_ALLOWED');
+    expect(JSON.stringify(agent)).not.toContain('ZFORGE_DEPLOY_ALLOWED');
     const ids = (wf['jobs']['deploy'].steps as Record<string, any>[]).map((s) => s['id'] ?? s['name']);
     expect(ids.indexOf('predeploy')).toBeLessThan(ids.indexOf('harness'));
     expect(ids.indexOf('harness')).toBeLessThan(ids.indexOf('deploy'));
@@ -346,11 +346,11 @@ describe('A2 render: stack commands become allow prefixes; metacharacters are re
     expect(restore['run']).toContain('deploy_tree_ok strict');
     expect(JSON.stringify(restore)).not.toContain('DEPLOY_TOKEN');
     // B: the deploy step gets the tip predeploy verified; deps runs AFTER the agent step, right before the deploy.
-    expect(deploy['env']['FACTORY_VERIFIED_TIP']).toBe('${{ steps.predeploy.outputs.tip }}');
+    expect(deploy['env']['ZFORGE_VERIFIED_TIP']).toBe('${{ steps.predeploy.outputs.tip }}');
     // W3: the run job outputs the verified CODE SIG; predeploy, restore and deploy refuse any other code.
     expect(wf['jobs']['run']['outputs']['code']).toBe('${{ steps.harness.outputs.code }}');
     for (const st of (wf['jobs']['deploy'].steps as Record<string, any>[]).filter((x) => ['predeploy', 'restore', 'deploy'].includes(x['id']))) {
-      expect(st['env']['FACTORY_VERIFIED_CODE'], st['id']).toBe('${{ needs.run.outputs.code }}');
+      expect(st['env']['ZFORGE_VERIFIED_CODE'], st['id']).toBe('${{ needs.run.outputs.code }}');
     }
     expect(restore['run']).toContain('the code on the remote tip is not the code the run job verified');
     expect(deploy['run']).toContain('--commit "$DEPLOY_TIP"');
@@ -358,7 +358,7 @@ describe('A2 render: stack commands become allow prefixes; metacharacters are re
       const art = (wf['jobs'][job].steps as Record<string, any>[]).find((s) => typeof s['uses'] === 'string' && s['uses'].startsWith('actions/upload-artifact'))!;
       expect(art['if']).toBe('always()');
       expect(art['env']).toBeUndefined();
-      expect(art['with']['path']).toBe('${{ runner.temp }}/factory-evidence-artifact');
+      expect(art['with']['path']).toBe('${{ runner.temp }}/zforge-evidence-artifact');
     }
   });
 });
@@ -408,7 +408,7 @@ describe('A4 high-tier human reviewer', async () => {
     expect(reviewApproved([r('rev2', 'CHANGES_REQUESTED', '1', B), r('rev1', 'APPROVED', '3', A)], ['rev1', 'rev2'], cur)).toBe(false);
   });
   it('validate-config fails when the high tier is configured and reviewers is empty', () => {
-    const p = join(dir, 'factory.yaml');
+    const p = join(dir, 'zforge.yaml');
     expect(run(['validate-config']).code).toBe(0);
     writeFileSync(p, readFileSync(p, 'utf8').replace('reviewers:\n  - octocat\n', ''));
     const r = run(['validate-config']);
@@ -422,13 +422,13 @@ describe('A4 high-tier human reviewer', async () => {
   });
   it('validate-config --deploy-approval prints the deploy approval mode', () => {
     expect(run(['validate-config', '--deploy-approval']).out).toBe('environment\n');
-    const p = join(dir, 'factory.yaml');
+    const p = join(dir, 'zforge.yaml');
     writeFileSync(p, readFileSync(p, 'utf8').replace(/^deploy:\n/m, 'deploy:\n  approval: label\n'));
     expect(run(['validate-config', '--deploy-approval']).out).toBe('label\n');
   });
   it('validate-config --reviewers prints the logins; bad logins are schema errors', () => {
     expect(run(['validate-config', '--reviewers']).out).toBe('octocat\n');
-    const p = join(dir, 'factory.yaml');
+    const p = join(dir, 'zforge.yaml');
     writeFileSync(p, readFileSync(p, 'utf8').replace('  - octocat', '  - "bad login;"'));
     expect(run(['validate-config']).code).toBe(1);
   });
@@ -451,7 +451,7 @@ describe('A4 high-tier human reviewer', async () => {
     run(['evidence', 'init', '--change', 'v2', '--tier', 'medium']);
     const comments = (login: string) => JSON.stringify([[
       { body: 'hello', user: { login: 'github-actions[bot]' }, created_at: '2030-01-01T00:00:00Z' },
-      { body: 'x <!-- factory:revoke-approvals --> y', user: { login }, created_at: '2029-06-01T00:00:00Z' },
+      { body: 'x <!-- zforge:revoke-approvals --> y', user: { login }, created_at: '2029-06-01T00:00:00Z' },
     ]]);
     const map = (login: string) => ({
       'api repos/o/r/pulls/9/reviews --paginate --slurp': '[[]]',
@@ -469,23 +469,23 @@ describe('A4 high-tier human reviewer', async () => {
 // ---------------------------------------------------------------- A5 deploy refusal and hook
 describe('A5 deploy hardening', async () => {
   const { invokesDeploy } = await import('../src/cli/hook.js');
-  it('deploy refuses without FACTORY_DEPLOY_ALLOWED=1', () => {
+  it('deploy refuses without ZFORGE_DEPLOY_ALLOWED=1', () => {
     run(['evidence', 'init', '--change', 'd1', '--tier', 'low']);
-    const r = run(['deploy', '--change', 'd1'], { env: { FACTORY_DEPLOY_ALLOWED: undefined } });
+    const r = run(['deploy', '--change', 'd1'], { env: { ZFORGE_DEPLOY_ALLOWED: undefined } });
     expect(r.code).toBe(1);
-    expect(r.err).toContain('FACTORY_DEPLOY_ALLOWED');
-    expect(run(['deploy', '--change', 'd1'], { env: { FACTORY_DEPLOY_ALLOWED: 'yes' } }).err).toContain('FACTORY_DEPLOY_ALLOWED');
+    expect(r.err).toContain('ZFORGE_DEPLOY_ALLOWED');
+    expect(run(['deploy', '--change', 'd1'], { env: { ZFORGE_DEPLOY_ALLOWED: 'yes' } }).err).toContain('ZFORGE_DEPLOY_ALLOWED');
   });
   it('B: deploy --commit must be a 40-hex commit SHA', () => {
     run(['evidence', 'init', '--change', 'd2', '--tier', 'low']);
-    const r = run(['deploy', '--change', 'd2', '--commit', 'HEAD'], { env: { FACTORY_DEPLOY_ALLOWED: '1' } });
+    const r = run(['deploy', '--change', 'd2', '--commit', 'HEAD'], { env: { ZFORGE_DEPLOY_ALLOWED: '1' } });
     expect(r.code).not.toBe(0);
     expect(r.err).toContain('--commit');
   });
   it('the pre-deploy hook matcher sees through a backslash-newline continuation', () => {
-    expect(invokesDeploy('node .factory/factory.mjs \\\ndeploy --change x')).toBe(true);
-    expect(invokesDeploy('node .factory/factory.mjs \\\r\n  deploy --change x')).toBe(true);
-    expect(invokesDeploy('node .factory/factory.mjs evidence verify \\\n --change x')).toBe(false);
+    expect(invokesDeploy('node .zforge/zforge.mjs \\\ndeploy --change x')).toBe(true);
+    expect(invokesDeploy('node .zforge/zforge.mjs \\\r\n  deploy --change x')).toBe(true);
+    expect(invokesDeploy('node .zforge/zforge.mjs evidence verify \\\n --change x')).toBe(false);
   });
 });
 
@@ -524,7 +524,7 @@ describe('A6 approver authority', async () => {
   it('next-stage --pr ignores a triage-role approver and counts a maintainer', () => {
     run(['evidence', 'init', '--change', 'n1', '--tier', 'medium']);
     const facts = '{"specDrafted":true,"planDrafted":false,"built":false,"verified":false,"deployed":false}';
-    const ev1 = (login: string) => JSON.stringify([[{ id: 1, event: 'labeled', label: { name: 'factory:spec-approved' }, actor: { login }, created_at: '2026-01-01T00:00:00Z' }]]);
+    const ev1 = (login: string) => JSON.stringify([[{ id: 1, event: 'labeled', label: { name: 'zforge:spec-approved' }, actor: { login }, created_at: '2026-01-01T00:00:00Z' }]]);
     let PATH = stubGh({ 'api repos/o/r/issues/7/events --paginate --slurp': ev1('tri'), 'api repos/o/r/collaborators/tri/permission': '{"permission":"read","role_name":"triage"}' });
     expect(run(['next-stage', '--tier', 'medium', '--facts', facts, '--pr', '7', '--repo', 'o/r'], { env: { PATH } }).out).toBe('await-spec-approval\n');
     PATH = stubGh({ 'api repos/o/r/issues/7/events --paginate --slurp': ev1('mai'), 'api repos/o/r/collaborators/mai/permission': '{"permission":"write","role_name":"maintain"}' });
@@ -534,7 +534,7 @@ describe('A6 approver authority', async () => {
 
 // ---------------------------------------------------------------- A2/A4 scaffold, A3 registry
 describe('scaffold and registry for the new config fields', async () => {
-  const { installFactory } = await import('../src/install/install.js');
+  const { installZforge } = await import('../src/install/install.js');
   const { freshRegistry } = await import('./helpers/fresh-fixture.js');
   const { PINNED_ACTIONS } = await import('../src/ci/workflow.js');
   it('scaffolds installCommand npm ci and an empty reviewers list that validate-config rejects until set (high example rule)', () => {
@@ -544,15 +544,15 @@ describe('scaffold and registry for the new config fields', async () => {
     // An npm project: the installer takes its commands from the files it finds.
     writeFileSync(join(t, 'package.json'), '{}');
     writeFileSync(join(t, 'package-lock.json'), '{}');
-    const cli = join(dir, 'factory.mjs');
+    const cli = join(dir, 'zforge.mjs');
     writeFileSync(cli, '// cli');
-    const r = installFactory({ target: t, harness: 'claude-code', client: 'acme', cliPath: cli, registryPath: freshRegistry(dir) });
-    const y = readFileSync(join(t, 'factory.yaml'), 'utf8');
+    const r = installZforge({ target: t, harness: 'claude-code', client: 'acme', cliPath: cli, registryPath: freshRegistry(dir) });
+    const y = readFileSync(join(t, 'zforge.yaml'), 'utf8');
     expect(y).toContain('installCommand: npm ci');
     expect(y).toMatch(/reviewers: \[\]/);
     expect(r.warnings.join('\n')).toMatch(/reviewers/);
-    expect(readFileSync(join(t, '.github/workflows/factory.yml'), 'utf8')).toContain('id: deps');
-    const v = run(['validate-config', '--config', join(t, 'factory.yaml')]);
+    expect(readFileSync(join(t, '.github/workflows/zforge.yml'), 'utf8')).toContain('id: deps');
+    const v = run(['validate-config', '--config', join(t, 'zforge.yaml')]);
     expect(v.code).toBe(1);
     expect(v.err).toContain('reviewers');
   });
@@ -619,14 +619,14 @@ describe('B1 the 180-day rule is clock-injectable and committed fixtures never d
   const { loadConfig } = await import('../src/config/load.js');
   const DAY = 86_400_000;
   it('fresh fixtures pass today and fail 400 days later (the failure mode is understood)', () => {
-    const cfg = loadConfig(join(dir, 'factory.yaml'));
+    const cfg = loadConfig(join(dir, 'zforge.yaml'));
     expect(validateConfigProblems(cfg, new Date())).toEqual([]);
     const later = validateConfigProblems(cfg, new Date(Date.now() + 400 * DAY));
     expect(later.length).toBeGreaterThan(0);
     expect(later.every((p) => p.startsWith('thirdParty: '))).toBe(true);
   });
   it('the committed fixture passes at its own review date and fails 400 days after it', () => {
-    const cfg = loadConfig(resolve('test/fixtures/factory.valid.yaml'));
+    const cfg = loadConfig(resolve('test/fixtures/zforge.valid.yaml'));
     const at = Date.parse(cfg.thirdParty[0]!.reviewedAt);
     expect(validateConfigProblems(cfg, new Date(at + DAY))).toEqual([]);
     expect(validateConfigProblems(cfg, new Date(at + 400 * DAY)).length).toBeGreaterThan(0);
@@ -639,7 +639,7 @@ describe('B1 the 180-day rule is clock-injectable and committed fixtures never d
   it('no test copies the committed fixture into a place where validate-config or install reads it', () => {
     const files = ['test/helpers/workflow-exec.ts', ...readdirSync('test').filter((n) => n.startsWith('workflow-exec-') && n.endsWith('.test.ts')).map((n) => `test/${n}`)];
     expect(files.length).toBeGreaterThan(4);
-    for (const f of files) expect(readFileSync(resolve(f), 'utf8'), f).not.toMatch(/copyFileSync\(FACTORY_YAML/);
+    for (const f of files) expect(readFileSync(resolve(f), 'utf8'), f).not.toMatch(/copyFileSync\(ZFORGE_YAML/);
   });
 });
 
@@ -661,7 +661,7 @@ describe('B6 hygiene', () => {
     const { renderWorkflow } = await import('../src/ci/workflow.js');
     const { getAdapter } = await import('../src/harness/index.js');
     const { loadConfig } = await import('../src/config/load.js');
-    const wf = renderWorkflow(loadConfig(join(dir, 'factory.yaml')), getAdapter('claude-code'));
+    const wf = renderWorkflow(loadConfig(join(dir, 'zforge.yaml')), getAdapter('claude-code'));
     expect(wf).toContain('node-version: 22');
     expect(wf).not.toContain('node-version: 20');
     expect(readFileSync(resolve('scripts/bundle.mjs'), 'utf8')).toContain("target: 'node22'");
@@ -677,13 +677,13 @@ describe('B6 hygiene', () => {
     const r = spawnSync('git', ['grep', '-n', '-I', '-E', '/home/admin1|imishravesh|@gmail', '--', '.', ':!.superpowers', ':!test/final-fixes.test.ts'], { encoding: 'utf8' });
     expect(r.stdout).toBe('');
   });
-  it('src/version.ts points at the test that asserts it; sample-app/factory.yaml has no unresolved TODO', () => {
+  it('src/version.ts points at the test that asserts it; sample-app/zforge.yaml has no unresolved TODO', () => {
     const v = readFileSync(resolve('src/version.ts'), 'utf8');
     const m = /asserted in (test\/[\w.-]+)/.exec(v)!;
-    expect(readFileSync(resolve(m[1]!), 'utf8')).toContain('FACTORY_VERSION');
-    expect(readFileSync(resolve('sample-app/factory.yaml'), 'utf8')).not.toContain('TODO');
+    expect(readFileSync(resolve(m[1]!), 'utf8')).toContain('ZFORGE_VERSION');
+    expect(readFileSync(resolve('sample-app/zforge.yaml'), 'utf8')).not.toContain('TODO');
   });
   it('no skill or doc says deploy happens after merge', () => {
-    for (const p of ['core/skills/factory-deploy/SKILL.md', 'docs/onboarding.md', 'docs/workflow.md']) expect(readFileSync(resolve(p), 'utf8'), p).not.toMatch(/merged factory change/i);
+    for (const p of ['core/skills/zforge-deploy/SKILL.md', 'docs/onboarding.md', 'docs/workflow.md']) expect(readFileSync(resolve(p), 'utf8'), p).not.toMatch(/merged zforge change/i);
   });
 });

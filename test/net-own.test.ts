@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ownTree } from '../src/net/own.js';
 
-// `factory net own --tree` (plan 2026-12-22-app-under-review-sandbox, Task 2): a file the hand-over back skipped because
+// `zforge net own --tree` (plan 2026-12-22-app-under-review-sandbox, Task 2): a file the hand-over back skipped because
 // it had more than one hard link would stay writable to the account of the app under review.
 
 let dir: string;
@@ -94,7 +94,7 @@ describe('ownTree', () => {
   });
 });
 
-describe('factory net own (CLI)', () => {
+describe('zforge net own (CLI)', () => {
   const CLI = join(process.cwd(), 'src/cli.ts');
   const cli = (args: string[]) => {
     const r = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), CLI, 'net', 'own', ...args], { cwd: dir, encoding: 'utf8' });

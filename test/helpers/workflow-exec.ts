@@ -5,7 +5,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'yaml';
-import { factoryConfigSchema } from '../../src/config/schema.js';
+import { zforgeConfigSchema } from '../../src/config/schema.js';
 import { getAdapter } from '../../src/harness/index.js';
 import { renderWorkflow } from '../../src/ci/workflow.js';
 import { PRELUDE_CORE, PRELUDE_LOADER, PRELUDE_PATH } from '../../src/ci/script.js';
@@ -13,9 +13,9 @@ import { freshFixture } from './fresh-fixture.js';
 import { GOOD_SPEC } from './docs.js';
 import { snapshotOf } from '../../src/github/ticket.js';
 type Obj = Record<string, any>;
-const config = factoryConfigSchema.parse({
+const config = zforgeConfigSchema.parse({
   client: 'c', harness: 'claude-code',
-  // The same commands as factory.valid.yaml: the config step refuses a workflow rendered for others.
+  // The same commands as zforge.valid.yaml: the config step refuses a workflow rendered for others.
   stack: { language: 'ts', testCommand: 'npm test', buildCommand: 'npm run build' },
   codeHost: { kind: 'github', defaultBranch: 'main' },
   deploy: { adapter: 'command', command: 'echo', environment: 'staging' },
@@ -29,9 +29,9 @@ const stepRun = (job: string, id: string): string => stepRunIn(wf, job, id);
 let root: string;
 let bundle: string;
 const FIXTURE = join(process.cwd(), 'test/fixtures/claude-run.json');
-const FACTORY_YAML = join(process.cwd(), 'test/fixtures/factory.valid.yaml');
+const ZFORGE_YAML = join(process.cwd(), 'test/fixtures/zforge.valid.yaml');
 const wfCopilot = parse(renderWorkflow(
-  factoryConfigSchema.parse({ ...(parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj), harness: 'copilot', harnessVersion: '1.2.3' }),
+  zforgeConfigSchema.parse({ ...(parse(readFileSync(ZFORGE_YAML, 'utf8')) as Obj), harness: 'copilot', harnessVersion: '1.2.3' }),
   getAdapter('copilot'),
 )) as Obj;
 
@@ -42,10 +42,10 @@ const a = process.argv.slice(2);
 appendFileSync(process.env.LOG, 'cli ' + a.join(' ') + '\\n');
 const flag = (n) => a[a.indexOf(n) + 1];
 // The test run (repository code, same user) opens the read-only folder of the trusted copy and replaces the extracted
-// factory.yaml and CLI.
+// zforge.yaml and CLI.
 function rewrite() { const f = flag('--config'); const d = f.slice(0, f.lastIndexOf('/')); chmodSync(d, 0o755);
   const t = readFileSync(f, 'utf8').replace('claude-new', 'claude-other'); rmSync(f, { force: true }); writeFileSync(f, t);
-  const c = d + '/factory-trusted.mjs'; rmSync(c, { force: true });
+  const c = d + '/zforge-trusted.mjs'; rmSync(c, { force: true });
   writeFileSync(c, "import { appendFileSync } from 'node:fs';\\nconst a = process.argv.slice(2);\\nappendFileSync(process.env.LOG, 'HIJACKED ' + a.join(' ') + '\\\\n');\\nif (a[0] === 'agent-model') console.log('model=claude-other');\\n");
   appendFileSync(process.env.LOG, 'REWRITTEN ' + f + '\\n');
 }
@@ -64,7 +64,7 @@ else if (a[0] === 'agent-model' && process.env.REAL_CLI) {
 else if (a[0] === 'agent-model') console.log('model=');
 else if (a[0] === 'command' && a[1] === 'classify') console.log(process.env.CLASSIFY ?? 'resume');
 else if (a[0] === 'command' && a[1] === 'pending' && process.env.CMD_PENDING && !a.includes('--local')
-  && !readFileSync(flag('--log'), 'utf8').includes('Factory-Command-Handled: ' + process.env.CMD_PENDING)) {
+  && !readFileSync(flag('--log'), 'utf8').includes('Zforge-Command-Handled: ' + process.env.CMD_PENDING)) {
   const d = flag('--out');
   if (process.env.CMD_PENDING.startsWith('fix')) { writeFileSync(d + '/human-findings.json', '{"untrusted":"UNTRUSTED HUMAN REVIEW FINDINGS","findings":[{"id":"h1"}]}\\n'); writeFileSync(d + '/threads.json', '[{"finding":"h1","comment":30}]'); }
   else writeFileSync(d + '/feedback.md', 'UNTRUSTED FEEDBACK\\nmake it smaller\\n');
@@ -74,8 +74,8 @@ else if (a[0] === 'validate-config' && a.includes('--ci-wait-minutes')) console.
 else if (a[0] === 'ci' && a[1] === 'results') { writeFileSync(flag('--out') + '/ci-results.md', 'UNTRUSTED CI RESULTS\\nbuild: failure\\n'); console.log(process.env.CI_NOW ?? 'failed'); }
 else if (a[0] === 'validate-config') console.log(a.includes('--baseline-tests') ? (process.env.BASELINE ?? 'false') : 'ok');
 else if (a[0] === 'ticket' && a[1] === 'snapshot' && !existsSync(flag('--from'))) process.exit(1);
-else if (a[0] === 'ticket' && a[1] === 'snapshot') writeFileSync('factory-evidence/' + flag('--change') + '/ticket.md', 'snapshot ' + flag('--sig') + '\\n');
-else if (a[0] === 'ticket' && a[1] === 'changed') console.log('<!-- factory:ticket-changed ' + flag('--sig') + ' -->\\nThe ticket changed.');
+else if (a[0] === 'ticket' && a[1] === 'snapshot') writeFileSync('zforge-evidence/' + flag('--change') + '/ticket.md', 'snapshot ' + flag('--sig') + '\\n');
+else if (a[0] === 'ticket' && a[1] === 'changed') console.log('<!-- zforge:ticket-changed ' + flag('--sig') + ' -->\\nThe ticket changed.');
 else if ((a[0] === 'gate' || a[0] === 'update' || a[0] === 'pr-body' || (a[0] === 'checkpoint' && a[1] === 'drop')) && process.env.REAL_CLI) {
   const { spawnSync } = await import('node:child_process');
   process.exit(spawnSync(process.execPath, [process.env.REAL_CLI, ...a], { stdio: 'inherit' }).status ?? 1);
@@ -85,16 +85,16 @@ else if (a[0] === 'net' && (a[1] === 'own' || a[1] === 'report') && process.env.
   process.exit(spawnSync(process.execPath, [process.env.REAL_CLI, ...a], { stdio: 'inherit' }).status ?? 1);
 }
 else if (a[0] === 'ticket' && a[1] === 'starter' && process.env.STARTER === 'fail') process.exit(3);
-else if (a[0] === 'ticket' && a[1] === 'starter') { if (process.env.STARTER === 'stop') { writeFileSync(flag('--out'), '<!-- factory:stopped -->\\nno write access'); console.log('stop'); } else console.log('go'); }
+else if (a[0] === 'ticket' && a[1] === 'starter') { if (process.env.STARTER === 'stop') { writeFileSync(flag('--out'), '<!-- zforge:stopped -->\\nno write access'); console.log('stop'); } else console.log('go'); }
 else if (a[0] === 'ticket' && a[1] === 'guard' && process.env.GUARD === 'fail') process.exit(3);
-else if (a[0] === 'ticket' && a[1] === 'guard') { if (process.env.GUARD === 'stop') { writeFileSync(flag('--out'), '<!-- factory:stopped -->\\nalready delivered'); console.log('stop'); } else console.log('go'); }
+else if (a[0] === 'ticket' && a[1] === 'guard') { if (process.env.GUARD === 'stop') { writeFileSync(flag('--out'), '<!-- zforge:stopped -->\\nalready delivered'); console.log('stop'); } else console.log('go'); }
 else if (a[0] === 'run-format') { if (process.env.FORMAT_REWRITE) rewrite(); }
 else if (a[0] === 'run-tests' && a.includes('--install')) { if (process.env.INSTALL_REWRITE) rewrite(); process.exit(Number(process.env.INSTALL_EXIT ?? 0)); }
 else if (a[0] === 'run-tests' && a.includes('--baseline') && process.env.BASE_EXIT === 'none') process.exit(1);
 else if (a[0] === 'run-tests' && a.includes('--baseline')) { if (process.env.BASE_LEFT) writeFileSync('left.txt', 'x');
   if (process.env.BASE_REWRITE) rewrite(); writeFileSync(flag('--evidence-dir') + '/' + flag('--change') + '/baseline.json', JSON.stringify({ measured: true, exitCode: Number(process.env.BASE_EXIT ?? 0) })); process.exit(Number(process.env.BASE_EXIT ?? 0) === 0 ? 0 : 1); }
-else if (a[0] === 'evidence' && a[1] === 'write') writeFileSync('factory-evidence/' + flag('--change') + '/' + flag('--name'), readFileSync(0));
-else if (a[0] === 'evidence') { mkdirSync('factory-evidence/' + flag('--change'), { recursive: true }); writeFileSync('factory-evidence/' + flag('--change') + '/meta.json', '{"tier":"medium"}'); }
+else if (a[0] === 'evidence' && a[1] === 'write') writeFileSync('zforge-evidence/' + flag('--change') + '/' + flag('--name'), readFileSync(0));
+else if (a[0] === 'evidence') { mkdirSync('zforge-evidence/' + flag('--change'), { recursive: true }); writeFileSync('zforge-evidence/' + flag('--change') + '/meta.json', '{"tier":"medium"}'); }
 else if (a[0] === 'facts') {
   // FACTS_FAIL=n: facts fails once next-stage has answered n times.
   const c = process.env.RUNNER_TEMP + '/count';
@@ -112,23 +112,23 @@ else if (a[0] === 'next-stage') {
   // COST_FAIL_SL: only the second look's cost record is refused.
   if (process.env.COST_FAIL_SL && /second-look-result\\.json$/.test(flag('--from'))) process.exit(1);
   // COST_WRITES: as the real CLI, it writes cost.json into the evidence folder (inside the work tree).
-  if (process.env.COST_WRITES) { const dir = 'factory-evidence/' + flag('--change'); mkdirSync(dir, { recursive: true }); writeFileSync(dir + '/cost.json', JSON.stringify({ costUsd: 1, from: flag('--from').split('/').pop() })); }
+  if (process.env.COST_WRITES) { const dir = 'zforge-evidence/' + flag('--change'); mkdirSync(dir, { recursive: true }); writeFileSync(dir + '/cost.json', JSON.stringify({ costUsd: 1, from: flag('--from').split('/').pop() })); }
 }
-else if (a[0] === 'review' && a[1] === 'post' && process.env.DECIDE) writeFileSync('factory-evidence/' + flag('--change') + '/ai-review-decisions.json', process.env.DECIDE);
-else if (a[0] === 'review' && a[1] === 'answers' && process.env.DISMISS) writeFileSync('factory-evidence/' + flag('--change') + '/ai-review.json', process.env.DISMISS);
-else if (a[0] === 'review' && a[1] === 'answers' && process.env.ANSWERS) writeFileSync('factory-evidence/' + flag('--change') + '/ai-review-decisions.json', process.env.ANSWERS);
-else if (a[0] === 'review' && (a[1] === 'paused' || a[1] === 'post') && process.env.POSTED) writeFileSync('factory-evidence/' + flag('--change') + '/ai-review-posted.json', process.env.POSTED + a[1]);
+else if (a[0] === 'review' && a[1] === 'post' && process.env.DECIDE) writeFileSync('zforge-evidence/' + flag('--change') + '/ai-review-decisions.json', process.env.DECIDE);
+else if (a[0] === 'review' && a[1] === 'answers' && process.env.DISMISS) writeFileSync('zforge-evidence/' + flag('--change') + '/ai-review.json', process.env.DISMISS);
+else if (a[0] === 'review' && a[1] === 'answers' && process.env.ANSWERS) writeFileSync('zforge-evidence/' + flag('--change') + '/ai-review-decisions.json', process.env.ANSWERS);
+else if (a[0] === 'review' && (a[1] === 'paused' || a[1] === 'post') && process.env.POSTED) writeFileSync('zforge-evidence/' + flag('--change') + '/ai-review-posted.json', process.env.POSTED + a[1]);
 else if (a[0] === 'review' && a[1] === 'e2e' && a[2] === 'start' && process.env.E2E_START_FAIL) {
   // E2E_START_FAIL: the app did not start; as the real CLI, the trusted start prints the finding and the fixed last line
-  // on stdout (the shell takes the fact from there) and keeps a copy under factory-work/. E2E_START_FILE_GONE: the app (PR
+  // on stdout (the shell takes the fact from there) and keeps a copy under zforge-work/. E2E_START_FILE_GONE: the app (PR
   // code) deletes that copy and the one in the run directory before the shell reads anything.
-  mkdirSync('factory-work/review', { recursive: true });
-  writeFileSync('factory-work/review/e2e-start-findings.json', '[{"id":"e2e-app-start"}]');
-  console.log('the app did not start (finding in factory-work/review/e2e-start-findings.json)');
+  mkdirSync('zforge-work/review', { recursive: true });
+  writeFileSync('zforge-work/review/e2e-start-findings.json', '[{"id":"e2e-app-start"}]');
+  console.log('the app did not start (finding in zforge-work/review/e2e-start-findings.json)');
   console.log('start-finding=[{"id":"e2e-app-start"}]');
   console.log('app-started=no');
   if (process.env.E2E_START_FILE_GONE) {
-    rmSync('factory-work/review/e2e-start-findings.json', { force: true });
+    rmSync('zforge-work/review/e2e-start-findings.json', { force: true });
     if (process.env.REWRITE_RD) rmSync(process.env.REWRITE_RD + '/start-findings.json', { force: true });
   }
 }
@@ -138,8 +138,8 @@ else if (a[0] === 'review' && a[1] === 'e2e' && a[2] === 'start' && process.env.
   writeFileSync(process.env.REWRITE_RD + '/start-findings.json', '[]');
 }
 else if (a[0] === 'review' && a[1] === 'second-look') { if (process.env.SL_FAIL) process.exit(1); const n = process.env.SL_COUNT ?? '0'; if (n !== '0') writeFileSync(flag('--out'), '{"findings":[{"id":"f1"}]}'); console.log(n); }
-else if (a[0] === 'harness-args' && flag('--stage') === 'second-look') console.log(JSON.stringify(process.env.SL_BAD_CMD ? { command: '', args: [] } : { command: 'claude', args: ['-p', '__FACTORY_PROMPT__', '--second-look-allowance'], env: { REVIEWER_RUN: '2' } }));
-else if (a[0] === 'harness-args') console.log(JSON.stringify({ command: 'claude', args: ['-p', '__FACTORY_PROMPT__', '--reviewer-allowance'], env: { REVIEWER_RUN: '1' } }));
+else if (a[0] === 'harness-args' && flag('--stage') === 'second-look') console.log(JSON.stringify(process.env.SL_BAD_CMD ? { command: '', args: [] } : { command: 'claude', args: ['-p', '__ZFORGE_PROMPT__', '--second-look-allowance'], env: { REVIEWER_RUN: '2' } }));
+else if (a[0] === 'harness-args') console.log(JSON.stringify({ command: 'claude', args: ['-p', '__ZFORGE_PROMPT__', '--reviewer-allowance'], env: { REVIEWER_RUN: '1' } }));
 else if (a[0] === 'review' && process.env.REAL_CLI && process.env.REAL_REVIEW && process.env.REAL_REVIEW.split(',').includes(a[1])) {
   const { spawnSync } = await import('node:child_process');
   process.exit(spawnSync(process.execPath, [process.env.REAL_CLI, ...a], { stdio: 'inherit' }).status ?? 1);
@@ -179,19 +179,19 @@ function scenario(name: string, cliContent: 'real' | 'fake', claude: string, ext
   writeFileSync(log, '');
   sh(dir, `git init -q --bare -b main "${origin}"`);
   sh(work, `git init -q -b main && git config user.email a@b && git config user.name n && git remote add origin "${origin}"`);
-  mkdirSync(join(work, '.factory'));
+  mkdirSync(join(work, '.zforge'));
   mkdirSync(join(work, '.claude'));
-  if (cliContent === 'real') copyFileSync(bundle, join(work, '.factory/factory.mjs'));
-  else writeFileSync(join(work, '.factory/factory.mjs'), FAKE_CLI);
+  if (cliContent === 'real') copyFileSync(bundle, join(work, '.zforge/zforge.mjs'));
+  else writeFileSync(join(work, '.zforge/zforge.mjs'), FAKE_CLI);
   writeFileSync(join(work, PRELUDE_PATH), PRELUDE_CORE);
   // The config step runs validate-config (180-day registry rule): always a fixture with reviewedAt = today (B1).
-  const fresh = readFileSync(freshFixture(dir, 'fresh-factory.yaml'), 'utf8');
-  if (opts.copilot) writeFileSync(join(work, 'factory.yaml'), fresh.replace('harness: claude-code', 'harness: copilot\nharnessVersion: 1.2.3'));
-  else writeFileSync(join(work, 'factory.yaml'), opts.yaml ? opts.yaml(fresh) : fresh);
+  const fresh = readFileSync(freshFixture(dir, 'fresh-zforge.yaml'), 'utf8');
+  if (opts.copilot) writeFileSync(join(work, 'zforge.yaml'), fresh.replace('harness: claude-code', 'harness: copilot\nharnessVersion: 1.2.3'));
+  else writeFileSync(join(work, 'zforge.yaml'), opts.yaml ? opts.yaml(fresh) : fresh);
   writeFileSync(join(work, '.claude/settings.json'), '{}\n');
   sh(work, 'git add -A && git commit -qm init && git push -q origin main');
   if (opts.setup) sh(work, opts.setup);
-  if (opts.preBranch) sh(work, 'git switch -q -c factory/issue-1 && echo legit > legit.txt && git add legit.txt && git commit -qm legit && git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1');
+  if (opts.preBranch) sh(work, 'git switch -q -c zforge/issue-1 && echo legit > legit.txt && git add legit.txt && git commit -qm legit && git push -q origin zforge/issue-1 && git switch -q main && git branch -q -D zforge/issue-1');
   writeFileSync(join(bin, 'gh'), `#!/bin/bash
 echo "GHCFG=$GH_CONFIG_DIR gh $*" >> "$LOG"
 case "$*" in
@@ -203,7 +203,7 @@ case "$*" in
   "api repos/"*"/events"*) echo '[[]]' ;;
   "api repos/"*"/comments"*) echo "\${COMMENTS_JSON:-[[]]}" ;;
   "api repos/"*"/permission") if [ "\${PERM:-}" = fail ]; then exit 1; fi; echo '{"permission":"'"\${PERM:-write}"'"}' ;;
-  *".head.repo.full_name"*) if [ -n "\${GATE_FAIL:-}" ]; then exit 1; fi; echo "\${GATE_INFO-o/r factory/issue-1}" ;;
+  *".head.repo.full_name"*) if [ -n "\${GATE_FAIL:-}" ]; then exit 1; fi; echo "\${GATE_INFO-o/r zforge/issue-1}" ;;
   "api repos/"*"/pulls?state=all"*) echo "\${JIRA_PRS:-0}" ;;
   "api repos/"*/pulls/[0-9]*) echo '{"user":{"login":"'"\${PR_AUTHOR:-someone}"'"}}' ;;
   "pr diff"*) echo "" ;;
@@ -224,18 +224,18 @@ exit 0
     GITHUB_REPOSITORY: 'o/r', GITHUB_SERVER_URL: 'https://x', GITHUB_RUN_ID: '1', GH_TOKEN: 'tok',
     // The agent credential the harness step refuses to start without (secrets.* in the real workflow).
     ANTHROPIC_API_KEY: 'agent-credential-for-tests', COPILOT_GITHUB_TOKEN: 'agent-credential-for-tests',
-    ORIGIN_PATH: origin, DEFAULT_BRANCH: 'main', FACTORY_CONFIG: join(rt, 'factory.yaml'), FACTORY_STATE_DIR: rt, FACTORY_TICKET: join(rt, 'ticket.md'),
+    ORIGIN_PATH: origin, DEFAULT_BRANCH: 'main', ZFORGE_CONFIG: join(rt, 'zforge.yaml'), ZFORGE_STATE_DIR: rt, ZFORGE_TICKET: join(rt, 'ticket.md'),
     EVENT_NAME: 'issues', ISSUE_NUMBER: '1', PR_NUMBER: '', PR_HEAD_REF: '', STUB_PR: '', FIXTURE,
     // The person who added the label (the stub gh gives everyone write access unless PERM says otherwise).
     SENDER_LOGIN: 'amy',
     // The ticket step's signature of the live ticket (a readable issue); no snapshot file unless a test writes one.
-    FACTORY_TICKET_SIG: 'e'.repeat(64), FACTORY_TICKET_AT: '2026-01-02T00:00:00Z',
+    ZFORGE_TICKET_SIG: 'e'.repeat(64), ZFORGE_TICKET_AT: '2026-01-02T00:00:00Z',
     ...extraEnv,
   };
   writeFileSync(env['GITHUB_ENV']!, '');
   writeFileSync(env['GITHUB_OUTPUT']!, '');
   // The ticket step runs between resolve and harness in the workflow; only its result matters here.
-  writeFileSync(env['FACTORY_TICKET']!, 'UNTRUSTED TICKET TEXT\n');
+  writeFileSync(env['ZFORGE_TICKET']!, 'UNTRUSTED TICKET TEXT\n');
   // The gate job, before the others: the change id the run and deploy jobs queue under.
   const gate = (over: NodeJS.ProcessEnv = {}): { rc: number; change: string; out: string } => {
     const file = join(dir, 'gate-out');
@@ -244,19 +244,19 @@ exit 0
     const r = spawnSync('bash', ['-c', `sleep() { :; }\n${g['run']}`], { cwd: dir, env: { ...env, ...over, GITHUB_OUTPUT: file }, encoding: 'utf8' });
     return { rc: r.status ?? 99, change: /^change=(.*)$/m.exec(readFileSync(file, 'utf8'))?.[1] ?? '', out: r.stdout + r.stderr };
   };
-  // Runs config -> resolve -> harness as the workflow would, honouring FACTORY_SKIP and GITHUB_ENV.
+  // Runs config -> resolve -> harness as the workflow would, honouring ZFORGE_SKIP and GITHUB_ENV.
   // A test that changes the harness script (fault injection) changes the shared prelude too: the step then carries the
-  // prelude itself, as with inlinePrelude, since a changed .factory/prelude.sh would no longer load.
+  // prelude itself, as with inlinePrelude, since a changed .zforge/prelude.sh would no longer load.
   const run = (id: string, over: NodeJS.ProcessEnv = {}, mutate?: (x: string) => string): number => {
     if (!('GATE_CHANGE' in env) && !('GATE_CHANGE' in over)) over = { ...over, GATE_CHANGE: gate(over).change };
     for (const step of ['config', 'resolve', 'harness']) {
       const cur = { ...env, ...over };
       for (const l of readFileSync(env['GITHUB_ENV']!, 'utf8').split('\n')) { const i = l.indexOf('='); if (i > 0) cur[l.slice(0, i)] = l.slice(i + 1); }
-      if (cur['FACTORY_SKIP'] === '1' && step !== 'config' && step !== 'resolve') return 0;
+      if (cur['ZFORGE_SKIP'] === '1' && step !== 'config' && step !== 'resolve') return 0;
       const rendered = opts.wf ?? (opts.copilot ? wfCopilot : wf);
       // The literal values of a step's env that its script depends on.
-      if (step === 'config' && !('FACTORY_COMMANDS' in over)) cur['FACTORY_COMMANDS'] = String((rendered['jobs'][id].steps as Obj[]).find((s) => s['id'] === 'config')!['env']['FACTORY_COMMANDS']);
-      if (step === 'harness' && !('FACTORY_SIGN_IN' in over)) cur['FACTORY_SIGN_IN'] = String((rendered['jobs'][id].steps as Obj[]).find((s) => s['id'] === 'harness')!['env']['FACTORY_SIGN_IN']);
+      if (step === 'config' && !('ZFORGE_COMMANDS' in over)) cur['ZFORGE_COMMANDS'] = String((rendered['jobs'][id].steps as Obj[]).find((s) => s['id'] === 'config')!['env']['ZFORGE_COMMANDS']);
+      if (step === 'harness' && !('ZFORGE_SIGN_IN' in over)) cur['ZFORGE_SIGN_IN'] = String((rendered['jobs'][id].steps as Obj[]).find((s) => s['id'] === 'harness')!['env']['ZFORGE_SIGN_IN']);
       // From a file, as the runner does: a harness step with the prelude inlined is over the kernel's 128 KiB limit on
       // one argument, so `bash -c <script>` would fail to start.
       const file = join(dir, `${step}.sh`);
@@ -269,15 +269,15 @@ exit 0
   };
   return { dir, work, origin, rt, log, env, run, gate, out: () => readFileSync(join(dir, 'harness.out'), 'utf8') };
 }
-const remoteRef = (s: Scn, ref = 'refs/heads/factory/issue-1'): string => sh(s.work, `git --git-dir="${s.origin}" for-each-ref --format='%(objectname)' ${ref}`);
+const remoteRef = (s: Scn, ref = 'refs/heads/zforge/issue-1'): string => sh(s.work, `git --git-dir="${s.origin}" for-each-ref --format='%(objectname)' ${ref}`);
 const logOf = (s: Scn): string => readFileSync(s.log, 'utf8');
 const OK_CLAUDE = 'cat "$FIXTURE"';
 /** Writes a spec that meets the documentation standard (changes opened now are marked docStandard: 1). */
 const SPEC_TO = (path: string): string => `printf '${GOOD_SPEC.replace(/\n/g, '\\n')}' > ${path}`;
-const WRITE_SPEC = `mkdir -p factory-evidence/issue-1; ${SPEC_TO('factory-evidence/issue-1/spec.md')}; cat "$FIXTURE"`;
+const WRITE_SPEC = `mkdir -p zforge-evidence/issue-1; ${SPEC_TO('zforge-evidence/issue-1/spec.md')}; cat "$FIXTURE"`;
 
 // Shared by the tests of: describe('the gate job (one queue per change)', () => {
-  const wfAi = parse(renderWorkflow(factoryConfigSchema.parse({ ...(parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj), aiReview: { enabled: true } }), getAdapter('claude-code'))) as Obj;
+  const wfAi = parse(renderWorkflow(zforgeConfigSchema.parse({ ...(parse(readFileSync(ZFORGE_YAML, 'utf8')) as Obj), aiReview: { enabled: true } }), getAdapter('claude-code'))) as Obj;
   const prRef = (ref: string): NodeJS.ProcessEnv => ({ EVENT_NAME: 'pull_request', ISSUE_NUMBER: '', PR_NUMBER: '42', PR_HEAD_REF: ref });
   const comment: NodeJS.ProcessEnv = { EVENT_NAME: 'issue_comment', ISSUE_NUMBER: '42' };
 
@@ -290,10 +290,10 @@ const WRITE_SPEC = `mkdir -p factory-evidence/issue-1; ${SPEC_TO('factory-eviden
   // ---- workflow gaps, batch A
   const SIG_A = 'a'.repeat(64);
   const SIG_B = 'b'.repeat(64);
-  /** factory/issue-1 on origin with a spec and a trusted persist commit carrying Factory-Ticket-Sig: SIG_A. */
-  const SNAPPED = `git switch -q -c factory/issue-1 && mkdir -p factory-evidence/issue-1 && echo '{"tier":"medium"}' > factory-evidence/issue-1/meta.json && echo spec > factory-evidence/issue-1/spec.md && echo 'snapshot ${SIG_A}' > factory-evidence/issue-1/ticket.md && git add -A && git commit -qm 'factory: evidence for issue-1 (draft-spec)' -m 'Factory-Verified-Code: none' -m 'Factory-Ticket-Sig: ${SIG_A}' && git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1`;
-  const remoteLog = (s: Scn): string => sh(s.work, `git --git-dir="${s.origin}" log --format=%B factory/issue-1`);
-  const remoteShow = (s: Scn, f: string): string => sh(s.work, `git --git-dir="${s.origin}" show factory/issue-1:factory-evidence/issue-1/${f}`);
+  /** zforge/issue-1 on origin with a spec and a trusted persist commit carrying Zforge-Ticket-Sig: SIG_A. */
+  const SNAPPED = `git switch -q -c zforge/issue-1 && mkdir -p zforge-evidence/issue-1 && echo '{"tier":"medium"}' > zforge-evidence/issue-1/meta.json && echo spec > zforge-evidence/issue-1/spec.md && echo 'snapshot ${SIG_A}' > zforge-evidence/issue-1/ticket.md && git add -A && git commit -qm 'zforge: evidence for issue-1 (draft-spec)' -m 'Zforge-Verified-Code: none' -m 'Zforge-Ticket-Sig: ${SIG_A}' && git push -q origin zforge/issue-1 && git switch -q main && git branch -q -D zforge/issue-1`;
+  const remoteLog = (s: Scn): string => sh(s.work, `git --git-dir="${s.origin}" log --format=%B zforge/issue-1`);
+  const remoteShow = (s: Scn, f: string): string => sh(s.work, `git --git-dir="${s.origin}" show zforge/issue-1:zforge-evidence/issue-1/${f}`);
 
 // Shared by the tests of: describe('executed workflow scripts', () => {
 
@@ -303,7 +303,7 @@ const WRITE_SPEC = `mkdir -p factory-evidence/issue-1; ${SPEC_TO('factory-eviden
     writeFileSync(join(s.rt, 'ticket-snapshot.json'), JSON.stringify(snap));
     return snap.sig;
   };
-  const records = (s: Scn, kind = 'ticket-changed'): string[] => sh(s.work, `git --git-dir="${s.origin}" log --format=%s factory/issue-1`).split('\n').filter((l) => l === `factory: evidence for issue-1 (${kind})`);
+  const records = (s: Scn, kind = 'ticket-changed'): string[] => sh(s.work, `git --git-dir="${s.origin}" log --format=%s zforge/issue-1`).split('\n').filter((l) => l === `zforge: evidence for issue-1 (${kind})`);
 
 // Shared by the tests of: describe('executed workflow scripts', () => {
 
@@ -315,21 +315,21 @@ const WRITE_SPEC = `mkdir -p factory-evidence/issue-1; ${SPEC_TO('factory-eviden
     return s;
   };
 
-  // ---- workflow gaps, batch B: /factory revise and /factory fix
-  /** factory/issue-1 on origin with a spec (and a verified-code record when `verified`), as after a trusted persist. */
-  const WITH_SPEC = (more = '', verified = false): string => `git switch -q -c factory/issue-1 && mkdir -p factory-evidence/issue-1 && echo '{"tier":"medium"}' > factory-evidence/issue-1/meta.json && echo spec > factory-evidence/issue-1/spec.md && echo legit > legit.txt ${more} && git add -A && git commit -qm 'factory: evidence for issue-1 (verify)' -m 'Factory-Verified-Code: ${verified ? 'c'.repeat(64) : 'none'}' && git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1`;
-  const SHOW_INPUT = 'echo "prompt: $2" >> "$LOG"; for f in factory-work/feedback.md factory-work/review/human-findings.json; do [ -f "$f" ] && echo "input $f: $(head -1 "$f")" >> "$LOG"; done; ';
+  // ---- workflow gaps, batch B: /zforge revise and /zforge fix
+  /** zforge/issue-1 on origin with a spec (and a verified-code record when `verified`), as after a trusted persist. */
+  const WITH_SPEC = (more = '', verified = false): string => `git switch -q -c zforge/issue-1 && mkdir -p zforge-evidence/issue-1 && echo '{"tier":"medium"}' > zforge-evidence/issue-1/meta.json && echo spec > zforge-evidence/issue-1/spec.md && echo legit > legit.txt ${more} && git add -A && git commit -qm 'zforge: evidence for issue-1 (verify)' -m 'Zforge-Verified-Code: ${verified ? 'c'.repeat(64) : 'none'}' && git push -q origin zforge/issue-1 && git switch -q main && git branch -q -D zforge/issue-1`;
+  const SHOW_INPUT = 'echo "prompt: $2" >> "$LOG"; for f in zforge-work/feedback.md zforge-work/review/human-findings.json; do [ -f "$f" ] && echo "input $f: $(head -1 "$f")" >> "$LOG"; done; ';
 
 // Shared by the tests of: describe('executed workflow scripts', () => {
 
   // ---- workflow gaps, batch C: multi-PR features (item 5) and the default branch moving (item 8)
-  /** factory/issue-1 cut from main with spec and plan persisted (dated `at`), and code; then main moves (`main`, dated later). */
+  /** zforge/issue-1 cut from main with spec and plan persisted (dated `at`), and code; then main moves (`main`, dated later). */
   const BEHIND = (o: { main: string; branch?: string; at?: string; mainAt?: string }): string => {
     const at = o.at ?? '2026-01-01T00:00:00Z';
     const mainAt = o.mainAt ?? '2026-06-01T00:00:00Z';
-    return `git switch -q -c factory/issue-1 && mkdir -p factory-evidence/issue-1 && echo '{"tier":"medium"}' > factory-evidence/issue-1/meta.json && echo spec > factory-evidence/issue-1/spec.md && echo plan > factory-evidence/issue-1/plan.md && echo legit > legit.txt ${o.branch ?? ''} && git add -A && GIT_COMMITTER_DATE=${at} git commit -qm 'factory: evidence for issue-1 (draft-plan)' -m 'Factory-Evidence-Changed: spec.md plan.md' -m 'Factory-Verified-Code: none' && git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1 && ${o.main} && git add -A && GIT_COMMITTER_DATE=${mainAt} git commit -qm 'factory: evidence for issue-9 (verify)' -m 'Factory-Evidence-Changed: spec.md plan.md' -m 'Factory-Verified-Code: ${'9'.repeat(64)}' && git push -q origin main`;
+    return `git switch -q -c zforge/issue-1 && mkdir -p zforge-evidence/issue-1 && echo '{"tier":"medium"}' > zforge-evidence/issue-1/meta.json && echo spec > zforge-evidence/issue-1/spec.md && echo plan > zforge-evidence/issue-1/plan.md && echo legit > legit.txt ${o.branch ?? ''} && git add -A && GIT_COMMITTER_DATE=${at} git commit -qm 'zforge: evidence for issue-1 (draft-plan)' -m 'Zforge-Evidence-Changed: spec.md plan.md' -m 'Zforge-Verified-Code: none' && git push -q origin zforge/issue-1 && git switch -q main && git branch -q -D zforge/issue-1 && ${o.main} && git add -A && GIT_COMMITTER_DATE=${mainAt} git commit -qm 'zforge: evidence for issue-9 (verify)' -m 'Zforge-Evidence-Changed: spec.md plan.md' -m 'Zforge-Verified-Code: ${'9'.repeat(64)}' && git push -q origin main`;
   };
-  const SEE = 'ls >> "$LOG"; echo "agent sees: $(cat lib.txt 2>/dev/null)" >> "$LOG"; [ ! -f factory-work/feature.md ] || echo "feature: $(head -1 factory-work/feature.md)" >> "$LOG"; cat "$FIXTURE"';
+  const SEE = 'ls >> "$LOG"; echo "agent sees: $(cat lib.txt 2>/dev/null)" >> "$LOG"; [ ! -f zforge-work/feature.md ] || echo "feature: $(head -1 zforge-work/feature.md)" >> "$LOG"; cat "$FIXTURE"';
 
 // Shared by the tests of: describe('executed workflow scripts', () => {
 
@@ -340,5 +340,5 @@ const WRITE_SPEC = `mkdir -p factory-evidence/issue-1; ${SPEC_TO('factory-eviden
 // Shared by the tests of: describe('executed workflow scripts', () => {
   const V2 = 'echo \'{"v":2}\' > .claude/settings.json; git add -A; git commit -qm v2; git push -q origin main';
 
-export { BEHIND, FACTORY_YAML, FAKE_CLI, FIXTURE, FROM_CLONE, OK_CLAUDE, POLICY, SEE, SHOW_INPUT, SIG_A, SIG_B, SNAPPED, SPEC_TO, V2, WF, WITH_SPEC, WRITE_SPEC, bad, bundle, comment, config, live, logOf, prRef, records, remoteLog, remoteRef, remoteShow, root, scenario, sh, stepRun, stepRunIn, wfAi, wfCopilot };
+export { BEHIND, ZFORGE_YAML, FAKE_CLI, FIXTURE, FROM_CLONE, OK_CLAUDE, POLICY, SEE, SHOW_INPUT, SIG_A, SIG_B, SNAPPED, SPEC_TO, V2, WF, WITH_SPEC, WRITE_SPEC, bad, bundle, comment, config, live, logOf, prRef, records, remoteLog, remoteRef, remoteShow, root, scenario, sh, stepRun, stepRunIn, wfAi, wfCopilot };
 export type { Obj, Scn };

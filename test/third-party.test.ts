@@ -116,9 +116,9 @@ describe('committed third-party.json', () => {
     for (const x of npm) expect(lock[`node_modules/${x.name}`]?.version).toBe(x.version);
   });
   it('every npm package inside a bundle has an entry at the locked version', async () => {
-    const out = mkdtempSync(join(tmpdir(), 'factory-tp-bundles-'));
+    const out = mkdtempSync(join(tmpdir(), 'zforge-tp-bundles-'));
     try {
-      const metafiles = [...(await buildCli(join(out, 'factory.mjs'))), ...(await buildMember(join(out, 'member.mjs'))), ...(await buildAssistant(join(out, 'assistant.mjs'))), ...(await buildStatusApp(join(out, 'status.mjs')))];
+      const metafiles = [...(await buildCli(join(out, 'zforge.mjs'))), ...(await buildMember(join(out, 'member.mjs'))), ...(await buildAssistant(join(out, 'assistant.mjs'))), ...(await buildStatusApp(join(out, 'status.mjs')))];
       const lock = JSON.parse(readFileSync('package-lock.json', 'utf8')).packages as Record<string, { version: string }>;
       // The lock file's key of each package with bytes in an output, for example `node_modules/a/node_modules/b`.
       const bundled = new Set(metafiles.flatMap((m) => Object.values(m.outputs).flatMap((o) => Object.entries(o.inputs))
@@ -160,7 +160,7 @@ describe('CLI', () => {
     return { code: r.status, out: r.stdout, err: r.stderr };
   };
   beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), 'factory-tp-'));
+    dir = mkdtempSync(join(tmpdir(), 'zforge-tp-'));
     freshFixture(dir);
     freshRegistry(dir);
   });
@@ -182,8 +182,8 @@ describe('CLI', () => {
     expect(run(['third-party', 'check', '--file', 'bad.json']).code).toBe(1);
   });
   it('validate-config exits 1 with a bad thirdParty entry', () => {
-    const y = readFileSync(join(dir, 'factory.yaml'), 'utf8').replace('version: 4.6.7', 'version: "^4.6.7"');
-    writeFileSync(join(dir, 'factory.yaml'), y);
+    const y = readFileSync(join(dir, 'zforge.yaml'), 'utf8').replace('version: 4.6.7', 'version: "^4.6.7"');
+    writeFileSync(join(dir, 'zforge.yaml'), y);
     const r = run(['validate-config']);
     expect(r.code).toBe(1);
     expect(r.err).toContain('thirdParty: ');

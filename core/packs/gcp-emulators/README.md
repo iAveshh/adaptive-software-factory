@@ -16,15 +16,15 @@ For a resource called `events`:
 
 | Variable | Value |
 | --- | --- |
-| `FACTORY_EVENTS_PUBSUB_HOST` | `localhost:8085` |
-| `FACTORY_EVENTS_FIRESTORE_HOST` | `localhost:8086` |
-| `FACTORY_EVENTS_PROJECT` | `factory-local` |
+| `ZFORGE_EVENTS_PUBSUB_HOST` | `localhost:8085` |
+| `ZFORGE_EVENTS_FIRESTORE_HOST` | `localhost:8086` |
+| `ZFORGE_EVENTS_PROJECT` | `zforge-local` |
 
 An output of an emulator you did not list is still published, but nothing answers there: list the services you use. Set `PUBSUB_EMULATOR_HOST` or `FIRESTORE_EMULATOR_HOST` in the test from these.
 
 ## Secrets
 
-There are none. The emulators take no credential; the project id `factory-local` is a made-up test value.
+There are none. The emulators take no credential; the project id `zforge-local` is a made-up test value.
 
 ## Image
 

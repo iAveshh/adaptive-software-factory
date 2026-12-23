@@ -24,8 +24,8 @@ types:
 const sha = (t: string): string => createHash('sha256').update(t).digest('hex');
 const write = (text: string, name = 'local-only'): string => {
   const dir = mkdtempSync(join(tmpdir(), 'prof-'));
-  mkdirSync(join(dir, 'factory-packs', 'profiles'), { recursive: true });
-  const p = join(dir, 'factory-packs', 'profiles', `${name}.yaml`);
+  mkdirSync(join(dir, 'zforge-packs', 'profiles'), { recursive: true });
+  const p = join(dir, 'zforge-packs', 'profiles', `${name}.yaml`);
   writeFileSync(p, text);
   return p;
 };
@@ -40,7 +40,7 @@ describe('needs and profiles', () => {
     expect(Object.keys(x)).toEqual(['db']);
     expect(x['db']!.local.pack).toBe('container@1');
     const r = resolveEnvironments(env, src, p);
-    expect(r.vars['FACTORY_DB_URL']).toBe('postgres://postgres:postgres@localhost:5432/postgres');
+    expect(r.vars['ZFORGE_DB_URL']).toBe('postgres://postgres:postgres@localhost:5432/postgres');
     expect(r.services.map((s) => s.id)).toEqual(['fx-db']);
   });
   it('a need whose type the profile lacks', () => {
@@ -58,7 +58,7 @@ describe('needs and profiles', () => {
     expect(msgs(cfg({ profileSha256: 'a'.repeat(64) }))).toMatch(/profileSha256 needs profile/);
   });
   it('loadProfile refuses changed bytes', () => {
-    expect(() => loadProfile(write(PROFILE + '# x\n'), sha(PROFILE))).toThrow(/factory-packs\/profiles\/local-only\.yaml does not match environments\.profileSha256/);
+    expect(() => loadProfile(write(PROFILE + '# x\n'), sha(PROFILE))).toThrow(/zforge-packs\/profiles\/local-only\.yaml does not match environments\.profileSha256/);
   });
   it('a profile with identities or a sandbox level is refused', () => {
     const a = PROFILE + 'identities: {}\n';

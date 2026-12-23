@@ -1,0 +1,35 @@
+# Managed by `factory install`. Add the label `factory` after creating the ticket to start the run.
+name: Factory change
+description: A change for the software factory to build
+title: Add ...
+body:
+  - type: textarea
+    attributes:
+      label: Problem
+      description: What is wrong or missing today, and for whom?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Desired outcome
+      description: What should be true when this is done?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Acceptance criteria
+      description: Testable statements, one per line (optional).
+    validations:
+      required: false
+  - type: textarea
+    attributes:
+      label: Links and context
+      description: Related issues, designs, documents (optional).
+    validations:
+      required: false
+  - type: textarea
+    attributes:
+      label: Out of scope
+      description: What this change must not do (optional).
+    validations:
+      required: false

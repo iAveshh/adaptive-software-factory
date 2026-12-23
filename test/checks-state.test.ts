@@ -14,19 +14,19 @@ describe('ciReport', () => {
     expect(ciReport(['a'], [{ sha: 'new', reports: [r('a', 'pass')] }, { sha: 'old', reports: [r('a', 'fail')] }]).state).toBe('green');
     expect(ciReport(['a'], [{ sha: 'new', reports: [] }, { sha: 'old', reports: [r('a', 'pass')] }]).state).toBe('green');
   });
-  it('a failure is cleared only by a report on a commit the factory did not make', () => {
+  it('a failure is cleared only by a report on a commit zforge did not make', () => {
     const A = { sha: 'A', reports: [r('a', 'fail')] };
-    const B = { sha: 'B', factory: true, reports: [r('a', 'pass')] };
+    const B = { sha: 'B', zforge: true, reports: [r('a', 'pass')] };
     const C = { sha: 'C', reports: [r('a', 'pass')] };
     expect(ciReport(['a'], [B, A]).state).toBe('failed');
     expect(ciReport(['a'], [B, A]).checks[0]?.commit).toBe('A');
     expect(ciReport(['a'], [C, B, A]).state).toBe('green');
-    // a factory commit's own failure counts; its pending run never hides an older failure
-    expect(ciReport(['a'], [{ sha: 'B', factory: true, reports: [r('a', 'fail')] }, { sha: 'A', reports: [r('a', 'pass')] }]).state).toBe('failed');
-    expect(ciReport(['a'], [{ sha: 'B', factory: true, reports: [r('a', 'pending')] }, A]).state).toBe('failed');
-    // no older failure: the factory commit's own green or pending still counts (the code commit itself is a factory commit)
+    // a zforge commit's own failure counts; its pending run never hides an older failure
+    expect(ciReport(['a'], [{ sha: 'B', zforge: true, reports: [r('a', 'fail')] }, { sha: 'A', reports: [r('a', 'pass')] }]).state).toBe('failed');
+    expect(ciReport(['a'], [{ sha: 'B', zforge: true, reports: [r('a', 'pending')] }, A]).state).toBe('failed');
+    // no older failure: the zforge commit's own green or pending still counts (the code commit itself is a zforge commit)
     expect(ciReport(['a'], [B]).state).toBe('green');
-    expect(ciReport(['a'], [{ sha: 'B', factory: true, reports: [r('a', 'pending')] }, { sha: 'A', reports: [] }]).state).toBe('pending');
+    expect(ciReport(['a'], [{ sha: 'B', zforge: true, reports: [r('a', 'pending')] }, { sha: 'A', reports: [] }]).state).toBe('pending');
   });
   it('statuses: the latest by date wins (GitHub replaces a status per context)', () => {
     const reps = [r('a', 'fail', '2026-12-20T10:00:00Z', { source: 'status' }), r('a', 'pass', '2026-12-20T10:05:00Z', { source: 'status' })];
@@ -119,11 +119,11 @@ describe('a skipped check beside a failure (R2)', () => {
     expect(read(['after'], run(1, 'build', null, 7), run(3, 'lint', 'failure', 7), run(2, 'after', 'skipped', 7)).state).toBe('failed');
   });
   it('never clears an older failure of the same check, also on a newer commit', () => {
-    const at = (sha: string, factory: boolean, ...reports: CheckReport[]) => ({ sha, factory, reports });
+    const at = (sha: string, zforge: boolean, ...reports: CheckReport[]) => ({ sha, zforge, reports });
     const skip = run(2, 'a', 'skipped', 9);
     const old = at('A', false, run(1, 'a', 'failure', 7));
-    for (const factory of [false, true]) {
-      const rep = ciReport(['a'], [at('B', factory, skip), old]);
+    for (const zforge of [false, true]) {
+      const rep = ciReport(['a'], [at('B', zforge, skip), old]);
       expect(rep.state).toBe('failed');
       expect(rep.checks[0]?.commit).toBe('A');
     }
@@ -134,14 +134,14 @@ describe('a skipped check beside a failure (R2)', () => {
     expect(ciReport(['a'], [at('B', false, skip)]).state).toBe('green');
     expect(ciReport(['a'], [at('B', false, skip), at('A', true, run(1, 'a', null, 7))]).state).toBe('pending');
   });
-  it('a clean skip on a newer non-factory commit clears a failure that only came from a skip', () => {
-    const at = (sha: string, factory: boolean, ...reports: CheckReport[]) => ({ sha, factory, reports });
+  it('a clean skip on a newer non-zforge commit clears a failure that only came from a skip', () => {
+    const at = (sha: string, zforge: boolean, ...reports: CheckReport[]) => ({ sha, zforge, reports });
     const A = at('A', false, run(1, 'build', 'cancelled', 7), run(2, 'x', 'skipped', 7));
     const clean = [run(3, 'build', 'success', 8), run(4, 'x', 'skipped', 8)];
     const rep = ciReport(['build', 'x'], [at('B', false, ...clean), A]);
     expect(rep.state).toBe('green');
     expect(rep.checks[1]).toMatchObject({ result: 'pass', commit: 'B' });
-    // the factory's own commit does not clear it, also when the factory's skip is the newest
+    // zforge's own commit does not clear it, also when zforge's skip is the newest
     expect(ciReport(['x'], [at('B', true, ...clean), A]).state).toBe('failed');
     expect(ciReport(['x'], [at('C', true, run(6, 'x', 'skipped', 9)), at('B', false, ...clean), A]).state).toBe('green');
   });
@@ -156,7 +156,7 @@ describe('a skipped check beside a failure (R2)', () => {
       expect(rep.checks[0]).toMatchObject({ conclusion: 'failure', checkRunId: 5 });
     }
   });
-  it('a failure in another check suite (another workflow, the factory\'s own) does not count', () => {
+  it('a failure in another check suite (another workflow, zforge\'s own) does not count', () => {
     expect(read(['off'], run(1, 'run', 'failure', 8), run(2, 'off', 'skipped', 7)).state).toBe('green');
   });
   it('a later success beside the failed run does not clear it (worst result counts)', () => {
@@ -189,10 +189,10 @@ describe('commandsFingerprint with ci', () => {
   it('changes only when ci is enabled, not with waitMinutes or requiredChecks', async () => {
     const { readFileSync } = await import('node:fs');
     const { parse } = await import('yaml');
-    const { factoryConfigSchema } = await import('../src/config/schema.js');
+    const { zforgeConfigSchema } = await import('../src/config/schema.js');
     const { commandsFingerprint } = await import('../src/ci/sign-in.js');
-    const raw = parse(readFileSync(new URL('./fixtures/factory.valid.yaml', import.meta.url), 'utf8')) as Record<string, unknown>;
-    const mk = (ci?: unknown) => factoryConfigSchema.parse({ ...raw, ...(ci === undefined ? {} : { ci }) });
+    const raw = parse(readFileSync(new URL('./fixtures/zforge.valid.yaml', import.meta.url), 'utf8')) as Record<string, unknown>;
+    const mk = (ci?: unknown) => zforgeConfigSchema.parse({ ...raw, ...(ci === undefined ? {} : { ci }) });
     const off = commandsFingerprint(mk());
     expect(commandsFingerprint(mk({ enabled: false, waitMinutes: 3 }))).toBe(off);
     const on = commandsFingerprint(mk({ enabled: true }));

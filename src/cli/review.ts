@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util';
 import { holdsSecret, HTTP_METHODS, httpRequest, parseHeader, ReviewHttpRefused, reviewOrigin, reviewUrl, runScreenshot, screenshotPath, type FetchLike, type HttpMethod, type SpawnLike } from '../review/http.js';
 import { readSpecText, reviewFactsText } from '../review/prompt-facts.js';
 import { depthOf, levelModel, levelsInUse, reviewLevel, secondLookLevel, type ReviewLevel } from '../review/level.js';
-import { ciReviewerHarness, modelId, type FactoryConfig } from '../config/schema.js';
+import { ciReviewerHarness, modelId, type ZforgeConfig } from '../config/schema.js';
 import { countsText, integrityCounts, parseCounts, testIntegrity } from '../evidence/test-integrity.js';
 import { readPatch } from './pr-body.js';
 import { appendReviewLog, applyNoE2eFinding, APP_LOG, blockedMarker, logEntries, APP_PID, assertLocalReady, COMMAND_OUT, E2E_DIR, runCheck, startApp, START_FINDINGS, stopApp, type OtherAccount } from '../review/e2e.js';
@@ -17,7 +17,7 @@ import { secretValuesFrom } from '../evidence/secrets.js';
 import { z } from 'zod';
 import { applyDroppedFinding, clean, fingerprint, hunksFromDiff, validateFindings, type Finding } from '../review/findings.js';
 import { applySecondLook, type SecondLookSummary, candidatesFromRaw, parseSecondLook, secondLookCandidates, secondLookInput } from '../review/second-look.js';
-import { applyFactoryFindings, FACTORY_STATE_IDS, localFacts, startFindingFrom, type FactoryFacts } from '../review/factory-findings.js';
+import { applyZforgeFindings, ZFORGE_STATE_IDS, localFacts, startFindingFrom, type ZforgeFacts } from '../review/zforge-findings.js';
 import { applyCriteriaFindings, parseCriteria } from '../review/criteria.js';
 import { criteriaCount } from '../evidence/document.js';
 import {
@@ -92,7 +92,7 @@ function posted(folder: EvidenceFolder): PostedIds {
   return p;
 }
 
-/** What the factory posted so far, written back to ai-review-posted.json after every new post. */
+/** What zforge posted so far, written back to ai-review-posted.json after every new post. */
 function postedLog(folder: EvidenceFolder): PostedLog {
   return new PostedLog(posted(folder), (ids) => writeEvidence(folder, POSTED_RECORD, JSON.stringify(ids, null, 2)));
 }
@@ -103,15 +103,15 @@ function byId(rec: ReviewRecord, severity: Finding['severity']): Map<string, Fin
 }
 
 /** True when a member ran the round locally (or CI has no agent to name a model). */
-function localRound(cfg: FactoryConfig): boolean {
-  return process.env['FACTORY_LOCAL'] === '1' || ciReviewerHarness(cfg) === undefined || (cfg.agents ?? []).length === 0;
+function localRound(cfg: ZforgeConfig): boolean {
+  return process.env['ZFORGE_LOCAL'] === '1' || ciReviewerHarness(cfg) === undefined || (cfg.agents ?? []).length === 0;
 }
 
 /**
  * The model recorded for a round, only used with a level setting: CI's round has the level's model, else the agent entry's;
  * a round a member ran locally has the model of meta.json's localRun, when it is a model id.
  */
-export function recordedModel(cfg: FactoryConfig, level: ReviewLevel, root: string): string | undefined {
+export function recordedModel(cfg: ZforgeConfig, level: ReviewLevel, root: string): string | undefined {
   const local = localRound(cfg);
   if (!local) return levelModel(cfg.aiReview, level) ?? cfg.agents?.[0]?.model;
   try {
@@ -139,7 +139,7 @@ function readChangedFiles(path: string, folder: EvidenceFolder): string[] {
 }
 
 /**
- * `factory review second-look --change id --findings f --diff f --changed-files f --out f`: writes the findings the
+ * `zforge review second-look --change id --findings f --diff f --changed-files f --out f`: writes the findings the
  * second look is asked about (see candidatesFromRaw) to `--out` and prints how many. Prints 0 and writes nothing with
  * `aiReview.secondLook.enabled` not true or with no candidate. Trusted, called by the workflow only.
  *
@@ -174,7 +174,7 @@ export async function reviewSecondLook(argv: string[]): Promise<number> {
 }
 
 /**
- * `factory review record`: validates the reviewer's findings against the change (changed files, diff hunks), and writes
+ * `zforge review record`: validates the reviewer's findings against the change (changed files, diff hunks), and writes
  * the next round of ai-review.json bound to the given CODE SIG, with green computed here.
  */
 export async function reviewRecord(argv: string[]): Promise<number> {
@@ -232,9 +232,9 @@ export async function reviewRecord(argv: string[]): Promise<number> {
   const changedFiles = readChangedFiles(changedPath, folder);
   const secrets = secretValuesFrom();
 
-  // The facts of the round (A2): from the flags (CI) or from the findings file's factory object (a local run). Without
+  // The facts of the round (A2): from the flags (CI) or from the findings file's zforge object (a local run). Without
   // either, nothing is opened or closed.
-  let facts: FactoryFacts | null = null;
+  let facts: ZforgeFacts | null = null;
   if (changedFlag !== undefined && startedFlag !== undefined) {
     let startFinding: Finding | null = null;
     if (!startedFlag) {
@@ -253,7 +253,7 @@ export async function reviewRecord(argv: string[]): Promise<number> {
   } else if (localFlag) {
     facts = localFacts(rawFile, secrets);
     if (facts === null) {
-      const msg = `review-findings.json carries no factory facts (it was written by an older factory): pull the default branch so .factory/ is current, then run the stage locally again: node .factory/factory.mjs run ${typeof v['change'] === 'string' ? v['change'] : '<id>'}`;
+      const msg = `review-findings.json carries no zforge facts (it was written by an older zforge): pull the default branch so .zforge/ is current, then run the stage locally again: node .zforge/zforge.mjs run ${typeof v['change'] === 'string' ? v['change'] : '<id>'}`;
       throw new Blocked(msg, [msg]);
     }
   }
@@ -289,16 +289,16 @@ export async function reviewRecord(argv: string[]): Promise<number> {
     const model = applied.summary.state === 'skipped' || localRound(cfgAll) ? undefined : recordedModel(cfgAll, secondLookLevel(aiCfg, tier), folder.root);
     secondLook = { ...applied.summary, ...(model !== undefined ? { model } : {}) };
   }
-  // Only validateFindings' own drops count: an entry the reviewer copied forward with a factory-computed id is not one.
+  // Only validateFindings' own drops count: an entry the reviewer copied forward with a zforge-computed id is not one.
   const dropped = v0.dropped;
   if (v00.putAside !== undefined) process.stderr.write(`put aside (closed by a person or a reply, cannot be reopened): ${v00.putAside.join(', ')}\n`);
-  const stood = (v00.reserved ?? []).filter((id) => FACTORY_STATE_IDS.includes(id));
+  const stood = (v00.reserved ?? []).filter((id) => ZFORGE_STATE_IDS.includes(id));
   if (facts === null && stood.length > 0) {
-    const msg = `the findings file holds an id only the factory writes (${stood.join(', ')}) and review record got no facts: this workflow is older than the factory; install the factory again`;
+    const msg = `the findings file holds an id only zforge writes (${stood.join(', ')}) and review record got no facts: this workflow is older than zforge; install zforge again`;
     throw new Blocked(msg, [msg]);
   }
-  if (stood.length > 0) process.stderr.write(`put aside (ids only the factory writes): ${stood.join(', ')}\n`);
-  const v0f = facts === null ? v0 : applyFactoryFindings(v0, { previous, facts });
+  if (stood.length > 0) process.stderr.write(`put aside (ids only zforge writes): ${stood.join(', ')}\n`);
+  const v0f = facts === null ? v0 : applyZforgeFindings(v0, { previous, facts });
   const v1 = applyNoE2eFinding(v0f, { use: aiCfg.e2e?.use ?? [], command: aiCfg.e2e?.command, ran, previous, secrets });
   const current = { changedFiles, hunks };
   const spec = readSpecText(folder.root);
@@ -322,7 +322,7 @@ export async function reviewRecord(argv: string[]): Promise<number> {
 }
 
 /**
- * `factory review replies`: records the builder's replies (finding id -> text) in ai-review-replies.json. Only replies
+ * `zforge review replies`: records the builder's replies (finding id -> text) in ai-review-replies.json. Only replies
  * to low findings of the latest round are kept; earlier replies stay unless replaced.
  */
 export async function reviewReplies(argv: string[]): Promise<number> {
@@ -386,7 +386,7 @@ function recordDecisions(folder: EvidenceFolder, rec: ReviewRecord, input: Recor
 }
 
 /**
- * `factory review decisions`: records decision answers (finding id -> { login, at, text }) in ai-review-decisions.json.
+ * `zforge review decisions`: records decision answers (finding id -> { login, at, text }) in ai-review-decisions.json.
  * The input is already checked (write permission, not a bot); only ids of decisions in the latest round are kept, each
  * bound to its decision's fingerprint, and earlier answers stay unless replaced.
  */
@@ -405,13 +405,13 @@ export async function reviewDecisions(argv: string[]): Promise<number> {
 }
 
 /**
- * `factory review post`: posts the latest round on the pull request (once per round; on the commit `--head` when
+ * `zforge review post`: posts the latest round on the pull request (once per round; on the commit `--head` when
  * given, else the pull request's head), resolves the threads of findings now fixed or accepted, posts each builder
  * reply under its thread, the approved comment once when green for `--code` (the tip's CODE SIG; it must equal the
  * record's), then reads the decision answers (approvers only) and records them in ai-review-decisions.json. `gh` is for tests.
  */
 /** The browser the trusted step should have installed is not there (its install failed, see review-tools). */
-const browserMissing = (): boolean => !!process.env['FACTORY_PLAYWRIGHT_DIR'] && !existsSync(process.env['FACTORY_PLAYWRIGHT_DIR']);
+const browserMissing = (): boolean => !!process.env['ZFORGE_PLAYWRIGHT_DIR'] && !existsSync(process.env['ZFORGE_PLAYWRIGHT_DIR']);
 const BROWSER_MISSING_NOTE = 'The browser checks configured for this repository (aiReview.e2e.use: browser) did not run: the browser could not be installed in this run (see the workflow logs). Nothing here was checked in a browser.';
 
 export async function reviewPost(argv: string[], gh?: ReviewClient): Promise<number> {
@@ -434,7 +434,7 @@ export async function reviewPost(argv: string[], gh?: ReviewClient): Promise<num
 }
 
 /**
- * `factory review answers --change id --pr n [--repo o/r]`: reads the decision answers on the pull request (approvers
+ * `zforge review answers --change id --pr n [--repo o/r]`: reads the decision answers on the pull request (approvers
  * only, as `review post` does) and records them in ai-review-decisions.json, then reads the `/dismiss` comments of
  * people with write access (src/review/dismiss.ts), writes the changed ai-review.json and posts one answer per handled
  * comment. The run loop calls it at the start of every iteration, so the facts and the reviewer see answers and
@@ -506,7 +506,7 @@ export async function reviewAnswers(argv: string[], gh?: ReviewClient): Promise<
 }
 
 /**
- * `factory review integrity --patch-file f`: prints the test-integrity counts of the diff file as `d,r,s,b` (test files
+ * `zforge review integrity --patch-file f`: prints the test-integrity counts of the diff file as `d,r,s,b` (test files
  * deleted, renamed, skip or focus markers added, test files changed as binary), or `unknown` when the file cannot be
  * read or has READ_MAX bytes or more. The workflow runs it before the app (PR code) starts and keeps the answer in memory.
  */
@@ -517,7 +517,7 @@ export async function reviewIntegrity(argv: string[]): Promise<number> {
 }
 
 /**
- * `factory review facts --change id --app-started yes|no [--integrity d,r,s,b|unknown]`: prints the "Review facts"
+ * `zforge review facts --change id --app-started yes|no [--integrity d,r,s,b|unknown]`: prints the "Review facts"
  * sentence of the reviewer's run prompt (see reviewFactsText) from the config, the change's last ai-review.json and the
  * test-integrity counts `--integrity` (as `review integrity` printed them; absent: no sentence). Trusted data only.
  */
@@ -540,7 +540,7 @@ export async function reviewFacts(argv: string[]): Promise<number> {
 }
 
 /**
- * `factory review fix-noop --change id --code sig [--lost]`: marks the latest record with an ai-fix run on the code `--code` (the
+ * `zforge review fix-noop --change id --code sig [--lost]`: marks the latest record with an ai-fix run on the code `--code` (the
  * tip's CODE SIG) that changed no code and wrote no replies. The stage is then await-ai-review-help (a person decides),
  * never another ai-fix. A new round drops the mark. No record, or a record for other code: nothing is written.
  */
@@ -562,7 +562,7 @@ export async function reviewFixNoop(argv: string[]): Promise<number> {
 }
 
 /**
- * `factory review paused --change id --pr n --code sig`: at await-ai-review-help, posts one comment (once per CODE SIG)
+ * `zforge review paused --change id --pr n --code sig`: at await-ai-review-help, posts one comment (once per CODE SIG)
  * listing the open findings and the builder's replies, and the three ways on. `gh` is for tests.
  */
 export async function reviewPaused(argv: string[], gh?: ReviewClient): Promise<number> {
@@ -570,7 +570,7 @@ export async function reviewPaused(argv: string[], gh?: ReviewClient): Promise<n
   const folder = folderFor(v);
   const pr = parsePr(required(v, 'pr'));
   const code = required(v, 'code');
-  // --mention: the requester's logins (space-separated), mentioned after the factory's text.
+  // --mention: the requester's logins (space-separated), mentioned after zforge's text.
   const mention = typeof v['mention'] === 'string' ? v['mention'].split(' ').filter(Boolean) : [];
   if (!/^[0-9a-f]{64}$/.test(code)) throw new UsageError('--code must be a CODE SIG (64 lowercase hex characters)');
   requireInitialised(folder);
@@ -588,10 +588,10 @@ const intFlag = (v: Record<string, unknown>, name: string): number => {
 };
 
 /**
- * `factory review restart`: the self-restart of the review loop.
+ * `zforge review restart`: the self-restart of the review loop.
  * - `--change id --stage s --outcome success|failure|cancelled --iterations-used n --max-iterations m [--out-of-time yes|no] [--ref branch]`
  *   (the restart job, which alone has `actions: write`): when `shouldRestart` says so, starts the next run with
- *   `gh workflow run factory.yml -f change=<id> --ref <default branch>` (`--ref`, else codeHost.defaultBranch). Prints what it decided.
+ *   `gh workflow run zforge.yml -f change=<id> --ref <default branch>` (`--ref`, else codeHost.defaultBranch). Prints what it decided.
  * - `--change id --count` (the run job of a dispatched run): adds one to `restarts` in ai-review.json, when there is one.
  * `run` is for tests.
  */
@@ -633,7 +633,7 @@ export async function reviewRestart(argv: string[], run: (args: string[]) => Ret
   }
   const r = await run(dispatchArgs(folder.changeId, ref));
   if (r.exitCode !== 0) throw new Blocked('could not start the next run (gh workflow run failed)', ['could not start the next run (gh workflow run failed)']);
-  process.stdout.write(`restarted: factory.yml from ${ref} for change ${folder.changeId}\n`);
+  process.stdout.write(`restarted: zforge.yml from ${ref} for change ${folder.changeId}\n`);
   return 0;
 }
 
@@ -647,7 +647,7 @@ function refused<T>(f: () => T): T {
   }
 }
 
-/** The wrappers' options. No `--config`: the origin always comes from the protected ./factory.yaml. */
+/** The wrappers' options. No `--config`: the origin always comes from the protected ./zforge.yaml. */
 /** The most a --form/--form-file request body may hold. */
 const FORM_CAP = 1024 * 1024;
 
@@ -686,8 +686,8 @@ function realInside(p: string, dir: string, what: string): string {
 }
 
 /**
- * `factory review http <METHOD> <path> [--data-file factory-work/review/data/<file>] [--header "Name: value"]...`: the
- * reviewer's only HTTP access. The request goes to the `aiReview.e2e.ready` origin of ./factory.yaml only (needs
+ * `zforge review http <METHOD> <path> [--data-file zforge-work/review/data/<file>] [--header "Name: value"]...`: the
+ * reviewer's only HTTP access. The request goes to the `aiReview.e2e.ready` origin of ./zforge.yaml only (needs
  * `use: [api]`), with a 30 s timeout and no redirect followed; prints the status, the headers and up to 64 KB of body,
  * scrubbed. A request holding a secret value is refused before it is sent.
  */
@@ -696,7 +696,7 @@ export async function reviewHttp(argv: string[], deps: { fetchImpl?: FetchLike }
     'data-file': { type: 'string' }, header: { type: 'string', multiple: true },
     form: { type: 'string', multiple: true }, 'form-file': { type: 'string', multiple: true },
   });
-  if (positionals.length !== 2) throw new UsageError('usage: factory review http <METHOD> <path> [--data-file <file> | --form name=value... --form-file name=path...] [--header "Name: value"]...');
+  if (positionals.length !== 2) throw new UsageError('usage: zforge review http <METHOD> <path> [--data-file <file> | --form name=value... --form-file name=path...] [--header "Name: value"]...');
   const method = positionals[0]!.toUpperCase();
   if (!(HTTP_METHODS as readonly string[]).includes(method)) throw new UsageError(`METHOD must be one of ${HTTP_METHODS.join('|')}`);
   assertNotBlocked();
@@ -708,7 +708,7 @@ export async function reviewHttp(argv: string[], deps: { fetchImpl?: FetchLike }
   for (const [, v] of headers) refuseSecret('header', v, secrets);
   let body: Uint8Array | undefined;
   if (typeof values['data-file'] === 'string') {
-    body = readFileSync(realInside(values['data-file'], 'factory-work/review/data', '--data-file'));
+    body = readFileSync(realInside(values['data-file'], 'zforge-work/review/data', '--data-file'));
     refuseSecret('data file', Buffer.from(body).toString('utf8'), secrets);
   }
   const forms = (values['form'] as string[] | undefined) ?? [];
@@ -716,7 +716,7 @@ export async function reviewHttp(argv: string[], deps: { fetchImpl?: FetchLike }
   if (forms.length + formFiles.length > 0) {
     if (body !== undefined) throw new UsageError('--form/--form-file cannot be combined with --data-file');
     if (headers.some(([k]) => k.toLowerCase() === 'content-type')) throw new UsageError('--form/--form-file set the Content-Type; do not pass a Content-Type --header');
-    const boundary = `factory-form-${randomBytes(16).toString('hex')}`;
+    const boundary = `zforge-form-${randomBytes(16).toString('hex')}`;
     const parts: Buffer[] = [];
     const field = (spec: string, flag: string): [string, string] => {
       const at = spec.indexOf('=');
@@ -731,7 +731,7 @@ export async function reviewHttp(argv: string[], deps: { fetchImpl?: FetchLike }
     }
     for (const f of formFiles) {
       const [name, path] = field(f, '--form-file');
-      const real = realInside(path, 'factory-work/review/data', '--form-file');
+      const real = realInside(path, 'zforge-work/review/data', '--form-file');
       if (!statSync(real).isFile()) throw new UsageError(`--form-file ${name}: ${path} is not a regular file`);
       if (statSync(real).size > FORM_CAP) throw new UsageError(`--form-file ${name}: ${path} is larger than ${FORM_CAP} bytes`);
       const content = readFileSync(real);
@@ -751,25 +751,25 @@ export async function reviewHttp(argv: string[], deps: { fetchImpl?: FetchLike }
 }
 
 /**
- * `factory review screenshot <path> <n> [--playwright <dir>]`: saves a full-page screenshot of the `aiReview.e2e.ready`
- * origin's `path` (./factory.yaml, needs `use: [browser]`) to factory-work/e2e/review-e2e-<n>.png. The browser is the
- * trusted Playwright package at FACTORY_PLAYWRIGHT_DIR (set by the trusted step) or `<dir>`, which must be outside the repository (the repository's own Playwright is
+ * `zforge review screenshot <path> <n> [--playwright <dir>]`: saves a full-page screenshot of the `aiReview.e2e.ready`
+ * origin's `path` (./zforge.yaml, needs `use: [browser]`) to zforge-work/e2e/review-e2e-<n>.png. The browser is the
+ * trusted Playwright package at ZFORGE_PLAYWRIGHT_DIR (set by the trusted step) or `<dir>`, which must be outside the repository (the repository's own Playwright is
  * agent-writable); it runs without a shell or any credential, and every request off the origin is aborted.
  */
 export async function reviewScreenshot(argv: string[], deps: { spawnImpl?: SpawnLike } = {}): Promise<number> {
   const { values, positionals } = parseAppArgs(argv, { playwright: { type: 'string' } });
-  if (positionals.length !== 2) throw new UsageError('usage: factory review screenshot <path> <n> --playwright <dir>');
+  if (positionals.length !== 2) throw new UsageError('usage: zforge review screenshot <path> <n> --playwright <dir>');
   const n = /^[0-9]{1,2}$/.test(positionals[1]!) ? Number(positionals[1]) : NaN;
   if (!(n >= 1 && n <= 99)) throw new UsageError('the screenshot number must be 1 to 99');
-  // The trusted step sets FACTORY_PLAYWRIGHT_DIR for the reviewer run; the agent cannot change its own environment
+  // The trusted step sets ZFORGE_PLAYWRIGHT_DIR for the reviewer run; the agent cannot change its own environment
   // through the allowed command line, so when it is set a different --playwright is refused.
-  const fromEnv = process.env['FACTORY_PLAYWRIGHT_DIR'];
+  const fromEnv = process.env['ZFORGE_PLAYWRIGHT_DIR'];
   const flag = typeof values['playwright'] === 'string' ? values['playwright'] : undefined;
-  if (fromEnv && flag !== undefined && resolve(flag) !== resolve(fromEnv)) throw new UsageError('--playwright differs from FACTORY_PLAYWRIGHT_DIR');
+  if (fromEnv && flag !== undefined && resolve(flag) !== resolve(fromEnv)) throw new UsageError('--playwright differs from ZFORGE_PLAYWRIGHT_DIR');
   // In CI the trusted step always sets it; a flag alone there would be a path the agent chose.
-  if (!fromEnv && flag !== undefined && process.env['CI']) throw new UsageError('in CI the Playwright install comes from FACTORY_PLAYWRIGHT_DIR, not --playwright');
+  if (!fromEnv && flag !== undefined && process.env['CI']) throw new UsageError('in CI the Playwright install comes from ZFORGE_PLAYWRIGHT_DIR, not --playwright');
   const pw = fromEnv || flag;
-  if (!pw) throw new UsageError('--playwright <dir> (or FACTORY_PLAYWRIGHT_DIR) is required: a Playwright install outside the repository');
+  if (!pw) throw new UsageError('--playwright <dir> (or ZFORGE_PLAYWRIGHT_DIR) is required: a Playwright install outside the repository');
   let playwrightDir: string;
   let repo: string;
   try {
@@ -785,7 +785,7 @@ export async function reviewScreenshot(argv: string[], deps: { spawnImpl?: Spawn
   const url = refused(() => reviewUrl(positionals[0]!, origin));
   const secrets = secretValuesFrom();
   refuseSecret('path', positionals[0]!, secrets);
-  mkdirSync(resolve('factory-work/e2e'), { recursive: true });
+  mkdirSync(resolve('zforge-work/e2e'), { recursive: true });
   const r = await refused(() => runScreenshot({ url, origin, n, playwrightDir, cwd: process.cwd(), secrets, ...(deps.spawnImpl ? { spawnImpl: deps.spawnImpl } : {}) }));
   if (r.exitCode !== 0) throw new Blocked('the screenshot failed', ['the screenshot failed', ...r.output.split('\n').slice(-20)]);
   appendReviewLog({ kind: 'screenshot', path: positionals[0]!.slice(0, 200), status: null });
@@ -793,10 +793,10 @@ export async function reviewScreenshot(argv: string[], deps: { spawnImpl?: Spawn
   return 0;
 }
 
-/** The e2e settings of ./factory.yaml (no --config, as for `review http`). */
+/** The e2e settings of ./zforge.yaml (no --config, as for `review http`). */
 function e2eConfig(): NonNullable<ReturnType<typeof config>['aiReview']['e2e']> {
   const cfg = config({});
-  if (!cfg.aiReview.enabled || cfg.aiReview.e2e === undefined) throw new UsageError('aiReview.e2e is not configured in ./factory.yaml');
+  if (!cfg.aiReview.enabled || cfg.aiReview.e2e === undefined) throw new UsageError('aiReview.e2e is not configured in ./zforge.yaml');
   return cfg.aiReview.e2e;
 }
 
@@ -813,26 +813,26 @@ function otherAccount(v: Record<string, unknown>, sub: 'start' | 'stop' | 'comma
 }
 
 /**
- * `factory review e2e start|stop|command`: the trusted step's app runner. Reads ./factory.yaml only.
+ * `zforge review e2e start|stop|command`: the trusted step's app runner. Reads ./zforge.yaml only.
  * - `start`: starts `aiReview.e2e.start` in its own process group with the run-tests minimal environment and waits for
- *   `ready`. Writes factory-work/e2e/app.pid and app.log; when the app is not ready in `readyTimeoutSeconds` it is
- *   stopped and the single high finding is written to factory-work/review/e2e-start-findings.json (a copy, for a
+ *   `ready`. Writes zforge-work/e2e/app.pid and app.log; when the app is not ready in `readyTimeoutSeconds` it is
+ *   stopped and the single high finding is written to zforge-work/review/e2e-start-findings.json (a copy, for a
  *   person; nothing reads it back) and printed on stdout as `start-finding=<one-line JSON list>`, then the fixed last
  *   line `app-started=no` (exit 0). The CI step takes the fact from that stdout, never from a file the change's code
  *   can reach; review record gets it as --app-started no and --start-findings.
  * - `stop`: kills the app's process group (pid from app.pid).
  * - `command`: runs `aiReview.e2e.command` (minimal environment) and writes its scrubbed output and exit code to
- *   factory-work/e2e/command.txt; a failing command is data, not an error (exit 0).
+ *   zforge-work/e2e/command.txt; a failing command is data, not an error (exit 0).
  *
  * `start` and `command` with `--as <account> --proxy <url> --tree <abs> --out <abs>` (network limits; all four or none):
  * the app or command runs as that account in `--tree` (passed on, never opened here), app.log and command.txt are
- * opened in `--out` by openOutput, and nothing is written under factory-work/ (no app.pid, no start-findings copy).
- * factory.yaml is still the one of the current folder.
+ * opened in `--out` by openOutput, and nothing is written under zforge-work/ (no app.pid, no start-findings copy).
+ * zforge.yaml is still the one of the current folder.
  */
 export async function reviewE2e(argv: string[]): Promise<number> {
   const { values, positionals } = parseAppArgs(argv, { as: { type: 'string' }, proxy: { type: 'string' }, tree: { type: 'string' }, out: { type: 'string' } });
   const sub = positionals[0];
-  if (positionals.length !== 1 || (sub !== 'start' && sub !== 'stop' && sub !== 'command')) throw new UsageError('usage: factory review e2e start|command [--as <account> --proxy <url> --tree <dir> --out <dir>] | stop');
+  if (positionals.length !== 1 || (sub !== 'start' && sub !== 'stop' && sub !== 'command')) throw new UsageError('usage: zforge review e2e start|command [--as <account> --proxy <url> --tree <dir> --out <dir>] | stop');
   const other = otherAccount(values, sub);
   const cwd = process.cwd();
   if (sub === 'stop') {
@@ -852,7 +852,7 @@ export async function reviewE2e(argv: string[]): Promise<number> {
   if (other === undefined) mkdirSync(resolve(E2E_DIR), { recursive: true });
   if (sub === 'command') {
     if (e2e.command === undefined) throw new UsageError('aiReview.e2e.command is not configured');
-    const home = other === undefined ? resolve(E2E_DIR, 'home') : homeFor(other.as, 'factory-app-').home;
+    const home = other === undefined ? resolve(E2E_DIR, 'home') : homeFor(other.as, 'zforge-app-').home;
     const env = { ...minimalEnv(home, process.env, other !== undefined), ...(other?.as.proxy === undefined ? {} : proxyEnv(other.as.proxy)), ...forwardedEnv(process.env) };
     // Opened before the command runs: a folder or file that cannot be trusted stops it first.
     const fd = other === undefined ? undefined : openOutput(other.out, 'command.txt');
@@ -880,7 +880,7 @@ export async function reviewE2e(argv: string[]): Promise<number> {
   const marker = blockedMarker();
   if (r.portInUse === true && marker !== '') writeFileSync(marker, 'port in use\n', other === undefined ? {} : { flag: 'wx' });
   if (other === undefined) {
-    mkdirSync(resolve('factory-work/review'), { recursive: true });
+    mkdirSync(resolve('zforge-work/review'), { recursive: true });
     writeFileSync(resolve(START_FINDINGS), JSON.stringify([r.finding], null, 2));
   }
   process.stdout.write(other === undefined ? `the app did not start (finding in ${START_FINDINGS})\n` : 'the app did not start\n');

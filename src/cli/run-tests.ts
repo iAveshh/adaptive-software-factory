@@ -63,7 +63,7 @@ export function runAsFrom(v: Record<string, unknown>): RunAs | undefined {
     if (proxy !== undefined) throw new UsageError('--proxy only goes with --as');
     return undefined;
   }
-  if (typeof account !== 'string' || !/^[a-z][a-z0-9_-]{0,31}$/.test(account)) throw new UsageError('--as must be an account name such as factory-code');
+  if (typeof account !== 'string' || !/^[a-z][a-z0-9_-]{0,31}$/.test(account)) throw new UsageError('--as must be an account name such as zforge-code');
   if (proxy === undefined) return { account };
   if (typeof proxy !== 'string' || !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(proxy) || Number(proxy.slice(proxy.lastIndexOf(':') + 1)) > 65535) throw new UsageError('--proxy must be http://127.0.0.1:<port>');
   return { account, proxy };
@@ -90,15 +90,15 @@ export function childEnv(home: string, as: RunAs | undefined): Record<string, st
   return { ...minimalEnv(home, process.env, as !== undefined), ...(as?.proxy === undefined ? {} : proxyEnv(as.proxy)) };
 }
 
-const FORWARD_RE = /^FACTORY_[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$/;
+const FORWARD_RE = /^ZFORGE_[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$/;
 /**
- * The local resources' variables the workflow lists in FACTORY_ENV_NAMES, taken from `parent`. A name counts only when
- * it is well formed and its first segment is not one of the factory's own (a resource cannot be called `ticket`), so
- * the list can never pull a factory variable or a token into the tests.
+ * The local resources' variables the workflow lists in ZFORGE_ENV_NAMES, taken from `parent`. A name counts only when
+ * it is well formed and its first segment is not one of zforge's own (a resource cannot be called `ticket`), so
+ * the list can never pull a zforge variable or a token into the tests.
  */
 export function forwardedEnv(parent: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const name of (parent['FACTORY_ENV_NAMES'] ?? '').split(' ')) {
+  for (const name of (parent['ZFORGE_ENV_NAMES'] ?? '').split(' ')) {
     if (!FORWARD_RE.test(name)) continue;
     if (RESERVED_RESOURCE_NAMES.includes(name.split('_')[1]!.toLowerCase())) continue;
     const v = parent[name];
@@ -216,7 +216,7 @@ export async function runTestsCmd(argv: string[]): Promise<number> {
       process.stdout.write('no stack.installCommand: nothing to install\n');
       return 0;
     }
-    const h = homeFor(as, 'factory-install-');
+    const h = homeFor(as, 'zforge-install-');
     try {
       const r = await runOne(cmd, childEnv(h.home, as), secrets, timeoutMs, as);
       // r1: as the format step's output, no workflow command reaches the log (`::`, `##[`, control characters blanked).
@@ -229,7 +229,7 @@ export async function runTestsCmd(argv: string[]): Promise<number> {
   }
   requireInitialised(folder);
   const commands = [cfg.stack.testCommand, ...(cfg.stack.buildCommand ? [cfg.stack.buildCommand] : [])];
-  const h = homeFor(as, 'factory-tests-');
+  const h = homeFor(as, 'zforge-tests-');
   const started = Date.now();
   let output = '';
   let exitCode: number | null = 0;

@@ -7,21 +7,21 @@ import { loadConfig } from '../src/config/load.js';
 import { classifyRisk } from '../src/risk/tier.js';
 import { today } from './helpers/fresh-fixture.js';
 
-const SAMPLE_CFG = resolve('sample-app/factory.yaml');
+const SAMPLE_CFG = resolve('sample-app/zforge.yaml');
 let dir: string;
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'factory-sample-'));
+  dir = mkdtempSync(join(tmpdir(), 'zforge-sample-'));
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 /** Runtime-dated copy so registry freshness never depends on the clock. */
 function freshSample(): string {
-  const p = join(dir, 'factory.yaml');
+  const p = join(dir, 'zforge.yaml');
   writeFileSync(p, readFileSync(SAMPLE_CFG, 'utf8').replace(/reviewedAt: "\d{4}-\d{2}-\d{2}"/g, `reviewedAt: "${today()}"`));
   return p;
 }
 
-describe('sample-app/factory.yaml', () => {
+describe('sample-app/zforge.yaml', () => {
   it('passes validate-config through the real CLI', () => {
     const r = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), resolve('src/cli.ts'), 'validate-config', '--config', freshSample()], { encoding: 'utf8' });
     expect(r.stderr).toBe('');

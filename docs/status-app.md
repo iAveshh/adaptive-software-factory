@@ -1,36 +1,36 @@
-# Status app
+# zenith-forge status app
 
-A small local MCP App. It shows the state of the factory's changes as cards in a chat app. It is read-only. The buttons only open GitHub in your browser.
+A small local MCP App. It shows the state of zforge's changes as cards in a chat app. It is read-only. The buttons only open GitHub in your browser.
 
 The app is built and tested offline. The live board is merged. The AI review cards are on branch ai-review-design and have not been seen in any chat app yet. See `acceptance/status-app.md`.
 
 ## What it shows
 
-- An overview of open `factory/*` changes, ordered by what needs you most.
+- An overview of open `zforge/*` changes, ordered by what needs you most.
 - A list of changes waiting for a human.
 - One card per change: stage, checks, gates, cost.
 - Health figures for the last 14 days. The merged count and the cost always show. The median ticket-to-merge time and the waiting share need 3 merged changes in the window.
 - The waiting share is the share of tracked time spent waiting on people, against the time the agent's runs took (waits ÷ (waits + agent runs)). It is not a share of lead time.
-- The median wait at each approval (spec, plan, review, deploy), with how many merged changes it covers. These are the same waits the waiting share adds up. For the spec and the plan, the wait runs from the latest draft (or the latest revocation of approvals) to the approval after it. For the review and the deploy, it runs from the factory's request comment to the approval after it, and a change that waited there more than once counts once, with the sum. An approval with no data is left out, never shown as zero.
-- The extra agent runs the merged changes needed, with how many changes were counted. An extra run is a stage run again after its first run, or any fix run (`ai-fix`, for the AI review or for `/factory fix`). They are counted from the evidence commits on the pull request. The factory's own records (ticket, baseline, decisions, updates, the deploy step) and CI's check of a local run are not extra runs.
+- The median wait at each approval (spec, plan, review, deploy), with how many merged changes it covers. These are the same waits the waiting share adds up. For the spec and the plan, the wait runs from the latest draft (or the latest revocation of approvals) to the approval after it. For the review and the deploy, it runs from zforge's request comment to the approval after it, and a change that waited there more than once counts once, with the sum. An approval with no data is left out, never shown as zero.
+- The extra agent runs the merged changes needed, with how many changes were counted. An extra run is a stage run again after its first run, or any fix run (`ai-fix`, for the AI review or for `/zforge fix`). They are counted from the evidence commits on the pull request. zforge's own records (ticket, baseline, decisions, updates, the deploy step) and CI's check of a local run are not extra runs.
 
 ## Tools and the live board
 
 Three tools give the model its answers and show a card:
 
-- `factory_overview`: the full board. Health figures, the stage lane, in-flight rows (waiting changes among them) and recently merged changes.
-- `factory_in_flight`: chips for the changes in flight. Yours come first.
-- `factory_waiting`: chips for the changes waiting for a human.
+- `zforge_overview`: the full board. Health figures, the stage lane, in-flight rows (waiting changes among them) and recently merged changes.
+- `zforge_in_flight`: chips for the changes in flight. Yours come first.
+- `zforge_waiting`: chips for the changes waiting for a human.
 
-`factory_change` shows one change's card and its stage timeline. A fifth tool, `factory_poll`, is for the card only. It refreshes the view and carries the agent lines. The model does not use it.
+`zforge_change` shows one change's card and its stage timeline. A fifth tool, `zforge_poll`, is for the card only. It refreshes the view and carries the agent lines. The model does not use it.
 
 On the board, a running change has a stage bar that grows and a live timer. Toasts (one at a time, 2.5 s) report a stage finishing, a change waiting on you, a failure, or a pull request merged or closed without merging. The chips re-sort as changes move: yours and waiting first. A review counts as yours when you are one of the repository's reviewers, and stops counting once it leaves review. Click a chip or row to open its stage timeline.
 
-A reviewer's approval counts only for the code it was given on, as in the factory. If code is pushed after it, the card waits on review again and names no reviewer. Evidence commits after it do not matter. This check is an approximation of the factory's code-signature check. It goes by commit subjects, and on a pull request with more than 250 commits it may miss the newest commit. The factory's own review gate decides.
+A reviewer's approval counts only for the code it was given on, as in zforge. If code is pushed after it, the card waits on review again and names no reviewer. Evidence commits after it do not matter. This check is an approximation of zforge's code-signature check. It goes by commit subjects, and on a pull request with more than 250 commits it may miss the newest commit. zforge's own review gate decides.
 
-Agent lines (what the agent is doing now) are live for local runs only (`factory run`). CI runs show live timers only. Agent lines never reach the model: only the card sees them.
+Agent lines (what the agent is doing now) are live for local runs only (`zforge run`). CI runs show live timers only. Agent lines never reach the model: only the card sees them.
 
-For a local run, `factory run` writes a progress file at `$XDG_STATE_HOME/factory/runs/<owner>__<repo>/<change-id>.json` (`~/.local/state/factory/runs/...` when `XDG_STATE_HOME` is not set; the folder name is lower-case). The status app must run as the same user on the same machine. The file is refreshed every 30 seconds and kept for 24 hours after the run ends; then the next `factory run` or status app read removes it. A file whose run died without ending is removed the same way once it is 2 minutes old. To clear it, delete the `factory/runs` folder.
+For a local run, `zforge run` writes a progress file at `$XDG_STATE_HOME/zforge/runs/<owner>__<repo>/<change-id>.json` (`~/.local/state/zforge/runs/...` when `XDG_STATE_HOME` is not set; the folder name is lower-case). The status app must run as the same user on the same machine. The file is refreshed every 30 seconds and kept for 24 hours after the run ends; then the next `zforge run` or status app read removes it. A file whose run died without ending is removed the same way once it is 2 minutes old. To clear it, delete the `zforge/runs` folder.
 
 With `aiReview` on, the change card also shows the AI review:
 
@@ -41,7 +41,7 @@ With `aiReview` on, the change card also shows the AI review:
 - the review level next to the round (`level max`), only when the record has one (`aiReview.level`, `aiReview.levels` or `aiReview.levelByTier` is set; it is the level the change got, the tier is not shown);
 - the state `not confirmed` for a finding the second look did not confirm (only with `aiReview.secondLook`);
 - on the board, an `AI review · avg rounds` figure for the last 14 days.
-- The AI approval shown here comes from the review record (`green` for the tip's code), never from the text of a pull request comment: an approved comment the factory later marks as superseded (`<!-- factory:ai-review-approved-superseded <n> -->`) cannot count.
+- The AI approval shown here comes from the review record (`green` for the tip's code), never from the text of a pull request comment: an approved comment zforge later marks as superseded (`<!-- zforge:ai-review-approved-superseded <n> -->`) cannot count.
 
 With `aiReview` off the cards look as they did before. The text of findings and comments reaches the card only; it never reaches the model or the plain-text fallback.
 
@@ -49,7 +49,7 @@ If the host cannot show the card, the tools return plain text with the same fact
 
 ## Before you start
 
-1. Build it: `npm ci && npm run bundle`. This writes `dist/factory-status.mjs`.
+1. Build it: `npm ci && npm run bundle`. This writes `dist/zforge-status.mjs`.
 2. Confirm the `@modelcontextprotocol/ext-apps` licence note in `docs/third-party.md` before you install it for a client.
 3. Sign in to GitHub with `gh auth login`. This is the recommended way. The app then asks `gh` for a token and no token is stored in a config file.
 4. Only if you cannot use `gh`: make a fine-grained token for one repository, read-only. Give it contents, pull requests, issues, actions and metadata. Add deployments if you use `deploy.approval: environment`. Pass it as `GH_TOKEN` in the environment the host starts the app from.
@@ -65,9 +65,9 @@ Claude Desktop, in `claude_desktop_config.json`:
 ```json
 {
   "mcpServers": {
-    "factory-status": {
+    "zforge-status": {
       "command": "node",
-      "args": ["/abs/path/dist/factory-status.mjs", "--repo", "owner/name"]
+      "args": ["/abs/path/dist/zforge-status.mjs", "--repo", "owner/name"]
     }
   }
 }
@@ -80,10 +80,10 @@ VS Code, in `.vscode/mcp.json`:
 ```json
 {
   "servers": {
-    "factory-status": {
+    "zforge-status": {
       "type": "stdio",
       "command": "node",
-      "args": ["/abs/path/dist/factory-status.mjs", "--repo", "owner/name"]
+      "args": ["/abs/path/dist/zforge-status.mjs", "--repo", "owner/name"]
     }
   }
 }
@@ -92,7 +92,7 @@ VS Code, in `.vscode/mcp.json`:
 Claude Code (untested: it may show the plain-text answers instead of cards):
 
 ```
-claude mcp add factory-status -- node /abs/path/dist/factory-status.mjs --repo owner/name
+claude mcp add zforge-status -- node /abs/path/dist/zforge-status.mjs --repo owner/name
 ```
 
 Restart the host after you change its config.
@@ -100,7 +100,7 @@ Restart the host after you change its config.
 ## Limits
 
 - The card can be up to about 20 seconds behind GitHub.
-- Without `aiReview.enabled` in `factory.yaml`, the card can show the AI reviewer as on or off when the repository's workflow does the other: the default changed on 2026-12-19. It is right once the repository has re-installed and the status app is the same version; setting the key removes the doubt.
+- Without `aiReview.enabled` in `zforge.yaml`, the card can show the AI reviewer as on or off when the repository's workflow does the other: the default changed on 2026-12-19. It is right once the repository has re-installed and the status app is the same version; setting the key removes the doubt.
 - The median ticket-to-merge time and the waiting share need 3 merged changes in the last 14 days; the merged count and cost always show. The wait at each approval and the extra agent runs need the same 3 merged changes. One approval's median can cover fewer changes, so the number is always shown.
 - The extra agent runs are a lower bound ("at least"): a run that failed or was undone before it left an evidence commit is not seen. A change with no evidence commits, or with 250 or more commits (GitHub lists no more than 250), is not counted.
 - With `deploy.approval: environment`, waits for changes that were closed are not counted.

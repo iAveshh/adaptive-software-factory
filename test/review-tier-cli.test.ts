@@ -34,8 +34,8 @@ const rec = (): ReviewRecord => readReviewRecord(join(ev, ID))!;
 
 beforeEach(async () => {
   base = mkdtempSync(join(tmpdir(), 'review-tier-'));
-  ev = join(base, 'factory-evidence');
-  cfg = join(base, 'factory.yaml');
+  ev = join(base, 'zforge-evidence');
+  cfg = join(base, 'zforge.yaml');
   writeFileSync(cfg, CFG(BY));
   vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
   vi.spyOn(process.stderr, 'write').mockImplementation(() => true);

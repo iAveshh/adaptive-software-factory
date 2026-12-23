@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { GOOD_PR, GOOD_SPEC } from './helpers/docs.js';
 
 const CLI = resolve('src/cli.ts');
-const FIXTURE = resolve('test/fixtures/factory.valid.yaml');
+const FIXTURE = resolve('test/fixtures/zforge.valid.yaml');
 let dir: string;
 let extra: string[] = [];
 
@@ -21,15 +21,15 @@ function run(args: string[], opts: { env?: Record<string, string>; input?: strin
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'factory-clifix-'));
-  copyFileSync(FIXTURE, join(dir, 'factory.yaml'));
+  dir = mkdtempSync(join(tmpdir(), 'zforge-clifix-'));
+  copyFileSync(FIXTURE, join(dir, 'zforge.yaml'));
   extra = [];
 });
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
   for (const e of extra) rmSync(e, { recursive: true, force: true });
 });
-const ev = (id: string, f: string) => join(dir, 'factory-evidence', id, f);
+const ev = (id: string, f: string) => join(dir, 'zforge-evidence', id, f);
 const init = (id: string, tier = 'low') => expect(run(['evidence', 'init', '--change', id, '--tier', tier]).code).toBe(0);
 const wr = (id: string, args: string[], input = 'x') => run(['evidence', 'write', '--change', id, ...args], { input });
 const MIB = 1024 * 1024;
@@ -49,7 +49,7 @@ describe('evidence write --from restrictions', () => {
   });
   it('accepts a file in os.tmpdir() outside cwd', () => {
     init('f2');
-    const other = mkdtempSync(join(tmpdir(), 'factory-other-'));
+    const other = mkdtempSync(join(tmpdir(), 'zforge-other-'));
     extra.push(other);
     writeFileSync(join(other, 'in.txt'), 'hello');
     expect(wr('f2', ['--name', 'a.txt', '--from', join(other, 'in.txt')]).code).toBe(0);
@@ -60,7 +60,7 @@ describe('evidence write --from restrictions', () => {
     writeFileSync(join(dir, 'big.bin'), Buffer.alloc(6 * MIB, 97));
     expect(wr('f3', ['--name', 'a.txt', '--from', 'big.bin']).code).toBe(1);
     writeFileSync(ev('f3', 'orig.txt'), 'x');
-    const r = wr('f3', ['--name', 'copy.txt', '--from', 'factory-evidence/f3/orig.txt']);
+    const r = wr('f3', ['--name', 'copy.txt', '--from', 'zforge-evidence/f3/orig.txt']);
     expect(r.code).toBe(1);
     expect(existsSync(ev('f3', 'copy.txt'))).toBe(false);
   });
@@ -115,8 +115,8 @@ describe('trust anchor', () => {
 
 describe('deploy idempotency and missing folder', { timeout: 30000 }, () => {
   function ready(id: string) {
-    const y = readFileSync(join(dir, 'factory.yaml'), 'utf8').replace('./scripts/deploy.sh', 'echo run >> marker');
-    writeFileSync(join(dir, 'factory.yaml'), y);
+    const y = readFileSync(join(dir, 'zforge.yaml'), 'utf8').replace('./scripts/deploy.sh', 'echo run >> marker');
+    writeFileSync(join(dir, 'zforge.yaml'), y);
     init(id);
     for (const n of ['spec.md', 'pr.md', 'plan.md', 'test-output.txt', 'review.md', 'security.md']) wr(id, ['--name', n], n === 'spec.md' ? GOOD_SPEC : n === 'pr.md' ? GOOD_PR : 'c');
     wr(id, ['--name', 'cost.json'], '{"costUsd":1}');
@@ -127,8 +127,8 @@ describe('deploy idempotency and missing folder', { timeout: 30000 }, () => {
   }
   it('refuses a second deploy after success', () => {
     ready('i1');
-    expect(run(['deploy', '--change', 'i1'], { env: { FACTORY_DEPLOY_ALLOWED: '1' } }).code).toBe(0);
-    const r = run(['deploy', '--change', 'i1'], { env: { FACTORY_DEPLOY_ALLOWED: '1' } });
+    expect(run(['deploy', '--change', 'i1'], { env: { ZFORGE_DEPLOY_ALLOWED: '1' } }).code).toBe(0);
+    const r = run(['deploy', '--change', 'i1'], { env: { ZFORGE_DEPLOY_ALLOWED: '1' } });
     expect(r.code).toBe(1);
     expect(r.err).toContain('already deployed');
     expect(readFileSync(join(dir, 'marker'), 'utf8')).toBe('run\n');
@@ -136,20 +136,20 @@ describe('deploy idempotency and missing folder', { timeout: 30000 }, () => {
   it('allows retry after a failed deploy', () => {
     ready('i2');
     writeFileSync(ev('i2', 'deploy.json'), JSON.stringify({ success: false }));
-    expect(run(['deploy', '--change', 'i2'], { env: { FACTORY_DEPLOY_ALLOWED: '1' } }).code).toBe(0);
+    expect(run(['deploy', '--change', 'i2'], { env: { ZFORGE_DEPLOY_ALLOWED: '1' } }).code).toBe(0);
     expect(JSON.parse(readFileSync(ev('i2', 'deploy.json'), 'utf8')).success).toBe(true);
   });
   it('missing change folder exits 1', () => {
-    expect(run(['deploy', '--change', 'nope'], { env: { FACTORY_DEPLOY_ALLOWED: '1' } }).code).toBe(1);
+    expect(run(['deploy', '--change', 'nope'], { env: { ZFORGE_DEPLOY_ALLOWED: '1' } }).code).toBe(1);
   });
 });
 
 describe('next-stage flags and gh stub', () => {
   const FACTS = '{"specDrafted":true,"planDrafted":false,"built":false,"verified":false,"deployed":false}';
   function stubGh(): string {
-    const d = mkdtempSync(join(tmpdir(), 'factory-gh-'));
+    const d = mkdtempSync(join(tmpdir(), 'zforge-gh-'));
     extra.push(d);
-    const events = [[{ id: 1, event: 'labeled', label: { name: 'factory:spec-approved' }, actor: { login: 'alice' }, created_at: '2026-01-01T00:00:00Z' }]];
+    const events = [[{ id: 1, event: 'labeled', label: { name: 'zforge:spec-approved' }, actor: { login: 'alice' }, created_at: '2026-01-01T00:00:00Z' }]];
     writeFileSync(
       join(d, 'gh'),
       `#!/bin/sh

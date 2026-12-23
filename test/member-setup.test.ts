@@ -18,8 +18,8 @@ const before = { ...process.env };
 
 beforeAll(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'member-setup-')));
-  cli = join(root, 'factory.mjs');
-  writeFileSync(cli, '// the factory of this test\n');
+  cli = join(root, 'zforge.mjs');
+  writeFileSync(cli, '// zforge of this test\n');
   registry = freshRegistry(root);
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }), 60_000);
@@ -95,7 +95,7 @@ function scene(files: Record<string, string> = NODE, state: Record<string, unkno
     show: (ref, path) => git(origin, 'show', `${ref}:${path}`),
     branches: () => git(origin, 'for-each-ref', '--format=%(refname:short)', 'refs/heads').split('\n').filter((b) => b !== ''),
     merge: () => {
-      git(origin, 'update-ref', 'refs/heads/main', 'refs/heads/factory-setup/install');
+      git(origin, 'update-ref', 'refs/heads/main', 'refs/heads/zforge-setup/install');
       writeFileSync(file, JSON.stringify({ ...read(), pulls: [] }));
     },
   };
@@ -111,7 +111,7 @@ interface Person {
   leaveSecret?: boolean;
 }
 
-/** Runs `factory setup <args>`; the checkout must stay as it was and no temporary folder may remain. */
+/** Runs `zforge setup <args>`; the checkout must stay as it was and no temporary folder may remain. */
 async function setup(s: Scene, args: string[] = [], person: Person = {}): Promise<Ran> {
   const answers = [...(person.say ?? [])];
   let out = '';
@@ -145,9 +145,9 @@ async function setup(s: Scene, args: string[] = [], person: Person = {}): Promis
   return { code, out, err, asked, secrets };
 }
 
-const BRANCH = 'factory-setup/install';
+const BRANCH = 'zforge-setup/install';
 const writes = (s: Scene): string[] => s.calls().split('\n').filter((l) => / api -X | secret set | -f title/.test(l)).map((l) => l.replace(/ --input .*$/, '').replace(/^\S+ /, ''));
-/** Words of the factory's insides, which a newcomer does not meet. */
+/** Words of zforge's insides, which a newcomer does not meet. */
 const JARGON = /\b(harness|gates?|tiers?|render\w*|fingerprint\w*|evidence)\b/i;
 /** Enter at every question of a project without risky folders: commands, agents, deploy, then go ahead. */
 const ENTER = ['', '', '', 'y'];
@@ -160,7 +160,7 @@ function refused(s: Scene, r: Ran, code: number, message: RegExp): void {
   expect(s.branches()).not.toContain(BRANCH);
 }
 
-describe('factory setup, the first run', () => {
+describe('zforge setup, the first run', () => {
   it('asks, lists, makes the GitHub changes, opens one pull request and says what is next', async () => {
     const s = scene(WITH_AUTH);
     const r = await setup(s, [], { say: ['', '', '', '', '', 'y'] });
@@ -170,13 +170,13 @@ describe('factory setup, the first run', () => {
     expect(r.out).not.toMatch(JARGON);
     expect(r.err).toBe('');
 
-    expect(s.branches().sort()).toEqual([BRANCH, 'main']);
+    expect(s.branches().sort()).toEqual(['main', BRANCH]);
     expect(git(s.origin, 'rev-list', '--count', `main..${BRANCH}`)).toBe('1');
-    const cfg = parse(s.show(BRANCH, 'factory.yaml')) as Record<string, any>;
+    const cfg = parse(s.show(BRANCH, 'zforge.yaml')) as Record<string, any>;
     expect(cfg).toMatchObject({ client: 'r', agents: [{ harness: 'claude-code', auth: 'anthropic-key' }], reviewers: ['octo'], stack: { testCommand: 'npm test', installCommand: 'npm ci', buildCommand: 'npm run build' } });
     expect(cfg['tiers'].rules).toEqual([{ tier: 'high', paths: ['src/auth/**'] }]);
-    expect(s.show(BRANCH, '.github/CODEOWNERS')).toContain('/factory.yaml @octo');
-    expect(s.posted()).toMatchObject({ head: BRANCH, base: 'main', title: 'factory: set up' });
+    expect(s.show(BRANCH, '.github/CODEOWNERS')).toContain('/zforge.yaml @octo');
+    expect(s.posted()).toMatchObject({ head: BRANCH, base: 'main', title: 'zforge: set up' });
     expect(s.posted().body).not.toMatch(JARGON);
     expect(s.posted().body).toContain('- secret ANTHROPIC_API_KEY\n');
     // No branch rule before the files are merged, the secret last, then the push.
@@ -200,11 +200,11 @@ describe('factory setup, the first run', () => {
     const r = await setup(s, ['--test', 'make test', '--install', 'none', '--build', 'make', '--agents', 'licence', '--deploy', 'node deploy.mjs && echo ok', '--environment', 'sandbox', '--deploy-secret', 'DEPLOY_TOKEN',
       '--owner', '@o/team', '--reviewer', '@Alice', '--reviewer', 'bob', '--high-risk', 'src/index.js', '--high-risk', 'src/auth', '--client', 'acme', '--yes-github']);
     expect(r, r.err).toMatchObject({ code: 0, asked: [], secrets: ['CLAUDE_CODE_OAUTH_TOKEN --repo o/r', 'DEPLOY_TOKEN --repo o/r --env sandbox'] });
-    const cfg = parse(s.show(BRANCH, 'factory.yaml')) as Record<string, any>;
+    const cfg = parse(s.show(BRANCH, 'zforge.yaml')) as Record<string, any>;
     expect(cfg).toMatchObject({ client: 'acme', agents: [{ auth: 'claude-licence' }], reviewers: ['Alice', 'bob'], stack: { testCommand: 'make test', buildCommand: 'make' }, deploy: { command: 'node deploy.mjs && echo ok', environment: 'sandbox', approval: 'environment', secrets: ['DEPLOY_TOKEN'] } });
     expect(cfg['stack'].installCommand).toBeUndefined();
     expect(cfg['tiers'].rules[0].paths).toEqual(['src/index.js', 'src/auth/**']);
-    expect(s.show(BRANCH, '.github/CODEOWNERS')).toContain('/factory.yaml @o/team');
+    expect(s.show(BRANCH, '.github/CODEOWNERS')).toContain('/zforge.yaml @o/team');
     expect(s.state()['environments']).toEqual({ sandbox: true });
     expect(r.out).toContain('claude setup-token');
     expect(r.out).toContain('CLAUDE_CODE_OAUTH_TOKEN');
@@ -218,7 +218,7 @@ describe('factory setup, the first run', () => {
     expect(r.out).toContain('which asks alice to approve each deploy');
     expect(r.out.slice(0, r.out.indexOf('Go ahead?'))).toContain('Deploy command: node scripts/deploy.mjs');
     expect(s.state()['environments']).toEqual({ staging: true });
-    expect(parse(s.show(BRANCH, 'factory.yaml'))).toMatchObject({ reviewers: ['alice'], deploy: { command: 'node scripts/deploy.mjs' } });
+    expect(parse(s.show(BRANCH, 'zforge.yaml'))).toMatchObject({ reviewers: ['alice'], deploy: { command: 'node scripts/deploy.mjs' } });
   });
 
   it('"no deploy" typed as a word is no deploy, and no environment is made', async () => {
@@ -228,7 +228,7 @@ describe('factory setup, the first run', () => {
     const t = scene();
     expect((await setup(t, [], { say: ['', '', 'no', 'y'] })).code).toBe(0);
     expect(t.state()['environments']).toEqual({});
-    expect(parse(t.show(BRANCH, 'factory.yaml'))).toMatchObject({ gates: { medium: ['spec', 'plan'] } });
+    expect(parse(t.show(BRANCH, 'zforge.yaml'))).toMatchObject({ gates: { medium: ['spec', 'plan'] } });
   });
 
   it('other commands can be typed; a command with shell characters is refused with what to do', async () => {
@@ -236,7 +236,7 @@ describe('factory setup, the first run', () => {
     const r = await setup(s, [], { say: ['n', 'npm run ci && echo', 'npm run ci', '-', '', '', '', 'y'] });
     expect(r, r.err).toMatchObject({ code: 0 });
     expect(r.out).toMatch(/npm run ci && echo.*one plain command/s);
-    const cfg = parse(s.show(BRANCH, 'factory.yaml')) as Record<string, any>;
+    const cfg = parse(s.show(BRANCH, 'zforge.yaml')) as Record<string, any>;
     expect(cfg['stack']).toMatchObject({ testCommand: 'npm run ci', buildCommand: 'npm run build' });
     expect(cfg['stack'].installCommand).toBeUndefined();
     const t = scene();
@@ -250,7 +250,7 @@ describe('factory setup, the first run', () => {
     const r = await setup(u, [], { say: ['make test', '', '', '', 'y'] });
     expect(r.code, r.err).toBe(0);
     expect(r.asked[0]).not.toContain('[');
-    expect(parse(u.show(BRANCH, 'factory.yaml'))).toMatchObject({ stack: { testCommand: 'make test' } });
+    expect(parse(u.show(BRANCH, 'zforge.yaml'))).toMatchObject({ stack: { testCommand: 'make test' } });
   });
 
   it('names the other project types of a monorepo', async () => {
@@ -295,7 +295,7 @@ describe('factory setup, the first run', () => {
     const r = await setup(s, ['--dry-run'], { say: ['', '', ''] });
     expect(r, r.err).toMatchObject({ code: 0 });
     expect(r.out).toContain('testCommand: npm test');
-    expect(r.out).toContain('+ label factory');
+    expect(r.out).toContain('+ label zforge');
     expect(r.out).toContain('--dry-run: nothing was changed');
     expect(writes(s)).toEqual([]);
     expect(s.branches()).toEqual(['main']);
@@ -306,17 +306,17 @@ describe('factory setup, the first run', () => {
     const r = await setup(s, [], { say: ENTER, leaveSecret: true });
     expect(r.code, r.err).toBe(0);
     expect(s.posted().body).toContain('**The secret ANTHROPIC_API_KEY is not set');
-    expect(r.out.trimEnd().split('\n').at(-1)).toMatch(/ANTHROPIC_API_KEY.*`factory setup`/);
+    expect(r.out.trimEnd().split('\n').at(-1)).toMatch(/ANTHROPIC_API_KEY.*`zforge setup`/);
   });
 
   it('a later step on GitHub fails: it says what was done and what a second run does, and still opens the pull request', async () => {
     const s = scene(NODE, { fail: ['PUT .*actions/permissions', 409, 'Conflict'] });
     const r = await setup(s, [], { say: ENTER });
     expect(r.code).toBe(1);
-    expect(r.out).toContain('Done: label factory');
+    expect(r.out).toContain('Done: label zforge');
     expect(r.out).toContain('GitHub said: Conflict (409)');
     expect(r.out).toMatch(/Not done: .*secret ANTHROPIC_API_KEY/);
-    expect(r.out).toContain('factory setup');
+    expect(r.out).toContain('zforge setup');
     expect(s.branches()).toContain(BRANCH);
     expect(r.secrets).toEqual([]);
     expect(s.posted().body).toContain('is not set');
@@ -333,7 +333,7 @@ describe('factory setup, the first run', () => {
     expect(again.code).toBe(1);
     expect(s.state()['rules']).toHaveLength(1);
     expect(again.out).toContain('an organisation owner');
-    expect(again.out).not.toContain('The factory is set up');
+    expect(again.out).not.toContain('zforge is set up');
   });
 
   it('--deploy-approval answers the label question', async () => {
@@ -342,7 +342,7 @@ describe('factory setup, the first run', () => {
     const r = await setup(s, [...flags, '--deploy-approval', 'label'], { none: true });
     expect(r, r.err).toMatchObject({ code: 0, asked: [] });
     expect(r.out).toContain('anyone who can add labels can approve a deploy');
-    expect(parse(s.show(BRANCH, 'factory.yaml'))).toMatchObject({ deploy: { approval: 'label' } });
+    expect(parse(s.show(BRANCH, 'zforge.yaml'))).toMatchObject({ deploy: { approval: 'label' } });
     const t = scene(NODE, { private: true, organisation: true });
     const no = await setup(t, [...flags, '--deploy-approval', 'environment'], { none: true });
     expect(no).toMatchObject({ code: 1, asked: [] });
@@ -362,14 +362,14 @@ describe('factory setup, the first run', () => {
     const s = scene(NODE, { private: true, organisation: true });
     const r = await setup(s, [], { say: ['', '', 'node d.mjs', '', ''] });
     expect(r.code).toBe(1);
-    expect(r.asked.at(-1)).toContain('factory:deploy-approved');
+    expect(r.asked.at(-1)).toContain('zforge:deploy-approved');
     expect(r.asked.at(-1)).toContain('[y/N]');
     expect(writes(s)).toEqual([]);
     const t = scene(NODE, { private: true, organisation: true });
     const yes = await setup(t, [], { say: ['', '', 'node d.mjs', '', 'y', 'y'] });
     expect(yes.code, yes.err).toBe(0);
-    expect(parse(t.show(BRANCH, 'factory.yaml'))).toMatchObject({ deploy: { approval: 'label' } });
-    expect(t.state()['labels']).toContain('factory:deploy-approved');
+    expect(parse(t.show(BRANCH, 'zforge.yaml'))).toMatchObject({ deploy: { approval: 'label' } });
+    expect(t.state()['labels']).toContain('zforge:deploy-approved');
     expect(t.state()['environments']).toEqual({});
   });
 
@@ -392,8 +392,8 @@ describe('factory setup, the first run', () => {
     const t = scene(NODE, { refuseReviewers: true });
     const yes = await setup(t, [], { say: ['', '', 'node d.mjs', '', 'y', 'y', 'y'] });
     expect(yes.code, yes.err).toBe(0);
-    expect(parse(t.show(BRANCH, 'factory.yaml'))).toMatchObject({ deploy: { approval: 'label' } });
-    expect(t.state()['labels']).toContain('factory:deploy-approved');
+    expect(parse(t.show(BRANCH, 'zforge.yaml'))).toMatchObject({ deploy: { approval: 'label' } });
+    expect(t.state()['labels']).toContain('zforge:deploy-approved');
     expect(yes.secrets).toEqual(['ANTHROPIC_API_KEY --repo o/r']);
   });
 
@@ -402,18 +402,18 @@ describe('factory setup, the first run', () => {
     const r = await setup(s, [], { say: ['', '3', '', '', '', 'y'] });
     expect(r, r.err).toMatchObject({ code: 0, secrets: [] });
     expect(r.out).toContain('cannot approve');
-    expect(parse(s.show(BRANCH, 'factory.yaml'))).toMatchObject({ agents: [], localHarnesses: ['claude-code'], reviewers: [], tiers: { default: 'medium' } });
-    expect((parse(s.show(BRANCH, 'factory.yaml')) as any).tiers.rules).toBeUndefined();
+    expect(parse(s.show(BRANCH, 'zforge.yaml'))).toMatchObject({ agents: [], localHarnesses: ['claude-code'], reviewers: [], tiers: { default: 'medium' } });
+    expect((parse(s.show(BRANCH, 'zforge.yaml')) as any).tiers.rules).toBeUndefined();
     expect(s.posted().body).toContain('src/auth/**');
-    expect(r.out.trimEnd().split('\n').at(-1)).toContain('factory setup');
+    expect(r.out.trimEnd().split('\n').at(-1)).toContain('zforge setup');
   });
 
   it('members\' own computers with a deploy: the member approves the deploys, and still no folder is high risk', async () => {
     const s = scene(WITH_AUTH);
     const r = await setup(s, ['--agents', 'local', '--deploy', 'node d.mjs', '--reviewer', 'octo', '--yes', '--yes-github']);
     expect(r, r.err).toMatchObject({ code: 0 });
-    expect(parse(s.show(BRANCH, 'factory.yaml'))).toMatchObject({ reviewers: ['octo'] });
-    expect((parse(s.show(BRANCH, 'factory.yaml')) as any).tiers.rules).toBeUndefined();
+    expect(parse(s.show(BRANCH, 'zforge.yaml'))).toMatchObject({ reviewers: ['octo'] });
+    expect((parse(s.show(BRANCH, 'zforge.yaml')) as any).tiers.rules).toBeUndefined();
   });
 
   it('a reviewer must be a known person with write access, and at most six', async () => {
@@ -432,13 +432,13 @@ describe('factory setup, the first run', () => {
     const r = await setup(s, [], { say: ['', '', '', ''] });
     expect(r, r.err).toMatchObject({ code: 0, secrets: [] });
     expect(r.out).toContain('not an admin');
-    expect(r.out).toContain('+ label factory');
+    expect(r.out).toContain('+ label zforge');
     expect(r.out).toContain('gh secret set ANTHROPIC_API_KEY --repo o/r');
     expect(writes(s).filter((w) => !w.includes('/pulls '))).toEqual([]);
     expect(s.posted().body).toContain('admin');
   });
 
-  it('a project with required checks: says how to start them on the factory\'s pull requests', async () => {
+  it('a project with required checks: says how to start them on zforge\'s pull requests', async () => {
     const s = scene(NODE, { checks: ['ci'] });
     const r = await setup(s, [], { say: ENTER });
     expect(r.out).toMatch(/does not start them.*close and reopen/s);
@@ -470,7 +470,7 @@ describe('factory setup, the first run', () => {
   });
 });
 
-describe('factory setup, run again', () => {
+describe('zforge setup, run again', () => {
   it('with the pull request open it is named, and nothing is asked or changed', async () => {
     const s = scene();
     await setup(s, [], { say: ENTER });
@@ -482,7 +482,7 @@ describe('factory setup, run again', () => {
     expect(writes(s)).toEqual(was);
   });
 
-  it('after the merge only what is missing is asked, with the branch rule; then it says the factory is set up', async () => {
+  it('after the merge only what is missing is asked, with the branch rule; then it says zforge is set up', async () => {
     const s = scene(NODE, { checks: ['ci'] });
     await setup(s, [], { say: ENTER, leaveSecret: true });
     s.merge();
@@ -493,26 +493,26 @@ describe('factory setup, run again', () => {
     expect(s.state()['rules']).toHaveLength(1);
     const again = await setup(s);
     expect(again).toMatchObject({ code: 0, asked: [], secrets: [] });
-    expect(again.out).toContain('The factory is set up.');
-    expect(again.out.trimEnd().split('\n').at(-1)).toContain('https://github.com/o/r/issues/new?template=factory-change.yml');
+    expect(again.out).toContain('zforge is set up.');
+    expect(again.out.trimEnd().split('\n').at(-1)).toContain('https://github.com/o/r/issues/new?template=zforge-change.yml');
   });
 
-  it('a wrong setting is named with its fix, and factory.yaml is not changed', async () => {
+  it('a wrong setting is named with its fix, and zforge.yaml is not changed', async () => {
     const s = scene();
     await setup(s, [], { say: ENTER });
     s.merge();
     git(s.work, 'fetch', '-q', s.origin, 'main');
     git(s.work, 'reset', '-q', '--hard', 'FETCH_HEAD');
-    const yaml = join(s.work, 'factory.yaml');
+    const yaml = join(s.work, 'zforge.yaml');
     writeFileSync(yaml, readFileSync(yaml, 'utf8').replace('defaultBranch: "main"', 'defaultBranch: "trunk"'));
     git(s.work, 'commit', '-qam', 'x');
     git(s.work, 'push', '-q', s.origin, 'HEAD:main');
     const r = await setup(s, [], { say: ['y'] });
     expect(r.out).toContain('codeHost.defaultBranch');
-    expect(r.out).toContain('factory settings set codeHost.defaultBranch main');
-    expect(r.out).not.toContain('The factory is set up');
+    expect(r.out).toContain('zforge settings set codeHost.defaultBranch main');
+    expect(r.out).not.toContain('zforge is set up');
     expect(r.code).toBe(1);
-    expect(s.branches().sort()).toEqual([BRANCH, 'main']);
+    expect(s.branches().sort()).toEqual(['main', BRANCH]);
   });
 
   it('a deploy environment that nobody is named to approve is not finished', async () => {
@@ -521,15 +521,15 @@ describe('factory setup, run again', () => {
     s.merge();
     git(s.work, 'fetch', '-q', s.origin, 'main');
     git(s.work, 'reset', '-q', '--hard', 'FETCH_HEAD');
-    const yaml = join(s.work, 'factory.yaml');
+    const yaml = join(s.work, 'zforge.yaml');
     writeFileSync(yaml, readFileSync(yaml, 'utf8').replace(/^reviewers:.*(\n +- .*)*/m, 'reviewers: []'));
     git(s.work, 'commit', '-qam', 'x');
     git(s.work, 'push', '-q', s.origin, 'HEAD:main');
     s.set({ environments: {} });
     const r = await setup(s, [], { say: ['y'] });
-    expect(r.out).toContain('factory.yaml names none in reviewers');
-    expect(r.out).toContain('Not finished: name reviewers in factory.yaml as above, then run `factory setup` again.');
-    expect(r.out).not.toContain('The factory is set up');
+    expect(r.out).toContain('zforge.yaml names none in reviewers');
+    expect(r.out).toContain('Not finished: name reviewers in zforge.yaml as above, then run `zforge setup` again.');
+    expect(r.out).not.toContain('zforge is set up');
     expect(r.code).toBe(1);
   });
 
@@ -542,12 +542,12 @@ describe('factory setup, run again', () => {
     const r = await setup(s);
     expect(r).toMatchObject({ code: 0, asked: [] });
     expect(r.out).toContain('admin');
-    expect(r.out).not.toContain('The factory is set up.');
+    expect(r.out).not.toContain('zforge is set up.');
     expect(writes(s)).toEqual(was);
   });
 });
 
-describe('factory setup: questions on the terminal', () => {
+describe('zforge setup: questions on the terminal', () => {
   it('without a terminal there is no answer', async () => {
     const tty = process.stdin.isTTY;
     process.stdin.isTTY = false;
@@ -560,7 +560,7 @@ const AGENT = ['--agents', 'key', '--test', 'npm test'];
 const YES = [...AGENT, '--yes', '--yes-github'];
 const BOTH = 'Make these changes and open the pull request';
 
-/** Runs `factory setup` and, at the first gh or git call that matches `at`, does what a signal does. */
+/** Runs `zforge setup` and, at the first gh or git call that matches `at`, does what a signal does. */
 async function stopped(s: Scene, at: RegExp, say: string[]): Promise<{ code: number | undefined; err: string; left: string[] }> {
   const before = new Set(process.listeners('SIGINT'));
   let code: number | undefined;
@@ -585,7 +585,7 @@ async function stopped(s: Scene, at: RegExp, say: string[]): Promise<{ code: num
   return { code, err: snapshot ?? '', left };
 }
 
-describe('factory setup: review findings', () => {
+describe('zforge setup: review findings', () => {
   it('I1: a password in a command is refused before anything, and is not printed', async () => {
     for (const flags of [['--deploy', 'deploy --token hunter2abc'], ['--deploy', 'curl https://u:pw9zz@h.x/'], ['--test', 'make test TOKEN=hunter2abc'], ['--install', 'pip install --password hunter2abc'], ['--build', 'make API_KEY=hunter2abc']]) {
       const s = scene();
@@ -599,7 +599,7 @@ describe('factory setup: review findings', () => {
     const r = await setup(t, [], { say: ['n', 'make TOKEN=hunter2abc', 'npm test', '', '', '', 'd --token hunter2abc', 'curl -H "Authorization: Bearer $TOKEN" https://h.x', 'alice', 'y'] });
     expect(r, r.err).toMatchObject({ code: 0 });
     expect(r.out.match(/password or token/g)).toHaveLength(2);
-    expect(t.show(BRANCH, 'factory.yaml')).not.toContain('hunter2abc');
+    expect(t.show(BRANCH, 'zforge.yaml')).not.toContain('hunter2abc');
   });
 
   it('I2: a high-risk path that matches no tracked file is refused, and asked again on a terminal', async () => {
@@ -610,16 +610,16 @@ describe('factory setup: review findings', () => {
     const s = scene({ ...WITH_AUTH, 'src/[id]/page.js': '' });
     const r = await setup(s, ['--high-risk', '/src/auth', '--high-risk', './src/auth/', '--high-risk', '**/*.js', '--high-risk', 'src/[id]', ...YES]);
     expect(r, r.err).toMatchObject({ code: 0 });
-    expect((parse(s.show(BRANCH, 'factory.yaml')) as any).tiers.rules[0].paths).toEqual(['src/auth/**', '**/*.js', 'src/\\[id\\]/**']);
+    expect((parse(s.show(BRANCH, 'zforge.yaml')) as any).tiers.rules[0].paths).toEqual(['src/auth/**', '**/*.js', 'src/\\[id\\]/**']);
     const t = scene(WITH_AUTH);
     const asked = await setup(t, [], { say: ['', '', '', 'n', 'src/auth nope', './src/auth', '', 'y'] });
     expect(asked, asked.err).toMatchObject({ code: 0 });
     expect(asked.out).toContain('No file of the project matches: nope');
-    expect((parse(t.show(BRANCH, 'factory.yaml')) as any).tiers.rules[0].paths).toEqual(['src/auth/**']);
+    expect((parse(t.show(BRANCH, 'zforge.yaml')) as any).tiers.rules[0].paths).toEqual(['src/auth/**']);
   });
 
   it('I3: with nothing to change on GitHub, and for a non-admin, the pull request is asked; --yes accepts it', async () => {
-    const all = { labels: ['factory', 'factory:spec-approved', 'factory:plan-approved', 'factory:ai-review-override'], actions: true, secrets: ['ANTHROPIC_API_KEY'] };
+    const all = { labels: ['zforge', 'zforge:spec-approved', 'zforge:plan-approved', 'zforge:ai-review-override'], actions: true, secrets: ['ANTHROPIC_API_KEY'] };
     for (const state of [all, { admin: false }]) {
       const s = scene(NODE, state);
       const no = await setup(s, [], { say: ['', '', '', 'n'] });
@@ -641,14 +641,14 @@ describe('factory setup: review findings', () => {
     const s = scene();
     const r = await stopped(s, /-X PUT repos\/o\/r\/actions/, ENTER);
     expect(r.code).toBe(130);
-    expect(r.err).toContain('Made: label factory, label factory:spec-approved, label factory:plan-approved, label factory:ai-review-override.');
+    expect(r.err).toContain('Made: label zforge, label zforge:spec-approved, label zforge:plan-approved, label zforge:ai-review-override.');
     expect(r.err).toContain('let GitHub Actions create and approve pull requests may or may not be made');
-    expect(r.err).toContain('run `factory setup` again');
+    expect(r.err).toContain('run `zforge setup` again');
     expect(r.err).not.toContain('nothing was changed');
     const t = scene();
     const pushed = await stopped(t, /api repos\/o\/r\/pulls -f/, ENTER);
-    expect(pushed.err).toContain('The branch factory-setup/install is on GitHub');
-    expect(pushed.err).toContain('run `factory setup` again');
+    expect(pushed.err).toContain('The branch zforge-setup/install is on GitHub');
+    expect(pushed.err).toContain('run `zforge setup` again');
   });
 
   it('M11: a signal during a write leaves no temporary folder', async () => {
@@ -659,12 +659,12 @@ describe('factory setup: review findings', () => {
     expect(r.left).toEqual([]);
   });
 
-  it('I5: a factory.yaml that setup did not write: what to do, with no other command', async () => {
-    const s = scene({ ...NODE, 'factory.yaml': 'client: x\n' });
+  it('I5: a zforge.yaml that setup did not write: what to do, with no other command', async () => {
+    const s = scene({ ...NODE, 'zforge.yaml': 'client: x\n' });
     const r = await setup(s);
-    refused(s, r, 1, /factory\.yaml.*move it away on main, then run this again/);
+    refused(s, r, 1, /zforge\.yaml.*move it away on main, then run this again/);
     expect(r.err).not.toMatch(JARGON);
-    expect(r.err).not.toContain('factory install');
+    expect(r.err).not.toContain('zforge install');
   });
 
   it('I6: what makes the first run fail is on the terminal and in the pull request, and a missing install command is asked', async () => {
@@ -680,16 +680,16 @@ describe('factory setup: review findings', () => {
     expect(ruby.out).not.toContain('no commands were written');
     expect(t.posted().body).toContain('Bundler');
     expect(t.posted().body).not.toContain('no commands were written');
-    expect(parse(t.show(BRANCH, 'factory.yaml'))).toMatchObject({ stack: { testCommand: 'bundle exec rspec', installCommand: 'bundle install' } });
+    expect(parse(t.show(BRANCH, 'zforge.yaml'))).toMatchObject({ stack: { testCommand: 'bundle exec rspec', installCommand: 'bundle install' } });
     // Detected without an install command.
     const u = scene({ 'pom.xml': '<project/>' });
     expect((await setup(u, [], { say: ['', 'make deps', '', '', 'y'] })).code).toBe(0);
-    expect(parse(u.show(BRANCH, 'factory.yaml'))).toMatchObject({ stack: { testCommand: 'mvn -B test', installCommand: 'make deps' } });
+    expect(parse(u.show(BRANCH, 'zforge.yaml'))).toMatchObject({ stack: { testCommand: 'mvn -B test', installCommand: 'make deps' } });
   });
 
   it('I7: says where to get a key and that Ctrl-C at its prompt is fine', async () => {
     const r = await setup(scene(), [], { say: ENTER });
-    expect(r.out.slice(0, r.out.indexOf('Type 1, 2 or 3'))).toMatch(/console\.anthropic\.com\/settings\/keys.*claude setup-token.*Ctrl-C.*factory setup/);
+    expect(r.out.slice(0, r.out.indexOf('Type 1, 2 or 3'))).toMatch(/console\.anthropic\.com\/settings\/keys.*claude setup-token.*Ctrl-C.*zforge setup/);
   });
 
   it('M1: flags about the project are named as ignored on a project that is set up', async () => {
@@ -697,7 +697,7 @@ describe('factory setup: review findings', () => {
     await setup(s, [], { say: ENTER });
     s.merge();
     const r = await setup(s, ['--agents', 'local', '--deploy', 'x', '--reviewer', 'alice', '--yes-github']);
-    expect(r.out).toMatch(/Ignored.*--agents, --deploy, --reviewer.*factory settings set/);
+    expect(r.out).toMatch(/Ignored.*--agents, --deploy, --reviewer.*zforge settings set/);
   });
 
   it('M2: flags that contradict are refused', async () => {
@@ -726,7 +726,7 @@ describe('factory setup: review findings', () => {
     const s = scene(NODE, { fail: ['GET repos/o/r/pulls$', 422, 'Validation Failed'] });
     const r = await setup(s, [], { say: ENTER, leaveSecret: true });
     expect(r.code).toBe(1);
-    expect(r.err).toContain('run `factory setup` again');
+    expect(r.err).toContain('run `zforge setup` again');
     expect(r.err).not.toContain('--fill');
     const tip = git(s.origin, 'rev-parse', BRANCH);
     // Other answers: it says so, and changes nothing.
@@ -771,9 +771,9 @@ describe('factory setup: review findings', () => {
   });
 
   it('M6: what cannot work is refused before the questions', async () => {
-    let s = scene({ ...NODE, '.github/workflows/factory.yml': 'mine\n' });
+    let s = scene({ ...NODE, '.github/workflows/zforge.yml': 'mine\n' });
     let r = await setup(s);
-    refused(s, r, 1, /its own \.github\/workflows\/factory\.yml/);
+    refused(s, r, 1, /its own \.github\/workflows\/zforge\.yml/);
     expect(r.asked).toEqual([]);
     s = scene({ ...NODE, '.claude/settings.json': '{' });
     r = await setup(s);
@@ -793,33 +793,33 @@ describe('factory setup: review findings', () => {
     expect(r.asked).toEqual([]);
   });
 
-  it('M7, M8: the project\'s own files: no --force in the pull request, and no link to a form that is not the factory\'s', async () => {
-    const s = scene({ ...NODE, '.github/ISSUE_TEMPLATE/factory-change.yml': 'name: mine\n' });
+  it('M7, M8: the project\'s own files: no --force in the pull request, and no link to a form that is not zforge\'s', async () => {
+    const s = scene({ ...NODE, '.github/ISSUE_TEMPLATE/zforge-change.yml': 'name: mine\n' });
     await setup(s, [], { say: ENTER });
     expect(s.posted().body).toContain('## Your own files, left alone');
     expect(s.posted().body).not.toMatch(/--force|local edits/);
     s.merge();
     const r = await setup(s, [], { say: ['y'] });
     expect(r.out).toContain('https://github.com/o/r/issues/new');
-    expect(r.out).not.toContain('template=factory-change.yml');
+    expect(r.out).not.toContain('template=zforge-change.yml');
   });
 
   it('M9: a non-admin is told that an admin finishes', async () => {
     const s = scene(NODE, { admin: false });
     const r = await setup(s, [], { say: ['', '', '', ''] });
-    expect(r.out).toContain('an admin runs `factory setup`');
+    expect(r.out).toContain('an admin runs `zforge setup`');
     expect(r.out).not.toContain('again to finish');
-    expect(s.posted().body).toContain('An admin runs `factory setup`');
-    expect(s.posted().body).not.toContain('- Run `factory setup` again');
+    expect(s.posted().body).toContain('An admin runs `zforge setup`');
+    expect(s.posted().body).not.toContain('- Run `zforge setup` again');
     const open = await setup(s);
-    expect(open.out).toContain('an admin runs `factory setup`');
+    expect(open.out).toContain('an admin runs `zforge setup`');
   });
 
   it('M10: yes, no or idk is not a command', async () => {
     const s = scene({ 'README.md': 'x' });
     const r = await setup(s, [], { say: ['yes', 'no', 'idk', 'make test', 'ok', '', '', 'idk', '', 'y'] });
     expect(r, r.err).toMatchObject({ code: 0 });
-    expect(parse(s.show(BRANCH, 'factory.yaml'))).toMatchObject({ stack: { testCommand: 'make test' } });
+    expect(parse(s.show(BRANCH, 'zforge.yaml'))).toMatchObject({ stack: { testCommand: 'make test' } });
     for (const flags of [['--test', 'yes'], ['--deploy', 'y'], ['--build', 'idk']]) refused(scene(), await setup(scene(), flags), 2, new RegExp(flags[0]!));
   });
 
@@ -844,23 +844,23 @@ describe('factory setup: review findings', () => {
   });
 });
 
-describe('factory setup: third review', () => {
+describe('zforge setup: third review', () => {
   it('a label in another case: the later run is not finished, and says to rename it', async () => {
     const s = scene();
     await setup(s, [], { say: ENTER });
     s.merge();
-    s.set({ labels: ['Factory', 'factory:spec-approved', 'factory:plan-approved', 'factory:ai-review-override'] });
+    s.set({ labels: ['Zforge', 'zforge:spec-approved', 'zforge:plan-approved', 'zforge:ai-review-override'] });
     const r = await setup(s, [], { say: ['y'] });
     expect(r.code, r.err).toBe(1);
-    expect(r.out).toContain('Not finished: rename the label as above, then run `factory setup` again.');
-    expect(r.out).not.toContain('The factory is set up');
+    expect(r.out).toContain('Not finished: rename the label as above, then run `zforge setup` again.');
+    expect(r.out).not.toContain('zforge is set up');
   });
 
   it('a secret that cannot be read right before is not called unset', async () => {
     const s = scene(NODE, { failAfter: ['^GET repos/o/r/actions/secrets', 502, 'Bad Gateway'] });
     const r = await setup(s, [], { say: ENTER });
     expect(r, r.err).toMatchObject({ code: 0, secrets: [] });
-    expect(r.out).toContain('Whether the secret ANTHROPIC_API_KEY is set could not be read: `factory setup` looks again.');
+    expect(r.out).toContain('Whether the secret ANTHROPIC_API_KEY is set could not be read: `zforge setup` looks again.');
     expect(r.out).not.toContain('is not set');
     expect(s.posted().body).toContain('**Whether the secret ANTHROPIC_API_KEY is set could not be read.**');
     expect(s.posted().body).not.toContain('is not set');
@@ -882,7 +882,7 @@ describe('factory setup: third review', () => {
       const s = scene(NODE, { private: false });
       const r = await setup(s, ['--deploy', 'node d.mjs', '--environment', environment, '--reviewer', 'alice', ...YES]);
       expect(r, r.err).toMatchObject({ code: 0 });
-      expect((parse(s.show(BRANCH, 'factory.yaml')) as any).deploy.environment).toBe(environment);
+      expect((parse(s.show(BRANCH, 'zforge.yaml')) as any).deploy.environment).toBe(environment);
     }
     const s = scene();
     refused(s, await setup(s, ['--deploy', 'node d.mjs', '--environment', '${{ secrets.X }}', ...YES]), 2, /--environment/);
@@ -900,14 +900,14 @@ describe('factory setup: third review', () => {
   });
 });
 
-describe('factory setup: what a mutation must not survive', () => {
+describe('zforge setup: what a mutation must not survive', () => {
   it('a bot is not a reviewer', async () => {
     const s = scene(WITH_AUTH, { bots: ['robo'] });
     refused(s, await setup(s, ['--reviewer', 'robo', '--yes', '--yes-github']), 2, /robo cannot review/);
   });
 
-  it('the project\'s own factory.yml or factory.mjs stops it', async () => {
-    for (const file of ['.github/workflows/factory.yml', '.factory/factory.mjs']) {
+  it('the project\'s own zforge.yml or zforge.mjs stops it', async () => {
+    for (const file of ['.github/workflows/zforge.yml', '.zforge/zforge.mjs']) {
       const s = scene({ ...NODE, [file]: 'mine\n' });
       refused(s, await setup(s, [...YES, '--deploy', 'none']), 1, new RegExp(`its own ${file.replaceAll('.', '\\.')}`));
     }
@@ -917,7 +917,7 @@ describe('factory setup: what a mutation must not survive', () => {
     const s = scene(NODE, { private: false, organisation: true, plan: 'free' });
     const r = await setup(s, [], { say: ['', '', 'node d.mjs', 'alice', 'y'] });
     expect(r, r.err).toMatchObject({ code: 0 });
-    expect(r.asked.join('')).not.toContain('factory:deploy-approved');
+    expect(r.asked.join('')).not.toContain('zforge:deploy-approved');
   });
 
   it('a value in the pull request cannot leave its code span, and a password in it is hidden', async () => {
@@ -928,14 +928,14 @@ describe('factory setup: what a mutation must not survive', () => {
     expect(s.posted().body).not.toContain('zzz123');
   });
 
-  it('a later run whose secret is not set does not say that the factory is set up', async () => {
+  it('a later run whose secret is not set does not say that zforge is set up', async () => {
     const s = scene();
     await setup(s, [], { say: ENTER, leaveSecret: true });
     s.merge();
     const r = await setup(s, [], { say: ['y'], leaveSecret: true });
     expect(r.code).toBe(1);
     expect(r.out).toContain('Not finished: the secret ANTHROPIC_API_KEY is not set');
-    expect(r.out).not.toContain('The factory is set up');
+    expect(r.out).not.toContain('zforge is set up');
   });
 
   it('a command is printed without hidden characters', async () => {
@@ -946,7 +946,7 @@ describe('factory setup: what a mutation must not survive', () => {
 });
 
 /** The one message about a branch that is not what setup would push: its link and the two ways on. */
-const OTHER_CONTENT = /factory-setup\/install is on GitHub with other content.*https:\/\/github\.com\/o\/r\/tree\/factory-setup\/install.*gh api -X DELETE.*run this again.*gh pr create/;
+const OTHER_CONTENT = /zforge-setup\/install is on GitHub with other content.*https:\/\/github\.com\/o\/r\/tree\/zforge-setup\/install.*gh api -X DELETE.*run this again.*gh pr create/;
 
 /** A branch that setup pushed, whose pull request was not opened. */
 async function leftBranch(files: Record<string, string> = NODE): Promise<Scene> {
@@ -972,12 +972,12 @@ const evil = (s: Scene) => (): void => {
   git(s.work, 'add', 'evil.js');
 };
 
-describe('factory setup: a left branch is taken over only when it is what setup would push', () => {
+describe('zforge setup: a left branch is taken over only when it is what setup would push', () => {
   const changed: [string, (s: Scene) => () => void][] = [
-    ['another file, with the same factory.yaml', evil],
+    ['another file, with the same zforge.yaml', evil],
     ['another file mode', (s) => () => {
-      chmodSync(join(s.work, 'factory.yaml'), 0o755);
-      git(s.work, 'add', 'factory.yaml');
+      chmodSync(join(s.work, 'zforge.yaml'), 0o755);
+      git(s.work, 'add', 'zforge.yaml');
     }],
     ['a project file that is deleted', (s) => () => git(s.work, 'rm', '-q', 'src/index.js')],
     ['a project file that is renamed', (s) => () => git(s.work, 'mv', 'src/index.js', 'src/other.js')],
@@ -1034,7 +1034,7 @@ describe('factory setup: a left branch is taken over only when it is what setup 
     const s = scene(NODE, { refuseReviewers: true, fail: ['GET repos/o/r/pulls$', 422, 'Validation Failed'] });
     const r = await setup(s, [], { say: ['', '', 'node d.mjs', 'alice', 'y', 'y', 'y'] });
     expect(r.code).toBe(1);
-    expect(r.err).toContain('run `factory setup` again with --deploy-approval label and give the same answers');
+    expect(r.err).toContain('run `zforge setup` again with --deploy-approval label and give the same answers');
     s.set({ fail: null });
     const again = await setup(s, ['--deploy-approval', 'label'], { say: ['', '', 'node d.mjs', 'alice', 'y'] });
     expect(again, again.err).toMatchObject({ code: 0 });
@@ -1042,12 +1042,12 @@ describe('factory setup: a left branch is taken over only when it is what setup 
   });
 });
 
-describe('factory setup: fourth review', () => {
+describe('zforge setup: fourth review', () => {
   it('N3: a signal right after the push names the branch', async () => {
     const s = scene();
     const r = await stopped(s, /push --porcelain/, ENTER);
     expect(r.code).toBe(130);
-    expect(r.err).toContain('the branch factory-setup/install may or may not be made');
+    expect(r.err).toContain('the branch zforge-setup/install may or may not be made');
   });
 
   it('N4: what makes the first run fail is on the terminal with --test too', async () => {
@@ -1064,7 +1064,7 @@ describe('factory setup: fourth review', () => {
 
 /** The whole terminal text, with what was typed. */
 const FIRST_RUN = [
-  "Setting up the factory in o/r, branch main.",
+  "Setting up zforge in o/r, branch main.",
   "",
   "Commands for this project, read from package.json and package-lock.json:",
   "  Install: npm ci",
@@ -1076,10 +1076,10 @@ const FIRST_RUN = [
   "  1  GitHub, paid with an Anthropic API key",
   "  2  GitHub, paid with one person's Claude subscription",
   "  3  Each team member's own computer",
-  "For 1 you need an API key (https://console.anthropic.com/settings/keys), for 2 the token of `claude setup-token`; no key yet? Ctrl-C when asked for it is fine: run `factory setup` again.",
+  "For 1 you need an API key (https://console.anthropic.com/settings/keys), for 2 the token of `claude setup-token`; no key yet? Ctrl-C when asked for it is fine: run `zforge setup` again.",
   "Type 1, 2 or 3 [1]: ",
   "",
-  "Can the factory deploy a change to a place for trying it out (staging or a sandbox) before you merge it?",
+  "Can zforge deploy a change to a place for trying it out (staging or a sandbox) before you merge it?",
   "Type the command that deploys, or press Enter for no: ",
   "",
   "A mistake in these folders would likely be costly:",
@@ -1089,76 +1089,76 @@ const FIRST_RUN = [
   "Who approves changes in those folders? GitHub logins, separated by spaces.",
   "Their logins [octo]: ",
   "",
-  "I name @octo as the owner of the factory's files: GitHub's CODEOWNERS file then asks for their review when those files change (--owner names someone else).",
+  "I name @octo as the owner of zforge's files: GitHub's CODEOWNERS file then asks for their review when those files change (--owner names someone else).",
   "",
   "I will change these GitHub settings with your login. I only add:",
-  "  + label factory  (put it on an issue to start the factory)",
-  "  + label factory:spec-approved  (you add it to approve the spec: the written description of what will be built)",
-  "  + label factory:plan-approved  (you add it to approve the plan: how it will be built)",
-  "  + label factory:ai-review-override  (you add it to accept a change although the AI reviewer, a second agent, still objects)",
-  "  + let GitHub Actions create and approve pull requests  (the factory opens its pull requests this way)",
+  "  + label zforge  (put it on an issue to start zforge)",
+  "  + label zforge:spec-approved  (you add it to approve the spec: the written description of what will be built)",
+  "  + label zforge:plan-approved  (you add it to approve the plan: how it will be built)",
+  "  + label zforge:ai-review-override  (you add it to accept a change although the AI reviewer, a second agent, still objects)",
+  "  + let GitHub Actions create and approve pull requests  (zforge opens its pull requests this way)",
   "  + secret ANTHROPIC_API_KEY (gh asks you for its value)",
-  "Make these changes and open the pull request with the factory's files? [y/N] y",
+  "Make these changes and open the pull request with zforge's files? [y/N] y",
   "",
-  "Done: label factory, label factory:spec-approved, label factory:plan-approved, label factory:ai-review-override, let GitHub Actions create and approve pull requests.",
+  "Done: label zforge, label zforge:spec-approved, label zforge:plan-approved, label zforge:ai-review-override, let GitHub Actions create and approve pull requests.",
   "",
   "ANTHROPIC_API_KEY: gh now asks for its value. It goes straight to GitHub; I never see it.",
   "secret ANTHROPIC_API_KEY is set. GitHub shows only names: if the value was empty or wrong, set it again with: gh secret set ANTHROPIC_API_KEY --repo o/r",
   "",
   "Opened pull request #12: https://github.com/o/r/pull/12",
   "",
-  "Next: read factory.yaml in the pull request (the other files are the factory's own, and lines it adds to yours), merge it, then run `factory setup` again to finish.",
+  "Next: read zforge.yaml in the pull request (the other files are zforge's own, and lines it adds to yours), merge it, then run `zforge setup` again to finish.",
   "",
 ].join('\n');
 
 const SECOND_RUN = [
-  "The factory's files are on main of o/r. Checking what GitHub still needs.",
+  "zforge's files are on main of o/r. Checking what GitHub still needs.",
   "",
   "I will change these GitHub settings with your login. I only add:",
-  "  + rule \"factory: protect main\": one other person must approve each pull request; new commits need a new approval; no force push or deletion (3 people can write)",
+  "  + rule \"zforge: protect main\": one other person must approve each pull request; new commits need a new approval; no force push or deletion (3 people can write)",
   "  + secret ANTHROPIC_API_KEY (gh asks you for its value)",
   "Go ahead? [y/N] y",
   "",
-  "Done: rule \"factory: protect main\".",
+  "Done: rule \"zforge: protect main\".",
   "",
   "ANTHROPIC_API_KEY: gh now asks for its value. It goes straight to GitHub; I never see it.",
   "secret ANTHROPIC_API_KEY is set. GitHub shows only names: if the value was empty or wrong, set it again with: gh secret set ANTHROPIC_API_KEY --repo o/r",
   "",
-  "main requires checks to pass. GitHub does not start them on pull requests the factory opens: close and reopen such a pull request to start them (https://github.com/iAveshh/adaptive-software-factory/blob/main/docs/onboarding.md#prerequisites, point 5).",
+  "main requires checks to pass. GitHub does not start them on pull requests zforge opens: close and reopen such a pull request to start them (https://github.com/iAveshh/zenith-forge/blob/main/docs/onboarding.md#prerequisites, point 5).",
   "",
-  "The factory is set up.",
-  "Run `git pull` in your clone first: factory.yaml is on GitHub, not in this folder yet.",
-  "Start your first ticket: open https://github.com/o/r/issues/new?template=factory-change.yml and add the label factory.",
+  "zforge is set up.",
+  "Run `git pull` in your clone first: zforge.yaml is on GitHub, not in this folder yet.",
+  "Start your first ticket: open https://github.com/o/r/issues/new?template=zforge-change.yml and add the label zforge.",
   "",
 ].join('\n');
 
-const NO_TESTS = 'No tests yet? Type true: every change then counts as tested. Set the real command later with factory settings set stack.testCommand.';
+const NO_TESTS = 'No tests yet? Type true: every change then counts as tested. Set the real command later with zforge settings set stack.testCommand.';
 
-describe('factory setup, what stopped or confused a newcomer', () => {
+describe('zforge setup, what stopped or confused a newcomer', () => {
   it.each(['', 'none'])('newcomer 1: "%s" for the test command is asked again, and `true` sets up with no tests, which is said', async (no) => {
     const s = scene({ 'README.md': 'x' });
     const r = await setup(s, [], { say: [no, 'true', '', '', '', 'y'] });
     expect(r, r.err).toMatchObject({ code: 0 });
     expect(r.out).toContain(`Command that runs all its tests: ${no}\n${NO_TESTS}\nCommand that runs all its tests: true\n`);
-    expect(parse(s.show(BRANCH, 'factory.yaml'))).toMatchObject({ stack: { testCommand: 'true' } });
-    const said = 'No tests run: the test command is `true`, so every change counts as tested. Set the real command with `factory settings set stack.testCommand <command>`.';
+    expect(parse(s.show(BRANCH, 'zforge.yaml'))).toMatchObject({ stack: { testCommand: 'true' } });
+    const said = 'No tests run: the test command is `true`, so every change counts as tested. Set the real command with `zforge settings set stack.testCommand <command>`.';
     expect(s.posted().body).toContain(`**${said}**`);
     expect(r.out.slice(r.out.indexOf('Next:'))).toContain(said);
     s.merge();
     const again = await setup(s, ['--yes-github']);
-    expect(again.out.slice(again.out.indexOf('The factory is set up'))).toContain(said);
+    expect(again.out.slice(again.out.indexOf('zforge is set up'))).toContain(said);
   });
 
-  it('newcomer 2: `factory settings` before the files are pulled says to run `git pull`, and so does the end of setup', async () => {
+  it('newcomer 2: `zforge settings` before the files are pulled says to run `git pull`, and so does the end of setup', async () => {
     const s = scene();
     expect((await setup(s, [], { say: ENTER })).code).toBe(0);
     s.merge();
     const again = await setup(s, ['--yes-github']);
-    expect(again.out).toContain('Run `git pull` in your clone first: factory.yaml is on GitHub, not in this folder yet.');
+    expect(again.out).toContain('Run `git pull` in your clone first: zforge.yaml is on GitHub, not in this folder yet.');
     let err = '';
     vi.spyOn(process.stderr, 'write').mockImplementation((x) => ((err += String(x)), true));
     expect(await memberMain(['settings'], { cwd: s.work })).toBe(1);
-    expect(err).toBe('factory.yaml is on main of o/r, not in this folder yet: run `git pull` on main first\n');
+    expect(err).toBe('zforge.yaml is on main of o/r, not in this folder yet: run `git pull` on main first\n');
   });
 
   it('newcomer 5: a command with shell characters does not point at a file that is not there yet', async () => {
@@ -1171,8 +1171,8 @@ describe('factory setup, what stopped or confused a newcomer', () => {
   it('newcomer 6 and 7: the last lines say when the secret is asked again, and what to read in the pull request', async () => {
     const s = scene();
     const r = await setup(s, [], { say: ENTER, leaveSecret: true });
-    expect(r.out).toContain('Next: read factory.yaml in the pull request (the other files are the factory\'s own, and lines it adds to yours), merge it, then run `factory setup` again to finish.');
-    expect(r.out).toContain('so no change can run yet: `factory setup` asks again after the merge.');
+    expect(r.out).toContain('Next: read zforge.yaml in the pull request (the other files are zforge\'s own, and lines it adds to yours), merge it, then run `zforge setup` again to finish.');
+    expect(r.out).toContain('so no change can run yet: `zforge setup` asks again after the merge.');
   });
 
   it('newcomer 13: "spec", "plan", "AI review" and the owner of the files are explained where they first stand', async () => {
@@ -1181,12 +1181,12 @@ describe('factory setup, what stopped or confused a newcomer', () => {
     expect(r.out).toContain('(you add it to approve the spec: the written description of what will be built)');
     expect(r.out).toContain('(you add it to approve the plan: how it will be built)');
     expect(r.out).toContain('(you add it to accept a change although the AI reviewer, a second agent, still objects)');
-    expect(r.out).toContain("I name @octo as the owner of the factory's files: GitHub's CODEOWNERS file then asks for their review when those files change (--owner names someone else).");
+    expect(r.out).toContain("I name @octo as the owner of zforge's files: GitHub's CODEOWNERS file then asks for their review when those files change (--owner names someone else).");
   });
 });
 
-describe('factory settings after setup, as a newcomer sees it', () => {
-  it('newcomer 4: without --remote it says these points were not checked and names `factory check`', async () => {
+describe('zforge settings after setup, as a newcomer sees it', () => {
+  it('newcomer 4: without --remote it says these points were not checked and names `zforge check`', async () => {
     const s = scene();
     expect((await setup(s, [], { say: ENTER })).code).toBe(0);
     s.merge();
@@ -1194,12 +1194,12 @@ describe('factory settings after setup, as a newcomer sees it', () => {
     let out = '';
     vi.spyOn(process.stdout, 'write').mockImplementation((x) => ((out += String(x)), true));
     await memberMain(['settings'], { cwd: s.work });
-    expect(out).toContain('Needs your attention\n  Not checked here, so these may be in place already; `factory check` looks on GitHub:\n  secret ANTHROPIC_API_KEY  ->  ');
+    expect(out).toContain('Needs your attention\n  Not checked here, so these may be in place already; `zforge check` looks on GitHub:\n  secret ANTHROPIC_API_KEY  ->  ');
     expect(out).not.toContain('To check these on GitHub');
   });
 });
 
-describe('factory setup, the final review', () => {
+describe('zforge setup, the final review', () => {
   const REFUSED = { refuseReviewers: true, private: true, organisation: true, plan: 'something-new' };
   const AT_LABEL = ['', '', 'node d.mjs', '', 'y', 'y'];
 
@@ -1222,7 +1222,7 @@ describe('factory setup, the final review', () => {
       });
       vi.restoreAllMocks();
       expect(code, out).toBe(1);
-      expect(out.slice(out.indexOf('GitHub does not take required reviewers'))).toContain('+ label factory:deploy-approved');
+      expect(out.slice(out.indexOf('GitHub does not take required reviewers'))).toContain('+ label zforge:deploy-approved');
       expect(out).toContain('Stopped before the pull request. Nothing was pushed.');
       expect(was).not.toEqual([]);
       expect(writes(s)).toEqual(was);
@@ -1237,14 +1237,14 @@ describe('factory setup, the final review', () => {
     s.set({ environments: { staging: false } });
     const r = await setup(s, [], { say: ['y'] });
     expect(r.code, r.err).toBe(1);
-    expect(r.out).toContain('Not finished: add required reviewers to the environment as above, then run `factory setup` again.');
-    expect(r.out).not.toContain('The factory is set up');
+    expect(r.out).toContain('Not finished: add required reviewers to the environment as above, then run `zforge setup` again.');
+    expect(r.out).not.toContain('zforge is set up');
   });
 
   it('F6: a non-admin\'s pull request says that the secret could not be read', async () => {
     const s = scene(NODE, { admin: false });
     expect((await setup(s, [], { say: ['', '', '', ''] })).code).toBe(0);
-    expect(s.posted().body).toContain('**Whether the secret is set could not be read.** An admin runs `factory setup` after the merge.');
+    expect(s.posted().body).toContain('**Whether the secret is set could not be read.** An admin runs `zforge setup` after the merge.');
   });
 
   it('FS4: a refused environment for secrets is named and stops no other change, on every run', async () => {
@@ -1255,7 +1255,7 @@ describe('factory setup, the final review', () => {
     expect(r.out).toContain('deploy.secrets can only be repository secrets there (docs/onboarding.md, "Deploy approval")');
     expect(r.out).toContain('gh secret set DEPLOY_TOKEN --repo o/r');
     expect(r.secrets).toEqual(['ANTHROPIC_API_KEY --repo o/r']);
-    expect(s.state()['labels']).toContain('factory:deploy-approved');
+    expect(s.state()['labels']).toContain('zforge:deploy-approved');
     expect(s.state()['actions']).toBe(true);
     expect(s.posted().body).toContain('gh secret set DEPLOY_TOKEN --repo o/r');
     s.merge();
@@ -1263,11 +1263,11 @@ describe('factory setup, the final review', () => {
     expect(again.code, again.err).toBe(1);
     expect(again.secrets).toEqual([]);
     expect(s.state()['rules']).toHaveLength(1);
-    expect(again.out).toContain('Not finished: see what is named above, then run `factory setup` again.');
+    expect(again.out).toContain('Not finished: see what is named above, then run `zforge setup` again.');
     // Set as a repository secret, as named: nothing is left.
     s.set({ secrets: [...s.state()['secrets'], 'DEPLOY_TOKEN'] });
     const done = await setup(s);
     expect(done.code, done.out).toBe(0);
-    expect(done.out).toContain('The factory is set up');
+    expect(done.out).toContain('zforge is set up');
   });
 });

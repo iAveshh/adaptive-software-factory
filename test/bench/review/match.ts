@@ -197,7 +197,7 @@ export interface GradedFinding {
   title: string;
   status: Finding['status'];
   closedBy?: string;
-  match: Match | 'false-alarm' | 'factory' | 'closed';
+  match: Match | 'false-alarm' | 'zforge' | 'closed';
   keywordsOnly?: true;
   /** (H1) The finding holds 6 words of an answer key's note: report only. */
   suspectedLeak?: true;
@@ -281,7 +281,7 @@ export function gradeRecord(rec: ReviewRecord, c: { kind: 'bug' | 'clean'; key?:
     if (f.line !== undefined) out.line = f.line;
     if (f.closedBy !== undefined) out.closedBy = f.closedBy;
     g.findings.push(out);
-    if (TRUSTED_FINDING_IDS.includes(f.id)) { out.match = 'factory'; continue; }
+    if (TRUSTED_FINDING_IDS.includes(f.id)) { out.match = 'zforge'; continue; }
     const rawLine = c.raw?.find((r) => r.id === f.id)?.line;
     const opts: MatchOpts = { ...(rawLine === undefined ? {} : { line: rawLine }), ...(c.repo === undefined ? {} : { repo: c.repo }) };
     const m = c.kind === 'bug' ? matchFinding(f, key!, opts) : undefined;

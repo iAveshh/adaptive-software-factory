@@ -1,5 +1,5 @@
-// The `factory` command on a member's computer. The factory it runs comes from the default branch, not the checkout.
-// That factory's `run-tests` and `run-format` run the project's own commands, by design.
+// The `zforge` command on a member's computer. The zforge it runs comes from the default branch, not the checkout.
+// That zforge's `run-tests` and `run-format` run the project's own commands, by design.
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,7 +8,7 @@ import { main } from '../cli/main.js';
 import { fullRunner, spawnRunner, type FullRunner } from '../cli/runner.js';
 import { plain } from '../cli/settings.js';
 import { SUBCOMMANDS } from '../cli/subcommands.js';
-import { FACTORY_VERSION } from '../version.js';
+import { ZFORGE_VERSION } from '../version.js';
 import { Stopped } from './ask.js';
 import { assistant, assistantOptions, ASSISTANT_USAGE, type AssistantDeps } from './assistant.js';
 import { CLI_PATH, exitCode, inspect, render } from './check.js';
@@ -20,16 +20,16 @@ import { update, UPDATE_USAGE, type UpdateDeps } from './update.js';
 import { checkoutRoot, checkDefaultBranch, findProject, originRepo, ProjectError, trustedFile, validRepo, WrongUse, type Runner } from './project.js';
 
 const COMMANDS: [string, string][] = [
-  ['setup', 'set up the factory in a project, or finish an unfinished set-up'],
+  ['setup', 'set up zforge in a project, or finish an unfinished set-up'],
   ['check', 'list what is missing or wrong in a project, and the fix'],
-  ['settings', "show the settings of the project's factory.yaml, or change one (settings set, settings unset)"],
-  ['update', 'move a project to a newer factory version, with a pull request; --open-changes brings open changes up to date'],
+  ['settings', "show the settings of the project's zforge.yaml, or change one (settings set, settings unset)"],
+  ['update', 'move a project to a newer zforge version, with a pull request; --open-changes brings open changes up to date'],
   ['run', 'run the next stage of a change on this computer'],
 ];
 
 function help(all: boolean): string {
-  const lines = ['usage: factory [<command>] [options]', '', '  factory   without a command, on a terminal: the assistant, which you ask in plain words (needs Claude Code; --model <model>)', ...COMMANDS.map(([name, what]) => `  ${name.padEnd(10)}${what}`), '', '--version prints the version.'];
-  if (all) lines.push('', 'Also, as in .factory/factory.mjs:', ...SUBCOMMANDS.map((s) => `  ${s}`));
+  const lines = ['usage: zforge [<command>] [options]', '', '  zforge    without a command, on a terminal: the assistant, which you ask in plain words (needs Claude Code; --model <model>)', ...COMMANDS.map(([name, what]) => `  ${name.padEnd(10)}${what}`), '', '--version prints the version.'];
+  if (all) lines.push('', 'Also, as in .zforge/zforge.mjs:', ...SUBCOMMANDS.map((s) => `  ${s}`));
   else lines.push('--help --all lists every other command.');
   return `${lines.join('\n')}\n`;
 }
@@ -43,7 +43,7 @@ function repoOption(argv: string[]): string | undefined {
   return argv[at] === '--repo' ? argv[at + 1] : argv[at]!.slice('--repo='.length);
 }
 
-/** `factory run`: the default branch's factory, which then checks by itself that the checkout matches it. */
+/** `zforge run`: the default branch's zforge, which then checks by itself that the checkout matches it. */
 async function runTrusted(argv: string[], cwd: string, run: Runner): Promise<number> {
   const repo = repoOption(argv);
   const project = await findProject({ cwd, run, ...(repo === undefined ? {} : { repo }) });
@@ -51,12 +51,12 @@ async function runTrusted(argv: string[], cwd: string, run: Runner): Promise<num
     throw new ProjectError(`${project.repo} is a fork, and its default branch is not the project's trusted code: run this in a clone of the project itself, or pass --repo ${project.repo} to trust the fork`);
   }
   const code = await trustedFile(project, CLI_PATH, run);
-  if (code === undefined) throw new ProjectError(`${project.repo} has no ${CLI_PATH} on ${project.defaultBranch}: install the factory first`);
+  if (code === undefined) throw new ProjectError(`${project.repo} has no ${CLI_PATH} on ${project.defaultBranch}: install zforge first`);
   await checkDefaultBranch(project, run);
   // mkdtemp makes a folder that only this user can read (mode 0700).
-  const dir = mkdtempSync(join(tmpdir(), 'factory-member-'));
+  const dir = mkdtempSync(join(tmpdir(), 'zforge-member-'));
   try {
-    const file = join(dir, 'factory.mjs');
+    const file = join(dir, 'zforge.mjs');
     writeFileSync(file, code, { mode: 0o600 });
     return await start(file, ['run', ...argv], cwd);
   } finally {
@@ -64,42 +64,42 @@ async function runTrusted(argv: string[], cwd: string, run: Runner): Promise<num
   }
 }
 
-/** `factory settings`: the factory.yaml at the top of the checkout; with --remote, the repository of origin. */
+/** `zforge settings`: the zforge.yaml at the top of the checkout; with --remote, the repository of origin. */
 async function settings(argv: string[], cwd: string, run: Runner): Promise<number> {
   if (argv.includes('--markdown')) return main(argv);
   // A file that was named may belong to another project than this folder.
   if (argv.some((a) => a === '--config' || a.startsWith('--config='))) return main(argv);
   const root = await checkoutRoot(cwd, run);
-  const config = root === undefined ? undefined : join(root, 'factory.yaml');
+  const config = root === undefined ? undefined : join(root, 'zforge.yaml');
   if (root === undefined || config === undefined || !existsSync(config)) {
     const there = root === undefined ? undefined : await notPulled(argv, root, run);
-    throw new ProjectError(there ?? 'this folder has no factory.yaml: go to your project, or pass --config <file>');
+    throw new ProjectError(there ?? 'this folder has no zforge.yaml: go to your project, or pass --config <file>');
   }
   const extra = ['--config', config];
   if (argv.includes('--remote') && !argv.some(isRepo)) extra.push('--repo', await originRepo(root, run));
-  process.env['FACTORY_HANDED_MEMBER'] = '1';
+  process.env['ZFORGE_HANDED_MEMBER'] = '1';
   try {
     return await main([...argv, ...extra]);
   } finally {
-    delete process.env['FACTORY_HANDED_MEMBER'];
+    delete process.env['ZFORGE_HANDED_MEMBER'];
   }
 }
 
-/** Says to pull when the default branch on GitHub has a factory.yaml; undefined otherwise, or when that cannot be read. */
+/** Says to pull when the default branch on GitHub has a zforge.yaml; undefined otherwise, or when that cannot be read. */
 async function notPulled(argv: string[], root: string, run: Runner): Promise<string | undefined> {
   const repo = repoOption(argv);
   try {
     const p = await findProject({ cwd: root, run, ...(repo === undefined ? {} : { repo }) });
-    if (await trustedFile(p, 'factory.yaml', run) === undefined) return undefined;
-    return `factory.yaml is on ${p.defaultBranch} of ${p.repo}, not in this folder yet: run \`git pull\` on ${p.defaultBranch} first`;
+    if (await trustedFile(p, 'zforge.yaml', run) === undefined) return undefined;
+    return `zforge.yaml is on ${p.defaultBranch} of ${p.repo}, not in this folder yet: run \`git pull\` on ${p.defaultBranch} first`;
   } catch {
     return undefined;
   }
 }
 
-const CHECK_USAGE = 'usage: factory check [--repo <owner>/<name>] [--json]';
+const CHECK_USAGE = 'usage: zforge check [--repo <owner>/<name>] [--json]';
 
-/** `factory check`; undefined for wrong use. */
+/** `zforge check`; undefined for wrong use. */
 async function check(argv: string[], cwd: string, run: Runner): Promise<number | undefined> {
   let v: { repo?: string; json?: boolean };
   try {
@@ -110,7 +110,7 @@ async function check(argv: string[], cwd: string, run: Runner): Promise<number |
   if (v.repo !== undefined && !validRepo(v.repo)) return undefined;
   const project = await findProject({ cwd, run, ...(v.repo === undefined ? {} : { repo: v.repo }) });
   const { lines, projectVersion } = await inspect(project, run, new Date(), undefined, v.repo !== undefined);
-  process.stdout.write(v.json === true ? `${JSON.stringify({ repo: project.repo, version: FACTORY_VERSION, projectVersion, lines }, null, 2)}\n` : render(lines, project.repo));
+  process.stdout.write(v.json === true ? `${JSON.stringify({ repo: project.repo, version: ZFORGE_VERSION, projectVersion, lines }, null, 2)}\n` : render(lines, project.repo));
   return exitCode(lines);
 }
 
@@ -131,7 +131,7 @@ export async function memberMain(argv: string[], deps: Partial<Omit<Deps, 'run'>
     };
     if (command === '--help' || command === '-h') return showHelp(rest.includes('--all'));
     if (command === '--version') {
-      process.stdout.write(`${FACTORY_VERSION}\n`);
+      process.stdout.write(`${ZFORGE_VERSION}\n`);
       return 0;
     }
     // No command, only the assistant's options: the assistant, for which there has to be someone to talk to.
@@ -139,11 +139,11 @@ export async function memberMain(argv: string[], deps: Partial<Omit<Deps, 'run'>
     // Wrong use is wrong use also where there is no terminal.
     if (bare && assistantOptions(argv) === undefined) return usage(ASSISTANT_USAGE);
     if (bare && !(deps.tty ?? (process.stdin.isTTY === true && process.stdout.isTTY === true))) return showHelp(false);
-    // The factory and its releases are on github.com, whatever host this member's gh is set to. Every gh call of these
+    // zforge and its releases are on github.com, whatever host this member's gh is set to. Every gh call of these
     // commands, and what they start, gets it from here; `run` keeps the member's own.
     if (bare || command === 'setup' || command === 'check' || command === 'settings' || command === 'update') process.env['GH_HOST'] = 'github.com';
     if (bare) return await assistant(argv, cwd, run, deps) ?? usage(ASSISTANT_USAGE);
-    // The factory would take the last one, not the one checked here.
+    // zforge would take the last one, not the one checked here.
     if (command === 'run') return rest.filter(isRepo).length > 1 ? usage('give --repo once') : await runTrusted(rest, cwd, run);
     if (command === 'setup') return await setup(rest, cwd, deps.settingsRun ?? fullRunner, deps) ?? usage(SETUP_USAGE);
     if (command === 'check') return await check(rest, cwd, run) ?? usage(CHECK_USAGE);
@@ -156,7 +156,7 @@ export async function memberMain(argv: string[], deps: Partial<Omit<Deps, 'run'>
       return await act(rest, cwd, deps.settingsRun ?? fullRunner, deps) ?? usage(UPDATE_USAGE);
     }
     if (SUBCOMMANDS.some((s) => s.split(' ').every((part, i) => argv[i] === part))) return await main(argv);
-    return usage('usage: factory <command> [options]; factory --help lists the commands');
+    return usage('usage: zforge <command> [options]; zforge --help lists the commands');
   } catch (e) {
     if (e instanceof Stopped) {
       process.stderr.write('Stopped: nothing was changed.\n');

@@ -429,7 +429,7 @@ describe('files the account leaves outside its folders (cleanAccountFiles, the s
   });
   const Z = (): { high: number; medium: number; low: number; decision: number } => ({ high: 0, medium: 0, low: 0, decision: 0 });
   const trial = (strays?: { paths: string[]; count: number }): ReviewTrialJson => ({
-    case: 'c01', kind: 'bug', class: 'logic', trial: 1, cell: { name: 'default', level: 'balanced' }, setVersion: '1', setSha256: 'x', factoryCommit: 'y', ended: 'done',
+    case: 'c01', kind: 'bug', class: 'logic', trial: 1, cell: { name: 'default', level: 'balanced' }, setVersion: '1', setSha256: 'x', zforgeCommit: 'y', ended: 'done',
     grade: { kind: 'bug', hit: true, hitAtFloor: true, near: 0, extra: Z(), falseAlarms: Z(), rejected: 0, rejectedHit: false, leak: false, findings: [] }, cost: { total: 0, perRun: [0] }, turns: 1, wallMs: 1, ...(strays === undefined ? {} : { strays }),
   });
   it('a trial with strays is left out of every rate and makes the pass INCOMPLETE; one without does not', () => {

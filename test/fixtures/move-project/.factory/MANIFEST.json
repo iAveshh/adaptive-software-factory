@@ -1,0 +1,66 @@
+{
+  "cliSha256": "fe9f575b9976c16009e8868d2648966cdbdf030eabde5395359a39a868c769fc",
+  "factoryVersion": "1.4.0",
+  "files": {
+    ".claude/agents/reviewer.md": "8f2ae0597861136a2653a9464ac71664d78dd3feed9f0649a225987beecfeca0",
+    ".claude/skills/factory-build/SKILL.md": "6b6cffc3857bcd9fb2844560a5d996c50cafbc76beec09e282b9ae3fb2373dd5",
+    ".claude/skills/factory-checkpoint/SKILL.md": "0518e6af5a411e640014a2188286fc58cc9a032525d4fa29da655b5471dc054f",
+    ".claude/skills/factory-deploy/SKILL.md": "7040d887f1cfb7969a30ba820bfed838f84c01f18a8d8699dcd9fed4e6efbd40",
+    ".claude/skills/factory-intake/SKILL.md": "fc31f058fefe4a9f9c0cc998d8af1305430934f02014385c520a2470d5550c58",
+    ".claude/skills/factory-plan/SKILL.md": "80127c156023b86dd91e1756db9860074a4fcac31658d0f582024ab7a705939f",
+    ".claude/skills/factory-review/SKILL.md": "f977a506fd559bf7f0454f18587325250f8874cc9db00c3bc5ee1b3221921892",
+    ".claude/skills/factory-second-look/SKILL.md": "8480b0fca4b1832d0caaa36a9269ebbb2c7bba600dbbba90d5c96e2473525d26",
+    ".claude/skills/factory-verify/SKILL.md": "363a1191429bf6c50ba9ca95001934ddc4d8d02911eaa006ffc67e2094da4e41",
+    ".factory/packs/azurite/README.md": "c5d361c4273b36e3a030d18d9c12b9941a20f792f49c2075963c50c1fea2b04d",
+    ".factory/packs/azurite/pack.yaml": "c3bf18fbf489dc2098bb393ed39075eb25fdd7646f0b33c92e3951817e2be917",
+    ".factory/packs/container/README.md": "e4730ff95ccfe3a1c0883622c3e2cb983e93296ea6634ff524afa3802c620103",
+    ".factory/packs/container/pack.yaml": "fec955bfeb12f29495390587855b13143707e8d81b49dcef3a8b7aac98fde8e8",
+    ".factory/packs/gcp-emulators/README.md": "0394200619ff5230ab87826885a2a65abbdc685b1c63341f6b1797c921bf49ee",
+    ".factory/packs/gcp-emulators/pack.yaml": "24bd3040671c1d382eab8e7691159d6ff434af6bfbf1575902082c3b5af00777",
+    ".factory/packs/localstack/README.md": "3cafa026022a72036ace97aa8e60435139b0730bb8a34842f47bae046149ce14",
+    ".factory/packs/localstack/pack.yaml": "fb9c78519b1e2322e1b693e95e498e93d90404a8e72c94d258fc4c4c6e6c116b",
+    ".factory/prelude.sh": "57752c346ac0b4dc04e646eaca7351fa1842ff5909f79d069a3be4787d60cc30",
+    ".github/ISSUE_TEMPLATE/factory-change.yml": "ca1f020f2e92b6fb6f80a0fe7d79731255ad8457a05644939dc599272f2539d9",
+    ".github/workflows/factory.yml": "a1c0a33827d532e2e728fb3fab7cd4f2c4f552f902b2962acd45e34912b7864f"
+  },
+  "harness": "claude-code",
+  "owner": "@acme/security",
+  "pins": {},
+  "thirdParty": [
+    {
+      "license": "MIT",
+      "name": "zod",
+      "reviewedAt": "2026-12-09",
+      "source": "https://www.npmjs.com/package/zod/v/4.6.7",
+      "version": "4.6.7"
+    },
+    {
+      "license": "ISC",
+      "name": "yaml",
+      "reviewedAt": "2026-12-09",
+      "source": "https://www.npmjs.com/package/yaml/v/2.9.1",
+      "version": "2.9.1"
+    },
+    {
+      "license": "MIT",
+      "name": "picomatch",
+      "reviewedAt": "2026-12-09",
+      "source": "https://www.npmjs.com/package/picomatch/v/4.0.7",
+      "version": "4.0.7"
+    }
+  ],
+  "workflowActions": {
+    "actions/checkout": "3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "actions/setup-node": "8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+    "actions/upload-artifact": "cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+  },
+  "writtenPins": {
+    "actions/checkout@v7": "3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "actions/setup-dotnet@v6": "0f4a354dd5547a28c70b7853dbd95d5b67886e73",
+    "actions/setup-go@v7": "d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
+    "actions/setup-java@v6": "d1374f8ac74474200d16ef8ecee22c7ae7a51880",
+    "actions/setup-node@v7": "8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+    "actions/setup-python@v7": "6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+    "actions/upload-artifact@v7": "cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+  }
+}

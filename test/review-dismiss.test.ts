@@ -35,7 +35,7 @@ const D: Dismissal = { login: 'alice', at: '2026-12-20T10:00:00.000Z', reason: '
 
 describe('parseDismiss (S2)', () => {
   it('reads a command only at the very start of the comment', () => {
-    for (const body of ['hello', '/dismissed h1 x', '/Dismiss h1 x', ' /dismiss h1 x', '> /dismiss h1 x', '```\n/dismiss h1 x\n```', 'ok\n/dismiss h1 x', '/factory\n/dismiss h1 x']) {
+    for (const body of ['hello', '/dismissed h1 x', '/Dismiss h1 x', ' /dismiss h1 x', '> /dismiss h1 x', '```\n/dismiss h1 x\n```', 'ok\n/dismiss h1 x', '/zforge\n/dismiss h1 x']) {
       expect(parseDismiss(body), body).toBeNull();
     }
   });
@@ -69,7 +69,7 @@ describe('dismissable (S3, S5)', () => {
     }
     expect(dismissable(rec({ findings: [], bodyOnly: [f({ line: undefined })] }), 'h1', AT).ok).toBe(true);
   });
-  it('refuses an unknown id, a factory-computed id, a decision and a closed finding, in that order', () => {
+  it('refuses an unknown id, a zforge-computed id, a decision and a closed finding, in that order', () => {
     expect(dismissable(rec(), 'nope', AT)).toEqual({ ok: false, why: 'unknown' });
     for (const id of ['findings-dropped', 'criteria-unverified', 'criteria-unmet', 'e2e-none-ran', 'e2e-app-start', 'e2e-port-in-use', 'e2e-install-failed', 'reviewer-changed-files']) {
       expect(dismissable(rec({ findings: [f({ id })] }), id, AT), id).toEqual({ ok: false, why: 'trusted' });
@@ -240,10 +240,10 @@ describe('readDismissals (S1, S3, S6)', () => {
 
 describe('dismissReply (S6)', () => {
   const r = rec({ findings: [f({ status: 'fixed', closedRound: 1, closedBy: 'dismissed', dismissed: D }), f({ id: 'm1', severity: 'medium' }), f({ id: 'l1', severity: 'low' }), f({ id: 'l2', severity: 'low' })] });
-  const refused = (why: string): string => `<!-- factory:dismiss-answered 501 -->\nFactory: the \`/dismiss\` of @alice (comment 501) was not applied: ${why}\n\n${DISMISS_HELP}`;
+  const refused = (why: string): string => `<!-- zforge:dismiss-answered 501 -->\nZforge: the \`/dismiss\` of @alice (comment 501) was not applied: ${why}\n\n${DISMISS_HELP}`;
   it('says who dismissed what, and what is still open', () => {
     expect(dismissReply({ comment: 501, login: 'alice', result: 'dismissed', id: 'h1' }, r))
-      .toBe('<!-- factory:dismiss-answered 501 -->\nFactory: finding `h1` (high) is dismissed by @alice (comment 501) and counts as closed. Still open: 0 high, 1 medium, 2 low. Comment `/factory` if the change should go on now.');
+      .toBe('<!-- zforge:dismiss-answered 501 -->\nZforge: finding `h1` (high) is dismissed by @alice (comment 501) and counts as closed. Still open: 0 high, 1 medium, 2 low. Comment `/zforge` if the change should go on now.');
   });
   it('gives each refusal its reason and the help', () => {
     expect(DISMISS_HELP).toBe('To dismiss a finding of the AI reviewer, a person with write access writes `/dismiss <id> <reason>` as a new comment on the pull request, one finding per comment. The id is shown under each finding.');
@@ -256,7 +256,7 @@ describe('dismissReply (S6)', () => {
     expect(dismissReply(o('older', 'h1'), r)).toBe(refused('finding `h1` was raised after this comment was written; comment again if you mean it.'));
     expect(dismissReply(o('closed', 'h1'), r)).toBe(refused('finding `h1` is already closed.'));
     expect(dismissReply(o('decision', 'd1'), r)).toBe(refused('`d1` is a decision; answer it as its comment says.'));
-    expect(dismissReply(o('trusted', 'criteria-unmet'), r)).toBe(refused('`criteria-unmet` is a check the factory makes itself; a person with write access can add the label `factory:ai-review-override` to accept the review as it is.'));
+    expect(dismissReply(o('trusted', 'criteria-unmet'), r)).toBe(refused('`criteria-unmet` is a check zforge makes itself; a person with write access can add the label `zforge:ai-review-override` to accept the review as it is.'));
   });
   it('says nothing to an ignored author', () => {
     expect(dismissReply({ comment: 501, login: 'bob', result: 'ignored' }, r)).toBeNull();

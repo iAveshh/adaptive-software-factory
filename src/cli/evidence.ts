@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { hasCiAgent, type AuthKind, type FactoryConfig, type Harness } from '../config/schema.js';
+import { hasCiAgent, type AuthKind, type ZforgeConfig, type Harness } from '../config/schema.js';
 import { readFromFile, readStdin } from './input.js';
 import { checkDocument, docOpts } from '../evidence/document.js';
 import { createEvidenceFolder, docStandardOf, folderDocStandard, writeEvidence } from '../evidence/folder.js';
@@ -7,7 +7,7 @@ import { secretValuesFrom } from '../evidence/secrets.js';
 import { verifyEvidence } from '../evidence/verify.js';
 import { requiredGates } from '../gates/gates.js';
 import { raiseOnly } from '../risk/tier.js';
-import { FACTORY_VERSION } from '../version.js';
+import { ZFORGE_VERSION } from '../version.js';
 import { Blocked, COMMON_OPTS, config, folderFor, parse, parseTier, required, requireInitialised, tierFromMeta, UsageError } from './context.js';
 import { resolve } from 'node:path';
 
@@ -33,7 +33,7 @@ export function validateEvidenceName(name: string): string {
  * CI-written meta.json records harness and auth as null (a local run writes its own). `model` is the model at the
  * change's start; the model of each run is in cost.json's `runs`.
  */
-export function metaSignIn(cfg: FactoryConfig): { harness: Harness | null; auth: AuthKind | null; model?: string } {
+export function metaSignIn(cfg: ZforgeConfig): { harness: Harness | null; auth: AuthKind | null; model?: string } {
   if (!hasCiAgent(cfg)) return { harness: null, auth: null };
   const a = cfg.agents[0]!;
   return { harness: a.harness, auth: a.auth, ...(a.model === undefined ? {} : { model: a.model }) };
@@ -44,12 +44,12 @@ export async function evidenceInit(argv: string[]): Promise<number> {
   const folder = folderFor(v);
   const tier = parseTier(required(v, 'tier'));
   const cfg = config(v);
-  const base = typeof v['evidence-dir'] === 'string' ? v['evidence-dir'] : 'factory-evidence';
+  const base = typeof v['evidence-dir'] === 'string' ? v['evidence-dir'] : 'zforge-evidence';
   if (existsSync(resolve(folder.root, 'meta.json'))) {
     throw new Blocked(`change id ${folder.changeId} is already initialised`, [`change id ${folder.changeId} is already initialised`]);
   }
   createEvidenceFolder(resolve(base), folder.changeId, {
-    factoryVersion: FACTORY_VERSION,
+    zforgeVersion: ZFORGE_VERSION,
     ...metaSignIn(cfg),
     tier,
     gates: requiredGates(cfg, tier),
@@ -114,7 +114,7 @@ export async function evidenceRaiseTier(argv: string[]): Promise<number> {
     throw new Blocked(`refusing to change tier ${current} to ${tier}: raise-tier only raises`, [`tier ${current} not raised to ${tier}`]);
   }
   const meta = {
-    factoryVersion: typeof old['factoryVersion'] === 'string' ? old['factoryVersion'] : FACTORY_VERSION,
+    zforgeVersion: typeof old['zforgeVersion'] === 'string' ? old['zforgeVersion'] : ZFORGE_VERSION,
     ...metaSignIn(cfg),
     tier,
     gates: requiredGates(cfg, tier),

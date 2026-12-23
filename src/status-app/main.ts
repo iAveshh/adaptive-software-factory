@@ -6,9 +6,9 @@ import { createStatusServer } from './server.js';
 import { createStore } from './store.js';
 
 /** The bundled view, injected at build time (esbuild define); undefined when running from source. */
-declare const __FACTORY_STATUS_VIEW__: string | undefined;
+declare const __ZFORGE_STATUS_VIEW__: string | undefined;
 
-const PLACEHOLDER_VIEW = '<!doctype html><title>factory status</title><p>View not bundled.</p>';
+const PLACEHOLDER_VIEW = '<!doctype html><title>zforge status</title><p>View not bundled.</p>';
 
 const run: CommandRunner = (cmd, args) =>
   new Promise((resolve) => {
@@ -32,12 +32,12 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
     const repo = resolveRepo(argv, await originUrl());
     const token = await resolveToken(process.env, run);
     const store = createStore({ client: createReadClient({ token }), repo });
-    const viewHtml = typeof __FACTORY_STATUS_VIEW__ === 'string' ? __FACTORY_STATUS_VIEW__ : PLACEHOLDER_VIEW;
+    const viewHtml = typeof __ZFORGE_STATUS_VIEW__ === 'string' ? __ZFORGE_STATUS_VIEW__ : PLACEHOLDER_VIEW;
     const server = createStatusServer({ store, viewHtml });
     server.server.onclose = () => store.stop();
     await server.connect(new StdioServerTransport());
   } catch (e) {
-    process.stderr.write(`factory status: ${(e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ').trim()}\n`);
+    process.stderr.write(`zforge status: ${(e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ').trim()}\n`);
     process.exit(1);
   }
 }

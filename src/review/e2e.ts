@@ -10,12 +10,12 @@ import { clean, oneLine, PR_DESCRIPTION, type Finding } from './findings.js';
 import { ReviewHttpRefused } from './http.js';
 import { openOutput } from './outputs.js';
 
-export const E2E_DIR = 'factory-work/e2e';
+export const E2E_DIR = 'zforge-work/e2e';
 export const APP_PID = `${E2E_DIR}/app.pid`;
 export const APP_LOG = `${E2E_DIR}/app.log`;
 export const COMMAND_OUT = `${E2E_DIR}/command.txt`;
 /** Findings the failed `review e2e start` leaves for the CI step to merge into the reviewer's findings. */
-export const START_FINDINGS = 'factory-work/review/e2e-start-findings.json';
+export const START_FINDINGS = 'zforge-work/review/e2e-start-findings.json';
 
 const LOG_LINES = 40;
 const OUTPUT_CAP = 64 * 1024;
@@ -166,7 +166,7 @@ export async function startApp(o: {
   const other = o.other;
   const logPath = other === undefined ? (o.logPath ?? join(o.cwd, APP_LOG)) : join(other.out, 'app.log');
   // As another account: its own home (made by the limit's set-up), the limit's proxy variables, and nothing written here.
-  const home = other === undefined ? join(o.cwd, E2E_DIR, 'home') : homeFor(other.as, 'factory-app-').home;
+  const home = other === undefined ? join(o.cwd, E2E_DIR, 'home') : homeFor(other.as, 'zforge-app-').home;
   if (other === undefined) {
     mkdirSync(home, { recursive: true });
     mkdirSync(join(logPath, '..'), { recursive: true });
@@ -334,7 +334,7 @@ export function runCheck(cmd: string, cwd: string, env: NodeJS.ProcessEnv, timeo
   });
 }
 
-/** The stable id of the finding the factory adds when a configured end-to-end check ran nothing. */
+/** The stable id of the finding zforge adds when a configured end-to-end check ran nothing. */
 export const NO_E2E_ID = 'e2e-none-ran';
 export const APP_START_ID = 'e2e-app-start';
 export const PORT_IN_USE_ID = 'e2e-port-in-use';
@@ -342,11 +342,11 @@ export const INSTALL_FAILED_ID = 'e2e-install-failed';
 /**
  * The trusted log of the e2e that ran: the wrappers (`review http`, `review screenshot`) and the trusted step's e2e
  * command run append one JSON line per call to the file this variable names. The trusted step points it outside the
- * repository and outside factory-work/, where the reviewer's tools cannot write; unset, nothing is logged.
+ * repository and outside zforge-work/, where the reviewer's tools cannot write; unset, nothing is logged.
  */
-export const REVIEW_LOG_ENV = 'FACTORY_REVIEW_LOG';
+export const REVIEW_LOG_ENV = 'ZFORGE_REVIEW_LOG';
 
-/** Appends one line to the trusted e2e log (a no-op when FACTORY_REVIEW_LOG is unset). Never throws. */
+/** Appends one line to the trusted e2e log (a no-op when ZFORGE_REVIEW_LOG is unset). Never throws. */
 export function appendReviewLog(entry: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env): void {
   const p = env[REVIEW_LOG_ENV];
   if (!p) return;
@@ -384,14 +384,14 @@ export function applyNoE2eFinding(validated: { findings: Finding[]; bodyOnly: Fi
   const findings = validated.findings.filter((f) => f.id !== NO_E2E_ID);
   const bodyOnly = validated.bodyOnly.filter((f) => f.id !== NO_E2E_ID);
   const configured = o.use.length > 0 || o.command !== undefined;
-  // Only an open high counts: the factory's own are always open highs, and the reviewer may write the same id itself.
+  // Only an open high counts: zforge's own are always open highs, and the reviewer may write the same id itself.
   const appFailedToStart = [...findings, ...bodyOnly].some((f) => (f.id === APP_START_ID || f.id === PORT_IN_USE_ID || f.id === INSTALL_FAILED_ID)
     && f.severity === 'high' && f.status === 'open');
   const dropped = validated.dropped + (findings.length + bodyOnly.length === validated.findings.length + validated.bodyOnly.length ? 0 : 1);
   const what = o.use.length > 0 ? `use: ${o.use.join(', ')}` : `command: ${clean(oneLine(o.command ?? ''), 200, o.secrets)}`;
   const base: Finding = {
     id: NO_E2E_ID, severity: 'high', file: PR_DESCRIPTION, title: 'No end-to-end check ran', status: 'open',
-    body: `End-to-end checks are configured (${what}), but no request reached the app and no e2e command ran, so the change was not exercised end to end. A person can add the label factory:ai-review-override to accept it without one.`,
+    body: `End-to-end checks are configured (${what}), but no request reached the app and no e2e command ran, so the change was not exercised end to end. A person can add the label zforge:ai-review-override to accept it without one.`,
   };
   if (configured && !o.ran && !appFailedToStart) return { findings, bodyOnly: [...bodyOnly, base], dropped };
   const was = o.previous.find((f) => f.id === NO_E2E_ID && f.status === 'open');

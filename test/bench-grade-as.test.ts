@@ -177,7 +177,7 @@ describe('grade with the hook', { timeout: 300_000 }, () => {
     mkdirSync(join(set, 'seeds'), { recursive: true });
     for (const f of ['package.json', 'package-lock.json', 'test/seed.test.js']) put(join(set, 'seeds', 'g'), f, readFileSync(join(s, f), 'utf8'));
     const dir = join(runs, '1-1');
-    put(dir, 'run.json', JSON.stringify({ id: '1', trial: 1, stage: 'done', jobs: 1, ended: 'done', results: [], model: 'm', factoryCommit: 'unknown', harnessVersion: 'stub', wallMs: 1, reviewer: 'off', network: 'open' }));
+    put(dir, 'run.json', JSON.stringify({ id: '1', trial: 1, stage: 'done', jobs: 1, ended: 'done', results: [], model: 'm', zforgeCommit: 'unknown', harnessVersion: 'stub', wallMs: 1, reviewer: 'off', network: 'open' }));
     for (const f of ['package.json', 'package-lock.json', 'test/seed.test.js']) put(join(dir, 'tip'), f, readFileSync(join(s, f), 'utf8'));
     const r = gradePass({ set, runs, out, ids: ['1'], trials: 1, as: as(calls) });
     expect(r.all[0]).toMatchObject({ pass: true });

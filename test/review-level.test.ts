@@ -4,18 +4,18 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { AI_OFF, freshFixture } from './helpers/fresh-fixture.js';
-import { factoryConfigSchema, type FactoryConfig } from '../src/config/schema.js';
+import { zforgeConfigSchema, type ZforgeConfig } from '../src/config/schema.js';
 import { commandsFingerprint } from '../src/ci/sign-in.js';
 import { reviewerCommand } from '../src/cli/harness-args.js';
 import { aiReviewProblems, tierLevelWarnings } from '../src/cli/stage.js';
 import { depthOf, levelModel, levelsInUse, reviewLevel, secondLookLevel, tierLevelInUse, runModel, SECOND_LOOK_BUDGET_USD } from '../src/review/level.js';
 
-const cfg = (aiReview: Record<string, unknown> = {}, agent: Record<string, unknown> = { harness: 'claude-code', auth: 'anthropic-key' }): FactoryConfig => factoryConfigSchema.parse({
+const cfg = (aiReview: Record<string, unknown> = {}, agent: Record<string, unknown> = { harness: 'claude-code', auth: 'anthropic-key' }): ZforgeConfig => zforgeConfigSchema.parse({
   client: 'c', agents: [agent], stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' },
   deploy: { adapter: 'command', command: 'echo', environment: 'staging' }, aiReview: { enabled: true, ...aiReview },
 });
 const LEVELS = { levels: { balanced: { model: 'm-bal' }, max: { model: 'm-max' } } };
-const model = (c: FactoryConfig, o: Record<string, unknown> = {}): string | undefined => {
+const model = (c: ZforgeConfig, o: Record<string, unknown> = {}): string | undefined => {
   const { args } = reviewerCommand(c, 'claude-code', { prompt: 'p', cwd: '.', browser: false, ...o });
   const i = args.indexOf('--model');
   return i < 0 ? undefined : args[i + 1];
@@ -164,7 +164,7 @@ describe('the level of a change by its risk tier (C1)', () => {
   });
 });
 
-const mk = (o: { aiReview?: Record<string, unknown>; tiers?: Record<string, unknown> }): FactoryConfig => factoryConfigSchema.parse({
+const mk = (o: { aiReview?: Record<string, unknown>; tiers?: Record<string, unknown> }): ZforgeConfig => zforgeConfigSchema.parse({
   client: 'c', agents: [{ harness: 'claude-code', auth: 'anthropic-key' }], stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' },
   deploy: { adapter: 'command', command: 'echo', environment: 'staging' }, aiReview: { enabled: true, ...o.aiReview }, tiers: o.tiers,
 });
@@ -190,10 +190,10 @@ describe('validate-config: levelByTier.low that can never apply', () => {
     for (const ai of [{ levelByTier: { high: 'max' } }, { levelByTier: {} }, {}]) expect(tierLevelWarnings(mk({ aiReview: ai })), JSON.stringify(ai)).toEqual([]);
   });
   it('is never an error: validate-config prints it on stderr and exits 0', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'factory-lvl-'));
+    const dir = mkdtempSync(join(tmpdir(), 'zforge-lvl-'));
     try {
       freshFixture(dir);
-      const f = join(dir, 'factory.yaml');
+      const f = join(dir, 'zforge.yaml');
       let y = readFileSync(f, 'utf8').replace(AI_OFF, 'aiReview:\n  enabled: true\n  levelByTier:\n    low: low\n');
       y = y.replace('tiers:\n  rules:\n', 'tiers:\n  rules:\n    - tier: low\n      paths:\n        - "docs/**"\n');
       writeFileSync(f, y);

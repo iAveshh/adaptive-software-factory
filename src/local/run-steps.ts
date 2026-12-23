@@ -1,18 +1,18 @@
 /**
- * The work-tree steps of `factory run` (src/local/run.ts): the trusted meta.json, the agent's work files, the
+ * The work-tree steps of `zforge run` (src/local/run.ts): the trusted meta.json, the agent's work files, the
  * protected-path check and the evidence commit.
  */
 import { createHash } from 'node:crypto';
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { metaSignIn } from '../cli/evidence.js';
-import type { FactoryConfig, Harness, Tier } from '../config/schema.js';
+import type { ZforgeConfig, Harness, Tier } from '../config/schema.js';
 import { addRuns, parseCost, type RunCost } from '../evidence/cost.js';
 import { createEvidenceFolder, writeEvidence, type EvidenceFolder } from '../evidence/folder.js';
 import { requiredGates } from '../gates/gates.js';
 import { PROTECTED_PATHS } from '../install/install.js';
 import { raiseOnly } from '../risk/tier.js';
-import { FACTORY_VERSION } from '../version.js';
+import { ZFORGE_VERSION } from '../version.js';
 import type { Git } from './trusted-facts.js';
 
 const FLAT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
@@ -22,7 +22,7 @@ const FLAT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
  */
 export const CI_OWNED: readonly string[] = [
   'deploy.json', 'test-output.txt', 'test-result.json', 'ai-review.json', 'ai-review-replies.json', 'ai-review-decisions.json', 'ai-review-posted.json',
-  // The ticket snapshot (factory run writes it itself at draft-spec, never the agent) and the baseline (CI's).
+  // The ticket snapshot (zforge run writes it itself at draft-spec, never the agent) and the baseline (CI's).
   'ticket.md', 'baseline.json',
   // The network record (the workflow's trusted steps write it; a local run has no limit and says so in meta.json).
   'network.json',
@@ -49,14 +49,14 @@ export interface PreparedEvidence {
  * As the workflow's effective_tier: `evidence init` when meta.json is missing, a raise when the trusted tier is higher
  * (localStage's tier is never lower than meta.json's). Written directly: meta.json is reserved for trusted commands.
  */
-export function prepareEvidence(worktree: string, changeId: string, config: FactoryConfig, tier: Tier): PreparedEvidence {
-  const base = join(worktree, 'factory-evidence');
+export function prepareEvidence(worktree: string, changeId: string, config: ZforgeConfig, tier: Tier): PreparedEvidence {
+  const base = join(worktree, 'zforge-evidence');
   const root = join(base, changeId);
   if (isLink(base) || isLink(root)) throw new Error('the evidence folder is a symlink');
   const folder: EvidenceFolder = { root, changeId };
   const metaPath = join(root, 'meta.json');
   if (!existsSync(metaPath)) {
-    createEvidenceFolder(base, changeId, { factoryVersion: FACTORY_VERSION, ...metaSignIn(config), tier, gates: requiredGates(config, tier), docStandard: 2 });
+    createEvidenceFolder(base, changeId, { zforgeVersion: ZFORGE_VERSION, ...metaSignIn(config), tier, gates: requiredGates(config, tier), docStandard: 2 });
   } else {
     let old: Record<string, unknown> = {};
     try {
@@ -67,7 +67,7 @@ export function prepareEvidence(worktree: string, changeId: string, config: Fact
     const t = old['tier'];
     const current: Tier | null = t === 'low' || t === 'medium' || t === 'high' ? t : null;
     if (current === null || raiseOnly(current, tier) !== current) {
-      const meta = { ...old, factoryVersion: typeof old['factoryVersion'] === 'string' ? old['factoryVersion'] : FACTORY_VERSION, tier, gates: requiredGates(config, tier) };
+      const meta = { ...old, zforgeVersion: typeof old['zforgeVersion'] === 'string' ? old['zforgeVersion'] : ZFORGE_VERSION, tier, gates: requiredGates(config, tier) };
       writeEvidence(folder, 'meta.json', JSON.stringify(meta, null, 2));
     }
   }
@@ -77,27 +77,27 @@ export function prepareEvidence(worktree: string, changeId: string, config: Fact
 }
 
 /**
- * factory-work/ (git-ignored, removed before the commit): the ticket text as the workflow's ticket step writes it,
+ * zforge-work/ (git-ignored, removed before the commit): the ticket text as the workflow's ticket step writes it,
  * and the files this change touches since the default branch.
  */
 export async function writeWorkFiles(git: Git, worktree: string, baseSha: string, ticketText: string): Promise<void> {
-  if ((await git(['ls-tree', '--name-only', 'HEAD', '--', 'factory-work'])).trim() !== '') {
-    throw new Error('factory-work/ is tracked by git; it is reserved for a run\'s temporary files');
+  if ((await git(['ls-tree', '--name-only', 'HEAD', '--', 'zforge-work'])).trim() !== '') {
+    throw new Error('zforge-work/ is tracked by git; it is reserved for a run\'s temporary files');
   }
   const exclude = (await git(['rev-parse', '--git-path', 'info/exclude'])).trim();
   const excludePath = isAbsolute(exclude) ? exclude : join(worktree, exclude);
   const current = existsSync(excludePath) ? readFileSync(excludePath, 'utf8') : '';
-  if (!current.split('\n').includes('/factory-work/')) {
+  if (!current.split('\n').includes('/zforge-work/')) {
     mkdirSync(join(excludePath, '..'), { recursive: true });
-    writeFileSync(excludePath, `${current}${current === '' || current.endsWith('\n') ? '' : '\n'}/factory-work/\n`);
+    writeFileSync(excludePath, `${current}${current === '' || current.endsWith('\n') ? '' : '\n'}/zforge-work/\n`);
   }
-  const work = join(worktree, 'factory-work');
+  const work = join(worktree, 'zforge-work');
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work);
   writeFileSync(join(work, '.gitignore'), '*\n');
   // The text the workflow's ticket step writes (ticketFile in src/github/ticket.ts): it starts with the untrusted header.
   writeFileSync(join(work, 'ticket.md'), ticketText);
-  writeFileSync(join(work, 'changed-files.txt'), await git(['diff', '--name-only', '--no-renames', `${baseSha}...HEAD`, '--', '.', ':(exclude)factory-evidence']));
+  writeFileSync(join(work, 'changed-files.txt'), await git(['diff', '--name-only', '--no-renames', `${baseSha}...HEAD`, '--', '.', ':(exclude)zforge-evidence']));
 }
 
 /** A path the agent may never change (the workflow's PROTECTED_RE over PROTECTED_PATHS). */
@@ -158,8 +158,8 @@ export function recordRun(e: PreparedEvidence, localRun: { harness: Harness; ver
 }
 
 /**
- * Commits factory-evidence/<id>/ (flat regular files of at most 5 MiB; nothing else the agent staged, and none of the
- * CI-owned records, which are left out and named in `dropped`) as the member, after removing factory-work/.
+ * Commits zforge-evidence/<id>/ (flat regular files of at most 5 MiB; nothing else the agent staged, and none of the
+ * CI-owned records, which are left out and named in `dropped`) as the member, after removing zforge-work/.
  * `anything` is false when there is neither an evidence change nor an agent commit.
  */
 export async function commitEvidence(
@@ -168,15 +168,15 @@ export async function commitEvidence(
 ): Promise<{ problem: string | null; anything: boolean; uncommitted: string[]; dropped: string[] }> {
   const none = (problem: string) => ({ problem, anything: false, uncommitted: [], dropped: [] });
   try {
-    rmSync(join(worktree, 'factory-work'), { recursive: true, force: true });
+    rmSync(join(worktree, 'zforge-work'), { recursive: true, force: true });
   } catch (e) {
-    return none(`could not remove factory-work/: ${(e as Error).message}`);
+    return none(`could not remove zforge-work/: ${(e as Error).message}`);
   }
-  const forged = (await git(['log', '--format=%B', `${start}..HEAD`])).split('\n').some((l) => /^Factory-(Verified-Code|Local-Run|Ticket-Sig|Command-Handled):/.test(l));
-  if (forged) return none('an agent commit carries a Factory-Verified-Code, Factory-Local-Run, Factory-Ticket-Sig or Factory-Command-Handled line');
-  const evRel = `factory-evidence/${changeId}`;
+  const forged = (await git(['log', '--format=%B', `${start}..HEAD`])).split('\n').some((l) => /^Zforge-(Verified-Code|Local-Run|Ticket-Sig|Command-Handled):/.test(l));
+  if (forged) return none('an agent commit carries a Zforge-Verified-Code, Zforge-Local-Run, Zforge-Ticket-Sig or Zforge-Command-Handled line');
+  const evRel = `zforge-evidence/${changeId}`;
   const ev = join(worktree, evRel);
-  if (isLink(join(worktree, 'factory-evidence')) || isLink(ev)) return none('the evidence folder is a symlink');
+  if (isLink(join(worktree, 'zforge-evidence')) || isLink(ev)) return none('the evidence folder is a symlink');
   for (const n of readdirSync(ev)) {
     const st = lstatSync(join(ev, n));
     if (!FLAT_RE.test(n) || !st.isFile() || st.size > MAX_EVIDENCE) return none(`${evRel}/${n} is not a flat file of at most 5 MiB`);
@@ -197,11 +197,11 @@ export async function commitEvidence(
   const startSha = (await git(['rev-parse', `${start}^{commit}`])).trim();
   if (changed.length === 0 && head === startSha) return { problem: null, anything: false, uncommitted: [], dropped };
   const trailers = [
-    ...(changed.length > 0 ? [`Factory-Evidence-Changed: ${changed.join(' ')}`] : []),
-    ...(snapshot !== null && /^[0-9a-f]{64}$/.test(snapshot.sig) ? [`Factory-Ticket-Sig: ${snapshot.sig}`] : []),
-    `Factory-Local-Run: ${runLabel}`,
+    ...(changed.length > 0 ? [`Zforge-Evidence-Changed: ${changed.join(' ')}`] : []),
+    ...(snapshot !== null && /^[0-9a-f]{64}$/.test(snapshot.sig) ? [`Zforge-Ticket-Sig: ${snapshot.sig}`] : []),
+    `Zforge-Local-Run: ${runLabel}`,
   ].join('\n');
-  await git(['-c', 'core.hooksPath=/dev/null', 'commit', '-q', '--no-verify', '--allow-empty', '-m', `factory: evidence for ${changeId} (${stage})`, '-m', trailers]);
+  await git(['-c', 'core.hooksPath=/dev/null', 'commit', '-q', '--no-verify', '--allow-empty', '-m', `zforge: evidence for ${changeId} (${stage})`, '-m', trailers]);
   const uncommitted = (await git(['status', '--porcelain', '-z', '--no-renames', '--untracked-files=all'])).split('\0').filter(Boolean).map((l) => l.slice(3)).filter((p) => !dropped.includes(p));
   return { problem: null, anything: true, uncommitted, dropped };
 }
@@ -235,32 +235,32 @@ export function clearReviewOutputs(folder: EvidenceFolder): void {
 }
 
 /**
- * Before a local reviewer run, as the workflow's review_open: factory-work/review/diff.patch (the diff of HEAD against
- * the default branch from their merge base, factory-evidence/ excluded) and factory-work/changed-files.txt (the same
+ * Before a local reviewer run, as the workflow's review_open: zforge-work/review/diff.patch (the diff of HEAD against
+ * the default branch from their merge base, zforge-evidence/ excluded) and zforge-work/changed-files.txt (the same
  * range), and no earlier outputs. Returns the diff text (the test-integrity counts are read from it, not from the file).
  */
 export async function writeReviewInputs(git: Git, worktree: string, baseSha: string): Promise<string> {
   const mb = (await git(['merge-base', baseSha, 'HEAD'])).trim();
   if (!/^[0-9a-f]{40}$/.test(mb)) throw new Error('the branch has no common history with the default branch');
-  const review = join(worktree, 'factory-work', 'review');
+  const review = join(worktree, 'zforge-work', 'review');
   mkdirSync(review, { recursive: true });
   for (const n of ['replies.json', 'findings.json', 'e2e.json', 'e2e.md', 'e2e-start-findings.json']) rmSync(join(review, n), { force: true });
   // Paths as they are (no octal quoting of non-ASCII names), so a finding's file matches the changed path.
-  const patch = await git(['-c', 'core.quotePath=false', 'diff', '--no-color', '--no-ext-diff', '--no-renames', mb, 'HEAD', '--', '.', ':(exclude)factory-evidence']);
+  const patch = await git(['-c', 'core.quotePath=false', 'diff', '--no-color', '--no-ext-diff', '--no-renames', mb, 'HEAD', '--', '.', ':(exclude)zforge-evidence']);
   writeFileSync(join(review, 'diff.patch'), patch);
-  writeFileSync(join(worktree, 'factory-work', 'changed-files.txt'), await git(['-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', mb, 'HEAD', '--', '.', ':(exclude)factory-evidence']));
+  writeFileSync(join(worktree, 'zforge-work', 'changed-files.txt'), await git(['-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', mb, 'HEAD', '--', '.', ':(exclude)zforge-evidence']));
   return patch;
 }
 
 /**
- * The work tree outside factory-work/ as a tree id (tracked and untracked files; ignored files, factory-work/ among them
+ * The work tree outside zforge-work/ as a tree id (tracked and untracked files; ignored files, zforge-work/ among them
  * (writeWorkFiles), are not seen), through a throwaway index: `withIndex(idx)` is git with GIT_INDEX_FILE=idx.
  */
 export async function treeOutsideWork(withIndex: (idx: string) => Git, tmp: string): Promise<string> {
-  const dir = mkdtempSync(join(tmp, 'factory-idx-'));
+  const dir = mkdtempSync(join(tmp, 'zforge-idx-'));
   try {
     const g = withIndex(join(dir, 'index'));
-    // No exclude pathspec: naming the ignored factory-work/ makes `git add` fail.
+    // No exclude pathspec: naming the ignored zforge-work/ makes `git add` fail.
     await g(['add', '-A', '--', '.']);
     return (await g(['write-tree'])).trim();
   } finally {
@@ -268,9 +268,9 @@ export async function treeOutsideWork(withIndex: (idx: string) => Git, tmp: stri
   }
 }
 
-/** The work tree outside factory-work/ := `tree` (files not in it removed). */
+/** The work tree outside zforge-work/ := `tree` (files not in it removed). */
 export async function restoreOutsideWork(withIndex: (idx: string) => Git, tmp: string, tree: string): Promise<void> {
-  const dir = mkdtempSync(join(tmp, 'factory-idx-'));
+  const dir = mkdtempSync(join(tmp, 'zforge-idx-'));
   try {
     const g = withIndex(join(dir, 'index'));
     await g(['read-tree', tree]);
@@ -319,14 +319,14 @@ const findingsList = (x: unknown): unknown[] | null =>
 
 /**
  * After a local reviewer run, as the workflow's review_take and review_record inputs: writes review-findings.json (the
- * reviewer's findings list, or an empty list when it changed files outside factory-work/, and the `factory` facts
- * { reviewerChangedFiles, startFinding } that CI's `review record --local-facts` turns into the factory findings), review-e2e.json (its counts, when written), review-e2e.md and the
+ * reviewer's findings list, or an empty list when it changed files outside zforge-work/, and the `zforge` facts
+ * { reviewerChangedFiles, startFinding } that CI's `review record --local-facts` turns into the zforge findings), review-e2e.json (its counts, when written), review-e2e.md and the
  * screenshots review-e2e-<n>.png into the evidence folder. CI validates and records them. Returns a problem, or null.
  */
 export function writeReviewEvidence(worktree: string, folder: EvidenceFolder, o: { tampered: boolean; startFinding: object | null; secrets: string[]; e2eLog?: string; verdicts?: unknown[] }): string | null {
-  const work = join(worktree, 'factory-work');
+  const work = join(worktree, 'zforge-work');
   // As the workflow's review_take: outputs behind a link are never read.
-  for (const rel of ['factory-work', 'factory-work/review', 'factory-work/e2e']) if (isLink(join(worktree, rel))) return `${rel} is a symlink`;
+  for (const rel of ['zforge-work', 'zforge-work/review', 'zforge-work/e2e']) if (isLink(join(worktree, rel))) return `${rel} is a symlink`;
   clearReviewOutputs(folder);
   // The trusted e2e log (kept outside the worktree, where the reviewer cannot write): CI reads what ran from it.
   if (o.e2eLog !== undefined) {
@@ -341,7 +341,7 @@ export function writeReviewEvidence(worktree: string, folder: EvidenceFolder, o:
     writeEvidence(folder, 'review-e2e.json', '{"passed":0,"failed":0}\n');
   } else {
     const raw = regularFile(join(work, 'review', 'findings.json'));
-    if (raw === null) return 'the reviewer wrote no factory-work/review/findings.json (a regular file of at most 5 MiB)';
+    if (raw === null) return 'the reviewer wrote no zforge-work/review/findings.json (a regular file of at most 5 MiB)';
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw.toString('utf8'));
@@ -349,7 +349,7 @@ export function writeReviewEvidence(worktree: string, folder: EvidenceFolder, o:
       parsed = null;
     }
     const l = findingsList(parsed);
-    if (l === null) return 'factory-work/review/findings.json holds no findings list';
+    if (l === null) return 'zforge-work/review/findings.json holds no findings list';
     list = l;
     const c = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>).criteria : undefined;
     if (Array.isArray(c)) criteria = c;
@@ -368,14 +368,14 @@ export function writeReviewEvidence(worktree: string, folder: EvidenceFolder, o:
   }
   // The second look's verdicts travel next to the findings (never the reviewer's own `verdicts` key; never after tampering).
   const verdicts = o.tampered ? undefined : o.verdicts;
-  writeEvidence(folder, 'review-findings.json', JSON.stringify({ findings: list, ...(criteria === undefined ? {} : { criteria }), ...(verdicts === undefined ? {} : { verdicts }), factory: { reviewerChangedFiles: o.tampered, startFinding: o.startFinding } }, null, 2), o.secrets);
+  writeEvidence(folder, 'review-findings.json', JSON.stringify({ findings: list, ...(criteria === undefined ? {} : { criteria }), ...(verdicts === undefined ? {} : { verdicts }), zforge: { reviewerChangedFiles: o.tampered, startFinding: o.startFinding } }, null, 2), o.secrets);
   return null;
 }
 
 /** The reviewer's outputs a local second look must not change, kept in memory: path relative to the worktree to content. */
 export type ReviewSnapshot = Map<string, Buffer>;
-const SNAP_FILES = ['factory-work/review/findings.json', 'factory-work/review/e2e.json', 'factory-work/review/e2e.md'];
-const SNAP_DIRS = ['factory-work', 'factory-work/review', 'factory-work/e2e'];
+const SNAP_FILES = ['zforge-work/review/findings.json', 'zforge-work/review/e2e.json', 'zforge-work/review/e2e.md'];
+const SNAP_DIRS = ['zforge-work', 'zforge-work/review', 'zforge-work/e2e'];
 const SNAP_SHOT_RE = /^review-e2e-([1-9][0-9]?)\.png$/;
 
 function shotNames(dir: string): string[] {
@@ -386,7 +386,7 @@ function shotNames(dir: string): string[] {
   }
 }
 
-/** The files `writeReviewEvidence` reads (regular files only). Empty when factory-work, its review or e2e folder is a link. */
+/** The files `writeReviewEvidence` reads (regular files only). Empty when zforge-work, its review or e2e folder is a link. */
 export function snapshotReviewOutputs(worktree: string): ReviewSnapshot {
   const snap: ReviewSnapshot = new Map();
   if (SNAP_DIRS.some((d) => isLink(join(worktree, d)))) return snap;
@@ -394,8 +394,8 @@ export function snapshotReviewOutputs(worktree: string): ReviewSnapshot {
     const b = regularFile(join(worktree, rel));
     if (b !== null) snap.set(rel, b);
   }
-  for (const n of shotNames(join(worktree, 'factory-work', 'e2e'))) {
-    const rel = `factory-work/e2e/${n}`;
+  for (const n of shotNames(join(worktree, 'zforge-work', 'e2e'))) {
+    const rel = `zforge-work/e2e/${n}`;
     const b = regularFile(join(worktree, rel));
     if (b !== null) snap.set(rel, b);
   }
@@ -405,7 +405,7 @@ export function snapshotReviewOutputs(worktree: string): ReviewSnapshot {
 /** Puts each of those paths back as the snapshot has it, or removes it when the snapshot has none. */
 export function restoreReviewOutputs(worktree: string, snap: ReviewSnapshot): void {
   if (SNAP_DIRS.some((d) => isLink(join(worktree, d)))) return;
-  const paths = new Set([...SNAP_FILES, ...snap.keys(), ...shotNames(join(worktree, 'factory-work', 'e2e')).map((n) => `factory-work/e2e/${n}`)]);
+  const paths = new Set([...SNAP_FILES, ...snap.keys(), ...shotNames(join(worktree, 'zforge-work', 'e2e')).map((n) => `zforge-work/e2e/${n}`)]);
   for (const rel of paths) {
     const full = join(worktree, rel);
     rmSync(full, { recursive: true, force: true });
@@ -418,12 +418,12 @@ export function restoreReviewOutputs(worktree: string, snap: ReviewSnapshot): vo
 }
 
 /**
- * The second look's `factory-work/review/data/second-look.json`: the `verdicts` list of a regular file (at most 1 MiB,
+ * The second look's `zforge-work/review/data/second-look.json`: the `verdicts` list of a regular file (at most 1 MiB,
  * no link on its path) that parses to `{ "verdicts": [...] }`. Else null (a bare list too).
  */
 export function readSecondLook(worktree: string): unknown[] | null {
-  for (const d of ['factory-work', 'factory-work/review', 'factory-work/review/data']) if (isLink(join(worktree, d))) return null;
-  const raw = regularFile(join(worktree, 'factory-work', 'review', 'data', 'second-look.json'), 1024 * 1024);
+  for (const d of ['zforge-work', 'zforge-work/review', 'zforge-work/review/data']) if (isLink(join(worktree, d))) return null;
+  const raw = regularFile(join(worktree, 'zforge-work', 'review', 'data', 'second-look.json'), 1024 * 1024);
   if (raw === null) return null;
   try {
     const x: unknown = JSON.parse(raw.toString('utf8'));
@@ -439,10 +439,10 @@ export function writeFixEmpty(folder: EvidenceFolder, codeSig: string, at: Date)
   writeEvidence(folder, FIX_EMPTY, JSON.stringify({ codeSig, at: at.toISOString() }, null, 2));
 }
 
-/** After a local ai-fix run: the builder's factory-work/review/replies.json, when it wrote one, as review-replies-input.json. */
+/** After a local ai-fix run: the builder's zforge-work/review/replies.json, when it wrote one, as review-replies-input.json. */
 export function takeReplies(worktree: string, folder: EvidenceFolder, secrets: string[]): boolean {
   rmSync(join(folder.root, REPLIES_INPUT), { force: true });
-  const raw = regularFile(join(worktree, 'factory-work', 'review', 'replies.json'));
+  const raw = regularFile(join(worktree, 'zforge-work', 'review', 'replies.json'));
   if (raw === null) return false;
   writeEvidence(folder, REPLIES_INPUT, raw.toString('utf8'), secrets);
   return true;

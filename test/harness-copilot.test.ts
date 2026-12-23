@@ -6,7 +6,7 @@ import { getAdapter } from '../src/harness/index.js';
 import { copilotAdapter } from '../src/harness/copilot.js';
 import { renderWorkflow } from '../src/ci/workflow.js';
 import { PROMPT_PLACEHOLDER } from '../src/ci/script.js';
-import { factoryConfigSchema, type AgentEntry } from '../src/config/schema.js';
+import { zforgeConfigSchema, type AgentEntry } from '../src/config/schema.js';
 
 const coreMini = new URL('./fixtures/core-mini', import.meta.url).pathname;
 const base = {
@@ -15,11 +15,11 @@ const base = {
   codeHost: { kind: 'github', defaultBranch: 'main' },
   deploy: { adapter: 'command', command: 'echo', environment: 'staging' },
 };
-const config = factoryConfigSchema.parse({ ...base, harness: 'copilot', harnessVersion: '1.2.3' });
+const config = zforgeConfigSchema.parse({ ...base, harness: 'copilot', harnessVersion: '1.2.3' });
 const adapter = getAdapter('copilot');
 
 const ALLOW =
-  'read,write,shell(git status:*),shell(git diff:*),shell(git log:*),shell(git show:*),shell(git add:*),shell(git commit:*),shell(git checkout:*),shell(git switch:*),shell(git branch:*),shell(git push origin HEAD),shell(gh pr create:*),shell(gh pr view:*),shell(gh pr checks:*),shell(gh pr comment:*),shell(gh pr edit:*),shell(node .factory/factory.mjs evidence write:*),shell(node .factory/factory.mjs evidence verify:*),shell(node .factory/factory.mjs checkpoint record:*),shell(node .factory/factory.mjs checkpoint check:*)';
+  'read,write,shell(git status:*),shell(git diff:*),shell(git log:*),shell(git show:*),shell(git add:*),shell(git commit:*),shell(git checkout:*),shell(git switch:*),shell(git branch:*),shell(git push origin HEAD),shell(gh pr create:*),shell(gh pr view:*),shell(gh pr checks:*),shell(gh pr comment:*),shell(gh pr edit:*),shell(node .zforge/zforge.mjs evidence write:*),shell(node .zforge/zforge.mjs evidence verify:*),shell(node .zforge/zforge.mjs checkpoint record:*),shell(node .zforge/zforge.mjs checkpoint check:*)';
 const DENY =
   'shell(git push --force:*),shell(git push -f:*),shell(git reset:*),shell(git config:*),shell(gh pr merge:*),shell(gh api:*),shell(gh secret:*),shell(gh pr review:*),shell(git worktree:*),shell(git fetch:*),shell(git pull:*),shell(git merge:*),shell(git rebase:*),shell(git stash:*),shell(git restore:*),shell(git clean:*),shell(git show --output:*),shell(git diff --output:*),shell(git log --output:*),shell(git branch -D:*),shell(git branch -d:*),shell(git branch -m:*),shell(git branch --delete:*),shell(git commit --amend:*),shell(git checkout --:*),shell(git push --delete:*),shell(git switch -c:*),shell(git checkout -b:*),shell(git switch --create:*)';
 
@@ -223,7 +223,7 @@ describe('copilot ciSetup', () => {
 });
 
 describe('harnessVersion schema', () => {
-  const parseCfg = (o: Record<string, unknown>) => factoryConfigSchema.safeParse({ ...base, ...o });
+  const parseCfg = (o: Record<string, unknown>) => zforgeConfigSchema.safeParse({ ...base, ...o });
   it('is required for copilot with a path-bearing message', () => {
     const r = parseCfg({ harness: 'copilot' });
     expect(r.success).toBe(false);
@@ -252,18 +252,18 @@ describe('renderWorkflow with the copilot adapter', () => {
     expect(text.match(/secrets\.COPILOT_GITHUB_TOKEN/g)).toHaveLength(2);
     for (const job of ['run', 'deploy']) {
       const h = (wf['jobs'][job].steps as Record<string, any>[]).find((s) => s['id'] === 'harness')!;
-      // The run job's agent step also runs factory:local changes, which get an empty credential; deploy gates by `if:` instead.
-      expect(h['env']['COPILOT_GITHUB_TOKEN']).toBe(job === 'run' ? "${{ env.FACTORY_LOCAL != '1' && secrets.COPILOT_GITHUB_TOKEN || '' }}" : '${{ secrets.COPILOT_GITHUB_TOKEN }}');
+      // The run job's agent step also runs zforge:local changes, which get an empty credential; deploy gates by `if:` instead.
+      expect(h['env']['COPILOT_GITHUB_TOKEN']).toBe(job === 'run' ? "${{ env.ZFORGE_LOCAL != '1' && secrets.COPILOT_GITHUB_TOKEN || '' }}" : '${{ secrets.COPILOT_GITHUB_TOKEN }}');
       expect(h['env']['COPILOT_AUTO_UPDATE']).toBe('false');
       const h0 = adapter.headless(PROMPT_PLACEHOLDER, { cwd: '.', advisorEnabled: true });
       expect(h['run']).toContain('copilot');
       expect(h['run']).toContain('--no-ask-user');
       expect(h['run']).toContain(h0.args[h0.args.indexOf('--allow-tool') + 1]!.split(',')[0]!);
       expect(h['run']).not.toContain('--trust-folder');
-      // The run names the variable only in the trusted empty-secret check at its top (skipped for factory:local in the
+      // The run names the variable only in the trusted empty-secret check at its top (skipped for zforge:local in the
       // run job) and, in the run job, in the local-mode credential check and the list removed from the trusted test run.
       expect(h['run'].split('\n').filter((l: string) => l.includes('COPILOT_GITHUB_TOKEN'))).toEqual([
-        (job === 'run' ? '[ "${FACTORY_LOCAL:-0}" = 1 ] || ' : '') + '[ -n "${COPILOT_GITHUB_TOKEN:-}" ] || { echo "::error::secret COPILOT_GITHUB_TOKEN is empty: set it under Settings > Secrets and variables > Actions"; exit 1; }',
+        (job === 'run' ? '[ "${ZFORGE_LOCAL:-0}" = 1 ] || ' : '') + '[ -n "${COPILOT_GITHUB_TOKEN:-}" ] || { echo "::error::secret COPILOT_GITHUB_TOKEN is empty: set it under Settings > Secrets and variables > Actions"; exit 1; }',
         ...(job === 'run' ? ['if [ -n "$LOCAL_MODE" ] && [ -n "${COPILOT_GITHUB_TOKEN:-}" ]; then', 'UNSET_FOR_TESTS="COPILOT_GITHUB_TOKEN"'] : []),
       ]);
     }
@@ -283,7 +283,7 @@ describe('renderWorkflow with the copilot adapter', () => {
     for (const p of ['.github/skills', '.github/agents', '.github/hooks', '.github/copilot', '.github/copilot-instructions.md', '.github/instructions', '.github/mcp.json', '.mcp.json', '.agents']) expect(run).toContain(p);
   });
   it('the claude workflow gets the same protected paths', () => {
-    const c = factoryConfigSchema.parse({ ...base, harness: 'claude-code' });
+    const c = zforgeConfigSchema.parse({ ...base, harness: 'claude-code' });
     expect(renderWorkflow(c, getAdapter('claude-code'), { inlinePrelude: true })).toContain('.github/skills');
   });
 });

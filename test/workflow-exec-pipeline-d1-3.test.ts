@@ -17,7 +17,7 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     expect(j3.out).toMatch(/is a symlink|is not a regular file|is larger than|evidence folder is missing/);
     // The run's pushes were rewound: the remote plan is the APPROVED one, not the backdated swap.
     expect(p.remoteFile(`${EV}/plan.md`)).toBe(original);
-    expect(sh(p.dir, `git --git-dir="${p.origin}" log --format=%s refs/heads/factory/issue-1`)).not.toContain('backdated plan');
+    expect(sh(p.dir, `git --git-dir="${p.origin}" log --format=%s refs/heads/zforge/issue-1`)).not.toContain('backdated plan');
     expect(p.gh()['comments'].some((c: string) => c.includes('rewound'))).toBe(true);
     // N-1: the dropped commits are named, so a human can restore them.
     expect(p.gh()['comments'].some((c: string) => /Dropped commits: [0-9a-f]{12}/.test(c))).toBe(true);
@@ -61,10 +61,10 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     const extra = { AGENT_SNEAK_PLAN: 'regular', GH_FAIL_REMOVE_LABEL: '1' };
     const j3 = p.job('run', LABELED, extra, raceAtVerify(p, 'once'));
     expect(j3.stage, j3.out).not.toBe('deploy');
-    const log = sh(p.dir, `git --git-dir="${p.origin}" log --format='%an|%s' refs/heads/factory/issue-1`).split('\n');
+    const log = sh(p.dir, `git --git-dir="${p.origin}" log --format='%an|%s' refs/heads/zforge/issue-1`).split('\n');
     // Nothing forced over the human commit; a trusted persist commit sits on top of it.
     expect(log.some((l) => l === 'human|human race')).toBe(true);
-    expect(log[0]).toMatch(/^factory-bot\|factory: evidence for issue-1/);
+    expect(log[0]).toMatch(/^zforge-bot\|zforge: evidence for issue-1/);
     const j4 = p.job('run', COMMENT, { GH_FAIL_REMOVE_LABEL: '1' });
     expect(j4.stage, j4.out).not.toBe('deploy');
     expect(j4.out).toContain('stage await-plan-approval');
@@ -77,8 +77,8 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     p.approve('plan');
     const j3 = p.job('run', LABELED, { AGENT_SNEAK_PLAN: 'regular', GH_FAIL_REMOVE_LABEL: '1' }, raceAtVerify(p, 'always'));
     expect(j3.rc, j3.out).not.toBe(0);
-    expect(sh(p.dir, `git --git-dir="${p.origin}" log -1 --format='%an|%s' refs/heads/factory/issue-1`)).toBe('human|human race');
-    const c = (p.gh()['comments'] as string[]).find((x) => x.includes('<!-- factory:revoke-approvals -->'));
+    expect(sh(p.dir, `git --git-dir="${p.origin}" log -1 --format='%an|%s' refs/heads/zforge/issue-1`)).toBe('human|human race');
+    const c = (p.gh()['comments'] as string[]).find((x) => x.includes('<!-- zforge:revoke-approvals -->'));
     expect(c).toBeDefined();
     expect(c).toMatch(/could NOT be removed/);
     expect(c).not.toMatch(/The approval labels were removed/);
@@ -93,9 +93,9 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     p.approve('spec');
     const j2 = p.job('run', LABELED, { AGENT_ONLY_PUSH_AT: 'draft-plan' });
     expect(j2.rc, j2.out).not.toBe(0);
-    const log = sh(p.dir, `git --git-dir="${p.origin}" log --format='%an|%s' refs/heads/factory/issue-1`).split('\n');
+    const log = sh(p.dir, `git --git-dir="${p.origin}" log --format='%an|%s' refs/heads/zforge/issue-1`).split('\n');
     // Either the agent commit is gone (rewound) or a trusted persist commit sits on top of it.
-    if (log.some((l) => l.endsWith('|agent only push'))) expect(log[0]).toMatch(/^factory-bot\|factory: evidence for issue-1/);
+    if (log.some((l) => l.endsWith('|agent only push'))) expect(log[0]).toMatch(/^zforge-bot\|zforge: evidence for issue-1/);
   });
   it('I-2: node replaced in the middle of the harness step (after an untrusted run) is never executed by trusted code', () => {
     const p = pipeline('swapnode', { nodeCopy: true });
@@ -130,9 +130,9 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     const p = pipeline('nodeploy');
     toVerified(p);
     const ws = join(p.dir, 'job3');
-    const r = spawnSync(process.execPath, ['.factory/factory.mjs', 'deploy', '--change', 'issue-1'], { cwd: ws, encoding: 'utf8' });
+    const r = spawnSync(process.execPath, ['.zforge/zforge.mjs', 'deploy', '--change', 'issue-1'], { cwd: ws, encoding: 'utf8' });
     expect(r.status).toBe(1);
-    expect(r.stderr).toContain('FACTORY_DEPLOY_ALLOWED');
+    expect(r.stderr).toContain('ZFORGE_DEPLOY_ALLOWED');
     expect(existsSync(join(p.dir, 'deployed.json'))).toBe(false);
   });
 });

@@ -17,7 +17,7 @@ import { stackCommandPrefixes } from '../../../src/ci/prefixes.js';
 import { loadConfig } from '../../../src/config/load.js';
 import { integrityCounts, testIntegrity } from '../../../src/evidence/test-integrity.js';
 import { getAdapter } from '../../../src/harness/index.js';
-import { installFactory } from '../../../src/install/install.js';
+import { installZforge } from '../../../src/install/install.js';
 import { projectCommandsText, stagePrompt } from '../../../src/local/prompt.js';
 import { RECORD_NAMES, RECORD_PATTERNS } from '../../../src/local/trusted-facts.js';
 import { reviewFactsText, readSpecText } from '../../../src/review/prompt-facts.js';
@@ -28,11 +28,14 @@ import { freshRegistry } from '../../helpers/fresh-fixture.js';
 import { rawFindings, type RawFinding } from './match.js';
 import type { ReviewCase } from './set.js';
 
+/** The config file in the frozen set's app. It keeps its file name: a changed file changes the set's hash. */
+export const APP_CONFIG = 'factory.yaml';
+
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
 export interface Cell { name: string; level: 'low' | 'balanced' | 'max'; model?: string; secondLook?: boolean }
 
-/** The app's factory.yaml with `aiReview` replaced by the cell's settings (design D7). */
+/** The app's zforge.yaml with `aiReview` replaced by the cell's settings (design D7). */
 export function cellYaml(appYaml: string, cell: Cell): string {
   const doc = (parse(appYaml) ?? {}) as Record<string, unknown>;
   doc['aiReview'] = {
@@ -183,15 +186,15 @@ const reEscape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
  */
 function codeSigSync(repo: string, commit: string, changeId: string): string {
   const out = git(repo, ['ls-tree', '-r', '-z', commit]);
-  const record = new RegExp(`^100644 blob [0-9a-f]+\\tfactory-evidence/${reEscape(changeId)}/(${[...RECORD_NAMES.map(reEscape), ...RECORD_PATTERNS].join('|')})$`);
+  const record = new RegExp(`^100644 blob [0-9a-f]+\\tzforge-evidence/${reEscape(changeId)}/(${[...RECORD_NAMES.map(reEscape), ...RECORD_PATTERNS].join('|')})$`);
   const records = out.split('\0');
   if (records[records.length - 1] === '') records.pop();
   return createHash('sha256').update(records.filter((r) => !record.test(r)).map((r) => r + '\0').join(''), 'utf8').digest('hex');
 }
 
 /**
- * The app's factory.yaml as the repository gets it: a client name that says nothing of this set, and the one setting the
- * config schema needs (`deploy.environment`) when the app's file lacks it (the set's app/factory.yaml does not name it).
+ * The app's zforge.yaml as the repository gets it: a client name that says nothing of this set, and the one setting the
+ * config schema needs (`deploy.environment`) when the app's file lacks it (the set's app/zforge.yaml does not name it).
  */
 export function neutralApp(appYaml: string): string {
   const doc = (parse(appYaml.replace(/^client:.*$/m, 'client: "shelf"')) ?? {}) as Record<string, Record<string, unknown> | undefined>;
@@ -207,9 +210,9 @@ function ticketOf(spec: string): string {
 }
 
 /**
- * Design D3 steps 1 to 3: the temporary repository. `main` holds the app and the installed factory (message `base`); the
- * branch `factory/issue-<n>` holds the patch and the evidence, with the trusted test results (message `issue-<n>`).
- * `factory-work/` holds the reviewer's inputs and is not committed.
+ * Design D3 steps 1 to 3: the temporary repository. `main` holds the app and the installed zforge (message `base`); the
+ * branch `zforge/issue-<n>` holds the patch and the evidence, with the trusted test results (message `issue-<n>`).
+ * `zforge-work/` holds the reviewer's inputs and is not committed.
  */
 export function prepareCaseRepo(o: { c: ReviewCase; appDir: string; cell: Cell; root: string; cli: string }): { repo: string; changeId: string; code: string } {
   const changeId = `issue-${o.c.n}`;
@@ -217,26 +220,27 @@ export function prepareCaseRepo(o: { c: ReviewCase; appDir: string; cell: Cell; 
   const side = mkdtempSync(join(o.root, 'p-')); // the registry and the patch live next to the repository, never in it
   git(repo, ['init', '-q', '-b', 'main']);
   cpSync(o.appDir, repo, { recursive: true });
+  rmSync(join(repo, APP_CONFIG)); // the repository gets it under zforge's own name, made neutral (below)
   // A hard case may bring base code: committed on main with the app, before the change (apply with the runner's own git).
   if (o.c.base !== undefined) {
     writeFileSync(join(side, 'base.patch'), o.c.base);
     git(repo, ['apply', '--whitespace=nowarn', join(side, 'base.patch')]);
   }
-  writeFileSync(join(repo, 'factory.yaml'), cellYaml(neutralApp(readFileSync(join(o.appDir, 'factory.yaml'), 'utf8')), o.cell));
-  installFactory({ target: repo, harness: 'claude-code', client: 'shelf', cliPath: o.cli, registryPath: freshRegistry(side), defaultBranch: 'main' });
+  writeFileSync(join(repo, 'zforge.yaml'), cellYaml(neutralApp(readFileSync(join(o.appDir, APP_CONFIG), 'utf8')), o.cell));
+  installZforge({ target: repo, harness: 'claude-code', client: 'shelf', cliPath: o.cli, registryPath: freshRegistry(side), defaultBranch: 'main' });
   git(repo, ['add', '-A']);
   git(repo, ['commit', '-q', '-m', 'base']);
-  git(repo, ['checkout', '-q', '-b', `factory/${changeId}`]);
+  git(repo, ['checkout', '-q', '-b', `zforge/${changeId}`]);
   // The change: the patch, then the evidence (meta.json by `evidence init`, as the workflow does).
   writeFileSync(join(side, 'change.patch'), o.c.patch);
   git(repo, ['apply', '--whitespace=nowarn', join(side, 'change.patch')]);
-  must('evidence init', cliCall(o.cli, repo, ['evidence', 'init', '--change', changeId, '--tier', 'low', '--config', 'factory.yaml']));
-  const ev = join(repo, 'factory-evidence', changeId);
+  must('evidence init', cliCall(o.cli, repo, ['evidence', 'init', '--change', changeId, '--tier', 'low', '--config', 'zforge.yaml']));
+  const ev = join(repo, 'zforge-evidence', changeId);
   writeFileSync(join(ev, 'spec.md'), o.c.spec);
   writeFileSync(join(ev, 'plan.md'), o.c.plan);
   writeFileSync(join(ev, 'pr.md'), o.c.pr);
   // (V11, point 22) The trusted test run on the patched code, as the workflow's trusted_tests: a real round always has these two files.
-  must('run-tests', cliCall(o.cli, repo, ['run-tests', '--change', changeId, '--evidence-dir', 'factory-evidence', '--config', 'factory.yaml']));
+  must('run-tests', cliCall(o.cli, repo, ['run-tests', '--change', changeId, '--evidence-dir', 'zforge-evidence', '--config', 'zforge.yaml']));
   // (L6) The two files hold the time of the run and its durations: fixed values, so two preparations of a case are byte-identical.
   const resultFile = join(ev, 'test-result.json');
   const result = JSON.parse(readFileSync(resultFile, 'utf8')) as Record<string, unknown>;
@@ -245,16 +249,16 @@ export function prepareCaseRepo(o: { c: ReviewCase; appDir: string; cell: Cell; 
   writeFileSync(outputFile, readFileSync(outputFile, 'utf8').replace(/(duration_ms:? )[0-9.]+/g, '$10').replace(/\([0-9.]+ms\)/g, '(0ms)'));
   git(repo, ['add', '-A']);
   git(repo, ['commit', '-q', '-m', changeId]);
-  // The reviewer's inputs, as the workflow's review_open writes them. factory-work/ is ignored, as `factory run` does.
+  // The reviewer's inputs, as the workflow's review_open writes them. zforge-work/ is ignored, as `zforge run` does.
   const exclude = join(repo, '.git', 'info', 'exclude');
   mkdirSync(dirname(exclude), { recursive: true });
-  writeFileSync(exclude, '/factory-work/\n');
-  const review = join(repo, 'factory-work', 'review');
+  writeFileSync(exclude, '/zforge-work/\n');
+  const review = join(repo, 'zforge-work', 'review');
   mkdirSync(review, { recursive: true });
   const range = ['--no-color', '--no-ext-diff', '--no-renames'];
-  writeFileSync(join(review, 'diff.patch'), git(repo, ['diff', ...range, 'main', 'HEAD', '--', '.', ':(exclude)factory-evidence']));
-  writeFileSync(join(repo, 'factory-work', 'changed-files.txt'), git(repo, ['diff', '--name-only', '--no-renames', 'main', 'HEAD', '--', '.', ':(exclude)factory-evidence']));
-  writeFileSync(join(repo, 'factory-work', 'ticket.md'), ticketOf(o.c.spec));
+  writeFileSync(join(review, 'diff.patch'), git(repo, ['diff', ...range, 'main', 'HEAD', '--', '.', ':(exclude)zforge-evidence']));
+  writeFileSync(join(repo, 'zforge-work', 'changed-files.txt'), git(repo, ['diff', '--name-only', '--no-renames', 'main', 'HEAD', '--', '.', ':(exclude)zforge-evidence']));
+  writeFileSync(join(repo, 'zforge-work', 'ticket.md'), ticketOf(o.c.spec));
   return { repo, changeId, code: codeSigSync(repo, 'HEAD', changeId) };
 }
 
@@ -285,14 +289,14 @@ export function scrubRepo(repo: string): void {
   for (const p of ['config', 'info', 'hooks', 'config.worktree', 'commondir', 'objects/info/alternates', 'objects/info/http-alternates', 'index.lock']) rmSync(join(dot, p), { recursive: true, force: true });
   writeFileSync(join(dot, 'config'), '[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n');
   mkdirSync(join(dot, 'info'));
-  writeFileSync(join(dot, 'info', 'exclude'), '/factory-work/\n');
+  writeFileSync(join(dot, 'info', 'exclude'), '/zforge-work/\n');
   git(repo, ['read-tree', 'HEAD']);
 }
 
 /** Design D3 steps 4 to 8: the reviewer run, the tamper check, the record, and the second look when the cell has it. */
 export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: string; cli: string; agentDir: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; agentUser?: AgentAccount | null; /** (M-C) the node binary the agent runs (REVIEW_BENCH_NODE); the runner's own when not given */ nodeBin?: string; /** (M4) the account is the bench's alone: all its processes are killed after each agent run */ agentUserDedicated?: boolean; /** (M2) the folders the account can write in (agentWritableFolders, computed once per pass): the per-run sweep looks only at these (they hold /tmp, /var/tmp, /dev/shm); the full walk when not given */ sweepFolders?: readonly string[] }): CaseRun {
   const { repo, changeId, code } = prepareCaseRepo(o);
-  const cfg = loadConfig(join(repo, 'factory.yaml'));
+  const cfg = loadConfig(join(repo, 'zforge.yaml'));
   const adapter = getAdapter('claude-code');
   const results = mkdtempSync(join(o.root, 'o-'));
   const home = mkdtempSync(join(o.root, 'h-'));
@@ -318,10 +322,10 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
 
   // The prompt, every input named (V8): the real stage prompt of the reviewer, then the Review facts.
   const projectCommands = projectCommandsText(stackCommandPrefixes(cfg));
-  const prompt = stagePrompt({ skill: 'factory-review', changeId, stage: 'ai-review', pr: null, tier: 'low', facts: ISSUE_FACTS, projectCommands, local: true });
-  const patch = readFileSync(join(repo, 'factory-work', 'review', 'diff.patch'), 'utf8');
+  const prompt = stagePrompt({ skill: 'zforge-review', changeId, stage: 'ai-review', pr: null, tier: 'low', facts: ISSUE_FACTS, projectCommands, local: true });
+  const patch = readFileSync(join(repo, 'zforge-work', 'review', 'diff.patch'), 'utf8');
   const facts = reviewFactsText({
-    e2e: cfg.aiReview.e2e, appStarted: true, previous: null, spec: readSpecText(join(repo, 'factory-evidence', changeId)),
+    e2e: cfg.aiReview.e2e, appStarted: true, previous: null, spec: readSpecText(join(repo, 'zforge-evidence', changeId)),
     integrity: integrityCounts(testIntegrity(patch)), level: reviewLevel(cfg.aiReview),
   });
   const first = reviewerCommand(cfg, 'claude-code', { prompt: facts === '' ? prompt : `${prompt} ${facts}`, cwd: repo, local: true, browser: false });
@@ -397,7 +401,7 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
   const head = git(repo, ['rev-parse', 'HEAD']).trim();
   const failed = agent(first);
   if (failed !== null) return done(failed);
-  const findings = join(repo, 'factory-work', 'review', 'findings.json');
+  const findings = join(repo, 'zforge-work', 'review', 'findings.json');
   if (!regular(findings) || !realpathSync(findings).startsWith(realpathSync(repo) + sep) || lstatSync(findings).size > MAX_FINDINGS_BYTES) return done('no-findings');
   try {
     raw = rawFindings(JSON.parse(readFileSync(findings, 'utf8')));
@@ -405,21 +409,21 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
     raw = []; // an unreadable file is the record's business: it will not record
   }
 
-  // (L4) The tamper check comes before anything reads the work tree's files (the second look's `--config factory.yaml`): a
-  // changed factory.yaml ends the trial here. It runs again after the second look.
+  // (L4) The tamper check comes before anything reads the work tree's files (the second look's `--config zforge.yaml`): a
+  // changed zforge.yaml ends the trial here. It runs again after the second look.
   const tampered = (): boolean => git(repo, ['status', '--porcelain', '--untracked-files=all']).split('\n').some((l) => l !== '') || git(repo, ['rev-parse', 'HEAD']).trim() !== head;
   if (tampered()) return done('changed-files');
 
   // The second look (design D3 step 8): trusted code picks the candidates, the second run gets its own prompt.
-  const sl = join(repo, 'factory-work', 'review', 'data', 'second-look.json');
+  const sl = join(repo, 'zforge-work', 'review', 'data', 'second-look.json');
   let secondLook = false;
   if (cfg.aiReview.secondLook?.enabled === true) {
-    const input = join('factory-work', 'review', 'second-look-input.json');
-    const picked = cliCall(o.cli, repo, ['review', 'second-look', '--change', changeId, '--findings', 'factory-work/review/findings.json', '--diff', 'factory-work/review/diff.patch', '--changed-files', 'factory-work/changed-files.txt', '--out', input, '--config', 'factory.yaml']);
+    const input = join('zforge-work', 'review', 'second-look-input.json');
+    const picked = cliCall(o.cli, repo, ['review', 'second-look', '--change', changeId, '--findings', 'zforge-work/review/findings.json', '--diff', 'zforge-work/review/diff.patch', '--changed-files', 'zforge-work/changed-files.txt', '--out', input, '--config', 'zforge.yaml']);
     if (picked.status === 0 && Number(picked.stdout.trim()) > 0) {
       const keep = readFileSync(findings);
       // As the local run does: no verdicts of an earlier second look stand in the second look's way.
-      rmSync(join(repo, 'factory-work', 'review', 'data'), { recursive: true, force: true });
+      rmSync(join(repo, 'zforge-work', 'review', 'data'), { recursive: true, force: true });
       const second = reviewerCommand(cfg, 'claude-code', {
         prompt: stagePrompt({ skill: SECOND_LOOK_SKILL, changeId, stage: 'ai-review', pr: null, tier: 'low', facts: ISSUE_FACTS, projectCommands, local: true }) + SECOND_LOOK_NOTE,
         cwd: repo, local: true, browser: false, secondLook: true,
@@ -432,18 +436,18 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
     }
   }
 
-  // The tamper check: nothing outside factory-work/ may differ, and the branch tip must not move.
+  // The tamper check: nothing outside zforge-work/ may differ, and the branch tip must not move.
   if (tampered()) return done('changed-files');
 
-  const e2e = join(repo, 'factory-work', 'review', 'e2e.json');
+  const e2e = join(repo, 'zforge-work', 'review', 'e2e.json');
   writeFileSync(e2e, '{"passed":0,"failed":0}\n');
   const rec = cliCall(o.cli, repo, [
-    'review', 'record', '--change', changeId, '--findings', 'factory-work/review/findings.json', '--e2e', 'factory-work/review/e2e.json',
-    '--diff', 'factory-work/review/diff.patch', '--changed-files', 'factory-work/changed-files.txt', '--code', code, '--config', 'factory.yaml',
-    '--reviewer-changed-files', 'no', '--app-started', 'yes', ...(secondLook ? ['--second-look', 'factory-work/review/data/second-look.json'] : []),
+    'review', 'record', '--change', changeId, '--findings', 'zforge-work/review/findings.json', '--e2e', 'zforge-work/review/e2e.json',
+    '--diff', 'zforge-work/review/diff.patch', '--changed-files', 'zforge-work/changed-files.txt', '--code', code, '--config', 'zforge.yaml',
+    '--reviewer-changed-files', 'no', '--app-started', 'yes', ...(secondLook ? ['--second-look', 'zforge-work/review/data/second-look.json'] : []),
   ]);
   if (rec.status !== 0) return done('record-failed');
-  const record = readReviewRecord(join(repo, 'factory-evidence', changeId));
+  const record = readReviewRecord(join(repo, 'zforge-evidence', changeId));
   return record === null ? done('record-failed') : done('done', record);
 }
 

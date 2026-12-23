@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CiCommit } from '../checks/state.js';
-import type { FactoryConfig, Tier } from '../config/schema.js';
+import type { ZforgeConfig, Tier } from '../config/schema.js';
 import type { EvidenceFolder } from '../evidence/folder.js';
 import { nextStage, requiredGates, type RunFacts, type Stage } from '../gates/gates.js';
 import { approvalsFromEvents, authorisedApprovals, WORKFLOW_BOT, type GithubClient, type Review } from '../github/client.js';
@@ -19,7 +19,7 @@ import { issueNumberOf } from '../change-id.js';
 /** Runs git with these arguments in the repository; resolves to stdout, rejects on a non-zero exit. */
 export type Git = (args: string[]) => Promise<string>;
 
-/** The factory record files (the workflow's RECORD_NAMES): excluded from the CODE SIG. */
+/** The zforge record files (the workflow's RECORD_NAMES): excluded from the CODE SIG. */
 export const RECORD_NAMES: readonly string[] = [
   'meta.json', 'spec.md', 'plan.md', 'review.md', 'security.md', 'test-output.txt', 'test-result.json', 'cost.json', 'checkpoints.json',
   'deploy.json', 'pr.md', 'ticket.md', 'baseline.json', 'ai-review.json', 'ai-review-replies.json', 'ai-review-decisions.json', 'ai-review-posted.json', 'review-findings.json', 'review-e2e.md', 'review-e2e.json', 'review-e2e-log.jsonl',
@@ -42,7 +42,7 @@ const reEscape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /**
  * CODE SIG of a commit (as code_sig): sha256 hex of `git ls-tree -r -z <commit>` without the records of regular
- * non-executable files named in RECORD_NAMES (or matching RECORD_PATTERNS) directly in factory-evidence/<changeId>/.
+ * non-executable files named in RECORD_NAMES (or matching RECORD_PATTERNS) directly in zforge-evidence/<changeId>/.
  * Throws when the commit is not readable, and when the listing holds U+FFFD: the Git callback decodes stdout as UTF-8,
  * so a path name that is not UTF-8 could not be hashed byte-for-byte as the shell does (verifiedAt treats it as not
  * verified).
@@ -51,7 +51,7 @@ export async function codeSig(git: Git, commit: string, changeId: string): Promi
   await git(['cat-file', '-e', `${commit}^{commit}`]);
   const out = await git(['ls-tree', '-r', '-z', commit]);
   if (out.includes('\uFFFD')) throw new UndecodablePaths(commit);
-  const record = new RegExp(`^100644 blob [0-9a-f]+\\tfactory-evidence/${reEscape(changeId)}/(${[...RECORD_NAMES.map(reEscape), ...RECORD_PATTERNS].join('|')})$`);
+  const record = new RegExp(`^100644 blob [0-9a-f]+\\tzforge-evidence/${reEscape(changeId)}/(${[...RECORD_NAMES.map(reEscape), ...RECORD_PATTERNS].join('|')})$`);
   const records = out.split('\0');
   if (records[records.length - 1] === '') records.pop();
   const kept = records.filter((r) => !record.test(r)).map((r) => r + '\0').join('');
@@ -59,17 +59,17 @@ export async function codeSig(git: Git, commit: string, changeId: string): Promi
 }
 
 /**
- * A commit the factory made (as the workflow's ci_commits): a `Factory-*` trailer line anywhere in its message, or a subject
- * starting "factory: " or "format: ". Every claim, evidence and fix commit of both paths carries a trailer or such a subject.
+ * A commit zforge made (as the workflow's ci_commits): a `Zforge-*` trailer line anywhere in its message, or a subject
+ * starting "zforge: " or "format: ". Every claim, evidence and fix commit of both paths carries a trailer or such a subject.
  */
-export function isFactoryMessage(message: string): boolean {
-  return /^Factory-[A-Za-z-]+: /m.test(message) || /^(factory|format): /.test(message);
+export function isZforgeMessage(message: string): boolean {
+  return /^Zforge-[A-Za-z-]+: /m.test(message) || /^(zforge|format): /.test(message);
 }
 
 /**
  * The commits whose checks count for the client's CI (as the workflow's ci_commits): the first-parent commits of `tip`
  * (newest first, not those of `base`, at most 50) that carry the tip's CODE SIG, up to the first commit with other code.
- * `factory` marks the commits the factory made: their green run never clears a failure (src/checks/state.ts).
+ * `zforge` marks the commits zforge made: their green run never clears a failure (src/checks/state.ts).
  */
 export async function ciCommits(git: Git, tip: string, base: string, changeId: string): Promise<CiCommit[]> {
   const tipSig = await codeSig(git, tip, changeId);
@@ -83,29 +83,29 @@ export async function ciCommits(git: Git, tip: string, base: string, changeId: s
       break;
     }
     if (sig !== tipSig) break;
-    out.push({ sha, ...(isFactoryMessage(await git(['log', '-1', '--format=%B', sha])) ? { factory: true } : {}) });
+    out.push({ sha, ...(isZforgeMessage(await git(['log', '-1', '--format=%B', sha])) ? { zforge: true } : {}) });
   }
   return out;
 }
 
-const TRAILER = /^Factory-Verified-Code: ([0-9a-f]{64}|none)$/;
+const TRAILER = /^Zforge-Verified-Code: ([0-9a-f]{64}|none)$/;
 
-/** Value of one commit's Factory-Verified-Code trailer (the last valid line, else none); null when it has none. */
+/** Value of one commit's Zforge-Verified-Code trailer (the last valid line, else none); null when it has none. */
 function trailerOf(body: string): string | null {
   const lines = body.split('\n');
-  if (!lines.some((l) => l.startsWith('Factory-Verified-Code: '))) return null;
+  if (!lines.some((l) => l.startsWith('Zforge-Verified-Code: '))) return null;
   const v = lines.map((l) => TRAILER.exec(l)).filter((m): m is RegExpExecArray => m !== null);
   return v.length > 0 ? v[v.length - 1]![1]! : 'none';
 }
 
 /**
- * verified_trailer: the newest Factory-Verified-Code value on the change's own commits up to tip (tip --not base, M1:
+ * verified_trailer: the newest Zforge-Verified-Code value on the change's own commits up to tip (tip --not base, M1:
  * a commit merged in from the default branch never counts; topological order), or none.
  */
 async function verifiedTrailer(git: Git, tip: string, base: string): Promise<string> {
   let body = '';
   try {
-    body = await git(['log', '--topo-order', '-1', '--format=%B', '--grep=^Factory-Verified-Code: ', tip, '--not', base]);
+    body = await git(['log', '--topo-order', '-1', '--format=%B', '--grep=^Zforge-Verified-Code: ', tip, '--not', base]);
   } catch {
     /* none */
   }
@@ -150,7 +150,7 @@ async function verifiedSince(git: Git, tip: string, sig: string, base: string): 
 }
 
 /**
- * As verified_trailer + verified_since: verified iff the newest Factory-Verified-Code trailer on tip's history equals
+ * As verified_trailer + verified_since: verified iff the newest Zforge-Verified-Code trailer on tip's history equals
  * codeSig(tip); `at` is when that code became verified (null when not verified or unknown).
  */
 export async function verifiedAt(git: Git, tip: string, changeId: string, base: string): Promise<{ verified: boolean; at: string | null }> {
@@ -167,30 +167,30 @@ export async function verifiedAt(git: Git, tip: string, changeId: string, base: 
 
 /**
  * As path_time: the newest committer date (ISO, seconds, Z) among the commits on tip that touched
- * factory-evidence/<id>/<file> or that name the file in a Factory-Evidence-Changed trailer; null when none. The workflow
+ * zforge-evidence/<id>/<file> or that name the file in a Zforge-Evidence-Changed trailer; null when none. The workflow
  * always passes `--not BASE_SHA` (M1: only this change's own commits), and localStage passes `notBase`.
  */
 export async function pathTime(git: Git, tip: string, changeId: string, file: 'spec.md' | 'plan.md' | 'ticket.md', notBase?: string): Promise<string | null> {
   // notBase: only this change's own commits (path_time ticket.md --not "$BASE_SHA").
   const range = notBase === undefined ? [tip] : [tip, '--not', notBase];
-  const touched = await git(['log', '--format=%ct', ...range, '--', `factory-evidence/${changeId}/${file}`]);
-  const named = await git(['log', '-E', '--format=%ct', `--grep=^Factory-Evidence-Changed:.* ${file}( |$)`, ...range]);
+  const touched = await git(['log', '--format=%ct', ...range, '--', `zforge-evidence/${changeId}/${file}`]);
+  const named = await git(['log', '-E', '--format=%ct', `--grep=^Zforge-Evidence-Changed:.* ${file}( |$)`, ...range]);
   const times = `${touched}\n${named}`.split('\n').filter((l) => l.trim() !== '').map(Number);
   return times.length > 0 ? isoSeconds(Math.max(...times)) : null;
 }
 
 /**
- * As ticket_snap: the newest Factory-Ticket-Sig on tip's own commits (tip --not base, never another change's commits on
+ * As ticket_snap: the newest Zforge-Ticket-Sig on tip's own commits (tip --not base, never another change's commits on
  * the default branch), or null.
  */
 export async function ticketSnap(git: Git, tip: string, base: string): Promise<string | null> {
   let body = '';
   try {
-    body = await git(['log', '--topo-order', '-1', '--format=%B', '--grep=^Factory-Ticket-Sig: ', tip, '--not', base]);
+    body = await git(['log', '--topo-order', '-1', '--format=%B', '--grep=^Zforge-Ticket-Sig: ', tip, '--not', base]);
   } catch {
     /* none */
   }
-  const v = body.split('\n').map((l) => /^Factory-Ticket-Sig: ([0-9a-f]{64})$/.exec(l)).filter((m): m is RegExpExecArray => m !== null);
+  const v = body.split('\n').map((l) => /^Zforge-Ticket-Sig: ([0-9a-f]{64})$/.exec(l)).filter((m): m is RegExpExecArray => m !== null);
   return v.length > 0 ? v[v.length - 1]![1]! : null;
 }
 
@@ -211,7 +211,7 @@ function metaTier(folder: EvidenceFolder): Tier {
  * (the workflow has no paths then; the diff only ever raises the tier over the no-paths result). Does not rewrite
  * meta.json.
  */
-async function effectiveTier(o: { git: Git; gh: GithubClient; tip: string; base: string; changeId: string; pr: number | null; config: FactoryConfig; folder: EvidenceFolder }): Promise<Tier> {
+async function effectiveTier(o: { git: Git; gh: GithubClient; tip: string; base: string; changeId: string; pr: number | null; config: ZforgeConfig; folder: EvidenceFolder }): Promise<Tier> {
   let changedPaths: string[] = [];
   let labels: string[] = [];
   if (o.pr !== null) {
@@ -250,7 +250,7 @@ const MAX_SPEC_PLAN = 5242880;
 /** As spec_plan_ok: spec.md / plan.md on tip, when present, are regular files (100644/100755 blobs) of at most 5 MiB. */
 async function specPlanOk(git: Git, tip: string, changeId: string): Promise<void> {
   for (const n of ['spec.md', 'plan.md']) {
-    const meta = (await git(['ls-tree', tip, '--', `factory-evidence/${changeId}/${n}`])).trim();
+    const meta = (await git(['ls-tree', tip, '--', `zforge-evidence/${changeId}/${n}`])).trim();
     if (meta === '') continue;
     const [mode, type, blob] = meta.split('\t')[0]!.split(' ');
     if (type !== 'blob' || (mode !== '100644' && mode !== '100755')) throw new Error(`${n} on ${tip} is not a regular file`);
@@ -263,15 +263,15 @@ async function atTip(git: Git, tip: string, changeId: string): Promise<void> {
   const head = (await git(['rev-parse', 'HEAD'])).trim();
   const want = (await git(['rev-parse', `${tip}^{commit}`])).trim();
   if (head !== want) throw new Error(`the work tree is not at ${tip} (HEAD is ${head})`);
-  if ((await git(['status', '--porcelain', '--', `factory-evidence/${changeId}`])).trim() !== '') {
-    throw new Error(`factory-evidence/${changeId} has uncommitted changes`);
+  if ((await git(['status', '--porcelain', '--', `zforge-evidence/${changeId}`])).trim() !== '') {
+    throw new Error(`zforge-evidence/${changeId} has uncommitted changes`);
   }
 }
 
 /**
  * The stage CI would run next for this change at `tip`: the effective tier, the trusted facts (as compute_facts, with
  * the code verification, spec/plan and verification times from git) and the authorised gate approvals of the PR
- * (none without a PR), fed to nextStage. `evidenceDir` is the factory-evidence folder of the work tree `git` runs in,
+ * (none without a PR), fed to nextStage. `evidenceDir` is the zforge-evidence folder of the work tree `git` runs in,
  * which must be checked out at `tip` with no uncommitted evidence changes (throws otherwise, and when spec.md or
  * plan.md on tip is not a regular file of at most 5 MiB, as the workflow stops).
  */
@@ -282,7 +282,7 @@ export async function localStage(o: {
   base: string;
   changeId: string;
   pr: number | null;
-  config: FactoryConfig;
+  config: ZforgeConfig;
   evidenceDir: string;
 }): Promise<{ stage: Stage; tier: Tier; facts: RunFacts }> {
   const folder: EvidenceFolder = { root: join(o.evidenceDir, o.changeId), changeId: o.changeId };

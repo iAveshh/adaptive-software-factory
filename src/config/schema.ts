@@ -22,7 +22,7 @@ export interface AgentEntry {
 export const JIRA_SITE_RE = /^[a-z0-9][a-z0-9-]{0,62}\.atlassian\.net$/;
 /** The repository secret that holds the Jira API token (jira.tickets). */
 export const JIRA_SECRET = 'JIRA_API_TOKEN';
-/** The repository secret that holds the factory's Jira e-mail when jira.email is not set (a public repository keeps it out of factory.yaml). */
+/** The repository secret that holds zforge's Jira e-mail when jira.email is not set (a public repository keeps it out of zforge.yaml). */
 export const JIRA_EMAIL_SECRET = 'JIRA_EMAIL';
 /** The Jira issue link type whose inward links block a ticket, when jira.blocksLinkType is not set. */
 export const JIRA_BLOCKS_DEFAULT = 'Blocks';
@@ -48,7 +48,7 @@ export const REVIEWER_HARNESSES = ['claude-code'] as const satisfies readonly Ha
 
 /**
  * The harnesses the AI reviewer would run on: the CI agent's (the workflow's reviewer) and every local harness (a
- * member's `factory run` of ai-review). One list for CI, local runs, validate-config, the installer and the status app.
+ * member's `zforge run` of ai-review). One list for CI, local runs, validate-config, the installer and the status app.
  */
 export function reviewerHarnesses(c: { agents: readonly Pick<AgentEntry, 'harness'>[]; localHarnesses: readonly Harness[] }): Harness[] {
   return [...new Set<Harness>([...c.agents.map((a) => a.harness), ...c.localHarnesses])];
@@ -60,7 +60,7 @@ export function ciReviewerHarness(c: { agents: readonly Pick<AgentEntry, 'harnes
 }
 
 /**
- * `aiReview.enabled` when factory.yaml does not set it (owner, 2026-12-19): on when every harness the reviewer would
+ * `aiReview.enabled` when zforge.yaml does not set it (owner, 2026-12-19): on when every harness the reviewer would
  * run on can run it (REVIEWER_HARNESSES), off when one cannot or there is none. An explicit value always wins.
  */
 export function aiReviewDefault(c: { agents: readonly Pick<AgentEntry, 'harness'>[]; localHarnesses: readonly Harness[] }): boolean {
@@ -99,7 +99,7 @@ const stackTools = z
   .strictObject({
     node: toolVersion
       // Not a version at all: the message above says so, not this one.
-      .refine((v) => !(Number(v.split('.')[0]) < MIN_NODE_TOOL), `the factory's own tools need Node ${MIN_NODE_TOOL} or later`)
+      .refine((v) => !(Number(v.split('.')[0]) < MIN_NODE_TOOL), `zforge's own tools need Node ${MIN_NODE_TOOL} or later`)
       .optional(),
     python: toolVersion.optional(),
     java: toolVersion.optional(),
@@ -164,7 +164,7 @@ export function filledFromModel(c: object): { agent: boolean; local: boolean } {
   return FILLED.get(c) ?? { agent: false, local: false };
 }
 
-export const factoryConfigSchema = z.strictObject({
+export const zforgeConfigSchema = z.strictObject({
   client: z.string().min(1),
   /** The single-agent form; `agents` is the other. Exactly one of the two must be given. */
   harness: harness.optional(),
@@ -172,11 +172,11 @@ export const factoryConfigSchema = z.strictObject({
   harnessVersion: exactVersion.optional(),
   /** The CI agent: at most one entry; empty only when localHarnesses names a harness (a local-only team). */
   agents: z.array(agentEntry).optional(),
-  /** Harnesses members may run locally (`factory run`); the install writes their files too. */
+  /** Harnesses members may run locally (`zforge run`); the install writes their files too. */
   localHarnesses: z.array(z.enum(LOCAL_HARNESS_IDS, { error: harnessError('must be an implemented harness: claude-code or copilot') })).default([]),
   /** The model every agent uses: it fills `agents[0].model` and `localModel` where they are not set. */
   model: modelId.optional(),
-  /** The model local runs use (`factory run --model` overrides it); default: `model`, else the harness's own default. */
+  /** The model local runs use (`zforge run --model` overrides it); default: `model`, else the harness's own default. */
   localModel: modelId.optional(),
   stack: z.strictObject({
     language: z.string().min(1),
@@ -201,8 +201,8 @@ export const factoryConfigSchema = z.strictObject({
      */
     baselineTests: z.boolean().default(true),
     /**
-     * The language tools the run and deploy jobs install (official setup actions, every cache off) before the
-     * factory's own steps. Absent: what the runner image has. Changing it needs a re-install.
+     * The language tools the run and deploy jobs install (official setup actions, every cache off) before
+     * zforge's own steps. Absent: what the runner image has. Changing it needs a re-install.
      */
     tools: stackTools.optional(),
   }),
@@ -256,9 +256,9 @@ export const factoryConfigSchema = z.strictObject({
   reviewers: z.array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/, 'must be a GitHub login')).default([]),
   telemetry: z.strictObject({ optIn: z.boolean().default(false) }).prefault({}),
   /**
-   * Item 8: the factory merges the default branch into a change's branch (never a rebase). auto (default): before the
+   * Item 8: zforge merges the default branch into a change's branch (never a rebase). auto (default): before the
    * plan, build or verify when the branch is behind, and at any stage when the protected paths differ. false: only a
-   * person's `/factory update` merges (the facts block still shows the base); differing protected paths stop with a comment.
+   * person's `/zforge update` merges (the facts block still shows the base); differing protected paths stop with a comment.
    */
   branchUpdate: z.strictObject({ auto: z.boolean().default(true) }).prefault({}),
   thirdParty: z.array(thirdPartyEntry).default([]),
@@ -288,14 +288,14 @@ export const factoryConfigSchema = z.strictObject({
       tickets: z.boolean().optional(),
       site: z.string().regex(JIRA_SITE_RE, 'must be a Jira Cloud host such as acme.atlassian.net (no https://, no path)').optional(),
       cloudId: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, 'must be a Jira Cloud id (a UUID)').optional(),
-      email: z.string().regex(/^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{1,63}$/, 'must be the e-mail address of the Jira account the factory uses').optional(),
+      email: z.string().regex(/^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{1,63}$/, 'must be the e-mail address of the Jira account zforge uses').optional(),
       people: z.record(z.string().regex(/^[A-Za-z0-9:_-]{1,128}$/, 'must be a Jira account id'), z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/, 'must be a GitHub login')).optional(),
       blocksLinkType: z.string().regex(/^[^\u0000-\u001f\u007f]{1,60}$/, 'must be the name of a Jira issue link type, 1 to 60 characters').optional(),
     })
     .optional(),
   /**
    * The AI pull-request reviewer. `enabled` absent: on where the harness can run it, else off (aiReviewDefault,
-   * resolved in the transform below, so FactoryConfig always carries a boolean). Values that validate-config checks
+   * resolved in the transform below, so ZforgeConfig always carries a boolean). Values that validate-config checks
    * (ready host, empty check, timeout) are accepted here and reported by validateConfigProblems so the message names
    * the field.
    */
@@ -434,9 +434,9 @@ export const factoryConfigSchema = z.strictObject({
 });
 
 export type ThirdPartyEntry = z.infer<typeof thirdPartyEntry>;
-export type FactoryConfig = z.infer<typeof factoryConfigSchema>;
+export type ZforgeConfig = z.infer<typeof zforgeConfigSchema>;
 
-/** True when factory.yaml configures a CI agent (`agents` is empty for a local-only team). */
-export function hasCiAgent(config: Pick<FactoryConfig, 'agents'>): boolean {
+/** True when zforge.yaml configures a CI agent (`agents` is empty for a local-only team). */
+export function hasCiAgent(config: Pick<ZforgeConfig, 'agents'>): boolean {
   return config.agents.length > 0;
 }

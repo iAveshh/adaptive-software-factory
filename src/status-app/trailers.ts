@@ -1,51 +1,51 @@
 import type { RunFacts } from '../gates/gates.js';
 
-/** One pull request commit, as the factory's evidence trailers describe it. */
+/** One pull request commit, as zforge's evidence trailers describe it. */
 export interface EvidenceCommit {
   sha: string;
   /** Committer date (ISO). */
   at: string;
   subject: string;
-  /** Files named by `Factory-Evidence-Changed:`; empty when there is no such trailer. */
+  /** Files named by `Zforge-Evidence-Changed:`; empty when there is no such trailer. */
   changed: string[];
-  /** The 64-hex `Factory-Verified-Code:` value; null for `none` or no trailer. */
+  /** The 64-hex `Zforge-Verified-Code:` value; null for `none` or no trailer. */
   verifiedCode: string | null;
-  /** The commit carries a `Factory-Verified-Code: ` line (any value), as the workflow tests it. */
+  /** The commit carries a `Zforge-Verified-Code: ` line (any value), as the workflow tests it. */
   verifiedTrailer: boolean;
-  /** A local run's evidence commit: a `Factory-Local-Run: ` line and no `Factory-Verified-Code` line, as the workflow tests it. */
+  /** A local run's evidence commit: a `Zforge-Local-Run: ` line and no `Zforge-Verified-Code` line, as the workflow tests it. */
   localRun: boolean;
 }
 
 type RawCommit = { sha: string; commit: { message: string; committer: { date: string } } };
 
-const EVIDENCE_SUBJECT = 'factory: evidence for';
+const EVIDENCE_SUBJECT = 'zforge: evidence for';
 
 /** The commits of `/pulls/{n}/commits`, in the order the API returns them (oldest first). */
 export function parseCommits(commits: RawCommit[]): EvidenceCommit[] {
   return commits.map((c) => {
     const lines = c.commit.message.split('\n');
-    const changedLine = lines.find((l) => l.startsWith('Factory-Evidence-Changed:'));
-    const verifiedLines = lines.filter((l) => l.startsWith('Factory-Verified-Code: '));
+    const changedLine = lines.find((l) => l.startsWith('Zforge-Evidence-Changed:'));
+    const verifiedLines = lines.filter((l) => l.startsWith('Zforge-Verified-Code: '));
     // As the workflow reads it: the last valid value wins; anything else means not verified.
-    const values = verifiedLines.map((l) => /^Factory-Verified-Code: ([0-9a-f]{64}|none)$/.exec(l)?.[1]).filter(Boolean);
+    const values = verifiedLines.map((l) => /^Zforge-Verified-Code: ([0-9a-f]{64}|none)$/.exec(l)?.[1]).filter(Boolean);
     const last = values[values.length - 1];
     return {
       sha: c.sha,
       at: c.commit.committer.date,
       subject: lines[0],
-      changed: changedLine ? changedLine.slice('Factory-Evidence-Changed:'.length).trim().split(/\s+/).filter(Boolean) : [],
+      changed: changedLine ? changedLine.slice('Zforge-Evidence-Changed:'.length).trim().split(/\s+/).filter(Boolean) : [],
       verifiedCode: last && last !== 'none' ? last : null,
       verifiedTrailer: verifiedLines.length > 0,
-      // As the workflow's local_pushed: a `Factory-Local-Run: ` line and no Factory-Verified-Code line (CI's own persist
+      // As the workflow's local_pushed: a `Zforge-Local-Run: ` line and no Zforge-Verified-Code line (CI's own persist
       // commits carry one).
-      localRun: lines.some((l) => l.startsWith('Factory-Local-Run: ')) && !lines.some((l) => l.startsWith('Factory-Verified-Code')),
+      localRun: lines.some((l) => l.startsWith('Zforge-Local-Run: ')) && !lines.some((l) => l.startsWith('Zforge-Verified-Code')),
     };
   });
 }
 
 /**
  * The commits that carry the head's code: the newest commit that is not an evidence commit and every commit after it
- * (all commits when there is no such commit). As the factory's review commits: an approval given on any other commit
+ * (all commits when there is no such commit). As zforge's review commits: an approval given on any other commit
  * is stale, because code was pushed after it.
  */
 export function currentCodeCommits(cs: EvidenceCommit[]): Set<string> {
@@ -56,7 +56,7 @@ export function currentCodeCommits(cs: EvidenceCommit[]): Set<string> {
   return new Set(cs.slice(from).map((c) => c.sha));
 }
 
-/** Every commit whose `Factory-Evidence-Changed:` lists `name`, oldest first. */
+/** Every commit whose `Zforge-Evidence-Changed:` lists `name`, oldest first. */
 export const commitsListing = (cs: EvidenceCommit[], name: string): EvidenceCommit[] =>
   cs.filter((c) => c.changed.includes(name)).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 
@@ -67,7 +67,7 @@ const newestChanging = (cs: EvidenceCommit[], name: string): EvidenceCommit | un
 const deciderIndex = (newestFirst: EvidenceCommit[]): number =>
   newestFirst.findIndex((c) => !c.subject.startsWith(EVIDENCE_SUBJECT) || c.verifiedTrailer);
 
-/** The CODE SIG the tip was verified at (the deciding commit's `Factory-Verified-Code:`); null when the tip is not verified. */
+/** The CODE SIG the tip was verified at (the deciding commit's `Zforge-Verified-Code:`); null when the tip is not verified. */
 export function verifiedCodeOf(cs: EvidenceCommit[]): string | null {
   const newestFirst = [...cs].reverse();
   const decider = deciderIndex(newestFirst);
@@ -79,9 +79,9 @@ const COMMITS_CAP = 250;
 const AGENT_STAGES: ReadonlySet<string> = new Set(['draft-spec', 'draft-plan', 'build', 'verify', 'ai-review', 'ai-fix', 'deploy']);
 
 /**
- * How many agent runs change `id` needed beyond one per stage, from its evidence commits (`factory: evidence for <id>
+ * How many agent runs change `id` needed beyond one per stage, from its evidence commits (`zforge: evidence for <id>
  * (<stage>)`, one per agent run): every repeat of a stage, and every fix run (`ai-fix`: the AI review's and a person's
- * `/factory fix`). Not agent runs: the factory's other records (ticket, baseline, decisions, stamps, updates), the
+ * `/zforge fix`). Not agent runs: zforge's other records (ticket, baseline, decisions, stamps, updates), the
  * deploy step's own commit (it names neither the cost nor the checkpoints, as the deploy agent's does) and the commits
  * CI makes when it checks a local run. A run that left no commit is not seen, so this is a lower bound. Null when it
  * cannot be told: no such commit, or a list GitHub may have cut.

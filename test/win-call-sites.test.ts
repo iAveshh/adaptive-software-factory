@@ -83,10 +83,10 @@ describe('on win32', () => {
 
   it('stopApp: passes the folder, port and start time to the Windows stop', () => {
     taskkill.mockReturnValue(true);
-    const snapshot = vi.spyOn(winTools, 'snapshot').mockReturnValue([{ pid: 100, ppid: 1, name: 'sh.exe', created: 40, commandLine: 'sh', executablePath: '' }, { pid: 777, ppid: 1, name: 'node.exe', created: 50, commandLine: 'node /t/factory-run-x-1/a.js', executablePath: '' }]);
+    const snapshot = vi.spyOn(winTools, 'snapshot').mockReturnValue([{ pid: 100, ppid: 1, name: 'sh.exe', created: 40, commandLine: 'sh', executablePath: '' }, { pid: 777, ppid: 1, name: 'node.exe', created: 50, commandLine: 'node /t/zforge-run-x-1/a.js', executablePath: '' }]);
     vi.spyOn(winTools, 'listeners').mockReturnValue([]);
     vi.spyOn(winTools, 'pause').mockImplementation(() => {});
-    const w = stopApp(100, 5000, { cwd: '/t/factory-run-x-1', ready: 'http://localhost:9/', startedAt: 10 });
+    const w = stopApp(100, 5000, { cwd: '/t/zforge-run-x-1', ready: 'http://localhost:9/', startedAt: 10 });
     expect(w).toContain('node.exe 777');
     expect(taskkill).toHaveBeenCalledWith(100, false);
     expect(taskkill).toHaveBeenCalledWith(777, false);
@@ -118,7 +118,7 @@ describe('on win32', () => {
 
   it('startApp: a start that fails stops the app with its folder and port, and prints what is left', async () => {
     taskkill.mockReturnValue(true);
-    const cwd = join(dir, 'factory-run-x-1');
+    const cwd = join(dir, 'zforge-run-x-1');
     const listeners = vi.spyOn(winTools, 'listeners').mockReturnValue([]);
     vi.spyOn(winTools, 'pause').mockImplementation(() => {});
     vi.spyOn(winTools, 'snapshot').mockImplementation(() => [{ pid: 100, ppid: 1, name: 'sh.exe', created: Date.now() + 500, commandLine: 'sh', executablePath: '' }, { pid: 777, ppid: 1, name: 'node.exe', created: Date.now() + 1000, commandLine: `node ${cwd}/a.js`, executablePath: '' }]);

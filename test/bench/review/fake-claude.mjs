@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A fake `claude` for the review bench's tests (design D6). It never reaches a model or the network.
-// FAKE_REVIEW names a JSON file: { findings, verdicts?, touch?, exit?, cost? }. It writes factory-work/review/findings.json
-// (or, for the second look, factory-work/review/data/second-look.json), prints one result line and appends to FAKE_LOG:
+// FAKE_REVIEW names a JSON file: { findings, verdicts?, touch?, exit?, cost? }. It writes zforge-work/review/findings.json
+// (or, for the second look, zforge-work/review/data/second-look.json), prints one result line and appends to FAKE_LOG:
 // its argv, the NAMES of its environment variables and the value of its PATH (no other value). Test hooks: `watch`,
 // `orphanMark`, `hang`, `staleVerdicts` (left in data/ by the first run).
 import { spawn } from 'node:child_process';
@@ -26,26 +26,26 @@ if (spec.hang === true) await new Promise(() => setInterval(() => {}, 1000));
 
 if (secondLook) {
   if (spec.verdicts !== undefined && spec.verdicts !== null) {
-    mkdirSync('factory-work/review/data', { recursive: true });
-    writeFileSync('factory-work/review/data/second-look.json', JSON.stringify(spec.verdicts));
+    mkdirSync('zforge-work/review/data', { recursive: true });
+    writeFileSync('zforge-work/review/data/second-look.json', JSON.stringify(spec.verdicts));
   }
 } else {
   if (spec.findings !== undefined && spec.findings !== null) {
-    mkdirSync('factory-work/review', { recursive: true });
-    writeFileSync('factory-work/review/findings.json', JSON.stringify(spec.findings));
+    mkdirSync('zforge-work/review', { recursive: true });
+    writeFileSync('zforge-work/review/findings.json', JSON.stringify(spec.findings));
     // `padBytes`: trailing spaces after the JSON (a findings file of any size; still valid JSON).
-    if (typeof spec.padBytes === 'number') appendFileSync('factory-work/review/findings.json', ' '.repeat(spec.padBytes));
+    if (typeof spec.padBytes === 'number') appendFileSync('zforge-work/review/findings.json', ' '.repeat(spec.padBytes));
   }
   if (spec.staleVerdicts !== undefined && spec.staleVerdicts !== null) {
-    mkdirSync('factory-work/review/data', { recursive: true });
-    writeFileSync('factory-work/review/data/second-look.json', JSON.stringify(spec.staleVerdicts));
+    mkdirSync('zforge-work/review/data', { recursive: true });
+    writeFileSync('zforge-work/review/data/second-look.json', JSON.stringify(spec.staleVerdicts));
   }
   if (typeof spec.touch === 'string') appendFileSync(spec.touch, '\n// touched\n');
 }
 
 // `stderr`: text written on stderr (an auth error, say); `subtype` and `isError` override the result's fields.
 if (typeof spec.stderr === 'string') process.stderr.write(spec.stderr);
-// As the real CLI does for `--output-format stream-json --verbose` (the factory's local runs): one JSON object per line, an
+// As the real CLI does for `--output-format stream-json --verbose` (zforge's local runs): one JSON object per line, an
 // init line and an assistant line before the result line. `--output-format json` prints the result object alone.
 // `noResult` leaves the result line out (a run that was killed, or a stream that ends early).
 const streamed = args.includes('stream-json');

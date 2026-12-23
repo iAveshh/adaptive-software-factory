@@ -35,27 +35,27 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     expect(stopped.rc, stopped.out).not.toBe(0);
     expect(p.gh()['pr']).toBeFalsy();
     expect(p.gh()['comments']).toEqual([]);
-    expect(p.gh()['issueComments']).toEqual([expect.stringMatching(/^<!-- factory:stopped -->\nFactory run failed at stage draft-spec/)]);
+    expect(p.gh()['issueComments']).toEqual([expect.stringMatching(/^<!-- zforge:stopped -->\nZforge run failed at stage draft-spec/)]);
     // A failure with no reason of its own (the trap's fallback) is posted there too.
     const p2 = pipeline('noprtrap');
     const failed = p2.job('run', ISSUE, {}, costFails);
     expect(failed.rc, failed.out).not.toBe(0);
-    expect(p2.gh()['issueComments']).toEqual([expect.stringMatching(/^<!-- factory:stopped -->\n/)]);
+    expect(p2.gh()['issueComments']).toEqual([expect.stringMatching(/^<!-- zforge:stopped -->\n/)]);
   });
   it('a revocation stop before the pull request exists (rewind FAILED) is posted on the ticket issue', () => {
     const p = pipeline('noprrevoke');
     const r = p.job('run', ISSUE, {}, (x) => {
       const viol = '  if [ "$viol" -eq 0 ]; then\n    return $soft';
-      const rw = '  if rewind; then\n    comment "Factory stopped: the agent modified';
+      const rw = '  if rewind; then\n    comment "Zforge stopped: the agent modified';
       expect(x).toContain(viol);
       expect(x).toContain(rw);
-      return x.replace(viol, `  viol=1\n${viol}`).replace(rw, '  if false; then\n    comment "Factory stopped: the agent modified');
+      return x.replace(viol, `  viol=1\n${viol}`).replace(rw, '  if false; then\n    comment "Zforge stopped: the agent modified');
     });
     expect(r.rc, r.out).not.toBe(0);
     expect(p.gh()['pr']).toBeFalsy();
     const c = p.gh()['issueComments'] as string[];
     expect(c).toHaveLength(1);
-    expect(c[0]).toMatch(/^<!-- factory:stopped -->\n<!-- factory:revoke-approvals -->\nFactory stopped: the agent modified protected files or git state and the automatic rewind FAILED/);
+    expect(c[0]).toMatch(/^<!-- zforge:stopped -->\n<!-- zforge:revoke-approvals -->\nZforge stopped: the agent modified protected files or git state and the automatic rewind FAILED/);
   });
   // Seen on a real run: the build agent ran out of credit, the trusted tests passed on the untouched code, and the
   // next run went to verify with nothing built.
@@ -102,7 +102,7 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     const p = pipeline('modelchange');
     const main = join(p.dir, 'main');
     sh(p.dir, `git clone -q "${p.origin}" "${main}"`);
-    const push = (edit: string): string => sh(main, `git config user.email h@h && git config user.name human && sed -i '${edit}' factory.yaml && git commit -qam model && git push -q origin main`);
+    const push = (edit: string): string => sh(main, `git config user.email h@h && git config user.name human && sed -i '${edit}' zforge.yaml && git commit -qam model && git push -q origin main`);
     const used = (stage: string): string[] => [...readFileSync(`${p.log}.prompt-${stage}`, 'utf8').matchAll(/--model (\S+)/g)].map((m) => m[1]!);
     push('s/^harness: claude-code$/agents:\\n  - harness: claude-code\\n    auth: anthropic-key\\n    model: claude-first/');
     const j1 = p.job('run', ISSUE);
@@ -115,13 +115,13 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     expect(used('draft-plan')).toEqual(['claude-second']);
     expect(JSON.parse(p.remoteFile(`${EV}/cost.json`))).toEqual({ costUsd: 0.0246, runs: [{ stage: 'draft-spec', model: 'claude-first', costUsd: 0.0123 }, { stage: 'draft-plan', model: 'claude-second', costUsd: 0.0123 }] });
   });
-  it('the ticket and drafts live in factory-work/, which is gone after the agent and never committed', () => {
+  it('the ticket and drafts live in zforge-work/, which is gone after the agent and never committed', () => {
     const p = pipeline('work');
     const r = p.job('run', ISSUE);
     expect(r.rc, r.out).toBe(0);
-    expect(existsSync(join(r.ws, 'factory-work'))).toBe(false);
+    expect(existsSync(join(r.ws, 'zforge-work'))).toBe(false);
     expect(p.remoteFile(`${EV}/spec.md`)).toContain('# Spec');
-    expect(sh(p.dir, `git --git-dir="${p.origin}" ls-tree -r --name-only refs/heads/factory/issue-1`)).not.toContain('factory-work');
+    expect(sh(p.dir, `git --git-dir="${p.origin}" ls-tree -r --name-only refs/heads/zforge/issue-1`)).not.toContain('zforge-work');
   });
   it('every agent run is given the files the change touches, so files already on the default branch are not mistaken for it', () => {
     const p = pipeline('changed');
@@ -139,7 +139,7 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     for (const stage of ['verify', 'deploy']) {
       expect(list(stage), stage).toContain('src/feature.js');
       expect(list(stage), stage).not.toContain('package.json');
-      expect(list(stage).filter((f) => f.startsWith('factory-evidence/')), stage).toEqual([]);
+      expect(list(stage).filter((f) => f.startsWith('zforge-evidence/')), stage).toEqual([]);
     }
   });
   it('pre-deploy recorded at verify: no agent and no commit before the deploy; a second queued deploy job ends quietly', () => {
@@ -156,7 +156,7 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     expect(dep.rc, dep.out).toBe(0);
     expect(readFileSync(p.log, 'utf8')).not.toContain('claude stage=deploy');
     // The only commit after the approval is the record of the deploy itself.
-    expect(sh(p.dir, `git --git-dir="${p.origin}" log --format=%s ${approved}..${p.tip()}`).trim()).toBe('factory: evidence for issue-1 (deploy)');
+    expect(sh(p.dir, `git --git-dir="${p.origin}" log --format=%s ${approved}..${p.tip()}`).trim()).toBe('zforge: evidence for issue-1 (deploy)');
     expect(JSON.parse(p.remoteFile(`${EV}/deploy.json`)!)).toMatchObject({ success: true, commit: approved });
     const [tip, before] = [p.tip(), readFileSync(p.log, 'utf8').split('pr comment').length];
     const again = p.job('deploy', LABELED);
@@ -185,16 +185,16 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     expect(dep.rc, dep.out).toBe(0);
     expect(readFileSync(p.log, 'utf8')).toContain('claude stage=deploy');
   });
-  it('what the agent does to factory-work/ cannot reach outside it, or keep it alive', () => {
+  it('what the agent does to zforge-work/ cannot reach outside it, or keep it alive', () => {
     for (const knob of ['AGENT_LINK_WORK', 'AGENT_LOCK_WORK']) {
       const p = pipeline(knob.toLowerCase());
       const r = p.job('run', ISSUE, { [knob]: '1' });
       expect(r.rc, r.out).toBe(0);
-      expect(existsSync(join(r.ws, 'factory-work')), knob).toBe(false);
+      expect(existsSync(join(r.ws, 'zforge-work')), knob).toBe(false);
       if (knob === 'AGENT_LINK_WORK') expect(readFileSync(join(p.dir, 'precious/keep'), 'utf8')).toBe('keep\n');
     }
   });
-  it('a factory-work/ that git tracks stops the run before the next agent call', () => {
+  it('a zforge-work/ that git tracks stops the run before the next agent call', () => {
     const p = pipeline('tracked');
     expect(p.job('run', ISSUE).rc).toBe(0);
     p.approve('spec');
@@ -202,14 +202,14 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     p.approve('plan');
     const j = p.job('run', LABELED, { AGENT_COMMIT_WORK: '1' });
     expect(j.rc, j.out).not.toBe(0);
-    expect(j.out).toContain('factory-work/ is tracked by git');
+    expect(j.out).toContain('zforge-work/ is tracked by git');
     expect(readFileSync(p.log, 'utf8')).not.toContain('claude stage=verify');
   });
   it('a verified pr.md without a line for AC2 keeps the change at verify (docStandard 2)', () => {
     const p = pipeline('noac2');
     const j3 = toVerified(p, { AGENT_DROP_AC2: '1' });
     expect(j3.out).toContain('stage verify');
-    expect(j3.out).toContain('Factory stopped: stage verify did not advance after a run.');
+    expect(j3.out).toContain('Zforge stopped: stage verify did not advance after a run.');
     expect(j3.stage, j3.out).not.toBe('deploy');
     expect(p.remoteFile(`${EV}/pr.md`)).toContain('- AC1: ');
     expect(p.remoteFile(`${EV}/pr.md`)).not.toContain('- AC2: ');
@@ -222,7 +222,7 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     // A3: the evidence reached the remote through the trusted persist commit, and the workflow opened the PR.
     expect(p.remoteFile(`${EV}/spec.md`)).toContain('# Spec');
     expect(JSON.parse(p.remoteFile(`${EV}/cost.json`))).toEqual({ costUsd: 0.0123, runs: [{ stage: 'draft-spec', model: null, costUsd: 0.0123 }] });
-    expect(sh(p.dir, `git --git-dir="${p.origin}" log -1 --format='%an %s' refs/heads/factory/issue-1`)).toBe('factory-bot factory: evidence for issue-1 (draft-spec)');
+    expect(sh(p.dir, `git --git-dir="${p.origin}" log -1 --format='%an %s' refs/heads/zforge/issue-1`)).toBe('zforge-bot zforge: evidence for issue-1 (draft-spec)');
     expect(p.gh()['pr']).toBe(5);
     // The workflow set the title and body from pr.md and what it measured itself.
     expect(p.gh()['prTitle']).toBe('Add a thing (issue-1)');
@@ -253,7 +253,7 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     // The trusted runs (HOME is run-tests' fresh dir); the agent's own `npm test` runs with the agent's env.
     const dumps = sh(p.dir, 'ls test-env-*.json 2>/dev/null || true').split('\n').filter(Boolean)
       .map((d) => JSON.parse(readFileSync(join(p.dir, d), 'utf8')) as Record<string, string>)
-      .filter((e) => (e['HOME'] ?? '').includes('factory-tests-'));
+      .filter((e) => (e['HOME'] ?? '').includes('zforge-tests-'));
     expect(dumps.length).toBe(2); // after build and after verify
     expect(existsSync(join(p.dir, 'SAW_EVIDENCE_TESTS'))).toBe(false);
     for (const env of dumps) {
@@ -271,13 +271,13 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     const rec = JSON.parse(p.remoteFile(`${EV}/deploy.json`));
     expect(rec.success).toBe(true);
     // B: deploy.json records the commit that was deployed: the remote tip before deploy.json was persisted.
-    expect(rec.commit).toBe(sh(p.dir, `git --git-dir="${p.origin}" rev-parse refs/heads/factory/issue-1~1`));
+    expect(rec.commit).toBe(sh(p.dir, `git --git-dir="${p.origin}" rev-parse refs/heads/zforge/issue-1~1`));
     expect(rec.output).not.toContain('dep-secret-value');
 
     // Acceptance on a fresh clone of the remote branch.
     const check = join(p.dir, 'check');
-    sh(p.dir, `git clone -q -b factory/issue-1 "${p.origin}" check`);
-    const results = checkAcceptance({ folder: join(check, EV), config: loadConfig(join(check, 'factory.yaml')) });
+    sh(p.dir, `git clone -q -b zforge/issue-1 "${p.origin}" check`);
+    const results = checkAcceptance({ folder: join(check, EV), config: loadConfig(join(check, 'zforge.yaml')) });
     expect(results.filter((r) => !r.ok), JSON.stringify(results, null, 1)).toEqual([]);
 
     // A re-triggered run after the deploy is done.

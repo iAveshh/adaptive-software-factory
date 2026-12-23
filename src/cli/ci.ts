@@ -18,15 +18,15 @@ export interface CiDeps {
 }
 
 /**
- * 1 to 50 comma-separated 40-hex commit ids, newest first. A commit the factory made is written `<sha>:f` (a failed check
+ * 1 to 50 comma-separated 40-hex commit ids, newest first. A commit zforge made is written `<sha>:f` (a failed check
  * is cleared only by a report on a commit that is not one of these).
  */
 export function parseCommits(text: string, flag = 'commits'): CiCommit[] {
   const list = text.split(',').map((x) => x.trim()).filter(Boolean);
   if (list.length === 0 || list.length > 50 || list.some((x) => !/^[0-9a-f]{40}(:f)?$/.test(x))) {
-    throw new UsageError(`--${flag} must be 1 to 50 comma-separated 40-hex commit SHAs (a factory commit as <sha>:f)`);
+    throw new UsageError(`--${flag} must be 1 to 50 comma-separated 40-hex commit SHAs (a zforge commit as <sha>:f)`);
   }
-  return list.map((x) => ({ sha: x.slice(0, 40), ...(x.endsWith(':f') ? { factory: true } : {}) }));
+  return list.map((x) => ({ sha: x.slice(0, 40), ...(x.endsWith(':f') ? { zforge: true } : {}) }));
 }
 
 function seconds(v: Record<string, unknown>, name: string, def?: number): number {

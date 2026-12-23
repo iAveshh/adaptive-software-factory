@@ -8,11 +8,11 @@ import { GOOD_PR, GOOD_SPEC } from './helpers/docs.js';
 let CLI: string;
 let bundleDir: string;
 let stateDir: string;
-const FIXTURE = resolve('test/fixtures/factory.valid.yaml');
+const FIXTURE = resolve('test/fixtures/zforge.valid.yaml');
 let dir: string;
 
 function run(args: string[], opts: { env?: Record<string, string | undefined>; input?: string } = {}) {
-  const env: Record<string, string | undefined> = { ...process.env, FACTORY_STATE_DIR: stateDir, ...opts.env };
+  const env: Record<string, string | undefined> = { ...process.env, ZFORGE_STATE_DIR: stateDir, ...opts.env };
   for (const k of Object.keys(env)) if (env[k] === undefined) delete env[k];
   const r = spawnSync(process.execPath, [CLI, ...args], {
     cwd: dir,
@@ -23,37 +23,37 @@ function run(args: string[], opts: { env?: Record<string, string | undefined>; i
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
 beforeAll(() => {
-  bundleDir = mkdtempSync(join(tmpdir(), 'factory-hookbundle-'));
-  CLI = join(bundleDir, 'factory.mjs');
+  bundleDir = mkdtempSync(join(tmpdir(), 'zforge-hookbundle-'));
+  CLI = join(bundleDir, 'zforge.mjs');
   const r = spawnSync(process.execPath, ['scripts/bundle.mjs', CLI], { encoding: 'utf8' });
   if (r.status !== 0) throw new Error(`bundle failed: ${r.stderr}`);
 }, 120_000);
 afterAll(() => rmSync(bundleDir, { recursive: true, force: true }));
 beforeEach(() => {
-  stateDir = mkdtempSync(join(tmpdir(), 'factory-state-'));
-  dir = mkdtempSync(join(tmpdir(), 'factory-hook-'));
-  copyFileSync(FIXTURE, join(dir, 'factory.yaml'));
+  stateDir = mkdtempSync(join(tmpdir(), 'zforge-state-'));
+  dir = mkdtempSync(join(tmpdir(), 'zforge-hook-'));
+  copyFileSync(FIXTURE, join(dir, 'zforge.yaml'));
 });
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
   rmSync(stateDir, { recursive: true, force: true });
 });
 
-const meta = (id: string) => join(dir, 'factory-evidence', id, 'meta.json');
+const meta = (id: string) => join(dir, 'zforge-evidence', id, 'meta.json');
 const init = (id: string, tier = 'low') => expect(run(['evidence', 'init', '--change', id, '--tier', tier]).code).toBe(0);
 const ckpt = (id: string, c: string) =>
   expect(run(['checkpoint', 'record', '--change', id, '--id', c, '--source', 'reviewer-subagent', '--summary', 's']).code).toBe(0);
 const hook = (sub: 'stop' | 'pre-deploy', stage: string | undefined, json: unknown, extra: Record<string, string | undefined> = {}) =>
   run(['hook', sub], {
     input: typeof json === 'string' ? json : JSON.stringify(json),
-    env: { FACTORY_CHANGE_ID: 'c1', FACTORY_STAGE: stage, ...extra },
+    env: { ZFORGE_CHANGE_ID: 'c1', ZFORGE_STAGE: stage, ...extra },
   });
-const DEPLOY = 'node .factory/factory.mjs deploy --change c1';
+const DEPLOY = 'node .zforge/zforge.mjs deploy --change c1';
 const bash = (command: string) => ({ tool_name: 'Bash', tool_input: { command } });
 
 describe('hook stop', () => {
-  it('allows when FACTORY_CHANGE_ID is unset, even with garbage stdin', () => {
-    const r = run(['hook', 'stop'], { input: 'not json', env: { FACTORY_CHANGE_ID: undefined, FACTORY_STAGE: 'verify' } });
+  it('allows when ZFORGE_CHANGE_ID is unset, even with garbage stdin', () => {
+    const r = run(['hook', 'stop'], { input: 'not json', env: { ZFORGE_CHANGE_ID: undefined, ZFORGE_STAGE: 'verify' } });
     expect(r.code).toBe(0);
   });
 
@@ -104,8 +104,8 @@ describe('hook stop', () => {
     expect(hook('stop', 'draft-spec', {}).code).toBe(2);
   });
 
-  const evDir = () => join(dir, 'factory-evidence', 'c1');
-  const counter = (stage: string) => join(stateDir, 'factory-stop-blocks', 'c1', stage);
+  const evDir = () => join(dir, 'zforge-evidence', 'c1');
+  const counter = (stage: string) => join(stateDir, 'zforge-stop-blocks', 'c1', stage);
 
   it('allows the third attempt after two blocks; counter lives outside the evidence folder', () => {
     init('c1');
@@ -166,13 +166,13 @@ describe('hook stop', () => {
 });
 
 describe('hook pre-deploy', () => {
-  it('allows when FACTORY_CHANGE_ID is unset', () => {
-    expect(run(['hook', 'pre-deploy'], { input: JSON.stringify(bash(DEPLOY)), env: { FACTORY_CHANGE_ID: undefined } }).code).toBe(0);
+  it('allows when ZFORGE_CHANGE_ID is unset', () => {
+    expect(run(['hook', 'pre-deploy'], { input: JSON.stringify(bash(DEPLOY)), env: { ZFORGE_CHANGE_ID: undefined } }).code).toBe(0);
   });
 
   it('allows non-deploy Bash commands', () => {
     init('c1');
-    for (const c of ['ls -la', 'git status', 'node .factory/factory.mjs classify --paths a', 'echo deploy', 'node .factory/factory.mjs deployx', 'node .factory/factory.mjs evidence verify --change c1']) {
+    for (const c of ['ls -la', 'git status', 'node .zforge/zforge.mjs classify --paths a', 'echo deploy', 'node .zforge/zforge.mjs deployx', 'node .zforge/zforge.mjs evidence verify --change c1']) {
       expect(hook('pre-deploy', 'deploy', bash(c)).code, c).toBe(0);
     }
     expect(hook('pre-deploy', 'deploy', { tool_name: 'Bash', tool_input: {} }).code).toBe(0);
@@ -197,21 +197,21 @@ describe('hook pre-deploy', () => {
     ['subshell', `(${DEPLOY})`],
     ['$()', `echo $(${DEPLOY})`],
     ['backticks', `echo \`${DEPLOY}\``],
-    ['xargs', `echo c1 | xargs node .factory/factory.mjs deploy --change`],
-    ['extra spaces', `node    .factory/factory.mjs   deploy  --change c1`],
-    ['-- separator', 'node -- .factory/factory.mjs deploy --change c1'],
-    ['node flags', 'node --no-warnings .factory/factory.mjs deploy --change c1'],
-    ['quoted $PWD path', 'node "$PWD/.factory/factory.mjs" deploy --change c1'],
-    ['single-quoted path', "node '.factory/factory.mjs' deploy --change c1"],
-    ['direct ./ shebang', './.factory/factory.mjs deploy --change c1'],
-    ['direct no ./', '.factory/factory.mjs deploy --change c1'],
-    ['absolute path', 'node /work/repo/.factory/factory.mjs deploy --change c1'],
-    ['dist bundle', 'node dist/factory.mjs deploy --change c1'],
-    ['factory bin', 'factory deploy --change c1'],
-    ['variable indirection', 'F=.factory/factory.mjs; node $F deploy --change c1'],
-    ['braced variable', 'F=.factory/factory.mjs && node ${F} deploy'],
-    ['bash -c with flags', `bash -lc 'node --no-warnings .factory/factory.mjs deploy'`],
-    ['deploy + factory words', 'npx run-factory-thing deploy'],
+    ['xargs', `echo c1 | xargs node .zforge/zforge.mjs deploy --change`],
+    ['extra spaces', `node    .zforge/zforge.mjs   deploy  --change c1`],
+    ['-- separator', 'node -- .zforge/zforge.mjs deploy --change c1'],
+    ['node flags', 'node --no-warnings .zforge/zforge.mjs deploy --change c1'],
+    ['quoted $PWD path', 'node "$PWD/.zforge/zforge.mjs" deploy --change c1'],
+    ['single-quoted path', "node '.zforge/zforge.mjs' deploy --change c1"],
+    ['direct ./ shebang', './.zforge/zforge.mjs deploy --change c1'],
+    ['direct no ./', '.zforge/zforge.mjs deploy --change c1'],
+    ['absolute path', 'node /work/repo/.zforge/zforge.mjs deploy --change c1'],
+    ['dist bundle', 'node dist/zforge.mjs deploy --change c1'],
+    ['zforge bin', 'zforge deploy --change c1'],
+    ['variable indirection', 'F=.zforge/zforge.mjs; node $F deploy --change c1'],
+    ['braced variable', 'F=.zforge/zforge.mjs && node ${F} deploy'],
+    ['bash -c with flags', `bash -lc 'node --no-warnings .zforge/zforge.mjs deploy'`],
+    ['deploy + zforge words', 'npx run-zforge-thing deploy'],
   ] as const) {
     it(`treats a deploy embedded via ${name} as a deploy`, () => {
       init('c1');
@@ -224,7 +224,7 @@ describe('hook pre-deploy', () => {
     for (const [n, c] of [['spec.md', GOOD_SPEC], ['pr.md', GOOD_PR], ['plan.md', 'p'], ['test-output.txt', 't'], ['review.md', 'r'], ['cost.json', '{"costUsd":1}']]) {
       expect(run(['evidence', 'write', '--change', 'c1', '--name', n], { input: c }).code).toBe(0);
     }
-    writeFileSync(join(dir, 'factory-evidence', 'c1', 'test-result.json'), '{"exitCode":0}');
+    writeFileSync(join(dir, 'zforge-evidence', 'c1', 'test-result.json'), '{"exitCode":0}');
     for (const c of ['pre-design', 'pre-done', 'pre-deploy']) ckpt('c1', c);
     expect(hook('pre-deploy', 'deploy', bash(DEPLOY)).code).toBe(0);
   });
@@ -246,6 +246,6 @@ describe('evidence write / checkpoint record require an initialised change', () 
     const c = run(['checkpoint', 'record', '--change', 'nope', '--id', 'pre-design', '--source', 'reviewer-subagent', '--summary', 's']);
     expect(c.code).toBe(1);
     expect(c.err).toContain('change not initialised: run evidence init');
-    expect(existsSync(join(dir, 'factory-evidence', 'nope'))).toBe(false);
+    expect(existsSync(join(dir, 'zforge-evidence', 'nope'))).toBe(false);
   });
 });

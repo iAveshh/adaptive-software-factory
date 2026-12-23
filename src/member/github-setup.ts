@@ -1,10 +1,10 @@
-// The GitHub settings a project needs for `factory setup`: what is missing, and making it. It only adds: what is
+// The GitHub settings a project needs for `zforge setup`: what is missing, and making it. It only adds: what is
 // there is never changed or deleted. A secret's value goes from the member's terminal to gh, never through here.
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FullRunner, OnTerminal } from '../cli/runner.js';
 import { cut, needs, plain, type Need } from '../cli/settings.js';
-import type { FactoryConfig } from '../config/schema.js';
+import type { ZforgeConfig } from '../config/schema.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { GhCliClient } from '../github/client.js';
 import { ProjectError, type Project, type Runner } from './project.js';
@@ -52,12 +52,12 @@ class Unread extends Error {}
 const MAX_REVIEWERS = 6;
 const ORDER: Change['kind'][] = ['environment', 'label', 'actions', 'rule', 'secret'];
 const COLORS: Record<string, [color: string, description: string]> = {
-  factory: ['1d76db', 'The factory works on this'],
-  'factory:spec-approved': ['0e8a16', 'The spec is approved'],
-  'factory:plan-approved': ['0e8a16', 'The plan is approved'],
-  'factory:deploy-approved': ['0e8a16', 'The deploy is approved'],
-  'factory:local': ['5319e7', 'Built on a member\'s computer'],
-  'factory:ai-review-override': ['b60205', 'A person accepts the AI review as it is'],
+  zforge: ['1d76db', 'zforge works on this'],
+  'zforge:spec-approved': ['0e8a16', 'The spec is approved'],
+  'zforge:plan-approved': ['0e8a16', 'The plan is approved'],
+  'zforge:deploy-approved': ['0e8a16', 'The deploy is approved'],
+  'zforge:local': ['5319e7', 'Built on a member\'s computer'],
+  'zforge:ai-review-override': ['b60205', 'A person accepts the AI review as it is'],
 };
 const NO_PLAN = "the repository's GitHub plan does not offer one for private repositories";
 
@@ -68,7 +68,7 @@ interface ErrorBody { status?: unknown; message?: unknown; errors?: { code?: unk
 
 /** `gh api -X <method> <path>` with `body` from a private file; undefined when GitHub took it. */
 async function send(run: FullRunner, method: 'PUT' | 'POST', path: string, body: unknown): Promise<Refusal | undefined> {
-  const { dir, remove } = tempFolder('factory-api-');
+  const { dir, remove } = tempFolder('zforge-api-');
   try {
     const file = join(dir, 'input.json');
     writeFileSync(file, JSON.stringify(body), { mode: 0o600, flag: 'wx' });
@@ -103,7 +103,7 @@ async function read(run: Runner, path: string, ...flags: string[]): Promise<unkn
 }
 
 function labelChange(repo: string, name: string): Change {
-  const [color, description] = COLORS[name] ?? ['ededed', 'Used by the factory'];
+  const [color, description] = COLORS[name] ?? ['ededed', 'Used by zforge'];
   return {
     kind: 'label',
     what: `label ${name}`,
@@ -146,7 +146,7 @@ function environmentChange(repo: string, name: string, reviewers: string[], secr
       const ids: { type: 'User'; id: number }[] = [];
       for (const login of logins) {
         const user = await read(run, `users/${login}`) as { id?: unknown; type?: unknown } | undefined;
-        if (typeof user?.id !== 'number' || user.type !== 'User') throw new Error(`could not read a person with the login ${login} on GitHub: check reviewers in factory.yaml`);
+        if (typeof user?.id !== 'number' || user.type !== 'User') throw new Error(`could not read a person with the login ${login} on GitHub: check reviewers in zforge.yaml`);
         ids.push({ type: 'User', id: user.id });
       }
       // Right before the write: PUT replaces the reviewers of an environment that is there.
@@ -224,7 +224,7 @@ function ruleChange(repo: string, branch: string, writers: number, owner: { ask:
         name,
         target: 'branch',
         enforcement: 'active',
-        // The default branch only: the factory pushes to factory/* freely. No bypass list.
+        // The default branch only: zforge pushes to zforge/* freely. No bypass list.
         conditions: { ref_name: { include: ['~DEFAULT_BRANCH'], exclude: [] } },
         rules: [
           { type: 'deletion' },
@@ -248,7 +248,7 @@ function ruleChange(repo: string, branch: string, writers: number, owner: { ask:
   };
 }
 
-export const ruleName = (branch: string): string => `factory: protect ${plain(branch)}`;
+export const ruleName = (branch: string): string => `zforge: protect ${plain(branch)}`;
 
 /** Whether a rule of setup's name is there, on or off; undefined when the rules cannot be read. */
 export async function ownRule(run: Runner, repo: string, branch: string): Promise<boolean | undefined> {
@@ -265,7 +265,7 @@ async function writers(run: FullRunner, repo: string): Promise<number | undefine
   return count === 0 ? undefined : count;
 }
 
-async function lookAtRule(p: Project, cfg: FactoryConfig, run: FullRunner, gh: GhCliClient, owner: string | undefined, out: Look): Promise<void> {
+async function lookAtRule(p: Project, cfg: ZforgeConfig, run: FullRunner, gh: GhCliClient, owner: string | undefined, out: Look): Promise<void> {
   const branch = p.defaultBranch;
   const link = `https://github.com/${p.repo}/settings/rules`;
   const unknown = (): void => void out.unknown.push(`a rule that requires a pull request on ${plain(branch)}  ->  ${link}`);
@@ -290,10 +290,10 @@ async function lookAtRule(p: Project, cfg: FactoryConfig, run: FullRunner, gh: G
 }
 
 /**
- * What this factory.yaml needs and GitHub lacks. Only GET requests. `rule`: also look at the branch rule. `owner`: who
- * owns the factory's files; a team with two or more members makes the new rule ask for a code owner.
+ * What this zforge.yaml needs and GitHub lacks. Only GET requests. `rule`: also look at the branch rule. `owner`: who
+ * owns zforge's files; a team with two or more members makes the new rule ask for a code owner.
  */
-export async function look(p: Project, cfg: FactoryConfig, run: FullRunner, o: { rule: boolean; owner?: string }): Promise<Look> {
+export async function look(p: Project, cfg: ZforgeConfig, run: FullRunner, o: { rule: boolean; owner?: string }): Promise<Look> {
   const gh = new GhCliClient(run, p.repo);
   const repository = await gh.repository();
   if (repository === null) throw new ProjectError(`could not read ${p.repo} with gh`);
@@ -314,12 +314,12 @@ export async function look(p: Project, cfg: FactoryConfig, run: FullRunner, o: {
     } else if (need.kind === 'label') {
       // A note: the label is there in another case. It is not renamed.
       if (note === undefined) out.changes.push(labelChange(p.repo, need.name));
-      else out.differs.push({ what: `${need.what} is there in another case, which the factory does not accept: rename it to ${need.name}`, link: `https://github.com/${p.repo}/labels`, ...(need.optional === true ? {} : { stops: 'rename the label' }) });
+      else out.differs.push({ what: `${need.what} is there in another case, which zforge does not accept: rename it to ${need.name}`, link: `https://github.com/${p.repo}/labels`, ...(need.optional === true ? {} : { stops: 'rename the label' }) });
     } else if (need.kind === 'actions') {
       out.changes.push(actionsChange(p.repo, repository.organisation));
     } else if (need.kind === 'environment') {
       if ((await gh.environmentState(need.name)).state === 'ok') out.differs.push({ what: `${need.what} has no required reviewers, so every deploy is refused`, link: environments, stops: 'add required reviewers to the environment' });
-      else if (cfg.reviewers.length === 0) out.differs.push({ what: `${need.what} needs required reviewers, and factory.yaml names none in reviewers`, link: environments, stops: 'name reviewers in factory.yaml' });
+      else if (cfg.reviewers.length === 0) out.differs.push({ what: `${need.what} needs required reviewers, and zforge.yaml names none in reviewers`, link: environments, stops: 'name reviewers in zforge.yaml' });
       else out.changes.push(environmentChange(p.repo, need.name, cfg.reviewers));
     } else {
       out.changes.push(secretChange(p.repo, need));

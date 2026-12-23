@@ -10,8 +10,8 @@ export const CRITERIA_UNVERIFIED_ID = 'criteria-unverified';
 export const CRITERIA_UNMET_ID = 'criteria-unmet';
 
 /**
- * Findings that mean CI may have lost the reviewer's `criteria` list: the check is held while one is an open high. The
- * factory's own are always open highs; the same id written by the reviewer with another severity holds nothing.
+ * Findings that mean CI may have lost the reviewer's `criteria` list: the check is held while one is an open high.
+ * zforge's own are always open highs; the same id written by the reviewer with another severity holds nothing.
  */
 export const HOLD_CRITERIA_IDS: readonly string[] = ['e2e-app-start', 'e2e-port-in-use', 'e2e-install-failed', 'reviewer-changed-files'];
 
@@ -92,7 +92,7 @@ export function applyCriteriaFindings<T extends { findings: Finding[]; bodyOnly:
     const parts = [`The spec lists ${count}.`];
     // The instruction comes before the reasons, so the body cap can never cut it.
     if (couldNot.length > 0) {
-      parts.push('A criterion the reviewer could not check keeps the change from green until a person decides: a person checks it and adds the label factory:ai-review-override to accept the review, or makes it checkable and comments /factory to run the reviewer again.');
+      parts.push('A criterion the reviewer could not check keeps the change from green until a person decides: a person checks it and adds the label zforge:ai-review-override to accept the review, or makes it checkable and comments /zforge to run the reviewer again.');
     }
     if (noVerdict.length > 0) {
       parts.push(`The reviewer gave no usable verdict for ${which(noVerdict)}: each needs one entry in the criteria list of findings.json with the verdict met or not-met and its evidence. The next review round clears this when every criterion has a verdict.`);
@@ -102,7 +102,7 @@ export function applyCriteriaFindings<T extends { findings: Finding[]; bodyOnly:
       // table keeps the full text).
       const lines = couldNot.map((c) => `- Criterion ${c}: ${oneLine(clean(criteria[c - 1]!.evidence, REASON_CAP, []))}`).join('\n');
       parts.push(`The reviewer could not check ${which(couldNot)}:\n\n${lines}`);
-    } else parts.push('A person can add the label factory:ai-review-override to accept the review without them.');
+    } else parts.push('A person can add the label zforge:ai-review-override to accept the review without them.');
     openUnverified = {
       id: CRITERIA_UNVERIFIED_ID, severity: 'high', file: PR_DESCRIPTION, title: 'Acceptance criteria without a verdict', status: 'open',
       body: sliceSafe(parts.join(' '), BODY_CAP),

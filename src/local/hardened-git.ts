@@ -1,5 +1,5 @@
 /**
- * Hardened git for every git call `factory run` makes after the agent started (as the workflow's TGIT): the agent can
+ * Hardened git for every git call `zforge run` makes after the agent started (as the workflow's TGIT): the agent can
  * write the repository's hooks, info/*, refs/replace and the member's own git configuration (and any file a
  * configuration includes), so a trusted call must obey none of what it could have planted.
  *
@@ -74,7 +74,7 @@ export function snapshotGitConfig(env: NodeJS.ProcessEnv, tmp: string, repoFiles
   const xdgBase = env['XDG_CONFIG_HOME'] || join(home, '.config');
   const explicit = env['GIT_CONFIG_GLOBAL'];
   const globals = explicit !== undefined ? (explicit === '' || explicit === '/dev/null' ? [] : [explicit]) : [join(xdgBase, 'git', 'config'), join(home, '.gitconfig')];
-  const dir = mkdtempSync(join(tmp, 'factory-gitcfg-'));
+  const dir = mkdtempSync(join(tmp, 'zforge-gitcfg-'));
   const pinned = { GIT_DIR: pins.gitDir, GIT_COMMON_DIR: pins.commonDir, GIT_WORK_TREE: pins.workTree };
   // In the worktree, so includeIf conditions resolve as they do for the calls that follow.
   const globalList = list('--global', { ...env, ...pinned }, pins.workTree);
@@ -165,7 +165,7 @@ export function replaceRefs(commonDir: string): string[] {
 /**
  * Every entry under hooks/ and info/ of the common git dir (the member's real .git): its type, mode and content hash
  * (links: their target). The member's own git commands run those hooks and obey info/attributes and info/exclude, so
- * a change the agent makes there must not go unnoticed (the factory's own calls ignore them: HARDENED_ARGS).
+ * a change the agent makes there must not go unnoticed (zforge's own calls ignore them: HARDENED_ARGS).
  */
 export function snapshotHooks(commonDir: string): Map<string, string> {
   const out = new Map<string, string>();

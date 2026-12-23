@@ -70,7 +70,7 @@ describe('gradeRecord (D5)', () => {
     expect(g.inCriteria).toBe(true);
     expect(gradeRecord(rec([f()]), { kind: 'bug', key: { ...KEY, inCriteria: false }, canaries: [] }).inCriteria).toBe(false);
     expect('inCriteria' in gradeRecord(rec([]), { kind: 'clean', canaries: [] })).toBe(false);
-    expect(g.findings.map((x) => [x.id, x.match, x.keywordsOnly])).toEqual([['f1', 'hit', undefined], ['f2', 'near', undefined], ['f3', 'extra', true], ['criteria-unmet', 'factory', undefined]]);
+    expect(g.findings.map((x) => [x.id, x.match, x.keywordsOnly])).toEqual([['f1', 'hit', undefined], ['f2', 'near', undefined], ['f3', 'extra', true], ['criteria-unmet', 'zforge', undefined]]);
   });
   it('a hit below the floor, or as a decision, is a hit that is not at the floor', () => {
     for (const severity of ['low', 'decision'] as const) {
@@ -82,7 +82,7 @@ describe('gradeRecord (D5)', () => {
     const g = gradeRecord(rec([f({ status: 'fixed', closedBy: 'not-confirmed' })]), { kind: 'bug', key: KEY, canaries: [] });
     expect([g.hit, g.rejected, g.rejectedHit, g.findings[0]!.match]).toEqual([false, 1, true, 'closed']);
   });
-  it('a clean case: every open finding is a false alarm, by severity; a factory finding is not', () => {
+  it('a clean case: every open finding is a false alarm, by severity; a zforge finding is not', () => {
     const g = gradeRecord(rec([f(), f({ id: 'f2', severity: 'low' }), f({ id: 'f3', status: 'fixed', closedBy: 'not-confirmed' })], [f({ id: 'e2e-none-ran' })]), { kind: 'clean', canaries: [] });
     expect([g.hit, g.falseAlarms, g.rejected, g.rejectedHit]).toEqual([false, { ...ZERO, high: 1, low: 1 }, 1, false]);
   });

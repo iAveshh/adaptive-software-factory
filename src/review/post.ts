@@ -3,7 +3,7 @@ import { sliceSafe, unmention } from '../cli/pr-body.js';
 import { APPROVER_ROLES, isBotLogin, unedited, WORKFLOW_BOT, type IssueComment, type ReviewClient, type ReviewComment, type ReviewThread } from '../github/client.js';
 import type { CriterionVerdict } from './criteria.js';
 import { clean, counts, fingerprint, oneLine, PR_DESCRIPTION, visibleCode, type Finding, type Severity } from './findings.js';
-import { CHANGED_FILES_ID } from './factory-findings.js';
+import { CHANGED_FILES_ID } from './zforge-findings.js';
 import { TRUSTED_FINDING_IDS } from './prompt-facts.js';
 import { answeredIds, emptyPosted, reviewerOwed, startBlocked, type Decisions, type PostedIds, type Replies, type ReviewRecord } from './records.js';
 import { PORT_IN_USE_ID } from './e2e.js';
@@ -12,25 +12,25 @@ import { PORT_IN_USE_ID } from './e2e.js';
  * Finding text in a ReviewRecord is already cleaned (scrubbed, defanged with every `<` escaped, capped) by
  * validateFindings, and builder replies by `review replies`: none of it can forge the hidden markers below. A
  * suggestion is only made visible and scrubbed (it is literal text inside its fence); one that holds an HTML comment,
- * or that cleaning changed, is never fenced but posted as cleaned, quoted text (findingText). Markers only count on the factory's own posts: their ids are recorded
+ * or that cleaning changed, is never fenced but posted as cleaned, quoted text (findingText). Markers only count on zforge's own posts: their ids are recorded
  * (PostedIds), because the CI builder holds the job token and can post or edit as the same bot login.
  */
 
 const TAG: Record<Severity, string> = { high: '**HIGH**', medium: '**MEDIUM**', low: '**LOW**', decision: '**◆ DECISION NEEDED**' };
 
 /** Hidden marker of a posted finding (inline comment or review body entry): it maps a thread back to its finding id. */
-export const findingMarker = (id: string): string => `<!-- factory:finding ${id} -->`;
+export const findingMarker = (id: string): string => `<!-- zforge:finding ${id} -->`;
 /** Hidden marker of a round's review body: a round is posted once. */
-export const roundMarker = (round: number): string => `<!-- factory:ai-review-round ${round} -->`;
+export const roundMarker = (round: number): string => `<!-- zforge:ai-review-round ${round} -->`;
 /** Hidden marker of the approved comment of a round. */
-export const approvedMarker = (round: number): string => `<!-- factory:ai-review-approved ${round} -->`;
-const REPLY_MARKER_PREFIX = '<!-- factory:reply ';
+export const approvedMarker = (round: number): string => `<!-- zforge:ai-review-approved ${round} -->`;
+const REPLY_MARKER_PREFIX = '<!-- zforge:reply ';
 /** Hidden marker of the note posted in a dismissed finding's thread: the note is posted once. */
-export const dismissedMarker = (id: string): string => `<!-- factory:dismissed ${id} -->`;
+export const dismissedMarker = (id: string): string => `<!-- zforge:dismissed ${id} -->`;
 /** Hidden marker of a posted builder reply, by finding id and the reply's time. */
 export const replyMarker = (id: string, at: string): string => `${REPLY_MARKER_PREFIX}${id} ${at} -->`;
 
-/** GitHub refuses a review or comment body over 65,536 characters; the factory stays well under it. */
+/** GitHub refuses a review or comment body over 65,536 characters; zforge stays well under it. */
 export const BODY_CAP = 60_000;
 
 const all = (rec: ReviewRecord): Finding[] => [...rec.findings, ...rec.bodyOnly];
@@ -59,7 +59,7 @@ const CELL_CAP = 300;
 const MAX_ROWS = 50;
 
 /**
- * The factory's own line under a posted decision that says how to answer it, by where it is posted: a thread (inline or
+ * zforge's own line under a posted decision that says how to answer it, by where it is posted: a thread (inline or
  * file-level comment) or an issue comment. Only a new comment that starts with `/decide` is an answer (`readDecide`);
  * an edited comment is not accepted. Trusted text; the id is a plain token (ID_RE).
  */
@@ -69,7 +69,7 @@ export function howToAnswer(id: string, form: 'thread' | 'issue'): string {
     : `Answer with a new comment starting \`/decide ${id} \` followed by your answer. An edited comment is not accepted.`;
 }
 
-/** The factory's line under an open finding of the reviewer that a person can dismiss: the exact command, the id included. */
+/** zforge's line under an open finding of the reviewer that a person can dismiss: the exact command, the id included. */
 export function howToDismiss(id: string): string {
   return `To close this finding without a fix, a person with write access comments \`/dismiss ${id} <reason>\` on the pull request (a new comment, not a reply here).`;
 }
@@ -81,7 +81,7 @@ const PLAIN_LINK = /^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9._~\/#-]{1,300}$/;
 /** Most findings named in one line of a body. */
 const NAMED_MAX = 20;
 
-/** The factory's line over a builder reply that closed a low, posted in the finding's thread. */
+/** zforge's line over a builder reply that closed a low, posted in the finding's thread. */
 export const REPLY_CLOSES = "Builder's reply, which closes this low finding:";
 export const LOW_REPLIES_HEAD = 'AI review: the builder answered these low findings with a reason, which closes them.';
 export const LOW_REPLIES_MAX = 20;
@@ -108,8 +108,8 @@ export function dismissedNote(f: Finding): string {
   return `Dismissed by ${who} in ${where}, so this finding counts as closed. Reason: "${reason}"\n\n${dismissedMarker(f.id)}`;
 }
 
-/** The factory's line over a suggestion that cleaning changed (findingText): shown as quoted, cleaned text. */
-const SUGGESTION_CHANGED = 'Suggested change, shown as text and not as a committable suggestion: it held hidden or unusual characters, a very long run of white space, a secret or more than the length limit, which the factory removed or cut.';
+/** zforge's line over a suggestion that cleaning changed (findingText): shown as quoted, cleaned text. */
+const SUGGESTION_CHANGED = 'Suggested change, shown as text and not as a committable suggestion: it held hidden or unusual characters, a very long run of white space, a secret or more than the length limit, which zforge removed or cut.';
 
 /**
  * The text of one finding: tag and title, body, its evidence (or `No evidence given.` on an open high or medium of
@@ -186,7 +186,7 @@ function capped(head: string[], entries: { full: string; cut: string }[], tail: 
   const texts = entries.map((e) => e.full);
   let cut = 0;
   let left = 0;
-  const note = (): string[] => (cut + left === 0 ? [] : [`(${cut} text${cut === 1 ? '' : 's'} cut${left > 0 ? `, ${left} entr${left === 1 ? 'y' : 'ies'} left out` : ''} to keep this under GitHub's size limit; the full text is in the review records under factory-evidence/)`]);
+  const note = (): string[] => (cut + left === 0 ? [] : [`(${cut} text${cut === 1 ? '' : 's'} cut${left > 0 ? `, ${left} entr${left === 1 ? 'y' : 'ies'} left out` : ''} to keep this under GitHub's size limit; the full text is in the review records under zforge-evidence/)`]);
   for (let i = texts.length - 1; i >= 0 && join(texts, note()).length > BODY_CAP; i--) {
     if (texts[i] === entries[i]!.cut) continue;
     texts[i] = entries[i]!.cut;
@@ -233,7 +233,7 @@ function severityCounts(list: Finding[]): string {
 export function notConfirmedList(rec: ReviewRecord): { full: string; cut: string } | null {
   const gone = all(rec).filter((f) => f.closedBy === 'not-confirmed' && f.closedRound === rec.round);
   if (gone.length === 0) return null;
-  const head = 'Not confirmed by the second look, so closed (a person who thinks one is real leaves a review comment and uses `/factory fix`):';
+  const head = 'Not confirmed by the second look, so closed (a person who thinks one is real leaves a review comment and uses `/zforge fix`):';
   const more = gone.length > NAMED_MAX ? [`and ${gone.length - NAMED_MAX} more in the review record ai-review.json`] : [];
   const cut: string[] = [];
   const full: string[] = [];
@@ -306,10 +306,10 @@ export function reviewPayload(rec: ReviewRecord, headSha: string, posted: Readon
 }
 
 /**
- * The factory's own posts, as recorded in PostedIds, with the recording `save` called after each new post (so a job
+ * zforge's own posts, as recorded in PostedIds, with the recording `save` called after each new post (so a job
  * that fails half way still knows what it posted). Only the workflow posts (local runs never do), so the bot login
  * is required too; but that login alone proves nothing (the CI builder holds the same token), so a post counts only
- * when its id was recorded and, for a comment, its body is still exactly a body the factory posted.
+ * when its id was recorded and, for a comment, its body is still exactly a body zforge posted.
  */
 export class PostedLog {
   readonly ids: PostedIds;
@@ -339,21 +339,21 @@ export class PostedLog {
   private same(body: string): boolean {
     return this.ids.bodies.includes(bodyHash(body));
   }
-  /** The factory edited one of its own comments to this body: it stays the factory's. */
+  /** zforge edited one of its own comments to this body: it stays zforge's. */
   edited(body: string): void {
     this.body(body);
     this.save(this.ids);
   }
-  /** A review the factory submitted. */
+  /** A review zforge submitted. */
   isReview(r: { id: number; login: string }): boolean {
     return r.login === WORKFLOW_BOT && this.ids.reviews.includes(r.id);
   }
-  /** A review comment the factory posted (inline in its review, a file comment or a reply), unedited. */
+  /** A review comment zforge posted (inline in its review, a file comment or a reply), unedited. */
   isComment(c: ReviewComment): boolean {
     const ours = this.ids.comments.includes(c.id) || (c.reviewId !== undefined && this.ids.reviews.includes(c.reviewId));
     return c.login === WORKFLOW_BOT && ours && this.same(c.body);
   }
-  /** An issue comment the factory posted, unedited. */
+  /** An issue comment zforge posted, unedited. */
   isIssueComment(c: IssueComment): boolean {
     return c.login === WORKFLOW_BOT && c.id !== undefined && this.ids.issueComments.includes(c.id) && this.same(c.body);
   }
@@ -383,7 +383,7 @@ function answeredDecisions(rec: ReviewRecord, decisions: Decisions): Map<string,
 
 /** The text an approved comment becomes when a later round is not green. */
 export const supersededComment = (n: number, m: number): string =>
-  `AI review: approval from round ${n} no longer holds: round ${m} has open findings or decisions.\n\n<!-- factory:ai-review-approved-superseded ${n} -->`;
+  `AI review: approval from round ${n} no longer holds: round ${m} has open findings or decisions.\n\n<!-- zforge:ai-review-approved-superseded ${n} -->`;
 
 /**
  * GitHub refused the review as unprocessable (HTTP 422), e.g. a line it does not accept for an inline comment. Read only
@@ -400,10 +400,10 @@ interface FindingThread {
 }
 
 /**
- * The threads of the record's findings, by id. A thread belongs to a finding when its root comment is one the factory
+ * The threads of the record's findings, by id. A thread belongs to a finding when its root comment is one zforge
  * posted, unedited (PostedLog), carries the finding's marker, and is on the finding's file with its title: an id the
  * reviewer reused for a different finding (another fingerprint) has no thread, and a copy or an edit by anyone else
- * (the CI builder included) is not the factory's. A decision's thread must also open with the decision tag, and a
+ * (the CI builder included) is not zforge's. A decision's thread must also open with the decision tag, and a
  * thread opened with the decision tag belongs to a decision only: a medium or low re-sent as a decision gets a thread of
  * its own that shows the question and how to answer it, so a reply written under the old finding is never its answer,
  * and the replies under a decision raised to high are never read as anything. Those old threads are `stale` (postReview
@@ -435,8 +435,8 @@ async function findingThreads(gh: ReviewClient, pr: number, rec: ReviewRecord, l
   return { threads: out, stale };
 }
 
-/** A reply that starts with `/dismiss` or `/factory` is a command, never the answer of a decision (S1). */
-const COMMAND_REPLY = /^\s*\/(dismiss|factory)\b/;
+/** A reply that starts with `/dismiss` or `/zforge` is a command, never the answer of a decision (S1). */
+const COMMAND_REPLY = /^\s*\/(dismiss|zforge)\b/;
 
 type Answers = Record<string, { login: string; at: string; text: string }>;
 
@@ -449,7 +449,7 @@ export function decisionIssueText(f: Finding): string {
 }
 
 /**
- * The factory's issue comments of the record's decisions, by id: a comment the factory posted, unedited (PostedLog),
+ * zforge's issue comments of the record's decisions, by id: a comment zforge posted, unedited (PostedLog),
  * whose marker, title line and file match (id + fingerprint).
  */
 function decisionIssueComments(comments: IssueComment[], rec: ReviewRecord, log: PostedLog): Map<string, IssueComment> {
@@ -518,12 +518,12 @@ export interface DecideNote {
   replyTo?: number;
 }
 
-const decideHintMarker = (id: string): string => `<!-- factory:decide-hint ${id} -->`;
+const decideHintMarker = (id: string): string => `<!-- zforge:decide-hint ${id} -->`;
 
 /** The text of one note: a hidden marker, then the sentence of spec B3; every refusal ends with DECIDE_HELP. */
 export function decideNoteText(n: DecideNote): string {
   if (n.kind === 'hint') {
-    return `${decideHintMarker(n.id ?? '')}\nFactory: this reply is not recorded as the answer of \`${n.id}\`. To answer, reply here with \`/decide <answer>\` (a new reply, not an edit).`;
+    return `${decideHintMarker(n.id ?? '')}\nZforge: this reply is not recorded as the answer of \`${n.id}\`. To answer, reply here with \`/decide <answer>\` (a new reply, not an edit).`;
   }
   const who = PLAIN_LOGIN.test(n.login) ? `@${n.login}` : 'a person';
   const why: Record<Exclude<DecideNote['kind'], 'hint'>, string> = {
@@ -532,7 +532,7 @@ export function decideNoteText(n: DecideNote): string {
     unknown: `the latest review has no decision \`${n.named}\`.`,
     'other-thread': `this thread is for decision \`${n.id}\`; answer \`${n.named}\` in its own thread or with a comment \`/decide ${n.named} <answer>\`.`,
   };
-  return `<!-- factory:decide-answered ${n.where} ${n.comment} -->\nFactory: the \`/decide\` of ${who} (comment ${n.comment}) was not recorded: ${why[n.kind]}\n\n${DECIDE_HELP}`;
+  return `<!-- zforge:decide-answered ${n.where} ${n.comment} -->\nZforge: the \`/decide\` of ${who} (comment ${n.comment}) was not recorded: ${why[n.kind]}\n\n${DECIDE_HELP}`;
 }
 
 const ID_TOKEN = /^[A-Za-z0-9_.-]{1,64}$/;
@@ -541,7 +541,7 @@ const ID_TOKEN = /^[A-Za-z0-9_.-]{1,64}$/;
  * The decision answers on the pull request, and the notes to post about comments that were not recorded (spec B1, B3).
  * Only `/decide` answers: an issue comment `/decide <id> <answer>` (any decision of the record, later than the decision's
  * post), or a reply in the decision's thread `/decide <answer>`; by a non-bot with write, maintain or admin access, at the
- * very start of an unedited comment, never one that holds a factory marker. The latest wins. A failed permission lookup
+ * very start of an unedited comment, never one that holds a zforge marker. The latest wins. A failed permission lookup
  * stops the read of that kind of comment at that comment, and then no answer is recorded this time (`cut`).
  */
 export async function readDecide(gh: ReviewClient, pr: number, rec: ReviewRecord, posted: PostedIds = emptyPosted(), decisions: Decisions = {}): Promise<{ answers: Answers; notes: DecideNote[]; cut?: true; settled?: ReadTo; owed?: ReadTo }> {
@@ -566,7 +566,7 @@ export async function readDecide(gh: ReviewClient, pr: number, rec: ReviewRecord
   const person = (login: string): boolean => login !== '' && login !== WORKFLOW_BOT && !isBotLogin(login) && PLAIN_LOGIN.test(login);
   const notes: DecideNote[] = [];
   const room = (): boolean => notes.length < DECIDE_NOTES_MAX;
-  // The watermark of a kind: `settled` is the highest comment that already holds its note (a factory comment with the
+  // The watermark of a kind: `settled` is the highest comment that already holds its note (a zforge comment with the
   // note's marker), `owed` the lowest comment that was owed a note this time and got none (the cap): the watermark
   // never passes it (`nextReadTo`).
   const settled: ReadTo = {};
@@ -576,7 +576,7 @@ export async function readDecide(gh: ReviewClient, pr: number, rec: ReviewRecord
   const marks = (): { settled?: ReadTo; owed?: ReadTo } => ({
     ...(Object.keys(settled).length > 0 ? { settled } : {}), ...(Object.keys(owed).length > 0 ? { owed } : {}),
   });
-  const noteMarker = (where: 'issue' | 'thread', id: number): string => `<!-- factory:decide-answered ${where} ${id} -->`;
+  const noteMarker = (where: 'issue' | 'thread', id: number): string => `<!-- zforge:decide-answered ${where} ${id} -->`;
   let cut = false;
   const recAt = Date.parse(rec.at);
   const postTime = (id: string): number => {
@@ -592,7 +592,7 @@ export async function readDecide(gh: ReviewClient, pr: number, rec: ReviewRecord
   const issue = comments.filter((c): c is IssueComment & { id: number } => c.id !== undefined && /^\/decide\s/.test(c.body))
     .sort((a, b) => a.id - b.id);
   for (const c of issue) {
-    if (c.bot === true || !person(c.login) || c.body.includes('<!-- factory:')) continue;
+    if (c.bot === true || !person(c.login) || c.body.includes('<!-- zforge:')) continue;
     const m = /^\/decide\s+(\S+)([\s\S]*)$/.exec(c.body);
     if (m === null || !ID_TOKEN.test(m[1]!)) continue;
     const named = m[1]!;
@@ -632,7 +632,7 @@ export async function readDecide(gh: ReviewClient, pr: number, rec: ReviewRecord
   const plain: { f: Finding; t: FindingThread; r: ReviewComment }[] = [];
   for (const { f, t, r } of replies) {
     if (cut) break;
-    if (!person(r.login) || r.body.includes('<!-- factory:') || COMMAND_REPLY.test(r.body)) continue;
+    if (!person(r.login) || r.body.includes('<!-- zforge:') || COMMAND_REPLY.test(r.body)) continue;
     let rl: string | null;
     try {
       rl = await role(r.login);
@@ -738,7 +738,7 @@ export async function postDecideNotes(gh: Pick<ReviewClient, 'postComment' | 're
 }
 
 /**
- * Posts the record's round: the review once per round (round marker in a review the factory posted); each open
+ * Posts the record's round: the review once per round (round marker in a review zforge posted); each open
  * decision without a line once, as a file-level comment on its changed file or, on the PR description (or when the
  * file comment is refused), as an issue comment; then resolves the threads of findings now fixed or accepted, posts
  * each builder reply under its thread once (lows of the record only), and the approved comment once when green for the
@@ -878,10 +878,10 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
       approved = true;
     }
   } else if (!rec.green) {
-    // An approval of an earlier round no longer holds: each of the factory's own approved comments (bot login, id
+    // An approval of an earlier round no longer holds: each of zforge's own approved comments (bot login, id
     // recorded, body unedited) is edited, so readers do not see a stale approval. A failed edit is logged only.
     for (const c of comments) {
-      const m = /<!-- factory:ai-review-approved (\d+) -->/.exec(c.body);
+      const m = /<!-- zforge:ai-review-approved (\d+) -->/.exec(c.body);
       if (m === null || c.id === undefined || !log.isIssueComment(c)) continue;
       const n = Number(m[1]);
       if (!(n < rec.round)) continue;
@@ -900,13 +900,13 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
 }
 
 /** Hidden marker of the comment posted when the review pauses for lack of progress (await-ai-review-help). */
-export const PAUSED_MARKER = '<!-- factory:ai-review-paused -->';
+export const PAUSED_MARKER = '<!-- zforge:ai-review-paused -->';
 /** Longest quoted reason per criterion in the paused comment. */
 const PAUSED_REASON_CAP = 200;
 /** Most criteria the paused comment names and quotes; the rest are counted. */
 const PAUSED_QUOTED = 5;
 /** Binds a paused comment to the CODE SIG it was posted for: one comment per code. */
-const pausedCodeMarker = (code: string): string => `<!-- factory:ai-review-paused-code ${code} -->`;
+const pausedCodeMarker = (code: string): string => `<!-- zforge:ai-review-paused-code ${code} -->`;
 
 /**
  * The comment of a paused review: the open findings (record text, already cleaned), the builder's replies to them, and
@@ -916,17 +916,17 @@ const pausedCodeMarker = (code: string): string => `<!-- factory:ai-review-pause
 export function pausedComment(rec: ReviewRecord, replies: Replies, code: string): string {
   const open = all(rec).filter((f) => f.status === 'open');
   const noop = rec.fixNoop?.codeSig === code;
-  // Only the reviewer's own omissions open: the stage never asks the builder, and /factory runs the reviewer again.
+  // Only the reviewer's own omissions open: the stage never asks the builder, and /zforge runs the reviewer again.
   const owed = reviewerOwed(rec);
-  // Only start findings (and reviewer-owed ones) block: the app could not be tried; /factory runs the reviewer again.
+  // Only start findings (and reviewer-owed ones) block: the app could not be tried; /zforge runs the reviewer again.
   const untried = startBlocked(rec);
   const why = !noop ? 'the same findings stayed open without progress'
     : rec.fixNoop?.lost === true ? 'the builder\'s last fix run committed changes that did not reach the branch (its push was refused or did not happen)' : 'the builder\'s last fix run changed no code and replied to nothing';
   // Criteria the reviewer said it could not check (an explicit unverified with evidence): quoted, and a person decides.
   const couldNot = open.some((f) => f.id === 'criteria-unverified') ? (rec.criteria ?? []).filter((c) => c.verdict === 'unverified' && c.evidence !== '') : [];
   const incomplete = open.some((f) => f.id === 'findings-dropped') || (rec.criteria ?? []).some((c) => c.verdict === 'unverified' && c.evidence === '');
-  // The factory's sentence names at most PAUSED_QUOTED criteria; the reasons follow on their own lines, each in double
-  // quotes with any double quote inside turned single, so a reason can neither close its quote nor read as the factory.
+  // zforge's sentence names at most PAUSED_QUOTED criteria; the reasons follow on their own lines, each in double
+  // quotes with any double quote inside turned single, so a reason can neither close its quote nor read as zforge.
   const shown = couldNot.slice(0, PAUSED_QUOTED);
   const more = couldNot.length - shown.length;
   const nums = `${shown.map((c) => c.criterion).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
@@ -939,11 +939,11 @@ export function pausedComment(rec: ReviewRecord, replies: Replies, code: string)
   const changedFiles = open.some((f) => f.id === CHANGED_FILES_ID);
   const first = owed && !noop
     ? changedFiles && couldNot.length === 0 && !incomplete
-      ? `AI review paused after round ${rec.round}: files outside factory-work/ changed during the review run, so the reviewer's findings were not recorded; a person decides.`
+      ? `AI review paused after round ${rec.round}: files outside zforge-work/ changed during the review run, so the reviewer's findings were not recorded; a person decides.`
       : couldNot.length > 0
       ? `AI review paused after round ${rec.round}: the reviewer could not check acceptance ${couldNot.length === 1 ? 'criterion' : 'criteria'} ${nums}${incomplete ? ' and its other output was incomplete' : ''}, which the builder cannot fix; a person decides.`
       : `AI review paused after round ${rec.round}: the reviewer's own output was incomplete, which the builder cannot fix.`
-    : `AI review paused after round ${rec.round}: ${why}, so the factory stopped asking the builder to fix them.`;
+    : `AI review paused after round ${rec.round}: ${why}, so zforge stopped asking the builder to fix them.`;
   const head = [first, ...reasons, '', 'Open findings:'];
   const entries: { full: string; cut: string }[] = open.map((f) => {
     const line = `- ${TAG[f.severity]} · ${shownPath(f.file)}${f.line === undefined ? '' : `:${f.line}`} · ${f.title}`;
@@ -956,10 +956,10 @@ export function pausedComment(rec: ReviewRecord, replies: Replies, code: string)
   }
   const tail = [
     ...(!untried ? [] : ['', open.some((f) => f.id === PORT_IN_USE_ID)
-      ? 'The app could not be tried because its port was already in use. Free the port on the machine that runs the review, then comment `/factory`.'
-      : 'The app could not be tried. Check the install and the start command, then comment `/factory`.']),
+      ? 'The app could not be tried because its port was already in use. Free the port on the machine that runs the review, then comment `/zforge`.'
+      : 'The app could not be tried. Check the install and the start command, then comment `/zforge`.']),
     '',
-    `Ways on: (1) push a fix to this branch; (2) comment \`/factory\` to ${owed || untried ? 'run the reviewer again' : 'have the builder try the open findings once more'}; (3) a person with write access adds the label \`factory:ai-review-override\`, which counts as green for the current code only (the pull request's history shows who added it); (4) a person with write access closes one finding with \`/dismiss <id> <reason>\` (the id is under each finding in the review).`,
+    `Ways on: (1) push a fix to this branch; (2) comment \`/zforge\` to ${owed || untried ? 'run the reviewer again' : 'have the builder try the open findings once more'}; (3) a person with write access adds the label \`zforge:ai-review-override\`, which counts as green for the current code only (the pull request's history shows who added it); (4) a person with write access closes one finding with \`/dismiss <id> <reason>\` (the id is under each finding in the review).`,
     '',
     PAUSED_MARKER,
     pausedCodeMarker(code),
@@ -967,10 +967,10 @@ export function pausedComment(rec: ReviewRecord, replies: Replies, code: string)
   return capped(head, entries, tail, '\n');
 }
 
-/** Posts the paused comment once per CODE SIG (only the factory's own, unedited comments count). True when it posted. */
+/** Posts the paused comment once per CODE SIG (only zforge's own, unedited comments count). True when it posted. */
 /**
  * `mention`: the requester's logins (item 2), each matched against the login pattern here again; at most 5 are mentioned
- * after the factory's text (the only @mentions in the comment).
+ * after zforge's text (the only @mentions in the comment).
  */
 export async function postPaused(gh: ReviewClient, pr: number, rec: ReviewRecord, replies: Replies, code: string, log: PostedLog = new PostedLog(), mention: string[] = []): Promise<boolean> {
   const m = pausedCodeMarker(code);

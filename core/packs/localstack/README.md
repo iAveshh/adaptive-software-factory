@@ -16,12 +16,12 @@ For a resource called `aws`:
 
 | Variable | Value |
 | --- | --- |
-| `FACTORY_AWS_ENDPOINT` | `http://localhost:4566` |
-| `FACTORY_AWS_REGION` | `us-east-1` |
-| `FACTORY_AWS_ACCESS_KEY_ID` | `test` |
-| `FACTORY_AWS_SECRET_ACCESS_KEY` | `test` |
+| `ZFORGE_AWS_ENDPOINT` | `http://localhost:4566` |
+| `ZFORGE_AWS_REGION` | `us-east-1` |
+| `ZFORGE_AWS_ACCESS_KEY_ID` | `test` |
+| `ZFORGE_AWS_SECRET_ACCESS_KEY` | `test` |
 
-Point the AWS SDK's endpoint at `FACTORY_AWS_ENDPOINT` (for S3 also turn on path-style addressing).
+Point the AWS SDK's endpoint at `ZFORGE_AWS_ENDPOINT` (for S3 also turn on path-style addressing).
 
 ## Secrets
 

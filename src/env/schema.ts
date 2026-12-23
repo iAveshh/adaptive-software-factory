@@ -26,7 +26,7 @@ export interface LocalResource {
 }
 export interface EnvironmentsConfig {
   resources: Record<string, { local: LocalResource }>;
-  /** Hashes of the client's own packs in factory-packs/<id>/ (folderHash). */
+  /** Hashes of the client's own packs in zforge-packs/<id>/ (folderHash). */
   packs: Record<string, string>;
   /** E1b: the owner profile that turns needs into resources, and the sha256 of its file. */
   profile?: string;
@@ -66,15 +66,15 @@ export const environmentsSchema: z.ZodType<EnvironmentsConfig> = z
       }
       if (name in v.resources) ctx.addIssue({ code: 'custom', path: [], message: `environments: ${name} is in both needs and resources; it is refused, not merged` });
       if (RESERVED_RESOURCE_NAMES.includes(name.split('-')[0] ?? name)) {
-        ctx.addIssue({ code: 'custom', path: ['needs', name], message: `${name} is reserved (its first part '${name.split('-')[0]}' is): FACTORY_${name.toUpperCase().replace(/-/g, '_')}_* belongs to the factory` });
+        ctx.addIssue({ code: 'custom', path: ['needs', name], message: `${name} is reserved (its first part '${name.split('-')[0]}' is): ZFORGE_${name.toUpperCase().replace(/-/g, '_')}_* belongs to zforge` });
       }
     }
     if (Object.keys(v.needs).length > 0 && v.profile === undefined) ctx.addIssue({ code: 'custom', path: ['profile'], message: 'needs need a profile (environments.profile and environments.profileSha256)' });
-    if (v.profile !== undefined && v.profileSha256 === undefined) ctx.addIssue({ code: 'custom', path: ['profileSha256'], message: 'profile needs profileSha256 (factory profile add prints it)' });
+    if (v.profile !== undefined && v.profileSha256 === undefined) ctx.addIssue({ code: 'custom', path: ['profileSha256'], message: 'profile needs profileSha256 (zforge profile add prints it)' });
     if (v.profileSha256 !== undefined && v.profile === undefined) ctx.addIssue({ code: 'custom', path: ['profile'], message: 'profileSha256 needs profile' });
     for (const name of Object.keys(v.resources)) {
       if (RESERVED_RESOURCE_NAMES.includes(name.split('-')[0] ?? name)) {
-        ctx.addIssue({ code: 'custom', path: ['resources', name], message: `${name} is reserved (its first part '${name.split('-')[0]}' is): FACTORY_${name.toUpperCase().replace(/-/g, '_')}_* belongs to the factory` });
+        ctx.addIssue({ code: 'custom', path: ['resources', name], message: `${name} is reserved (its first part '${name.split('-')[0]}' is): ZFORGE_${name.toUpperCase().replace(/-/g, '_')}_* belongs to zforge` });
       }
     }
   }) as unknown as z.ZodType<EnvironmentsConfig>;
@@ -138,7 +138,7 @@ export const packSchema = z
 
 export type PackFile = z.infer<typeof packSchema>;
 
-// ---- profile file (factory-packs/profiles/<name>.yaml, local level) ----
+// ---- profile file (zforge-packs/profiles/<name>.yaml, local level) ----
 
 const LATER_PROFILE_KEYS = ['identities', 'allow', 'ledger', 'production', 'policies', 'sandbox', 'envs'];
 const profileType = z.looseObject({ local }).superRefine((t, ctx) => {

@@ -15,7 +15,7 @@ The generic pack: any container image as one local resource, for the tests of th
 
 ## Outputs
 
-For a resource called `db`: `FACTORY_DB_HOST` (`localhost`), `FACTORY_DB_PORT` (the host port), and one `FACTORY_DB_<NAME>` for each entry of `outputs`.
+For a resource called `db`: `ZFORGE_DB_HOST` (`localhost`), `ZFORGE_DB_PORT` (the host port), and one `ZFORGE_DB_<NAME>` for each entry of `outputs`.
 
 ## Example
 
@@ -34,6 +34,6 @@ environments:
 
 ## Secrets
 
-There are none. Passwords and keys in a local resource are fixed test values. They appear in the workflow text and in `factory.yaml`; do not use a real credential here.
+There are none. Passwords and keys in a local resource are fixed test values. They appear in the workflow text and in `zforge.yaml`; do not use a real credential here.
 
-An image named in `factory.yaml` needs an entry in the client's `thirdParty` (`image:<repository>`, `version: <digest>`); see `docs/third-party.md`.
+An image named in `zforge.yaml` needs an entry in the client's `thirdParty` (`image:<repository>`, `version: <digest>`); see `docs/third-party.md`.

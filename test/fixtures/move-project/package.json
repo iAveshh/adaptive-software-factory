@@ -1,0 +1,13 @@
+{
+  "name": "move-fixture",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "test:factory": "node --test"
+  },
+  "devDependencies": {
+    "eslint": "9.0.0",
+    "prettier": "3.0.0"
+  }
+}

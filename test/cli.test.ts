@@ -2,13 +2,13 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { FACTORY_VERSION } from '../src/version.js';
+import { ZFORGE_VERSION } from '../src/version.js';
 import { GOOD_PR, GOOD_SPEC } from './helpers/docs.js';
 import { freshFixture } from './helpers/fresh-fixture.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 const CLI = resolve('src/cli.ts');
-const FIXTURE = resolve('test/fixtures/factory.valid.yaml');
+const FIXTURE = resolve('test/fixtures/zforge.valid.yaml');
 let dir: string;
 
 function run(args: string[], opts: { env?: Record<string, string>; input?: string } = {}) {
@@ -22,17 +22,17 @@ function run(args: string[], opts: { env?: Record<string, string>; input?: strin
 }
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'factory-cli-'));
+  dir = mkdtempSync(join(tmpdir(), 'zforge-cli-'));
   freshFixture(dir);
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-const ev = (id: string, f: string) => join(dir, 'factory-evidence', id, f);
+const ev = (id: string, f: string) => join(dir, 'zforge-evidence', id, f);
 const FACTS = '{"specDrafted":true,"planDrafted":false,"built":false,"verified":false,"deployed":false}';
 
 function setDeploy(command: string) {
-  const y = readFileSync(join(dir, 'factory.yaml'), 'utf8').replace('./scripts/deploy.sh', command);
-  writeFileSync(join(dir, 'factory.yaml'), y);
+  const y = readFileSync(join(dir, 'zforge.yaml'), 'utf8').replace('./scripts/deploy.sh', command);
+  writeFileSync(join(dir, 'zforge.yaml'), y);
 }
 function fillEvidence(id: string, tier: string) {
   expect(run(['evidence', 'init', '--change', id, '--tier', tier]).code).toBe(0);
@@ -55,8 +55,8 @@ describe('usage', () => {
     expect(run(['evidence', 'init', '--change', '../x', '--tier', 'low']).code).toBe(2);
     expect(run(['evidence', 'init', '--change', 'a', '--tier', 'huge']).code).toBe(2);
   });
-  it('hook commands are registered and allow outside a factory run (see hooks.test.ts)', () => {
-    const env = { FACTORY_CHANGE_ID: '' };
+  it('hook commands are registered and allow outside a zforge run (see hooks.test.ts)', () => {
+    const env = { ZFORGE_CHANGE_ID: '' };
     expect(run(['hook', 'stop'], { env }).code).toBe(0);
     expect(run(['hook', 'pre-deploy'], { env }).code).toBe(0);
   });
@@ -103,8 +103,8 @@ describe('validate-config', () => {
 describe('validate-config: environments', () => {
   const D = `sha256:${'a'.repeat(64)}`;
   const withEnv = (thirdParty: string): void => {
-    const y = readFileSync(join(dir, 'factory.yaml'), 'utf8') + `environments:\n  resources:\n    db:\n      local: { pack: 'container@1', image: 'postgres:16.4@${D}', port: 5432 }\n` + thirdParty;
-    writeFileSync(join(dir, 'factory.yaml'), y);
+    const y = readFileSync(join(dir, 'zforge.yaml'), 'utf8') + `environments:\n  resources:\n    db:\n      local: { pack: 'container@1', image: 'postgres:16.4@${D}', port: 5432 }\n` + thirdParty;
+    writeFileSync(join(dir, 'zforge.yaml'), y);
   };
   it('names an image with no thirdParty entry', () => {
     withEnv('');
@@ -158,7 +158,7 @@ describe('evidence', () => {
   it('init records tier and gates; verify lists missing', () => {
     expect(run(['evidence', 'init', '--change', 'c1', '--tier', 'high']).code).toBe(0);
     const meta = JSON.parse(readFileSync(ev('c1', 'meta.json'), 'utf8'));
-    expect(meta).toMatchObject({ factoryVersion: FACTORY_VERSION, harness: 'claude-code', auth: 'anthropic-key', tier: 'high', gates: ['spec', 'plan', 'deploy'] });
+    expect(meta).toMatchObject({ zforgeVersion: ZFORGE_VERSION, harness: 'claude-code', auth: 'anthropic-key', tier: 'high', gates: ['spec', 'plan', 'deploy'] });
     expect('model' in meta).toBe(false);
     const r = run(['evidence', 'verify', '--change', 'c1']);
     expect(r.code).toBe(1);
@@ -167,8 +167,8 @@ describe('evidence', () => {
     expect(lines).toContain('checkpoint:pre-design');
   });
   it('init and raise-tier record the sign-in and, when set, the model', () => {
-    const y = readFileSync(join(dir, 'factory.yaml'), 'utf8').replace('harness: claude-code', 'agents:\n  - harness: claude-code\n    auth: openrouter-key\n    model: anthropic/claude-sonnet-4.5');
-    writeFileSync(join(dir, 'factory.yaml'), y);
+    const y = readFileSync(join(dir, 'zforge.yaml'), 'utf8').replace('harness: claude-code', 'agents:\n  - harness: claude-code\n    auth: openrouter-key\n    model: anthropic/claude-sonnet-4.5');
+    writeFileSync(join(dir, 'zforge.yaml'), y);
     expect(run(['evidence', 'init', '--change', 'm1', '--tier', 'low']).code).toBe(0);
     const want = { harness: 'claude-code', auth: 'openrouter-key', model: 'anthropic/claude-sonnet-4.5' };
     expect(JSON.parse(readFileSync(ev('m1', 'meta.json'), 'utf8'))).toMatchObject({ ...want, tier: 'low' });
@@ -245,7 +245,7 @@ describe('deploy', () => {
   it('refuses when evidence incomplete and does not run the command', () => {
     setDeploy('touch marker');
     run(['evidence', 'init', '--change', 'd1', '--tier', 'low']);
-    const r = run(['deploy', '--change', 'd1'], { env: { FACTORY_DEPLOY_ALLOWED: '1' } });
+    const r = run(['deploy', '--change', 'd1'], { env: { ZFORGE_DEPLOY_ALLOWED: '1' } });
     expect(r.code).toBe(1);
     expect(existsSync(join(dir, 'marker'))).toBe(false);
     expect(existsSync(ev('d1', 'deploy.json'))).toBe(false);
@@ -256,7 +256,7 @@ describe('deploy', () => {
     ckpt('d2', 'pre-design');
     ckpt('d2', 'pre-done');
     expect(run(['evidence', 'verify', '--change', 'd2', '--exclude', 'deploy.json']).code).toBe(0);
-    const r = run(['deploy', '--change', 'd2'], { env: { FACTORY_DEPLOY_ALLOWED: '1' } });
+    const r = run(['deploy', '--change', 'd2'], { env: { ZFORGE_DEPLOY_ALLOWED: '1' } });
     expect(r.code).toBe(1);
     expect(r.err).toContain('checkpoint:pre-deploy');
     expect(existsSync(join(dir, 'marker'))).toBe(false);
@@ -266,7 +266,7 @@ describe('deploy', () => {
     fillEvidence('d3', 'low');
     for (const c of ['pre-design', 'pre-done', 'pre-deploy']) ckpt('d3', c);
     // low tier gates default ['spec'], so deploy.json is not required by verify
-    const r = run(['deploy', '--change', 'd3', '--environment', 'prod'], { env: { FACTORY_DEPLOY_ALLOWED: '1' } });
+    const r = run(['deploy', '--change', 'd3', '--environment', 'prod'], { env: { ZFORGE_DEPLOY_ALLOWED: '1' } });
     expect(r.code).toBe(0);
     expect(existsSync(join(dir, 'marker'))).toBe(true);
     expect(JSON.parse(readFileSync(ev('d3', 'deploy.json'), 'utf8')).success).toBe(true);
@@ -275,13 +275,13 @@ describe('deploy', () => {
     setDeploy('exit 3');
     fillEvidence('d4', 'low');
     for (const c of ['pre-design', 'pre-done', 'pre-deploy']) ckpt('d4', c);
-    const r = run(['deploy', '--change', 'd4'], { env: { FACTORY_DEPLOY_ALLOWED: '1' } });
+    const r = run(['deploy', '--change', 'd4'], { env: { ZFORGE_DEPLOY_ALLOWED: '1' } });
     expect(r.code).toBe(1);
     expect(JSON.parse(readFileSync(ev('d4', 'deploy.json'), 'utf8')).exitCode).toBe(3);
   });  it('W3 I-1: --check-only runs the checks without the command; --checked writes deploy.json into --evidence-dir and reads no evidence', () => {
     setDeploy('touch marker');
     run(['evidence', 'init', '--change', 'd5', '--tier', 'low']);
-    const env = { FACTORY_DEPLOY_ALLOWED: '1' };
+    const env = { ZFORGE_DEPLOY_ALLOWED: '1' };
     expect(run(['deploy', '--change', 'd5', '--check-only'], { env }).code).toBe(1);
     fillEvidence('d6', 'low');
     for (const c of ['pre-design', 'pre-done', 'pre-deploy']) ckpt('d6', c);
@@ -303,21 +303,21 @@ describe('deploy', () => {
 
 describe('evidence init without a CI agent', () => {
   it('records harness: null and auth: null', () => {
-    const y = readFileSync(join(dir, 'factory.yaml'), 'utf8').replace('harness: claude-code', 'agents: []\nlocalHarnesses: [claude-code]');
-    writeFileSync(join(dir, 'factory.yaml'), y);
+    const y = readFileSync(join(dir, 'zforge.yaml'), 'utf8').replace('harness: claude-code', 'agents: []\nlocalHarnesses: [claude-code]');
+    writeFileSync(join(dir, 'zforge.yaml'), y);
     expect(run(['evidence', 'init', '--change', 'l1', '--tier', 'low']).code).toBe(0);
     expect(JSON.parse(readFileSync(ev('l1', 'meta.json'), 'utf8'))).toMatchObject({ harness: null, auth: null, tier: 'low' });
   });
 });
 
 describe('profile add', () => {
-  it('prints the two lines for factory.yaml', () => {
-    const target = mkdtempSync(join(tmpdir(), 'factory-profile-'));
+  it('prints the two lines for zforge.yaml', () => {
+    const target = mkdtempSync(join(tmpdir(), 'zforge-profile-'));
     const r = run(['profile', 'add', 'local-only', '--target', target]);
     expect(r.code).toBe(0);
     expect(r.out).toMatch(/profile: local-only\n.*profileSha256: [0-9a-f]{64}/s);
     expect(r.out).toContain('then re-run the install');
-    expect(existsSync(join(target, 'factory-packs/profiles/local-only.yaml'))).toBe(true);
+    expect(existsSync(join(target, 'zforge-packs/profiles/local-only.yaml'))).toBe(true);
     expect(run(['profile', 'add', 'nope', '--target', target]).code).not.toBe(0);
     rmSync(target, { recursive: true, force: true });
   });
@@ -326,7 +326,7 @@ describe('profile add', () => {
 describe('validate-config: model', () => {
   it('warns, and passes, when model reaches both copilot in CI and claude-code locally', () => {
     const yaml = readFileSync(FIXTURE, 'utf8').replace('harness: claude-code\n', 'harness: copilot\nharnessVersion: "1.2.3"\nlocalHarnesses: [claude-code]\nmodel: claude-sonnet-5-6\n');
-    writeFileSync(join(dir, 'factory.yaml'), yaml);
+    writeFileSync(join(dir, 'zforge.yaml'), yaml);
     const r = run(['validate-config']);
     expect(r.code, r.err).toBe(0);
     expect(r.err).toContain('warning: model: claude-sonnet-5-6 goes to copilot in CI and to claude-code in local runs');

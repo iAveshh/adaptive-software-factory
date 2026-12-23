@@ -10,7 +10,7 @@ const view = (o: Partial<ChangeView> = {}): ChangeView => ({
   pr: 16, id: 'issue-15', title: 'Show sensible file sizes for empty and one-byte pastes',
   url: 'https://github.com/iAveshh/factory-trial-pastebin/pull/16', issue: 15, issueAuthor: 'me',
   stage: 'await-deploy-approval', status: 'waiting', waitingSince: '2026-12-14T12:00:00Z',
-  tests: 'passed', verdict: 'APPROVE', costUsd: 0.055, deployed: null, tier: 'low', branch: 'factory/issue-15',
+  tests: 'passed', verdict: 'APPROVE', costUsd: 0.055, deployed: null, tier: 'low', branch: 'zforge/issue-15',
   updatedAt: '2026-12-14T12:00:00Z', timeline: [], current: { kind: 'waiting', since: '2026-12-14T12:00:00Z' }, owner: 'me', ...o,
 });
 const health = (o: Partial<Health> = {}): Health => ({
@@ -55,7 +55,7 @@ describe('text answers', () => {
     expect(ageText(26 * 3600_000)).toBe('1d 2h');
   });
   it('overviewText', () => {
-    expect(overviewText(snap())).toBe('iAveshh/x: no factory changes yet.');
+    expect(overviewText(snap())).toBe('iAveshh/x: no zforge changes yet.');
     const few = overviewText(snap({ open: [view()], health: health({ merged: 2, costTotal: 0.5 }) }));
     expect(few).toContain('not enough history yet');
     expect(few).toContain('Last 14 days: 2 merged, $0.50 spent;');
@@ -93,7 +93,7 @@ describe('text answers', () => {
   });
   it('overviewText says how many closed changes could not be read', () => {
     expect(overviewText(snap({ health: health({ merged: 2, closedLeftOut: 1 }) }))).toContain('1 closed change could not be read.');
-    expect(overviewText(snap({ health: health({ closedLeftOut: 3 }) }))).toBe('iAveshh/x: no factory changes yet.\n3 closed changes could not be read.');
+    expect(overviewText(snap({ health: health({ closedLeftOut: 3 }) }))).toBe('iAveshh/x: no zforge changes yet.\n3 closed changes could not be read.');
     expect(overviewText(snap({ health: health({ merged: 2 }) }))).not.toContain('could not be read');
   });
   it('overviewText with too little history still lists every open change', () => {
@@ -105,7 +105,7 @@ describe('text answers', () => {
     expect(changeText(view({ status: 'agent', stage: 'build', current: { kind: 'waiting-local', since: null } }), NOW).split('\n')[0]).toMatch(/ — waiting for a local run \(build\)$/);
   });
   it('inFlightText: one line per change, in inFlightOrder', () => {
-    expect(inFlightText([])).toBe('No open factory changes.');
+    expect(inFlightText([])).toBe('No open zforge changes.');
     const ago = (m: number) => new Date(NOW - m * 60_000).toISOString();
     const working = view({ pr: 1, title: 'W', status: 'agent', stage: 'build', waitingSince: null, issueAuthor: 'other', current: { kind: 'agent-ci', since: ago(10) } });
     const waitLong = view({ pr: 2, title: 'L', issueAuthor: 'other', waitingSince: ago(120), current: { kind: 'waiting', since: ago(120) } });

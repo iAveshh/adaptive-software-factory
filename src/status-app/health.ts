@@ -65,7 +65,7 @@ export interface Health {
   costPerChange: number | null;
   costMissing: number;
   splitLeftOut: number;
-  /** Closed factory changes left out of every figure because they could not be read (refused, gone or malformed). */
+  /** Closed zforge changes left out of every figure because they could not be read (refused, gone or malformed). */
   closedLeftOut: number;
   enoughHistory: boolean;
 }
@@ -83,19 +83,19 @@ const t = (s: string | null | undefined): number => (s ? Date.parse(s) : NaN);
 const allMarked = (comments: RawComment[], marker: string): string[] =>
   comments.filter((m) => m.body?.includes(marker)).map((m) => m.created_at);
 
-/** One closed factory pull request: when its ticket opened, what it cost, how long it waited on people and how long the agent worked. */
+/** One closed zforge pull request: when its ticket opened, what it cost, how long it waited on people and how long the agent worked. */
 async function readOne(c: ReadClient, repo: string, pr: PullSummary, aiReview: boolean): Promise<ClosedChange> {
   const base = `/repos/${repo}`;
   const n = pr.number;
-  const id = pr.head.ref.replace(/^factory\//, '');
+  const id = pr.head.ref.replace(/^zforge\//, '');
   const issue = /^issue-(\d+)$/.exec(id)?.[1];
-  const costPath = `${base}/contents/factory-evidence/${encodeURIComponent(id)}/cost.json?ref=${encodeURIComponent(pr.head.sha)}`;
+  const costPath = `${base}/contents/zforge-evidence/${encodeURIComponent(id)}/cost.json?ref=${encodeURIComponent(pr.head.sha)}`;
   const [rawCommits, rawEvents, rawReviews, comments, runs, issueData, cost, review] = await Promise.all([
     c.getAll<RawCommit>(`${base}/pulls/${n}/commits`),
     c.getAll<RestLabelEvent>(`${base}/issues/${n}/events`),
     c.getAll<RestReview>(`${base}/pulls/${n}/reviews`),
     c.getAll<RawComment>(`${base}/issues/${n}/comments`),
-    c.get<{ workflow_runs?: RawRun[] }>(`${base}/actions/workflows/factory.yml/runs?branch=${encodeURIComponent(pr.head.ref)}&per_page=${PAGE}`),
+    c.get<{ workflow_runs?: RawRun[] }>(`${base}/actions/workflows/zforge.yml/runs?branch=${encodeURIComponent(pr.head.ref)}&per_page=${PAGE}`),
     issue === undefined ? null : c.get<{ created_at?: string }>(`${base}/issues/${issue}`).catch(notFound),
     c
       .get<{ content?: string; encoding?: string }>(costPath)
@@ -122,10 +122,10 @@ async function readOne(c: ReadClient, repo: string, pr: PullSummary, aiReview: b
 
   const waitsAt = (kind: ApprovalKind, starts: string[], ends: string[]): ClosedChange['waits'] => pair(starts, ends).map((s) => ({ kind, ...s }));
   const waits = [
-    ...waitsAt('spec', facts.specUpdatedAt ? [facts.specUpdatedAt] : [], humanLabeled('factory:spec-approved')),
-    ...waitsAt('plan', facts.planUpdatedAt ? [facts.planUpdatedAt] : [], humanLabeled('factory:plan-approved')),
+    ...waitsAt('spec', facts.specUpdatedAt ? [facts.specUpdatedAt] : [], humanLabeled('zforge:spec-approved')),
+    ...waitsAt('plan', facts.planUpdatedAt ? [facts.planUpdatedAt] : [], humanLabeled('zforge:plan-approved')),
     ...waitsAt('review', allMarked(comments, MARKERS['await-review']!), approvedReviews),
-    ...waitsAt('deploy', allMarked(comments, MARKERS['await-deploy-approval']!), humanLabeled('factory:deploy-approved')),
+    ...waitsAt('deploy', allMarked(comments, MARKERS['await-deploy-approval']!), humanLabeled('zforge:deploy-approved')),
   ].sort((a, b) => t(a.from) - t(b.from));
 
   const personRuns = (runs.data.workflow_runs ?? []).filter((r) => r.status === 'completed' && !isBotLogin(r.triggering_actor?.login ?? r.actor?.login ?? ''));
@@ -184,7 +184,7 @@ function checkShape(path: string, rawCommits: unknown[], lists: unknown[][], run
 }
 
 /**
- * Closed `factory/*` pull requests of the repository itself (not forks) updated since `since`, newest update first, read
+ * Closed `zforge/*` pull requests of the repository itself (not forks) updated since `since`, newest update first, read
  * for the figures; with `aiReview` each one's review record too. One that cannot be read is left out and counted in
  * `leftOut`, so it does not block the rest.
  */
@@ -197,10 +197,10 @@ export async function readClosed(c: ReadClient, repo: string, since: string, o: 
     // Sorted by update time: a page that reaches before `since`, or a short one, is the last.
     if (data.length < PAGE || data.some((p) => t(p.updated_at) < t(since))) break;
   }
-  const factory = prs.filter((p) => p.head.ref.startsWith('factory/') && fromRepo(p, repo));
+  const zforge = prs.filter((p) => p.head.ref.startsWith('zforge/') && fromRepo(p, repo));
   const changes: ClosedChange[] = [];
   let leftOut = 0;
-  for (const p of factory) {
+  for (const p of zforge) {
     try {
       changes.push(await readOne(c, repo, p, o.aiReview === true));
     } catch (e) {

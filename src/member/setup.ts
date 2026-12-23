@@ -1,5 +1,5 @@
-// `factory setup`: from a project to a running factory. It reads the project in a clean clone of the default branch,
-// asks a few questions, writes the factory's files there and checks them, lists the GitHub changes, asks once, makes
+// `zforge setup`: from a project to a running zforge. It reads the project in a clean clone of the default branch,
+// asks a few questions, writes zforge's files there and checks them, lists the GitHub changes, asks once, makes
 // them and opens one pull request. A second run does what is still missing. The member's checkout is not touched.
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -15,7 +15,7 @@ import { inspect, ownCli, ownCliHash, SETUP_BRANCH as BRANCH, WORKFLOW } from '.
 import { look, ReviewersRefused } from './github-setup.js';
 import { api, findProject, ProjectError, trustedFile, validRepo, WrongUse } from './project.js';
 import { cloneDefault, git, needWorkflowScope, openPull, openRequest, propose } from './propose.js';
-import { installedFactory, judge, say } from './rewrite.js';
+import { installedZforge, judge, say } from './rewrite.js';
 import { apply, goAhead, nothingDone, sayFailed, type Done } from './setup/apply.js';
 import { DOCS, FORM, LOGIN, MAX_REVIEWERS, NOTE, parse, TITLE, writing, type Answers, type Context, type Flags, type SetupDeps } from './setup/context.js';
 import { branchHead, installInto, leftCommit, onTop, otherContent, prepare, sameAsBranch, type Left } from './setup/prepare.js';
@@ -29,12 +29,12 @@ export { SETUP_USAGE, type SetupDeps } from './setup/context.js';
 async function sayChecks(x: Context): Promise<void> {
   const required = await new GhCliClient(x.run, x.p.repo).requiredChecks(x.p.defaultBranch);
   if (required === null) return;
-  say(`\n${plain(x.p.defaultBranch)} requires checks to pass. GitHub does not start them on pull requests the factory opens: close and reopen such a pull request to start them (${DOCS}/onboarding.md#prerequisites, point 5).`);
+  say(`\n${plain(x.p.defaultBranch)} requires checks to pass. GitHub does not start them on pull requests zforge opens: close and reopen such a pull request to start them (${DOCS}/onboarding.md#prerequisites, point 5).`);
 }
 
 // ---------- the two runs ----------
 
-/** The factory is not installed: the questions, the files, the GitHub changes, the pull request. */
+/** zforge is not installed: the questions, the files, the GitHub changes, the pull request. */
 async function first(x: Context): Promise<number> {
   const { p, flags } = x;
   const dry = flags['dry-run'] === true;
@@ -43,7 +43,7 @@ async function first(x: Context): Promise<number> {
   if (!dry) {
     const pull = await openPull(p, BRANCH, x.run);
     if (pull !== undefined) {
-      say(`Pull request #${pull.number} already sets up the factory: ${pull.url}\nMerge it, then ${finish(x)}.`);
+      say(`Pull request #${pull.number} already sets up zforge: ${pull.url}\nMerge it, then ${finish(x)}.`);
       return 0;
     }
     const sha = await branchHead(x);
@@ -69,7 +69,7 @@ async function first(x: Context): Promise<number> {
   } finally {
     look1.remove();
   }
-  say(`Setting up the factory in ${p.repo}, branch ${plain(p.defaultBranch)}.\n`);
+  say(`Setting up zforge in ${p.repo}, branch ${plain(p.defaultBranch)}.\n`);
   if (branch !== undefined) say(`The branch ${BRANCH} is on GitHub with no pull request. I open its pull request if it holds what your answers give.\n`);
   const stack = await commands(x, found);
   const runs = await whoRuns(x);
@@ -90,7 +90,7 @@ async function first(x: Context): Promise<number> {
     ...who,
   };
   if (answers.deploy !== null && flags['deploy-approval'] === 'label') {
-    say(`\nDeploys are approved with the label factory:deploy-approved. ${LABEL_WARNING}`);
+    say(`\nDeploys are approved with the label zforge:deploy-approved. ${LABEL_WARNING}`);
     answers.deploy.approval = 'label';
   } else if (answers.deploy !== null && await noReviewerPlan(x, me)) {
     say(`\nGitHub cannot require a person to approve a deploy in this private repository: its plan has no environment reviewers.`);
@@ -105,12 +105,12 @@ async function first(x: Context): Promise<number> {
   try {
     if (branch !== undefined) await sameAsBranch(x, branch, prepared, 'nothing was changed');
     let settings = await look(p, prepared.cfg, x.run, { rule: false });
-    say(`\nI name ${plain(owner)} as the owner of the factory's files: GitHub's CODEOWNERS file then asks for their review when those files change (--owner names someone else).`);
+    say(`\nI name ${plain(owner)} as the owner of zforge's files: GitHub's CODEOWNERS file then asks for their review when those files change (--owner names someone else).`);
     if (answers.deploy !== null) say(`Deploy command: ${shownProblem(answers.deploy.command)} (GitHub environment ${plain(environment)})`);
     const blockers = prepared.installed.warnings.filter((w) => answers.deploy !== null && /^(add|commit) /.test(w));
     for (const w of blockers) say(`Before the first deploy, ${shownProblem(w)}`);
-    if (dry) say(`\nfactory.yaml would be:\n\n${prepared.yaml}`);
-    const go = await goAhead(x, settings, 'Send an admin this list: after the merge they run `factory setup` to make these changes.', true);
+    if (dry) say(`\nzforge.yaml would be:\n\n${prepared.yaml}`);
+    const go = await goAhead(x, settings, 'Send an admin this list: after the merge they run `zforge setup` to make these changes.', true);
     if (dry) {
       say('\n--dry-run: nothing was changed, on GitHub or in the repository.');
       return 0;
@@ -158,7 +158,7 @@ async function first(x: Context): Promise<number> {
     const progress = writing(x);
     // The label may have been chosen after GitHub refused the reviewers, which a next run does not ask.
     const flag = answers.deploy?.approval === 'label' ? ' with --deploy-approval label' : '';
-    const pull = { branch: BRANCH, title: TITLE, body, again: `run \`factory setup\` again${flag} and give the same answers: it opens it` };
+    const pull = { branch: BRANCH, title: TITLE, body, again: `run \`zforge setup\` again${flag} and give the same answers: it opens it` };
     let url: string;
     if (branch !== undefined) {
       // It may have changed during the questions.
@@ -177,10 +177,10 @@ async function first(x: Context): Promise<number> {
     const number = /\/(\d+)$/.exec(url)?.[1];
     say(`\nOpened pull request${number === undefined ? '' : ` #${number}`}: ${url}`);
     await sayChecks(x);
-    say(`\nNext: read factory.yaml in the pull request (the other files are the factory's own, and lines it adds to yours), merge it, then ${finish(x)}.`);
-    if (missing.length > 0) say(`${missingSecrets(missing)}, so ${stops(missing, prepared.cfg)} yet: \`factory setup\` asks again after the merge.`);
+    say(`\nNext: read zforge.yaml in the pull request (the other files are zforge's own, and lines it adds to yours), merge it, then ${finish(x)}.`);
+    if (missing.length > 0) say(`${missingSecrets(missing)}, so ${stops(missing, prepared.cfg)} yet: \`zforge setup\` asks again after the merge.`);
     else if (done.failed !== undefined || done.refused.length > 0) say('That run also tries again what was not done above.');
-    if (done.unreadSecret.length > 0) say(`${unreadSecrets(done.unreadSecret)}: \`factory setup\` looks again.`);
+    if (done.unreadSecret.length > 0) say(`${unreadSecrets(done.unreadSecret)}: \`zforge setup\` looks again.`);
     if (untested(prepared.cfg)) say(UNTESTED);
     return done.failed === undefined && done.refused.length === 0 ? 0 : 1;
   } finally {
@@ -191,25 +191,25 @@ async function first(x: Context): Promise<number> {
 /** The flags that say something about the project, which only a first run writes. */
 const PROJECT_FLAGS = ['client', 'test', 'install', 'build', 'agents', 'deploy', 'environment', 'deploy-approval', 'deploy-secret', 'owner', 'reviewer', 'high-risk'] as const;
 
-/** The factory is on the default branch: only what GitHub still lacks, then the branch rule. factory.yaml stays. */
+/** zforge is on the default branch: only what GitHub still lacks, then the branch rule. zforge.yaml stays. */
 async function again(x: Context): Promise<number> {
   const { p } = x;
-  const { yaml, manifest } = await installedFactory(p, x.run);
+  const { yaml, manifest } = await installedZforge(p, x.run);
   const ignored = PROJECT_FLAGS.filter((f) => x.flags[f] !== undefined).map((f) => `--${f}`);
-  if (ignored.length > 0) say(`Ignored, because the factory's files are on ${plain(p.defaultBranch)} already: ${ignored.join(', ')}. To change a setting: factory settings set <setting> <value>.\n`);
-  if (await trustedFile(p, WORKFLOW, x.run) === undefined) throw new ProjectError(`${p.repo} has factory.yaml but no ${WORKFLOW} on ${p.defaultBranch}: run factory check`);
-  const { cfg, problems } = judge(yaml, new Date(), undefined);
+  if (ignored.length > 0) say(`Ignored, because zforge's files are on ${plain(p.defaultBranch)} already: ${ignored.join(', ')}. To change a setting: zforge settings set <setting> <value>.\n`);
+  if (await trustedFile(p, WORKFLOW, x.run) === undefined) throw new ProjectError(`${p.repo} has zforge.yaml but no ${WORKFLOW} on ${p.defaultBranch}: run zforge check`);
+  const { cfg, problems } = judge(yaml, new Date());
   const broken = cfg === undefined || problems.length > 0 || cfg.codeHost.defaultBranch !== p.defaultBranch;
   if (broken) {
     const wrong = (await inspect(p, x.run, new Date(), ownCliHash(x.deps.cli ?? ownCli()))).lines.filter((l) => l.group === 'Settings' && l.mark !== 'ok');
-    say(`factory.yaml on ${plain(p.defaultBranch)} needs a change, which setup does not make:`);
+    say(`zforge.yaml on ${plain(p.defaultBranch)} needs a change, which setup does not make:`);
     for (const l of wrong) say(`  ${l.what}${l.fix === undefined ? '' : `\n    fix: ${l.fix}`}`);
     if (cfg === undefined) return 1;
   }
-  say(`The factory's files are on ${plain(p.defaultBranch)} of ${p.repo}. Checking what GitHub still needs.`);
+  say(`zforge's files are on ${plain(p.defaultBranch)} of ${p.repo}. Checking what GitHub still needs.`);
   const owner = (manifest as { owner?: string }).owner;
   const settings = await look(p, cfg, x.run, { rule: true, ...(owner === undefined ? {} : { owner }) });
-  const go = await goAhead(x, settings, 'Ask an admin to run `factory setup`.', false);
+  const go = await goAhead(x, settings, 'Ask an admin to run `zforge setup`.', false);
   if (x.flags['dry-run'] === true) {
     say('\n--dry-run: nothing was changed.');
     return 0;
@@ -222,37 +222,37 @@ async function again(x: Context): Promise<number> {
   const done = go === 'make' ? await apply(x, settings.changes) : nothingDone();
   if (done.failed !== undefined) {
     sayFailed(done.failed, done.left);
-    if (done.failed.error instanceof ReviewersRefused) say('To approve deploys with a label instead (weaker): factory settings set deploy.approval label');
-    say('\nThe rest is done when you run `factory setup` again.');
+    if (done.failed.error instanceof ReviewersRefused) say('To approve deploys with a label instead (weaker): zforge settings set deploy.approval label');
+    say('\nThe rest is done when you run `zforge setup` again.');
     return 1;
   }
   await sayChecks(x);
   if (done.noSecret.length > 0) {
-    say(`\nNot finished: ${missingSecrets(done.noSecret).replace(/^The/, 'the')}, so ${stops(done.noSecret, cfg)} yet. Run \`factory setup\` again to set it.`);
+    say(`\nNot finished: ${missingSecrets(done.noSecret).replace(/^The/, 'the')}, so ${stops(done.noSecret, cfg)} yet. Run \`zforge setup\` again to set it.`);
     return 1;
   }
   if (done.unreadSecret.length > 0) {
-    say(`\nNot finished: ${unreadSecrets(done.unreadSecret).replace(/^W/, 'w')}. Run \`factory setup\` again to check it.`);
+    say(`\nNot finished: ${unreadSecrets(done.unreadSecret).replace(/^W/, 'w')}. Run \`zforge setup\` again to check it.`);
     return 1;
   }
   if (done.refused.length > 0) {
     const owner = done.refused.every((r) => r.change.kind === 'actions');
-    say(`\nNot finished: ${owner ? 'after an organisation owner has allowed what is named above' : 'see what is named above, then'}${owner ? ',' : ''} run \`factory setup\` again.`);
+    say(`\nNot finished: ${owner ? 'after an organisation owner has allowed what is named above' : 'see what is named above, then'}${owner ? ',' : ''} run \`zforge setup\` again.`);
     return 1;
   }
   if (broken) {
-    say(`\nNot finished: change factory.yaml as above, merge that, then run \`factory setup\` again.`);
+    say(`\nNot finished: change zforge.yaml as above, merge that, then run \`zforge setup\` again.`);
     return 1;
   }
   const first = settings.differs.find((d) => d.stops !== undefined)?.stops;
   if (first !== undefined) {
-    say(`\nNot finished: ${first} as above, then run \`factory setup\` again.`);
+    say(`\nNot finished: ${first} as above, then run \`zforge setup\` again.`);
     return 1;
   }
-  say(`\nThe factory is set up${settings.differs.length + settings.unknown.length > 0 ? ', but look at the points above' : ''}.`);
+  say(`\nzforge is set up${settings.differs.length + settings.unknown.length > 0 ? ', but look at the points above' : ''}.`);
   if (untested(cfg)) say(UNTESTED);
-  if (!existsSync(join(p.root, 'factory.yaml'))) say('Run `git pull` in your clone first: factory.yaml is on GitHub, not in this folder yet.');
-  // The factory records only the files it wrote itself.
+  if (!existsSync(join(p.root, 'zforge.yaml'))) say('Run `git pull` in your clone first: zforge.yaml is on GitHub, not in this folder yet.');
+  // zforge records only the files it wrote itself.
   sayTicket(x, !hasCiAgent(cfg), (manifest as { files?: Record<string, string> }).files?.[FORM] === undefined && await trustedFile(p, FORM, x.run) !== undefined);
   return 0;
 }
@@ -267,7 +267,7 @@ function checkFlags(v: Flags): boolean {
   for (const [name, value] of [['testCommand', v.test], ['installCommand', v.install], ['buildCommand', v.build]] as const) {
     const flag = `--${name.replace('Command', '')}`;
     if (value !== undefined && NOT_A_COMMAND.test(value)) throw new WrongUse(`${flag} takes the command itself`);
-    if (value !== undefined && name === 'testCommand' && (value === '' || NONE.test(value))) throw new WrongUse('--test takes a command: the factory runs your tests on every change');
+    if (value !== undefined && name === 'testCommand' && (value === '' || NONE.test(value))) throw new WrongUse('--test takes a command: zforge runs your tests on every change');
     const why = value === undefined || value === '' || NONE.test(value) ? undefined : notPlain(name, value);
     if (why !== undefined) throw new WrongUse(why);
   }
@@ -284,7 +284,7 @@ function checkFlags(v: Flags): boolean {
   return true;
 }
 
-/** `factory setup`; undefined for wrong use. */
+/** `zforge setup`; undefined for wrong use. */
 export async function setup(argv: string[], cwd: string, run: FullRunner, deps: SetupDeps = {}): Promise<number | undefined> {
   let flags: Flags;
   try {
@@ -298,7 +298,7 @@ export async function setup(argv: string[], cwd: string, run: FullRunner, deps: 
     throw new ProjectError(`${p.repo} is a fork: run this in a clone of the project it was forked from, or pass --repo ${p.repo} to set up the fork itself`);
   }
   const info = await api(`repos/${p.repo}`, p.repo, run) as { private?: unknown; owner?: { type?: unknown }; permissions?: { admin?: unknown; push?: unknown } } | undefined;
-  if (info?.permissions?.push !== true) throw new ProjectError(`your login cannot write to ${p.repo}: ask for write access, or ask someone who has it to run factory setup`);
+  if (info?.permissions?.push !== true) throw new ProjectError(`your login cannot write to ${p.repo}: ask for write access, or ask someone who has it to run zforge setup`);
   const x: Context = {
     p, flags, run, deps,
     terminal: deps.terminal ?? onTerminal,
@@ -309,11 +309,11 @@ export async function setup(argv: string[], cwd: string, run: FullRunner, deps: 
     progress: { made: [], pushed: false },
   };
   const has = async (path: string): Promise<boolean> => await trustedFile(p, path, run) !== undefined;
-  const yaml = await has('factory.yaml');
-  const manifest = await has('.factory/MANIFEST.json');
-  // A file of that name with nothing else of the factory: setup did not write it, and it is not overwritten.
-  if (yaml && !manifest && !await has(WORKFLOW) && !await has('.factory/factory.mjs')) {
-    throw new ProjectError(`${p.repo} has a factory.yaml on ${p.defaultBranch} that \`factory setup\` did not write: move it away on ${p.defaultBranch}, then run this again. Nothing was changed`);
+  const yaml = await has('zforge.yaml');
+  const manifest = await has('.zforge/MANIFEST.json');
+  // A file of that name with nothing else of zforge: setup did not write it, and it is not overwritten.
+  if (yaml && !manifest && !await has(WORKFLOW) && !await has('.zforge/zforge.mjs')) {
+    throw new ProjectError(`${p.repo} has a zforge.yaml on ${p.defaultBranch} that \`zforge setup\` did not write: move it away on ${p.defaultBranch}, then run this again. Nothing was changed`);
   }
   try {
     return yaml || manifest ? await again(x) : await first(x);

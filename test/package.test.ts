@@ -21,7 +21,7 @@ function run(cmd: string, args: string[], cwd: string): string {
 }
 
 beforeAll(() => {
-  tmp = mkdtempSync(join(tmpdir(), 'factory-package-'));
+  tmp = mkdtempSync(join(tmpdir(), 'zforge-package-'));
   const copy = join(tmp, 'copy');
   cpSync(ROOT, copy, { recursive: true, filter: (src) => !NOT_COPIED.includes(relative(ROOT, src)) });
   // Linked, not copied; npm never packs it.
@@ -38,7 +38,7 @@ afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
 describe('npm pack', () => {
   it('holds only what an install needs', () => {
-    const allowed = ['package.json', 'README.md', 'third-party.json', 'dist/factory.mjs', 'dist/factory-member.mjs', 'dist/factory-assistant.mjs'];
+    const allowed = ['package.json', 'README.md', 'third-party.json', 'dist/zforge.mjs', 'dist/zforge-member.mjs', 'dist/zforge-assistant.mjs'];
     expect(paths.filter((p) => !allowed.includes(p) && !p.startsWith('core/'))).toEqual([]);
     expect(paths).toEqual(expect.arrayContaining([...allowed, 'core/AGENTS.md']));
     expect(paths.filter((p) => ['test/', 'docs/', 'src/', 'acceptance/', '.env', 'node_modules'].some((part) => p.includes(part)))).toEqual([]);
@@ -59,15 +59,15 @@ describe('npm pack', () => {
     const target = join(tmp, 'client');
     mkdirSync(target);
     run('git', ['init', '-q'], target);
-    // `factory` is the member's program.
-    const factory = join(moved, 'dist', 'factory-member.mjs');
-    const args = [factory, 'install', '--target', target, '--harness', 'claude-code', '--client', 'acme', '--owner', '@acme/leads'];
+    // `zforge` is the member's program.
+    const zforge = join(moved, 'dist', 'zforge-member.mjs');
+    const args = [zforge, 'install', '--target', target, '--harness', 'claude-code', '--client', 'acme', '--owner', '@acme/leads'];
 
     const first = run(process.execPath, args, tmp);
-    expect(existsSync(join(target, '.github', 'workflows', 'factory.yml'))).toBe(true);
+    expect(existsSync(join(target, '.github', 'workflows', 'zforge.yml'))).toBe(true);
     const written = first.split('\n').filter((l) => l.startsWith('written ')).map((l) => l.slice('written '.length));
-    expect(written).toContain('.github/workflows/factory.yml');
-    expect(readFileSync(join(target, '.factory', 'factory.mjs')).equals(readFileSync(join(moved, 'dist', 'factory.mjs')))).toBe(true);
+    expect(written).toContain('.github/workflows/zforge.yml');
+    expect(readFileSync(join(target, '.zforge', 'zforge.mjs')).equals(readFileSync(join(moved, 'dist', 'zforge.mjs')))).toBe(true);
 
     // The assistant's tool server starts from the same folder, and lists its tools.
     const messages = [
@@ -75,7 +75,7 @@ describe('npm pack', () => {
       { method: 'notifications/initialized' },
       { id: 2, method: 'tools/list' },
     ];
-    const server = spawnSync(process.execPath, [join(moved, 'dist', 'factory-assistant.mjs'), '--repo', 'o/r', '--program', factory], {
+    const server = spawnSync(process.execPath, [join(moved, 'dist', 'zforge-assistant.mjs'), '--repo', 'o/r', '--program', zforge], {
       cwd: target, encoding: 'utf8', timeout: 30_000,
       input: messages.map((m) => `${JSON.stringify({ jsonrpc: '2.0', ...m })}\n`).join(''),
       env: { ...process.env, GH_TOKEN: 'not-a-real-token' },
@@ -83,7 +83,7 @@ describe('npm pack', () => {
     expect(server.stdout, server.stderr).toContain('"open_pull_request"');
 
     // A re-install needs only the target: the answers are remembered and the pins ship in the package.
-    const second = run(process.execPath, [factory, 'install', '--target', target], tmp).split('\n').filter((l) => /^(written|unchanged|skipped) /.test(l));
+    const second = run(process.execPath, [zforge, 'install', '--target', target], tmp).split('\n').filter((l) => /^(written|unchanged|skipped) /.test(l));
     expect(second.sort()).toEqual(written.map((p) => `unchanged ${p}`).sort());
   }, 120_000);
 });

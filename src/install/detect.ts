@@ -18,7 +18,7 @@ export interface DetectedStack {
 }
 
 /** Scaffolded as the test command when no project type is found; validate-config refuses it. */
-export const TEST_COMMAND_UNSET = 'factory-test-command-not-set';
+export const TEST_COMMAND_UNSET = 'zforge-test-command-not-set';
 
 const MAX_BYTES = 1024 * 1024;
 const PNPM = 'npx --yes pnpm@10';

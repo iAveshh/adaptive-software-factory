@@ -3,11 +3,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { stackCommandPrefixes } from '../src/ci/prefixes.js';
-import type { FactoryConfig } from '../src/config/schema.js';
+import type { ZforgeConfig } from '../src/config/schema.js';
 import { detectStack, TEST_COMMAND_UNSET, type DetectedStack } from '../src/install/detect.js';
 import { MIN_NODE_TOOL, TOOL_VERSION_RE } from '../src/stack/tools.js';
 
-const tmp = mkdtempSync(join(tmpdir(), 'factory-detect-'));
+const tmp = mkdtempSync(join(tmpdir(), 'zforge-detect-'));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
 /** A folder holding `files` (a name ending in `/` is a folder). */
@@ -67,7 +67,7 @@ describe('detectStack', () => {
     const found = detectStack(project(files));
     expect(found).toEqual({ ...expected, also: [] });
     // Every guessed command must be one the workflow accepts.
-    expect(() => stackCommandPrefixes({ stack: found } as unknown as FactoryConfig)).not.toThrow();
+    expect(() => stackCommandPrefixes({ stack: found } as unknown as ZforgeConfig)).not.toThrow();
   });
 
   it('Ruby cannot run on the runner: no commands are guessed, and the warning says why', () => {
@@ -92,7 +92,7 @@ describe('detectStack', () => {
     const extra = (name: string): string => `python3 -m pip install -e ".[${name}]"`;
     const found = (toml: string, files: Record<string, string> = {}): DetectedStack => {
       const f = detectStack(project({ 'pyproject.toml': toml, ...files }))!;
-      expect(() => stackCommandPrefixes({ stack: f } as unknown as FactoryConfig)).not.toThrow();
+      expect(() => stackCommandPrefixes({ stack: f } as unknown as ZforgeConfig)).not.toThrow();
       return f;
     };
     const opt = (body: string): string => `[project.optional-dependencies]\n${body}`;
@@ -195,7 +195,7 @@ describe('detectStack', () => {
   });
 
   it('exports the placeholder and the version rule', () => {
-    expect(TEST_COMMAND_UNSET).toBe('factory-test-command-not-set');
+    expect(TEST_COMMAND_UNSET).toBe('zforge-test-command-not-set');
     expect(MIN_NODE_TOOL).toBe(22);
     expect(TOOL_VERSION_RE.test('3.12')).toBe(true);
     expect(TOOL_VERSION_RE.test('3.12-dev')).toBe(false);

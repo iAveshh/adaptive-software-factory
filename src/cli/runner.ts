@@ -4,11 +4,11 @@ import { posix, win32 } from 'node:path';
 import type { CommandRunner } from '../github/client.js';
 
 /**
- * The trusted workflow pins git and gh to the absolute paths its config step resolved (FACTORY_GIT, FACTORY_GH), so a
+ * The trusted workflow pins git and gh to the absolute paths its config step resolved (ZFORGE_GIT, ZFORGE_GH), so a
  * binary dropped into a PATH directory by repository code is never what the trusted CLI runs.
  */
 export function pinnedCommand(cmd: string, env: NodeJS.ProcessEnv = process.env): string {
-  const v = cmd === 'git' ? env['FACTORY_GIT'] : cmd === 'gh' ? env['FACTORY_GH'] : undefined;
+  const v = cmd === 'git' ? env['ZFORGE_GIT'] : cmd === 'gh' ? env['ZFORGE_GH'] : undefined;
   return typeof v === 'string' && v.startsWith('/') ? v : cmd;
 }
 

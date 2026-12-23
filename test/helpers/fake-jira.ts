@@ -40,7 +40,7 @@ export function jiraIssueBody(o: { key: string; summary?: string; description?: 
     fields: {
       summary: o.summary ?? 'Show sizes in TB',
       description: o.description ?? null,
-      labels: o.labels ?? ['factory'],
+      labels: o.labels ?? ['zforge'],
       updated: o.updated ?? '2026-12-19T10:00:00.000+0000',
       project: { key: project },
       status: { statusCategory: { key: o.category ?? 'new' } },

@@ -1,6 +1,6 @@
 import { isJiraChange } from '../change-id.js';
 import { ConfigError, parseConfig } from '../config/load.js';
-import type { FactoryConfig, Tier } from '../config/schema.js';
+import type { ZforgeConfig, Tier } from '../config/schema.js';
 import { AI_REVIEW_OVERRIDE, aiReviewFactsOf } from '../gates/facts.js';
 import { nextStage, requiredGates, type AiReviewFacts } from '../gates/gates.js';
 import {
@@ -24,7 +24,7 @@ import { currentCodeCommits, factsFromCommits, parseCommits, verifiedCodeOf } fr
 
 export { MARKERS, type Status } from './timeline.js';
 
-/** What a card shows for one factory pull request. */
+/** What a card shows for one zforge pull request. */
 export interface ChangeView {
   pr: number;
   id: string;
@@ -60,7 +60,7 @@ export interface ChangeView {
 }
 
 /** The Jira ticket of a change id, when jira.tickets is on and the id is a key of its project. */
-export function jiraTicketOf(cfg: FactoryConfig, id: string): ChangeView['ticket'] {
+export function jiraTicketOf(cfg: ZforgeConfig, id: string): ChangeView['ticket'] {
   const j = cfg.jira;
   if (j?.tickets !== true || !isJiraChange(id, j.projectKey)) return undefined;
   return { key: id, url: j.site === undefined ? null : `https://${j.site}/browse/${id}` };
@@ -89,7 +89,7 @@ export interface ReviewView {
     state: ReviewItemState;
     /** The round the finding was first seen open in (the latest round when the history does not show it). */
     round: number;
-    /** The factory's comment posting the finding. */
+    /** zforge's comment posting the finding. */
     url?: string;
   }[];
 }
@@ -100,15 +100,15 @@ export interface ReviewComment {
   author: string;
   at: string;
   body: string;
-  /** factory: a factory marker in a comment by the workflow or the factory's own login; person: any other comment. */
-  kind: 'factory' | 'person';
+  /** zforge: a zforge marker in a comment by the workflow or zforge's own login; person: any other comment. */
+  kind: 'zforge' | 'person';
   url: string;
   /** The key of the review item the comment is about (ReviewView items). */
   findingKey?: string;
 }
 
 /**
- * The text of a change's AI review and its pull request comments: app-only (factory_poll), never on a ChangeView.
+ * The text of a change's AI review and its pull request comments: app-only (zforge_poll), never on a ChangeView.
  * `findings` maps each item key to the finding's id, title and body.
  */
 export interface ReviewText {
@@ -136,7 +136,7 @@ export interface PullSummary {
 export type RawCommit = { sha: string; commit: { message: string; committer: { date: string } } };
 export type { Login, RawComment, RawRun } from './timeline.js';
 
-/** Runs looked at to find the latest one a person started (each factory bot push adds an empty run). */
+/** Runs looked at to find the latest one a person started (each zforge bot push adds an empty run). */
 const RUNS_PAGE = 20;
 
 const WAITING_STAGES: ReadonlySet<string> = new Set(['await-spec-approval', 'await-plan-approval', 'await-decision', 'await-ai-review-help', 'await-review', 'await-deploy-approval', 'ci', 'await-ci']);
@@ -146,7 +146,7 @@ const TIERS: readonly string[] = ['low', 'medium', 'high'];
 export async function evidence(c: ReadClient, repo: string, id: string, name: string, ref: string): Promise<unknown> {
   try {
     const { data } = await c.get<{ content?: string; encoding?: string }>(
-      `/repos/${repo}/contents/factory-evidence/${encodeURIComponent(id)}/${name}?ref=${encodeURIComponent(ref)}`,
+      `/repos/${repo}/contents/zforge-evidence/${encodeURIComponent(id)}/${name}?ref=${encodeURIComponent(ref)}`,
     );
     if (typeof data?.content !== 'string' || data.encoding !== 'base64') return undefined;
     return JSON.parse(Buffer.from(data.content, 'base64').toString('utf8'));
@@ -157,7 +157,7 @@ export async function evidence(c: ReadClient, repo: string, id: string, name: st
   }
 }
 
-/** The pull request's branch lives in `repo` itself: fork pull requests (and those of deleted forks) are not factory changes. */
+/** The pull request's branch lives in `repo` itself: fork pull requests (and those of deleted forks) are not zforge changes. */
 export const fromRepo = (pr: PullSummary, repo: string): boolean =>
   typeof pr.head.repo?.full_name === 'string' && pr.head.repo.full_name.toLowerCase() === repo.toLowerCase();
 
@@ -204,28 +204,28 @@ function testsOf(result: unknown): ChangeView['tests'] {
   return typeof code !== 'number' ? 'unknown' : code === 0 ? 'passed' : 'failed';
 }
 
-/** factory.yaml from the default branch. */
-export async function readConfig(c: ReadClient, repo: string, defaultBranch: string): Promise<FactoryConfig> {
-  const { data } = await c.get<{ content?: unknown } | null>(`/repos/${repo}/contents/factory.yaml?ref=${encodeURIComponent(defaultBranch)}`);
-  if (typeof data?.content !== 'string') throw new ConfigError(`Cannot read config ${repo}:factory.yaml: GitHub returned no file content`);
-  return parseConfig(Buffer.from(data.content, 'base64').toString('utf8'), `${repo}:factory.yaml`);
+/** zforge.yaml from the default branch. */
+export async function readConfig(c: ReadClient, repo: string, defaultBranch: string): Promise<ZforgeConfig> {
+  const { data } = await c.get<{ content?: unknown } | null>(`/repos/${repo}/contents/zforge.yaml?ref=${encodeURIComponent(defaultBranch)}`);
+  if (typeof data?.content !== 'string') throw new ConfigError(`Cannot read config ${repo}:zforge.yaml: GitHub returned no file content`);
+  return parseConfig(Buffer.from(data.content, 'base64').toString('utf8'), `${repo}:zforge.yaml`);
 }
 
-/** One factory pull request as a card shows it: its stage by the factory's own rule, and its evidence. */
-export async function readChange(c: ReadClient, repo: string, pr: PullSummary, cfg: FactoryConfig, now: number = Date.now()): Promise<ChangeView> {
+/** One zforge pull request as a card shows it: its stage by zforge's own rule, and its evidence. */
+export async function readChange(c: ReadClient, repo: string, pr: PullSummary, cfg: ZforgeConfig, now: number = Date.now()): Promise<ChangeView> {
   return (await readChangeAndText(c, repo, pr, cfg, { now })).view;
 }
 
 /**
  * A change as `readChange` reads it, plus the text of its AI review and pull request comments (null with the reviewer
- * off), which only the view may get. `factoryLogin` is the login the factory posts as in local runs.
+ * off), which only the view may get. `zforgeLogin` is the login zforge posts as in local runs.
  */
-export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSummary, cfg: FactoryConfig,
-  o: { now?: number; factoryLogin?: string } = {}): Promise<{ view: ChangeView; reviewText: ReviewText | null }> {
+export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSummary, cfg: ZforgeConfig,
+  o: { now?: number; zforgeLogin?: string } = {}): Promise<{ view: ChangeView; reviewText: ReviewText | null }> {
   const now = o.now ?? Date.now();
   const base = `/repos/${repo}`;
   const n = pr.number;
-  const id = pr.head.ref.replace(/^factory\//, '');
+  const id = pr.head.ref.replace(/^zforge\//, '');
   const issueMatch = /^issue-(\d+)$/.exec(id);
   const issue = issueMatch ? Number(issueMatch[1]) : null;
   const file = (name: string) => evidence(c, repo, id, name, pr.head.sha);
@@ -236,7 +236,7 @@ export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSum
     c.getAll<RestReview>(`${base}/pulls/${n}/reviews`),
     c.getAll<RawComment>(`${base}/issues/${n}/comments`),
     c
-      .get<{ workflow_runs?: RawRun[] }>(`${base}/actions/workflows/factory.yml/runs?branch=${encodeURIComponent(pr.head.ref)}&per_page=${RUNS_PAGE}`)
+      .get<{ workflow_runs?: RawRun[] }>(`${base}/actions/workflows/zforge.yml/runs?branch=${encodeURIComponent(pr.head.ref)}&per_page=${RUNS_PAGE}`)
       .catch(refused({ data: { workflow_runs: [] as RawRun[] } })),
     file('meta.json'),
     file('test-result.json'),
@@ -262,7 +262,7 @@ export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSum
       reviews = reviews.filter((r) => r.state.toUpperCase() !== 'APPROVED' || Date.parse(r.submittedAt ?? '') > greenAt);
     }
   }
-  // As the factory: an approval counts only on a commit that carries the head's code (no code pushed after it).
+  // As zforge: an approval counts only on a commit that carries the head's code (no code pushed after it).
   facts.reviewApproved = reviewApproved(reviews, cfg.reviewers, currentCodeCommits(commits));
   // As src/cli/facts.ts: every approval older than the workflow's newest revocation comment is stale.
   const revoked = newestMarked(comments, REVOKE_MARKER, WORKFLOW_BOT);
@@ -283,7 +283,7 @@ export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSum
 
   let status: Status = WAITING_STAGES.has(stage) ? 'waiting' : stage === 'done' ? 'done' : 'agent';
   let waitingSince: string | null = null;
-  // Runs a bot triggered (the empty runs GitHub creates for the factory's own pushes) say nothing about the change.
+  // Runs a bot triggered (the empty runs GitHub creates for zforge's own pushes) say nothing about the change.
   const run = runs.data.workflow_runs?.find((r) => !isBotLogin(r.triggering_actor?.login ?? r.actor?.login ?? ''));
   const newestCommit = commits.length > 0 ? commits[commits.length - 1].at : null;
   const closed = pr.state === 'closed' || pr.merged_at !== null;
@@ -323,12 +323,12 @@ export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSum
     waitingSince,
     reviewers: cfg.reviewers,
     needed,
-    local: pr.labels?.some((l) => l.name === 'factory:local') ?? false,
+    local: pr.labels?.some((l) => l.name === 'zforge:local') ?? false,
     updatedAt: pr.updated_at,
     now,
   });
   const issueAuthor = issueInfo?.user?.login ?? null;
-  const read = ai === null ? null : reviewOf(ai, facts.aiReview!, comments, o.factoryLogin);
+  const read = ai === null ? null : reviewOf(ai, facts.aiReview!, comments, o.zforgeLogin);
   const ticket = jiraTicketOf(cfg, id);
   const view: ChangeView = {
     pr: n,
@@ -385,7 +385,7 @@ async function readAi(c: ReadClient, base: string, n: number, file: (name: strin
 /** The AI reviewer's facts as the CLI derives them, with the override label read from the label events. */
 function aiFacts(ai: AiRead, code: string | null, labelEvents: LabelEvent[]): AiReviewFacts {
   const out = aiReviewFactsOf(ai.rec, ai.replies, ai.decisions, code ?? undefined);
-  // A person's /factory (resume) is not read: it starts a run, which the card shows as the agent at work.
+  // A person's /zforge (resume) is not read: it starts a run, which the card shows as the agent at work.
   if (ai.rec !== null && out.reviewedCode) out.overridden = overrideAdded(labelEvents, ai.rec.at);
   return out;
 }
@@ -403,19 +403,19 @@ function overrideAdded(events: LabelEvent[], recAt: string): boolean {
 
 /** A finding file shown model-visible: short, one line, no control characters (an agent-chosen name otherwise). */
 const shownFile = (file: string): string => (file.length <= 300 && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(file) ? file : '(file)');
-/** The factory's hidden markers (finding, reply, review round, status): `<!-- factory:` and a name. */
-const FACTORY_MARKER = '<!-- factory:';
-const FINDING_MARK = /<!-- factory:finding ([A-Za-z0-9_.-]{1,64}) -->/;
-const REPLY_MARK = /<!-- factory:reply ([A-Za-z0-9_.-]{1,64}) /;
+/** zforge's hidden markers (finding, reply, review round, status): `<!-- zforge:` and a name. */
+const ZFORGE_MARKER = '<!-- zforge:';
+const FINDING_MARK = /<!-- zforge:finding ([A-Za-z0-9_.-]{1,64}) -->/;
+const REPLY_MARK = /<!-- zforge:reply ([A-Za-z0-9_.-]{1,64}) /;
 const DECIDE = /^\/(?:decide|dismiss) ([A-Za-z0-9_.-]{1,64})\s/;
 const githubUrl = (u: unknown): u is string => typeof u === 'string' && u.startsWith('https://');
 
 /**
  * The card's review (counts, severities, `file:line`, states, links) and, apart, its text: finding titles and bodies,
- * and every pull request comment. A comment is the factory's only when it carries a factory marker AND is by the
- * workflow or `factoryLogin`: a marker from anyone else is a person's comment and links nothing.
+ * and every pull request comment. A comment is zforge's only when it carries a zforge marker AND is by the
+ * workflow or `zforgeLogin`: a marker from anyone else is a person's comment and links nothing.
  */
-function reviewOf(ai: AiRead, facts: AiReviewFacts, issueComments: RawComment[], factoryLogin: string | undefined):
+function reviewOf(ai: AiRead, facts: AiReviewFacts, issueComments: RawComment[], zforgeLogin: string | undefined):
   { review: ReviewView | null; text: ReviewText } {
   const rec = ai.rec;
   const all: Finding[] = rec === null ? [] : [...rec.findings, ...rec.bodyOnly];
@@ -424,25 +424,25 @@ function reviewOf(ai: AiRead, facts: AiReviewFacts, issueComments: RawComment[],
   all.forEach((f, i) => { if (!keyOf.has(f.id)) keyOf.set(f.id, String(i)); });
   const ids = new Set(keyOf.keys());
   const trusted = (login: string): boolean =>
-    login === WORKFLOW_BOT || (factoryLogin !== undefined && factoryLogin !== '' && login.toLowerCase() === factoryLogin.toLowerCase());
-  const isFactory = (body: string, login: string): boolean => body.includes(FACTORY_MARKER) && trusted(login);
+    login === WORKFLOW_BOT || (zforgeLogin !== undefined && zforgeLogin !== '' && login.toLowerCase() === zforgeLogin.toLowerCase());
+  const isZforge = (body: string, login: string): boolean => body.includes(ZFORGE_MARKER) && trusted(login);
   const markedId = (body: string): string | undefined => {
     const id = (FINDING_MARK.exec(body) ?? REPLY_MARK.exec(body))?.[1];
     return id !== undefined && ids.has(id) ? id : undefined;
   };
 
   const comments: ReviewComment[] = [];
-  /** The finding each factory line comment is about, by comment id: a reply in its thread is about it too. */
+  /** The finding each zforge line comment is about, by comment id: a reply in its thread is about it too. */
   const threadOf = new Map<number, string>();
-  /** The factory comment posting each finding (the earliest). */
+  /** The zforge comment posting each finding (the earliest). */
   const postOf = new Map<string, { at: string; url: string }>();
   const add = (raw: { id?: number; body?: string; created_at: string; user?: Login; html_url?: string }, inReplyTo?: number): void => {
     const body = typeof raw.body === 'string' ? raw.body : '';
     const author = raw.user?.login ?? '';
     if (typeof raw.id !== 'number' || !githubUrl(raw.html_url) || Number.isNaN(Date.parse(raw.created_at))) return;
-    const kind = isFactory(body, author) ? 'factory' : 'person';
+    const kind = isZforge(body, author) ? 'zforge' : 'person';
     let findingId: string | undefined;
-    if (kind === 'factory') {
+    if (kind === 'zforge') {
       findingId = markedId(body);
       const posted = FINDING_MARK.exec(body)?.[1];
       if (findingId !== undefined && posted === findingId) {
@@ -455,7 +455,7 @@ function reviewOf(ai: AiRead, facts: AiReviewFacts, issueComments: RawComment[],
       const id = DECIDE.exec(body)?.[1];
       findingId = id !== undefined && ids.has(id) ? id : undefined;
     }
-    if (kind === 'factory' && findingId !== undefined && inReplyTo === undefined) threadOf.set(raw.id, findingId);
+    if (kind === 'zforge' && findingId !== undefined && inReplyTo === undefined) threadOf.set(raw.id, findingId);
     const findingKey = findingId === undefined ? undefined : keyOf.get(findingId);
     comments.push({ id: raw.id, author, at: raw.created_at, body, kind, url: raw.html_url, ...(findingKey === undefined ? {} : { findingKey }) });
   };

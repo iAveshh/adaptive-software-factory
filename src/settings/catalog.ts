@@ -1,5 +1,5 @@
 /**
- * Every setting of factory.yaml, once: `factory settings` shows them in a project and docs/settings.md is generated
+ * Every setting of zforge.yaml, once: `zforge settings` shows them in a project and docs/settings.md is generated
  * from this file. test/settings.test.ts keeps it equal to the schema (src/config/schema.ts), and checks each
  * `reinstall` against what the installer writes.
  */
@@ -19,7 +19,7 @@ export interface Setting {
   /** One sentence: what changes when you set it. */
   what: string;
   default: string;
-  /** factory.yaml is invalid without it. */
+  /** zforge.yaml is invalid without it. */
   required?: true;
   /** Re-running the install is needed for a change to take effect: the installer writes something from it. */
   reinstall: boolean;
@@ -52,7 +52,7 @@ const BOTH = { required: true, reinstall: true } as const;
 export const SETTINGS: readonly Setting[] = [
   ...list('Project', [
     ['pullRequest.titleStyle', 'not set (plain)', 'How pull request titles look: `conventional` for a project whose check asks for Conventional Commits titles.', { example: 'conventional' }],
-    ['client', REQUIRED, 'A name for the project or customer, kept in factory.yaml; no step of the factory reads it today.', { ...NEED, safe: true, example: 'acme-shop' }],
+    ['client', REQUIRED, 'A name for the project or customer, kept in zforge.yaml; no step of zforge reads it today.', { ...NEED, safe: true, example: 'acme-shop' }],
     ['codeHost.kind', REQUIRED, 'Where the code lives; `github` is the only value.', NEED],
     ['codeHost.defaultBranch', REQUIRED, 'The branch that local runs, the pull request facts, the CI check reader and `validate-config --remote` treat as the default (the workflow takes it from GitHub itself); it must be GitHub\'s default branch.', { ...NEED, example: 'main' }],
   ]),
@@ -64,8 +64,8 @@ export const SETTINGS: readonly Setting[] = [
     ['agents[].version', 'not set', 'The exact Copilot CLI version CI installs; required for `copilot` and not used to install `claude-code`.', { ...R, example: '1.2.3' }],
     ['agents[].baseUrl', 'not set', 'The https address of your own model endpoint, for `openai-compatible` only.', { ...R, example: 'https://llm.example.com/v1' }],
     ['agents[].secret', 'not set', 'The name of the repository secret that holds your endpoint key, for `openai-compatible` only.', { ...R, example: 'LLM_API_KEY' }],
-    ['localHarnesses', '[]', 'The agent programs members may run on their own machine with `factory run`, whose files the install also writes.', { ...R, example: '["claude-code"]' }],
-    ['localModel', 'not set (`model`, else the harness picks)', 'The model local runs use, unless `factory run --model` names another.', { safe: true, example: 'claude-haiku-5-5' }],
+    ['localHarnesses', '[]', 'The agent programs members may run on their own machine with `zforge run`, whose files the install also writes.', { ...R, example: '["claude-code"]' }],
+    ['localModel', 'not set (`model`, else the harness picks)', 'The model local runs use, unless `zforge run --model` names another.', { safe: true, example: 'claude-haiku-5-5' }],
     ['harness', 'not set', 'The older way to name the agent: give this or `agents`, not both.', R],
     ['harnessVersion', 'not set', 'The older way to pin the Copilot CLI version, used together with `harness`.', R],
     ['advisor.enabled', 'true', 'Lets the agent ask a second model for advice at checkpoints, when the sign-in supports it.', R],
@@ -73,10 +73,10 @@ export const SETTINGS: readonly Setting[] = [
   ]),
   ...list('Commands', [
     ['stack.language', REQUIRED, 'The main language of the project, which for now only decides the default package registry of `network`.', { ...BOTH, example: 'python' }],
-    ['stack.testCommand', REQUIRED, 'The command that runs your tests, which the factory runs itself after each build.', { ...BOTH, example: 'npm test' }],
+    ['stack.testCommand', REQUIRED, 'The command that runs your tests, which zforge runs itself after each build.', { ...BOTH, example: 'npm test' }],
     ['stack.installCommand', 'not set', 'The command that installs dependencies before the agent starts, run without any secret; whatever it writes in the repository must be in `.gitignore` or committed, or the deploy refuses.', { ...R, example: 'npm ci' }],
-    ['stack.buildCommand', 'not set', 'A build command the factory runs after the tests.', { ...R, example: 'npm run build' }],
-    ['stack.formatCommand', 'not set', 'Your formatter, which the factory runs on the files a change touches (the agent never runs it).', { ...R, example: 'npm run format' }],
+    ['stack.buildCommand', 'not set', 'A build command zforge runs after the tests.', { ...R, example: 'npm run build' }],
+    ['stack.formatCommand', 'not set', 'Your formatter, which zforge runs on the files a change touches (the agent never runs it).', { ...R, example: 'npm run format' }],
     ['stack.tools.python', 'not set (the runner image\'s version)', 'The Python version to install, in quotes.', { ...R, example: '"3.12"' }],
     ['stack.tools.java', 'not set (the runner image\'s version)', 'The Java version to install (Temurin), in quotes.', { ...R, example: '"21"' }],
     ['stack.tools.go', 'not set (the runner image\'s version)', 'The Go version to install, in quotes.', { ...R, example: '"1.24"' }],
@@ -125,7 +125,7 @@ export const SETTINGS: readonly Setting[] = [
     ['aiReview.rules[].check', 'not set', 'What the reviewer must check in those files.', { example: 'every route checks the login' }],
   ]),
   ...list('Your CI', [
-    ['ci.enabled', 'false', 'The factory waits for your own CI checks after it verifies a change, and tries to fix a failing one.', R],
+    ['ci.enabled', 'false', 'zforge waits for your own CI checks after it verifies a change, and tries to fix a failing one.', R],
     ['ci.requiredChecks', "not set (the branch's required checks)", 'The names of the checks that must pass.', { example: '["test"]' }],
     ['ci.waitMinutes', '10', 'How long one run waits for those checks (0 to 30).', { safe: true }],
   ]),
@@ -134,7 +134,7 @@ export const SETTINGS: readonly Setting[] = [
     ['jira.tickets', 'not set', 'Jira tickets of that project can start changes by their key.', R],
     ['jira.site', 'not set', 'Your Jira Cloud host; with `jira.tickets`, set this or `jira.cloudId`.', { example: 'acme.atlassian.net' }],
     ['jira.cloudId', 'not set', 'Your Jira Cloud id, instead of `jira.site`.'],
-    ['jira.email', 'not set (the secret JIRA_EMAIL)', 'The e-mail of the Jira account the factory uses.', { ...R, example: 'factory-bot@example.com' }],
+    ['jira.email', 'not set (the secret JIRA_EMAIL)', 'The e-mail of the Jira account zforge uses.', { ...R, example: 'zforge-bot@example.com' }],
     ['jira.people.<name>', 'not set', 'Maps a Jira account id to a GitHub login, so that the comments of that person count when the login has write access.'],
     ['jira.blocksLinkType', 'not set (Blocks)', 'The name of the Jira link type that means one ticket blocks another.'],
   ]),
@@ -144,16 +144,16 @@ export const SETTINGS: readonly Setting[] = [
     ['environments.needs.<name>.type', 'not set', 'Asks the profile for a service of this type.', { ...R, example: 'postgres' }],
     ['environments.profile', 'not set', 'The profile that decides how each need is provided.', { ...R, example: 'local-only' }],
     ['environments.profileSha256', 'not set', 'The sha256 of the profile file, so a changed profile is noticed.', R],
-    ['environments.packs.<name>', 'not set', 'The folder hash of a pack of your own in `factory-packs/`.', R],
+    ['environments.packs.<name>', 'not set', 'The folder hash of a pack of your own in `zforge-packs/`.', R],
   ]),
   ...list('Network', [
-    ['network.mode', 'not set (off)', 'Limits which hosts the factory workflow lets the code of a change reach (Claude Code only, not in `factory run`): under `enforce` the install, tests, build and format reach only the hosts of `network.deps` and `network.tests`, the agent only its model provider and GitHub, the app under AI review only its own machine; `report` refuses no host and records what it would refuse, but the agent and these runs are already separate accounts without `sudo` or Docker; `off` is no limit.', R],
+    ['network.mode', 'not set (off)', 'Limits which hosts the zforge workflow lets the code of a change reach (Claude Code only, not in `zforge run`): under `enforce` the install, tests, build and format reach only the hosts of `network.deps` and `network.tests`, the agent only its model provider and GitHub, the app under AI review only its own machine; `report` refuses no host and records what it would refuse, but the agent and these runs are already separate accounts without `sudo` or Docker; `off` is no limit.', R],
     ['network.deps', 'not set (none)', 'Hosts the dependency install may reach under `enforce` (`registry.npmjs.org` is added for TypeScript and JavaScript).', R],
     ['network.tests', 'not set (none)', 'Hosts the tests, build and format runs may reach under `enforce`.', R],
     ['network.deploy', 'not set (none)', 'Hosts a deploy is expected to reach (a note for readers: the deploy is not limited and is not held to this list).', R],
   ]),
   ...list('Other', [
-    ['branchUpdate.auto', 'true', 'The factory merges the default branch into the branch of a change by itself when it falls behind.'],
+    ['branchUpdate.auto', 'true', 'zforge merges the default branch into the branch of a change by itself when it falls behind.'],
     ['telemetry.optIn', 'false', 'Reserved: nothing reads it today.'],
     ['thirdParty[].name', 'not set', 'The name of a reviewed third-party component, which `validate-config` checks.', { example: 'image:postgres' }],
     ['thirdParty[].version', 'not set', 'Its exact version.'],
@@ -177,7 +177,7 @@ export const STACK_EXAMPLES: readonly { name: string; yaml: string }[] = ([
 
 const cell = (s: string): string => s.replaceAll('|', '\\|');
 
-/** docs/settings.md, whole. `factory settings --markdown` prints it. */
+/** docs/settings.md, whole. `zforge settings --markdown` prints it. */
 export function settingsMarkdown(): string {
   const tables = SETTING_GROUPS.flatMap((group) => [
     `## ${group}`,
@@ -189,13 +189,13 @@ export function settingsMarkdown(): string {
     '',
   ]);
   return [
-    '<!-- Generated from src/settings/catalog.ts. Do not edit: npm run bundle && node dist/factory.mjs settings --markdown > docs/settings.md -->',
+    '<!-- Generated from src/settings/catalog.ts. Do not edit: npm run bundle && node dist/zforge.mjs settings --markdown > docs/settings.md -->',
     '# Settings',
     '',
-    'Every setting of the factory, and where it lives. To see the settings of one project and what it still needs, run this in the project:',
+    'Every setting of zenith-forge, and where it lives. To see the settings of one project and what it still needs, run this in the project:',
     '',
     '```',
-    'node .factory/factory.mjs settings --remote --repo <owner>/<repo>',
+    'node .zforge/zforge.mjs settings --remote --repo <owner>/<repo>',
     '```',
     '',
     'Add `--all` to see the settings you did not set too.',
@@ -204,23 +204,23 @@ export function settingsMarkdown(): string {
     '',
     '| Place | What is there | How you change it |',
     '|---|---|---|',
-    '| `factory.yaml` | everything in the tables below | `factory settings set <name> <value>`, which opens a pull request; or edit it by hand. It applies once it is merged into the default branch, the only copy the workflow reads |',
+    '| `zforge.yaml` | everything in the tables below | `zforge settings set <name> <value>`, which opens a pull request; or edit it by hand. It applies once it is merged into the default branch, the only copy the workflow reads |',
     '| Repository secrets | the sign-in of the agent, the Jira token | `gh secret set` |',
     '| Environment secrets | the secrets of your deploy command | `gh secret set --env` |',
     '| Labels | how people start and approve changes | `gh label create` |',
     '| GitHub repository settings | the deploy environment, pull request rights, branch protection | the Settings pages of the repository |',
     '',
-    'With the `factory` command, change a setting like this, and `factory settings unset <name>` puts it back to its default:',
+    'With the `zforge` command, change a setting like this, and `zforge settings unset <name>` puts it back to its default:',
     '',
     '```',
-    'factory settings set <name> <value>',
+    'zforge settings set <name> <value>',
     '```',
     '',
-    'It opens a pull request, and when the last column of a setting says **yes** that pull request holds the files the install writes too. By hand, without the package: edit `factory.yaml`, and for a **yes** setting run the factory install again and commit what it writes.',
+    'It opens a pull request, and when the last column of a setting says **yes** that pull request holds the files the install writes too. By hand, without the package: edit `zforge.yaml`, and for a **yes** setting run the zforge install again and commit what it writes.',
     '',
     '## Commands for your language',
     '',
-    'Each command is a plain command line, without `;`, `|`, `&`, `$` or redirects. Put the `stack:` block of your language in `factory.yaml`.',
+    'Each command is a plain command line, without `;`, `|`, `&`, `$` or redirects. Put the `stack:` block of your language in `zforge.yaml`.',
     '',
     ...STACK_EXAMPLES.flatMap((e) => [`### ${e.name}`, '', '```yaml', e.yaml, '```', '']),
     ...tables,
@@ -248,17 +248,17 @@ export function settingsMarkdown(): string {
     '| Label | Needed when | Command |',
     '|---|---|---|',
     ...([
-      ['factory', 'always: it starts a change'],
-      ['factory:spec-approved', 'a gate list has `spec`'],
-      ['factory:plan-approved', 'a gate list has `plan`'],
-      ['factory:deploy-approved', '`deploy.approval: label`'],
-      ['factory:local', '`localHarnesses` is not empty'],
-      ['factory:ai-review-override', 'optional: a person accepts an AI review as it is'],
+      ['zforge', 'always: it starts a change'],
+      ['zforge:spec-approved', 'a gate list has `spec`'],
+      ['zforge:plan-approved', 'a gate list has `plan`'],
+      ['zforge:deploy-approved', '`deploy.approval: label`'],
+      ['zforge:local', '`localHarnesses` is not empty'],
+      ['zforge:ai-review-override', 'optional: a person accepts an AI review as it is'],
     ].map(([name, when]) => `| \`${name}\` | ${when} | \`gh label create ${name} --repo <owner>/<repo>\` |`)),
     '',
     '## Repository settings',
     '',
-    '- **Allow GitHub Actions to create and approve pull requests.** Open `https://github.com/<owner>/<repo>/settings/actions` and turn it on under "Workflow permissions". Without it the factory cannot open its pull request.',
+    '- **Allow GitHub Actions to create and approve pull requests.** Open `https://github.com/<owner>/<repo>/settings/actions` and turn it on under "Workflow permissions". Without it zforge cannot open its pull request.',
     '- **Deploy environment.** Open `https://github.com/<owner>/<repo>/settings/environments` and create the environment named in `deploy.environment`. With `deploy.approval: environment`, add required reviewers to it, or every deploy is refused.',
     '- **Branch protection.** Open `https://github.com/<owner>/<repo>/settings/branches` and protect the default branch: require a pull request with code-owner review, require status checks, and block direct pushes. See "Prerequisites" in [onboarding.md](onboarding.md).',
     '',

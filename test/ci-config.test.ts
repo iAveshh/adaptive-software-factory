@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { parseConfig } from '../src/config/load.js';
-import { factoryConfigSchema, type FactoryConfig } from '../src/config/schema.js';
-import { FACTORY_JOB_NAMES, renderWorkflow } from '../src/ci/workflow.js';
+import { zforgeConfigSchema, type ZforgeConfig } from '../src/config/schema.js';
+import { ZFORGE_JOB_NAMES, renderWorkflow } from '../src/ci/workflow.js';
 import { getAdapter } from '../src/harness/index.js';
 import { COMMAND_NOTES } from '../src/local/prompt.js';
 import { ciEnvironmentWarnings, ciWorkflowPermissionWarnings, ciSecretWarnings, validateConfigProblems } from '../src/cli/stage.js';
@@ -14,30 +14,30 @@ const base = {
   deploy: { adapter: 'command', command: 'echo', environment: 'staging' },
   aiReview: { enabled: false },
 };
-const mk = (over: Record<string, unknown> = {}): FactoryConfig => factoryConfigSchema.parse({ ...base, harness: 'claude-code', ...over });
-describe('a factory.yaml that still sets clientCi', () => {
+const mk = (over: Record<string, unknown> = {}): ZforgeConfig => zforgeConfigSchema.parse({ ...base, harness: 'claude-code', ...over });
+describe('a zforge.yaml that still sets clientCi', () => {
   const yaml = (extra: Record<string, unknown>): string => JSON.stringify({ ...base, harness: 'claude-code', ...extra });
   it('is refused, naming the key and ci.enabled', () => {
     for (const v of [{ checks: [{ workflow: 'pr.yml', job: 'test' }] }, {}, null]) {
-      expect(() => parseConfig(yaml({ clientCi: v }), 'factory.yaml'), JSON.stringify(v)).toThrow(/clientCi was removed.*delete it.*ci\.enabled.*ci\.requiredChecks/);
+      expect(() => parseConfig(yaml({ clientCi: v }), 'zforge.yaml'), JSON.stringify(v)).toThrow(/clientCi was removed.*delete it.*ci\.enabled.*ci\.requiredChecks/);
     }
-    expect(() => parseConfig(yaml({}), 'factory.yaml')).not.toThrow();
+    expect(() => parseConfig(yaml({}), 'zforge.yaml')).not.toThrow();
   });
 });
 
-describe('FACTORY_JOB_NAMES', () => {
+describe('ZFORGE_JOB_NAMES', () => {
   it('holds every job key of the widest render', () => {
     const wide = mk({ aiReview: { enabled: true }, jira: { projectKey: 'ABC', tickets: true, email: 'f@acme.example', site: 'acme.atlassian.net' } });
     const doc = renderWorkflow(wide, getAdapter('claude-code'), { inlinePrelude: true });
     const jobs = Object.keys((parse(doc) as { jobs: Record<string, unknown> }).jobs);
     expect(jobs.length).toBeGreaterThanOrEqual(5);
-    for (const j of jobs) expect(FACTORY_JOB_NAMES, j).toContain(j);
-    for (const j of ['gate', 'run', 'deploy', 'restart', 'health']) expect(FACTORY_JOB_NAMES).toContain(j);
+    for (const j of jobs) expect(ZFORGE_JOB_NAMES, j).toContain(j);
+    for (const j of ['gate', 'run', 'deploy', 'restart', 'health']) expect(ZFORGE_JOB_NAMES).toContain(j);
   });
 });
 
 describe('validate-config: secrets in the client\'s workflows (ci.enabled)', () => {
-  const on = (): FactoryConfig => mk({ ci: { enabled: true } });
+  const on = (): ZforgeConfig => mk({ ci: { enabled: true } });
   const wf = (body: string, name = 'pr.yml'): { name: string; text: string }[] => [{ name, text: `on: pull_request\n${body}` }];
   it('warns on a secret other than GITHUB_TOKEN, and says what a text search cannot tell', () => {
     const w = ciSecretWarnings(on(), wf('env:\n  K: ${{ secrets.DEPLOY_KEY }}\n'));
@@ -77,16 +77,16 @@ describe('validate-config: secrets in the client\'s workflows (ci.enabled)', () 
     const two = [...wf('${{ secrets.A }} ${{ secrets.B }}'), ...wf('${{ secrets.C }}', 'e2e.yaml')];
     expect(ciSecretWarnings(on(), two)).toHaveLength(2);
   });
-  it('says nothing with ci off, for a workflow with no pull_request trigger, or for the factory\'s own files', () => {
+  it('says nothing with ci off, for a workflow with no pull_request trigger, or for zforge\'s own files', () => {
     const body = 'k: ${{ secrets.X }}\n';
     expect(ciSecretWarnings(mk(), wf(body))).toEqual([]);
     expect(ciSecretWarnings(on(), [{ name: 'release.yml', text: `on: workflow_call\n# pull_request\n${body}` }])).toEqual([]);
-    expect(ciSecretWarnings(on(), [...wf(body, 'factory.yml'), ...wf(body, 'factory.yaml')])).toEqual([]);
+    expect(ciSecretWarnings(on(), [...wf(body, 'zforge.yml'), ...wf(body, 'zforge.yaml')])).toEqual([]);
   });
 });
 
 describe('validate-config: push workflows with secrets (ci.enabled)', () => {
-  const on = (): FactoryConfig => mk({ ci: { enabled: true } });
+  const on = (): ZforgeConfig => mk({ ci: { enabled: true } });
   const warnings = (trigger: string): string[] => ciSecretWarnings(on(), [{ name: 'release.yml', text: `${trigger}\njobs: {}\nk: \${{ secrets.X }}\n` }]);
   const push = (filter: string): string => `on:\n  push:\n    ${filter}`;
   it.each([
@@ -94,8 +94,8 @@ describe('validate-config: push workflows with secrets (ci.enabled)', () => {
     'on: [push, workflow_dispatch]',
     'on:\n  push:',
     push("branches: ['**']"),
-    push("branches: ['factory/**']"),
-    push("branches: [main, 'factory/*']"),
+    push("branches: ['zforge/**']"),
+    push("branches: [main, 'zforge/*']"),
     push('branches-ignore: [main]'),
     push("branches: ['**']\n    tags: ['v*']"),
   ])('warns without a condition: %j', (t) => {
@@ -108,7 +108,7 @@ describe('validate-config: push workflows with secrets (ci.enabled)', () => {
     push('branches: [main]'),
     push("branches: [main, 'releases/**', 'v*', '*', 'mai?n']"),
     push("branches: [main, '!main']"),
-    push("branches-ignore: ['factory/**']"),
+    push("branches-ignore: ['zforge/**']"),
     push("branches-ignore: ['**']"),
     push("tags: ['v*']"),
     push("tags-ignore: ['v*']"),
@@ -118,22 +118,22 @@ describe('validate-config: push workflows with secrets (ci.enabled)', () => {
     expect(warnings(t)).toEqual([]);
   });
   it.each([
-    push("branches: ['f*/**']"),
-    push('branches: [factory/issue-1]'),
-    push("branches: ['**', '!factory/**']"),
-    push("branches-ignore: ['fact*/**']"),
+    push("branches: ['z*/**']"),
+    push('branches: [zforge/issue-1]'),
+    push("branches: ['**', '!zforge/**']"),
+    push("branches-ignore: ['zfor*/**']"),
     push("paths: ['src/**']"),
     push("branches: ['**']\n    paths-ignore: ['docs/**']"),
     'on: push\n  : [broken',
   ])('warns with a condition when the filter cannot be judged: %j', (t) => {
     const w = warnings(t);
     expect(w).toHaveLength(1);
-    expect(w[0]).toContain('if its push filter admits factory/*');
+    expect(w[0]).toContain('if its push filter admits zforge/*');
   });
 });
 
-describe('validate-config: other events that run the factory branch\'s code, with secrets (ci.enabled)', () => {
-  const on = (): FactoryConfig => mk({ ci: { enabled: true } });
+describe('validate-config: other events that run the zforge branch\'s code, with secrets (ci.enabled)', () => {
+  const on = (): ZforgeConfig => mk({ ci: { enabled: true } });
   const warnings = (text: string): string[] => ciSecretWarnings(on(), [{ name: 'x.yml', text: `${text}\nk: \${{ secrets.X }}\n` }]);
   const job = (step: string): string => `jobs:\n  a:\n    steps:\n      - ${step}`;
   it.each([
@@ -155,7 +155,7 @@ describe('validate-config: other events that run the factory branch\'s code, wit
 });
 
 describe('validate-config: report permissions of the client\'s workflows (ci.enabled)', () => {
-  const on = (): FactoryConfig => mk({ ci: { enabled: true } });
+  const on = (): ZforgeConfig => mk({ ci: { enabled: true } });
   const files = (f: Record<string, string>): { name: string; text: string }[] => Object.entries(f).map(([name, text]) => ({ name, text }));
   it('says nothing when ci is off, or when every workflow is read-only', () => {
     expect(ciWorkflowPermissionWarnings(mk(), files({ 'pr.yml': 'on: push\n' }))).toEqual([]);
@@ -181,13 +181,13 @@ describe('validate-config: report permissions of the client\'s workflows (ci.ena
     const t = 'on: push\njobs:\n  test:\n    permissions:\n      contents: read\n    runs-on: ubuntu-latest\n';
     expect(ciWorkflowPermissionWarnings(on(), files({ 'pr.yml': t }))[0]).toContain('no top-level `permissions:`');
   });
-  it('skips the factory\'s own workflow files', () => {
-    expect(ciWorkflowPermissionWarnings(on(), files({ 'factory.yml': 'permissions:\n  checks: write\n', 'factory.yaml': 'on: push\n' }))).toEqual([]);
+  it('skips zforge\'s own workflow files', () => {
+    expect(ciWorkflowPermissionWarnings(on(), files({ 'zforge.yml': 'permissions:\n  checks: write\n', 'zforge.yaml': 'on: push\n' }))).toEqual([]);
   });
 });
 
-describe('validate-config: ci.requiredChecks and the factory\'s own job names', () => {
-  it.each(FACTORY_JOB_NAMES)('refuses %s', (j) => {
+describe('validate-config: ci.requiredChecks and zforge\'s own job names', () => {
+  it.each(ZFORGE_JOB_NAMES)('refuses %s', (j) => {
     const p = validateConfigProblems(mk({ ci: { enabled: true, requiredChecks: ['build', j] } }));
     expect(p).toHaveLength(1);
     expect(p[0]).toContain('ci.requiredChecks[1]');

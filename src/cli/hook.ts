@@ -35,24 +35,24 @@ async function readHookJson(): Promise<Record<string, unknown>> {
 
 function folderFromEnv(changeId: string): EvidenceFolder {
   parseChangeId(changeId);
-  const base = process.env['FACTORY_EVIDENCE_DIR'] || 'factory-evidence';
+  const base = process.env['ZFORGE_EVIDENCE_DIR'] || 'zforge-evidence';
   return { root: resolve(base, changeId), changeId };
 }
 
-/** Runs a hook body: unset FACTORY_CHANGE_ID allows; any error fails closed with exit 2. */
+/** Runs a hook body: unset ZFORGE_CHANGE_ID allows; any error fails closed with exit 2. */
 async function guarded(body: (folder: EvidenceFolder, input: Record<string, unknown>) => Promise<string[]>): Promise<number> {
-  const changeId = process.env['FACTORY_CHANGE_ID'];
+  const changeId = process.env['ZFORGE_CHANGE_ID'];
   if (!changeId) return ALLOW;
   try {
     const input = await readHookJson();
     const reasons = await body(folderFromEnv(changeId), input);
     if (reasons.length === 0) return ALLOW;
-    process.stderr.write(`factory: blocked\n${reasons.join('\n')}\n`);
+    process.stderr.write(`zforge: blocked\n${reasons.join('\n')}\n`);
     return BLOCK;
   } catch (e) {
     const lines = (e as { lines?: unknown }).lines;
     const detail = Array.isArray(lines) && lines.length > 0 ? lines.join('\n') : (e as Error).message;
-    process.stderr.write(`factory: hook failed closed: ${detail}\n`);
+    process.stderr.write(`zforge: hook failed closed: ${detail}\n`);
     return BLOCK;
   }
 }
@@ -73,9 +73,9 @@ function readCounter(path: string): number {
 
 export async function hookStop(_argv: string[]): Promise<number> {
   return guarded(async (folder, input) => {
-    const stage = process.env['FACTORY_STAGE'];
+    const stage = process.env['ZFORGE_STAGE'];
     if (stage === undefined || !(NO_CHECKPOINT_STAGES.has(stage) || Object.hasOwn(STAGE_BEFORE, stage))) {
-      throw new Error(`FACTORY_STAGE must be draft-spec, draft-plan, build, verify, deploy, ai-review or ai-fix (got ${stage ?? 'unset'})`);
+      throw new Error(`ZFORGE_STAGE must be draft-spec, draft-plan, build, verify, deploy, ai-review or ai-fix (got ${stage ?? 'unset'})`);
     }
     if (input['stop_hook_active'] === true) return [];
     if (NO_CHECKPOINT_STAGES.has(stage)) return [];
@@ -83,7 +83,7 @@ export async function hookStop(_argv: string[]): Promise<number> {
     const required: CheckpointId[] = requiredCheckpointsBefore(before, tierFromMeta(folder));
     const missing = missingCheckpoints(folder, required).map((id) => `checkpoint:${id}`);
     // Loop-guard state lives outside the evidence folder (which is committed and agent-writable), one file per stage.
-    const counter = join(process.env['FACTORY_STATE_DIR'] || tmpdir(), 'factory-stop-blocks', folder.changeId, stage);
+    const counter = join(process.env['ZFORGE_STATE_DIR'] || tmpdir(), 'zforge-stop-blocks', folder.changeId, stage);
     if (missing.length === 0) {
       rmSync(counter, { force: true });
       return [];
@@ -97,9 +97,9 @@ export async function hookStop(_argv: string[]): Promise<number> {
 }
 
 /**
- * True when any segment of the command may invoke the factory `deploy` subcommand. Deliberately over-approximate:
+ * True when any segment of the command may invoke the zforge `deploy` subcommand. Deliberately over-approximate:
  * a false positive only demands the checkpoint, a false negative would skip it. A segment counts when it has the
- * word `deploy` and either mentions "factory" anywhere (path, bin name, quoted or not) or has a `$VAR`/`${VAR}`
+ * word `deploy` and either mentions "zforge" anywhere (path, bin name, quoted or not) or has a `$VAR`/`${VAR}`
  * or script (`.mjs`/`.js`/`.cjs`) token before it (indirection such as `node $F deploy`).
  */
 export function invokesDeploy(command: string): boolean {
@@ -111,7 +111,7 @@ export function invokesDeploy(command: string): boolean {
       const tokens = seg.replace(/["'{}]/g, ' ').split(/\s+/).filter(Boolean);
       const at = tokens.indexOf('deploy');
       if (at < 0) return false;
-      if (/factory/i.test(seg)) return true;
+      if (/zforge/i.test(seg)) return true;
       return tokens.slice(0, at).some((t) => t.startsWith('$') || /\.(mjs|cjs|js)$/.test(t));
     });
 }
@@ -121,7 +121,7 @@ export async function hookPreDeploy(_argv: string[]): Promise<number> {
     const toolInput = input['tool_input'];
     const command = typeof toolInput === 'object' && toolInput !== null ? (toolInput as Record<string, unknown>)['command'] : undefined;
     if (typeof command !== 'string' || !invokesDeploy(command)) return [];
-    const cfg = loadConfig(process.env['FACTORY_CONFIG'] || './factory.yaml');
+    const cfg = loadConfig(process.env['ZFORGE_CONFIG'] || './zforge.yaml');
     const tier = tierFromMeta(folder);
     const ev = verifyEvidence(folder, tier, requiredGates(cfg, tier), { exclude: ['deploy.json'], jiraKey: cfg.jira?.projectKey, jiraTickets: cfg.jira?.tickets === true });
     const cks = missingBefore('deploy', folder);

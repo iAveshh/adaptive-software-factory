@@ -43,10 +43,10 @@ export interface GithubClient {
   /** created_at of every workflow revocation comment (REVOKE_MARKER, by github-actions[bot]) on the PR. */
   revocations(pr: number): Promise<string[]>;
   /**
-   * Login and created_at of every bare `/factory` comment on the PR (parseCommand: a resume). A subcommand such as
-   * `/factory revise` or `/factory fix` never counts as one (M4).
+   * Login and created_at of every bare `/zforge` comment on the PR (parseCommand: a resume). A subcommand such as
+   * `/zforge revise` or `/zforge fix` never counts as one (M4).
    */
-  factoryComments(pr: number): Promise<{ login: string; at: string }[]>;
+  zforgeComments(pr: number): Promise<{ login: string; at: string }[]>;
   /** True only when the environment has a required-reviewers protection rule that names at least one reviewer. */
   environmentHasReviewers(name: string): Promise<boolean>;
 }
@@ -68,7 +68,7 @@ export interface IssueComment {
   url?: string;
 }
 
-/** An issue as REST `GET /repos/{o}/{r}/issues/{n}` gives it, the fields the factory reads. */
+/** An issue as REST `GET /repos/{o}/{r}/issues/{n}` gives it, the fields zforge reads. */
 export interface IssueInfo {
   number: number;
   title: string;
@@ -124,7 +124,7 @@ export interface ReviewThread {
   rootCommentId: number;
 }
 
-/** A review the factory submits: always a COMMENT, never APPROVE or REQUEST_CHANGES. */
+/** A review zforge submits: always a COMMENT, never APPROVE or REQUEST_CHANGES. */
 export interface ReviewSubmission {
   commitId: string;
   event: 'COMMENT';
@@ -132,10 +132,10 @@ export interface ReviewSubmission {
   comments: { path: string; line: number; side: 'RIGHT'; body: string }[];
 }
 
-/** What posting the AI review needs (`factory review post`). */
+/** What posting the AI review needs (`zforge review post`). */
 /**
  * What the AI review's trusted post needs. Every method that posts resolves to the id GitHub gave the new review or
- * comment: the factory records those ids (ai-review-posted.json) and trusts only its own posts.
+ * comment: zforge records those ids (ai-review-posted.json) and trusts only its own posts.
  */
 export interface ReviewClient {
   permission(login: string): Promise<string | null>;
@@ -183,7 +183,7 @@ function postedId(out: string): number {
   return id;
 }
 
-/** What a local run (`factory run`) needs on top: labels, the ticket text and the pull request of the branch. */
+/** What a local run (`zforge run`) needs on top: labels, the ticket text and the pull request of the branch. */
 export interface LocalGithubClient extends GithubClient, TicketClient {
   /** The repository's default branch. */
   defaultBranch(): Promise<string>;
@@ -205,16 +205,16 @@ export interface LocalGithubClient extends GithubClient, TicketClient {
 
 export type Tri = 'yes' | 'no' | 'unreadable';
 
-/** A branch's classic protection, the fields the factory reads. */
+/** A branch's classic protection, the fields zforge reads. */
 interface Protection {
   required_pull_request_reviews?: { dismiss_stale_reviews?: unknown; required_approving_review_count?: unknown; require_code_owner_reviews?: unknown } | null;
 }
 
 /** Marker of the workflow's durable approval revocation comment (see docs/workflow.md, layer 5). */
-export const REVOKE_MARKER = '<!-- factory:revoke-approvals -->';
+export const REVOKE_MARKER = '<!-- zforge:revoke-approvals -->';
 /** An open pull request; `here`: its branch is in this repository, not in a fork. */
 export interface OpenPull { number: number; branch: string; sha: string; base: string; here: boolean }
-export interface FactoryChange extends OpenPull { behind: boolean; edited: boolean; deployed: boolean }
+export interface ZforgeChange extends OpenPull { behind: boolean; edited: boolean; deployed: boolean }
 
 export class RateLimited extends Error {}
 export const isRateLimit = (text: string): boolean => /rate limit/i.test(text);
@@ -262,7 +262,7 @@ export interface Review {
  *   reviews:      gh api repos/<repo>/pulls/<n>/reviews --paginate --slurp   (REST: commit_id per review)
  *   comment:      gh pr comment <n> --repo <repo> --body <body>
  *   postComment:  gh api -X POST repos/<repo>/issues/<n>/comments --input <private temp file>
- *   issueComments, revocations, factoryComments: gh api repos/<repo>/issues/<n>/comments --paginate --slurp
+ *   issueComments, revocations, zforgeComments: gh api repos/<repo>/issues/<n>/comments --paginate --slurp
  *   issueComment: gh api repos/<repo>/issues/comments/<id>
  *   headSha:      gh pr view <n> --repo <repo> --json headRefOid
  *   reviewBodies: gh api repos/<repo>/pulls/<n>/reviews --paginate --slurp
@@ -440,7 +440,7 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
 
   /** Runs `gh api -X POST <path> --input <f>` with `body` as JSON in a private (0600) file in a new private directory. */
   private async ghPost(path: string, body: unknown, method: 'POST' | 'PATCH' = 'POST'): Promise<string> {
-    const dir = mkdtempSync(join(tmpdir(), 'factory-api-'));
+    const dir = mkdtempSync(join(tmpdir(), 'zforge-api-'));
     try {
       const f = join(dir, 'input.json');
       writeFileSync(f, JSON.stringify(body), { mode: 0o600, flag: 'wx' });
@@ -451,8 +451,8 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
   }
 
   async createReview(pr: number, r: ReviewSubmission): Promise<number> {
-    // The factory never approves or requests changes, whatever the caller passes.
-    if (r.event !== 'COMMENT') throw new Error(`refusing to submit a ${String(r.event)} review: the factory only comments`);
+    // zforge never approves or requests changes, whatever the caller passes.
+    if (r.event !== 'COMMENT') throw new Error(`refusing to submit a ${String(r.event)} review: zforge only comments`);
     if (!/^[0-9a-f]{40}$/.test(r.commitId)) throw new Error('createReview: commitId must be a full commit sha');
     return postedId(await this.ghPost(`repos/${this.repo}/pulls/${pr}/reviews`, { commit_id: r.commitId, event: 'COMMENT', body: r.body, comments: r.comments }));
   }
@@ -593,7 +593,7 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
    * removed afterwards, never as one argument (a long body would exceed the system's per-argument limit).
    */
   private async ghWithBody(args: string[], body: string): Promise<string> {
-    const dir = mkdtempSync(join(tmpdir(), 'factory-pr-'));
+    const dir = mkdtempSync(join(tmpdir(), 'zforge-pr-'));
     try {
       const f = join(dir, 'body.md');
       writeFileSync(f, body, { mode: 0o600, flag: 'wx' });
@@ -779,9 +779,9 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
     return typeof sha === 'string' ? sha : '';
   }
 
-  /** The workflow files and the factory's own files at `ref`, as one text to compare. */
-  private async factoryFiles(ref?: string): Promise<string> {
-    return `${await this.folderId('.github', 'workflows', ref)} ${await this.folderId('', '.factory', ref)}`;
+  /** The workflow files and zforge's own files at `ref`, as one text to compare. */
+  private async zforgeFiles(ref?: string): Promise<string> {
+    return `${await this.folderId('.github', 'workflows', ref)} ${await this.folderId('', '.zforge', ref)}`;
   }
 
   /** The open pull requests, of all pages. */
@@ -817,32 +817,32 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
   }
 
   /**
-   * The open pull requests of factory/* branches, at most `max` and one more (so a caller knows there are more), with
-   * how the workflow and factory files of each stand to the default branch `base`. Only a branch of this repository
+   * The open pull requests of zforge/* branches, at most `max` and one more (so a caller knows there are more), with
+   * how the workflow and zforge files of each stand to the default branch `base`. Only a branch of this repository
    * whose pull request goes into `base`, and whose files differ, is looked at further: `behind` when the commit it
    * started from has other files than `base`, `edited` when the branch changed them itself, `deployed` when its
    * evidence records a deploy that passed. Rejects when something cannot be read (RateLimited for a rate limit).
    */
-  async openFactoryChanges(base: string, max = 50, pulls?: OpenPull[]): Promise<FactoryChange[]> {
-    const own = (pulls ?? (await this.openPullRequests())).filter((p) => p.branch.startsWith('factory/')).slice(0, max + 1);
-    const current = own.length === 0 ? '' : await this.factoryFiles();
+  async openZforgeChanges(base: string, max = 50, pulls?: OpenPull[]): Promise<ZforgeChange[]> {
+    const own = (pulls ?? (await this.openPullRequests())).filter((p) => p.branch.startsWith('zforge/')).slice(0, max + 1);
+    const current = own.length === 0 ? '' : await this.zforgeFiles();
     const started = new Map<string, Promise<string>>();
-    return inParallel(own, async (p, i): Promise<FactoryChange> => {
+    return inParallel(own, async (p, i): Promise<ZforgeChange> => {
       const same = { ...p, behind: false, edited: false, deployed: false };
       if (i >= max || !p.here || p.base !== base) return same;
-      const head = await this.factoryFiles(p.sha);
+      const head = await this.zforgeFiles(p.sha);
       if (head === current) return same;
       const from = await this.mergeBase(base, p.sha);
-      if (!started.has(from)) started.set(from, this.factoryFiles(from));
+      if (!started.has(from)) started.set(from, this.zforgeFiles(from));
       const at = await started.get(from)!;
       // The deploy job writes this; a change deploys once.
-      const id = p.branch.slice('factory/'.length);
-      const record = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(id) ? await this.jsonFile(`factory-evidence/${id}/deploy.json`, p.sha) : undefined;
+      const id = p.branch.slice('zforge/'.length);
+      const record = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(id) ? await this.jsonFile(`zforge-evidence/${id}/deploy.json`, p.sha) : undefined;
       return { ...p, behind: at !== current, edited: head !== at, deployed: (record as { success?: unknown } | null | undefined)?.success === true };
     });
   }
 
-  // ---- what `factory settings --remote` reads: GET only, and of secrets the NAMES only ----
+  // ---- what `zforge settings --remote` reads: GET only, and of secrets the NAMES only ----
 
   /** The repository and whether an organisation owns it; null when it cannot be read (then a 404 below says nothing). */
   async repository(): Promise<{ organisation: boolean; admin: boolean } | null> {
@@ -887,7 +887,7 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
 
   /**
    * `missing` only on a 404; `ok` only when GitHub answered with an object. 'other-case': GitHub's label differs in case,
-   * and the factory compares names exactly.
+   * and zforge compares names exactly.
    */
   async labelState(name: string): Promise<'ok' | 'missing' | 'unreadable' | 'other-case'> {
     const { stdout, exitCode } = await this.run('gh', ['api', `repos/${this.repo}/labels/${encodeURIComponent(name)}`]);
@@ -945,7 +945,7 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
     return (await this.issueComments(pr)).filter((c) => c.login === WORKFLOW_BOT && c.body.includes(REVOKE_MARKER)).map((c) => c.at);
   }
 
-  async factoryComments(pr: number): Promise<{ login: string; at: string }[]> {
+  async zforgeComments(pr: number): Promise<{ login: string; at: string }[]> {
     return (await this.issueComments(pr)).filter((c) => isResume(c.body)).map((c) => ({ login: c.login, at: c.at }));
   }
 
@@ -1017,9 +1017,9 @@ export function reviewsFromRest(raw: RestReview[]): Review[] {
 }
 
 const GATE_LABELS: Record<string, Approval['gate']> = {
-  'factory:spec-approved': 'spec',
-  'factory:plan-approved': 'plan',
-  'factory:deploy-approved': 'deploy',
+  'zforge:spec-approved': 'spec',
+  'zforge:plan-approved': 'plan',
+  'zforge:deploy-approved': 'deploy',
 };
 
 // A label counts only if its last event is 'labeled'. The actor is preserved so

@@ -1,6 +1,6 @@
 /**
  * The lowest Claude Code version that knows a model. An older one still runs it, at the wrong effort and about twice the
- * recorded cost (a mock run of `claude-sonnet-5-6` on 2.1.319), so validate-config and `factory run` stop first.
+ * recorded cost (a mock run of `claude-sonnet-5-6` on 2.1.319), so validate-config and `zforge run` stop first.
  * Source: the Claude Code changelog; 2.1.354 is the first release that lists Sonnet 5.6.
  */
 const NEEDS: readonly [model: string, version: string][] = [['claude-sonnet-5-6', '2.1.354']];

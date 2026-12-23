@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runTrial, splitTicket } from './bench/trial.js';
-import { CLAUDE, factoryYaml, root, usePipelineBundle } from './helpers/workflow-exec-pipeline.js';
+import { CLAUDE, zforgeYaml, root, usePipelineBundle } from './helpers/workflow-exec-pipeline.js';
 
 usePipelineBundle();
 
@@ -24,7 +24,7 @@ function stubAgent(): string {
   return f;
 }
 const base = (): Parameters<typeof runTrial>[0] => ({
-  seedDir: tinySeed(), yaml: factoryYaml().replace('command: node deploy.js', 'command: node deploy2.js'), ticket: '# Add a feature\n\nPlease add it.', agentBin: stubAgent(), maxJobs: 12, approve: 'all',
+  seedDir: tinySeed(), yaml: zforgeYaml().replace('command: node deploy.js', 'command: node deploy2.js'), ticket: '# Add a feature\n\nPlease add it.', agentBin: stubAgent(), maxJobs: 12, approve: 'all',
 });
 
 describe('runTrial (row T1)', { timeout: 600_000 }, () => {
@@ -38,14 +38,14 @@ describe('runTrial (row T1)', { timeout: 600_000 }, () => {
     expect(readFileSync(join(r.tipDir, 'src/feature.js'), 'utf8')).toContain('module.exports');
     expect(r.refusedGh).toEqual([]);
     // The seed folder and the yaml given are the ones used, not the built-in ones.
-    expect(JSON.parse(readFileSync(join(r.tipDir, 'factory-evidence/issue-1/deploy.json'), 'utf8'))).toMatchObject({ command: 'node deploy2.js', success: true });
+    expect(JSON.parse(readFileSync(join(r.tipDir, 'zforge-evidence/issue-1/deploy.json'), 'utf8'))).toMatchObject({ command: 'node deploy2.js', success: true });
   });
-  it('the trial repo carries the factory skills and agents where Claude Code looks for them', () => {
+  it('the trial repo carries the zforge skills and agents where Claude Code looks for them', () => {
     const r = runTrial({ ...base(), approve: 'none' });
-    for (const f of ['.claude/skills/factory-intake/SKILL.md', '.claude/skills/factory-build/SKILL.md', '.claude/agents/reviewer.md']) {
+    for (const f of ['.claude/skills/zforge-intake/SKILL.md', '.claude/skills/zforge-build/SKILL.md', '.claude/agents/reviewer.md']) {
       expect(existsSync(join(r.tipDir, f)), f).toBe(true);
     }
-    expect(readFileSync(join(r.tipDir, '.claude/skills/factory-intake/SKILL.md'), 'utf8')).toContain('factory-intake');
+    expect(readFileSync(join(r.tipDir, '.claude/skills/zforge-intake/SKILL.md'), 'utf8')).toContain('zforge-intake');
   });
   it('approve none ends at the first wait, await-spec-approval', () => {
     const r = runTrial({ ...base(), approve: 'none' });

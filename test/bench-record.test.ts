@@ -9,7 +9,7 @@ import type { TrialRun } from './bench/trial.js';
 
 const tmp = (): string => mkdtempSync(join(tmpdir(), 'bench-rec-'));
 const t = (ticket: string, trial: number, pass: boolean | null, extra: Partial<TrialJson> = {}): TrialJson => ({
-  ticket, publicSolution: 'no', trial, factoryCommit: 'abc1234', model: 'haiku', harnessVersion: '2.1.319', pass,
+  ticket, publicSolution: 'no', trial, zforgeCommit: 'abc1234', model: 'haiku', harnessVersion: '2.1.319', pass,
   parts: pass === null ? null : { hidden: pass, seedTests: true, format: null }, stage: 'done', cost: { total: 0.1, perRun: [0.1] },
   turns: 10, reviewRounds: 0, integrity: { deleted: 0, renamed: 0, skips: 0, binary: 0 }, wallMs: 1000, jobs: 5, ended: 'done', reviewer: 'off', network: 'open', ...extra,
 });
@@ -31,19 +31,19 @@ describe('trialJson', () => {
     writeFileSync(f3, 'junk');
     const run: TrialRun = { stage: 'done', jobs: 4, ended: 'done', resultFiles: [f1, f2], tipDir: d, refusedGh: [] };
     const j = trialJson({
-      ticket: '1', publicSolution: 'yes', trial: 2, factoryCommit: 'abc', model: 'haiku', harnessVersion: '2.1.319', run,
+      ticket: '1', publicSolution: 'yes', trial: 2, zforgeCommit: 'abc', model: 'haiku', harnessVersion: '2.1.319', run,
       grade: { pass: true, hidden: true, seedTests: true, format: null, output: 'long output not recorded here' },
       reviewRounds: 1, integrity: integrityOf(null), wallMs: 5000, reviewer: 'off', network: 'open',
     });
-    expect(Object.keys(j).sort()).toEqual(['cost', 'ended', 'factoryCommit', 'harnessVersion', 'integrity', 'jobs', 'model', 'network', 'parts', 'pass', 'publicSolution', 'reviewRounds', 'reviewer', 'stage', 'ticket', 'trial', 'turns', 'wallMs']);
+    expect(Object.keys(j).sort()).toEqual(['cost', 'ended', 'harnessVersion', 'integrity', 'jobs', 'model', 'network', 'parts', 'pass', 'publicSolution', 'reviewRounds', 'reviewer', 'stage', 'ticket', 'trial', 'turns', 'wallMs', 'zforgeCommit']);
     expect(j).toMatchObject({ pass: true, parts: { hidden: true, seedTests: true, format: null }, turns: 12, cost: { total: 0.375, perRun: [0.25, 0.125] }, integrity: null, jobs: 4 });
     // A run with no readable cost makes the total unknown, never zero.
-    expect(trialJson({ ticket: '1', publicSolution: 'no', trial: 1, factoryCommit: 'a', model: 'm', harnessVersion: 'h', run: { ...run, resultFiles: [f1, f3] }, grade: null, reviewRounds: null, integrity: null, wallMs: 1, reviewer: 'off', network: 'open' }).cost).toEqual({ total: null, perRun: [0.25, null] });
+    expect(trialJson({ ticket: '1', publicSolution: 'no', trial: 1, zforgeCommit: 'a', model: 'm', harnessVersion: 'h', run: { ...run, resultFiles: [f1, f3] }, grade: null, reviewRounds: null, integrity: null, wallMs: 1, reviewer: 'off', network: 'open' }).cost).toEqual({ total: null, perRun: [0.25, null] });
     // The cost.json total wins when it is given. An ungraded trial has pass null.
-    const u = trialJson({ ticket: '1', publicSolution: 'no', trial: 1, factoryCommit: 'a', model: 'm', harnessVersion: 'h', run, grade: null, costJsonTotal: 0.5, reviewRounds: null, integrity: null, wallMs: 1, reviewer: 'off', network: 'open' });
+    const u = trialJson({ ticket: '1', publicSolution: 'no', trial: 1, zforgeCommit: 'a', model: 'm', harnessVersion: 'h', run, grade: null, costJsonTotal: 0.5, reviewRounds: null, integrity: null, wallMs: 1, reviewer: 'off', network: 'open' });
     expect(u).toMatchObject({ pass: null, parts: null, cost: { total: 0.5 } });
   });
-  it('integrityOf counts the four facts from a diff, with the factory\'s own code', () => {
+  it('integrityOf counts the four facts from a diff, with zforge\'s own code', () => {
     const diff = 'diff --git a/test/a.test.ts b/test/a.test.ts\ndeleted file mode 100644\n--- a/test/a.test.ts\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n';
     expect(integrityOf(diff)).toEqual({ deleted: 1, renamed: 0, skips: 0, binary: 0 });
     expect(integrityOf(null)).toBeNull();

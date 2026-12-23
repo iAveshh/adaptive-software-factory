@@ -15,7 +15,7 @@ export function showsChange(screen, change) {
   const at = screen.lastIndexOf('Tool use');
   if (typeof change !== 'string' || change === '' || at < 0) return false;
   const question = screen.slice(at);
-  if (!/❯\s*(1\.\s*)?Yes/.test(question) || !squeezed(question).includes(squeezed('factory — Open Pull Request'))) return false;
+  if (!/❯\s*(1\.\s*)?Yes/.test(question) || !squeezed(question).includes(squeezed('zforge — Open Pull Request'))) return false;
   const lines = question.split('\n');
   const from = lines.findIndex((l) => /^\s*change:/.test(l));
   const to = lines.findIndex((l, i) => i > from && /^\s*╌{10,}\s*$/.test(l));
@@ -29,7 +29,7 @@ export function showsChange(screen, change) {
 
 /** Whether "Yes" answers the question that is shown: exactly one call waits, and the question shows its change. */
 export function mayYes(screen, pending) {
-  return pending.length === 1 && pending[0].name === 'mcp__factory__open_pull_request' && showsChange(screen, pending[0].input?.change);
+  return pending.length === 1 && pending[0].name === 'mcp__zforge__open_pull_request' && showsChange(screen, pending[0].input?.change);
 }
 
 export const textOf = (content) => (typeof content === 'string' ? content : (content ?? []).filter((c) => c.type === 'text').map((c) => c.text).join('\n'));
@@ -72,10 +72,10 @@ export const endedWell = (part, outcome) => ['answered', 'question shown', ...(p
 const BROKEN = [
   // The tool server is gone, in Claude Code's words (seen: a bare `Connection closed`); its own words when it cannot run
   // the program; the program's when it crashed.
-  /^(MCP error -3200[01]: )?(Connection closed|Request timed out)|MCP server "factory" is not connected|No such tool available: mcp__factory__|transport dropped mid-call/,
+  /^(MCP error -3200[01]: )?(Connection closed|Request timed out)|MCP server "zforge" is not connected|No such tool available: mcp__zforge__|transport dropped mid-call/,
   /^The command could not be run: |^Status app error: |^error: |^Node\.js v\d/m,
   // GitHub could not be read: the words of the tool server, of the store and of the member's program.
-  /\b(could not|cannot) (read|clone) |Could not read |Cannot read |Cannot reach GitHub|no answer from GitHub|rate limit|sign in first: gh auth login|gh\) is not installed|factory\.yaml not found on /,
+  /\b(could not|cannot) (read|clone) |Could not read |Cannot read |Cannot reach GitHub|no answer from GitHub|rate limit|sign in first: gh auth login|gh\) is not installed|zforge\.yaml not found on /,
 ];
 
 /**
@@ -84,8 +84,8 @@ const BROKEN = [
  */
 export function broken(call) {
   if (!call.error || call.question?.answered === 'Esc') return false;
-  if (call.name === 'mcp__factory__open_pull_request') return true;
-  return call.name.startsWith('mcp__factory__') && BROKEN.some((words) => words.test(call.result));
+  if (call.name === 'mcp__zforge__open_pull_request') return true;
+  return call.name.startsWith('mcp__zforge__') && BROKEN.some((words) => words.test(call.result));
 }
 
 /** The piece of a value that is enough to count as the value. */

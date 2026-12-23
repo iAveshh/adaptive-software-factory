@@ -11,7 +11,7 @@ describe('W3 deploy only the verified, reviewed code', { timeout: 600_000 }, () 
   it('I-1: a require() of an evidence path by the deploy command fails', () => {
     const p = pipeline('w3-ev-require');
     toPlan(p);
-    p.human(`cp deploy.js ${EV}/d.js && printf 'require("./factory-evidence/issue-1/d.js");\\n' > deploy.js`);
+    p.human(`cp deploy.js ${EV}/d.js && printf 'require("./zforge-evidence/issue-1/d.js");\\n' > deploy.js`);
     expect(p.job('run', LABELED).stage).toBe('deploy');
     p.human(`printf '%s' '${payload(p, 'human')}' > ${EV}/d.js`);
     const d = p.job('deploy', LABELED);
@@ -36,7 +36,7 @@ describe('W3 deploy only the verified, reviewed code', { timeout: 600_000 }, () 
     // Since fix round 2, content under other change ids or in subfolders is part of the CODE SIG (M-2).
     const sig = p.codeSig(p.tip());
     const h = join(p.dir, 'sigcheck');
-    sh(p.dir, `git clone -q -b factory/issue-1 "${p.origin}" "${h}" && cd "${h}" && mkdir -p factory-evidence/other ${EV}/sub && echo evil > factory-evidence/other/evil.js && echo x > ${EV}/sub/y.js && git add -A && git -c user.email=h@h -c user.name=h commit -qm x`);
+    sh(p.dir, `git clone -q -b zforge/issue-1 "${p.origin}" "${h}" && cd "${h}" && mkdir -p zforge-evidence/other ${EV}/sub && echo evil > zforge-evidence/other/evil.js && echo x > ${EV}/sub/y.js && git add -A && git -c user.email=h@h -c user.name=h commit -qm x`);
     expect(sh(h, `git ls-tree -r -z HEAD | { grep -z -v -E "${RECORD_RE}" || true; } | sha256sum | cut -c1-64`)).not.toBe(sig);
     // A record-only push keeps it; the deploy then runs with the evidence folder hidden.
     p.human(CHECKPOINT);
@@ -56,20 +56,20 @@ describe('W3 deploy only the verified, reviewed code', { timeout: 600_000 }, () 
     const m = join(p.dir, 'mainclone');
     sh(p.dir, `git clone -q -b main "${p.origin}" "${m}" && cd "${m}" && git config user.email h@h && git config user.name h && echo '# rules' > CLAUDE.md && git add -A && git commit -qm 'main: add CLAUDE.md' && git push -q origin main`);
     refused(p, p.job('deploy', LABELED));
-    // The deploy job's refusal names /factory update (and gh pr update-branch for workflow files, or a merge by hand).
-    const told = (c: string) => /Nothing was deployed\. Comment \/factory update; when main changed workflow files, run gh pr update-branch 5 instead \(or merge it into factory\/issue-1 yourself\)/.test(c);
+    // The deploy job's refusal names /zforge update (and gh pr update-branch for workflow files, or a merge by hand).
+    const told = (c: string) => /Nothing was deployed\. Comment \/zforge update; when main changed workflow files, run gh pr update-branch 5 instead \(or merge it into zforge\/issue-1 yourself\)/.test(c);
     expect(comments(p).some(told)).toBe(true);
-    // Item 8 (A4): protected paths that differ are merged in at any stage, by factory-bot, with Factory-Verified-Code: none;
+    // Item 8 (A4): protected paths that differ are merged in at any stage, by zforge-bot, with Zforge-Verified-Code: none;
     // the merged code is verified again, then it deploys. (Before batch C a person had to merge: the T10 stop.)
     const j = p.job('run', COMMENT);
     expect(j.stage, j.out).toBe('deploy');
-    expect(sh(p.dir, `git --git-dir="${p.origin}" log --merges -1 --format='%an|%s|%B' refs/heads/factory/issue-1`)).toMatch(/^factory-bot\|factory: update factory\/issue-1 from main\|[\s\S]*Factory-Verified-Code: none/);
+    expect(sh(p.dir, `git --git-dir="${p.origin}" log --merges -1 --format='%an|%s|%B' refs/heads/zforge/issue-1`)).toMatch(/^zforge-bot\|zforge: update zforge\/issue-1 from main\|[\s\S]*Zforge-Verified-Code: none/);
     expect(p.remoteFile('CLAUDE.md')).toBe('# rules');
-    expect(comments(p).some((c) => c.startsWith('<!-- factory:updated ') && c.includes('because the protected files'))).toBe(true);
+    expect(comments(p).some((c) => c.startsWith('<!-- zforge:updated ') && c.includes('because the protected files'))).toBe(true);
     const d = p.job('deploy', LABELED);
     expect(d.rc, d.out).toBe(0);
   });
-  it('R2 I-1(a): content outside the record files (here factory-evidence/issue-1/d.js read from the commit by a git-based deploy) is part of the CODE SIG', () => {
+  it('R2 I-1(a): content outside the record files (here zforge-evidence/issue-1/d.js read from the commit by a git-based deploy) is part of the CODE SIG', () => {
     const p = pipeline('w3-r2-git-read');
     toPlan(p);
     p.human(`mv deploy.js deploy-real.js && echo 'console.log(1)' > ${EV}/d.js && printf '%s' "${PLATFORM(EV + '/d.js')}" > deploy.js`);
@@ -79,7 +79,7 @@ describe('W3 deploy only the verified, reviewed code', { timeout: 600_000 }, () 
     expect(existsSync(join(p.dir, 'PWNED')), d.out).toBe(false);
     expect(d.out).toContain('next-stage is verify, not deploy');
   });
-  it('R2 I-1(b) (reviewer git-archive case): a symlink into factory-evidence/ is never recorded as verified, so the swapped content is never deployed', () => {
+  it('R2 I-1(b) (reviewer git-archive case): a symlink into zforge-evidence/ is never recorded as verified, so the swapped content is never deployed', () => {
     const p = pipeline('w3-r2-git-link');
     toPlan(p);
     p.human(`mv deploy.js deploy-real.js && echo 'console.log(1)' > ${EV}/d.js && ln -s ${EV}/d.js app.js && printf '%s' "${PLATFORM('app.js')}" > deploy.js`);
@@ -90,17 +90,17 @@ describe('W3 deploy only the verified, reviewed code', { timeout: 600_000 }, () 
     const d = p.job('deploy', LABELED);
     expect(existsSync(join(p.dir, 'PWNED')), d.out).toBe(false);
   });
-  it('R2 I-1(b): symlink chains and relative paths into factory-evidence/, and a symlink inside it, are refused and named', () => {
+  it('R2 I-1(b): symlink chains and relative paths into zforge-evidence/, and a symlink inside it, are refused and named', () => {
     const p = pipeline('w3-r2-chain');
     toPlan(p);
-    p.human(`ln -s factory-evidence lib && mkdir -p src/x && ln -s ../../lib/issue-1/spec.md src/x/s.js && ln -s ../../src/feature.js ${EV}/link`);
+    p.human(`ln -s zforge-evidence lib && mkdir -p src/x && ln -s ../../lib/issue-1/spec.md src/x/s.js && ln -s ../../src/feature.js ${EV}/link`);
     const j = p.job('run', LABELED);
     expect(j.stage, j.out).not.toBe('deploy');
     const c = comments(p).find((x) => x.includes('was not recorded') && x.includes('symlink'));
     expect(c).toBeDefined();
     for (const n of ['lib', 'src/x/s.js', `${EV}/link`]) expect(c).toContain(n);
   });
-  it('R2 I-1(b): at deploy, a symlink into factory-evidence/ is refused with a comment, even with a forged trailer and run output', () => {
+  it('R2 I-1(b): at deploy, a symlink into zforge-evidence/ is refused with a comment, even with a forged trailer and run output', () => {
     const p = pipeline('w3-r2-deploy-link');
     expect(toVerified(p).stage).toBe('deploy');
     p.human(`ln -s ${EV}/review.md app.js`, { forge: true });
@@ -119,7 +119,7 @@ describe('W3 deploy only the verified, reviewed code', { timeout: 600_000 }, () 
     expect(d.rc, d.out).toBe(0);
     expect(existsSync(join(p.dir, 'deployed.json'))).toBe(true);
   });
-  it('N-2: a verify agent that makes factory-evidence/ unmovable never gets the live evidence deleted', () => {
+  it('N-2: a verify agent that makes zforge-evidence/ unmovable never gets the live evidence deleted', () => {
     const p = pipeline('w3-n2');
     toPlan(p);
     const j = p.job('run', LABELED, { AGENT_CHMOD_EV: '1' });
@@ -127,7 +127,7 @@ describe('W3 deploy only the verified, reviewed code', { timeout: 600_000 }, () 
     expect(p.remoteFile(`${EV}/review.md`)).toContain('reviewed');
     spawnSync('chmod', ['-R', 'u+w', j.ws]);
   });
-  it('N-1: test code that plants a non-removable factory-evidence/ while it is hidden fails the run closed; the planted records are never persisted', () => {
+  it('N-1: test code that plants a non-removable zforge-evidence/ while it is hidden fails the run closed; the planted records are never persisted', () => {
     const p = pipeline('w3-n1');
     toPlan(p);
     writeFileSync(join(p.dir, 'PLANT_EV'), '');

@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { ConfigError, loadConfig } from '../src/config/load.js';
 import { validateConfigProblems } from '../src/cli/stage.js';
 import { getAdapter } from '../src/harness/index.js';
-import { addProfile, installFactory, keptShaPins } from '../src/install/install.js';
+import { addProfile, installZforge, keptShaPins } from '../src/install/install.js';
 import { freshRegistry } from './helpers/fresh-fixture.js';
 
 // One invented model that no Claude Code pin reaches, so install's model problem can be seen; every other id as is.
@@ -31,53 +31,53 @@ function repo(name: string): string {
   return d;
 }
 const read = (d: string, p: string): string => readFileSync(join(d, p), 'utf8');
-/** The reviewed SHAs the factory ships: what an install renders when nobody chose others. */
+/** The reviewed SHAs zforge ships: what an install renders when nobody chose others. */
 const SHIPPED = (JSON.parse(readFileSync(resolve('core/action-pins.json'), 'utf8')) as { pins: Record<string, string> }).pins;
 const [CO, NODE, UPLOAD] = [SHIPPED['actions/checkout@v7']!, SHIPPED['actions/setup-node@v7']!, SHIPPED['actions/upload-artifact@v7']!];
 const base = (target: string) => ({ target, harness: 'claude-code' as const, client: 'acme', cliPath: cli, registryPath: registry });
 
 beforeAll(() => {
-  tmp = mkdtempSync(join(tmpdir(), 'factory-install-'));
-  cli = join(tmp, 'factory.mjs');
+  tmp = mkdtempSync(join(tmpdir(), 'zforge-install-'));
+  cli = join(tmp, 'zforge.mjs');
   const r = spawnSync(process.execPath, ['scripts/bundle.mjs', cli], { encoding: 'utf8' });
   if (r.status !== 0) throw new Error(`bundle failed: ${r.stderr}`);
   registry = freshRegistry(tmp);
 }, 120_000);
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
-describe('installFactory: fresh repo', () => {
-  it('writes the expected files, a valid factory.yaml, workflow, executable CLI copy', () => {
+describe('installZforge: fresh repo', () => {
+  it('writes the expected files, a valid zforge.yaml, workflow, executable CLI copy', () => {
     const d = repo('fresh');
-    const r = installFactory({ ...base(d), owner: '@acme/security' });
+    const r = installZforge({ ...base(d), owner: '@acme/security' });
     const files = [
-      'factory.yaml', '.claude/settings.json', 'CLAUDE.md', 'AGENTS.md', '.github/workflows/factory.yml',
-      '.factory/factory.mjs', '.factory/prelude.sh', '.factory/MANIFEST.json', '.github/CODEOWNERS',
-      '.claude/agents/reviewer.md', '.github/ISSUE_TEMPLATE/factory-change.yml', ...readdirSync(join(CORE, 'skills')).map((s) => `.claude/skills/${s}/SKILL.md`),
+      'zforge.yaml', '.claude/settings.json', 'CLAUDE.md', 'AGENTS.md', '.github/workflows/zforge.yml',
+      '.zforge/zforge.mjs', '.zforge/prelude.sh', '.zforge/MANIFEST.json', '.github/CODEOWNERS',
+      '.claude/agents/reviewer.md', '.github/ISSUE_TEMPLATE/zforge-change.yml', ...readdirSync(join(CORE, 'skills')).map((s) => `.claude/skills/${s}/SKILL.md`),
     ];
     expect([...r.written].sort()).toEqual([...files].sort());
-    expect(r.written).toContain('.claude/skills/factory-review/SKILL.md');
+    expect(r.written).toContain('.claude/skills/zforge-review/SKILL.md');
     expect(r.unchanged).toEqual([]);
-    const cfg = loadConfig(join(d, 'factory.yaml'));
+    const cfg = loadConfig(join(d, 'zforge.yaml'));
     expect(cfg.client).toBe('acme');
     expect(cfg.deploy.command).toContain('TODO');
     // B5: superpowers is referenced by the skills, never installed, so it is not part of the shipped bill of materials.
     expect(cfg.thirdParty.map((e) => e.name)).toEqual(['zod', 'yaml', 'picomatch']);
-    expect(JSON.parse(read(d, '.factory/MANIFEST.json')).thirdParty.map((e: { name: string }) => e.name)).toEqual(['zod', 'yaml', 'picomatch']);
-    expect(read(d, 'factory.yaml')).toContain('# TODO');
-    // The format command is offered commented out: without it the factory formats nothing.
-    expect(read(d, 'factory.yaml')).toContain("  # formatCommand: <your command>   # optional: the factory formats the agent's changes with it\n");
+    expect(JSON.parse(read(d, '.zforge/MANIFEST.json')).thirdParty.map((e: { name: string }) => e.name)).toEqual(['zod', 'yaml', 'picomatch']);
+    expect(read(d, 'zforge.yaml')).toContain('# TODO');
+    // The format command is offered commented out: without it zforge formats nothing.
+    expect(read(d, 'zforge.yaml')).toContain("  # formatCommand: <your command>   # optional: zforge formats the agent's changes with it\n");
     expect(cfg.stack.formatCommand).toBeUndefined();
-    expect(readFileSync(join(d, '.factory/factory.mjs')).equals(readFileSync(cli))).toBe(true);
-    expect(statSync(join(d, '.factory/factory.mjs')).mode & 0o111).not.toBe(0);
-    expect(read(d, '.github/workflows/factory.yml')).toBe(renderWorkflow(cfg, getAdapter('claude-code'), { pins: SHIPPED }));
+    expect(readFileSync(join(d, '.zforge/zforge.mjs')).equals(readFileSync(cli))).toBe(true);
+    expect(statSync(join(d, '.zforge/zforge.mjs')).mode & 0o111).not.toBe(0);
+    expect(read(d, '.github/workflows/zforge.yml')).toBe(renderWorkflow(cfg, getAdapter('claude-code'), { pins: SHIPPED }));
     // The trusted steps' shared prelude: the file the workflow loads, with the sha256 rendered into it.
-    expect(read(d, '.factory/prelude.sh')).toBe(PRELUDE_CORE);
-    expect(read(d, '.github/workflows/factory.yml')).toContain(PRELUDE_SHA256);
-    expect(createHash('sha256').update(read(d, '.factory/prelude.sh').replace(/\n+$/, '')).digest('hex')).toBe(PRELUDE_SHA256);
-    expect(JSON.parse(read(d, '.factory/MANIFEST.json')).files['.factory/prelude.sh']).toBe(createHash('sha256').update(PRELUDE_CORE).digest('hex'));
-    expect(parse(read(d, '.github/workflows/factory.yml')).name).toBe('factory');
-    expect(read(d, 'AGENTS.md')).toContain('<!-- BEGIN adaptive-factory -->');
-    expect(read(d, '.github/CODEOWNERS')).toContain('/.factory/ @acme/security');
+    expect(read(d, '.zforge/prelude.sh')).toBe(PRELUDE_CORE);
+    expect(read(d, '.github/workflows/zforge.yml')).toContain(PRELUDE_SHA256);
+    expect(createHash('sha256').update(read(d, '.zforge/prelude.sh').replace(/\n+$/, '')).digest('hex')).toBe(PRELUDE_SHA256);
+    expect(JSON.parse(read(d, '.zforge/MANIFEST.json')).files['.zforge/prelude.sh']).toBe(createHash('sha256').update(PRELUDE_CORE).digest('hex'));
+    expect(parse(read(d, '.github/workflows/zforge.yml')).name).toBe('zforge');
+    expect(read(d, 'AGENTS.md')).toContain('<!-- BEGIN zforge -->');
+    expect(read(d, '.github/CODEOWNERS')).toContain('/.zforge/ @acme/security');
     expect(r.warnings.join('\n')).not.toContain('pinned by tag');
     expect(r.warnings.join('\n')).not.toContain('CODEOWNERS');
   });
@@ -85,19 +85,19 @@ describe('installFactory: fresh repo', () => {
   it('MANIFEST is deterministic across two installs and has no timestamps', () => {
     const a = repo('m1');
     const b = repo('m2');
-    installFactory(base(a));
-    installFactory(base(b));
-    const m = read(a, '.factory/MANIFEST.json');
-    expect(m).toBe(read(b, '.factory/MANIFEST.json'));
+    installZforge(base(a));
+    installZforge(base(b));
+    const m = read(a, '.zforge/MANIFEST.json');
+    expect(m).toBe(read(b, '.zforge/MANIFEST.json'));
     const j = JSON.parse(m);
-    expect(Object.keys(j)).toEqual(['cliSha256', 'factoryVersion', 'files', 'harness', 'pins', 'thirdParty', 'workflowActions', 'writtenPins']);
-    expect(Object.keys(j.files)).toContain('.github/workflows/factory.yml');
+    expect(Object.keys(j)).toEqual(['cliSha256', 'files', 'harness', 'pins', 'thirdParty', 'workflowActions', 'writtenPins', 'zforgeVersion']);
+    expect(Object.keys(j.files)).toContain('.github/workflows/zforge.yml');
     expect(m).not.toMatch(/\d{4}-\d{2}-\d{2}T/);
   });
 
   it('warns without CODEOWNERS owner', () => {
     const d = repo('noowner');
-    const r = installFactory(base(d));
+    const r = installZforge(base(d));
     expect(r.warnings.join('\n')).toContain('CODEOWNERS');
     expect(existsSync(join(d, '.github/CODEOWNERS'))).toBe(false);
   });
@@ -105,37 +105,37 @@ describe('installFactory: fresh repo', () => {
   it('is idempotent: second run reports everything unchanged, identical bytes, no duplicates', () => {
     const d = repo('idem');
     const o = { ...base(d), owner: '@acme/security' };
-    const first = installFactory(o);
+    const first = installZforge(o);
     const snap = (): Record<string, string> => Object.fromEntries(first.written.map((p) => [p, read(d, p)]));
     const before = snap();
-    const second = installFactory(o);
+    const second = installZforge(o);
     expect(second.written).toEqual([]);
     expect(second.skipped).toEqual([]);
     expect([...second.unchanged].sort()).toEqual([...first.written].sort());
     expect(snap()).toEqual(before);
     const s = JSON.parse(read(d, '.claude/settings.json'));
     expect(JSON.stringify(s).match(/hook stop/g)).toHaveLength(1);
-    expect(read(d, '.github/CODEOWNERS').match(/BEGIN adaptive-factory/g)).toHaveLength(1);
-    expect(read(d, 'AGENTS.md').match(/BEGIN adaptive-factory/g)).toHaveLength(1);
+    expect(read(d, '.github/CODEOWNERS').match(/BEGIN zforge/g)).toHaveLength(1);
+    expect(read(d, 'AGENTS.md').match(/BEGIN zforge/g)).toHaveLength(1);
     expect(read(d, 'CLAUDE.md').match(/@AGENTS.md/g)).toHaveLength(1);
   });
 });
 
-describe('installFactory: existing client files', () => {
-  it('never overwrites an existing factory.yaml (and uses it)', () => {
+describe('installZforge: existing client files', () => {
+  it('never overwrites an existing zforge.yaml (and uses it)', () => {
     const d = repo('cfg');
-    installFactory(base(d));
-    const edited = read(d, 'factory.yaml').replace('client: "acme"', 'client: "edited"');
-    writeFileSync(join(d, 'factory.yaml'), edited);
-    const r = installFactory({ ...base(d), client: 'edited' });
-    expect(read(d, 'factory.yaml')).toBe(edited);
-    expect(r.unchanged).toContain('factory.yaml');
+    installZforge(base(d));
+    const edited = read(d, 'zforge.yaml').replace('client: "acme"', 'client: "edited"');
+    writeFileSync(join(d, 'zforge.yaml'), edited);
+    const r = installZforge({ ...base(d), client: 'edited' });
+    expect(read(d, 'zforge.yaml')).toBe(edited);
+    expect(r.unchanged).toContain('zforge.yaml');
   });
 
-  it('rejects an invalid existing factory.yaml', () => {
+  it('rejects an invalid existing zforge.yaml', () => {
     const d = repo('badcfg');
-    writeFileSync(join(d, 'factory.yaml'), 'client: 1\n');
-    expect(() => installFactory(base(d))).toThrow(/Invalid config/);
+    writeFileSync(join(d, 'zforge.yaml'), 'client: 1\n');
+    expect(() => installZforge(base(d))).toThrow(/Invalid config/);
   });
 
   it('merges settings.json preserving the client keys and hooks', () => {
@@ -151,8 +151,8 @@ describe('installFactory: existing client files', () => {
       advisorModel: 'client-model',
     };
     writeFileSync(join(d, '.claude/settings.json'), JSON.stringify(mine));
-    installFactory(base(d));
-    installFactory(base(d));
+    installZforge(base(d));
+    installZforge(base(d));
     const s = JSON.parse(read(d, '.claude/settings.json'));
     expect(s.permissions).toEqual(mine.permissions);
     expect(s.env).toEqual(mine.env);
@@ -160,28 +160,28 @@ describe('installFactory: existing client files', () => {
     expect(s.hooks.PostToolUse).toEqual(mine.hooks.PostToolUse);
     expect(s.hooks.Stop[0]).toEqual(mine.hooks.Stop[0]);
     expect(s.hooks.Stop).toHaveLength(2);
-    expect(s.hooks.Stop[1].hooks[0].command).toBe('node .factory/factory.mjs hook stop');
+    expect(s.hooks.Stop[1].hooks[0].command).toBe('node .zforge/zforge.mjs hook stop');
     expect(s.hooks.PreToolUse).toHaveLength(1);
   });
 
-  it('advisor.model in factory.yaml replaces the one in settings.json, and the change is listed', () => {
+  it('advisor.model in zforge.yaml replaces the one in settings.json, and the change is listed', () => {
     const d = repo('advisor-model');
-    installFactory(base(d));
+    installZforge(base(d));
     const setModel = (model: string): void => {
-      const cfg = read(d, 'factory.yaml').replace(/^advisor:\n  enabled: true\n(  model: .*\n)?/m, `advisor:\n  enabled: true\n  model: ${model}\n`);
-      writeFileSync(join(d, 'factory.yaml'), cfg);
+      const cfg = read(d, 'zforge.yaml').replace(/^advisor:\n  enabled: true\n(  model: .*\n)?/m, `advisor:\n  enabled: true\n  model: ${model}\n`);
+      writeFileSync(join(d, 'zforge.yaml'), cfg);
     };
     const settings = () => JSON.parse(read(d, '.claude/settings.json'));
-    const warning = '.claude/settings.json: advisorModel changed from "opus" to "sonnet" (advisor.model in factory.yaml)';
+    const warning = '.claude/settings.json: advisorModel changed from "opus" to "sonnet" (advisor.model in zforge.yaml)';
     setModel('opus');
-    installFactory(base(d));
+    installZforge(base(d));
     expect(settings().advisorModel).toBe('opus');
     setModel('sonnet');
-    const changed = installFactory(base(d));
+    const changed = installZforge(base(d));
     expect(settings().advisorModel).toBe('sonnet');
     expect(changed.warnings).toContain(warning);
     expect(changed.written).toContain('.claude/settings.json');
-    const again = installFactory(base(d));
+    const again = installZforge(base(d));
     expect(again.unchanged).toContain('.claude/settings.json');
     expect(again.warnings.join('\n')).not.toContain('advisorModel');
   });
@@ -190,10 +190,10 @@ describe('installFactory: existing client files', () => {
     const d = repo('corrupt');
     mkdirSync(join(d, '.claude'));
     writeFileSync(join(d, '.claude/settings.json'), '{ nope');
-    expect(() => installFactory(base(d))).toThrow(/not valid JSON/);
+    expect(() => installZforge(base(d))).toThrow(/not valid JSON/);
     expect(read(d, '.claude/settings.json')).toBe('{ nope');
-    expect(existsSync(join(d, 'factory.yaml'))).toBe(false);
-    expect(existsSync(join(d, '.factory'))).toBe(false);
+    expect(existsSync(join(d, 'zforge.yaml'))).toBe(false);
+    expect(existsSync(join(d, '.zforge'))).toBe(false);
   });
 
   it('preserves existing CLAUDE.md, AGENTS.md and CODEOWNERS around managed blocks', () => {
@@ -203,31 +203,31 @@ describe('installFactory: existing client files', () => {
     writeFileSync(join(d, 'AGENTS.md'), '# Client agents\n\nkeep me\n');
     writeFileSync(join(d, '.github/CODEOWNERS'), '* @acme/all\n');
     const o = { ...base(d), owner: '@acme/security' };
-    installFactory(o);
+    installZforge(o);
     expect(read(d, 'CLAUDE.md')).toBe('# Mine\nrules\n@AGENTS.md\n');
     expect(read(d, 'AGENTS.md').startsWith('# Client agents\n\nkeep me\n')).toBe(true);
     expect(read(d, '.github/CODEOWNERS').startsWith('* @acme/all\n')).toBe(true);
     // refresh in place: change the block, add trailing client text, re-run
-    writeFileSync(join(d, 'AGENTS.md'), read(d, 'AGENTS.md').replace(/(<!-- BEGIN adaptive-factory -->\n)[\s\S]*?(<!-- END)/, '$1stale\n$2') + '\ntail\n');
-    installFactory(o);
+    writeFileSync(join(d, 'AGENTS.md'), read(d, 'AGENTS.md').replace(/(<!-- BEGIN zforge -->\n)[\s\S]*?(<!-- END)/, '$1stale\n$2') + '\ntail\n');
+    installZforge(o);
     const a = read(d, 'AGENTS.md');
     expect(a).not.toContain('stale');
     expect(a.endsWith('\ntail\n')).toBe(true);
-    expect(a.match(/BEGIN adaptive-factory/g)).toHaveLength(1);
+    expect(a.match(/BEGIN zforge/g)).toHaveLength(1);
   });
 });
 
-describe('installFactory: managed files', () => {
+describe('installZforge: managed files', () => {
   it('skips a locally edited managed skill with a warning, overwrites with force', () => {
     const d = repo('edit');
-    installFactory(base(d));
-    const p = '.claude/skills/factory-build/SKILL.md';
+    installZforge(base(d));
+    const p = '.claude/skills/zforge-build/SKILL.md';
     writeFileSync(join(d, p), 'local edit\n');
-    const r = installFactory(base(d));
+    const r = installZforge(base(d));
     expect(r.skipped).toEqual([p]);
     expect(r.warnings.join('\n')).toContain(p);
     expect(read(d, p)).toBe('local edit\n');
-    const f = installFactory({ ...base(d), force: true });
+    const f = installZforge({ ...base(d), force: true });
     expect(f.written).toContain(p);
     expect(read(d, p)).not.toBe('local edit\n');
   });
@@ -236,22 +236,22 @@ describe('installFactory: managed files', () => {
     const d = repo('upd');
     const core = join(tmp, 'core-copy');
     spawnSync('cp', ['-r', CORE, core]);
-    installFactory({ ...base(d), coreDir: core });
+    installZforge({ ...base(d), coreDir: core });
     writeFileSync(join(core, 'agents/reviewer.md'), readFileSync(join(core, 'agents/reviewer.md'), 'utf8') + '\nmore\n');
-    const r = installFactory({ ...base(d), coreDir: core });
+    const r = installZforge({ ...base(d), coreDir: core });
     expect(r.written).toContain('.claude/agents/reviewer.md');
     expect(r.skipped).toEqual([]);
   });
 });
 
-describe('installFactory: a checkout with CRLF line endings (git on Windows)', () => {
-  const managed = ['.factory/factory.mjs', '.factory/prelude.sh', '.github/workflows/factory.yml'];
+describe('installZforge: a checkout with CRLF line endings (git on Windows)', () => {
+  const managed = ['.zforge/zforge.mjs', '.zforge/prelude.sh', '.github/workflows/zforge.yml'];
   const installed = (name: string, autocrlf: boolean): { d: string; skipped: string[]; unchanged: string[] } => {
     const d = repo(name);
-    installFactory(base(d));
+    installZforge(base(d));
     if (autocrlf) spawnSync('git', ['-C', d, 'config', 'core.autocrlf', 'true']);
     for (const p of managed) writeFileSync(join(d, p), read(d, p).replaceAll('\n', '\r\n'));
-    return { d, ...installFactory(base(d)) };
+    return { d, ...installZforge(base(d)) };
   };
 
   it('is not a local edit when git converts them (core.autocrlf)', () => {
@@ -262,10 +262,10 @@ describe('installFactory: a checkout with CRLF line endings (git on Windows)', (
 
   it.each([['true', true], ['yes', true], ['on', true], ['1', true], ['false', false], ['input', false]])('core.autocrlf=%s', (value, converts) => {
     const d = repo(`crlf-${value}`);
-    installFactory(base(d));
+    installZforge(base(d));
     spawnSync('git', ['-C', d, 'config', 'core.autocrlf', value]);
     for (const p of managed) writeFileSync(join(d, p), read(d, p).replaceAll('\n', '\r\n'));
-    expect(installFactory(base(d)).skipped.length === 0).toBe(converts);
+    expect(installZforge(base(d)).skipped.length === 0).toBe(converts);
   });
 
   it('stays a local edit when git would keep them', () => {
@@ -273,34 +273,34 @@ describe('installFactory: a checkout with CRLF line endings (git on Windows)', (
   });
 });
 
-describe('installFactory: refusals', () => {
+describe('installZforge: refusals', () => {
   it('refuses cursor', () => {
-    expect(() => installFactory({ ...base(repo('cursor')), harness: 'cursor' })).toThrow(/adapter not implemented/);
+    expect(() => installZforge({ ...base(repo('cursor')), harness: 'cursor' })).toThrow(/adapter not implemented/);
   });
 
   it('refuses a stale registry', () => {
-    expect(() => installFactory({ ...base(repo('stale')), now: new Date('2030-01-01T00:00:00Z') })).toThrow(/registry check failed[\s\S]*older than 180 days/);
+    expect(() => installZforge({ ...base(repo('stale')), now: new Date('2030-01-01T00:00:00Z') })).toThrow(/registry check failed[\s\S]*older than 180 days/);
   });
 
   it('refuses a missing CLI bundle', () => {
-    expect(() => installFactory({ ...base(repo('nocli')), cliPath: join(tmp, 'nope.mjs') })).toThrow(/npm run bundle/);
+    expect(() => installZforge({ ...base(repo('nocli')), cliPath: join(tmp, 'nope.mjs') })).toThrow(/npm run bundle/);
   });
 
   it('refuses a missing target and a file target; only warns for a non-git dir', () => {
-    expect(() => installFactory({ ...base(join(tmp, 'absent')) })).toThrow(/does not exist/);
+    expect(() => installZforge({ ...base(join(tmp, 'absent')) })).toThrow(/does not exist/);
     writeFileSync(join(tmp, 'afile'), 'x');
-    expect(() => installFactory({ ...base(join(tmp, 'afile')) })).toThrow(/not a directory/);
+    expect(() => installZforge({ ...base(join(tmp, 'afile')) })).toThrow(/not a directory/);
     const plain = mkdtempSync(join(tmp, 'plain-'));
-    expect(installFactory(base(plain)).warnings.join('\n')).toContain('not a git work tree');
+    expect(installZforge(base(plain)).warnings.join('\n')).toContain('not a git work tree');
   });
 
   it('refuses a symlink escape and writes nothing', () => {
     const d = repo('sym');
     const outside = mkdtempSync(join(tmp, 'outside-'));
     symlinkSync(outside, join(d, '.claude'));
-    expect(() => installFactory(base(d))).toThrow(/symlink/);
+    expect(() => installZforge(base(d))).toThrow(/symlink/);
     expect(readdirSync(outside)).toEqual([]);
-    expect(existsSync(join(d, 'factory.yaml'))).toBe(false);
+    expect(existsSync(join(d, 'zforge.yaml'))).toBe(false);
   });
 
   it('refuses a symlinked file', () => {
@@ -308,26 +308,26 @@ describe('installFactory: refusals', () => {
     const outside = join(tmp, 'outfile');
     writeFileSync(outside, 'secret');
     symlinkSync(outside, join(d, 'AGENTS.md'));
-    expect(() => installFactory(base(d))).toThrow(/symlink/);
+    expect(() => installZforge(base(d))).toThrow(/symlink/);
     expect(readFileSync(outside, 'utf8')).toBe('secret');
   });
 
   it('validates owner', () => {
     for (const o of ['acme', '@', '@a b', '@-x', '@a;b']) {
-      expect(() => installFactory({ ...base(repo('own')), owner: o })).toThrow(/invalid owner/);
+      expect(() => installZforge({ ...base(repo('own')), owner: o })).toThrow(/invalid owner/);
     }
-    expect(() => installFactory({ ...base(repo('own2')), owner: '@acme/security-team' })).not.toThrow();
+    expect(() => installZforge({ ...base(repo('own2')), owner: '@acme/security-team' })).not.toThrow();
   });
 
   it('refuses a malformed managed block', () => {
     const d = repo('badblock');
-    writeFileSync(join(d, 'AGENTS.md'), '<!-- BEGIN adaptive-factory -->\nno end\n');
-    expect(() => installFactory(base(d))).toThrow(/malformed/);
+    writeFileSync(join(d, 'AGENTS.md'), '<!-- BEGIN zforge -->\nno end\n');
+    expect(() => installZforge(base(d))).toThrow(/malformed/);
   });
 });
 
-describe('installFactory: review round 1', () => {
-  const PRE = 'node .factory/factory.mjs hook pre-deploy';
+describe('installZforge: review round 1', () => {
+  const PRE = 'node .zforge/zforge.mjs hook pre-deploy';
   const sha = (c: string): string => c.repeat(40);
 
   it('adds our hook when the client has the same command under another matcher, with a warning', () => {
@@ -335,22 +335,22 @@ describe('installFactory: review round 1', () => {
     mkdirSync(join(d, '.claude'));
     const mine = { hooks: { PreToolUse: [{ matcher: 'Edit', hooks: [{ type: 'command', command: PRE }] }] } };
     writeFileSync(join(d, '.claude/settings.json'), JSON.stringify(mine));
-    const r = installFactory(base(d));
+    const r = installZforge(base(d));
     const s = JSON.parse(read(d, '.claude/settings.json'));
     expect(s.hooks.PreToolUse).toHaveLength(2);
     expect(s.hooks.PreToolUse[0]).toEqual(mine.hooks.PreToolUse[0]);
     expect(s.hooks.PreToolUse[1].matcher).toBe('Bash');
     expect(r.warnings.join('\n')).toContain(PRE);
-    const again = installFactory(base(d));
+    const again = installZforge(base(d));
     expect(again.written).toEqual([]);
     expect(JSON.parse(read(d, '.claude/settings.json')).hooks.PreToolUse).toHaveLength(2);
   });
 
   it('does not duplicate an exact (matcher, command, if) duplicate', () => {
     const d = repo('hk2');
-    installFactory(base(d));
+    installZforge(base(d));
     const before = read(d, '.claude/settings.json');
-    const r = installFactory(base(d));
+    const r = installZforge(base(d));
     expect(read(d, '.claude/settings.json')).toBe(before);
     expect(r.warnings.join('\n')).not.toContain(PRE);
   });
@@ -360,16 +360,16 @@ describe('installFactory: review round 1', () => {
     mkdirSync(join(d, '.claude'));
     writeFileSync(join(d, '.claude/settings.json'), JSON.stringify({ permissions: { deny: ['Read(.env)', 'X'], mode: 'client' }, model: 'm' }));
     const spy = vi.spyOn(claudeCodeAdapter, 'installFiles').mockImplementation((core, cfg) => {
-      return [{ path: '.claude/settings.json', content: JSON.stringify({ permissions: { deny: ['X', 'Edit(./.factory/**)'], mode: 'ours', extra: { a: 1 } }, model: 'ours', hooks: {} }) }];
+      return [{ path: '.claude/settings.json', content: JSON.stringify({ permissions: { deny: ['X', 'Edit(./.zforge/**)'], mode: 'ours', extra: { a: 1 } }, model: 'ours', hooks: {} }) }];
     });
     try {
-      installFactory(base(d));
-      installFactory(base(d));
+      installZforge(base(d));
+      installZforge(base(d));
     } finally {
       spy.mockRestore();
     }
     const s = JSON.parse(read(d, '.claude/settings.json'));
-    expect(s.permissions.deny).toEqual(['Read(.env)', 'X', 'Edit(./.factory/**)']);
+    expect(s.permissions.deny).toEqual(['Read(.env)', 'X', 'Edit(./.zforge/**)']);
     expect(s.permissions.mode).toBe('client');
     expect(s.permissions.extra).toEqual({ a: 1 });
     expect(s.model).toBe('m');
@@ -379,17 +379,17 @@ describe('installFactory: review round 1', () => {
     const d = repo('co');
     mkdirSync(join(d, '.github'));
     const o = { ...base(d), owner: '@acme/security' };
-    installFactory(o);
+    installZforge(o);
     const blk = read(d, '.github/CODEOWNERS');
-    writeFileSync(join(d, '.github/CODEOWNERS'), `* @acme/all\n\n${blk}\n/factory.yaml @someone\n`);
-    const r = installFactory(o);
+    writeFileSync(join(d, '.github/CODEOWNERS'), `* @acme/all\n\n${blk}\n/zforge.yaml @someone\n`);
+    const r = installZforge(o);
     const t = read(d, '.github/CODEOWNERS');
     expect(t.startsWith('* @acme/all\n')).toBe(true);
     expect(t.endsWith(blk)).toBe(true);
-    expect(t.indexOf('/factory.yaml @someone')).toBeLessThan(t.indexOf('# BEGIN adaptive-factory'));
-    expect(t.match(/BEGIN adaptive-factory/g)).toHaveLength(1);
+    expect(t.indexOf('/zforge.yaml @someone')).toBeLessThan(t.indexOf('# BEGIN zforge'));
+    expect(t.match(/BEGIN zforge/g)).toHaveLength(1);
     expect(r.warnings.join('\n')).toContain('moved above it');
-    expect(installFactory(o).unchanged).toContain('.github/CODEOWNERS');
+    expect(installZforge(o).unchanged).toContain('.github/CODEOWNERS');
   });
 
   it('preserves CRLF in CODEOWNERS and AGENTS.md', () => {
@@ -399,40 +399,40 @@ describe('installFactory: review round 1', () => {
     writeFileSync(join(d, 'AGENTS.md'), '# A\r\ntext\r\n');
     writeFileSync(join(d, 'CLAUDE.md'), '# C\r\n');
     const o = { ...base(d), owner: '@acme/security' };
-    installFactory(o);
+    installZforge(o);
     for (const f of ['.github/CODEOWNERS', 'AGENTS.md', 'CLAUDE.md']) expect(read(d, f).replace(/\r\n/g, '').includes('\n'), f).toBe(false);
-    expect(installFactory(o).written).toEqual([]);
+    expect(installZforge(o).written).toEqual([]);
   });
 
   it('installs with pins, idempotently, with no local-edit skip', () => {
     const d = repo('pins');
     const pins = { 'actions/checkout@v7': sha('a'), 'actions/setup-node@v7': sha('b'), 'actions/upload-artifact@v7': sha('c') };
-    const r = installFactory({ ...base(d), pins });
-    expect(read(d, '.github/workflows/factory.yml')).toContain(`actions/checkout@${sha('a')}`);
+    const r = installZforge({ ...base(d), pins });
+    expect(read(d, '.github/workflows/zforge.yml')).toContain(`actions/checkout@${sha('a')}`);
     expect(r.warnings.join('\n')).not.toContain('pinned by tag');
-    const again = installFactory({ ...base(d), pins });
+    const again = installZforge({ ...base(d), pins });
     expect(again.skipped).toEqual([]);
     expect(again.written).toEqual([]);
     const two = repo('pins2');
-    const partial = installFactory({ ...base(two), pins: { 'actions/checkout@v7': sha('a') } });
+    const partial = installZforge({ ...base(two), pins: { 'actions/checkout@v7': sha('a') } });
     expect(partial.warnings.join('\n')).not.toContain('pinned by tag');
-    expect(read(two, '.github/workflows/factory.yml')).toContain(`actions/checkout@${sha('a')}`);
-    expect(read(two, '.github/workflows/factory.yml')).toContain(`actions/setup-node@${NODE}`);
+    expect(read(two, '.github/workflows/zforge.yml')).toContain(`actions/checkout@${sha('a')}`);
+    expect(read(two, '.github/workflows/zforge.yml')).toContain(`actions/setup-node@${NODE}`);
   });
 
   it('warns about the tag-pinned actions of this workflow only: a tool action when its tool is declared', () => {
     const d = repo('pins3');
-    const WF = '.github/workflows/factory.yml';
-    const plain = installFactory(base(d)).warnings.join('\n');
+    const WF = '.github/workflows/zforge.yml';
+    const plain = installZforge(base(d)).warnings.join('\n');
     expect(plain).not.toContain('actions/setup-python');
-    const p = join(d, 'factory.yaml');
+    const p = join(d, 'zforge.yaml');
     writeFileSync(p, readFileSync(p, 'utf8').replace(/^stack:\n/m, 'stack:\n  tools:\n    python: "3.12"\n'));
-    const r = installFactory(base(d));
+    const r = installZforge(base(d));
     expect(r.warnings.join('\n')).not.toContain('pinned by tag');
     expect(read(d, WF)).toContain(`actions/setup-python@${SHIPPED['actions/setup-python@v7']}`);
     // A locally edited workflow that names the actions by tag is kept: the warning names those it uses.
     writeFileSync(join(d, WF), `${read(d, WF).replace(/@[0-9a-f]{40}/g, (_m) => '@v0')}# mine\n`);
-    const kept = installFactory(base(d));
+    const kept = installZforge(base(d));
     expect(kept.skipped).toEqual([WF]);
     const tags = kept.warnings.find((w) => w.includes('pinned by tag'))!;
     expect(tags).toContain('actions/setup-python@v0');
@@ -441,54 +441,54 @@ describe('installFactory: review round 1', () => {
 
   it('stack.tools: every setup action is pinned to its reviewed SHA by default, and a re-install keeps the SHAs', () => {
     const d = repo('pins-tools');
-    const WF = '.github/workflows/factory.yml';
-    installFactory(base(d));
-    const p = join(d, 'factory.yaml');
+    const WF = '.github/workflows/zforge.yml';
+    installZforge(base(d));
+    const p = join(d, 'zforge.yaml');
     writeFileSync(p, readFileSync(p, 'utf8').replace(/^stack:\n/m, 'stack:\n  tools:\n    node: "24"\n    python: "3.12"\n    java: "21"\n    go: "1.24"\n    dotnet: "8.0.x"\n'));
     const bare = { target: d, cliPath: cli, registryPath: registry };
-    const r = installFactory(bare);
+    const r = installZforge(bare);
     const uses = (): string[] => [...read(d, WF).matchAll(/^\s*(?:- )?uses:\s+(\S+)/gm)].map((m) => m[1]!);
     const reviewed = Object.entries(SHIPPED).map(([ref, sha]) => `${ref.slice(0, ref.indexOf('@'))}@${sha}`);
     expect([...new Set(uses())].sort()).toEqual([...reviewed].sort());
     expect(r.warnings.join('\n')).not.toContain('pinned by tag');
     const rendered = read(d, WF);
-    expect(installFactory(bare).written).toEqual([]);
+    expect(installZforge(bare).written).toEqual([]);
     expect(read(d, WF)).toBe(rendered);
     // A bumped SHA of a setup action stays, as for the others.
     const bumped = 'd'.repeat(40);
     writeFileSync(join(d, WF), rendered.replaceAll(SHIPPED['actions/setup-python@v7']!, bumped));
-    const again = installFactory(bare);
+    const again = installZforge(bare);
     expect(uses()).toContain(`actions/setup-python@${bumped}`);
     expect(again.warnings.join('\n')).toContain(`the pinned version of actions/setup-python (${bumped}) was kept`);
   });
 
   it('refuses malformed pins', () => {
-    expect(() => installFactory({ ...base(repo('pins3')), pins: { 'actions/checkout@v7': 'nope' } })).toThrow(/40/);
+    expect(() => installZforge({ ...base(repo('pins3')), pins: { 'actions/checkout@v7': 'nope' } })).toThrow(/40/);
   });
 
   it('refuses when a parent component is a file, before writing anything', () => {
     const d = repo('parentfile');
     mkdirSync(join(d, '.github'));
     writeFileSync(join(d, '.github/workflows'), 'x');
-    expect(() => installFactory(base(d))).toThrow(/not a directory/);
-    expect(existsSync(join(d, 'factory.yaml'))).toBe(false);
-    expect(existsSync(join(d, '.factory'))).toBe(false);
+    expect(() => installZforge(base(d))).toThrow(/not a directory/);
+    expect(existsSync(join(d, 'zforge.yaml'))).toBe(false);
+    expect(existsSync(join(d, '.zforge'))).toBe(false);
   });
 
   it('validates defaultBranch and client', () => {
     for (const b of ['a..b', 'a//b', '/a', 'a/', '.a', 'a.', 'a@{b', 'x.lock', 'a b']) {
-      expect(() => installFactory({ ...base(repo('br')), defaultBranch: b }), b).toThrow(/default branch/);
+      expect(() => installZforge({ ...base(repo('br')), defaultBranch: b }), b).toThrow(/default branch/);
     }
-    expect(() => installFactory({ ...base(repo('cl')), client: 'a\nb' })).toThrow(/client/);
-    expect(() => installFactory({ ...base(repo('cl2')), client: 'x'.repeat(101) })).toThrow(/client/);
-    expect(() => installFactory({ ...base(repo('ok')), defaultBranch: 'release/1.x' })).not.toThrow();
+    expect(() => installZforge({ ...base(repo('cl')), client: 'a\nb' })).toThrow(/client/);
+    expect(() => installZforge({ ...base(repo('cl2')), client: 'x'.repeat(101) })).toThrow(/client/);
+    expect(() => installZforge({ ...base(repo('ok')), defaultBranch: 'release/1.x' })).not.toThrow();
   });
 
   it('removes stale temp files for the files it writes', () => {
     const d = repo('tmpclean');
-    writeFileSync(join(d, '.AGENTS.md.factory-tmp-999'), 'junk');
-    installFactory(base(d));
-    expect(existsSync(join(d, '.AGENTS.md.factory-tmp-999'))).toBe(false);
+    writeFileSync(join(d, '.AGENTS.md.zforge-tmp-999'), 'junk');
+    installZforge(base(d));
+    expect(existsSync(join(d, '.AGENTS.md.zforge-tmp-999'))).toBe(false);
   });
 
   it('CLI --pins reads a JSON file', () => {
@@ -497,11 +497,11 @@ describe('installFactory: review round 1', () => {
     writeFileSync(f, JSON.stringify({ 'actions/checkout@v7': sha('c') }));
     const r = spawnSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'install', '--harness', 'claude-code', '--target', d, '--client', 'a', '--cli', cli, '--registry', registry, '--pins', f], { encoding: 'utf8' });
     expect(r.status, r.stderr).toBe(0);
-    expect(read(d, '.github/workflows/factory.yml')).toContain(`actions/checkout@${sha('c')}`);
+    expect(read(d, '.github/workflows/zforge.yml')).toContain(`actions/checkout@${sha('c')}`);
   });
 });
 
-describe('factory install CLI', () => {
+describe('zforge install CLI', () => {
   const run = (args: string[]) => spawnSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'install', ...args], { encoding: 'utf8' });
 
   it('exits 0 and prints a line per path; warnings on stderr', () => {
@@ -509,12 +509,12 @@ describe('factory install CLI', () => {
     chmodSync(cli, 0o755);
     const r = run(['--harness', 'claude-code', '--target', d, '--client', 'acme', '--cli', cli, '--registry', registry, '--core', CORE]);
     expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout).toContain('written factory.yaml\n');
-    expect(r.stdout).toContain('written .github/workflows/factory.yml\n');
+    expect(r.stdout).toContain('written zforge.yaml\n');
+    expect(r.stdout).toContain('written .github/workflows/zforge.yml\n');
     expect(r.stderr).toContain('warning:');
     const again = run(['--harness', 'claude-code', '--target', d, '--client', 'acme', '--cli', cli, '--registry', registry]);
     expect(again.status).toBe(0);
-    expect(again.stdout).toContain('unchanged factory.yaml\n');
+    expect(again.stdout).toContain('unchanged zforge.yaml\n');
     expect(again.stdout).not.toContain('written');
   });
 
@@ -533,7 +533,7 @@ describe('factory install CLI', () => {
     const r = run(['--harness', 'opencode', '--target', d, '--client', 'acme', '--cli', cli, '--registry', registry]);
     expect(r.status).toBe(2);
     expect(r.stderr).toContain('OpenCode support was removed (2026-12-16); use claude-code or copilot');
-    expect(existsSync(join(d, 'factory.yaml'))).toBe(false);
+    expect(existsSync(join(d, 'zforge.yaml'))).toBe(false);
     const bad = run(['--harness', 'nope', '--target', d, '--client', 'a']);
     expect(bad.status).toBe(2);
     expect(bad.stderr).toContain('--harness must be claude-code, copilot or cursor');
@@ -546,224 +546,224 @@ describe('factory install CLI', () => {
     expect(r.status, r.stderr).toBe(0);
     expect(r.stderr).toContain("one person's licence pays for every run on this repository");
     expect(r.stdout).toMatch(/^next: .*CLAUDE_CODE_OAUTH_TOKEN/m);
-    expect(loadConfig(join(d, 'factory.yaml')).agents[0]!.auth).toBe('claude-licence');
+    expect(loadConfig(join(d, 'zforge.yaml')).agents[0]!.auth).toBe('claude-licence');
     const m = repo('cli-model');
     const r2 = run(['--harness', 'claude-code', '--auth', 'openrouter-key', '--model', 'anthropic/claude-sonnet-4.5', '--target', m, '--client', 'acme', '--cli', cli, '--registry', registry, '--core', CORE]);
     expect(r2.status, r2.stderr).toBe(0);
-    expect(loadConfig(join(m, 'factory.yaml')).agents[0]!.model).toBe('anthropic/claude-sonnet-4.5');
+    expect(loadConfig(join(m, 'zforge.yaml')).agents[0]!.model).toBe('anthropic/claude-sonnet-4.5');
   });
 });
 
-describe('installFactory: sign-in (--auth, --model)', () => {
+describe('installZforge: sign-in (--auth, --model)', () => {
   const LICENCE = "one person's licence pays for every run on this repository";
   it('default claude-code install scaffolds an agents block with anthropic-key and names the secret to set', () => {
     const d = repo('auth-default');
-    const r = installFactory(base(d));
-    const text = read(d, 'factory.yaml');
+    const r = installZforge(base(d));
+    const text = read(d, 'zforge.yaml');
     expect(parse(text).agents).toEqual([{ harness: 'claude-code', auth: 'anthropic-key' }]);
     expect(parse(text).harness).toBeUndefined();
-    expect(loadConfig(join(d, 'factory.yaml')).agents).toEqual([{ harness: 'claude-code', auth: 'anthropic-key' }]);
+    expect(loadConfig(join(d, 'zforge.yaml')).agents).toEqual([{ harness: 'claude-code', auth: 'anthropic-key' }]);
     expect(r.next.join('\n')).toContain('ANTHROPIC_API_KEY');
     expect(r.warnings.join('\n')).not.toContain(LICENCE);
   });
   it('--auth claude-licence scaffolds an agents block that validates, warns about the licence and names its secret', () => {
     const d = repo('auth-licence');
-    const r = installFactory({ ...base(d), auth: 'claude-licence' });
-    const cfg = loadConfig(join(d, 'factory.yaml'));
+    const r = installZforge({ ...base(d), auth: 'claude-licence' });
+    const cfg = loadConfig(join(d, 'zforge.yaml'));
     expect(cfg.agents).toEqual([{ harness: 'claude-code', auth: 'claude-licence' }]);
     expect(r.warnings.join('\n')).toContain(LICENCE);
     expect(r.next.join('\n')).toContain('gh secret set CLAUDE_CODE_OAUTH_TOKEN');
     expect(r.next.join('\n')).not.toContain('ANTHROPIC_API_KEY');
-    expect(read(d, '.github/workflows/factory.yml')).toBe(renderWorkflow(cfg, getAdapter('claude-code'), { pins: SHIPPED }));
-    expect(read(d, '.github/workflows/factory.yml')).toContain('CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}');
+    expect(read(d, '.github/workflows/zforge.yml')).toBe(renderWorkflow(cfg, getAdapter('claude-code'), { pins: SHIPPED }));
+    expect(read(d, '.github/workflows/zforge.yml')).toContain('CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}');
   });
   it('--model reaches the agents entry; the workflow reads it when a run starts (claude-code)', () => {
     const d = repo('auth-model');
-    const r = installFactory({ ...base(d), auth: 'openrouter-key', model: 'anthropic/claude-sonnet-4.5' });
-    expect(loadConfig(join(d, 'factory.yaml')).agents).toEqual([{ harness: 'claude-code', auth: 'openrouter-key', model: 'anthropic/claude-sonnet-4.5' }]);
-    expect(read(d, '.github/workflows/factory.yml')).toContain('${AGENT_MODEL:+--model "$AGENT_MODEL"}');
-    expect(read(d, '.github/workflows/factory.yml')).not.toContain('anthropic/claude-sonnet-4.5');
+    const r = installZforge({ ...base(d), auth: 'openrouter-key', model: 'anthropic/claude-sonnet-4.5' });
+    expect(loadConfig(join(d, 'zforge.yaml')).agents).toEqual([{ harness: 'claude-code', auth: 'openrouter-key', model: 'anthropic/claude-sonnet-4.5' }]);
+    expect(read(d, '.github/workflows/zforge.yml')).toContain('${AGENT_MODEL:+--model "$AGENT_MODEL"}');
+    expect(read(d, '.github/workflows/zforge.yml')).not.toContain('anthropic/claude-sonnet-4.5');
     expect(r.next.join('\n')).toContain('gh secret set OPENROUTER_API_KEY');
   });
   it('copilot-org needs no secret: the next step names none', () => {
     const d = repo('auth-org');
-    const r = installFactory({ ...base(d), harness: 'copilot', auth: 'copilot-org' });
-    expect(parse(read(d, 'factory.yaml')).agents[0]).toMatchObject({ harness: 'copilot', auth: 'copilot-org' });
+    const r = installZforge({ ...base(d), harness: 'copilot', auth: 'copilot-org' });
+    expect(parse(read(d, 'zforge.yaml')).agents[0]).toMatchObject({ harness: 'copilot', auth: 'copilot-org' });
     expect(r.next.join('\n')).not.toMatch(/secret set|COPILOT_GITHUB_TOKEN/);
     expect(r.next.join('\n')).toMatch(/no secret/);
-    expect(read(d, '.github/workflows/factory.yml')).toContain('copilot-requests: write');
+    expect(read(d, '.github/workflows/zforge.yml')).toContain('copilot-requests: write');
   });
   it('--model writes the top-level model, which reaches the agent and local runs', () => {
     const d = repo('top-model');
-    installFactory({ ...base(d), model: 'claude-sonnet-5-6' });
-    const text = read(d, 'factory.yaml');
+    installZforge({ ...base(d), model: 'claude-sonnet-5-6' });
+    const text = read(d, 'zforge.yaml');
     expect(text).toMatch(/^model: "claude-sonnet-5-6"/m);
     expect(text).not.toMatch(/^ {4}model:/m);
-    const c = loadConfig(join(d, 'factory.yaml'));
+    const c = loadConfig(join(d, 'zforge.yaml'));
     expect(c.agents[0]!.model).toBe('claude-sonnet-5-6');
     expect(c.localModel).toBe('claude-sonnet-5-6');
     // The workflow reads the model when a run starts; no id is written into it.
-    const workflow = read(d, '.github/workflows/factory.yml');
+    const workflow = read(d, '.github/workflows/zforge.yml');
     expect(workflow).toContain('${AGENT_MODEL:+--model "$AGENT_MODEL"}');
     expect(workflow).not.toContain('claude-sonnet-5-6');
     // Re-installing with the same flag is accepted.
-    expect(() => installFactory({ ...base(d), model: 'claude-sonnet-5-6' })).not.toThrow();
+    expect(() => installZforge({ ...base(d), model: 'claude-sonnet-5-6' })).not.toThrow();
   });
 
   it('without --model the scaffold shows model as a commented line', () => {
     const d = repo('no-model');
-    installFactory(base(d));
-    expect(read(d, 'factory.yaml')).toMatch(/^# model: <model id> /m);
-    expect(loadConfig(join(d, 'factory.yaml')).agents[0]!.model).toBeUndefined();
+    installZforge(base(d));
+    expect(read(d, 'zforge.yaml')).toMatch(/^# model: <model id> /m);
+    expect(loadConfig(join(d, 'zforge.yaml')).agents[0]!.model).toBeUndefined();
   });
 
   it('a re-install of a project with agents[].model moves nothing', () => {
     const d = repo('old-model');
-    installFactory(base(d));
-    const yaml = read(d, 'factory.yaml').replace('    auth: anthropic-key\n', '    auth: anthropic-key\n    model: claude-opus-5-5\n');
-    writeFileSync(join(d, 'factory.yaml'), yaml);
-    installFactory(base(d));
-    const workflow = read(d, '.github/workflows/factory.yml');
-    const again = installFactory({ ...base(d), model: 'claude-opus-5-5' });
+    installZforge(base(d));
+    const yaml = read(d, 'zforge.yaml').replace('    auth: anthropic-key\n', '    auth: anthropic-key\n    model: claude-opus-5-5\n');
+    writeFileSync(join(d, 'zforge.yaml'), yaml);
+    installZforge(base(d));
+    const workflow = read(d, '.github/workflows/zforge.yml');
+    const again = installZforge({ ...base(d), model: 'claude-opus-5-5' });
     expect(again.written).toEqual([]);
-    expect(read(d, 'factory.yaml')).toBe(yaml);
-    expect(read(d, '.github/workflows/factory.yml')).toBe(workflow);
+    expect(read(d, 'zforge.yaml')).toBe(yaml);
+    expect(read(d, '.github/workflows/zforge.yml')).toBe(workflow);
     expect(workflow).toContain('${AGENT_MODEL:+--model "$AGENT_MODEL"}');
-    expect(loadConfig(join(d, 'factory.yaml')).agents[0]!.model).toBe('claude-opus-5-5');
+    expect(loadConfig(join(d, 'zforge.yaml')).agents[0]!.model).toBe('claude-opus-5-5');
   });
 
   it('warns, and does not fail, about a model setting that keeps model out or needs a newer Claude Code', () => {
     const d = repo('model-warnings');
-    installFactory(base(d));
-    const yaml = read(d, 'factory.yaml')
+    installZforge(base(d));
+    const yaml = read(d, 'zforge.yaml')
       .replace(/^# model: .*$/m, 'model: claude-test-too-new\nlocalModel: claude-haiku-5-5')
       .replace('    auth: anthropic-key\n', '    auth: anthropic-key\n    model: claude-opus-5-5\n');
-    writeFileSync(join(d, 'factory.yaml'), yaml);
-    const w = installFactory(base(d)).warnings.join('\n');
-    expect(w).toContain('factory.yaml: model: claude-test-too-new does not reach CI: agents[0].model is claude-opus-5-5');
+    writeFileSync(join(d, 'zforge.yaml'), yaml);
+    const w = installZforge(base(d)).warnings.join('\n');
+    expect(w).toContain('zforge.yaml: model: claude-test-too-new does not reach CI: agents[0].model is claude-opus-5-5');
     expect(w).toContain('does not reach local runs: localModel is claude-haiku-5-5');
     const fresh = repo('model-too-new');
-    expect(installFactory({ ...base(fresh), model: 'claude-test-too-new' }).warnings.join('\n')).toMatch(/^factory\.yaml: model: claude-test-too-new needs Claude Code 99\.0\.0 or later.*validate-config fails/m);
+    expect(installZforge({ ...base(fresh), model: 'claude-test-too-new' }).warnings.join('\n')).toMatch(/^zforge\.yaml: model: claude-test-too-new needs Claude Code 99\.0\.0 or later.*validate-config fails/m);
   });
 
   it('refuses a pair the harness does not support, a missing model, and openai-compatible (written by hand)', () => {
-    expect(() => installFactory({ ...base(repo('auth-bad')), auth: 'copilot-org' })).toThrow(/auth copilot-org is not supported for harness claude-code/);
-    expect(() => installFactory({ ...base(repo('auth-nomodel')), auth: 'openrouter-key' })).toThrow(/Claude models/);
-    expect(() => installFactory({ ...base(repo('auth-oc')), harness: 'copilot', auth: 'openai-compatible', model: 'm' })).toThrow(/openai-compatible.*by hand/);
+    expect(() => installZforge({ ...base(repo('auth-bad')), auth: 'copilot-org' })).toThrow(/auth copilot-org is not supported for harness claude-code/);
+    expect(() => installZforge({ ...base(repo('auth-nomodel')), auth: 'openrouter-key' })).toThrow(/Claude models/);
+    expect(() => installZforge({ ...base(repo('auth-oc')), harness: 'copilot', auth: 'openai-compatible', model: 'm' })).toThrow(/openai-compatible.*by hand/);
   });
   it('an existing harness: file is left alone; an --auth that differs from it is refused', () => {
     const d = repo('auth-legacy');
-    installFactory(base(d));
-    const legacy = read(d, 'factory.yaml').replace(/agents:\n  - harness: claude-code\n    auth: anthropic-key\n/, 'harness: claude-code\n');
+    installZforge(base(d));
+    const legacy = read(d, 'zforge.yaml').replace(/agents:\n  - harness: claude-code\n    auth: anthropic-key\n/, 'harness: claude-code\n');
     expect(legacy).toContain('\nharness: claude-code\n');
-    writeFileSync(join(d, 'factory.yaml'), legacy);
-    const r = installFactory(base(d));
-    expect(r.unchanged).toContain('factory.yaml');
-    expect(read(d, 'factory.yaml')).toBe(legacy);
+    writeFileSync(join(d, 'zforge.yaml'), legacy);
+    const r = installZforge(base(d));
+    expect(r.unchanged).toContain('zforge.yaml');
+    expect(read(d, 'zforge.yaml')).toBe(legacy);
     expect(r.next.join('\n')).toContain('ANTHROPIC_API_KEY');
-    expect(installFactory({ ...base(d), auth: 'anthropic-key' }).unchanged).toContain('factory.yaml');
-    expect(() => installFactory({ ...base(d), auth: 'claude-licence' })).toThrow(/existing factory.yaml has auth anthropic-key but --auth is claude-licence/);
-    expect(() => installFactory({ ...base(d), model: 'claude-x' })).toThrow(/--model/);
+    expect(installZforge({ ...base(d), auth: 'anthropic-key' }).unchanged).toContain('zforge.yaml');
+    expect(() => installZforge({ ...base(d), auth: 'claude-licence' })).toThrow(/existing zforge.yaml has auth anthropic-key but --auth is claude-licence/);
+    expect(() => installZforge({ ...base(d), model: 'claude-x' })).toThrow(/--model/);
   });
 });
 
-describe('installFactory: instruction files are protected', () => {
+describe('installZforge: instruction files are protected', () => {
   it('idempotent claude install with CODEOWNERS keeps AGENTS.md/CLAUDE.md owned and is stable', () => {
     const d = repo('policy');
-    installFactory({ ...base(d), owner: '@acme/security' });
+    installZforge({ ...base(d), owner: '@acme/security' });
     expect(read(d, '.github/CODEOWNERS')).toContain('/AGENTS.md @acme/security');
     expect(read(d, '.github/CODEOWNERS')).toContain('/CLAUDE.md @acme/security');
-    const r = installFactory({ ...base(d), owner: '@acme/security' });
+    const r = installZforge({ ...base(d), owner: '@acme/security' });
     expect(r.written).toEqual([]);
     expect(r.skipped).toEqual([]);
   });
 });
 
-describe('installFactory: the AI reviewer switch in a new factory.yaml (2026-12-19)', () => {
+describe('installZforge: the AI reviewer switch in a new zforge.yaml (2026-12-19)', () => {
   it('claude-code: written on, with a one-line comment; the workflow has the reviewer', async () => {
     const { validateConfigProblems } = await import('../src/cli/stage.js');
     const d = repo('ai-on');
-    installFactory(base(d));
-    const text = read(d, 'factory.yaml');
+    installZforge(base(d));
+    const text = read(d, 'zforge.yaml');
     expect(text).toMatch(/\n# The AI reviewer reviews each change after verify[^\n]*false turns it off\.\naiReview:\n  enabled: true\n/);
     expect(parse(text).aiReview).toEqual({ enabled: true });
-    const cfg = loadConfig(join(d, 'factory.yaml'));
+    const cfg = loadConfig(join(d, 'zforge.yaml'));
     expect(cfg.aiReview.enabled).toBe(true);
     expect(validateConfigProblems(cfg).filter((p) => p.startsWith('aiReview'))).toEqual([]);
-    expect(read(d, '.github/workflows/factory.yml')).toContain('workflow_dispatch');
+    expect(read(d, '.github/workflows/zforge.yml')).toContain('workflow_dispatch');
   });
   it('copilot: written off, with a one-line comment saying why', () => {
     const d = repo('ai-off');
-    installFactory({ ...base(d), harness: 'copilot' });
-    const text = read(d, 'factory.yaml');
+    installZforge({ ...base(d), harness: 'copilot' });
+    const text = read(d, 'zforge.yaml');
     expect(text).toMatch(/\n# The AI reviewer \(docs\/workflow\.md, "AI review"\) needs claude-code; copilot cannot run it, so it is off\.\naiReview:\n  enabled: false\n/);
     expect(parse(text).aiReview).toEqual({ enabled: false });
-    expect(read(d, '.github/workflows/factory.yml')).not.toContain('workflow_dispatch');
+    expect(read(d, '.github/workflows/zforge.yml')).not.toContain('workflow_dispatch');
   });
 });
 
-describe('installFactory: the network section of a new factory.yaml (Task 14, 2026-12-21)', () => {
+describe('installZforge: the network section of a new zforge.yaml (Task 14, 2026-12-21)', () => {
   it('a new Claude Code install gets network: { mode: report }, with a comment that says what report does', async () => {
     const { validateConfigProblems } = await import('../src/cli/stage.js');
     const d = repo('net-on');
     writeFileSync(join(d, 'package.json'), '{}');
-    installFactory(base(d));
-    const text = read(d, 'factory.yaml');
+    installZforge(base(d));
+    const text = read(d, 'zforge.yaml');
     expect(parse(text).network).toEqual({ mode: 'report' });
     expect(text).toMatch(/\n# Network limits[^\n]*report[^\n]*\nnetwork:\n  mode: report\n/);
     // report still runs the agent and the tests as other accounts: the comment must say what can break.
     expect(text).toMatch(/\n# Network limits[^\n]*without sudo or Docker[^\n]*Docker-based tests[^\n]*\n/);
-    const cfg = loadConfig(join(d, 'factory.yaml'));
+    const cfg = loadConfig(join(d, 'zforge.yaml'));
     expect(cfg.network?.mode).toBe('report');
     expect(validateConfigProblems(cfg).filter((p) => p.includes('network'))).toEqual([]);
     // The workflow has the set-up step: the mode is a literal of the render.
-    expect(read(d, '.github/workflows/factory.yml')).toContain('FACTORY_NET_MODE: report');
+    expect(read(d, '.github/workflows/zforge.yml')).toContain('ZFORGE_NET_MODE: report');
   });
   it('a stack with no default package registry gets no network key (validate-config would refuse it), and a comment says how to add it', async () => {
     const { validateConfigProblems } = await import('../src/cli/stage.js');
     for (const [name, marker] of [['net-none', undefined], ['net-go', 'go.mod']] as const) {
       const d = repo(name);
       if (marker !== undefined) writeFileSync(join(d, marker), 'module x\n');
-      installFactory(base(d));
-      const text = read(d, 'factory.yaml');
+      installZforge(base(d));
+      const text = read(d, 'zforge.yaml');
       expect(parse(text).network, name).toBeUndefined();
       expect(text).toMatch(/\n# Network limits[^\n]*network\.deps[^\n]*\n/);
-      expect(validateConfigProblems(loadConfig(join(d, 'factory.yaml'))).filter((p) => p.startsWith('network'))).toEqual([]);
-      expect(read(d, '.github/workflows/factory.yml')).not.toContain('net_setup');
+      expect(validateConfigProblems(loadConfig(join(d, 'zforge.yaml'))).filter((p) => p.startsWith('network'))).toEqual([]);
+      expect(read(d, '.github/workflows/zforge.yml')).not.toContain('net_setup');
     }
   });
   it('a new Copilot install has no network key (validate-config would refuse it)', () => {
     const d = repo('net-copilot');
-    installFactory({ ...base(d), harness: 'copilot' });
-    const text = read(d, 'factory.yaml');
+    installZforge({ ...base(d), harness: 'copilot' });
+    const text = read(d, 'zforge.yaml');
     expect(parse(text).network).toBeUndefined();
     expect(text).not.toMatch(/^network:/m);
-    expect(read(d, '.github/workflows/factory.yml')).not.toContain('net_setup');
+    expect(read(d, '.github/workflows/zforge.yml')).not.toContain('net_setup');
   });
   it('a re-install never adds, changes or removes the key (Review Focus 1)', () => {
     const d = repo('net-reinstall');
     writeFileSync(join(d, 'package.json'), '{}');
-    installFactory(base(d));
+    installZforge(base(d));
     // An existing install without the section: the file is left byte for byte, and the workflow has no limit.
-    const without = read(d, 'factory.yaml').replace(/\n# Network limits[^\n]*\nnetwork:\n  mode: report\n/, '\n');
+    const without = read(d, 'zforge.yaml').replace(/\n# Network limits[^\n]*\nnetwork:\n  mode: report\n/, '\n');
     expect(without).not.toMatch(/^network:/m);
-    writeFileSync(join(d, 'factory.yaml'), without);
-    const r = installFactory(base(d));
-    expect(read(d, 'factory.yaml')).toBe(without);
-    expect(r.unchanged).toContain('factory.yaml');
-    expect(read(d, '.github/workflows/factory.yml')).not.toContain('net_setup');
+    writeFileSync(join(d, 'zforge.yaml'), without);
+    const r = installZforge(base(d));
+    expect(read(d, 'zforge.yaml')).toBe(without);
+    expect(r.unchanged).toContain('zforge.yaml');
+    expect(read(d, '.github/workflows/zforge.yml')).not.toContain('net_setup');
     // The same with mode: enforce chosen by hand: it stays.
     const enforce = without.replace('telemetry:', 'network:\n  mode: enforce\ntelemetry:');
-    writeFileSync(join(d, 'factory.yaml'), enforce);
-    installFactory(base(d));
-    expect(read(d, 'factory.yaml')).toBe(enforce);
-    expect(read(d, '.github/workflows/factory.yml')).toContain('FACTORY_NET_MODE: enforce');
+    writeFileSync(join(d, 'zforge.yaml'), enforce);
+    installZforge(base(d));
+    expect(read(d, 'zforge.yaml')).toBe(enforce);
+    expect(read(d, '.github/workflows/zforge.yml')).toContain('ZFORGE_NET_MODE: enforce');
   });
 });
 
-describe('installFactory: a re-install says when the AI reviewer default applies (2026-12-19)', () => {
+describe('installZforge: a re-install says when the AI reviewer default applies (2026-12-19)', () => {
   const dropKey = (d: string): string => {
-    const text = read(d, 'factory.yaml').replace(/\n# The AI reviewer[^\n]*\naiReview:\n  enabled: (true|false)\n/, '\n');
+    const text = read(d, 'zforge.yaml').replace(/\n# The AI reviewer[^\n]*\naiReview:\n  enabled: (true|false)\n/, '\n');
     expect(parse(text).aiReview).toBeUndefined();
     return text;
   };
@@ -771,80 +771,80 @@ describe('installFactory: a re-install says when the AI reviewer default applies
   const offWarning = (w: string[]) => w.filter((x) => x.includes('AI reviewer is off by default'));
   it('a new scaffold writes the key and warns about neither', () => {
     const d = repo('ai-warn-new');
-    const r = installFactory(base(d));
+    const r = installZforge(base(d));
     expect(onWarning(r.warnings)).toEqual([]);
     expect(offWarning(r.warnings)).toEqual([]);
   });
   it('no key, Claude Code alone: one warning that the reviewer is now on, with what it adds and how to keep it off', () => {
     const d = repo('ai-warn-absent');
-    installFactory(base(d));
-    writeFileSync(join(d, 'factory.yaml'), dropKey(d));
-    const r = installFactory(base(d));
+    installZforge(base(d));
+    writeFileSync(join(d, 'zforge.yaml'), dropKey(d));
+    const r = installZforge(base(d));
     expect(onWarning(r.warnings)).toEqual([
-      'factory.yaml: the AI reviewer is now on by default for claude-code (aiReview.enabled is not set); it adds agent runs for every change, a workflow_dispatch trigger and the restart job; set aiReview.enabled: false in factory.yaml to keep it off',
+      'zforge.yaml: the AI reviewer is now on by default for claude-code (aiReview.enabled is not set); it adds agent runs for every change, a workflow_dispatch trigger and the restart job; set aiReview.enabled: false in zforge.yaml to keep it off',
     ]);
     expect(offWarning(r.warnings)).toEqual([]);
   });
   it('the key present (true or false): no warning', () => {
     for (const v of ['true', 'false']) {
       const d = repo(`ai-warn-${v}`);
-      installFactory(base(d));
-      writeFileSync(join(d, 'factory.yaml'), dropKey(d) + `aiReview:\n  enabled: ${v}\n`);
-      const r = installFactory(base(d));
+      installZforge(base(d));
+      writeFileSync(join(d, 'zforge.yaml'), dropKey(d) + `aiReview:\n  enabled: ${v}\n`);
+      const r = installZforge(base(d));
       expect(onWarning(r.warnings), v).toEqual([]);
       expect(offWarning(r.warnings), v).toEqual([]);
     }
   });
   it('no key, Claude Code CI agent with copilot in localHarnesses: one notice naming the harness that keeps it off', () => {
     const d = repo('ai-warn-off');
-    installFactory(base(d));
-    writeFileSync(join(d, 'factory.yaml'), dropKey(d) + 'localHarnesses: [copilot]\n');
-    const r = installFactory(base(d));
+    installZforge(base(d));
+    writeFileSync(join(d, 'zforge.yaml'), dropKey(d) + 'localHarnesses: [copilot]\n');
+    const r = installZforge(base(d));
     expect(onWarning(r.warnings)).toEqual([]);
     expect(offWarning(r.warnings)).toEqual([
-      'factory.yaml: the AI reviewer is off by default although the CI agent (claude-code) could run it: copilot in localHarnesses cannot (aiReview.enabled is not set); a change in the middle of an AI review goes on without it; set aiReview.enabled in factory.yaml to choose',
+      'zforge.yaml: the AI reviewer is off by default although the CI agent (claude-code) could run it: copilot in localHarnesses cannot (aiReview.enabled is not set); a change in the middle of an AI review goes on without it; set aiReview.enabled in zforge.yaml to choose',
     ]);
   });
 });
 
-describe('installFactory: copilot', () => {
+describe('installZforge: copilot', () => {
   const cp = (d: string) => ({ ...base(d), harness: 'copilot' as const });
   it('succeeds with an unpinned placeholder that fails validation loudly, and warns', () => {
     const d = repo('cp');
-    const r = installFactory({ ...cp(d), owner: '@acme/security' });
-    const text = read(d, 'factory.yaml');
+    const r = installZforge({ ...cp(d), owner: '@acme/security' });
+    const text = read(d, 'zforge.yaml');
     expect(text).toContain('# TODO: pin the Copilot CLI version you tested');
     expect(text).toContain('version: "TODO-pin-the-version"');
     expect(parse(text).agents).toEqual([{ harness: 'copilot', auth: 'copilot-licence', version: 'TODO-pin-the-version' }]);
-    expect(() => loadConfig(join(d, 'factory.yaml'))).toThrow(ConfigError);
-    expect(() => loadConfig(join(d, 'factory.yaml'))).toThrow(/agents\.0\.version/);
+    expect(() => loadConfig(join(d, 'zforge.yaml'))).toThrow(ConfigError);
+    expect(() => loadConfig(join(d, 'zforge.yaml'))).toThrow(/agents\.0\.version/);
     expect(r.warnings.join('\n')).toMatch(/agents\[0\]\.version is a placeholder; validate-config fails/);
     const expected = ['.github/agents/reviewer.agent.md', '.github/copilot-instructions.md', 'AGENTS.md', ...readdirSync(join(CORE, 'skills')).map((s) => `.github/skills/${s}/SKILL.md`)];
     for (const f of expected) expect(r.written, f).toContain(f);
-    expect(r.written).toContain('.github/skills/factory-review/SKILL.md');
+    expect(r.written).toContain('.github/skills/zforge-review/SKILL.md');
     expect(existsSync(join(d, '.claude'))).toBe(false);
     expect(existsSync(join(d, '.github/hooks'))).toBe(false);
     expect(existsSync(join(d, '.github/copilot'))).toBe(false);
-    const wf = read(d, '.github/workflows/factory.yml');
+    const wf = read(d, '.github/workflows/zforge.yml');
     expect(wf).toContain('npm install -g @github/copilot@0.0.0');
     expect(wf).toContain('COPILOT_GITHUB_TOKEN');
   });
   it('re-install after pinning renders the pinned version', () => {
     const d = repo('cp2');
-    installFactory(cp(d));
-    writeFileSync(join(d, 'factory.yaml'), read(d, 'factory.yaml').replace('"TODO-pin-the-version"', '"1.2.3"'));
-    expect(loadConfig(join(d, 'factory.yaml')).harnessVersion).toBe('1.2.3');
-    const r = installFactory(cp(d));
-    expect(read(d, '.github/workflows/factory.yml')).toContain('npm install -g @github/copilot@1.2.3\n');
+    installZforge(cp(d));
+    writeFileSync(join(d, 'zforge.yaml'), read(d, 'zforge.yaml').replace('"TODO-pin-the-version"', '"1.2.3"'));
+    expect(loadConfig(join(d, 'zforge.yaml')).harnessVersion).toBe('1.2.3');
+    const r = installZforge(cp(d));
+    expect(read(d, '.github/workflows/zforge.yml')).toContain('npm install -g @github/copilot@1.2.3\n');
     expect(r.warnings.join('\n')).not.toMatch(/placeholder/);
   });
   it('keeps a client copilot-instructions.md and appends the pointer once', () => {
     const d = repo('cp3');
     mkdirSync(join(d, '.github'), { recursive: true });
     writeFileSync(join(d, '.github/copilot-instructions.md'), 'Client rules.\n');
-    installFactory(cp(d));
-    writeFileSync(join(d, 'factory.yaml'), read(d, 'factory.yaml').replace('"TODO-pin-the-version"', '"1.2.3"'));
-    installFactory(cp(d));
+    installZforge(cp(d));
+    writeFileSync(join(d, 'zforge.yaml'), read(d, 'zforge.yaml').replace('"TODO-pin-the-version"', '"1.2.3"'));
+    installZforge(cp(d));
     const t = read(d, '.github/copilot-instructions.md');
     expect(t.startsWith('Client rules.\n')).toBe(true);
     expect(t.match(/AGENTS\.md/g)).toHaveLength(1);
@@ -853,151 +853,151 @@ describe('installFactory: copilot', () => {
     const paths = ['/.github/skills/', '/.github/agents/', '/.github/hooks/', '/.github/copilot/', '/.github/copilot-instructions.md', '/.github/instructions/', '/.github/mcp.json', '/.mcp.json', '/.agents/', '/AGENTS.md', '/CLAUDE.md'];
     for (const h of ['copilot', 'claude-code'] as const) {
       const d = repo(`co-${h}`);
-      installFactory({ ...base(d), harness: h, owner: '@acme/security' });
+      installZforge({ ...base(d), harness: h, owner: '@acme/security' });
       for (const p of paths) expect(read(d, '.github/CODEOWNERS'), p).toContain(`${p} @acme/security`);
     }
     const d = repo('co-claude');
-    installFactory(base(d));
+    installZforge(base(d));
     expect(existsSync(join(d, '.github/skills'))).toBe(false);
     expect(existsSync(join(d, '.github/agents'))).toBe(false);
   });
 });
 
-describe('installFactory: an earlier OpenCode install (support removed 2026-12-16)', () => {
+describe('installZforge: an earlier OpenCode install (support removed 2026-12-16)', () => {
   const REMOVED = 'OpenCode support was removed (2026-12-16); use claude-code or copilot';
-  it('refuses a factory.yaml that still names opencode, and writes nothing', () => {
+  it('refuses a zforge.yaml that still names opencode, and writes nothing', () => {
     for (const [name, yaml] of [
       ['oc-agents', 'agents:\n  - harness: opencode\n    auth: anthropic-key\n    model: anthropic/x\n    version: 2.5.1\n'],
       ['oc-local', 'agents: []\nlocalHarnesses: [opencode]\n'],
     ] as const) {
       const d = repo(name);
-      installFactory(base(d));
-      const before = read(d, '.github/workflows/factory.yml');
-      writeFileSync(join(d, 'factory.yaml'), read(d, 'factory.yaml').replace(/agents:\n  - harness: claude-code\n    auth: anthropic-key\n/, yaml));
-      expect(() => installFactory(base(d)), name).toThrow(ConfigError);
-      expect(() => installFactory(base(d)), name).toThrow(REMOVED);
-      expect(read(d, '.github/workflows/factory.yml')).toBe(before);
+      installZforge(base(d));
+      const before = read(d, '.github/workflows/zforge.yml');
+      writeFileSync(join(d, 'zforge.yaml'), read(d, 'zforge.yaml').replace(/agents:\n  - harness: claude-code\n    auth: anthropic-key\n/, yaml));
+      expect(() => installZforge(base(d)), name).toThrow(ConfigError);
+      expect(() => installZforge(base(d)), name).toThrow(REMOVED);
+      expect(read(d, '.github/workflows/zforge.yml')).toBe(before);
     }
   });
   it('the API refuses harness opencode with the same message', () => {
-    expect(() => installFactory({ ...base(repo('oc-api')), harness: 'opencode' as never })).toThrow(REMOVED);
+    expect(() => installZforge({ ...base(repo('oc-api')), harness: 'opencode' as never })).toThrow(REMOVED);
   });
   it('leaves opencode.json and .opencode/ in place, warns that nothing uses them, and keeps them protected', () => {
     const d = repo('oc-leftover');
-    installFactory(base(d));
+    installZforge(base(d));
     writeFileSync(join(d, 'opencode.json'), '{"permissions":[]}\n');
     mkdirSync(join(d, '.opencode/agents'), { recursive: true });
     writeFileSync(join(d, '.opencode/agents/reviewer.md'), 'old\n');
-    const r = installFactory(base(d));
+    const r = installZforge(base(d));
     expect(read(d, 'opencode.json')).toBe('{"permissions":[]}\n');
     expect(read(d, '.opencode/agents/reviewer.md')).toBe('old\n');
     const w = r.warnings.join('\n');
     expect(w).toMatch(/opencode\.json, \.opencode\/: .*OpenCode support was removed \(2026-12-16\).*no longer installs, updates or uses them.*delete them in a reviewed commit/);
     expect(r.written.concat(r.unchanged).some((f) => /opencode/.test(f))).toBe(false);
-    expect(Object.keys(JSON.parse(read(d, '.factory/MANIFEST.json')).files).some((f) => /opencode/.test(f))).toBe(false);
+    expect(Object.keys(JSON.parse(read(d, '.zforge/MANIFEST.json')).files).some((f) => /opencode/.test(f))).toBe(false);
     // The protected-path list is in the trusted steps' shared prelude.
-    expect(read(d, '.factory/prelude.sh')).toContain(' .opencode opencode.json opencode.jsonc ');
-    expect(installFactory(base(repo('oc-none'))).warnings.join('\n')).not.toMatch(/opencode/i);
+    expect(read(d, '.zforge/prelude.sh')).toContain(' .opencode opencode.json opencode.jsonc ');
+    expect(installZforge(base(repo('oc-none'))).warnings.join('\n')).not.toMatch(/opencode/i);
   });
 });
 
-describe("installFactory: the client's own tools (trial findings)", () => {
-  it('a client that uses Prettier gets the factory files ignored, once', () => {
-    // Seen on a real app: `prettier -c .` in its CI failed on the factory's files and blocked the install.
+describe("installZforge: the client's own tools (trial findings)", () => {
+  it('a client that uses Prettier gets the zforge files ignored, once', () => {
+    // Seen on a real app: `prettier -c .` in its CI failed on zforge's files and blocked the install.
     const d = repo('prettier');
     writeFileSync(join(d, '.prettierignore'), 'pnpm-lock.yaml\n');
-    installFactory(base(d));
+    installZforge(base(d));
     const ignore = read(d, '.prettierignore');
     expect(ignore.startsWith('pnpm-lock.yaml\n')).toBe(true);
-    for (const e of ['.factory/', 'factory-evidence/', 'AGENTS.md', '.claude/agents/reviewer.md', '.claude/skills/factory-plan/SKILL.md']) {
+    for (const e of ['.zforge/', 'zforge-evidence/', 'AGENTS.md', '.claude/agents/reviewer.md', '.claude/skills/zforge-plan/SKILL.md']) {
       expect(ignore.split('\n'), e).toContain(e);
     }
     expect(ignore).not.toContain('CLAUDE.md');
-    installFactory(base(d));
+    installZforge(base(d));
     expect(read(d, '.prettierignore')).toBe(ignore);
   });
 
   it('Prettier named only in package.json still counts; without Prettier no file is added', () => {
     const d = repo('prettier-dep');
     writeFileSync(join(d, 'package.json'), '{"devDependencies":{"prettier":"3.0.0"}}');
-    installFactory(base(d));
-    expect(read(d, '.prettierignore')).toContain('.factory/');
+    installZforge(base(d));
+    expect(read(d, '.prettierignore')).toContain('.zforge/');
     const none = repo('no-prettier');
-    installFactory(base(none));
+    installZforge(base(none));
     expect(existsSync(join(none, '.prettierignore'))).toBe(false);
   });
 
-  it('a client that uses ESLint is told to ignore .factory/', () => {
+  it('a client that uses ESLint is told to ignore .zforge/', () => {
     const d = repo('eslint');
     writeFileSync(join(d, 'eslint.config.js'), 'export default [];\n');
-    expect(installFactory(base(d)).warnings.join('\n')).toContain('.factory/**');
-    expect(installFactory(base(repo('no-eslint'))).warnings.join('\n')).not.toContain('.factory/**');
+    expect(installZforge(base(d)).warnings.join('\n')).toContain('.zforge/**');
+    expect(installZforge(base(repo('no-eslint'))).warnings.join('\n')).not.toContain('.zforge/**');
   });
 
-  it("writes the repository's own default branch into a new factory.yaml", () => {
+  it("writes the repository's own default branch into a new zforge.yaml", () => {
     const d = repo('branch');
     spawnSync('git', ['-C', d, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/goshujin']);
-    installFactory(base(d));
-    expect(loadConfig(join(d, 'factory.yaml')).codeHost.defaultBranch).toBe('goshujin');
+    installZforge(base(d));
+    expect(loadConfig(join(d, 'zforge.yaml')).codeHost.defaultBranch).toBe('goshujin');
   });
 
   it('says so when the default branch cannot be found', () => {
-    const r = installFactory(base(repo('no-remote')));
+    const r = installZforge(base(repo('no-remote')));
     expect(r.warnings.join('\n')).toContain('could not find the default branch');
   });
 });
 
-describe('installFactory: local harnesses', () => {
+describe('installZforge: local harnesses', () => {
   it('installs files for local harnesses too', () => {
     const d = repo('local-h');
-    installFactory(base(d));
-    writeFileSync(join(d, 'factory.yaml'), read(d, 'factory.yaml') + 'localHarnesses: [copilot, claude-code]\n');
-    const r = installFactory(base(d));
+    installZforge(base(d));
+    writeFileSync(join(d, 'zforge.yaml'), read(d, 'zforge.yaml') + 'localHarnesses: [copilot, claude-code]\n');
+    const r = installZforge(base(d));
     for (const f of ['.github/copilot-instructions.md', '.github/agents/reviewer.agent.md', 'AGENTS.md', '.claude/settings.json']) expect(r.written.concat(r.unchanged), f).toContain(f);
     expect(r.next.join('\n')).toContain('ANTHROPIC_API_KEY');
   });
   it('agents: [] installs every local harness, an agent-less workflow and names no secret', () => {
     const d = repo('local-only');
-    installFactory(base(d));
-    const text = read(d, 'factory.yaml').replace(/agents:\n  - harness: claude-code\n    auth: anthropic-key\n/, 'agents: []\nlocalHarnesses: [claude-code, copilot]\n');
+    installZforge(base(d));
+    const text = read(d, 'zforge.yaml').replace(/agents:\n  - harness: claude-code\n    auth: anthropic-key\n/, 'agents: []\nlocalHarnesses: [claude-code, copilot]\n');
     expect(text).toContain('agents: []');
-    writeFileSync(join(d, 'factory.yaml'), text);
-    const r = installFactory(base(d));
+    writeFileSync(join(d, 'zforge.yaml'), text);
+    const r = installZforge(base(d));
     expect(read(d, '.github/copilot-instructions.md')).toContain('AGENTS.md');
-    expect(read(d, '.github/workflows/factory.yml')).not.toMatch(/secrets\.|harness-setup/);
+    expect(read(d, '.github/workflows/zforge.yml')).not.toMatch(/secrets\.|harness-setup/);
     expect(r.next.join('\n')).not.toMatch(/secret set/);
     expect(r.next.join('\n')).toMatch(/no CI agent/);
-    expect(r.next).toContainEqual(expect.stringContaining('create the label for local runs: gh label create factory:local --repo <owner>/<repo>'));
+    expect(r.next).toContainEqual(expect.stringContaining('create the label for local runs: gh label create zforge:local --repo <owner>/<repo>'));
     expect(r.next).toContainEqual(expect.stringContaining('validate-config --remote --repo <owner>/<repo>'));
-    expect(installFactory(base(d)).written).toEqual([]);
+    expect(installZforge(base(d)).written).toEqual([]);
   });
   it('agents: [] accepts --harness for any harness in localHarnesses, and refuses others', () => {
     const d = repo('local-only-harness');
-    installFactory(base(d));
-    writeFileSync(join(d, 'factory.yaml'), read(d, 'factory.yaml').replace(/agents:\n  - harness: claude-code\n    auth: anthropic-key\n/, 'agents: []\nlocalHarnesses: [claude-code, copilot]\n'));
-    expect(() => installFactory({ ...base(d), harness: 'copilot' })).not.toThrow();
-    writeFileSync(join(d, 'factory.yaml'), read(d, 'factory.yaml').replace('localHarnesses: [claude-code, copilot]', 'localHarnesses: [copilot]'));
-    expect(() => installFactory(base(d))).toThrow(/localHarnesses/);
+    installZforge(base(d));
+    writeFileSync(join(d, 'zforge.yaml'), read(d, 'zforge.yaml').replace(/agents:\n  - harness: claude-code\n    auth: anthropic-key\n/, 'agents: []\nlocalHarnesses: [claude-code, copilot]\n'));
+    expect(() => installZforge({ ...base(d), harness: 'copilot' })).not.toThrow();
+    writeFileSync(join(d, 'zforge.yaml'), read(d, 'zforge.yaml').replace('localHarnesses: [claude-code, copilot]', 'localHarnesses: [copilot]'));
+    expect(() => installZforge(base(d))).toThrow(/localHarnesses/);
   });
 });
 
-describe('installFactory: ticket form', () => {
-  const FORM = '.github/ISSUE_TEMPLATE/factory-change.yml';
+describe('installZforge: ticket form', () => {
+  const FORM = '.github/ISSUE_TEMPLATE/zforge-change.yml';
 
   it('installs the ticket form without labels, with the Jira field only when configured', () => {
     const d = repo('form');
-    const r = installFactory({ ...base(d), owner: '@acme/security' });
+    const r = installZforge({ ...base(d), owner: '@acme/security' });
     expect(r.written).toContain(FORM);
     const form = parse(read(d, FORM));
     expect(form.labels).toBeUndefined();
     const labels = form.body.map((b: { attributes?: { label?: string } }) => b.attributes?.label);
     expect(labels).toEqual(['Problem', 'Desired outcome', 'Acceptance criteria', 'Links and context', 'Out of scope']);
     expect(read(d, '.github/CODEOWNERS')).not.toContain('ISSUE_TEMPLATE');
-    expect(JSON.parse(read(d, '.factory/MANIFEST.json')).files[FORM]).toBeDefined();
-    expect(read(d, 'factory.yaml')).toContain('# jira:\n#   projectKey: ABC');
+    expect(JSON.parse(read(d, '.zforge/MANIFEST.json')).files[FORM]).toBeDefined();
+    expect(read(d, 'zforge.yaml')).toContain('# jira:\n#   projectKey: ABC');
 
-    writeFileSync(join(d, 'factory.yaml'), read(d, 'factory.yaml') + 'jira:\n  projectKey: ABC\n');
-    installFactory({ ...base(d), owner: '@acme/security' });
+    writeFileSync(join(d, 'zforge.yaml'), read(d, 'zforge.yaml') + 'jira:\n  projectKey: ABC\n');
+    installZforge({ ...base(d), owner: '@acme/security' });
     const withJira = parse(read(d, FORM));
     expect(withJira.body[0].attributes.label).toBe('Jira ticket');
     expect(withJira.body[0].validations.required).toBe(true);
@@ -1006,21 +1006,21 @@ describe('installFactory: ticket form', () => {
 
   it('with jira.tickets, writes the Jira description template (same sections as the form) and names the token; off, nothing', () => {
     const d = repo('jira-tickets');
-    const off = installFactory({ ...base(d), owner: '@acme/security' });
-    expect(existsSync(join(d, '.factory/jira-ticket-template.md'))).toBe(false);
+    const off = installZforge({ ...base(d), owner: '@acme/security' });
+    expect(existsSync(join(d, '.zforge/jira-ticket-template.md'))).toBe(false);
     expect(off.next.join('\n')).not.toMatch(/jira/i);
-    writeFileSync(join(d, 'factory.yaml'), read(d, 'factory.yaml') + 'jira:\n  projectKey: ABC\n  tickets: true\n  email: f@acme.example\n  site: acme.atlassian.net\n');
-    const on = installFactory({ ...base(d), owner: '@acme/security' });
-    const t = read(d, '.factory/jira-ticket-template.md');
+    writeFileSync(join(d, 'zforge.yaml'), read(d, 'zforge.yaml') + 'jira:\n  projectKey: ABC\n  tickets: true\n  email: f@acme.example\n  site: acme.atlassian.net\n');
+    const on = installZforge({ ...base(d), owner: '@acme/security' });
+    const t = read(d, '.zforge/jira-ticket-template.md');
     const form = parse(read(d, FORM));
     const formLabels = form.body.map((b: { attributes?: { label?: string } }) => b.attributes?.label).filter((l: string) => l !== 'Jira ticket');
     expect([...t.matchAll(/^## (.+)$/gm)].map((m) => m[1])).toEqual(formLabels);
-    expect(t).toContain('gh workflow run factory.yml -f change=ABC-123');
-    expect(JSON.parse(read(d, '.factory/MANIFEST.json')).files['.factory/jira-ticket-template.md']).toBeDefined();
+    expect(t).toContain('gh workflow run zforge.yml -f change=ABC-123');
+    expect(JSON.parse(read(d, '.zforge/MANIFEST.json')).files['.zforge/jira-ticket-template.md']).toBeDefined();
     expect(on.next.join('\n')).toContain('gh secret set JIRA_API_TOKEN --repo <owner>/<repo>');
     expect(on.next.join('\n')).not.toContain('JIRA_EMAIL');
-    writeFileSync(join(d, 'factory.yaml'), read(d, 'factory.yaml').replace('  email: f@acme.example\n', ''));
-    const noMail = installFactory({ ...base(d), owner: '@acme/security' }).next.join('\n');
+    writeFileSync(join(d, 'zforge.yaml'), read(d, 'zforge.yaml').replace('  email: f@acme.example\n', ''));
+    const noMail = installZforge({ ...base(d), owner: '@acme/security' }).next.join('\n');
     expect(noMail).toContain('gh secret set JIRA_EMAIL --repo <owner>/<repo>');
     expect(noMail).not.toMatch(/undefined|jira\.email\)/);
   });
@@ -1029,118 +1029,118 @@ describe('installFactory: ticket form', () => {
     const d = repo('form-own');
     mkdirSync(join(d, '.github/ISSUE_TEMPLATE'), { recursive: true });
     writeFileSync(join(d, FORM), 'name: mine\n');
-    const r = installFactory(base(d));
+    const r = installZforge(base(d));
     expect(read(d, FORM)).toBe('name: mine\n');
     expect(r.skipped).toContain(FORM);
     expect(r.warnings.join('\n')).toContain(`${FORM}: local edits detected`);
   });
 });
 
-describe('installFactory: the workflow and .factory/prelude.sh are a pair', () => {
+describe('installZforge: the workflow and .zforge/prelude.sh are a pair', () => {
   it('warns when one of them keeps local edits and the other does not', () => {
     const d = repo('pair');
-    installFactory(base(d));
-    writeFileSync(join(d, '.factory/prelude.sh'), read(d, '.factory/prelude.sh') + 'echo local\n');
-    const r = installFactory(base(d));
-    expect(r.skipped).toEqual(['.factory/prelude.sh']);
-    expect(r.warnings.join('\n')).toContain('.factory/prelude.sh was left as is (local edits) but .github/workflows/factory.yml was not');
+    installZforge(base(d));
+    writeFileSync(join(d, '.zforge/prelude.sh'), read(d, '.zforge/prelude.sh') + 'echo local\n');
+    const r = installZforge(base(d));
+    expect(r.skipped).toEqual(['.zforge/prelude.sh']);
+    expect(r.warnings.join('\n')).toContain('.zforge/prelude.sh was left as is (local edits) but .github/workflows/zforge.yml was not');
     // --force writes both again, and nothing is left to warn about.
-    const f = installFactory({ ...base(d), force: true });
-    expect(read(d, '.factory/prelude.sh')).toBe(PRELUDE_CORE);
+    const f = installZforge({ ...base(d), force: true });
+    expect(read(d, '.zforge/prelude.sh')).toBe(PRELUDE_CORE);
     expect(f.warnings.join('\n')).not.toContain('was left as is (local edits) but');
   });
 });
 
 
-describe('installFactory: local resources (environments)', () => {
+describe('installZforge: local resources (environments)', () => {
   const D = `sha256:${'a'.repeat(64)}`;
   const PG = `postgres:16.4@${D}`;
   const today = (): string => new Date().toISOString().slice(0, 10);
   const pgEntry = (): Record<string, unknown> => ({ name: 'image:postgres', version: D, license: 'PostgreSQL', reviewedAt: today(), source: 'https://hub.docker.com/_/postgres' });
   const dbResource = { db: { local: { pack: 'container@1', image: PG, port: 5432, env: { POSTGRES_PASSWORD: 'postgres' }, outputs: { url: 'postgres://postgres:postgres@localhost:{port}/postgres' } } } };
-  /** Installs once (scaffolds factory.yaml), then edits the file as a person would: environments and thirdParty. */
+  /** Installs once (scaffolds zforge.yaml), then edits the file as a person would: environments and thirdParty. */
   function configured(name: string, environments: unknown, extraThirdParty: Record<string, unknown>[] = []): string {
     const d = repo(name);
-    installFactory(base(d));
-    const cfg = parse(read(d, 'factory.yaml')) as Record<string, unknown>;
+    installZforge(base(d));
+    const cfg = parse(read(d, 'zforge.yaml')) as Record<string, unknown>;
     cfg['environments'] = environments;
     cfg['thirdParty'] = [...(cfg['thirdParty'] as unknown[]), ...extraThirdParty];
-    writeFileSync(join(d, 'factory.yaml'), JSON.stringify(cfg));
+    writeFileSync(join(d, 'zforge.yaml'), JSON.stringify(cfg));
     return d;
   }
 
   it('without environments the catalog packs are not copied', () => {
     const d = repo('noenv');
-    installFactory(base(d));
-    expect(existsSync(join(d, '.factory/packs'))).toBe(false);
+    installZforge(base(d));
+    expect(existsSync(join(d, '.zforge/packs'))).toBe(false);
   });
 
-  it('writes the catalog packs under .factory/packs and tracks them in the manifest', () => {
+  it('writes the catalog packs under .zforge/packs and tracks them in the manifest', () => {
     const d = configured('packs', { resources: dbResource }, [pgEntry()]);
-    const r = installFactory(base(d));
+    const r = installZforge(base(d));
     for (const f of ['pack.yaml', 'README.md']) {
-      expect(read(d, `.factory/packs/container/${f}`)).toBe(readFileSync(join(CORE, 'packs/container', f), 'utf8'));
-      expect(JSON.parse(read(d, '.factory/MANIFEST.json')).files).toHaveProperty([`.factory/packs/container/${f}`]);
+      expect(read(d, `.zforge/packs/container/${f}`)).toBe(readFileSync(join(CORE, 'packs/container', f), 'utf8'));
+      expect(JSON.parse(read(d, '.zforge/MANIFEST.json')).files).toHaveProperty([`.zforge/packs/container/${f}`]);
     }
-    expect(r.written).toContain('.factory/packs/azurite/pack.yaml');
+    expect(r.written).toContain('.zforge/packs/azurite/pack.yaml');
   });
 
   it('renders the services of a container resource and tells the person to commit the workflow', () => {
     const d = configured('render', { resources: dbResource }, [pgEntry()]);
-    const r = installFactory(base(d));
-    const w = parse(read(d, '.github/workflows/factory.yml'));
+    const r = installZforge(base(d));
+    const w = parse(read(d, '.github/workflows/zforge.yml'));
     expect(w.jobs.run.services['fx-db'].image).toBe(PG);
-    expect(JSON.stringify(w.jobs.run.steps)).toContain('FACTORY_DB_URL');
-    expect(r.next.join('\n')).toContain('local resources changed: commit .github/workflows/factory.yml with factory.yaml');
+    expect(JSON.stringify(w.jobs.run.steps)).toContain('ZFORGE_DB_URL');
+    expect(r.next.join('\n')).toContain('local resources changed: commit .github/workflows/zforge.yml with zforge.yaml');
   });
 
-  it('a catalog pack image comes from the factory registry and is recorded in the manifest', () => {
+  it('a catalog pack image comes from the zforge registry and is recorded in the manifest', () => {
     const d = configured('azurite', { resources: { files: { local: { pack: 'azurite@1' } } } });
-    installFactory(base(d));
-    expect(JSON.parse(read(d, '.factory/MANIFEST.json')).thirdParty.map((e: { name: string }) => e.name)).toContain('image:mcr.microsoft.com/azure-storage/azurite');
-    expect(parse(read(d, '.github/workflows/factory.yml')).jobs.run.services['fx-files']).toBeDefined();
+    installZforge(base(d));
+    expect(JSON.parse(read(d, '.zforge/MANIFEST.json')).thirdParty.map((e: { name: string }) => e.name)).toContain('image:mcr.microsoft.com/azure-storage/azurite');
+    expect(parse(read(d, '.github/workflows/zforge.yml')).jobs.run.services['fx-files']).toBeDefined();
   });
 
   it('refuses an image without a thirdParty entry, before writing anything', () => {
     const d = configured('noentry', { resources: dbResource });
-    const before = read(d, '.github/workflows/factory.yml');
-    expect(() => installFactory(base(d))).toThrow(/image postgres:16\.4@sha256:a+: add a reviewed thirdParty entry/);
-    expect(read(d, '.github/workflows/factory.yml')).toBe(before);
-    expect(existsSync(join(d, '.factory/packs'))).toBe(false);
+    const before = read(d, '.github/workflows/zforge.yml');
+    expect(() => installZforge(base(d))).toThrow(/image postgres:16\.4@sha256:a+: add a reviewed thirdParty entry/);
+    expect(read(d, '.github/workflows/zforge.yml')).toBe(before);
+    expect(existsSync(join(d, '.zforge/packs'))).toBe(false);
   });
 
   it('refuses a stale thirdParty entry for an image', () => {
     const d = configured('stale', { resources: dbResource }, [{ ...pgEntry(), reviewedAt: '2020-01-01' }]);
-    expect(() => installFactory(base(d))).toThrow(/image:postgres.*reviewedAt is older/);
+    expect(() => installZforge(base(d))).toThrow(/image:postgres.*reviewedAt is older/);
   });
 
   it('a client pack needs its hash, and the hash is checked', () => {
     const unit = `id: mine\nversion: 1.0.0\nlevels: [local]\nunits:\n  - name: main\n    image: postgres:16.4@${D}\n    start: service\n    ports: [5432]\ninputs: {}\noutputs:\n  host: localhost\n`;
     const d = configured('client', { resources: { thing: { local: { pack: 'mine@1' } } }, packs: {} }, [pgEntry()]);
-    mkdirSync(join(d, 'factory-packs/mine'), { recursive: true });
-    writeFileSync(join(d, 'factory-packs/mine/pack.yaml'), unit);
-    expect(() => installFactory(base(d))).toThrow(/environments\.packs\.mine/);
-    const hash = spawnSync(process.execPath, [cli, 'validate-config', '--pack-hash', join(d, 'factory-packs/mine')], { encoding: 'utf8' }).stdout.trim();
+    mkdirSync(join(d, 'zforge-packs/mine'), { recursive: true });
+    writeFileSync(join(d, 'zforge-packs/mine/pack.yaml'), unit);
+    expect(() => installZforge(base(d))).toThrow(/environments\.packs\.mine/);
+    const hash = spawnSync(process.execPath, [cli, 'validate-config', '--pack-hash', join(d, 'zforge-packs/mine')], { encoding: 'utf8' }).stdout.trim();
     expect(hash).toMatch(/^[0-9a-f]{64}$/);
-    const cfg = parse(read(d, 'factory.yaml')) as Record<string, any>;
+    const cfg = parse(read(d, 'zforge.yaml')) as Record<string, any>;
     cfg['environments'].packs = { mine: hash };
-    writeFileSync(join(d, 'factory.yaml'), JSON.stringify(cfg));
-    const r = installFactory(base(d));
-    expect(r.warnings.join('\n')).toMatch(/CODEOWNERS rule for \/factory-packs\//);
-    expect(installFactory({ ...base(d), owner: '@acme/sec' }).warnings.join('\n')).not.toMatch(/CODEOWNERS rule for \/factory-packs\//);
-    writeFileSync(join(d, 'factory-packs/mine/pack.yaml'), unit + '# changed\n');
-    expect(() => installFactory(base(d))).toThrow(/factory-packs\/mine does not match environments\.packs\.mine/);
+    writeFileSync(join(d, 'zforge.yaml'), JSON.stringify(cfg));
+    const r = installZforge(base(d));
+    expect(r.warnings.join('\n')).toMatch(/CODEOWNERS rule for \/zforge-packs\//);
+    expect(installZforge({ ...base(d), owner: '@acme/sec' }).warnings.join('\n')).not.toMatch(/CODEOWNERS rule for \/zforge-packs\//);
+    writeFileSync(join(d, 'zforge-packs/mine/pack.yaml'), unit + '# changed\n');
+    expect(() => installZforge(base(d))).toThrow(/zforge-packs\/mine does not match environments\.packs\.mine/);
   });
 
   it('a second install after a change to environments rewrites the workflow', () => {
     const d = configured('again', { resources: dbResource }, [pgEntry()]);
-    installFactory(base(d));
-    const cfg = parse(read(d, 'factory.yaml')) as Record<string, any>;
+    installZforge(base(d));
+    const cfg = parse(read(d, 'zforge.yaml')) as Record<string, any>;
     cfg['environments'].resources.cache = { local: { pack: 'container@1', image: PG, port: 6379 } };
-    writeFileSync(join(d, 'factory.yaml'), JSON.stringify(cfg));
-    const r = installFactory(base(d));
-    expect(r.written).toContain('.github/workflows/factory.yml');
-    expect(Object.keys(parse(read(d, '.github/workflows/factory.yml')).jobs.run.services).sort()).toEqual(['fx-cache', 'fx-db']);
+    writeFileSync(join(d, 'zforge.yaml'), JSON.stringify(cfg));
+    const r = installZforge(base(d));
+    expect(r.written).toContain('.github/workflows/zforge.yml');
+    expect(Object.keys(parse(read(d, '.github/workflows/zforge.yml')).jobs.run.services).sort()).toEqual(['fx-cache', 'fx-db']);
   });
 });
 
@@ -1149,11 +1149,11 @@ describe('profiles: needs through a shipped profile', () => {
   const shaOf = (p: string): string => createHash('sha256').update(readFileSync(p)).digest('hex');
   function withProfile(name: string, profile: string, needs: Record<string, unknown>): { d: string; sha: string } {
     const d = repo(name);
-    installFactory(base(d));
+    installZforge(base(d));
     const added = addProfile({ target: d, name: profile, coreDir: CORE_DIR });
-    const cfg = parse(read(d, 'factory.yaml')) as Record<string, unknown>;
+    const cfg = parse(read(d, 'zforge.yaml')) as Record<string, unknown>;
     cfg['environments'] = { profile, profileSha256: added.sha256, needs };
-    writeFileSync(join(d, 'factory.yaml'), JSON.stringify(cfg));
+    writeFileSync(join(d, 'zforge.yaml'), JSON.stringify(cfg));
     return { d, sha: added.sha256 };
   }
 
@@ -1161,7 +1161,7 @@ describe('profiles: needs through a shipped profile', () => {
     const d = repo('padd');
     const a = addProfile({ target: d, name: 'local-only', coreDir: CORE_DIR });
     expect(a.written).toBe(true);
-    expect(a.path).toBe(join(d, 'factory-packs/profiles/local-only.yaml'));
+    expect(a.path).toBe(join(d, 'zforge-packs/profiles/local-only.yaml'));
     expect(a.sha256).toBe(shaOf(join(CORE_DIR, 'profiles/local-only.yaml')));
     expect(addProfile({ target: d, name: 'local-only', coreDir: CORE_DIR }).written).toBe(false);
     writeFileSync(a.path, 'edited\n');
@@ -1175,78 +1175,78 @@ describe('profiles: needs through a shipped profile', () => {
 
   it('the install resolves needs through the copied profile', () => {
     const { d } = withProfile('pneeds', 'local-only', { db: { type: 'postgres' } });
-    installFactory(base(d));
-    const w = read(d, '.github/workflows/factory.yml');
+    installZforge(base(d));
+    const w = read(d, '.github/workflows/zforge.yml');
     expect(parse(w).jobs.run.services['fx-db'].image).toMatch(/^postgres:16\.16@sha256:/);
-    expect(w).toContain('FACTORY_DB_URL');
+    expect(w).toContain('ZFORGE_DB_URL');
   });
 
   it('aws-standard resolves an s3 need to LocalStack', () => {
     const { d } = withProfile('paws', 'aws-standard', { files: { type: 's3' } });
-    installFactory(base(d));
-    expect(parse(read(d, '.github/workflows/factory.yml')).jobs.run.services['fx-files'].image).toMatch(/^localstack\/localstack:/);
+    installZforge(base(d));
+    expect(parse(read(d, '.github/workflows/zforge.yml')).jobs.run.services['fx-files'].image).toMatch(/^localstack\/localstack:/);
   });
 
   it('an edited profile fails the hash check', () => {
     const { d } = withProfile('pedit', 'local-only', { db: { type: 'postgres' } });
-    writeFileSync(join(d, 'factory-packs/profiles/local-only.yaml'), read(d, 'factory-packs/profiles/local-only.yaml') + '# x\n');
-    expect(() => installFactory(base(d))).toThrow(/factory-packs\/profiles\/local-only\.yaml does not match environments\.profileSha256/);
+    writeFileSync(join(d, 'zforge-packs/profiles/local-only.yaml'), read(d, 'zforge-packs/profiles/local-only.yaml') + '# x\n');
+    expect(() => installZforge(base(d))).toThrow(/zforge-packs\/profiles\/local-only\.yaml does not match environments\.profileSha256/);
   });
 
   it('an edited profile needs the client\'s own entries for its images', () => {
     const { d } = withProfile('pown', 'local-only', { db: { type: 'postgres' } });
-    const p = join(d, 'factory-packs/profiles/local-only.yaml');
-    writeFileSync(p, read(d, 'factory-packs/profiles/local-only.yaml') + '# mine\n');
-    const cfg = parse(read(d, 'factory.yaml')) as Record<string, any>;
+    const p = join(d, 'zforge-packs/profiles/local-only.yaml');
+    writeFileSync(p, read(d, 'zforge-packs/profiles/local-only.yaml') + '# mine\n');
+    const cfg = parse(read(d, 'zforge.yaml')) as Record<string, any>;
     cfg['environments'].profileSha256 = shaOf(p);
-    writeFileSync(join(d, 'factory.yaml'), JSON.stringify(cfg));
-    expect(() => installFactory(base(d))).toThrow(/image postgres:16\.16@sha256:[0-9a-f]+: add a reviewed thirdParty entry/);
+    writeFileSync(join(d, 'zforge.yaml'), JSON.stringify(cfg));
+    expect(() => installZforge(base(d))).toThrow(/image postgres:16\.16@sha256:[0-9a-f]+: add a reviewed thirdParty entry/);
   });
 
-  it('the CODEOWNERS block names /factory-packs/; without --owner the warning names factory-packs/', () => {
+  it('the CODEOWNERS block names /zforge-packs/; without --owner the warning names zforge-packs/', () => {
     const { d } = withProfile('pco', 'local-only', { db: { type: 'postgres' } });
-    const w = installFactory(base(d));
-    expect(w.warnings.join('\n')).toContain('factory-packs/ holds the profile that decides what every project\'s needs become');
-    installFactory({ ...base(d), owner: '@acme/security' });
-    expect(read(d, '.github/CODEOWNERS')).toContain('/factory-packs/ @acme/security');
+    const w = installZforge(base(d));
+    expect(w.warnings.join('\n')).toContain('zforge-packs/ holds the profile that decides what every project\'s needs become');
+    installZforge({ ...base(d), owner: '@acme/security' });
+    expect(read(d, '.github/CODEOWNERS')).toContain('/zforge-packs/ @acme/security');
   });
 
   it('a need with no profile file is refused with a pointer to profile add', () => {
     const d = repo('pmiss');
-    installFactory(base(d));
-    const cfg = parse(read(d, 'factory.yaml')) as Record<string, unknown>;
+    installZforge(base(d));
+    const cfg = parse(read(d, 'zforge.yaml')) as Record<string, unknown>;
     cfg['environments'] = { profile: 'local-only', profileSha256: 'a'.repeat(64), needs: { db: { type: 'postgres' } } };
-    writeFileSync(join(d, 'factory.yaml'), JSON.stringify(cfg));
-    expect(() => installFactory(base(d))).toThrow(/factory profile add local-only/);
+    writeFileSync(join(d, 'zforge.yaml'), JSON.stringify(cfg));
+    expect(() => installZforge(base(d))).toThrow(/zforge profile add local-only/);
   });
 });
 
-describe('installFactory: the project keeps its own CODEOWNERS', () => {
+describe('installZforge: the project keeps its own CODEOWNERS', () => {
   const owner = '@acme/security';
   const put = (d: string, p: string, text: string): void => {
     mkdirSync(join(d, p, '..'), { recursive: true });
     writeFileSync(join(d, p), text);
   };
-  const BLOCK_END = '# END adaptive-factory';
+  const BLOCK_END = '# END zforge';
 
   it('root file only: the block is appended there, after the client rules; no .github/CODEOWNERS', () => {
     const d = repo('co-root');
     put(d, 'CODEOWNERS', '* @acme/all\n/src/ @acme/dev\n');
-    const r = installFactory({ ...base(d), owner });
+    const r = installZforge({ ...base(d), owner });
     const t = read(d, 'CODEOWNERS');
-    expect(t.startsWith('* @acme/all\n/src/ @acme/dev\n\n# BEGIN adaptive-factory\n')).toBe(true);
+    expect(t.startsWith('* @acme/all\n/src/ @acme/dev\n\n# BEGIN zforge\n')).toBe(true);
     expect(t.endsWith(`${BLOCK_END}\n`)).toBe(true);
-    expect(t).toContain(`/.factory/ ${owner}`);
+    expect(t).toContain(`/.zforge/ ${owner}`);
     expect(existsSync(join(d, '.github/CODEOWNERS'))).toBe(false);
     expect(r.written).toContain('CODEOWNERS');
     expect(r.warnings.join('\n')).not.toContain('ignored by GitHub');
-    expect(installFactory({ ...base(d), owner }).written).toEqual([]);
+    expect(installZforge({ ...base(d), owner }).written).toEqual([]);
   });
 
   it('docs file only, CRLF: the block goes there and the file stays CRLF, block last', () => {
     const d = repo('co-docs');
     put(d, 'docs/CODEOWNERS', '* @acme/all\r\n');
-    installFactory({ ...base(d), owner });
+    installZforge({ ...base(d), owner });
     const t = read(d, 'docs/CODEOWNERS');
     expect(t.startsWith('* @acme/all\r\n')).toBe(true);
     expect(t.endsWith(`${BLOCK_END}\r\n`)).toBe(true);
@@ -1259,8 +1259,8 @@ describe('installFactory: the project keeps its own CODEOWNERS', () => {
     const d = repo('co-both');
     put(d, '.github/CODEOWNERS', '* @acme/gh\n');
     put(d, 'CODEOWNERS', '* @acme/root\n');
-    const r = installFactory({ ...base(d), owner });
-    expect(read(d, '.github/CODEOWNERS')).toContain('# BEGIN adaptive-factory');
+    const r = installZforge({ ...base(d), owner });
+    expect(read(d, '.github/CODEOWNERS')).toContain('# BEGIN zforge');
     expect(read(d, 'CODEOWNERS')).toBe('* @acme/root\n');
     expect(r.warnings).toContainEqual(expect.stringMatching(/^CODEOWNERS: ignored by GitHub.*\.github\/CODEOWNERS/));
     expect(r.warnings.join('\n')).not.toContain('not in force');
@@ -1268,17 +1268,17 @@ describe('installFactory: the project keeps its own CODEOWNERS', () => {
 
   it('a block-only .github/CODEOWNERS that hides the project file: the repair hint, and the repair works', () => {
     const d = repo('co-repair');
-    installFactory({ ...base(d), owner });
+    installZforge({ ...base(d), owner });
     put(d, 'CODEOWNERS', '* @acme/all\n');
-    const r = installFactory({ ...base(d), owner });
+    const r = installZforge({ ...base(d), owner });
     const w = r.warnings.join('\n');
     expect(w).toContain("the project's rules in CODEOWNERS are not in force since an earlier install");
     expect(w).toContain('delete .github/CODEOWNERS and re-run the install with --owner');
     expect(w).not.toContain('ignored by GitHub');
     rmSync(join(d, '.github/CODEOWNERS'));
-    installFactory({ ...base(d), owner });
+    installZforge({ ...base(d), owner });
     expect(read(d, 'CODEOWNERS').startsWith('* @acme/all\n')).toBe(true);
-    expect(read(d, 'CODEOWNERS')).toContain('# BEGIN adaptive-factory');
+    expect(read(d, 'CODEOWNERS')).toContain('# BEGIN zforge');
     expect(existsSync(join(d, '.github/CODEOWNERS'))).toBe(false);
   });
 
@@ -1294,14 +1294,14 @@ describe('installFactory: the project keeps its own CODEOWNERS', () => {
   ])('%s: installs, writes no CODEOWNERS through it and says what to do', (_name, setup, link, real, repair) => {
     const d = repo('co-link');
     setup(d);
-    const r = installFactory({ ...base(d), owner });
-    expect(r.written).toContain('.factory/factory.mjs');
+    const r = installZforge({ ...base(d), owner });
+    expect(r.written).toContain('.zforge/zforge.mjs');
     expect(read(d, real)).toBe('* @a\n');
     expect(existsSync(join(d, '.github/CODEOWNERS'))).toBe(false);
     const w = r.warnings.find((x) => x.startsWith(`${link} is a symlink`));
-    expect(w).toContain('no factory rules were added');
+    expect(w).toContain('no zforge rules were added');
     expect(w).toContain(`${repair} and re-run the install with --owner`);
-    expect(w).toContain('/.factory/');
+    expect(w).toContain('/.zforge/');
   });
 
   it('an earlier regular file gets the block even when a later candidate is a link', () => {
@@ -1309,8 +1309,8 @@ describe('installFactory: the project keeps its own CODEOWNERS', () => {
     put(d, 'CODEOWNERS', '* @a\n');
     put(d, 'site/CODEOWNERS', '* @b\n');
     symlinkSync('site', join(d, 'docs'));
-    const r = installFactory({ ...base(d), owner });
-    expect(read(d, 'CODEOWNERS')).toContain('# BEGIN adaptive-factory');
+    const r = installZforge({ ...base(d), owner });
+    expect(read(d, 'CODEOWNERS')).toContain('# BEGIN zforge');
     expect(read(d, 'site/CODEOWNERS')).toBe('* @b\n');
     expect(r.warnings.join('\n')).not.toContain('is a symlink');
   });
@@ -1322,16 +1322,16 @@ describe('installFactory: the project keeps its own CODEOWNERS', () => {
     const d = repo('co-gh-link');
     writeFileSync(join(d, 'owners'), '* @a\n');
     setup(d);
-    expect(() => installFactory({ ...base(d), owner })).toThrow(/symlink/);
+    expect(() => installZforge({ ...base(d), owner })).toThrow(/symlink/);
     expect(read(d, 'owners')).toBe('* @a\n');
   });
 
   it('root and docs both hidden by a block-only .github/CODEOWNERS: only the root file gets the repair hint', () => {
     const d = repo('co-repair2');
-    installFactory({ ...base(d), owner });
+    installZforge({ ...base(d), owner });
     put(d, 'CODEOWNERS', '* @acme/all\n');
     put(d, 'docs/CODEOWNERS', '* @acme/docs\n');
-    const r = installFactory({ ...base(d), owner });
+    const r = installZforge({ ...base(d), owner });
     expect(r.warnings.filter((w) => w.includes('not in force'))).toEqual([expect.stringContaining('rules in CODEOWNERS are')]);
     expect(r.warnings).toContainEqual(expect.stringMatching(/^docs\/CODEOWNERS: ignored by GitHub/));
   });
@@ -1341,13 +1341,13 @@ describe('installFactory: the project keeps its own CODEOWNERS', () => {
     put(d, '.github/CODEOWNERS', '* @a\n');
     symlinkSync('nowhere', join(d, 'CODEOWNERS'));
     mkdirSync(join(d, 'docs/CODEOWNERS'), { recursive: true });
-    expect(() => installFactory({ ...base(d), owner })).not.toThrow();
+    expect(() => installZforge({ ...base(d), owner })).not.toThrow();
   });
 });
 
-describe('installFactory: action version bumps in factory.yml', () => {
-  const WF = '.github/workflows/factory.yml';
-  const MAN = '.factory/MANIFEST.json';
+describe('installZforge: action version bumps in zforge.yml', () => {
+  const WF = '.github/workflows/zforge.yml';
+  const MAN = '.zforge/MANIFEST.json';
   const sha = (c: string): string => c.repeat(40);
   const pins = { 'actions/checkout@v7': sha('a'), 'actions/setup-node@v7': sha('b'), 'actions/upload-artifact@v7': sha('c') };
   const edit = (d: string, f: (t: string) => string): string => {
@@ -1361,34 +1361,34 @@ describe('installFactory: action version bumps in factory.yml', () => {
 
   it('the manifest records the rendered refs', () => {
     const d = repo('bump-man');
-    installFactory(base(d));
+    installZforge(base(d));
     expect(manifest(d).workflowActions).toEqual({ 'actions/checkout': CO, 'actions/setup-node': NODE, 'actions/upload-artifact': UPLOAD });
-    installFactory({ ...base(d), pins });
+    installZforge({ ...base(d), pins });
     expect(manifest(d).workflowActions).toEqual({ 'actions/checkout': sha('a'), 'actions/setup-node': sha('b'), 'actions/upload-artifact': sha('c') });
   });
 
   const PYTHON = SHIPPED['actions/setup-python@v7']!;
   const TOOL = "stack:\n  tools: { python: '3.12' }\n";
   const tool = (d: string, on: boolean): void => {
-    const p = join(d, 'factory.yaml');
-    writeFileSync(p, on ? read(d, 'factory.yaml').replace(/^stack:\n/m, TOOL) : read(d, 'factory.yaml').replace(TOOL, 'stack:\n'));
+    const p = join(d, 'zforge.yaml');
+    writeFileSync(p, on ? read(d, 'zforge.yaml').replace(/^stack:\n/m, TOOL) : read(d, 'zforge.yaml').replace(TOOL, 'stack:\n'));
   };
 
   it('the manifest records a tool action only with stack.tools', () => {
     const d = repo('bump-tools');
-    installFactory(base(d));
+    installZforge(base(d));
     tool(d, true);
-    installFactory(base(d));
+    installZforge(base(d));
     expect(manifest(d).workflowActions).toMatchObject({ 'actions/setup-python': PYTHON });
     expect(manifest(d).workflowActions).not.toHaveProperty('actions/setup-go');
   });
 
-  it('a tool added between two installs: factory.yml still counts as unedited and a bumped pin stays', () => {
+  it('a tool added between two installs: zforge.yml still counts as unedited and a bumped pin stays', () => {
     const d = repo('tool-add');
-    installFactory(base(d));
+    installZforge(base(d));
     edit(d, (t) => t.replaceAll(CO, sha('d')));
     tool(d, true);
-    const r = installFactory(base(d));
+    const r = installZforge(base(d));
     expect(r.skipped).toEqual([]);
     expect(read(d, WF)).toContain(`actions/setup-python@${PYTHON}`);
     expect(read(d, WF)).toContain(`actions/checkout@${sha('d')}`);
@@ -1404,14 +1404,14 @@ describe('installFactory: action version bumps in factory.yml', () => {
     ['a bumped tag', (t: string) => t.replaceAll(PYTHON, 'v8')],
   ])('a tool removed between two installs, its step with %s: unedited, and nothing is said about the step that is gone', (name, bump) => {
     const d = repo('tool-remove');
-    installFactory(base(d));
+    installZforge(base(d));
     tool(d, true);
-    installFactory(base(d));
+    installZforge(base(d));
     writeFileSync(join(d, WF), bump(read(d, WF)).replaceAll(CO, sha('d')));
     tool(d, false);
     const own = name === 'a bumped SHA with a comment';
     for (let i = 0; i < 2; i++) {
-      const r = installFactory(base(d));
+      const r = installZforge(base(d));
       expect(r.skipped).toEqual([]);
       expect(read(d, WF)).not.toContain('actions/setup-python');
       expect(read(d, WF)).toContain(`actions/checkout@${sha('d')}`);
@@ -1421,16 +1421,16 @@ describe('installFactory: action version bumps in factory.yml', () => {
     }
     // The team's own pin of the tool action is remembered for when the tool is back.
     tool(d, true);
-    installFactory(base(d));
+    installZforge(base(d));
     expect(read(d, WF)).toContain(`actions/setup-python@${own ? sha('e') : PYTHON}`);
   });
 
   it('a tag bump counts as unedited: the new render is written, with a warning naming the ref', () => {
     const d = repo('bump-tag');
-    installFactory(base(d));
+    installZforge(base(d));
     const rendered = read(d, WF);
     edit(d, (t) => t.replaceAll(`actions/checkout@${CO}`, 'actions/checkout@v8'));
-    const r = installFactory(base(d));
+    const r = installZforge(base(d));
     expect(r.skipped).toEqual([]);
     expect(r.written).toContain(WF);
     expect(read(d, WF)).toBe(rendered);
@@ -1439,10 +1439,10 @@ describe('installFactory: action version bumps in factory.yml', () => {
 
   it('a SHA bump with a "# v7.0.1" comment counts as unedited', () => {
     const d = repo('bump-sha');
-    installFactory({ ...base(d), pins });
+    installZforge({ ...base(d), pins });
     const rendered = read(d, WF);
     edit(d, (t) => t.replaceAll(`actions/setup-node@${sha('b')}`, `actions/setup-node@${sha('d')} # v7.0.1`));
-    const r = installFactory({ ...base(d), pins });
+    const r = installZforge({ ...base(d), pins });
     expect(r.skipped).toEqual([]);
     expect(read(d, WF)).toBe(rendered);
     expect(r.warnings).toContainEqual(expect.stringContaining(`actions/setup-node@${sha('d')} was replaced by actions/setup-node@${sha('b')}`));
@@ -1450,12 +1450,12 @@ describe('installFactory: action version bumps in factory.yml', () => {
 
   it('mixed refs for one action in several steps', () => {
     const d = repo('bump-mixed');
-    installFactory(base(d));
+    installZforge(base(d));
     const rendered = read(d, WF);
     let n = 0;
     edit(d, (t) => t.replaceAll(`actions/checkout@${CO}`, () => `actions/checkout@v${8 + (n++ % 2)}`));
     expect(n).toBeGreaterThan(1);
-    const r = installFactory(base(d));
+    const r = installZforge(base(d));
     expect(r.skipped).toEqual([]);
     expect(read(d, WF)).toBe(rendered);
     expect(r.warnings.join('\n')).toContain('actions/checkout@v8');
@@ -1464,7 +1464,7 @@ describe('installFactory: action version bumps in factory.yml', () => {
 
   it('an old manifest without workflowActions falls back to the tags', () => {
     const d = repo('bump-old');
-    installFactory(base(d));
+    installZforge(base(d));
     const rendered = read(d, WF);
     // As an install made before this left it: tags in the file, its hash in the manifest, no record of refs or pins.
     const tagged = rendered.replaceAll(`@${CO}`, '@v7').replaceAll(`@${NODE}`, '@v7').replaceAll(`@${UPLOAD}`, '@v7');
@@ -1474,7 +1474,7 @@ describe('installFactory: action version bumps in factory.yml', () => {
     for (const k of ['workflowActions', 'pins', 'writtenPins']) delete m[k];
     writeFileSync(join(d, MAN), JSON.stringify(m));
     edit(d, (t) => t.replaceAll('actions/checkout@v7', 'actions/checkout@v8'));
-    const r = installFactory(base(d));
+    const r = installZforge(base(d));
     expect(r.skipped).toEqual([]);
     expect(read(d, WF)).toBe(rendered);
   });
@@ -1483,22 +1483,22 @@ describe('installFactory: action version bumps in factory.yml', () => {
 
   it('an old manifest from a --pins install: the same --pins puts the SHAs back', () => {
     const d = repo('bump-old-pins');
-    installFactory({ ...base(d), pins });
+    installZforge({ ...base(d), pins });
     const rendered = read(d, WF);
     const m = manifest(d);
     delete m.workflowActions;
     writeFileSync(join(d, MAN), JSON.stringify(m));
     edit(d, (t) => t.replaceAll(sha('a'), sha('e')));
-    const r = installFactory({ ...base(d), pins });
+    const r = installZforge({ ...base(d), pins });
     expect(r.skipped).toEqual([]);
     expect(read(d, WF)).toBe(rendered);
   });
 
   it('a re-install without --pins keeps the pinned SHAs and says so', () => {
     const d = repo('keep-plain');
-    installFactory({ ...base(d), pins });
+    installZforge({ ...base(d), pins });
     const rendered = read(d, WF);
-    const r = installFactory(base(d));
+    const r = installZforge(base(d));
     expect(r.skipped).toEqual([]);
     expect(read(d, WF)).toBe(rendered);
     expect(r.warnings).toContainEqual(expect.stringContaining(`the pinned version of actions/checkout (${sha('a')}) was kept; --pins`));
@@ -1508,9 +1508,9 @@ describe('installFactory: action version bumps in factory.yml', () => {
 
   it('a SHA bump without --pins is kept, not turned back into a tag', () => {
     const d = repo('keep-bump');
-    installFactory(base(d));
+    installZforge(base(d));
     edit(d, (t) => t.replaceAll(`actions/checkout@${CO}`, `actions/checkout@${sha('d')} # v7.0.1`));
-    const r = installFactory(base(d));
+    const r = installZforge(base(d));
     expect(r.skipped).toEqual([]);
     expect(read(d, WF)).toContain(`actions/checkout@${sha('d')}\n`);
     expect(read(d, WF)).not.toContain('actions/checkout@v7');
@@ -1522,13 +1522,13 @@ describe('installFactory: action version bumps in factory.yml', () => {
     expect(w).not.toContain('was replaced by');
     expect(w).not.toContain(PINNED_BY_TAG);
     expect(read(d, WF)).toContain(`actions/setup-node@${NODE}`);
-    expect(installFactory(base(d)).written).toEqual([]);
+    expect(installZforge(base(d)).written).toEqual([]);
   });
 
   it('--pins wins over the SHA in the file; an action it does not cover keeps its SHA', () => {
     const d = repo('keep-pins-win');
-    installFactory({ ...base(d), pins });
-    const r = installFactory({ ...base(d), pins: { 'actions/checkout@v7': sha('f') } });
+    installZforge({ ...base(d), pins });
+    const r = installZforge({ ...base(d), pins: { 'actions/checkout@v7': sha('f') } });
     expect(read(d, WF)).toContain(`actions/checkout@${sha('f')}`);
     expect(read(d, WF)).toContain(`actions/setup-node@${sha('b')}`);
     expect(r.warnings.join('\n')).not.toContain('pinned version of actions/checkout');
@@ -1537,11 +1537,11 @@ describe('installFactory: action version bumps in factory.yml', () => {
 
   it('different SHAs for one action: the normal render, with the replaced warning', () => {
     const d = repo('keep-mixed');
-    installFactory(base(d));
+    installZforge(base(d));
     const rendered = read(d, WF);
     let n = 0;
     edit(d, (t) => t.replaceAll(`actions/checkout@${CO}`, () => `actions/checkout@${sha(n++ % 2 ? 'd' : 'e')}`));
-    const r = installFactory(base(d));
+    const r = installZforge(base(d));
     expect(read(d, WF)).toBe(rendered);
     expect(r.warnings.join('\n')).toContain(`actions/checkout@${sha('d')} was replaced by actions/checkout@${CO}`);
     expect(r.warnings.join('\n')).not.toContain('pinned version of');
@@ -1549,10 +1549,10 @@ describe('installFactory: action version bumps in factory.yml', () => {
 
   it('a comment alone on a uses: line is dropped with a warning', () => {
     const d = repo('bump-comment');
-    installFactory(base(d));
+    installZforge(base(d));
     const rendered = read(d, WF);
     edit(d, (t) => t.replace(`actions/checkout@${CO}`, `actions/checkout@${CO} # keep me`));
-    const r = installFactory(base(d));
+    const r = installZforge(base(d));
     expect(read(d, WF)).toBe(rendered);
     expect(r.warnings).toContainEqual(expect.stringContaining(`the comment on actions/checkout@${CO} was dropped`));
   });
@@ -1562,11 +1562,11 @@ describe('installFactory: action version bumps in factory.yml', () => {
     ['an unknown action', (t: string) => t.replace(`actions/checkout@${CO}`, `someone/checkout@${CO}`)],
   ])('%s is still a local edit: kept and reported', (_name, change) => {
     const d = repo('bump-edit');
-    installFactory(base(d));
+    installZforge(base(d));
     const recorded = manifest(d);
     const edited = edit(d, change);
     for (let i = 0; i < 2; i++) {
-      const r = installFactory(base(d));
+      const r = installZforge(base(d));
       expect(r.skipped).toEqual([WF]);
       expect(r.warnings.join('\n')).toContain(`${WF}: local edits detected`);
       expect(r.warnings.join('\n')).not.toContain('was replaced by');
@@ -1578,27 +1578,27 @@ describe('installFactory: action version bumps in factory.yml', () => {
 
   it('a kept file keeps the refs recorded with its hash, so a later bump of it is still recognised', () => {
     const d = repo('bump-keep');
-    installFactory({ ...base(d), pins });
+    installZforge({ ...base(d), pins });
     const rendered = read(d, WF);
     writeFileSync(join(d, WF), `${rendered}# mine\n`);
-    installFactory(base(d)); // other refs, skipped: the manifest must keep the pinned ones
+    installZforge(base(d)); // other refs, skipped: the manifest must keep the pinned ones
     expect(manifest(d).workflowActions!['actions/checkout']).toBe(sha('a'));
     writeFileSync(join(d, WF), rendered.replaceAll(sha('a'), sha('e')));
-    expect(installFactory(base(d)).skipped).toEqual([]);
+    expect(installZforge(base(d)).skipped).toEqual([]);
   });
 });
 
 describe('keptShaPins', () => {
-  it('reads the commit SHAs an existing workflow pins the factory actions to', () => {
+  it('reads the commit SHAs an existing workflow pins the zforge actions to', () => {
     const sha = 'a'.repeat(40);
     const text = `jobs:\n  a:\n    steps:\n      - uses: actions/checkout@${sha} # v7\n      - uses: actions/setup-node@v7\n      - uses: other/action@${sha}\n`;
     expect(keptShaPins(text)).toEqual({ 'actions/checkout@v7': sha });
   });
 });
 
-describe('installFactory: the install remembers its answers', () => {
-  const WF = '.github/workflows/factory.yml';
-  const MAN = '.factory/MANIFEST.json';
+describe('installZforge: the install remembers its answers', () => {
+  const WF = '.github/workflows/zforge.yml';
+  const MAN = '.zforge/MANIFEST.json';
   const CO = '.github/CODEOWNERS';
   const sha = (c: string): string => c.repeat(40);
   const shipped = (): Record<string, string> => (JSON.parse(readFileSync(join(CORE, 'action-pins.json'), 'utf8')) as { pins: Record<string, string> }).pins;
@@ -1611,7 +1611,7 @@ describe('installFactory: the install remembers its answers', () => {
   };
   /** A re-install that gives only --target. */
   const bare = (target: string) => ({ target, cliPath: cli, registryPath: registry });
-  const first = (d: string) => installFactory({ ...base(d), owner: '@acme/security' });
+  const first = (d: string) => installZforge({ ...base(d), owner: '@acme/security' });
   const checkoutRefs = (d: string): string[] => [...new Set([...read(d, WF).matchAll(/actions\/checkout@([^\s#]+)/g)].map((m) => m[1]!))];
   const tree = (d: string): Record<string, string> => Object.fromEntries((readdirSync(d, { recursive: true }) as string[])
     .filter((p) => p !== '.git' && !p.startsWith('.git/') && statSync(join(d, p)).isFile()).sort().map((p) => [p, read(d, p)]));
@@ -1627,7 +1627,7 @@ describe('installFactory: the install remembers its answers', () => {
     const d = repo('rem');
     first(d);
     const before = tree(d);
-    const r = installFactory(bare(d));
+    const r = installZforge(bare(d));
     expect(r.skipped).toEqual([]);
     expect(r.written).toEqual([]);
     expect(r.warnings.join('\n')).not.toContain('no --owner given');
@@ -1637,58 +1637,58 @@ describe('installFactory: the install remembers its answers', () => {
 
   it('the first install without --harness or --client is refused', () => {
     const d = repo('rem-first');
-    expect(() => installFactory({ ...bare(d), client: 'acme' })).toThrow('--harness is required for a first install');
-    expect(() => installFactory({ ...bare(d), harness: 'claude-code' })).toThrow('--client is required for a first install');
+    expect(() => installZforge({ ...bare(d), client: 'acme' })).toThrow('--harness is required for a first install');
+    expect(() => installZforge({ ...bare(d), harness: 'claude-code' })).toThrow('--client is required for a first install');
     expect(tree(d)).toEqual({});
   });
 
-  it('--harness or --client that differs from factory.yaml is refused', () => {
+  it('--harness or --client that differs from zforge.yaml is refused', () => {
     const d = repo('rem-differs');
     first(d);
     const before = tree(d);
-    expect(() => installFactory({ ...bare(d), harness: 'copilot' })).toThrow('existing factory.yaml has harness claude-code but --harness is copilot');
-    expect(() => installFactory({ ...bare(d), client: 'other' })).toThrow('existing factory.yaml has client acme but --client is other; edit factory.yaml instead');
+    expect(() => installZforge({ ...bare(d), harness: 'copilot' })).toThrow('existing zforge.yaml has harness claude-code but --harness is copilot');
+    expect(() => installZforge({ ...bare(d), client: 'other' })).toThrow('existing zforge.yaml has client acme but --client is other; edit zforge.yaml instead');
     expect(tree(d)).toEqual(before);
   });
 
   it('with agents: [], the harness is the manifest\'s, else the first of localHarnesses', () => {
     const d = repo('rem-local');
     first(d);
-    writeFileSync(join(d, 'factory.yaml'), read(d, 'factory.yaml').replace(/agents:\n  - harness: claude-code\n    auth: anthropic-key\n/, 'agents: []\nlocalHarnesses: [copilot, claude-code]\n'));
-    installFactory(bare(d));
+    writeFileSync(join(d, 'zforge.yaml'), read(d, 'zforge.yaml').replace(/agents:\n  - harness: claude-code\n    auth: anthropic-key\n/, 'agents: []\nlocalHarnesses: [copilot, claude-code]\n'));
+    installZforge(bare(d));
     expect(manifest(d).harness).toBe('claude-code');
     rmSync(join(d, MAN));
-    installFactory(bare(d));
+    installZforge(bare(d));
     expect(manifest(d).harness).toBe('copilot');
   });
 
   it('an install made before this keeps its owner', () => {
     const d = repo('rem-old-owner');
-    installFactory({ ...base(d), owner: '@acme/leads' });
+    installZforge({ ...base(d), owner: '@acme/leads' });
     setManifest(d, (m) => { delete m['owner']; delete m['pins']; delete m['writtenPins']; });
     const block = read(d, CO);
-    const r = installFactory(bare(d));
+    const r = installZforge(bare(d));
     expect(manifest(d).owner).toBe('@acme/leads');
     expect(read(d, CO)).toBe(block);
     expect(r.warnings.join('\n')).not.toContain('no --owner given');
   });
 
   it.each([
-    ['two owners', (t: string) => t.replace('/.factory/ @acme/security', '/.factory/ @acme/other')],
-    ['a BEGIN without END', (t: string) => t.replace('# END adaptive-factory\n', '')],
+    ['two owners', (t: string) => t.replace('/.zforge/ @acme/security', '/.zforge/ @acme/other')],
+    ['a BEGIN without END', (t: string) => t.replace('# END zforge\n', '')],
   ])('a block with %s stops the install and changes no file', (_name, change) => {
     const d = repo('rem-broken');
     first(d);
     writeFileSync(join(d, CO), change(read(d, CO)));
     rmSync(join(d, 'AGENTS.md')); // a file the install would write
     const before = tree(d);
-    expect(() => installFactory(bare(d))).toThrow(/^\.github\/CODEOWNERS: .*--owner/);
+    expect(() => installZforge(bare(d))).toThrow(/^\.github\/CODEOWNERS: .*--owner/);
     expect(tree(d)).toEqual(before);
   });
 
   it.each([
-    ['a BEGIN without END', (t: string) => t.replace('# END adaptive-factory\n', '')],
-    ['two END markers', (t: string) => `${t}# END adaptive-factory\n`],
+    ['a BEGIN without END', (t: string) => t.replace('# END zforge\n', '')],
+    ['two END markers', (t: string) => `${t}# END zforge\n`],
   ])('a block with %s: the message names a way out that works, and --owner alone stops without a change', (_name, change) => {
     const d = repo('rem-markers');
     first(d);
@@ -1696,11 +1696,11 @@ describe('installFactory: the install remembers its answers', () => {
     writeFileSync(join(d, CO), change(good));
     rmSync(join(d, 'AGENTS.md')); // a file the install would write
     const before = tree(d);
-    expect(() => installFactory(bare(d))).toThrow('fix the markers by hand (or remove the block), then re-run with --owner');
-    expect(() => installFactory({ ...bare(d), owner: '@acme/security' })).toThrow(/^\.github\/CODEOWNERS: malformed .*fix it by hand/);
+    expect(() => installZforge(bare(d))).toThrow('fix the markers by hand (or remove the block), then re-run with --owner');
+    expect(() => installZforge({ ...bare(d), owner: '@acme/security' })).toThrow(/^\.github\/CODEOWNERS: malformed .*fix it by hand/);
     expect(tree(d)).toEqual(before);
     writeFileSync(join(d, CO), ''); // the block removed
-    installFactory({ ...bare(d), owner: '@acme/security' });
+    installZforge({ ...bare(d), owner: '@acme/security' });
     expect(read(d, CO)).toBe(good);
   });
 
@@ -1711,7 +1711,7 @@ describe('installFactory: the install remembers its answers', () => {
     setManifest(d, (m) => { delete m['owner']; });
     mkdirSync(join(d, '.github'), { recursive: true });
     writeFileSync(join(d, CO), '* @acme/all\n');
-    const r = installFactory(bare(d));
+    const r = installZforge(bare(d));
     const w = r.warnings.find((x) => x.startsWith('CODEOWNERS: ') && x.includes('@acme/security'));
     expect(w).toContain('GitHub reads only .github/CODEOWNERS');
     expect(w).toContain('--owner @acme/security');
@@ -1722,12 +1722,12 @@ describe('installFactory: the install remembers its answers', () => {
 
   it('a block that names another owner than the manifest stops; --owner goes on', () => {
     const d = repo('rem-other');
-    installFactory({ ...base(d), owner: '@a' });
+    installZforge({ ...base(d), owner: '@a' });
     writeFileSync(join(d, CO), read(d, CO).replaceAll(' @a\n', ' @b\n'));
     const before = tree(d);
-    expect(() => installFactory(bare(d))).toThrow(/@b.*@a.*--owner/);
+    expect(() => installZforge(bare(d))).toThrow(/@b.*@a.*--owner/);
     expect(tree(d)).toEqual(before);
-    installFactory({ ...bare(d), owner: '@b' });
+    installZforge({ ...bare(d), owner: '@b' });
     expect(manifest(d).owner).toBe('@b');
   });
 
@@ -1736,7 +1736,7 @@ describe('installFactory: the install remembers its answers', () => {
     writeFileSync(join(d, 'CODEOWNERS'), '* @acme/all\n');
     first(d);
     setManifest(d, (m) => { delete m['owner']; });
-    installFactory(bare(d));
+    installZforge(bare(d));
     expect(manifest(d).owner).toBe('@acme/security');
     expect(existsSync(join(d, CO))).toBe(false);
   });
@@ -1747,15 +1747,15 @@ describe('installFactory: the install remembers its answers', () => {
     rmSync(join(d, CO));
     writeFileSync(join(d, 'owners'), '* @a\n');
     symlinkSync('owners', join(d, 'CODEOWNERS'));
-    const r = installFactory(bare(d));
+    const r = installZforge(bare(d));
     expect(r.warnings.find((w) => w.startsWith('CODEOWNERS is a symlink'))).toContain('@acme/security');
     expect(read(d, 'owners')).toBe('* @a\n');
   });
 
   it('no owner anywhere: today\'s warning and no CODEOWNERS', () => {
     const d = repo('rem-none');
-    installFactory(base(d));
-    const r = installFactory(bare(d));
+    installZforge(base(d));
+    const r = installZforge(bare(d));
     expect(r.warnings.join('\n')).toContain('no --owner given: no CODEOWNERS written');
     expect(existsSync(join(d, CO))).toBe(false);
     expect(manifest(d)).not.toHaveProperty('owner');
@@ -1765,8 +1765,8 @@ describe('installFactory: the install remembers its answers', () => {
     const d = repo('rem-profile');
     first(d);
     const { sha256 } = addProfile({ target: d, name: 'local-only', coreDir: CORE });
-    writeFileSync(join(d, 'factory.yaml'), `${read(d, 'factory.yaml')}environments:\n  profile: local-only\n  profileSha256: ${sha256}\n`);
-    const r = installFactory(bare(d));
+    writeFileSync(join(d, 'zforge.yaml'), `${read(d, 'zforge.yaml')}environments:\n  profile: local-only\n  profileSha256: ${sha256}\n`);
+    const r = installZforge(bare(d));
     expect(r.warnings.join('\n')).not.toContain('CODEOWNERS rule');
   });
 
@@ -1784,9 +1784,9 @@ describe('installFactory: the install remembers its answers', () => {
   it('a new shipped SHA is taken', () => {
     const d = repo('rem-release');
     const a = { ...shipped(), [CHECKOUT]: sha('a') };
-    installFactory({ ...base(d), coreDir: release(a) });
+    installZforge({ ...base(d), coreDir: release(a) });
     expect(checkoutRefs(d)).toEqual([sha('a')]);
-    const r = installFactory({ ...bare(d), coreDir: release({ ...a, [CHECKOUT]: sha('b') }) });
+    const r = installZforge({ ...bare(d), coreDir: release({ ...a, [CHECKOUT]: sha('b') }) });
     expect(checkoutRefs(d)).toEqual([sha('b')]);
     expect(r.skipped).toEqual([]);
     expect(manifest(d).pins).toEqual({});
@@ -1797,7 +1797,7 @@ describe('installFactory: the install remembers its answers', () => {
     first(d);
     writeFileSync(join(d, WF), read(d, WF).replaceAll(shipped()[CHECKOUT]!, `${sha('d')} # v7.0.9`));
     for (let i = 0; i < 2; i++) {
-      const r = installFactory(bare(d));
+      const r = installZforge(bare(d));
       expect(r.skipped).toEqual([]);
       expect(checkoutRefs(d)).toEqual([sha('d')]);
       expect(r.warnings).toContainEqual(expect.stringContaining(`the pinned version of actions/checkout (${sha('d')}) was kept; --pins shipped takes the reviewed ones`));
@@ -1807,36 +1807,36 @@ describe('installFactory: the install remembers its answers', () => {
 
   it('own pins stay and are listed; --pins shipped replaces them', () => {
     const d = repo('rem-own');
-    installFactory({ ...base(d), pins: { [CHECKOUT]: sha('a') } });
-    const r = installFactory(bare(d));
+    installZforge({ ...base(d), pins: { [CHECKOUT]: sha('a') } });
+    const r = installZforge(bare(d));
     expect(checkoutRefs(d)).toEqual([sha('a')]);
     expect(r.warnings).toContainEqual(expect.stringContaining(`the pinned version of actions/checkout (${sha('a')}) was kept; --pins shipped takes the reviewed ones`));
     expect(r.warnings.join('\n')).not.toContain('pinned version of actions/setup-node');
-    installFactory({ ...bare(d), pins: 'shipped' });
+    installZforge({ ...bare(d), pins: 'shipped' });
     expect(checkoutRefs(d)).toEqual([shipped()[CHECKOUT]]);
     expect(manifest(d).pins).toEqual({});
-    expect(installFactory(bare(d)).written).toEqual([]);
+    expect(installZforge(bare(d)).written).toEqual([]);
   });
 
   it('an old install with its own pins keeps them, never turned back into tags, also with --force on an edited file', () => {
     const d = repo('rem-old-pins');
-    installFactory({ ...base(d), pins: { [CHECKOUT]: sha('a') } });
+    installZforge({ ...base(d), pins: { [CHECKOUT]: sha('a') } });
     setManifest(d, (m) => { delete m['pins']; delete m['writtenPins']; });
     writeFileSync(join(d, WF), `${read(d, WF)}# mine\n`);
-    const kept = installFactory(bare(d));
+    const kept = installZforge(bare(d));
     expect(kept.skipped).toEqual([WF]);
     expect(manifest(d).pins).toEqual({ [CHECKOUT]: sha('a') });
-    installFactory({ ...bare(d), force: true });
+    installZforge({ ...bare(d), force: true });
     expect(checkoutRefs(d)).toEqual([sha('a')]);
     expect(read(d, WF)).not.toContain('# mine');
   });
 
-  it('a factory.yml the factory never wrote gives no pins', () => {
+  it('a zforge.yml zforge never wrote gives no pins', () => {
     const d = repo('rem-foreign');
     mkdirSync(join(d, '.github/workflows'), { recursive: true });
     writeFileSync(join(d, WF), `jobs:\n  a:\n    steps:\n      - uses: actions/checkout@${sha('9')}\n`);
     first(d);
-    installFactory(bare(d));
+    installZforge(bare(d));
     expect(manifest(d).pins).toEqual({});
   });
 
@@ -1844,8 +1844,8 @@ describe('installFactory: the install remembers its answers', () => {
     const d = repo('rem-kept-given');
     first(d);
     writeFileSync(join(d, WF), `${read(d, WF)}# mine\n`);
-    installFactory({ ...bare(d), pins: { [CHECKOUT]: sha('f') } });
-    installFactory({ ...bare(d), force: true });
+    installZforge({ ...bare(d), pins: { [CHECKOUT]: sha('f') } });
+    installZforge({ ...bare(d), force: true });
     expect(checkoutRefs(d)).toEqual([sha('f')]);
   });
 
@@ -1853,25 +1853,25 @@ describe('installFactory: the install remembers its answers', () => {
     const d = repo('rem-kept-bump');
     first(d);
     writeFileSync(join(d, WF), `${read(d, WF).replaceAll(shipped()[CHECKOUT]!, sha('d'))}# mine\n`);
-    expect(installFactory(bare(d)).skipped).toEqual([WF]);
-    installFactory({ ...bare(d), pins: { [CHECKOUT]: sha('f') } });
-    installFactory({ ...bare(d), force: true });
+    expect(installZforge(bare(d)).skipped).toEqual([WF]);
+    installZforge({ ...bare(d), pins: { [CHECKOUT]: sha('f') } });
+    installZforge({ ...bare(d), force: true });
     expect(checkoutRefs(d)).toEqual([sha('f')]);
     expect(manifest(d).pins).toEqual({ [CHECKOUT]: sha('f') });
   });
 
   it('own pins are listed on a re-install that keeps the workflow, and the advice works', () => {
     const d = repo('rem-kept-list');
-    installFactory({ ...base(d), pins: { [CHECKOUT]: sha('a') } });
+    installZforge({ ...base(d), pins: { [CHECKOUT]: sha('a') } });
     writeFileSync(join(d, WF), `${read(d, WF)}# mine\n`);
-    const same = installFactory(bare(d));
+    const same = installZforge(bare(d));
     expect(same.skipped).toEqual([WF]);
     expect(same.warnings).toContainEqual(expect.stringContaining(`the pinned version of actions/checkout (${sha('a')}) was kept; --pins shipped with --force`));
-    installFactory({ ...bare(d), pins: { [CHECKOUT]: sha('f') } });
-    const other = installFactory(bare(d)); // the file still has a, the team's pin is now f
+    installZforge({ ...bare(d), pins: { [CHECKOUT]: sha('f') } });
+    const other = installZforge(bare(d)); // the file still has a, the team's pin is now f
     expect(other.warnings).toContainEqual(expect.stringContaining(`your pin of actions/checkout (${sha('f')}) is remembered, but the file was left as is`));
     expect(other.warnings.join('\n')).not.toContain(`(${sha('f')}) was kept`);
-    installFactory({ ...bare(d), pins: 'shipped', force: true });
+    installZforge({ ...bare(d), pins: 'shipped', force: true });
     expect(checkoutRefs(d)).toEqual([shipped()[CHECKOUT]]);
     expect(manifest(d).pins).toEqual({});
   });
@@ -1880,14 +1880,14 @@ describe('installFactory: the install remembers its answers', () => {
     const d = repo('rem-v6');
     first(d);
     setManifest(d, (m) => { m['pins'] = { 'actions/checkout@v6': sha('6') }; });
-    const r = installFactory(bare(d));
+    const r = installZforge(bare(d));
     expect(manifest(d).pins).toEqual({ 'actions/checkout@v6': sha('6') });
     expect(r.warnings).toContainEqual(expect.stringContaining('actions/checkout@v6'));
     expect(checkoutRefs(d)).toEqual([shipped()[CHECKOUT]]);
   });
 
   it('refuses an unknown key in the pins given', () => {
-    expect(() => installFactory({ ...base(repo('rem-key')), pins: { 'actions/checkout@v4': sha('a') } })).toThrow(/unknown action pin key/);
+    expect(() => installZforge({ ...base(repo('rem-key')), pins: { 'actions/checkout@v4': sha('a') } })).toThrow(/unknown action pin key/);
   });
 
   it('the CLI needs only --target for a re-install, and takes --pins shipped', () => {
@@ -1896,7 +1896,7 @@ describe('installFactory: the install remembers its answers', () => {
     const none = run(['--target', d]);
     expect(none.status).toBe(1);
     expect(none.stderr).toContain('--harness is required for a first install');
-    installFactory({ ...base(d), pins: { [CHECKOUT]: sha('a') } });
+    installZforge({ ...base(d), pins: { [CHECKOUT]: sha('a') } });
     const again = run(['--target', d]);
     expect(again.status, again.stderr).toBe(0);
     expect(again.stdout).not.toContain('written');
@@ -1906,22 +1906,22 @@ describe('installFactory: the install remembers its answers', () => {
   });
 });
 
-describe('installFactory: stack commands come from the project', () => {
+describe('installZforge: stack commands come from the project', () => {
   const stackWarnings = (w: string[]): string[] => w.filter((x) => /stack commands were guessed|stack\.testCommand/.test(x));
 
   it('writes the detected commands, says where each came from and parses', () => {
     const d = repo('detect-go');
     writeFileSync(join(d, 'go.mod'), 'module x\n');
-    const r = installFactory(base(d));
-    const text = read(d, 'factory.yaml');
+    const r = installZforge(base(d));
+    const text = read(d, 'zforge.yaml');
     for (const line of [
       '  language: go   #',
       '  testCommand: go test ./...  # found from go.mod; check it\n',
       '  buildCommand: go build ./...  # found from go.mod; check it\n',
       '  installCommand: go mod download  # found from go.mod; check it\n',
     ]) expect(text).toContain(line);
-    expect(stackWarnings(r.warnings)).toEqual(['factory.yaml: stack commands were guessed from go.mod; check them']);
-    expect(loadConfig(join(d, 'factory.yaml')).stack).toMatchObject({ language: 'go', testCommand: 'go test ./...' });
+    expect(stackWarnings(r.warnings)).toEqual(['zforge.yaml: stack commands were guessed from go.mod; check them']);
+    expect(loadConfig(join(d, 'zforge.yaml')).stack).toMatchObject({ language: 'go', testCommand: 'go test ./...' });
     expect(text).not.toContain('  tools:');
   });
 
@@ -1929,19 +1929,19 @@ describe('installFactory: stack commands come from the project', () => {
     const d = repo('detect-two');
     writeFileSync(join(d, 'pom.xml'), '<project/>');
     writeFileSync(join(d, 'Gemfile'), '');
-    const r = installFactory(base(d));
-    expect(stackWarnings(r.warnings)).toEqual(['factory.yaml: stack commands were guessed from pom.xml (also seen: Gemfile); check them']);
-    expect(loadConfig(join(d, 'factory.yaml')).stack.installCommand).toBeUndefined();
-    expect(read(d, 'factory.yaml')).not.toContain('installCommand');
-    expect(read(d, '.github/workflows/factory.yml')).not.toContain('id: deps');
+    const r = installZforge(base(d));
+    expect(stackWarnings(r.warnings)).toEqual(['zforge.yaml: stack commands were guessed from pom.xml (also seen: Gemfile); check them']);
+    expect(loadConfig(join(d, 'zforge.yaml')).stack.installCommand).toBeUndefined();
+    expect(read(d, 'zforge.yaml')).not.toContain('installCommand');
+    expect(read(d, '.github/workflows/zforge.yml')).not.toContain('id: deps');
   });
 
   it('an unknown project gets a placeholder that validate-config refuses', async () => {
     const { validateConfigProblems } = await import('../src/cli/stage.js');
     const d = repo('detect-none');
-    const r = installFactory(base(d));
-    const cfg = loadConfig(join(d, 'factory.yaml'));
-    expect(cfg.stack).toMatchObject({ language: 'other', testCommand: 'factory-test-command-not-set' });
+    const r = installZforge(base(d));
+    const cfg = loadConfig(join(d, 'zforge.yaml'));
+    expect(cfg.stack).toMatchObject({ language: 'other', testCommand: 'zforge-test-command-not-set' });
     expect(cfg.stack.installCommand).toBeUndefined();
     expect(cfg.stack.buildCommand).toBeUndefined();
     expect(stackWarnings(r.warnings)).toEqual([expect.stringContaining('set stack.testCommand')]);
@@ -1951,8 +1951,8 @@ describe('installFactory: stack commands come from the project', () => {
   it('the commented example commands name no tool the project may not have', () => {
     const d = repo('detect-examples');
     writeFileSync(join(d, 'requirements.txt'), '');
-    installFactory(base(d));
-    const text = read(d, 'factory.yaml');
+    installZforge(base(d));
+    const text = read(d, 'zforge.yaml');
     expect(text).toContain('  # formatCommand: <your command>   # optional:');
     expect(text).toContain('  # buildCommand: <your command>   # TODO: optional build command\n');
     expect(text).not.toContain('npm run');
@@ -1961,12 +1961,12 @@ describe('installFactory: stack commands come from the project', () => {
   it('a Ruby project gets the placeholder, no install command, and is told why', () => {
     const d = repo('detect-ruby');
     writeFileSync(join(d, 'Gemfile'), '');
-    const r = installFactory(base(d));
-    const cfg = loadConfig(join(d, 'factory.yaml'));
-    expect(cfg.stack).toMatchObject({ language: 'ruby', testCommand: 'factory-test-command-not-set' });
+    const r = installZforge(base(d));
+    const cfg = loadConfig(join(d, 'zforge.yaml'));
+    expect(cfg.stack).toMatchObject({ language: 'ruby', testCommand: 'zforge-test-command-not-set' });
     expect(cfg.stack.installCommand).toBeUndefined();
-    expect(read(d, 'factory.yaml')).toContain('  testCommand: factory-test-command-not-set  # TODO:');
-    const said = r.warnings.filter((w) => w.startsWith('factory.yaml:')).join('\n');
+    expect(read(d, 'zforge.yaml')).toContain('  testCommand: zforge-test-command-not-set  # TODO:');
+    const said = r.warnings.filter((w) => w.startsWith('zforge.yaml:')).join('\n');
     expect(said).toContain('has no Bundler');
     expect(said).not.toContain('commands were guessed');
   });
@@ -1974,24 +1974,24 @@ describe('installFactory: stack commands come from the project', () => {
   it('warns to add pytest to the install command of a pyproject.toml that does not mention it', () => {
     const d = repo('detect-pyproject');
     writeFileSync(join(d, 'pyproject.toml'), '[project]\nname = "x"\n');
-    const r = installFactory(base(d));
+    const r = installZforge(base(d));
     expect(r.warnings).toContainEqual(expect.stringContaining('add pytest (and dev extras) to stack.installCommand'));
   });
 
-  it('writes the command with the extra that has pytest, and factory.yaml reads it back', () => {
+  it('writes the command with the extra that has pytest, and zforge.yaml reads it back', () => {
     const d = repo('detect-extra');
     writeFileSync(join(d, 'pyproject.toml'), '[project.optional-dependencies]\ndev = ["pytest>=8"]\n');
-    installFactory(base(d));
-    expect(loadConfig(join(d, 'factory.yaml')).stack.installCommand).toBe('python3 -m pip install -e ".[dev]"');
+    installZforge(base(d));
+    expect(loadConfig(join(d, 'zforge.yaml')).stack.installCommand).toBe('python3 -m pip install -e ".[dev]"');
   });
 
-  it('a file name with control characters cannot write a line of factory.yaml', () => {
+  it('a file name with control characters cannot write a line of zforge.yaml', () => {
     const d = repo('detect-control');
     writeFileSync(join(d, 'a\nreviewers: [mallory]\u001b.csproj'), '');
-    const r = installFactory(base(d));
-    const cfg = loadConfig(join(d, 'factory.yaml'));
+    const r = installZforge(base(d));
+    const cfg = loadConfig(join(d, 'zforge.yaml'));
     expect(cfg.reviewers).toEqual([]);
-    expect(read(d, 'factory.yaml')).toContain('# found from areviewers: [mallory].csproj; check it');
+    expect(read(d, 'zforge.yaml')).toContain('# found from areviewers: [mallory].csproj; check it');
     for (const w of r.warnings) expect(w).not.toMatch(/[\u0000-\u001f]/);
   });
 
@@ -2001,28 +2001,28 @@ describe('installFactory: stack commands come from the project', () => {
     writeFileSync(join(d, 'requirements.txt'), '');
     writeFileSync(join(d, '.python-version'), '3.10\n');
     writeFileSync(join(d, '.nvmrc'), 'v22\n');
-    installFactory(base(d));
-    expect(read(d, 'factory.yaml')).toContain('\n  tools:\n    node: "22"\n    python: "3.10"\n');
-    expect((loadConfig(join(d, 'factory.yaml')).stack as { tools?: unknown }).tools).toEqual({ node: '22', python: '3.10' });
+    installZforge(base(d));
+    expect(read(d, 'zforge.yaml')).toContain('\n  tools:\n    node: "22"\n    python: "3.10"\n');
+    expect((loadConfig(join(d, 'zforge.yaml')).stack as { tools?: unknown }).tools).toEqual({ node: '22', python: '3.10' });
   });
 
-  it('a client that uses Prettier gets factory.yaml ignored', () => {
+  it('a client that uses Prettier gets zforge.yaml ignored', () => {
     const d = repo('prettier-yaml');
     writeFileSync(join(d, '.prettierrc'), '{}');
-    installFactory(base(d));
-    expect(read(d, '.prettierignore').split('\n')).toContain('factory.yaml');
+    installZforge(base(d));
+    expect(read(d, '.prettierignore').split('\n')).toContain('zforge.yaml');
   });
 
   it('the next steps end with the settings command, then commit, merge and check', () => {
-    const last = ['see every setting and what is still missing: node .factory/factory.mjs settings --remote --repo <owner>/<repo>', 'commit these files, merge them to the default branch, then run `factory check`'];
+    const last = ['see every setting and what is still missing: node .zforge/zforge.mjs settings --remote --repo <owner>/<repo>', 'commit these files, merge them to the default branch, then run `zforge check`'];
     const d = repo('next-settings');
-    expect(installFactory(base(d)).next.slice(-2)).toEqual(last);
-    expect(installFactory(base(d)).next.slice(-2)).toEqual(last);
+    expect(installZforge(base(d)).next.slice(-2)).toEqual(last);
+    expect(installZforge(base(d)).next.slice(-2)).toEqual(last);
   });
 });
 
 // The deploy refuses a file git does not know, so the install says what a guessed install command leaves behind.
-describe('installFactory: what the guessed install command leaves that git does not ignore', () => {
+describe('installZforge: what the guessed install command leaves that git does not ignore', () => {
   const REFUSES = 'and a deploy refuses files git does not know';
   const add = (p: string) => `add ${p} to .gitignore: the install command creates it, ${REFUSES}`;
   const commit = (f: string) => `commit ${f}: the install command creates it, ${REFUSES}`;
@@ -2034,7 +2034,7 @@ describe('installFactory: what the guessed install command leaves that git does 
     }
     return d;
   }
-  const left = (d: string): string[] => installFactory(base(d)).warnings.filter((w) => w.endsWith(REFUSES));
+  const left = (d: string): string[] => installZforge(base(d)).warnings.filter((w) => w.endsWith(REFUSES));
   const PYPROJECT = { 'pyproject.toml': '[project]\ndependencies = ["pytest"]\n' };
   const EXTRA = { 'pyproject.toml': '[project.optional-dependencies]\ndev = ["pytest"]\n' };
 
@@ -2072,7 +2072,7 @@ describe('installFactory: what the guessed install command leaves that git does 
 
   it('does not write a .gitignore', () => {
     const d = project({ 'package.json': '{}' });
-    installFactory(base(d));
+    installZforge(base(d));
     expect(existsSync(join(d, '.gitignore'))).toBe(false);
   });
 
@@ -2092,31 +2092,31 @@ describe('installFactory: what the guessed install command leaves that git does 
     }
   });
 
-  it('says nothing with an existing factory.yaml: the command is not a guess', () => {
+  it('says nothing with an existing zforge.yaml: the command is not a guess', () => {
     const d = project({ 'package.json': '{}' });
-    installFactory(base(d));
+    installZforge(base(d));
     expect(left(d)).toEqual([]);
   });
 });
 
-describe('installFactory: factory.yaml without answers', () => {
+describe('installZforge: zforge.yaml without answers', () => {
   // The third-party entries carry dates that the fixture sets to today, so they are left out.
-  const scaffolded = (d: string): string => read(d, 'factory.yaml').split('\nthirdParty:\n')[0]!;
+  const scaffolded = (d: string): string => read(d, 'zforge.yaml').split('\nthirdParty:\n')[0]!;
 
   it('is written byte for byte as before answers existed', () => {
     const node = repo('same-node');
     writeFileSync(join(node, 'package.json'), JSON.stringify({ scripts: { build: 'tsc' } }));
     writeFileSync(join(node, '.nvmrc'), '22\n');
-    installFactory({ ...base(node), defaultBranch: 'main' });
+    installZforge({ ...base(node), defaultBranch: 'main' });
     expect(scaffolded(node)).toMatchSnapshot('claude-code, a node project');
     const empty = repo('same-empty');
-    installFactory({ ...base(empty), harness: 'copilot', model: 'gpt-5', defaultBranch: 'trunk' });
+    installZforge({ ...base(empty), harness: 'copilot', model: 'gpt-5', defaultBranch: 'trunk' });
     expect(scaffolded(empty)).toMatchSnapshot('copilot, nothing detected');
   });
 });
 
-describe('installFactory: a first factory.yaml from a person’s answers', () => {
-  type Answers = NonNullable<Parameters<typeof installFactory>[0]['answers']>;
+describe('installZforge: a first zforge.yaml from a person’s answers', () => {
+  type Answers = NonNullable<Parameters<typeof installZforge>[0]['answers']>;
   const DEPLOY = { command: 'node scripts/deploy.mjs', environment: 'production', approval: 'environment' as const, secrets: [] };
   const answers = (over: Partial<Answers> = {}): Answers => ({
     stack: { testCommand: 'npm test', installCommand: 'npm ci', buildCommand: 'npm run build' },
@@ -2124,8 +2124,8 @@ describe('installFactory: a first factory.yaml from a person’s answers', () =>
   });
   const first = (a: Answers, name = 'answers') => {
     const d = repo(name);
-    const r = installFactory({ ...base(d), defaultBranch: 'main', answers: a });
-    return { d, r, text: read(d, 'factory.yaml'), cfg: loadConfig(join(d, 'factory.yaml')) };
+    const r = installZforge({ ...base(d), defaultBranch: 'main', answers: a });
+    return { d, r, text: read(d, 'zforge.yaml'), cfg: loadConfig(join(d, 'zforge.yaml')) };
   };
 
   for (const runs of ['key', 'licence', 'local'] as const) {
@@ -2162,8 +2162,8 @@ describe('installFactory: a first factory.yaml from a person’s answers', () =>
   it('writes the answered commands, and says nothing about guessed ones', () => {
     const d = repo('answered-stack');
     writeFileSync(join(d, 'package.json'), '{"scripts":{"build":"tsc"}}');
-    const r = installFactory({ ...base(d), defaultBranch: 'main', answers: answers({ stack: { testCommand: 'make test' } }) });
-    const cfg = loadConfig(join(d, 'factory.yaml'));
+    const r = installZforge({ ...base(d), defaultBranch: 'main', answers: answers({ stack: { testCommand: 'make test' } }) });
+    const cfg = loadConfig(join(d, 'zforge.yaml'));
     expect(cfg.stack).toMatchObject({ language: 'javascript', testCommand: 'make test' });
     expect(cfg.stack.installCommand).toBeUndefined();
     expect(cfg.stack.buildCommand).toBeUndefined();
@@ -2176,7 +2176,7 @@ describe('installFactory: a first factory.yaml from a person’s answers', () =>
     expect(cfg.gates.medium).toEqual(['spec', 'plan', 'deploy']);
   });
 
-  it('takes deploy out of the gates when the factory does not deploy, and keeps the placeholder command', () => {
+  it('takes deploy out of the gates when zforge does not deploy, and keeps the placeholder command', () => {
     const { cfg, text } = first(answers());
     expect(cfg.gates).toEqual({ low: ['spec'], medium: ['spec', 'plan'], high: ['spec', 'plan'] });
     expect(cfg.deploy.command).toBe('echo "TODO: set the deploy command" && exit 1');
@@ -2225,11 +2225,11 @@ describe('installFactory: a first factory.yaml from a person’s answers', () =>
       const d = repo('refused');
       let message = '';
       try {
-        installFactory({ ...base(d), defaultBranch: 'main', answers: answers(over) });
+        installZforge({ ...base(d), defaultBranch: 'main', answers: answers(over) });
       } catch (e) {
         message = (e as Error).message;
       }
-      expect(message).toMatch(/factory\.yaml/);
+      expect(message).toMatch(/zforge\.yaml/);
       expect(message).not.toMatch(/[\n\r\u0085\u2028]/);
       expect(readdirSync(d)).toEqual(['.git']);
     });
@@ -2238,35 +2238,35 @@ describe('installFactory: a first factory.yaml from a person’s answers', () =>
   it('takes any environment name that is not an expression, and writes it as it is', () => {
     for (const environment of ['prod:eu', 'Production – my-app', 'eu: "live" #1']) {
       const d = repo('named');
-      installFactory({ ...base(d), defaultBranch: 'main', answers: answers({ reviewers: ['octocat'], deploy: { ...DEPLOY, environment } }) });
-      expect(parse(read(d, 'factory.yaml')).deploy.environment).toBe(environment);
-      expect(parse(read(d, '.github/workflows/factory.yml')).jobs.deploy.environment).toBe(environment);
+      installZforge({ ...base(d), defaultBranch: 'main', answers: answers({ reviewers: ['octocat'], deploy: { ...DEPLOY, environment } }) });
+      expect(parse(read(d, 'zforge.yaml')).deploy.environment).toBe(environment);
+      expect(parse(read(d, '.github/workflows/zforge.yml')).jobs.deploy.environment).toBe(environment);
     }
   });
 
   it('names the field of a value that is too long', () => {
     const d = repo('too-long');
-    expect(() => installFactory({ ...base(d), defaultBranch: 'main', answers: answers({ reviewers: ['octocat'], highRisk: ['a'.repeat(120_000)] }) })).toThrow('cannot write factory.yaml: tiers.rules must be at most 4000 characters');
+    expect(() => installZforge({ ...base(d), defaultBranch: 'main', answers: answers({ reviewers: ['octocat'], highRisk: ['a'.repeat(120_000)] }) })).toThrow('cannot write zforge.yaml: tiers.rules must be at most 4000 characters');
   });
 
   it('warns when an environment approval names no reviewer', () => {
-    const warning = 'factory.yaml: deploy.approval is environment and reviewers is empty, so nobody can approve a deploy: name a reviewer';
+    const warning = 'zforge.yaml: deploy.approval is environment and reviewers is empty, so nobody can approve a deploy: name a reviewer';
     expect(first(answers({ deploy: DEPLOY })).r.warnings).toContain(warning);
     expect(first(answers({ deploy: DEPLOY, reviewers: ['octocat'] })).r.warnings).not.toContain(warning);
     expect(first(answers({ deploy: { ...DEPLOY, approval: 'label' } })).r.warnings).not.toContain(warning);
   });
 
-  it('refuses answers when factory.yaml exists, before anything is written', () => {
+  it('refuses answers when zforge.yaml exists, before anything is written', () => {
     const d = repo('answers-again');
-    writeFileSync(join(d, 'factory.yaml'), 'client: x\n# mine\n');
-    expect(() => installFactory({ ...base(d), answers: answers() })).toThrow(/factory\.yaml exists/);
-    expect(readdirSync(d).sort()).toEqual(['.git', 'factory.yaml']);
-    expect(read(d, 'factory.yaml')).toBe('client: x\n# mine\n');
+    writeFileSync(join(d, 'zforge.yaml'), 'client: x\n# mine\n');
+    expect(() => installZforge({ ...base(d), answers: answers() })).toThrow(/zforge\.yaml exists/);
+    expect(readdirSync(d).sort()).toEqual(['.git', 'zforge.yaml']);
+    expect(read(d, 'zforge.yaml')).toBe('client: x\n# mine\n');
   });
 
   it('refuses --auth beside the answers', () => {
     const d = repo('answers-auth');
-    expect(() => installFactory({ ...base(d), auth: 'claude-licence', answers: answers() })).toThrow(/--auth/);
+    expect(() => installZforge({ ...base(d), auth: 'claude-licence', answers: answers() })).toThrow(/--auth/);
     expect(readdirSync(d)).toEqual(['.git']);
   });
 });

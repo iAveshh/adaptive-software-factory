@@ -34,7 +34,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'bu-'));
   bare = `${dir}-fresh.git`;
   run(['init', '-q', '-b', 'main']);
-  commit('base', { 'src/a.ts': 'a\n', 'src/b.ts': 'b\n', 'factory.yaml': 'x: 1\n' });
+  commit('base', { 'src/a.ts': 'a\n', 'src/b.ts': 'b\n', 'zforge.yaml': 'x: 1\n' });
 });
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
@@ -42,11 +42,11 @@ afterEach(() => {
 });
 
 describe('item 8: measure and merge', () => {
-  it('up to date; behind and clean; the merge commit has both parents, factory-bot and Factory-Verified-Code: none', async () => {
-    run(['switch', '-q', '-c', 'factory/issue-1']);
-    const tip = commit('change', { 'src/a.ts': 'A\n', 'factory-evidence/issue-1/spec.md': 's' });
+  it('up to date; behind and clean; the merge commit has both parents, zforge-bot and Zforge-Verified-Code: none', async () => {
+    run(['switch', '-q', '-c', 'zforge/issue-1']);
+    const tip = commit('change', { 'src/a.ts': 'A\n', 'zforge-evidence/issue-1/spec.md': 's' });
     fresh();
-    const git = bareGit(bare, { name: 'factory-bot', email: 'factory-bot@users.noreply.github.com' });
+    const git = bareGit(bare, { name: 'zforge-bot', email: 'zforge-bot@zforge.invalid' });
     expect(await mergeTreeAvailable(git)).toBe(true);
     const main0 = run(['rev-parse', 'main']);
     const f0 = await measure(git, tip, main0, PROTECTED_PATHS);
@@ -68,14 +68,14 @@ describe('item 8: measure and merge', () => {
     const c = await mergeCommit(git, { tree: f.tree!, tip, base: main, changeId: 'issue-1', defaultBranch: 'main', handled: 77 });
     const show = (fmt: string): string => execFileSync('git', ['--git-dir', bare, 'log', '-1', `--format=${fmt}`, c], { encoding: 'utf8' }).trim();
     expect(show('%P')).toBe(`${tip} ${main}`);
-    expect(show('%an %cn')).toBe('factory-bot factory-bot');
-    expect(show('%B')).toBe(`factory: update factory/issue-1 from main\n\nMerges main (${main}) into factory/issue-1. The code is verified again before it can deploy.\n\nFactory-Verified-Code: none\nFactory-Command-Handled: update 77`);
+    expect(show('%an %cn')).toBe('zforge-bot zforge-bot');
+    expect(show('%B')).toBe(`zforge: update zforge/issue-1 from main\n\nMerges main (${main}) into zforge/issue-1. The code is verified again before it can deploy.\n\nZforge-Verified-Code: none\nZforge-Command-Handled: update 77`);
     const files = execFileSync('git', ['--git-dir', bare, 'show', `${c}:src/c.ts`], { encoding: 'utf8' });
     expect(files).toBe('c\n');
   });
 
   it('conflicts: the files, the line and the comment (fenced, once per tips); no tree is committed', async () => {
-    run(['switch', '-q', '-c', 'factory/issue-1']);
+    run(['switch', '-q', '-c', 'zforge/issue-1']);
     const tip = commit('change', { 'src/a.ts': 'mine\n', 'src/`x`.ts': 'n\n' });
     run(['switch', '-q', 'main']);
     const main = commit('theirs', { 'src/a.ts': 'theirs\n', 'src/`x`.ts': 'm\n' });
@@ -86,35 +86,35 @@ describe('item 8: measure and merge', () => {
     expect(baseLine(f, 'main')).toBe('Base: 1 commit behind main; conflicts in 2 files');
     expect(await mergeProblem(git, f, tip, main, PROTECTED_PATHS)).toBe('the merge is not clean');
     const c = conflictComment({ changeId: 'issue-1', defaultBranch: 'main', tip, base: main, facts: f, command: { id: 5 } });
-    expect(c.startsWith(`<!-- factory:conflict-help ${tip} ${main} -->\n<!-- factory:command-handled 5 -->\n`)).toBe(true);
+    expect(c.startsWith(`<!-- zforge:conflict-help ${tip} ${main} -->\n<!-- zforge:command-handled 5 -->\n`)).toBe(true);
     expect(c).toContain('conflicts in 2 files:\n```text\n');
     expect(c).toContain('stage await-conflict-help');
-    expect(c).toContain('`/factory update`');
+    expect(c).toContain('`/zforge update`');
   });
 
   it('protected paths: a default branch that changed them is merged in; a branch that changed them itself is refused', async () => {
-    run(['switch', '-q', '-c', 'factory/issue-1']);
+    run(['switch', '-q', '-c', 'zforge/issue-1']);
     const tip = commit('change', { 'src/a.ts': 'A\n' });
     run(['switch', '-q', 'main']);
-    const main = commit('factory re-install', { 'factory.yaml': 'x: 2\n', '.github/workflows/factory.yml': 'on: push\n' });
+    const main = commit('zforge re-install', { 'zforge.yaml': 'x: 2\n', '.github/workflows/zforge.yml': 'on: push\n' });
     fresh();
-    const git = bareGit(bare, { name: 'factory-bot', email: 'f@x' });
+    const git = bareGit(bare, { name: 'zforge-bot', email: 'f@x' });
     const f = await measure(git, tip, main, PROTECTED_PATHS);
     expect(f.protectedDiffer).toBe(true);
     expect(updateReason(f, 'await-review', false)).toBe('protected');
     expect(await mergeProblem(git, f, tip, main, PROTECTED_PATHS)).toBeNull();
     // The branch's own change to a protected file stays after the merge: refused.
-    run(['switch', '-q', 'factory/issue-1']);
+    run(['switch', '-q', 'zforge/issue-1']);
     const own = commit('own config', { '.npmrc': 'registry=evil\n' });
     fresh();
     const g = await measure(git, own, main, PROTECTED_PATHS);
     const why = await mergeProblem(git, g, own, main, PROTECTED_PATHS);
     expect(why).toContain('the branch changed .npmrc');
-    expect(refusedComment({ changeId: 'issue-1', defaultBranch: 'main', tip: own, base: main, why: why! })).toContain('Factory stopped: factory/issue-1 was not updated with main: its protected files differ');
+    expect(refusedComment({ changeId: 'issue-1', defaultBranch: 'main', tip: own, base: main, why: why! })).toContain('Zforge stopped: zforge/issue-1 was not updated with main: its protected files differ');
   });
 
   it('c1 and c3: a merge that changes workflow files is detected; automatic updates off leave only a command', async () => {
-    run(['switch', '-q', '-c', 'factory/issue-1']);
+    run(['switch', '-q', '-c', 'zforge/issue-1']);
     const tip = commit('change', { 'src/a.ts': 'A\n' });
     run(['switch', '-q', 'main']);
     const main = commit('ci', { '.github/workflows/ci.yml': 'on: push\n' });
@@ -126,11 +126,11 @@ describe('item 8: measure and merge', () => {
     expect(updateReason(f, 'build', true, false)).toBe('command');
     expect(workflowsComment({ changeId: 'issue-1', defaultBranch: 'main', base: main, pr: 42 })).toContain('`gh pr update-branch 42`');
     expect(autoOffComment({ changeId: 'issue-1', defaultBranch: 'main', tip, base: main, pr: 42 })).toContain('automatic updates are off (branchUpdate.auto: false)');
-    run(['switch', '-q', 'factory/issue-1']);
+    run(['switch', '-q', 'zforge/issue-1']);
     const plain = commit('more', { 'src/b.ts': 'B\n' });
     run(['switch', '-q', 'main']);
     const m2 = commit('lib', { 'src/lib.ts': 'l\n' });
-    run(['switch', '-q', 'factory/issue-1']);
+    run(['switch', '-q', 'zforge/issue-1']);
     run(['merge', '-q', '--no-edit', 'main']);
     const merged = run(['rev-parse', 'HEAD']);
     fresh();
@@ -139,10 +139,10 @@ describe('item 8: measure and merge', () => {
   });
 
   it('evidence-only moves of the default branch update nothing automatically (A5)', async () => {
-    run(['switch', '-q', '-c', 'factory/issue-1']);
+    run(['switch', '-q', '-c', 'zforge/issue-1']);
     const tip = commit('change', { 'src/a.ts': 'A\n' });
     run(['switch', '-q', 'main']);
-    const main = commit('another change delivered its evidence', { 'factory-evidence/issue-9/spec.md': 's' });
+    const main = commit('another change delivered its evidence', { 'zforge-evidence/issue-9/spec.md': 's' });
     fresh();
     const f = await measure(bareGit(bare), tip, main, PROTECTED_PATHS);
     expect(f).toMatchObject({ behind: 1, evidenceOnly: true });
@@ -151,9 +151,9 @@ describe('item 8: measure and merge', () => {
   });
 
   it('comments: up to date and merged (approvals of verified code given again)', () => {
-    expect(upToDateComment({ changeId: 'issue-1', defaultBranch: 'main', id: 9 })).toBe('<!-- factory:command-handled 9 -->\nFactory: factory/issue-1 already has everything on main; nothing was merged (comment 9).');
+    expect(upToDateComment({ changeId: 'issue-1', defaultBranch: 'main', id: 9 })).toBe('<!-- zforge:command-handled 9 -->\nZforge: zforge/issue-1 already has everything on main; nothing was merged (comment 9).');
     const u = updatedComment({ changeId: 'issue-1', defaultBranch: 'main', commit: 'c'.repeat(40), reason: 'protected', behind: 1, verified: true });
-    expect(u).toContain(`<!-- factory:updated ${'c'.repeat(40)} -->`);
+    expect(u).toContain(`<!-- zforge:updated ${'c'.repeat(40)} -->`);
     expect(u).toContain('a review or deploy approval given for the earlier code no longer counts');
     expect(u).toContain('Spec and plan approvals stay.');
   });

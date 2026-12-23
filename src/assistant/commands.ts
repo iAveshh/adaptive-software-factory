@@ -1,4 +1,4 @@
-// Runs the member's program (factory-member.mjs) for one tool call: no shell, no input, a time limit, and at most
+// Runs the member's program (zforge-member.mjs) for one tool call: no shell, no input, a time limit, and at most
 // MAX_KEPT of each output. fullRunner has no limit and cannot stop one program, so this is a runner of its own.
 import { spawn } from 'node:child_process';
 

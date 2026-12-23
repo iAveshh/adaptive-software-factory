@@ -16,7 +16,7 @@ const ENDS: readonly TrialEnd[] = ['done', 'wait', 'failed-run', 'guard-stop', '
 
 export interface RunJson {
   id: string; trial: number; stage: string; jobs: number; ended: TrialEnd; results: string[];
-  model: string; factoryCommit: string; harnessVersion: string; wallMs: number; reviewer: 'on' | 'off'; network: 'model-only' | 'open';
+  model: string; zforgeCommit: string; harnessVersion: string; wallMs: number; reviewer: 'on' | 'off'; network: 'model-only' | 'open';
 }
 
 const isDirNoLink = (p: string): boolean => {
@@ -37,7 +37,7 @@ export function validateRunJson(dir: string, rj: unknown, id: string, trial: num
   if (!Number.isInteger(o['jobs']) || (o['jobs'] as number) < 0 || (o['jobs'] as number) > 1000) return bad('jobs is not a count');
   if (typeof o['ended'] !== 'string' || !ENDS.includes(o['ended'] as TrialEnd)) return bad('ended is not a known end');
   if (str('model', /^[A-Za-z0-9._-]{1,64}$/) === null) return bad('model is not a plain model name');
-  if (str('factoryCommit', /^([0-9a-f]{40}|unknown)$/) === null) return bad('factoryCommit is not a full commit');
+  if (str('zforgeCommit', /^([0-9a-f]{40}|unknown)$/) === null) return bad('zforgeCommit is not a full commit');
   if (str('harnessVersion', /^(stub|unknown|\d+\.\d+\.\d+( \(Claude Code\))?)$/) === null) return bad('harnessVersion is not a version');
   if (typeof o['wallMs'] !== 'number' || !Number.isFinite(o['wallMs']) || o['wallMs'] < 0 || o['wallMs'] > 1e10) return bad('wallMs is not a duration');
   if (o['reviewer'] !== 'on' && o['reviewer'] !== 'off') return bad('reviewer is not on or off');
@@ -97,7 +97,7 @@ export function gradePass(o: {
         const run: TrialRun = { stage: 'invalid', jobs: 0, ended: 'failed-run', resultFiles: [], tipDir: join(dir, 'tip'), refusedGh: [] };
         const g: GradeResult = { pass: false, hidden: false, seedTests: false, format: null, output: `bench: run.json is not valid, the trial is failed and nothing of it is copied: ${invalid}\n` };
         const tj = trialJson({
-          ticket: id, publicSolution: ticket.publicSolution, trial: t, factoryCommit: 'unknown', model: 'invalid', harnessVersion: 'invalid',
+          ticket: id, publicSolution: ticket.publicSolution, trial: t, zforgeCommit: 'unknown', model: 'invalid', harnessVersion: 'invalid',
           run, grade: g, reviewRounds: null, integrity: null, wallMs: 0, reviewer: 'off', network: 'open',
         });
         writeTrialFolder(tdir, tj, { 'grade-output.txt': g.output });
@@ -118,7 +118,7 @@ export function gradePass(o: {
         }
       }
       const tj = trialJson({
-        ticket: id, publicSolution: ticket.publicSolution, trial: t, factoryCommit: rj.factoryCommit, model: rj.model, harnessVersion: rj.harnessVersion,
+        ticket: id, publicSolution: ticket.publicSolution, trial: t, zforgeCommit: rj.zforgeCommit, model: rj.model, harnessVersion: rj.harnessVersion,
         run, grade: g, reviewRounds: null, integrity: null, wallMs: rj.wallMs, reviewer: rj.reviewer, network: rj.network,
       });
       const artifacts: Record<string, string> = { 'grade-output.txt': output.slice(-MAX_OUTPUT) };

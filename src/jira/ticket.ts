@@ -4,11 +4,11 @@
  * stale approval work unchanged. The description is ADF, turned into plain text by adfToText.
  *
  * Trust: ticket text, comments and Jira display names are untrusted data. Logins come only from the trusted `jira.people`
- * map (account id to GitHub login) and are permission-checked on GitHub. Factory comments built here carry no ticket text.
+ * map (account id to GitHub login) and are permission-checked on GitHub. Zforge comments built here carry no ticket text.
  */
-import type { FactoryConfig } from '../config/schema.js';
+import type { ZforgeConfig } from '../config/schema.js';
 import { approverCheck, type IssueComment, type IssueInfo } from '../github/client.js';
-import { COMMENTS_MAX, FACTORY_LABEL, LOGIN_RE, PEOPLE_MAX, snapshotOf, type TicketParts, type TicketSnapshot } from '../github/ticket.js';
+import { COMMENTS_MAX, ZFORGE_LABEL, LOGIN_RE, PEOPLE_MAX, snapshotOf, type TicketParts, type TicketSnapshot } from '../github/ticket.js';
 import { adfToText } from './adf.js';
 import { TICKET_SECTIONS } from '../ticket-sections.js';
 import { JiraError, type JiraClient, type JiraClientOptions, type JiraIssue, type JiraUser } from './client.js';
@@ -17,7 +17,7 @@ import type { RelIssue } from '../github/relations.js';
 /** The two sections a Jira ticket must have before the agent runs (the GitHub form's required fields). */
 export const JIRA_REQUIRED_SECTIONS: readonly string[] = TICKET_SECTIONS.filter((s) => s.required).map((s) => s.name);
 
-/** A stop before the agent: `text` is the factory comment for the Jira ticket (no ticket text in it). */
+/** A stop before the agent: `text` is the zforge comment for the Jira ticket (no ticket text in it). */
 export interface JiraStop { kind: 'unmarked' | 'sections'; text: string }
 
 export interface JiraTicket {
@@ -46,22 +46,22 @@ export function missingSections(text: string): string[] {
 export function sectionsStop(key: string, missing: string[]): JiraStop {
   return {
     kind: 'sections',
-    text: `Factory stopped: ticket ${key} has no ${missing.map((m) => `"${m}"`).join(' and ')} heading in its description. Add the heading${missing.length > 1 ? 's' : ''} (the template the factory installer printed has them) and start the change again. The agent was not run.`,
+    text: `Zforge stopped: ticket ${key} has no ${missing.map((m) => `"${m}"`).join(' and ')} heading in its description. Add the heading${missing.length > 1 ? 's' : ''} (the template the zforge installer printed has them) and start the change again. The agent was not run.`,
   };
 }
 
 export function unmarkedStop(key: string): JiraStop {
-  return { kind: 'unmarked', text: `Factory stopped: ticket ${key} does not have the label ${FACTORY_LABEL}, so the factory does not start it. Add the label and start the change again.` };
+  return { kind: 'unmarked', text: `Zforge stopped: ticket ${key} does not have the label ${ZFORGE_LABEL}, so zforge does not start it. Add the label and start the change again.` };
 }
 
 /** The GitHub login a Jira account maps to in the trusted config, or null. */
-export function loginOf(cfg: FactoryConfig, u: JiraUser | null): string | null {
+export function loginOf(cfg: ZforgeConfig, u: JiraUser | null): string | null {
   if (u === null) return null;
   const l = cfg.jira?.people?.[u.accountId];
   return l !== undefined && LOGIN_RE.test(l) ? l : null;
 }
 
-async function checkedLogins(cfg: FactoryConfig, users: (JiraUser | null)[], permission: (login: string) => Promise<string | null>): Promise<string[]> {
+async function checkedLogins(cfg: ZforgeConfig, users: (JiraUser | null)[], permission: (login: string) => Promise<string | null>): Promise<string[]> {
   const isPerson = approverCheck(permission);
   const out: string[] = [];
   for (const u of users) {
@@ -74,7 +74,7 @@ async function checkedLogins(cfg: FactoryConfig, users: (JiraUser | null)[], per
 }
 
 /** The ticket in the shape the GitHub path uses (author: the mapped login, else a fixed phrase, never a display name). */
-export function asIssueInfo(cfg: FactoryConfig, i: JiraIssue, text: string): IssueInfo {
+export function asIssueInfo(cfg: ZforgeConfig, i: JiraIssue, text: string): IssueInfo {
   return {
     number: jiraNumber(i.key),
     title: i.summary,
@@ -92,14 +92,14 @@ export function asIssueInfo(cfg: FactoryConfig, i: JiraIssue, text: string): Iss
  * The full Jira ticket: the agent's file parts, the snapshot (with `key`), the requesters and a stop. Comments reach the
  * agent only from accounts in `jira.people` whose login has write access on GitHub; without a map, none.
  */
-export async function readJiraTicket(jira: JiraClient, cfg: FactoryConfig, key: string, permission: (login: string) => Promise<string | null>, warn: (m: string) => void = () => undefined): Promise<JiraTicket> {
+export async function readJiraTicket(jira: JiraClient, cfg: ZforgeConfig, key: string, permission: (login: string) => Promise<string | null>, warn: (m: string) => void = () => undefined): Promise<JiraTicket> {
   const i = await jira.issue(key);
-  // Not marked for the factory: nothing more is read, and nothing is written to the ticket (any dispatcher could name it).
-  if (!i.labels.includes(FACTORY_LABEL)) {
+  // Not marked for zforge: nothing more is read, and nothing is written to the ticket (any dispatcher could name it).
+  if (!i.labels.includes(ZFORGE_LABEL)) {
     return { issue: null, parent: null, parentKey: null, parts: { issue: null, comments: [], commentsLeft: 0, refs: [] }, snapshot: { ...snapshotOf(asIssueInfo(cfg, i, '')), key }, requesters: [], stop: unmarkedStop(key) };
   }
-  // The parent (item 5): in this project it is read and joins the signature. In another project, or hidden from the
-  // factory's account (404), it is not read, not signed, and gives no parts; that is stable, so no false "ticket changed".
+  // The parent (item 5): in this project it is read and joins the signature. In another project, or hidden from
+  // zforge's account (404), it is not read, not signed, and gives no parts; that is stable, so no false "ticket changed".
   // Any other failure leaves the whole ticket unread (it throws): the run stops, fail closed.
   let parent: RelIssue | null = null;
   let parentKey: string | null = null;
@@ -116,7 +116,7 @@ export async function readJiraTicket(jira: JiraClient, cfg: FactoryConfig, key: 
         parentKey = p.key;
       } catch (e) {
         if (!(e instanceof JiraError && e.kind === 'not-found')) throw e;
-        warn(`the parent of ${key} is hidden from the factory's Jira account; it is not read`);
+        warn(`the parent of ${key} is hidden from zforge's Jira account; it is not read`);
         parent = other;
       }
     }
@@ -135,7 +135,7 @@ export async function readJiraTicket(jira: JiraClient, cfg: FactoryConfig, key: 
         const login = loginOf(cfg, c.author);
         if (login === null || !(await isPerson(login))) continue;
         const body = adfToText(c.body);
-        if (body.includes('<!-- factory:') || /^\s*Factory(:| stopped| started)/.test(body)) continue;
+        if (body.includes('<!-- zforge:') || /^\s*Zforge(:| stopped| started)/.test(body)) continue;
         eligible++;
         if (kept.length < COMMENTS_MAX) kept.push({ login, body, at: new Date(Date.parse(c.created) || 0).toISOString(), association: 'COLLABORATOR', bot: false });
       }
@@ -159,7 +159,7 @@ export async function readJiraTicket(jira: JiraClient, cfg: FactoryConfig, key: 
 }
 
 /**
- * Posts a factory comment on a Jira ticket once: not again when a comment by the same Jira account (the factory's own,
+ * Posts a zforge comment on a Jira ticket once: not again when a comment by the same Jira account (zforge's own,
  * from /myself) already starts with the same first line. Returns true when it posted.
  */
 export async function postJiraOnce(jira: JiraClient, key: string, text: string): Promise<boolean> {
@@ -175,14 +175,14 @@ export async function postJiraOnce(jira: JiraClient, key: string, text: string):
  * Why jiraFromEnv gave null, as a sentence that never holds a secret's value: which part is empty or malformed.
  * The e-mail case names the usual mistakes (spaces, quotes, angle brackets, a missing @ or dot), never the value.
  */
-export function jiraEnvProblem(cfg: FactoryConfig, env: NodeJS.ProcessEnv): string {
+export function jiraEnvProblem(cfg: ZforgeConfig, env: NodeJS.ProcessEnv): string {
   const j = cfg.jira;
   if (j === undefined || j.tickets !== true) return 'jira.tickets is not on';
   const parts: string[] = [];
   if ((env['JIRA_API_TOKEN'] ?? '') === '') parts.push('the JIRA_API_TOKEN secret is empty or missing');
   if (j.email === undefined) {
     const e = (env['JIRA_EMAIL'] ?? '').trim();
-    if (e === '') parts.push('jira.email is not in factory.yaml and the JIRA_EMAIL secret is empty or missing');
+    if (e === '') parts.push('jira.email is not in zforge.yaml and the JIRA_EMAIL secret is empty or missing');
     else if (!JIRA_EMAIL_RE.test(e)) {
       const why: string[] = [];
       if (/\s/.test(e)) why.push('it has spaces');
@@ -200,7 +200,7 @@ export function jiraEnvProblem(cfg: FactoryConfig, env: NodeJS.ProcessEnv): stri
 const JIRA_EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{1,63}$/;
 
 /** The Jira client of a trusted step from the trusted config and the token in the environment; null when not set up. */
-export function jiraFromEnv(cfg: FactoryConfig, env: NodeJS.ProcessEnv, make: (o: JiraClientOptions) => JiraClient): JiraClient | null {
+export function jiraFromEnv(cfg: ZforgeConfig, env: NodeJS.ProcessEnv, make: (o: JiraClientOptions) => JiraClient): JiraClient | null {
   const j = cfg.jira;
   const token = env['JIRA_API_TOKEN'] ?? '';
   // The JIRA_EMAIL secret (no jira.email): trimmed, and only an e-mail-shaped value counts (a secret cannot be read back).

@@ -23,7 +23,7 @@ const saved = { RUNNER_TEMP: process.env['RUNNER_TEMP'] };
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'outputs-'));
   [bin, out, tree, rt] = ['bin', 'out', 'tree', 'rt'].map((d) => join(dir, d)) as [string, string, string, string];
-  for (const d of [bin, tree, rt, join(rt, 'home-factory-code')]) mkdirSync(d, { recursive: true });
+  for (const d of [bin, tree, rt, join(rt, 'home-zforge-code')]) mkdirSync(d, { recursive: true });
   mkdirSync(out, { mode: 0o700 });
   log = join(dir, 'sudo.log');
   writeFileSync(log, '');
@@ -40,7 +40,7 @@ afterEach(() => {
 });
 
 const calls = (): string[][] => readFileSync(log, 'utf8').split('END\n').filter((c) => c !== '').map((c) => c.split('\n').filter((l) => l !== '').map((l) => l.replace(/^ARG:/, '')));
-const other = () => ({ as: { account: 'factory-code', proxy: 'http://127.0.0.1:8899' }, tree, out });
+const other = () => ({ as: { account: 'zforge-code', proxy: 'http://127.0.0.1:8899' }, tree, out });
 const env = (more: Record<string, string> = {}): NodeJS.ProcessEnv => ({ PATH: `${bin}:${process.env['PATH']}`, GH_TOKEN: 'ghs_canary_token', ...more });
 const noAnswer: FetchFn = async () => { throw new Error('refused'); };
 const upWhen = (f: string): FetchFn => async () => { if (!existsSync(f)) throw new Error('refused'); return { status: 200 }; };
@@ -87,7 +87,7 @@ describe('startApp as another account', () => {
     mkdirSync(planted);
     writeFileSync(join(planted, 'sudo'), `#!/bin/sh\ntouch ${join(dir, 'planted-ran')}\n`);
     chmodSync(join(planted, 'sudo'), 0o755);
-    const stack = env({ FACTORY_STACK_HOME: dir, FACTORY_STACK_PATH: `${planted}:${process.env['PATH']}` });
+    const stack = env({ ZFORGE_STACK_HOME: dir, ZFORGE_STACK_PATH: `${planted}:${process.env['PATH']}` });
     const r = await startApp({ cmd: 'touch up; sleep 30', ready: 'http://localhost:9/', timeoutMs: 5000, cwd: dir, env: stack, fetchImpl: upWhen(join(tree, 'up')), pollMs: 20, other: other() });
     expect(existsSync(join(dir, 'planted-ran'))).toBe(false);
     expect(r.ok).toBe(true);
@@ -98,16 +98,16 @@ describe('startApp as another account', () => {
     const r = await startApp({ cmd, ready: 'http://localhost:9/', timeoutMs: 5000, cwd: dir, env: env(), fetchImpl: upWhen(join(tree, 'up')), pollMs: 20, other: other() });
     expect(r.ok).toBe(true);
     const a = calls()[0]!;
-    expect(a.slice(0, 6)).toEqual(['-n', '-u', 'factory-code', '--', 'env', '-i']);
+    expect(a.slice(0, 6)).toEqual(['-n', '-u', 'zforge-code', '--', 'env', '-i']);
     expect(a.slice(-6)).toEqual(['/bin/sh', '-c', 'cd -- "$1" && exec /bin/sh -c "$2"', 'sh', tree, cmd]);
     expect(a.join('\n')).not.toContain('ghs_canary_token');
-    expect(a).toContain(`HOME=${join(rt, 'home-factory-code')}`);
+    expect(a).toContain(`HOME=${join(rt, 'home-zforge-code')}`);
     expect(a).toContain('HTTPS_PROXY=http://127.0.0.1:8899');
     expect(a).toContain('NO_PROXY=localhost,127.0.0.1');
     expect(readFileSync(join(tree, 'seen'), 'utf8')).toBe(`${tree}|it's $HOME`);
-    // The log is the handle in --out; nothing is made under factory-work/.
+    // The log is the handle in --out; nothing is made under zforge-work/.
     expect(existsSync(join(out, 'app.log'))).toBe(true);
-    expect(existsSync(join(dir, 'factory-work'))).toBe(false);
+    expect(existsSync(join(dir, 'zforge-work'))).toBe(false);
     if (r.ok) process.kill(-r.pid, 'SIGKILL');
   });
 
@@ -115,7 +115,7 @@ describe('startApp as another account', () => {
     const r = await startApp({ cmd: 'echo boom-line; exit 1', ready: 'http://localhost:9/', timeoutMs: 3000, cwd: dir, env: env(), fetchImpl: noAnswer, pollMs: 20, other: other() });
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.finding.body).toContain('boom-line');
-    expect(calls()).toContainEqual(['-n', 'pkill', '-KILL', '-u', 'factory-code']);
+    expect(calls()).toContainEqual(['-n', 'pkill', '-KILL', '-u', 'zforge-code']);
   });
 
   it('the finding reads only the end of a huge log', async () => {
@@ -139,7 +139,7 @@ describe('startApp as another account', () => {
     const kills = calls().filter((a) => a[1] === 'pkill');
     expect(kills).toHaveLength(1);
     expect(kills[0]!.slice(0, 4)).toEqual(['-n', 'pkill', '-KILL', '-s']);
-    expect(kills[0]!.slice(5)).toEqual(['-u', 'factory-code']);
+    expect(kills[0]!.slice(5)).toEqual(['-u', 'zforge-code']);
     expect(alive(r.pid)).toBe(true);
     const child = Number(readFileSync(join(tree, 'child'), 'utf8'));
     await new Promise((x) => setTimeout(x, 200));
@@ -148,26 +148,26 @@ describe('startApp as another account', () => {
   });
 });
 
-describe('factory review e2e --as (CLI)', () => {
+describe('zforge review e2e --as (CLI)', () => {
   const CLI = join(process.cwd(), 'src/cli.ts');
-  const FIXTURE = join(process.cwd(), 'test/fixtures/factory.valid.yaml');
+  const FIXTURE = join(process.cwd(), 'test/fixtures/zforge.valid.yaml');
   const cli = (args: string[]) => {
     const r = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), CLI, 'review', 'e2e', ...args], {
-      cwd: dir, encoding: 'utf8', timeout: 60_000, env: { ...process.env, CI: '', PATH: `${bin}:${process.env['PATH']}`, RUNNER_TEMP: rt, FACTORY_REVIEW_LOG: join(dir, 'review-log.jsonl') },
+      cwd: dir, encoding: 'utf8', timeout: 60_000, env: { ...process.env, CI: '', PATH: `${bin}:${process.env['PATH']}`, RUNNER_TEMP: rt, ZFORGE_REVIEW_LOG: join(dir, 'review-log.jsonl') },
     });
     return { code: r.status, out: r.stdout, err: r.stderr };
   };
-  const four = (): string[] => ['--as', 'factory-code', '--proxy', 'http://127.0.0.1:8899', '--tree', tree, '--out', out];
-  const yaml = (at: string, e2e: string): void => writeFileSync(join(at, 'factory.yaml'), `${withoutAiOff(readFileSync(FIXTURE, 'utf8'))}aiReview:\n  enabled: true\n  e2e:\n${e2e}`);
-  /** factory-work is a link to a folder with canaries: nothing may be written through it. */
+  const four = (): string[] => ['--as', 'zforge-code', '--proxy', 'http://127.0.0.1:8899', '--tree', tree, '--out', out];
+  const yaml = (at: string, e2e: string): void => writeFileSync(join(at, 'zforge.yaml'), `${withoutAiOff(readFileSync(FIXTURE, 'utf8'))}aiReview:\n  enabled: true\n  e2e:\n${e2e}`);
+  /** zforge-work is a link to a folder with canaries: nothing may be written through it. */
   const linkWork = (): string => {
     const target = join(dir, 'canary-dir');
     mkdirSync(join(target, 'e2e'), { recursive: true });
-    symlinkSync(target, join(dir, 'factory-work'));
+    symlinkSync(target, join(dir, 'zforge-work'));
     return target;
   };
 
-  it('command: command.txt goes to --out only, and the factory.yaml in --tree is ignored (H3)', () => {
+  it('command: command.txt goes to --out only, and the zforge.yaml in --tree is ignored (H3)', () => {
     yaml(dir, '    command: "echo from-workspace-yaml"\n');
     yaml(tree, '    command: "echo from-tree-yaml"\n');
     const target = linkWork();
@@ -181,7 +181,7 @@ describe('factory review e2e --as (CLI)', () => {
     expect(readFileSync(join(dir, 'review-log.jsonl'), 'utf8')).toContain('"kind":"command"');
   }, 60_000);
 
-  it('start: a failing app prints the finding and writes no START_FINDINGS, no app.pid and nothing under factory-work/', () => {
+  it('start: a failing app prints the finding and writes no START_FINDINGS, no app.pid and nothing under zforge-work/', () => {
     yaml(dir, '    start: "exit 1"\n    ready: "http://127.0.0.1:1/"\n    readyTimeoutSeconds: 2\n');
     const target = linkWork();
     const r = cli(['start', ...four()]);
@@ -196,7 +196,7 @@ describe('factory review e2e --as (CLI)', () => {
   it('some of the four options, stop with any of them, or a relative path are usage errors, and nothing runs', () => {
     yaml(dir, '    command: "echo x"\n');
     for (const args of [
-      ['command', ...four().slice(0, 6)], ['command', '--tree', tree], ['command', '--as', 'factory-code'],
+      ['command', ...four().slice(0, 6)], ['command', '--tree', tree], ['command', '--as', 'zforge-code'],
       ['stop', ...four()], ['command', ...four().slice(0, 4), '--tree', 'rel', '--out', out], ['command', ...four().slice(0, 6), '--out', 'rel'],
     ]) expect(cli(args).code, args.join(' ')).toBe(2);
     expect(calls()).toEqual([]);

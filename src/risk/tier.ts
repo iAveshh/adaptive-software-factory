@@ -1,5 +1,5 @@
 import picomatch from 'picomatch';
-import type { FactoryConfig, Tier } from '../config/schema.js';
+import type { ZforgeConfig, Tier } from '../config/schema.js';
 
 export interface ChangeFacts {
   changedPaths: string[];
@@ -12,7 +12,7 @@ export function raiseOnly(current: Tier, requested: Tier): Tier {
   return ORDER[requested] > ORDER[current] ? requested : current;
 }
 
-export function classifyRisk(config: FactoryConfig, facts: ChangeFacts): Tier {
+export function classifyRisk(config: ZforgeConfig, facts: ChangeFacts): Tier {
   let result: Tier | undefined;
   for (const rule of config.tiers.rules) {
     const paths = rule.paths ?? [];

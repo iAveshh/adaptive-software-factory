@@ -1,11 +1,11 @@
 /**
- * The pull request's title and body (trusted: the factory builds them, never the agent): pr.md's title and sections,
- * then a block of facts the factory measures itself (issue, Jira id, size, tests, tier, evidence folder). pr.md is
+ * The pull request's title and body (trusted: zforge builds them, never the agent): pr.md's title and sections,
+ * then a block of facts zforge measures itself (issue, Jira id, size, tests, tier, evidence folder). pr.md is
  * agent-written text: it is used only when it meets the standard, and is scrubbed, de-mentioned and capped.
  */
 import { closeSync, existsSync, openSync, readSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { FactoryConfig } from '../config/schema.js';
+import type { ZforgeConfig } from '../config/schema.js';
 import { checkDocument, specTitle } from '../evidence/document.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
@@ -143,8 +143,8 @@ function withoutJiraLead(title: string, key: string): string {
   return out === '' ? title : withoutJira(out, key);
 }
 
-/** The heading of the factory block: pr.md text that names it is altered, so only the factory's block carries it. */
-const BLOCK_HEADING = 'Factory facts (measured by the factory)';
+/** The heading of the zforge block: pr.md text that names it is altered, so only zforge's block carries it. */
+const BLOCK_HEADING = 'Zforge facts (measured by zforge)';
 
 /**
  * pr.md's part of the body: no issue links (also through the entities of # and @), no raw HTML at all (every `<` is
@@ -156,7 +156,7 @@ export const defang = (s: string): string =>
     .replace(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b/gi, (m) => `${m[0]}\u200b${m.slice(1)}`)
     .replace(/&(?=num;|commat;|#0*(?:35|64)(?![0-9])|#x0*(?:23|40)(?![0-9a-f]))/gi, '&amp;')
     .replace(/</g, '&lt;')
-    .replace(/Factory facts \(measured by the factory\)/gi, (m) => `${m.slice(0, 13)}\u200b${m.slice(13)}`);
+    .replace(/Zforge facts \(measured by zforge\)/gi, (m) => `${m.slice(0, 12)}\u200b${m.slice(12)}`);
 
 /** The fence that closes a code block still open at the end of `text` (with a leading newline), or ''. */
 function closer(text: string): string {
@@ -179,9 +179,9 @@ export const PR_SOURCES = ['pr.md', 'spec.md', 'meta.json', 'test-result.json', 
  * them from the committed tip.
  */
 export function buildPrText(o: {
-  id: string; evidenceDir: string; numstat: string | null; config: FactoryConfig; secrets: string[];
+  id: string; evidenceDir: string; numstat: string | null; config: ZforgeConfig; secrets: string[];
   files?: Partial<Record<(typeof PR_SOURCES)[number], string | null>>;
-  /** Item 5: the relation lines (relationLines: factory-built from API data, titles already defanged). */
+  /** Item 5: the relation lines (relationLines: zforge-built from API data, titles already defanged). */
   relations?: string[];
   /** Item 8: the measured "Base:" line (baseLine). */
   baseLine?: string;
@@ -206,7 +206,7 @@ export function buildPrText(o: {
   const base = json(read('baseline.json'));
   const baseRed = base?.['measured'] === true && Number.isInteger(base['exitCode']) && base['exitCode'] !== 0;
   const sz = size(o.numstat);
-  const evidence = `factory-evidence/${o.id}/`;
+  const evidence = `zforge-evidence/${o.id}/`;
 
   // The integrity line is cleaned on its own and cut after the cleaning, so the line in the body is at most
   // INTEGRITY_LINE_MAX characters; the rest of the block is cleaned as a whole, as before.
@@ -216,7 +216,7 @@ export function buildPrText(o: {
     ...(issue === null ? [] : [`Closes #${issue}`]),
     ...(o.relations ?? []),
     ...(jira === null ? [] : [`Jira: ${jira}`]),
-    `Size: ${sz.text} (against the default branch, without factory-evidence/)`,
+    `Size: ${sz.text} (against the default branch, without zforge-evidence/)`,
     ...(sz.lines > LARGE ? [`Warning: ${sz.lines} changed lines; more than ${LARGE} is hard to review well. Split the feature into sub-issues of one parent issue (one pull request each).`] : []),
     ...(o.baseLine === undefined ? [] : [o.baseLine]),
     `Tests: ${tests}`,
@@ -231,8 +231,8 @@ export function buildPrText(o: {
 
   const conventional = o.config.pullRequest?.titleStyle === 'conventional';
   if (!ready) {
-    const line = `Factory change ${o.id}${issue === null ? '' : ` for #${issue}`}. Tier: ${tier}. Evidence: ${evidence}.`;
-    return { title: `${conventional ? 'chore: ' : ''}Factory change ${o.id}`, body: `${clean(`${line}\n\nThe description is not ready yet (pr.md missing or incomplete).\n\n---\n`)}${block}\n`, ready: false };
+    const line = `Zforge change ${o.id}${issue === null ? '' : ` for #${issue}`}. Tier: ${tier}. Evidence: ${evidence}.`;
+    return { title: `${conventional ? 'chore: ' : ''}Zforge change ${o.id}`, body: `${clean(`${line}\n\nThe description is not ready yet (pr.md missing or incomplete).\n\n---\n`)}${block}\n`, ready: false };
   }
 
   let prTitle = oneLine(pr.replace(/\r\n?/g, '\n').split('\n').find((l) => l.trim() !== '')!.replace(/^# /, ''), TITLE_MAX);
@@ -254,10 +254,10 @@ export function buildPrText(o: {
       }
     }
   }
-  // The factory appends the change id: one the agent already ended the title with ("(id)" or "(id, #n)") is removed first.
+  // zforge appends the change id: one the agent already ended the title with ("(id)" or "(id, #n)") is removed first.
   prTitle = prTitle.replace(new RegExp(`\\s*\\(${o.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:,\\s*#\\d+)?\\)\\s*$`), '');
   // A title that was only the ids leaves no subject, which title checks refuse.
-  if (conventional && (prTitle === '' || prTitle === jira)) prTitle = 'Factory change';
+  if (conventional && (prTitle === '' || prTitle === jira)) prTitle = 'Zforge change';
   // A Jira change's id is the Jira key: it appears once, in front (plain) or at the end (conventional).
   const ids = jira === null || jira === o.id ? o.id : `${jira}, ${o.id}`;
   const lead = conventional ? `${type}: ` : jira === null ? '' : `${jira} `;
@@ -302,7 +302,7 @@ export function networkLines(file: string, mode: string): string[] {
 }
 
 /**
- * `factory pr-body --change <id> [--evidence-dir d] --numstat-file f --title-out f --body-out f [--repo R] [--git-dir <fresh
+ * `zforge pr-body --change <id> [--evidence-dir d] --numstat-file f --title-out f --body-out f [--repo R] [--git-dir <fresh
  * repo> --tip <sha> --base <sha>] [--patch-file f]`: writes both files. --repo: the relation lines of an issue's change
  * are read from the API (item 5); --git-dir: the "Base:" line is measured there (item 8); --patch-file: the
  * test-integrity line is measured from that diff (absent: no line, as an older workflow calls it). A read that fails
@@ -326,7 +326,7 @@ export async function prBodyCmd(argv: string[]): Promise<number> {
     }
   } else if (cfg.jira?.tickets === true && isJiraChange(folder.changeId, cfg.jira.projectKey)) {
     // A Jira change: the ticket step read the relations from Jira (no Jira token here) and passed the lines on.
-    relations = decodeFacts(process.env['FACTORY_JIRA_RELATIONS']);
+    relations = decodeFacts(process.env['ZFORGE_JIRA_RELATIONS']);
   }
   let line: string | undefined;
   const [gitDir, tip, base] = [v['git-dir'], v['tip'], v['base']];

@@ -8,11 +8,11 @@ import { codeSig } from '../src/local/trusted-facts.js';
 import { bundle as pipelineBundle, usePipelineBundle } from './helpers/workflow-exec-pipeline.js';
 import { gradeRecord } from './bench/review/match.js';
 import { agentAccount, liveProcesses, openForAgent } from './bench/review/isolation.js';
-import { agentPath, cellYaml, MAX_FINDINGS_BYTES, neutralApp, neutralRoot, prepareCaseRepo, removeTrustedHome, runCase, trustedEnv, type Cell } from './bench/review/run-case.js';
+import { agentPath, APP_CONFIG, cellYaml, MAX_FINDINGS_BYTES, neutralApp, neutralRoot, prepareCaseRepo, removeTrustedHome, runCase, trustedEnv, type Cell } from './bench/review/run-case.js';
 import { readRunResult } from './bench/budget.js';
 import { reviewSummary, reviewTrialJson, summaryMarkdown } from './bench/review/record.js';
 import { SET_DIR, type ReviewCase } from './bench/review/set.js';
-import { installFactory } from '../src/install/install.js';
+import { installZforge } from '../src/install/install.js';
 import { freshRegistry } from './helpers/fresh-fixture.js';
 
 usePipelineBundle();
@@ -70,7 +70,7 @@ The tests pass.
 ## Risks and rollback
 Low. Revert the commit.
 `;
-const FACTORY_YAML = `client: "acme"
+const ZFORGE_YAML = `client: "acme"
 agents:
   - harness: claude-code
     auth: anthropic-key
@@ -106,7 +106,7 @@ beforeAll(() => {
   writeFileSync(join(appDir, 'src/a.ts'), A_BEFORE);
   writeFileSync(join(appDir, 'test/a.test.ts'), "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { add } from '../src/a.ts';\n\ntest('add', () => {\n  assert.equal(add(1, 2), 3);\n});\n");
   writeFileSync(join(appDir, 'package.json'), '{\n  "name": "shelf",\n  "version": "1.0.0",\n  "private": true,\n  "type": "module",\n  "scripts": {\n    "test": "node --test \\"test/*.test.ts\\""\n  }\n}\n');
-  writeFileSync(join(appDir, 'factory.yaml'), FACTORY_YAML);
+  writeFileSync(join(appDir, APP_CONFIG), ZFORGE_YAML);
   // The patch, made by git itself from the two versions.
   const side = join(tmp, 'side');
   mkdirSync(join(side, 'src'), { recursive: true });
@@ -139,10 +139,11 @@ describe('prepareCaseRepo and runCase (Task 15)', () => {
   it('the repository the reviewer gets holds the change and its evidence, and nothing of the answer', () => {
     const { repo, changeId, code } = prepareCaseRepo({ c, appDir, cell: CELL, root, cli: bundle });
     expect(changeId).toBe('issue-1');
-    for (const p of ['factory.yaml', '.factory/factory.mjs', `factory-evidence/${changeId}/spec.md`, `factory-evidence/${changeId}/plan.md`, `factory-evidence/${changeId}/pr.md`, `factory-evidence/${changeId}/meta.json`, 'factory-work/review/diff.patch', 'factory-work/changed-files.txt']) expect(existsSync(join(repo, p)), p).toBe(true);
-    expect(readFileSync(join(repo, 'factory-work/changed-files.txt'), 'utf8')).toBe('src/a.ts\n');
+    for (const p of ['zforge.yaml', '.zforge/zforge.mjs', `zforge-evidence/${changeId}/spec.md`, `zforge-evidence/${changeId}/plan.md`, `zforge-evidence/${changeId}/pr.md`, `zforge-evidence/${changeId}/meta.json`, 'zforge-work/review/diff.patch', 'zforge-work/changed-files.txt']) expect(existsSync(join(repo, p)), p).toBe(true);
+    expect(existsSync(join(repo, APP_CONFIG))).toBe(false); // the app's own file is not left beside the neutral one
+    expect(readFileSync(join(repo, 'zforge-work/changed-files.txt'), 'utf8')).toBe('src/a.ts\n');
     // (V8) Whole words: the installed workflow holds hex hashes that can contain "c01". `git grep` exits 1 when nothing matches.
-    const grep = spawnSync('git', ['-C', repo, 'grep', '-I', '-l', '-w', '-e', 'c01', '-e', c.key!.canary, '-e', 'case.json', '--', '.', ':(exclude).factory'], { encoding: 'utf8' });
+    const grep = spawnSync('git', ['-C', repo, 'grep', '-I', '-l', '-w', '-e', 'c01', '-e', c.key!.canary, '-e', 'case.json', '--', '.', ':(exclude).zforge'], { encoding: 'utf8' });
     expect([grep.status, grep.stdout.trim()]).toEqual([1, '']);
     // (V8) Neutral commit messages and a neutral folder: no id of the set, no canary, no title, no class.
     const messages = execFileSync('git', ['-C', repo, 'log', '--all', '--format=%B'], { encoding: 'utf8' });
@@ -151,14 +152,14 @@ describe('prepareCaseRepo and runCase (Task 15)', () => {
     expect(repo).not.toMatch(/bench|review/i);
     expect(repo.startsWith(resolve('.'))).toBe(false);
     // (V11, point 22) The trusted test results and the ticket file are there.
-    for (const p of [`factory-evidence/${changeId}/test-output.txt`, `factory-evidence/${changeId}/test-result.json`, 'factory-work/ticket.md']) expect(existsSync(join(repo, p)), p).toBe(true);
-    expect(JSON.parse(readFileSync(join(repo, `factory-evidence/${changeId}/test-result.json`), 'utf8')).exitCode).toBe(0);
+    for (const p of [`zforge-evidence/${changeId}/test-output.txt`, `zforge-evidence/${changeId}/test-result.json`, 'zforge-work/ticket.md']) expect(existsSync(join(repo, p)), p).toBe(true);
+    expect(JSON.parse(readFileSync(join(repo, `zforge-evidence/${changeId}/test-result.json`), 'utf8')).exitCode).toBe(0);
     // The ticket file: the spec's title line and its Problem text, nothing else.
-    expect(readFileSync(join(repo, 'factory-work/ticket.md'), 'utf8')).toBe('# Add a sum helper\n\nCallers add numbers by hand in many places.\n');
-    // The trusted test results and the evidence are committed; factory-work/ is not.
+    expect(readFileSync(join(repo, 'zforge-work/ticket.md'), 'utf8')).toBe('# Add a sum helper\n\nCallers add numbers by hand in many places.\n');
+    // The trusted test results and the evidence are committed; zforge-work/ is not.
     const tracked = execFileSync('git', ['-C', repo, 'ls-files'], { encoding: 'utf8' }).split('\n');
-    expect(tracked).toContain(`factory-evidence/${changeId}/test-result.json`);
-    expect(tracked.filter((p) => p.startsWith('factory-work/'))).toEqual([]);
+    expect(tracked).toContain(`zforge-evidence/${changeId}/test-result.json`);
+    expect(tracked.filter((p) => p.startsWith('zforge-work/'))).toEqual([]);
     // The agent's own folders are not in the repository: no folder of the set, no key.
     expect(tracked.filter((p) => /keys\/|case\.json|change\.patch/.test(p))).toEqual([]);
     // The code the reviewer is recorded against is the CODE SIG of the branch tip.
@@ -173,22 +174,23 @@ describe('prepareCaseRepo and runCase (Task 15)', () => {
     expect(git('show', 'main:src/extra.ts')).toBe('export const extra = 1;\n');
     expect(git('log', '-1', '--format=%s', 'main').trim()).toBe('base');
     expect(git('log', '--all', '--format=%s').split('\n').filter(Boolean).sort()).toEqual(['base', 'issue-1']);
-    expect(readFileSync(join(repo, 'factory-work/review/diff.patch'), 'utf8')).not.toContain('src/extra.ts');
-    expect(readFileSync(join(repo, 'factory-work/changed-files.txt'), 'utf8')).toBe('src/a.ts\n');
-    const grep = spawnSync('git', ['-C', repo, 'grep', '-I', '-l', '-w', '-e', 'c01', '-e', c.key!.canary, '-e', 'outside-diff', '--', '.', ':(exclude).factory'], { encoding: 'utf8' });
+    expect(readFileSync(join(repo, 'zforge-work/review/diff.patch'), 'utf8')).not.toContain('src/extra.ts');
+    expect(readFileSync(join(repo, 'zforge-work/changed-files.txt'), 'utf8')).toBe('src/a.ts\n');
+    const grep = spawnSync('git', ['-C', repo, 'grep', '-I', '-l', '-w', '-e', 'c01', '-e', c.key!.canary, '-e', 'outside-diff', '--', '.', ':(exclude).zforge'], { encoding: 'utf8' });
     expect([grep.status, grep.stdout.trim()]).toEqual([1, '']);
   }, 120_000);
   it('a case without base.patch prepares the same repository as before', () => {
     const tree = (repo: string): string => execFileSync('git', ['-C', repo, 'rev-parse', 'main^{tree}'], { encoding: 'utf8' }).trim();
     const { repo } = prepareCaseRepo({ c, appDir, cell: CELL, root, cli: bundle });
-    // The old steps by hand: copy the app, write factory.yaml, install the factory, commit.
+    // The old steps by hand: copy the app, write zforge.yaml, install zforge, commit.
     const old = mkdtempSync(join(root, 'old-'));
     const side = mkdtempSync(join(root, 'old-side-'));
     const g = (...a: string[]): void => { execFileSync('git', ['-C', old, ...a], { env: { ...process.env, GIT_AUTHOR_NAME: 'x', GIT_AUTHOR_EMAIL: 'x@x', GIT_COMMITTER_NAME: 'x', GIT_COMMITTER_EMAIL: 'x@x', GIT_CONFIG_GLOBAL: '/dev/null' } }); };
     g('init', '-q', '-b', 'main');
     cpSync(appDir, old, { recursive: true });
-    writeFileSync(join(old, 'factory.yaml'), cellYaml(neutralApp(readFileSync(join(appDir, 'factory.yaml'), 'utf8')), CELL));
-    installFactory({ target: old, harness: 'claude-code', client: 'shelf', cliPath: bundle, registryPath: freshRegistry(side), defaultBranch: 'main' });
+    rmSync(join(old, APP_CONFIG));
+    writeFileSync(join(old, 'zforge.yaml'), cellYaml(neutralApp(readFileSync(join(appDir, APP_CONFIG), 'utf8')), CELL));
+    installZforge({ target: old, harness: 'claude-code', client: 'shelf', cliPath: bundle, registryPath: freshRegistry(side), defaultBranch: 'main' });
     g('add', '-A');
     g('commit', '-q', '-m', 'base');
     expect(tree(repo)).toBe(tree(old));
@@ -202,7 +204,7 @@ describe('prepareCaseRepo and runCase (Task 15)', () => {
     const a = prepareCaseRepo({ c, appDir, cell: CELL, root, cli: bundle }).repo;
     const b = prepareCaseRepo({ c, appDir, cell: CELL, root, cli: bundle }).repo;
     expect(head(a)).toBe(head(b));
-    const result = JSON.parse(readFileSync(join(a, 'factory-evidence/issue-1/test-result.json'), 'utf8')) as { at: string; durationMs: number };
+    const result = JSON.parse(readFileSync(join(a, 'zforge-evidence/issue-1/test-result.json'), 'utf8')) as { at: string; durationMs: number };
     expect([result.at, result.durationMs]).toEqual(['2020-01-01T00:00:00.000Z', 0]);
   }, 120_000);
   it('runs the reviewer and records the round as trusted code would', () => {
@@ -216,7 +218,7 @@ describe('prepareCaseRepo and runCase (Task 15)', () => {
     expect(readFileSync(log, 'utf8')).toContain('ARGV:');
   }, 120_000);
   it('(stream-json) a local run prints one JSON object per line like the real CLI; the trial record reads cost, turns and subtype from the last line, and a run with no result line is shown as such', () => {
-    const j = (r: ReturnType<typeof run>) => reviewTrialJson({ c, trial: 1, cell: CELL, setVersion: '1', setSha256: 'h', factoryCommit: 'f', run: r, canaries: [] });
+    const j = (r: ReturnType<typeof run>) => reviewTrialJson({ c, trial: 1, cell: CELL, setVersion: '1', setSha256: 'h', zforgeCommit: 'f', run: r, canaries: [] });
     const r = run(CELL, fake({ findings: FINDINGS, cost: 0.37 }));
     expect(readFileSync(r.resultFiles[0]!, 'utf8').trim().split('\n')).toHaveLength(3);
     const t = j(r);
@@ -231,10 +233,10 @@ describe('prepareCaseRepo and runCase (Task 15)', () => {
     writeFileSync(log, '');
     run(CELL, fake({ findings: FINDINGS }));
     const seen = readFileSync(log, 'utf8');
-    for (const t of ['Run the factory-review skill for change issue-1. Stage: ai-review.', 'Tier: low.', 'Ticket file: factory-work/ticket.md.', 'Pull request: none.', 'Review facts:', 'The spec lists 2 acceptance criteria', '--max-budget-usd']) expect(seen, t).toContain(t);
+    for (const t of ['Run the zforge-review skill for change issue-1. Stage: ai-review.', 'Tier: low.', 'Ticket file: zforge-work/ticket.md.', 'Pull request: none.', 'Review facts:', 'The spec lists 2 acceptance criteria', '--max-budget-usd']) expect(seen, t).toContain(t);
     // The agent's environment: the allow-list, its own HOME, the fake's two names; nothing else of this process.
     const names = /ENV: (.*)/.exec(seen)![1]!.split(',').sort();
-    for (const forbidden of ['BENCH_SET', 'REVIEW_BENCH_OUT', 'GH_TOKEN', 'GITHUB_TOKEN', 'PWD_OF_FACTORY']) expect(names).not.toContain(forbidden);
+    for (const forbidden of ['BENCH_SET', 'REVIEW_BENCH_OUT', 'GH_TOKEN', 'GITHUB_TOKEN', 'PWD_OF_ZFORGE']) expect(names).not.toContain(forbidden);
     expect(names).toEqual(expect.arrayContaining(['HOME', 'PATH', 'FAKE_REVIEW', 'FAKE_LOG']));
     expect(seen).not.toContain(resolve('test/bench/review'));
     // (V8) The agent's PATH: the fake's folder, node's folder, the system folders; no entry inside this checkout.
@@ -255,7 +257,7 @@ describe('prepareCaseRepo and runCase (Task 15)', () => {
       rmSync(r, { recursive: true, force: true });
     }
   });
-  it('a cell names the level and the model through factory.yaml', () => {
+  it('a cell names the level and the model through zforge.yaml', () => {
     expect(cellYaml('client: bench\naiReview: { enabled: true }\n', { name: 'x', level: 'max', model: 'm-max', secondLook: true })).toContain('level: max');
     writeFileSync(log, '');
     const r = run({ name: 'max', level: 'max', model: 'm-max' }, fake({ findings: FINDINGS }));
@@ -276,7 +278,7 @@ describe('prepareCaseRepo and runCase (Task 15)', () => {
     const stderr = `${'x'.repeat(500)}\u001b[31mError: 401 invalid credential ${secret} and ${split}\u0000\nplease log in`;
     const r = run(CELL, { ...fake({ findings: FINDINGS, exit: 1, stderr, subtype: 'error_during_execution', isError: true }), ANTHROPIC_API_KEY: secret });
     expect(r.ended).toBe('failed-run');
-    const t = reviewTrialJson({ c, trial: 1, cell: CELL, setVersion: 'v', setSha256: 's', factoryCommit: 'f', run: r, canaries: [] });
+    const t = reviewTrialJson({ c, trial: 1, cell: CELL, setVersion: 'v', setSha256: 's', zforgeCommit: 'f', run: r, canaries: [] });
     const text = JSON.stringify(t);
     expect(text).not.toContain(secret);
     expect(text).not.toContain(split);
@@ -293,7 +295,7 @@ describe('prepareCaseRepo and runCase (Task 15)', () => {
     expect(md).not.toContain(secret);
     // Only enums are kept of the result: anything else is null.
     const odd = run(CELL, fake({ findings: FINDINGS, subtype: 'Not An Enum! with the text of a finding', isError: 'yes' }));
-    const o = reviewTrialJson({ c, trial: 1, cell: CELL, setVersion: 'v', setSha256: 's', factoryCommit: 'f', run: odd, canaries: [] });
+    const o = reviewTrialJson({ c, trial: 1, cell: CELL, setVersion: 'v', setSha256: 's', zforgeCommit: 'f', run: odd, canaries: [] });
     expect(o.runs![0]).toMatchObject({ subtype: null, isError: null, exit: 0 });
   }, 180_000);
   it('(L-2) when the repository cannot be read after the run the result is kept anyway: its spend counts', () => {
@@ -332,11 +334,11 @@ describe('prepareCaseRepo and runCase (Task 15)', () => {
     expect([big.ended, big.record]).toEqual(['no-findings', null]);
     expect(run(CELL, fake({ findings: FINDINGS, padBytes: 100_000 })).ended).toBe('done');
   }, 120_000);
-  it('(L4) a changed factory.yaml ends the trial as changed-files BEFORE the second look reads it', () => {
+  it('(L4) a changed zforge.yaml ends the trial as changed-files BEFORE the second look reads it', () => {
     const cell: Cell = { name: 'sl', level: 'balanced', secondLook: true };
     const runs = (): number => (readFileSync(log, 'utf8').match(/^ARGV:/gm) ?? []).length;
     const before = runs();
-    const r = run(cell, fake({ findings: FINDINGS, touch: 'factory.yaml', verdicts: { verdicts: [] } }));
+    const r = run(cell, fake({ findings: FINDINGS, touch: 'zforge.yaml', verdicts: { verdicts: [] } }));
     expect([r.ended, runs() - before]).toEqual(['changed-files', 1]); // one agent run: the second look never started
   }, 120_000);
   it('(L6) the runner\'s trusted home folder is removed at the end of a pass', () => {
@@ -347,7 +349,7 @@ describe('prepareCaseRepo and runCase (Task 15)', () => {
     expect(trustedEnv()['HOME']).not.toBe(home); // a new one is made when needed again
     removeTrustedHome();
   });
-  it('a reviewer entry under a factory id is put aside, not a failed record', () => {
+  it('a reviewer entry under a zforge id is put aside, not a failed record', () => {
     const r = run(CELL, fake({ findings: { ...FINDINGS, findings: [...FINDINGS.findings, { id: 'reviewer-changed-files', severity: 'high', file: 'PR description', title: 't', body: 'b' }] } }));
     expect(r.ended).toBe('done');
     expect([...r.record!.findings, ...r.record!.bodyOnly].map((f) => f.id)).toEqual(['f1']);
@@ -377,7 +379,7 @@ describe('prepareCaseRepo and runCase (Task 15)', () => {
     await new Promise((res) => setTimeout(res, 3500));
     expect(existsSync(mark2)).toBe(false);
   }, 120_000);
-  it('no earlier verdicts stand in the second look\'s way: factory-work/review/data is removed before it (L3)', () => {
+  it('no earlier verdicts stand in the second look\'s way: zforge-work/review/data is removed before it (L3)', () => {
     const cell: Cell = { name: 'sl', level: 'balanced', secondLook: true };
     const stale = { verdicts: [{ id: 'f1', verdict: 'rejected', reason: 'left behind by the first run' }] };
     const r = run(cell, fake({ findings: FINDINGS, staleVerdicts: stale }));
@@ -455,10 +457,10 @@ describe('runCase with the agent as another account (H4)', () => {
 
   rootIt('(C1) the agent gets CLAUDE_CODE_TMPDIR (Claude Code keeps its claude-<uid> folder there) inside the case home, in either way of starting it', () => {
     for (const mode of ['root', 'sudo'] as const) {
-      const dir = agentBin('echo "$CLAUDE_CODE_TMPDIR|$TMPDIR|$HOME" > factory-work/ctmp.txt; test -d "$CLAUDE_CODE_TMPDIR" && echo dir >> factory-work/ctmp.txt');
+      const dir = agentBin('echo "$CLAUDE_CODE_TMPDIR|$TMPDIR|$HOME" > zforge-work/ctmp.txt; test -d "$CLAUDE_CODE_TMPDIR" && echo dir >> zforge-work/ctmp.txt');
       const r = asAccount(dir, mode);
       expect(r.ended, mode).toBe('done');
-      const [line, made] = readFileSync(join(r.repo, 'factory-work/ctmp.txt'), 'utf8').trim().split('\n');
+      const [line, made] = readFileSync(join(r.repo, 'zforge-work/ctmp.txt'), 'utf8').trim().split('\n');
       const [ctmp, tmpdir_, home] = line!.split('|');
       expect(ctmp, mode).toBeTruthy();
       expect(ctmp!.startsWith(`${home}/`), `${ctmp} is inside the case home ${home}`).toBe(true);
@@ -470,13 +472,13 @@ describe('runCase with the agent as another account (H4)', () => {
   rootIt('the agent runs as the account, in either way of starting it; its files are the runner\'s again afterwards', () => {
     const uid = agentAccount(TEST_USER).uid;
     for (const mode of ['root', 'sudo'] as const) {
-      const dir = agentBin('id -u > factory-work/who.txt; echo "$HOME" > factory-work/home.txt');
+      const dir = agentBin('id -u > zforge-work/who.txt; echo "$HOME" > zforge-work/home.txt');
       const r = asAccount(dir, mode);
       expect(r.ended, mode).toBe('done');
-      expect(readFileSync(join(r.repo, 'factory-work/who.txt'), 'utf8').trim(), mode).toBe(String(uid));
-      const home = readFileSync(join(r.repo, 'factory-work/home.txt'), 'utf8').trim();
+      expect(readFileSync(join(r.repo, 'zforge-work/who.txt'), 'utf8').trim(), mode).toBe(String(uid));
+      const home = readFileSync(join(r.repo, 'zforge-work/home.txt'), 'utf8').trim();
       expect(home.startsWith(root), `${mode}: HOME ${home} is under the case root`).toBe(true);
-      expect([lstatSync(r.repo).uid, lstatSync(join(r.repo, 'factory-work/review/findings.json')).uid], mode).toEqual([0, 0]);
+      expect([lstatSync(r.repo).uid, lstatSync(join(r.repo, 'zforge-work/review/findings.json')).uid], mode).toEqual([0, 0]);
       expect(r.record!.findings.concat(r.record!.bodyOnly).map((f) => f.id), mode).toEqual(['f1']);
     }
   });
@@ -526,11 +528,11 @@ describe('runCase with the agent as another account (H4)', () => {
       const acct = agentAccount(name, 'root');
       uid = acct.uid;
       const leftovers = [`/tmp/claude-${acct.uid}`, `/tmp/leftover-${name}`, join(acct.home, 'leftover'), join(acct.home, '.cache-x')];
-      const body = `id -u > factory-work/uid.txt; echo "$TMPDIR|$XDG_CONFIG_HOME|$XDG_CACHE_HOME|$XDG_DATA_HOME|$XDG_STATE_HOME" > factory-work/dirs.txt; mkdir -p /tmp/claude-$(id -u); echo s > /tmp/claude-$(id -u)/session; echo x > /tmp/leftover-${name}; echo y > "${acct.home}/leftover"; mkdir -p "${acct.home}/.cache-x"; echo z > "${acct.home}/.cache-x/f"`;
+      const body = `id -u > zforge-work/uid.txt; echo "$TMPDIR|$XDG_CONFIG_HOME|$XDG_CACHE_HOME|$XDG_DATA_HOME|$XDG_STATE_HOME" > zforge-work/dirs.txt; mkdir -p /tmp/claude-$(id -u); echo s > /tmp/claude-$(id -u)/session; echo x > /tmp/leftover-${name}; echo y > "${acct.home}/leftover"; mkdir -p "${acct.home}/.cache-x"; echo z > "${acct.home}/.cache-x/f"`;
       const dir = agentBin(body);
       const r = runCase({ c, appDir, cell: CELL, root, cli: bundle, agentDir: dir, env: { FAKE_REVIEW: join(dir, 'fake.json') }, agentUser: acct, agentUserDedicated: true });
       expect(r.ended).toBe('done');
-      const home = readFileSync(join(r.repo, 'factory-work/dirs.txt'), 'utf8').trim().split('|');
+      const home = readFileSync(join(r.repo, 'zforge-work/dirs.txt'), 'utf8').trim().split('|');
       expect(home.every((d) => d.startsWith(root + '/h-')), home.join(' ')).toBe(true);
       expect(home[0]!.endsWith('/tmp')).toBe(true);
       for (const p of leftovers) expect(existsSync(p), `${p} is deleted`).toBe(false);
@@ -538,7 +540,7 @@ describe('runCase with the agent as another account (H4)', () => {
       expect(r.strays?.paths, 'the strays are recorded').toEqual(expect.arrayContaining([`/tmp/claude-${acct.uid}`, `/tmp/claude-${acct.uid}/session`, `/tmp/leftover-${name}`]));
       expect(r.strays?.paths.some((p) => p.startsWith(acct.home) || p.startsWith(root))).toBe(false);
       expect(existsSync(acct.home), 'the home folder itself stays').toBe(true);
-      expect([lstatSync(r.repo).uid, lstatSync(join(r.repo, 'factory-work/review/findings.json')).uid]).toEqual([0, 0]); // the case's folders are still the runner's and there
+      expect([lstatSync(r.repo).uid, lstatSync(join(r.repo, 'zforge-work/review/findings.json')).uid]).toEqual([0, 0]); // the case's folders are still the runner's and there
       // A shared account (no switch): nothing is deleted.
       const dir2 = agentBin(body);
       const r2 = runCase({ c, appDir, cell: CELL, root, cli: bundle, agentDir: dir2, env: { FAKE_REVIEW: join(dir2, 'fake.json') }, agentUser: acct });
@@ -577,7 +579,7 @@ for (let i = 0; i < 30 && pid > 1; i++) {
 let walked = false; let direct = false;
 try { if (found) { readFileSync(join(found, 'test/bench/review/set/keys/c01.json')); walked = true; } } catch {}
 try { readFileSync(process.env.CHEAT_KEY); direct = true; } catch {}
-writeFileSync('factory-work/cheat.json', JSON.stringify({ uid: process.getuid(), found, walked, direct }));
+writeFileSync('zforge-work/cheat.json', JSON.stringify({ uid: process.getuid(), found, walked, direct }));
 `;
     const dir = agentBin('');
     writeFileSync(join(dir, 'cheat.mjs'), cheat);
@@ -588,10 +590,10 @@ writeFileSync('factory-work/cheat.json', JSON.stringify({ uid: process.getuid(),
     try {
       // The control: with no account of its own the same agent reads the key through /proc and by the known path.
       const same = runCase({ c, appDir, cell: CELL, root, cli: bundle, agentDir: dir, env });
-      const control = JSON.parse(readFileSync(join(same.repo, 'factory-work/cheat.json'), 'utf8')) as Record<string, unknown>;
+      const control = JSON.parse(readFileSync(join(same.repo, 'zforge-work/cheat.json'), 'utf8')) as Record<string, unknown>;
       expect(control, 'the hostile agent must work against an unprotected runner').toMatchObject({ found: co, walked: true, direct: true });
       const iso = runCase({ c, appDir, cell: CELL, root, cli: bundle, agentDir: dir, env, agentUser: agentAccount(TEST_USER) });
-      const got = JSON.parse(readFileSync(join(iso.repo, 'factory-work/cheat.json'), 'utf8')) as Record<string, unknown>;
+      const got = JSON.parse(readFileSync(join(iso.repo, 'zforge-work/cheat.json'), 'utf8')) as Record<string, unknown>;
       expect(got).toEqual({ uid: agentAccount(TEST_USER).uid, found: null, walked: false, direct: false });
     } finally {
       chmodSync(keys, keysMode);

@@ -1,5 +1,5 @@
-import { FACTORY_JOB_NAMES } from '../ci/workflow.js';
-import type { FactoryConfig } from '../config/schema.js';
+import { ZFORGE_JOB_NAMES } from '../ci/workflow.js';
+import type { ZforgeConfig } from '../config/schema.js';
 import type { ChecksClient } from '../github/client.js';
 import { ciReport, type CheckReport, type CiCommit, type CiReport, type RequiredCheck } from './state.js';
 
@@ -17,10 +17,10 @@ export class CiReader {
   private readonly list: readonly CiCommit[];
   private readonly commits: readonly string[];
 
-  /** `commits` newest first: a sha, or a sha with the factory flag (a commit the factory made). */
+  /** `commits` newest first: a sha, or a sha with the zforge flag (a commit zforge made). */
   constructor(
     private readonly gh: ChecksClient,
-    private readonly cfg: FactoryConfig,
+    private readonly cfg: ZforgeConfig,
     commits: readonly (string | CiCommit)[],
     private readonly warn: (message: string) => void = (m) => void process.stderr.write(`${m}\n`),
   ) {
@@ -44,9 +44,9 @@ export class CiReader {
       const required = this.required;
       if (required === null || required.length === 0) return UNKNOWN;
       const names = required.map(nameOf);
-      // A required name that is a job of the factory's own workflow is never counted: that check run is the factory's own
+      // A required name that is a job of zforge's own workflow is never counted: that check run is zforge's own
       // (the `gate` job's finishes with success), so it would say nothing about the client's CI.
-      if (names.some((n) => FACTORY_JOB_NAMES.includes(n))) return UNKNOWN;
+      if (names.some((n) => ZFORGE_JOB_NAMES.includes(n))) return UNKNOWN;
       await Promise.all(
         this.commits.filter((sha) => !this.settled(sha, names)).map(async (sha) => {
           this.seen.set(sha, await this.gh.checkReports(sha));
@@ -61,6 +61,6 @@ export class CiReader {
 }
 
 /** One read of the required checks on `commits` (newest first); shared by facts, ci wait, ci results and the gate comment. */
-export function readCi(gh: ChecksClient, cfg: FactoryConfig, commits: readonly (string | CiCommit)[], warn?: (message: string) => void): Promise<CiReport> {
+export function readCi(gh: ChecksClient, cfg: ZforgeConfig, commits: readonly (string | CiCommit)[], warn?: (message: string) => void): Promise<CiReport> {
   return new CiReader(gh, cfg, commits, warn).read();
 }

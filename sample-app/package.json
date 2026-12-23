@@ -1,7 +1,7 @@
 {
   "name": "sample-app",
   "version": "1.0.0",
-  "description": "Small in-memory todo API used as the factory's Phase 1 acceptance target",
+  "description": "Small in-memory todo API used as zforge's Phase 1 acceptance target",
   "private": true,
   "type": "module",
   "scripts": {

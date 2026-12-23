@@ -1,4 +1,4 @@
-import type { FactoryConfig, Gate, Tier } from '../config/schema.js';
+import type { ZforgeConfig, Gate, Tier } from '../config/schema.js';
 import { CI_FIX_ROUNDS, type CiState } from '../checks/state.js';
 
 export interface Approval {
@@ -18,7 +18,7 @@ export interface RunFacts {
   specUpdatedAt?: string;
   planUpdatedAt?: string;
   /**
-   * ISO time the ticket's title or body (as snapshotted at the spec, Factory-Ticket-Sig) was found changed: the issue's
+   * ISO time the ticket's title or body (as snapshotted at the spec, Zforge-Ticket-Sig) was found changed: the issue's
    * updatedAt. A spec approval must be later than it, as for a redraft of the spec.
    */
   ticketChangedAt?: string;
@@ -65,24 +65,24 @@ export interface AiReviewFacts {
   /** The latest ai-fix run on the reviewed code changed no code and wrote no replies: waiting for a person, not fixing again. */
   fixNoop: boolean;
   /**
-   * A person with write access commented `/factory` after the latest record (and after the last fix that changed
+   * A person with write access commented `/zforge` after the latest record (and after the last fix that changed
    * nothing): at a pause it asks for one more fix (or, see reviewerOwed and rerunReviewOnResume, one more review);
    * elsewhere it changes nothing.
    */
   resumeRequested: boolean;
-  /** The no-progress pause fired on the record history since the latest `/factory` resume. */
+  /** The no-progress pause fired on the record history since the latest `/zforge` resume. */
   paused: boolean;
-  /** A person with write access added factory:ai-review-override after the latest record, which is for the tip's code. */
+  /** A person with write access added zforge:ai-review-override after the latest record, which is for the tip's code. */
   overridden: boolean;
   /**
    * The latest record is for the tip's code, not green, and its only blocking findings are the reviewer's own omissions
-   * (findings-dropped, criteria-unverified): a person decides, and a person's /factory runs the reviewer again.
+   * (findings-dropped, criteria-unverified): a person decides, and a person's /zforge runs the reviewer again.
    * Optional: absent counts as false (the old rule).
    */
   reviewerOwed?: boolean;
   /**
-   * What blocks is a start finding (with reviewer-owed ones at most): the app could not be tried, so a person's /factory
-   * runs the reviewer again. Holds at a pause (no progress, or fixNoop) and just after the `/factory` that ends it.
+   * What blocks is a start finding (with reviewer-owed ones at most): the app could not be tried, so a person's /zforge
+   * runs the reviewer again. Holds at a pause (no progress, or fixNoop) and just after the `/zforge` that ends it.
    * Optional: absent counts as false.
    */
   rerunReviewOnResume?: boolean;
@@ -109,7 +109,7 @@ export const STAGES = [
 ] as const;
 export type Stage = (typeof STAGES)[number];
 
-export function requiredGates(config: FactoryConfig, tier: Tier): Gate[] {
+export function requiredGates(config: ZforgeConfig, tier: Tier): Gate[] {
   return [...config.gates[tier]];
 }
 
@@ -150,12 +150,12 @@ export function nextStage(
     // Every decision answered and nothing else open: only a new round can turn it green (never an ai-fix).
     if (!ai.reviewedCode || ai.repliesNewer || ai.onlyAnsweredDecisions) return 'ai-review';
     // Only the reviewer's own omissions open: the builder cannot fix them, so never an ai-fix. A person decides, and a
-    // person's /factory runs the reviewer again on the same code.
+    // person's /zforge runs the reviewer again on the same code.
     if (ai.reviewerOwed === true) return ai.resumeRequested ? 'ai-review' : 'await-ai-review-help';
     // The app could not be tried and the person has removed the cause: only a new round can close the start finding.
     if (ai.rerunReviewOnResume === true && ai.resumeRequested) return 'ai-review';
     // No progress, or a fix that did nothing: a person decides (never another ai-fix on its own, never a restart). A
-    // person's /factory there asks for one more builder attempt at the open findings.
+    // person's /zforge there asks for one more builder attempt at the open findings.
     if (ai.paused || ai.fixNoop) return ai.resumeRequested ? 'ai-fix' : 'await-ai-review-help';
     return ai.onlyDecisionsOpen ? 'await-decision' : 'ai-fix';
   }

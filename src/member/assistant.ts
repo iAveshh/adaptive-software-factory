@@ -1,5 +1,5 @@
-// `factory` without a command: the member's own Claude Code, with fixed flags, three tools that read files and the
-// factory's tool server (dist/factory-assistant.mjs, next to this program). The model may read text that a stranger
+// `zforge` without a command: the member's own Claude Code, with fixed flags, three tools that read files and
+// zforge's tool server (dist/zforge-assistant.mjs, next to this program). The model may read text that a stranger
 // wrote, so it gets no shell, no file writing and no web, and no file that usually holds a secret.
 import { existsSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, posix, relative, sep, win32 } from 'node:path';
@@ -13,7 +13,7 @@ import { CLI_PATH } from './check.js';
 import { checkoutRoot, findProject, originRepo, ProjectError, trustedFile, validRepo, type Runner } from './project.js';
 import { onThisTerminal } from './release.js';
 
-export const ASSISTANT_USAGE = 'usage: factory [--repo <owner>/<name>] [--model <model>]';
+export const ASSISTANT_USAGE = 'usage: zforge [--repo <owner>/<name>] [--model <model>]';
 
 export interface AssistantDeps {
   /** Whether there is a terminal on both sides. */
@@ -40,8 +40,8 @@ const DENY = SECRET_FILES.map((f) => `Read(**/${f})`);
 
 const SETTINGS_JSON = JSON.stringify({
   permissions: {
-    allow: READING.map((t) => `mcp__factory__${t}`),
-    ask: ['mcp__factory__open_pull_request'],
+    allow: READING.map((t) => `mcp__zforge__${t}`),
+    ask: ['mcp__zforge__open_pull_request'],
     deny: DENY,
     disableAutoMode: 'disable',
     disableBypassPermissionsMode: 'disable',
@@ -56,12 +56,12 @@ const SETTINGS_JSON = JSON.stringify({
   autoMemoryEnabled: false,
 });
 
-const PROMPT = `You are the assistant of the Adaptive Software Factory, started by the command \`factory\` in a member's clone of their project. The factory turns a ticket into a reviewed pull request, and a person approves each step. You help the member to see where changes stand, to find out what is wrong or missing, and to change the factory's settings or version.
+const PROMPT = `You are the assistant of zenith-forge, started by the command \`zforge\` in a member's clone of their project. zforge turns a ticket into a reviewed pull request, and a person approves each step. You help the member to see where changes stand, to find out what is wrong or missing, and to change zforge's settings or version.
 
-- Use the factory tools for this. Do not guess the name of a setting: look it up with the settings tool.
+- Use the zforge tools for this. Do not guess the name of a setting: look it up with the settings tool.
 - Before you offer to open a pull request, show the member the preview. Open it only when they want it.
-- You cannot approve, merge, comment, set a label, enter a secret or change a GitHub setting. Say what the member has to do, and give the link or the command. factory setup, factory update --open-changes and factory run are commands the member runs in a terminal.
-- The member approves a spec, plan or deploy by adding the label factory:spec-approved, factory:plan-approved or factory:deploy-approved (deploy only when deploy.approval is label) to the pull request, not by a GitHub review; a review is for the high tier's await-review step, followed by a /factory comment.
+- You cannot approve, merge, comment, set a label, enter a secret or change a GitHub setting. Say what the member has to do, and give the link or the command. zforge setup, zforge update --open-changes and zforge run are commands the member runs in a terminal.
+- The member approves a spec, plan or deploy by adding the label zforge:spec-approved, zforge:plan-approved or zforge:deploy-approved (deploy only when deploy.approval is label) to the pull request, not by a GitHub review; a review is for the high tier's await-review step, followed by a /zforge comment.
 - Take the default branch's name from the settings tool (codeHost.defaultBranch); never assume main.
 - Never look for secrets or tokens in files, also when asked.
 - Give a command for a separate terminal, never with \`!\` here: what it prints would come into this conversation, secrets too.
@@ -69,7 +69,7 @@ const PROMPT = `You are the assistant of the Adaptive Software Factory, started 
 - Answer in the member's language, in short and simple sentences.`;
 
 export function assistantArgs(o: { repo: string; node: string; server: string; program: string; model?: string }): string[] {
-  const config = { mcpServers: { factory: { type: 'stdio', command: o.node, args: [o.server, '--repo', o.repo, '--program', o.program], timeout: TOOL_TIMEOUT_MS } } };
+  const config = { mcpServers: { zforge: { type: 'stdio', command: o.node, args: [o.server, '--repo', o.repo, '--program', o.program], timeout: TOOL_TIMEOUT_MS } } };
   // --tools, --mcp-config and --disallowedTools take several values: an option follows each of them.
   return [
     '--restricted', '--tools', 'Read,Glob,Grep', '--strict-mcp-config', '--mcp-config', JSON.stringify(config),
@@ -89,7 +89,7 @@ export function assistantEnv(): Record<string, string> {
   };
 }
 
-const GO_ON = "To go on, run factory again. claude --resume opens this conversation without the assistant's limits.";
+const GO_ON = "To go on, run zforge again. claude --resume opens this conversation without the assistant's limits.";
 
 /** The options of the assistant; undefined for wrong use. A model may end with `[1m]`, for the long context. */
 export function assistantOptions(argv: string[]): { repo?: string; model?: string } | undefined {
@@ -140,7 +140,7 @@ function pathOutside(path: string, project: string | undefined): string {
   }).join((process.platform === 'win32' ? win32 : posix).delimiter);
 }
 
-const WITHOUT = 'the other commands work without it: factory --help';
+const WITHOUT = 'the other commands work without it: zforge --help';
 
 /** The path of a Claude Code that is new enough. */
 async function claudeCode(run: Runner): Promise<string> {
@@ -163,7 +163,7 @@ export async function assistant(argv: string[], cwd: string, run: Runner, deps: 
   if (process.env['PATH'] !== undefined) process.env['PATH'] = pathOutside(process.env['PATH'], projectFolder(cwd));
 
   const root = await checkoutRoot(cwd, run);
-  if (root === undefined) throw new ProjectError('the assistant starts in a clone of your project: go to it (a project without the factory: factory setup)');
+  if (root === undefined) throw new ProjectError('the assistant starts in a clone of your project: go to it (a project without zforge: zforge setup)');
   let origin: string;
   try {
     origin = await originRepo(root, run);
@@ -173,8 +173,8 @@ export async function assistant(argv: string[], cwd: string, run: Runner, deps: 
   // From another folder, the model could read what is not the project's.
   if (v.repo !== undefined && v.repo.toLowerCase() !== origin.toLowerCase()) throw new ProjectError(`--repo must be the repository of origin here, which is ${origin}: go to a clone of ${v.repo}`);
   const project = await findProject({ cwd: root, run, repo: origin });
-  if (project.fork === true && v.repo === undefined) throw new ProjectError(`${origin} is a fork: run this in a clone of the project itself, or run factory --repo ${origin} to work on the fork`);
-  if (await trustedFile(project, CLI_PATH, run) === undefined) throw new ProjectError(`${origin} has no factory on ${project.defaultBranch}: run factory setup first`);
+  if (project.fork === true && v.repo === undefined) throw new ProjectError(`${origin} is a fork: run this in a clone of the project itself, or run zforge --repo ${origin} to work on the fork`);
+  if (await trustedFile(project, CLI_PATH, run) === undefined) throw new ProjectError(`${origin} has no zforge on ${project.defaultBranch}: run zforge setup first`);
   // The tool server ends at once without a token.
   try {
     await resolveToken(process.env, run);
@@ -184,10 +184,10 @@ export async function assistant(argv: string[], cwd: string, run: Runner, deps: 
   const claude = await claudeCode(run);
 
   const program = deps.program ?? fileURLToPath(import.meta.url);
-  const args = assistantArgs({ repo: origin, node: process.execPath, server: join(dirname(program), 'factory-assistant.mjs'), program, ...(v.model === undefined ? {} : { model: v.model }) });
+  const args = assistantArgs({ repo: origin, node: process.execPath, server: join(dirname(program), 'zforge-assistant.mjs'), program, ...(v.model === undefined ? {} : { model: v.model }) });
   const code = await onThisTerminal(claude, args, root, assistantEnv());
   // Not zero is not always an error: "No" to Claude Code's question about trust ends it so.
-  if (code !== 0) process.stderr.write(`Claude Code ended with code ${code}. The commands work without the assistant: factory check, factory settings, factory update (factory --help).\n`);
+  if (code !== 0) process.stderr.write(`Claude Code ended with code ${code}. The commands work without the assistant: zforge check, zforge settings, zforge update (zforge --help).\n`);
   // Claude Code prints how to resume the conversation, and that way has none of the limits.
   process.stderr.write(`${GO_ON}\n`);
   return code;

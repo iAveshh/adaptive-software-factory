@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadConfig } from '../config/load.js';
-import type { FactoryConfig, Tier } from '../config/schema.js';
+import type { ZforgeConfig, Tier } from '../config/schema.js';
 import type { EvidenceFolder } from '../evidence/folder.js';
 
 export class UsageError extends Error {
@@ -41,7 +41,7 @@ export function parse(argv: string[], options: OptSpec): Record<string, string |
   }
 }
 
-/** As parse, for a command that takes at most one positional argument (`factory run <change-id>`). */
+/** As parse, for a command that takes at most one positional argument (`zforge run <change-id>`). */
 export function parseWithPositional(argv: string[], options: OptSpec): { values: Record<string, string | boolean | undefined>; positional: string | undefined } {
   try {
     const { values, positionals } = parseArgs({
@@ -89,13 +89,13 @@ export function csv(v: unknown): string[] {
   return typeof v === 'string' ? v.split(',').map((s) => s.trim()).filter(Boolean) : [];
 }
 
-export function config(values: Record<string, unknown>): FactoryConfig {
-  return loadConfig(typeof values['config'] === 'string' ? values['config'] : './factory.yaml');
+export function config(values: Record<string, unknown>): ZforgeConfig {
+  return loadConfig(typeof values['config'] === 'string' ? values['config'] : './zforge.yaml');
 }
 
 export function folderFor(values: Record<string, unknown>): EvidenceFolder {
   const changeId = parseChangeId(required(values, 'change'));
-  const base = typeof values['evidence-dir'] === 'string' ? values['evidence-dir'] : 'factory-evidence';
+  const base = typeof values['evidence-dir'] === 'string' ? values['evidence-dir'] : 'zforge-evidence';
   return { root: resolve(base, changeId), changeId };
 }
 

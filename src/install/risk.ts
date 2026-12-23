@@ -23,7 +23,7 @@ export function highRiskPaths(files: readonly string[]): string[] {
     return SKIPPED.has(name) || (SKIPPED_AT_TOP.has(name) && packages.has(parts.slice(0, i).join('/')));
   };
   for (const file of files) {
-    if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(file)) continue; // a pattern is one line of factory.yaml
+    if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(file)) continue; // a pattern is one line of zforge.yaml
     const parts = file.split('/').slice(0, -1);
     const lower = parts.map((p) => p.toLowerCase());
     // Rails: db/migrate.

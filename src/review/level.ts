@@ -1,6 +1,6 @@
-import type { FactoryConfig, Tier } from '../config/schema.js';
+import type { ZforgeConfig, Tier } from '../config/schema.js';
 
-type Ai = FactoryConfig['aiReview'];
+type Ai = ZforgeConfig['aiReview'];
 
 export type ReviewLevel = 'low' | 'balanced' | 'max';
 export const REVIEW_LEVELS: readonly ReviewLevel[] = ['low', 'balanced', 'max'];
@@ -8,12 +8,12 @@ export const REVIEW_LEVELS: readonly ReviewLevel[] = ['low', 'balanced', 'max'];
 /** The second look's agent run may spend at most this much (USD). */
 export const SECOND_LOOK_BUDGET_USD = 5;
 
-/** True when factory.yaml sets `aiReview.levelByTier` (also when empty). */
+/** True when zforge.yaml sets `aiReview.levelByTier` (also when empty). */
 export function tierLevelInUse(ai: Ai): boolean {
   return ai.levelByTier !== undefined;
 }
 
-/** True when factory.yaml sets `aiReview.level`, `aiReview.levels` or `aiReview.levelByTier`. */
+/** True when zforge.yaml sets `aiReview.level`, `aiReview.levels` or `aiReview.levelByTier`. */
 export function levelsInUse(ai: Ai): boolean {
   return ai.level !== undefined || ai.levels !== undefined || tierLevelInUse(ai);
 }
@@ -34,16 +34,16 @@ export function secondLookLevel(ai: Ai, tier?: Tier): ReviewLevel {
 }
 
 /**
- * The model a run of `stage` gets from factory.yaml: for `ai-review` and `second-look` the model of its review level
+ * The model a run of `stage` gets from zforge.yaml: for `ai-review` and `second-look` the model of its review level
  * (else `aiReview.model`), else the harness's agent entry's. Undefined: no model is passed.
  */
-export function runModel(cfg: FactoryConfig, harness: string, stage: string, tier?: Tier): string | undefined {
+export function runModel(cfg: ZforgeConfig, harness: string, stage: string, tier?: Tier): string | undefined {
   const level = stage === 'ai-review' ? reviewLevel(cfg.aiReview, tier) : stage === 'second-look' ? secondLookLevel(cfg.aiReview, tier) : undefined;
   return (level === undefined ? undefined : levelModel(cfg.aiReview, level)) ?? cfg.agents?.find((a) => a.harness === harness)?.model;
 }
 
-/** As `runModel`, for a member's `factory run` without `--model`: `localModel` comes before the agent entry's. */
-export function localRunModel(cfg: FactoryConfig, harness: string, stage: string, tier?: Tier): string | undefined {
+/** As `runModel`, for a member's `zforge run` without `--model`: `localModel` comes before the agent entry's. */
+export function localRunModel(cfg: ZforgeConfig, harness: string, stage: string, tier?: Tier): string | undefined {
   const level = stage === 'ai-review' ? reviewLevel(cfg.aiReview, tier) : stage === 'second-look' ? secondLookLevel(cfg.aiReview, tier) : undefined;
   return (level === undefined ? undefined : levelModel(cfg.aiReview, level)) ?? cfg.localModel ?? cfg.agents.find((a) => a.harness === harness)?.model;
 }

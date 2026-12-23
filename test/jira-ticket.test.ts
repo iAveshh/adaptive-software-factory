@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { factoryConfigSchema, type FactoryConfig } from '../src/config/schema.js';
+import { zforgeConfigSchema, type ZforgeConfig } from '../src/config/schema.js';
 import { changedComment, changeSummary, parseSnapshot, recordHasParent, recordStartedBy, snapshotRecord, ticketFile, TICKET_HEADER, DESCRIPTION_LINE, ticketSig } from '../src/github/ticket.js';
 import { jiraClient } from '../src/jira/client.js';
 import { jiraFromEnv, missingSections, postJiraOnce, readJiraTicket } from '../src/jira/ticket.js';
 import { fakeJira, jiraIssueBody } from './helpers/fake-jira.js';
 
-const cfg = (people: Record<string, string> = {}): FactoryConfig =>
-  factoryConfigSchema.parse({
+const cfg = (people: Record<string, string> = {}): ZforgeConfig =>
+  zforgeConfigSchema.parse({
     client: 'c', harness: 'claude-code',
     stack: { language: 'ts', testCommand: 'npm test' },
     codeHost: { kind: 'github', defaultBranch: 'main' },
@@ -25,7 +25,7 @@ function setup(o: { description?: unknown; labels?: string[]; comments?: unknown
   const fj = fakeJira({
     'GET /issue/ABC-12': { status: 200, body: jiraIssueBody({ key: 'ABC-12', description: o.description ?? GOOD, ...(o.labels ? { labels: o.labels } : {}), ...(o.assignee ? { assignee: o.assignee } : {}), ...(o.reporter ? { reporter: o.reporter } : {}) }) },
     'GET /issue/ABC-12/comment': { status: 200, body: { comments: o.comments ?? [] } },
-    'GET /myself': { status: 200, body: { accountId: o.me ?? 'factory-acc', displayName: 'Factory' } },
+    'GET /myself': { status: 200, body: { accountId: o.me ?? 'zforge-acc', displayName: 'Zforge' } },
     'POST /issue/ABC-12/comment': { status: 201, body: { id: '99' } },
   });
   const client = jiraClient({ site: 'acme.atlassian.net', email: 'f@acme.example', token: 't', projectKey: 'ABC', fetch: fj.fetch, sleep: async () => undefined });
@@ -55,7 +55,7 @@ describe('Jira ticket', () => {
     expect(t.parts.issue!.author).toBe('a Jira user');
   });
 
-  it('stops without the factory label, or without Problem and Desired outcome', async () => {
+  it('stops without the zforge label, or without Problem and Desired outcome', async () => {
     const un = setup({ labels: ['other'], comments: [comment('1', 'acc-w', 'x', '2026-12-19T09:00:00.000+0000')] });
     const a = await readJiraTicket(un.client, cfg({ 'acc-w': 'writer' }), 'ABC-12', writers(['writer']));
     expect(a.stop?.kind).toBe('unmarked');
@@ -124,13 +124,13 @@ describe('Jira ticket', () => {
     expect(parseSnapshot(JSON.stringify({ ...s, key: 'abc-3' }))).toBeNull();
   });
 
-  it('posts a stop comment once per first line, by the factory account', async () => {
+  it('posts a stop comment once per first line, by the zforge account', async () => {
     const fresh = setup();
-    expect(await postJiraOnce(fresh.client, 'ABC-12', 'Factory stopped: x\nmore')).toBe(true);
-    const seen = setup({ comments: [comment('5', 'factory-acc', 'Factory stopped: x', '2026-12-19T09:00:00.000+0000')] });
-    expect(await postJiraOnce(seen.client, 'ABC-12', 'Factory stopped: x\nother')).toBe(false);
-    const other = setup({ comments: [comment('5', 'someone', 'Factory stopped: x', '2026-12-19T09:00:00.000+0000')] });
-    expect(await postJiraOnce(other.client, 'ABC-12', 'Factory stopped: x')).toBe(true);
+    expect(await postJiraOnce(fresh.client, 'ABC-12', 'Zforge stopped: x\nmore')).toBe(true);
+    const seen = setup({ comments: [comment('5', 'zforge-acc', 'Zforge stopped: x', '2026-12-19T09:00:00.000+0000')] });
+    expect(await postJiraOnce(seen.client, 'ABC-12', 'Zforge stopped: x\nother')).toBe(false);
+    const other = setup({ comments: [comment('5', 'someone', 'Zforge stopped: x', '2026-12-19T09:00:00.000+0000')] });
+    expect(await postJiraOnce(other.client, 'ABC-12', 'Zforge stopped: x')).toBe(true);
   });
 
   it('jiraFromEnv needs tickets on, a token and an e-mail', () => {

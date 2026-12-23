@@ -69,7 +69,7 @@ export function makeWinTools(run: WinExec = exec, env: NodeJS.ProcessEnv = proce
     if (r.error !== undefined || r.status !== 0) throw new Error(`${file} failed (${r.error?.message ?? `exit ${r.status}`})`);
     return r.stdout;
   };
-  // A PSModulePath from PowerShell 7 (the shell factory was started in) can stop Windows PowerShell loading Get-CimInstance.
+  // A PSModulePath from PowerShell 7 (the shell zforge was started in) can stop Windows PowerShell loading Get-CimInstance.
   const psEnv = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(env).filter(([name]) => name.toLowerCase() !== 'psmodulepath'));
   return {
     selfPid: process.pid,
@@ -122,7 +122,7 @@ export function releaseChild(child: { stdout?: { destroy(): unknown } | null; st
 }
 
 export interface AppContext {
-  /** The folder the app was started in. Processes are matched by folder only when it is a `factory run` folder. */
+  /** The folder the app was started in. Processes are matched by folder only when it is a `zforge run` folder. */
   cwd?: string;
   /** The app's ready URL (already checked to be local). */
   ready?: string;
@@ -139,11 +139,11 @@ const ROUND_PAUSE_MS = 500;
 const normal = (s: string): string => s.replace(/[\\/]+/g, '/').toLowerCase();
 
 /**
- * The `factory run` folder names a process names, in its command line or its program path: whole path segments, whatever
+ * The `zforge run` folder names a process names, in its command line or its program path: whole path segments, whatever
  * is before them (a long or 8.3 path, /c/..., /tmp/..., a file URL). The name ends in a random part, so it is unique.
  */
 function runFolders(p: WinProcess): string[] {
-  return [p.commandLine, p.executablePath].flatMap((s) => [...normal(s).matchAll(/\/(factory-run-[^/"'\s;,:()|&<>?#\]]+)/g)].map((m) => m[1]!));
+  return [p.commandLine, p.executablePath].flatMap((s) => [...normal(s).matchAll(/\/(zforge-run-[^/"'\s;,:()|&<>?#\]]+)/g)].map((m) => m[1]!));
 }
 
 /** The process or one of its ancestors names a run folder other than `own`. */
@@ -189,7 +189,7 @@ function ownChain(procs: WinProcess[], tools: WinTools): Set<number> {
 }
 
 /**
- * Stops the app `factory` started: the started process and its descendants (unless it has exited), and, because Git Bash
+ * Stops the app `zforge` started: the started process and its descendants (unless it has exited), and, because Git Bash
  * can leave the real app in a tree whose parent is already gone, every process made since the start that names the run
  * folder or listens on the ready port, and their descendants. The trees are found in the process list by creation time
  * and killed one pid at a time; `taskkill /T` is used on the started pid only when the list cannot be read. A process
@@ -210,7 +210,7 @@ export function stopWindowsApp(startedPid: number, ctx: AppContext, tools: WinTo
     const started = ctx.exited?.() === true ? undefined : startedPid;
     const { cwd, startedAt } = ctx;
     const last = cwd === undefined ? '' : normal(cwd).replace(/\/$/, '').split('/').pop()!;
-    const folder = last.startsWith('factory-run-') ? last : undefined;
+    const folder = last.startsWith('zforge-run-') ? last : undefined;
     const search = startedAt !== undefined && (folder !== undefined || port !== undefined);
     if (started === undefined && !search) return null;
     /** Every process found so far, by pid and creation time; `end` is when it was gone, at the latest. */

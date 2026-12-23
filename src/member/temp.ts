@@ -47,7 +47,7 @@ export async function withoutInterrupt<T>(f: () => Promise<T>): Promise<T> {
 }
 
 /** `unhook` leaves the signals to the caller; `remove` removes the folder too. */
-export function tempFolder(prefix = 'factory-member-'): { dir: string; unhook(): void; remove(): void } {
+export function tempFolder(prefix = 'zforge-member-'): { dir: string; unhook(): void; remove(): void } {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   const clean = (): void => rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   const unhook = atStop(clean);

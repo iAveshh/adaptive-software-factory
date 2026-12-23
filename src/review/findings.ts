@@ -193,7 +193,7 @@ export function fingerprint(f: Finding): string {
 export const RANK: Record<Severity, number> = { high: 0, decision: 1, medium: 2, low: 3 };
 
 /**
- * The status the factory gives a finding; the agent's own status is a claim, never taken as is. `severity` is the held
+ * The status zforge gives a finding; the agent's own status is a claim, never taken as is. `severity` is the held
  * one. A finding not in the previous round is open. A carried one may be marked fixed, except that an open high or
  * medium about a file stays open unless the code changed since the previous round. Accepted stays only on a low the
  * builder replied to. "About a file": not on the PR description, or moved there from a file outside the change.
@@ -367,7 +367,7 @@ export function validateFindings(
 }
 
 /**
- * Sets the factory-computed finding `id` in a round. Any entry with `id` is removed first. `open` given: it is added to
+ * Sets the zforge-computed finding `id` in a round. Any entry with `id` is removed first. `open` given: it is added to
  * `bodyOnly`. `open` null: an earlier open one in `previous` is added as fixed (without a line); otherwise nothing is.
  * `v` is not changed.
  */
@@ -388,7 +388,7 @@ export function applyDroppedFinding<T extends { findings: Finding[]; bodyOnly: F
   const n = o.dropped === 1 ? '1 finding' : `${o.dropped} findings`;
   const open: Finding = {
     id: DROPPED_ID, severity: 'high', file: PR_DESCRIPTION, title: 'Findings from the reviewer could not be read',
-    body: `${n} from the reviewer could not be read (an invalid id or severity, an empty title, a repeated id, or more than 50 findings) and ${o.dropped === 1 ? 'was' : 'were'} left out, so this round is not green. The next review round clears this when every finding can be read. A person can add the label factory:ai-review-override to accept the review as it is.`,
+    body: `${n} from the reviewer could not be read (an invalid id or severity, an empty title, a repeated id, or more than 50 findings) and ${o.dropped === 1 ? 'was' : 'were'} left out, so this round is not green. The next review round clears this when every finding can be read. A person can add the label zforge:ai-review-override to accept the review as it is.`,
     status: 'open',
   };
   return withTrustedFinding(v, o.previous, o.dropped > 0 ? open : null, DROPPED_ID);

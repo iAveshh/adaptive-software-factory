@@ -1,18 +1,18 @@
 import { extractCost } from '../evidence/cost.js';
 import type { CiAuth, HarnessAdapter, HeadlessOpts, InstallFile } from './types.js';
 
-/** Fixed path convention for the factory CLI inside a client repo (built in a later task). */
-export const FACTORY_CLI = 'node .factory/factory.mjs';
+/** Fixed path convention for the zforge CLI inside a client repo (built in a later task). */
+export const ZFORGE_CLI = 'node .zforge/zforge.mjs';
 
 /**
- * The ONLY factory CLI subcommands the agent may call (A5). Everything else (deploy, install, cost record, run-tests,
+ * The ONLY zforge CLI subcommands the agent may call (A5). Everything else (deploy, install, cost record, run-tests,
  * evidence init/raise-tier, facts, next-stage, classify, third-party, hook, validate-config) is trusted workflow code.
  */
 export const AGENT_CLI_SUBCOMMANDS = ['evidence write', 'evidence verify', 'checkpoint record', 'checkpoint check'] as const;
 
 /**
  * UNVERIFIED(cc-npm-pkg): the npm package `@anthropic-ai/claude-code` and this version were confirmed with `npm view` on
- * 2026-12-21. The review bench installed and ran it on a GitHub runner (run 50905271348); the rendered factory workflow
+ * 2026-12-21. The review bench installed and ran it on a GitHub runner (run 50905271348); the rendered zforge workflow
  * has not been seen to do so yet (runbook row 0.ii).
  * Why this version: 2.1.354 is the first release whose changelog and binary list Sonnet 5.6 (`claude-sonnet-5-6`).
  */
@@ -55,7 +55,7 @@ const BASE_ALLOWED = [
   'Bash(git branch *)', 'Bash(git push origin HEAD)',
   'Bash(gh pr create *)', 'Bash(gh pr view *)', 'Bash(gh pr checks *)',
   'Bash(gh pr comment *)', 'Bash(gh pr edit *)',
-  ...AGENT_CLI_SUBCOMMANDS.map((s) => `Bash(${FACTORY_CLI} ${s} *)`),
+  ...AGENT_CLI_SUBCOMMANDS.map((s) => `Bash(${ZFORGE_CLI} ${s} *)`),
 ];
 /**
  * Deny rules, VERIFIED syntax (https://code.claude.com/docs/en/permissions.md and cli-reference.md, retrieved
@@ -67,8 +67,8 @@ const BASE_ALLOWED = [
  * remains the backstop.
  */
 const DENIED = [
-  'Edit(.git/**)', 'Edit(./.claude/**)', 'Edit(./.factory/**)', 'Edit(./factory-packs/**)', 'Edit(./.github/workflows/**)',
-  'Edit(./factory.yaml)', 'Edit(./CODEOWNERS)', 'Edit(./.github/CODEOWNERS)',
+  'Edit(.git/**)', 'Edit(./.claude/**)', 'Edit(./.zforge/**)', 'Edit(./zforge-packs/**)', 'Edit(./.github/workflows/**)',
+  'Edit(./zforge.yaml)', 'Edit(./CODEOWNERS)', 'Edit(./.github/CODEOWNERS)',
   'Edit(./.npmrc)', 'Edit(./.gitattributes)', 'Edit(./.gitmodules)',
   'Edit(~/.gitconfig)', 'Edit(~/.config/git/**)', 'Edit(~/.npmrc)',
   'Edit(~/.config/gh/**)', 'Edit(~/.config/npm/**)', 'Edit(~/.bashrc)', 'Edit(~/.profile)', 'Edit(~/.bash_profile)', 'Edit(~/.zshrc)',
@@ -76,7 +76,7 @@ const DENIED = [
   // `git show/diff/log --output=<path>` writes arbitrary files past the Edit rules. A mid-pattern `*` in a Bash rule
   // is documented; it blocked `git show --output` on 2.1.319 (0.iv). The workflow guard is the backstop.
   'Bash(git show *--output*)', 'Bash(git diff *--output*)', 'Bash(git log *--output*)',
-  // The factory comments as the same bot: the agent adds comments and never changes or removes one.
+  // zforge comments as the same bot: the agent adds comments and never changes or removes one.
   'Bash(gh pr comment *--edit-last*)', 'Bash(gh pr comment *--delete-last*)',
   // Parity with the Copilot deny list: history rewriting, branch deletion/renaming and branch creation. Deny is
   // evaluated before allow, so these do not conflict with the `Bash(git branch *)`, `git commit *`, `git checkout *`
@@ -100,15 +100,15 @@ export function reviewerHost(host: string): string {
 }
 
 /** The only places the reviewer writes: its output, and the e2e folder the screenshot command writes to. */
-export const REVIEW_DIR = 'factory-work/review';
-export const E2E_DIR = 'factory-work/e2e';
+export const REVIEW_DIR = 'zforge-work/review';
+export const E2E_DIR = 'zforge-work/e2e';
 /** The reviewer's output files in REVIEW_DIR. */
 export const REVIEW_OUTPUT_FILES = ['findings.json', 'e2e.md', 'e2e.json'] as const;
 /** The request body file the skill names (in REVIEW_DIR); Copilot can allow only named files. */
 export const REVIEW_REQUEST_FILE = 'data/request.json';
 
 /**
- * The factory CLI subcommands the AI REVIEWER may call: its only access to the app the factory started. They pin every
+ * The zforge CLI subcommands the AI REVIEWER may call: its only access to the app zforge started. They pin every
  * request to the `aiReview.e2e.ready` origin. Not part of AGENT_CLI_SUBCOMMANDS: the builder's allowance does not change.
  */
 export const REVIEWER_CLI_SUBCOMMANDS = ['review http', 'review screenshot'] as const;
@@ -117,26 +117,26 @@ export const REVIEWER_CLI_SUBCOMMANDS = ['review http', 'review screenshot'] as 
 export const REVIEWER_DENIED_COMMANDS = ['curl', 'wget', 'nc', 'ncat', 'ssh', 'scp', 'rsync', 'npx', 'playwright', 'npm', 'python', 'python3'];
 
 /**
- * The AI reviewer's allowance (stage ai-review): read tools, writes to its output files, `factory-work/review/data/`
+ * The AI reviewer's allowance (stage ai-review): read tools, writes to its output files, `zforge-work/review/data/`
  * (request bodies) and E2E_DIR only, and the two reviewer CLI wrappers (no raw curl or browser: a prefix rule cannot
  * hold them to one host). No git at all: `git diff*` would also match `git difftool -x <cmd>` (any command) and
- * `git diff --no-index` reads any file; the factory writes the diff to `factory-work/review/diff.patch` instead.
+ * `git diff --no-index` reads any file; zforge writes the diff to `zforge-work/review/diff.patch` instead.
  * `dontAsk` refuses everything else; the deny list repeats the dangerous parts in case of a broader rule. The builder's
  * lists above are not used. `host` and `browser` are validated here but give no extra rule: the wrappers read the
- * origin from the protected factory.yaml themselves.
+ * origin from the protected zforge.yaml themselves.
  */
 function reviewerRules(r: NonNullable<HeadlessOpts['reviewer']>): { allowed: string[]; denied: string[] } {
   if (r.host !== undefined) reviewerHost(r.host);
   const allowed = [
     'Read', 'Glob', 'Grep',
     ...[...REVIEW_OUTPUT_FILES.map((f) => `${REVIEW_DIR}/${f}`), `${REVIEW_DIR}/data/**`, `${E2E_DIR}/**`].flatMap((p) => [`Edit(./${p})`, `Write(./${p})`]),
-    ...REVIEWER_CLI_SUBCOMMANDS.map((c) => `Bash(${FACTORY_CLI} ${c} *)`),
+    ...REVIEWER_CLI_SUBCOMMANDS.map((c) => `Bash(${ZFORGE_CLI} ${c} *)`),
   ];
   const denied = [
     ...DENIED,
     'Bash(git *)', 'Bash(git)', 'Bash(git push*)', 'Bash(git difftool*)', 'Bash(git * --no-index*)', 'Bash(git * --ext-diff*)',
     'Bash(gh *)', 'WebFetch',
-    // Shell operators inside an allowed command: a redirect could overwrite trusted code (`> .factory/factory.mjs`), a
+    // Shell operators inside an allowed command: a redirect could overwrite trusted code (`> .zforge/zforge.mjs`), a
     // pipe, list, background or substitution could run another command. Mid-pattern `*` as in the --output rules above;
     // UNVERIFIED(cc-operator-deny) that these match as intended. A newline cannot be expressed here.
     'Bash(*>*)', 'Bash(*<*)', 'Bash(*|*)', 'Bash(*;*)', 'Bash(*&*)', 'Bash(*`*)', 'Bash(*$(*)', 'Bash(*$*)', 'WebSearch', ...REVIEWER_DENIED_COMMANDS.map((c) => `Bash(${c} *)`),
@@ -175,8 +175,8 @@ export const claudeCodeAdapter: HarnessAdapter = {
   },
 
   headless(prompt, opts) {
-    // A local run: no push (the factory pushes) and no gh at all. gh would act with the member's own login, which can
-    // add approval labels; the ticket is in factory-work/ticket.md and the factory reads GitHub itself.
+    // A local run: no push (zforge pushes) and no gh at all. gh would act with the member's own login, which can
+    // add approval labels; the ticket is in zforge-work/ticket.md and zforge reads GitHub itself.
     let allowed: string[];
     let denied: string[];
     if (opts.reviewer) {
@@ -254,11 +254,11 @@ export const claudeCodeAdapter: HarnessAdapter = {
     const settings: Record<string, unknown> = {
       hooks: {
         // No hook `timeout` (its unit is seconds: 0.viii on 2.1.319): the default is long enough for both.
-        Stop: [{ hooks: [{ type: 'command', command: `${FACTORY_CLI} hook stop` }] }],
+        Stop: [{ hooks: [{ type: 'command', command: `${ZFORGE_CLI} hook stop` }] }],
         PreToolUse: [
           {
             matcher: 'Bash',
-            hooks: [{ type: 'command', if: `Bash(${FACTORY_CLI} deploy *)`, command: `${FACTORY_CLI} hook pre-deploy` }],
+            hooks: [{ type: 'command', if: `Bash(${ZFORGE_CLI} deploy *)`, command: `${ZFORGE_CLI} hook pre-deploy` }],
           },
         ],
       },

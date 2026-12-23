@@ -56,7 +56,7 @@ function box() {
   const mounts = join(dir, 'mounts');
   for (const f of [log, chownLog, mounts]) writeFileSync(f, '');
   // The prelude reads the repository it runs in.
-  const git = spawnSync('bash', ['-c', 'git init -q --bare -b main origin.git && git init -q -b main && git remote add origin "$PWD/origin.git" && mkdir .factory && echo x > .factory/factory.mjs && echo x > factory.yaml && git add .factory factory.yaml && git -c user.email=a@b -c user.name=n commit -q -m init && git push -q origin main && git fetch -q origin'], { cwd: dir, encoding: 'utf8' });
+  const git = spawnSync('bash', ['-c', 'git init -q --bare -b main origin.git && git init -q -b main && git remote add origin "$PWD/origin.git" && mkdir .zforge && echo x > .zforge/zforge.mjs && echo x > zforge.yaml && git add .zforge zforge.yaml && git -c user.email=a@b -c user.name=n commit -q -m init && git push -q origin main && git fetch -q origin'], { cwd: dir, encoding: 'utf8' });
   if (git.status !== 0) throw new Error(git.stderr);
   const dirs = (...names: string[]): void => { for (const n of names) mkdirSync(join(fs, n), { recursive: true }); };
   const file = (name: string, mode: number): void => { writeFileSync(join(fs, name), 'x\n'); chmodSync(join(fs, name), mode); };
@@ -84,8 +84,8 @@ echo LOCKED
       cwd: dir, encoding: 'utf8',
       env: {
         PATH: '/usr/bin:/bin', HOME: join(dir, 'home'), RUNNER_TEMP: rt, SUDO_LOG: log, CHOWN_LOG: chownLog,
-        FACTORY_GH: '/usr/bin/true', FACTORY_GIT: '/usr/bin/git', FACTORY_NODE: '/usr/bin/true', FACTORY_TOOL_SUMS: sum,
-        FACTORY_TRUSTED_PATH: `${fakes}:/usr/bin:/bin`, DEFAULT_BRANCH: 'main', FACTORY_CHANGE_ID: 'issue-1', GITHUB_REPOSITORY: 'o/r', ...env,
+        ZFORGE_GH: '/usr/bin/true', ZFORGE_GIT: '/usr/bin/git', ZFORGE_NODE: '/usr/bin/true', ZFORGE_TOOL_SUMS: sum,
+        ZFORGE_TRUSTED_PATH: `${fakes}:/usr/bin:/bin`, DEFAULT_BRANCH: 'main', ZFORGE_CHANGE_ID: 'issue-1', GITHUB_REPOSITORY: 'o/r', ...env,
       },
     });
     return { status: r.status, out: r.stdout + r.stderr };
@@ -116,8 +116,8 @@ describe('net_lock_tools', () => {
     expect(b.mode('cache/bin/node')).toBe(0o775);
     expect(b.mode('var/crash')).toBe(0o1775);
     // Both accounts are asked.
-    expect(b.log()).toContain('-u factory-code --');
-    expect(b.log()).toContain('-u factory-agent --');
+    expect(b.log()).toContain('-u zforge-code --');
+    expect(b.log()).toContain('-u zforge-agent --');
   });
 
   it('leaves the skipped places, the account homes and the work tree alone', () => {
@@ -126,15 +126,15 @@ describe('net_lock_tools', () => {
     b.file('tmp/x/f', 0o666);
     b.file('work/src/a', 0o666);
     b.file('other/f', 0o666);
-    mkdirSync(join(b.rt, 'home-factory-code'));
-    chmodSync(join(b.rt, 'home-factory-code'), 0o777);
+    mkdirSync(join(b.rt, 'home-zforge-code'));
+    chmodSync(join(b.rt, 'home-zforge-code'), 0o777);
     b.chmod(0o1777, 'tmp');
     const r = b.run({}, `NET_LOCK_ROOTS=("${b.fs}" "${b.rt}")`);
     expect(r.status, r.out.slice(-3000)).toBe(0);
     expect(b.mode('tmp/x/f')).toBe(0o666);
     expect(b.mode('tmp')).toBe(0o1777);
     expect(b.mode('work/src/a')).toBe(0o666);
-    expect(statSync(join(b.rt, 'home-factory-code')).mode & 0o777).toBe(0o777);
+    expect(statSync(join(b.rt, 'home-zforge-code')).mode & 0o777).toBe(0o777);
     expect(b.mode('other/f')).toBe(0o664);
   });
 
@@ -185,7 +185,7 @@ describe('net_lock_tools', () => {
 
   it('fails closed when an account is in another group, or the check as an account cannot run', () => {
     const b = box();
-    for (const env of [{ FAKE_GROUPS: 'factory-code docker' }, { FAKE_NO_ACCOUNT: '1' }] as NodeJS.ProcessEnv[]) {
+    for (const env of [{ FAKE_GROUPS: 'zforge-code docker' }, { FAKE_NO_ACCOUNT: '1' }] as NodeJS.ProcessEnv[]) {
       const r = b.run(env);
       expect(r.status).not.toBe(0);
       expect(r.out).not.toContain('LOCKED');
@@ -197,12 +197,12 @@ describe('net_lock_tools', () => {
     b.dirs('tmp/tools', 'work/node_modules/.bin', 'short/bin');
     symlinkSync(join(b.fs, 'tmp'), join(b.fs, 'short/into-tmp'));
     for (const entry of ['node_modules/.bin', join(b.fs, 'tmp/tools'), join(b.fs, 'tmp/not/there'), join(b.fs, 'work/node_modules/.bin'), join(b.fs, 'short/into-tmp/x')]) {
-      const r = b.run({ FACTORY_STACK_PATH: entry });
+      const r = b.run({ ZFORGE_STACK_PATH: entry });
       expect(r.status, entry).not.toBe(0);
       expect(r.out, entry).not.toContain('LOCKED');
     }
     symlinkSync('/var/tmp/planted', join(b.fs, 'short/bin/env'));
-    const r = b.run({ FACTORY_STACK_PATH: join(b.fs, 'short/bin') });
+    const r = b.run({ ZFORGE_STACK_PATH: join(b.fs, 'short/bin') });
     expect(r.status).not.toBe(0);
     expect(r.out).toContain(join(b.fs, 'short/bin/env'));
   });
@@ -211,7 +211,7 @@ describe('net_lock_tools', () => {
     const b = box();
     b.dirs('shared');
     b.chmod(0o777, 'shared');
-    const r = b.run({ FACTORY_STACK_PATH: join(b.fs, 'shared/not/there') });
+    const r = b.run({ ZFORGE_STACK_PATH: join(b.fs, 'shared/not/there') });
     expect(r.status, r.out.slice(-3000)).toBe(0);
     expect(b.mode('shared')).toBe(0o775);
     expect(existsSync(join(b.fs, 'shared/not'))).toBe(false);
@@ -220,7 +220,7 @@ describe('net_lock_tools', () => {
   it('looks at the whole machine by default, and runs in the set-up before the rules and the proxy', () => {
     const script = netSetupScript();
     expect(script).toContain('\nNET_LOCK_ROOTS=(/)\n');
-    expect(script).toContain('\nNET_LOCK_SKIP=(/proc /sys /dev /tmp /var/tmp /run /var/mail/factory-agent /var/mail/factory-code)\n');
+    expect(script).toContain('\nNET_LOCK_SKIP=(/proc /sys /dev /tmp /var/tmp /run /var/mail/zforge-agent /var/mail/zforge-code)\n');
     expect(script).toContain('\nNET_LOCK_FROM=0\n');
     expect(script).toContain('\nNET_MOUNTS=/proc/self/mounts\n');
     expect(script).toContain('\nNET_LINK_BAD=(/tmp /var/tmp /dev/shm)\n');
@@ -319,11 +319,11 @@ describe('net_lock_tools: a find that fails', () => {
     [LOOKS, 'root', DENIED, 'fail', 1],
     [LOOKS, 'root', '', 'fail', 137],
     [LOOKS, 'root', GONE, 'pass', 1],
-    [LOOKS, 'factory-code', IO, 'fail', 1],
-    [LOOKS, 'factory-agent', IO, 'fail', 1],
-    [LOOKS, 'factory-code', '', 'fail', 137],
-    [LOOKS, 'factory-code', DENIED, 'pass', 1],
-    [LOOKS, 'factory-agent', GONE, 'pass', 1],
+    [LOOKS, 'zforge-code', IO, 'fail', 1],
+    [LOOKS, 'zforge-agent', IO, 'fail', 1],
+    [LOOKS, 'zforge-code', '', 'fail', 137],
+    [LOOKS, 'zforge-code', DENIED, 'pass', 1],
+    [LOOKS, 'zforge-agent', GONE, 'pass', 1],
     ['-exec /usr/bin/getfacl', 'root', IO, 'fail', 1],
     ['-exec /usr/bin/getfacl', 'root', 'getfacl: FS/bad/disk: Input/output error', 'fail', 1],
     ['-exec /usr/bin/getfacl', 'root', 'getfacl: FS/gone: No such file or directory', 'pass', 1],
@@ -333,7 +333,7 @@ describe('net_lock_tools: a find that fails', () => {
     ['-exec /usr/bin/getfacl', 'root', "find: 'getfacl': No such file or directory", 'fail', 1],
     ['-exec /usr/bin/getfacl', 'root', 'getfacl: libacl.so.1: No such file or directory', 'fail', 1],
     [LOOKS, 'root', "find: '/gone/away': No such file or directory", 'fail', 1],
-    [LOOKS, 'factory-code', "find: '/closed': Permission denied", 'fail', 1],
+    [LOOKS, 'zforge-code', "find: '/closed': Permission denied", 'fail', 1],
     ['-maxdepth 1', 'root', "find: '/gone/away': No such file or directory", 'fail', 1],
   ];
   it.each(cases)('%s as %s saying %j: %s', (on, as, err, want, rc) => {
@@ -358,13 +358,13 @@ describe('net_lock_tools: links on the PATH', () => {
         symlinkSync('../hop', join(b.fs, 'short/bin/env'));
         symlinkSync(join(b.fs, 'tmp/planted'), join(b.fs, 'short/hop'));
       },
-      (b: ReturnType<typeof box>) => symlinkSync(join(b.rt, 'home-factory-code/env'), join(b.fs, 'short/bin/env')),
+      (b: ReturnType<typeof box>) => symlinkSync(join(b.rt, 'home-zforge-code/env'), join(b.fs, 'short/bin/env')),
       (b: ReturnType<typeof box>) => symlinkSync('../../work/env', join(b.fs, 'short/bin/env')),
     ]) {
       const b = box();
       b.dirs('short/bin', 'tmp');
       make(b);
-      const r = b.run({ FACTORY_STACK_PATH: join(b.fs, 'short/bin') });
+      const r = b.run({ ZFORGE_STACK_PATH: join(b.fs, 'short/bin') });
       expect(r.status, r.out.slice(-3000)).not.toBe(0);
       expect(r.out).toContain(join(b.fs, 'short/bin/env'));
       expect(r.out).not.toContain('LOCKED');
@@ -395,7 +395,7 @@ describe('net_lock_tools: links on the PATH', () => {
       const b = box();
       b.dirs('short/bin', 'tmp/open');
       make(b);
-      const r = b.run({ FACTORY_STACK_PATH: join(b.fs, 'short/bin') });
+      const r = b.run({ ZFORGE_STACK_PATH: join(b.fs, 'short/bin') });
       expect(r.status, r.out.slice(-3000)).not.toBe(0);
       expect(r.out).toContain(join(b.fs, 'short/bin/env'));
       expect(r.out).not.toContain('LOCKED');
@@ -407,7 +407,7 @@ describe('net_lock_tools: links on the PATH', () => {
     b.dirs('tmp/open', 'lib/bin');
     symlinkSync(join(b.fs, 'lib/bin'), join(b.fs, 'tmp/open/hop'));
     symlinkSync(join(b.fs, 'tmp/open/hop'), join(b.fs, 'lib/path'));
-    const r = b.run({ FACTORY_STACK_PATH: join(b.fs, 'lib/path') });
+    const r = b.run({ ZFORGE_STACK_PATH: join(b.fs, 'lib/path') });
     expect(r.status, r.out.slice(-3000)).not.toBe(0);
     expect(r.out).toContain(join(b.fs, 'lib/path'));
     expect(r.out).not.toContain('LOCKED');
@@ -421,7 +421,7 @@ describe('net_lock_tools: links on the PATH', () => {
     symlinkSync('../../nowhere/x', join(b.fs, 'short/bin/dangling'));
     symlinkSync('loop-b', join(b.fs, 'short/bin/loop-a'));
     symlinkSync('loop-a', join(b.fs, 'short/bin/loop-b'));
-    const r = b.run({ FACTORY_STACK_PATH: join(b.fs, 'short/bin') });
+    const r = b.run({ ZFORGE_STACK_PATH: join(b.fs, 'short/bin') });
     expect(r.status, r.out.slice(-3000)).toBe(0);
   });
 
@@ -445,7 +445,7 @@ describe('net_lock_tools: links on the PATH', () => {
       b.dirs('short/bin', 'run/lock');
       b.chmod(0o1777, 'run/lock');
       make(b);
-      const r = b.run({ FACTORY_STACK_PATH: join(b.fs, 'short/bin') });
+      const r = b.run({ ZFORGE_STACK_PATH: join(b.fs, 'short/bin') });
       expect(r.status, r.out.slice(-3000)).not.toBe(0);
       expect(r.out).toContain(join(b.fs, 'short/bin/env'));
       expect(r.out).not.toContain('LOCKED');
@@ -457,7 +457,7 @@ describe('net_lock_tools: links on the PATH', () => {
     b.dirs('short/bin', 'run/system');
     b.file('run/system/tool', 0o755);
     symlinkSync('../../run/system/tool', join(b.fs, 'short/bin/tool'));
-    const r = b.run({ FACTORY_STACK_PATH: join(b.fs, 'short/bin') });
+    const r = b.run({ ZFORGE_STACK_PATH: join(b.fs, 'short/bin') });
     expect(r.status, r.out.slice(-3000)).toBe(0);
   });
 });
@@ -465,7 +465,7 @@ describe('net_lock_tools: links on the PATH', () => {
 // bash reads an empty entry of PATH as the current directory: the work tree.
 describe('net_lock_tools: empty and relative PATH entries', () => {
   it('refuses them in the step PATH and in the trusted, stack and tool paths', () => {
-    for (const name of ['FACTORY_STACK_PATH', 'FACTORY_TOOL_DIRS']) {
+    for (const name of ['ZFORGE_STACK_PATH', 'ZFORGE_TOOL_DIRS']) {
       for (const value of [':/usr/bin', '/usr/bin:', '/usr/bin::/bin', ':']) {
         const r = box().run({ [name]: value });
         expect(r.status, `${name}=${value} ${r.out.slice(-3000)}`).not.toBe(0);
@@ -473,13 +473,13 @@ describe('net_lock_tools: empty and relative PATH entries', () => {
         expect(r.out).not.toContain('LOCKED');
       }
     }
-    for (const extra of ['PATH=":$PATH"', 'PATH="$PATH:"', 'FACTORY_TRUSTED_PATH="/usr/bin::/bin"']) {
+    for (const extra of ['PATH=":$PATH"', 'PATH="$PATH:"', 'ZFORGE_TRUSTED_PATH="/usr/bin::/bin"']) {
       const r = box().run({}, extra);
       expect(r.status, `${extra} ${r.out.slice(-3000)}`).not.toBe(0);
       expect(r.out).toContain('has an empty entry');
       expect(r.out).not.toContain('LOCKED');
     }
-    const rel = box().run({ FACTORY_STACK_PATH: '/usr/bin:bin' });
+    const rel = box().run({ ZFORGE_STACK_PATH: '/usr/bin:bin' });
     expect(rel.status).not.toBe(0);
     expect(rel.out).toContain('is not absolute: bin');
   });

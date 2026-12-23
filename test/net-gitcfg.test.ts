@@ -1,4 +1,4 @@
-// Network limits: what code of the pull request leaves in .git (it holds the whole tree as factory-code or factory-agent)
+// Network limits: what code of the pull request leaves in .git (it holds the whole tree as zforge-code or zforge-agent)
 // is never read by a later git command of the runner's user. The rendered steps are run with real git and a fake sudo.
 import { afterAll, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
@@ -46,12 +46,12 @@ function box(name: string): Box {
   for (const d of [work, rt, bin, marks]) mkdirSync(d);
   sh(dir, `git init -q --bare -b main "${origin}"`);
   sh(work, `git init -q -b main && git config user.email a@b && git config user.name n && git remote add origin "${origin}"`);
-  mkdirSync(join(work, '.factory'));
+  mkdirSync(join(work, '.zforge'));
   mkdirSync(join(work, 'src'));
-  writeFileSync(join(work, '.factory/factory.mjs'), FAKE_CLI);
-  writeFileSync(join(work, 'factory.yaml'), 'client: c\n');
+  writeFileSync(join(work, '.zforge/zforge.mjs'), FAKE_CLI);
+  writeFileSync(join(work, 'zforge.yaml'), 'client: c\n');
   writeFileSync(join(work, 'src/a.txt'), 'a\n');
-  sh(work, 'git add -A && git commit -qm init && git push -q origin main && git fetch -q origin && git switch -q -c factory/issue-1');
+  sh(work, 'git add -A && git commit -qm init && git push -q origin main && git fetch -q origin && git switch -q -c zforge/issue-1');
   const fake = (f: string, text: string): void => { writeFileSync(join(bin, f), text); chmodSync(join(bin, f), 0o755); };
   // FXDONE: the set-up's check that the accounts can write no tool (net-tools.test.ts runs it for real).
   fake('sudo', '#!/bin/bash\ncase "$*" in *FXDONE*) echo FXDONE ;; esac\nexit 0\n');
@@ -61,11 +61,11 @@ function box(name: string): Box {
   const tools = [join(bin, 'gh'), sh(dir, 'command -v git'), process.execPath] as const;
   const env: NodeJS.ProcessEnv = {
     PATH: `${bin}:/usr/local/bin:/usr/bin:/bin`, HOME: dir, RUNNER_TEMP: rt,
-    FACTORY_GH: tools[0], FACTORY_GIT: tools[1], FACTORY_NODE: tools[2], FACTORY_TRUSTED_PATH: `${bin}:${join(process.execPath, '..')}:/usr/local/bin:/usr/bin:/bin`,
-    FACTORY_TOOL_SUMS: sh(dir, `sha256sum -- ${tools.map((t) => `'${t}'`).join(' ')} | cut -d' ' -f1 | tr '\\n' ' '`) + ' ',
-    DEFAULT_BRANCH: 'main', FACTORY_CHANGE_ID: 'issue-1', GITHUB_REPOSITORY: 'o/r', GH_TOKEN: 'tok',
+    ZFORGE_GH: tools[0], ZFORGE_GIT: tools[1], ZFORGE_NODE: tools[2], ZFORGE_TRUSTED_PATH: `${bin}:${join(process.execPath, '..')}:/usr/local/bin:/usr/bin:/bin`,
+    ZFORGE_TOOL_SUMS: sh(dir, `sha256sum -- ${tools.map((t) => `'${t}'`).join(' ')} | cut -d' ' -f1 | tr '\\n' ' '`) + ' ',
+    DEFAULT_BRANCH: 'main', ZFORGE_CHANGE_ID: 'issue-1', GITHUB_REPOSITORY: 'o/r', GH_TOKEN: 'tok',
     GITHUB_ENV: join(dir, 'ghenv'), GITHUB_OUTPUT: join(dir, 'ghout'),
-    FACTORY_NET_MODE: 'enforce', FACTORY_NET_DEPS: 'registry.npmjs.org', FACTORY_NET_TESTS: '', FACTORY_NET_AGENT: 'api.anthropic.com',
+    ZFORGE_NET_MODE: 'enforce', ZFORGE_NET_DEPS: 'registry.npmjs.org', ZFORGE_NET_TESTS: '', ZFORGE_NET_AGENT: 'api.anthropic.com',
   };
   writeFileSync(env['GITHUB_ENV']!, '');
   const step: Box['step'] = (script, over = {}) => {
@@ -128,7 +128,7 @@ describe('network limits: .git/config of code that held the tree is never used',
   it('the set-up step keeps .git/config and the default commit in a folder of the runner\'s user alone', () => {
     const b = box('keep');
     b.setup();
-    const keep = join(b.rt, 'factory-gitcfg');
+    const keep = join(b.rt, 'zforge-gitcfg');
     expect(statSync(keep).mode & 0o777).toBe(0o700);
     expect(readFileSync(join(keep, 'config'), 'utf8')).toBe(b.config);
     expect(readFileSync(join(keep, 'base'), 'utf8')).toBe(`${b.base}\n`);
@@ -179,7 +179,7 @@ describe('network limits: .git/config of code that held the tree is never used',
   it('fails closed: no trusted copy, or .git that is no longer a folder of its own', () => {
     const none = box('nocopy');
     none.setup();
-    rmSync(join(none.rt, 'factory-gitcfg'), { recursive: true });
+    rmSync(join(none.rt, 'zforge-gitcfg'), { recursive: true });
     const a = none.later('echo AFTER\n');
     expect(a.status, a.out).toBe(1);
     expect(a.out).not.toContain('AFTER\n');
@@ -204,7 +204,7 @@ describe('network limits: .git/config of code that held the tree is never used',
     const r = b.later('echo "URL=$ORIGIN_URL"\n');
     expect(r.status, r.out).toBe(0);
     expect(r.out).toContain(`URL=${b.origin}`);
-    expect(existsSync(join(b.rt, 'factory-gitcfg'))).toBe(false);
+    expect(existsSync(join(b.rt, 'zforge-gitcfg'))).toBe(false);
   });
 });
 
@@ -222,9 +222,9 @@ const nestedOid = (): string => {
   sh(d, NESTED(d));
   return sh(join(d, 'sub'), 'git -c core.fsmonitor=false rev-parse HEAD');
 };
-/** A commit on factory/issue-1 that holds a gitlink sub, pushed; the local branch goes there only with `local`. */
+/** A commit on zforge/issue-1 that holds a gitlink sub, pushed; the local branch goes there only with `local`. */
 const pushGitlink = (b: Box, local: boolean): void => {
-  sh(b.work, `git update-index --add --cacheinfo 160000,${nestedOid()},sub && git commit -qm gitlink && git push -q origin HEAD:factory/issue-1${local ? '' : ' && git reset -q --mixed HEAD~1'}`);
+  sh(b.work, `git update-index --add --cacheinfo 160000,${nestedOid()},sub && git commit -qm gitlink && git push -q origin HEAD:zforge/issue-1${local ? '' : ' && git reset -q --mixed HEAD~1'}`);
 };
 /** The same entry only in .git/index. */
 const INDEX_GITLINK = `git update-index --add --cacheinfo "160000,$(git -C sub -c core.fsmonitor=false rev-parse HEAD),sub"`;
@@ -244,7 +244,7 @@ describe('network limits: a nested repository is never looked into by a trusted 
     const r = b.step(setupScript());
     expect(r.status, r.out.slice(-3000)).toBe(1);
     expect(r.out).toContain('does not support submodules');
-    expect(readFileSync(join(b.dir, 'ghenv'), 'utf8')).not.toContain('FACTORY_NET=on');
+    expect(readFileSync(join(b.dir, 'ghenv'), 'utf8')).not.toContain('ZFORGE_NET=on');
   });
 
   it('a gitlink pushed during the job: the tip is refused and the planted filter never runs', () => {
@@ -264,14 +264,14 @@ describe('network limits: a nested repository is never looked into by a trusted 
     const b = box('sub-difffiles');
     b.setup();
     pushGitlink(b, false);
-    const r = b.later(`( ${NESTED(b.marks)} )\nrm -f "${b.marks}"/*\nfresh_repo\nfgit fetch -q "$ORIGIN_URL" +refs/heads/factory/issue-1:refs/remotes/tip\nworktree_code_is "$(fgit rev-parse refs/remotes/tip)" || true\n`);
+    const r = b.later(`( ${NESTED(b.marks)} )\nrm -f "${b.marks}"/*\nfresh_repo\nfgit fetch -q "$ORIGIN_URL" +refs/heads/zforge/issue-1:refs/remotes/tip\nworktree_code_is "$(fgit rev-parse refs/remotes/tip)" || true\n`);
     expect(r.status, r.out).toBe(0);
     expect(b.ran()).toEqual([]);
   });
 
   it('diff-files of the fresh repo ignores submodules with the limit on, and only then', () => {
     const fn = /^fgit_once\(\) \{\n[\s\S]*?\n\}\n/m.exec(PRELUDE_CORE)![0];
-    const args = (net: string): string => spawnSync('bash', ['-euc', `git() { echo "$@"; }\nFR=/x\nexport FACTORY_GH=gh\n${fn}FACTORY_NET=${net}\nfgit_once diff-files --quiet`], { encoding: 'utf8' }).stdout.trim();
+    const args = (net: string): string => spawnSync('bash', ['-euc', `git() { echo "$@"; }\nFR=/x\nexport ZFORGE_GH=gh\n${fn}ZFORGE_NET=${net}\nfgit_once diff-files --quiet`], { encoding: 'utf8' }).stdout.trim();
     expect(args('on').endsWith(' diff-files --ignore-submodules=all --quiet')).toBe(true);
     expect(args('').endsWith(' diff-files --quiet')).toBe(true);
   });
@@ -392,7 +392,7 @@ describe('guard_after and .git/config', { timeout: 60_000 }, () => {
     writeFileSync(outside, 'outside\n');
     if (how === 'link') symlinkSync(outside, cfg);
     else writeFileSync(cfg, how === 'changed' ? '[core]\n\tfsmonitor = x\n' : '[core]\n');
-    const stubs = 'chmod_protected() { :; }; rm_locks() { :; }; scrub_git() { :; }; no_replace_refs() { :; }; fresh_repo() { :; }; fetch_base() { :; }; worktree_clean() { :; }; remote_check() { :; }; comment() { :; }; rewind() { echo REWOUND; }; tgit() { echo refs/heads/factory/c1; }\n';
+    const stubs = 'chmod_protected() { :; }; rm_locks() { :; }; scrub_git() { :; }; no_replace_refs() { :; }; fresh_repo() { :; }; fetch_base() { :; }; worktree_clean() { :; }; remote_check() { :; }; comment() { :; }; rewind() { echo REWOUND; }; tgit() { echo refs/heads/zforge/c1; }\n';
     const r = spawnSync('bash', ['-c', `set -uo pipefail\nRUNNER_TEMP="${dir}"; GITDIR="${dir}/.git"; ID=c1; OWN_BAD=0; REMOTE_UNREADABLE=0; REF_REPORT=""; LOCKED=""; REWIND_DROPPED=""\nAGENT_GIT_BAD="${how === 'agent' ? '1' : ''}"\nSNAP_CFG="$(printf '[core]\\n'; echo x)"\n${stubs}${fn('config_restore')}${fn('guard_after')}guard_after; echo "rc=$?"`], { encoding: 'utf8' });
     return { out: r.stdout + r.stderr, cfg: lstatSync(cfg).isFile() ? readFileSync(cfg, 'utf8') : 'not a file', outside: readFileSync(outside, 'utf8') };
   };

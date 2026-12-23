@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { factoryConfigSchema } from '../src/config/schema.js';
+import { zforgeConfigSchema } from '../src/config/schema.js';
 import {
   holdsSecret, hopAllowed, httpRequest, parseHeader, ReviewHttpRefused, reviewOrigin, reviewUrl, routeAllowed, runScreenshot,
   SCREENSHOT_SCRIPT, screenshotArgv, type SpawnLike,
@@ -17,7 +17,7 @@ const base = {
   client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' },
   codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'prod' },
 };
-const cfg = (e2e: unknown) => factoryConfigSchema.parse({ ...base, aiReview: { enabled: true, e2e } });
+const cfg = (e2e: unknown) => zforgeConfigSchema.parse({ ...base, aiReview: { enabled: true, e2e } });
 const ORIGIN = 'http://localhost:8787';
 
 describe('reviewOrigin', () => {
@@ -142,7 +142,7 @@ describe('screenshot driver', () => {
 
   it('builds the argv: this node, the script, the Playwright dir, the URL, the origin and a numbered path', () => {
     expect(screenshotArgv({ url: 'http://localhost:8787/', origin: ORIGIN, n: 3, playwrightDir: '/opt/pw', node: '/usr/bin/node' })).toEqual({
-      command: '/usr/bin/node', args: ['-e', SCREENSHOT_SCRIPT, '/opt/pw', 'http://localhost:8787/', ORIGIN, 'factory-work/e2e/review-e2e-3.png'],
+      command: '/usr/bin/node', args: ['-e', SCREENSHOT_SCRIPT, '/opt/pw', 'http://localhost:8787/', ORIGIN, 'zforge-work/e2e/review-e2e-3.png'],
     });
     for (const n of [0, 100, 1.5]) expect(() => screenshotArgv({ url: 'http://localhost:8787/', origin: ORIGIN, n, playwrightDir: '/opt/pw' })).toThrow(ReviewHttpRefused);
   });
@@ -163,7 +163,7 @@ describe('screenshot driver', () => {
   it('gives the driver the trusted PATH, not the reviewer stack PATH', async () => {
     let path = '';
     const spawnImpl: SpawnLike = (_c, _a, opts) => { path = opts.env['PATH'] ?? ''; return stubChild(0); };
-    await runScreenshot({ url: 'http://localhost:8787/x', origin: ORIGIN, n: 1, playwrightDir: '/opt/pw', cwd: '/w', secrets: [], spawnImpl, parentEnv: { PATH: '/stack/bin:/usr/bin', FACTORY_TRUSTED_PATH: '/usr/bin:/bin', HOME: '/h' } });
+    await runScreenshot({ url: 'http://localhost:8787/x', origin: ORIGIN, n: 1, playwrightDir: '/opt/pw', cwd: '/w', secrets: [], spawnImpl, parentEnv: { PATH: '/stack/bin:/usr/bin', ZFORGE_TRUSTED_PATH: '/usr/bin:/bin', HOME: '/h' } });
     expect(path).toBe('/usr/bin:/bin');
   });
 });
@@ -194,13 +194,13 @@ describe('the browser under the network limit (H8)', () => {
     return args;
   };
 
-  it('FACTORY_REVIEW_PROXY reaches the driver; unset or empty, no proxy argument', async () => {
-    expect((await run({ FACTORY_REVIEW_PROXY: 'http://127.0.0.1:8899' })).at(-1)).toBe('http://127.0.0.1:8899');
-    for (const env of [{}, { FACTORY_REVIEW_PROXY: '' }]) expect((await run(env)).at(-1)).toBe('factory-work/e2e/review-e2e-1.png');
+  it('ZFORGE_REVIEW_PROXY reaches the driver; unset or empty, no proxy argument', async () => {
+    expect((await run({ ZFORGE_REVIEW_PROXY: 'http://127.0.0.1:8899' })).at(-1)).toBe('http://127.0.0.1:8899');
+    for (const env of [{}, { ZFORGE_REVIEW_PROXY: '' }]) expect((await run(env)).at(-1)).toBe('zforge-work/e2e/review-e2e-1.png');
   });
 
   it('a proxy that is not on 127.0.0.1 runs nothing', async () => {
-    for (const p of ['http://example.com:80', 'http://127.0.0.1:8899/x', 'https://127.0.0.1:1']) await expect(run({ FACTORY_REVIEW_PROXY: p }), p).rejects.toThrow(ReviewHttpRefused);
+    for (const p of ['http://example.com:80', 'http://127.0.0.1:8899/x', 'https://127.0.0.1:1']) await expect(run({ ZFORGE_REVIEW_PROXY: p }), p).rejects.toThrow(ReviewHttpRefused);
   });
 });
 
@@ -210,23 +210,23 @@ function stubChild(code: number): ReturnType<SpawnLike> {
   return child as never;
 }
 
-describe('factory review http / screenshot CLI', () => {
+describe('zforge review http / screenshot CLI', () => {
   let dir = '';
   let pwDir = '';
   const cwd = process.cwd();
   const SEEDED = 'sk-SEEDED-SECRET-VALUE';
   let ciBefore: string | undefined;
   const useConfig = (e2e: unknown): void => {
-    writeFileSync(join(dir, 'factory.yaml'), JSON.stringify({ ...base, aiReview: { enabled: true, e2e } }));
+    writeFileSync(join(dir, 'zforge.yaml'), JSON.stringify({ ...base, aiReview: { enabled: true, e2e } }));
   };
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), 'review-http-'));
     pwDir = mkdtempSync(join(tmpdir(), 'review-pw-'));
-    mkdirSync(join(dir, 'factory-work/review/data'), { recursive: true });
+    mkdirSync(join(dir, 'zforge-work/review/data'), { recursive: true });
     mkdirSync(join(dir, 'node_modules/playwright'), { recursive: true });
-    writeFileSync(join(dir, 'factory-work/review/data/request.json'), '{"a":1}');
-    writeFileSync(join(dir, 'factory-work/review/data/secret.json'), `{"k":"${SEEDED}"}`);
-    writeFileSync(join(dir, 'factory-work/review/other.json'), '{}');
+    writeFileSync(join(dir, 'zforge-work/review/data/request.json'), '{"a":1}');
+    writeFileSync(join(dir, 'zforge-work/review/data/secret.json'), `{"k":"${SEEDED}"}`);
+    writeFileSync(join(dir, 'zforge-work/review/other.json'), '{}');
     process.chdir(dir);
     process.env['REVIEW_TEST_TOKEN'] = SEEDED;
     ciBefore = process.env['CI'];
@@ -235,7 +235,7 @@ describe('factory review http / screenshot CLI', () => {
   afterAll(() => {
     process.chdir(cwd);
     delete process.env['REVIEW_TEST_TOKEN'];
-    delete process.env['FACTORY_PLAYWRIGHT_DIR'];
+    delete process.env['ZFORGE_PLAYWRIGHT_DIR'];
     if (ciBefore !== undefined) process.env['CI'] = ciBefore;
     rmSync(dir, { recursive: true, force: true });
     rmSync(pwDir, { recursive: true, force: true });
@@ -247,7 +247,7 @@ describe('factory review http / screenshot CLI', () => {
   };
   const noFetch = vi.fn(async () => new Response('ok'));
 
-  it('refuses --config: the origin always comes from ./factory.yaml', async () => {
+  it('refuses --config: the origin always comes from ./zforge.yaml', async () => {
     quiet();
     useConfig({ start: 'x', ready: 'http://localhost:1/', use: ['api', 'browser'] });
     expect(await main(['review', 'http', 'GET', '/', '--config', 'other.yaml'])).toBe(2);
@@ -263,9 +263,9 @@ describe('factory review http / screenshot CLI', () => {
     expect(await http('GET', '/\\evil.com')).toBe(2);
     expect(await http('TRACE', '/')).toBe(2);
     expect(await http('GET', '/', '--header', 'Host: evil.com')).toBe(2);
-    expect(await http('POST', '/', '--data-file', 'factory-work/review/other.json')).toBe(2);
-    expect(await http('POST', '/', '--data-file', 'factory-work/review/data/../other.json')).toBe(2);
-    expect(await http('POST', '/', '--data-file', 'factory-work/review/data/missing.json')).toBe(2);
+    expect(await http('POST', '/', '--data-file', 'zforge-work/review/other.json')).toBe(2);
+    expect(await http('POST', '/', '--data-file', 'zforge-work/review/data/../other.json')).toBe(2);
+    expect(await http('POST', '/', '--data-file', 'zforge-work/review/data/missing.json')).toBe(2);
     expect(noFetch).not.toHaveBeenCalled();
     useConfig({ start: 'x', ready: 'http://localhost:1/', use: ['browser'] });
     expect(await http('GET', '/')).toBe(2);
@@ -280,9 +280,9 @@ describe('factory review http / screenshot CLI', () => {
     expect(await http('GET', `/x?k=${encodeURIComponent(SEEDED).replace(/-/g, '%2D')}`)).toBe(2);
     expect(await http('GET', '/x?k=%2Dsk&z=%')).toBe(2);
     expect(await http('GET', '/x', '--header', `Authorization: Bearer ${SEEDED}`)).toBe(2);
-    expect(await http('POST', '/x', '--data-file', 'factory-work/review/data/secret.json')).toBe(2);
+    expect(await http('POST', '/x', '--data-file', 'zforge-work/review/data/secret.json')).toBe(2);
     expect(noFetch).not.toHaveBeenCalled();
-    expect(await http('POST', '/x', '--data-file', 'factory-work/review/data/request.json')).toBe(0);
+    expect(await http('POST', '/x', '--data-file', 'zforge-work/review/data/request.json')).toBe(0);
     expect(noFetch).toHaveBeenCalledTimes(1);
     const spawnImpl = vi.fn(() => stubChild(0));
     await expect(reviewScreenshot([`/x?k=${SEEDED}`, '1', '--playwright', pwDir], { spawnImpl })).rejects.toThrow(/secret/);
@@ -298,7 +298,7 @@ describe('factory review http / screenshot CLI', () => {
       return new Response('ok');
     });
     const http = (...a: string[]) => reviewHttp(a, { fetchImpl: fetchImpl as never }).catch((e: Error) => (e.name === 'UsageError' ? 2 : 1));
-    expect(await http('POST', '/x', '--form', 'c=hello', '--form', 'e=30s', '--form-file', 'up=factory-work/review/data/request.json')).toBe(0);
+    expect(await http('POST', '/x', '--form', 'c=hello', '--form', 'e=30s', '--form-file', 'up=zforge-work/review/data/request.json')).toBe(0);
     const ct = sent[0]!.headers['Content-Type']!;
     const boundary = /^multipart\/form-data; boundary=(.+)$/.exec(ct)![1]!;
     expect(sent[0]!.body).toContain(`--${boundary}\r\nContent-Disposition: form-data; name="c"\r\n\r\nhello\r\n`);
@@ -307,30 +307,30 @@ describe('factory review http / screenshot CLI', () => {
     expect(sent[0]!.body.endsWith(`--${boundary}--\r\n`)).toBe(true);
     // misuse: nothing more is sent
     expect(await http('POST', '/x', '--form', 'c=1', '--data', 'x')).toBe(2);
-    expect(await http('POST', '/x', '--form', 'c=1', '--data-file', 'factory-work/review/data/request.json')).toBe(2);
+    expect(await http('POST', '/x', '--form', 'c=1', '--data-file', 'zforge-work/review/data/request.json')).toBe(2);
     expect(await http('POST', '/x', '--form', 'c=1', '--header', 'content-type: text/plain')).toBe(2);
     expect(await http('POST', '/x', '--form', 'bad name=1')).toBe(2);
     expect(await http('POST', '/x', '--form', 'novalue')).toBe(2);
-    expect(await http('POST', '/x', '--form-file', 'up=factory-work/review/other.json')).toBe(2);
+    expect(await http('POST', '/x', '--form-file', 'up=zforge-work/review/other.json')).toBe(2);
     expect(await http('POST', '/x', '--form', `k=${SEEDED}`)).toBe(2);
-    expect(await http('POST', '/x', '--form-file', 'up=factory-work/review/data/secret.json')).toBe(2);
+    expect(await http('POST', '/x', '--form-file', 'up=zforge-work/review/data/secret.json')).toBe(2);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
-  it('logs one JSON line per call that got a response to FACTORY_REVIEW_LOG; nothing when unset or refused', async () => {
+  it('logs one JSON line per call that got a response to ZFORGE_REVIEW_LOG; nothing when unset or refused', async () => {
     quiet();
     useConfig({ start: 'x', ready: 'http://localhost:1/', use: ['api'] });
     const logFile = join(pwDir, 'review-log.jsonl');
     const http = (...a: string[]) => reviewHttp(a, { fetchImpl: noFetch }).catch((e: Error) => (e.name === 'UsageError' ? 2 : 1));
     expect(await http('GET', '/health')).toBe(0);
     expect(existsSync(logFile)).toBe(false);
-    process.env['FACTORY_REVIEW_LOG'] = logFile;
+    process.env['ZFORGE_REVIEW_LOG'] = logFile;
     try {
       expect(await http('GET', '//evil.com/')).toBe(2);
       expect(existsSync(logFile)).toBe(false);
       expect(await http('POST', '/items?q=1', '--form', 'c=1')).toBe(0);
     } finally {
-      delete process.env['FACTORY_REVIEW_LOG'];
+      delete process.env['ZFORGE_REVIEW_LOG'];
     }
     const lines = readFileSync(logFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
     expect(lines).toHaveLength(1);
@@ -343,7 +343,7 @@ describe('factory review http / screenshot CLI', () => {
     useConfig({ start: 'x', ready: 'http://localhost:1/', use: ['api', 'browser'] });
     const logFile = join(pwDir, 'blocked-log.jsonl');
     writeFileSync(`${logFile}.blocked`, 'port in use\n');
-    process.env['FACTORY_REVIEW_LOG'] = logFile;
+    process.env['ZFORGE_REVIEW_LOG'] = logFile;
     try {
       const f = vi.fn(async () => new Response('ok'));
       await expect(reviewHttp(['GET', '/'], { fetchImpl: f as never })).rejects.toThrow(/port was already in use/);
@@ -352,20 +352,20 @@ describe('factory review http / screenshot CLI', () => {
       await expect(reviewScreenshot(['/', '1', '--playwright', pwDir], { spawnImpl })).rejects.toThrow(/port was already in use/);
       expect(spawnImpl).not.toHaveBeenCalled();
     } finally {
-      delete process.env['FACTORY_REVIEW_LOG'];
+      delete process.env['ZFORGE_REVIEW_LOG'];
     }
   });
 
   it('--form-file naming a directory or a missing file is a usage error; the built body is capped at 1 MiB', async () => {
     quiet();
     useConfig({ start: 'x', ready: 'http://localhost:1/', use: ['api'] });
-    mkdirSync(join(dir, 'factory-work/review/data/sub'), { recursive: true });
-    writeFileSync(join(dir, 'factory-work/review/data/big.bin'), Buffer.alloc(1024 * 1024 + 1, 97));
+    mkdirSync(join(dir, 'zforge-work/review/data/sub'), { recursive: true });
+    writeFileSync(join(dir, 'zforge-work/review/data/big.bin'), Buffer.alloc(1024 * 1024 + 1, 97));
     const fetchImpl = vi.fn(async () => new Response('ok'));
     const http = (...a: string[]) => reviewHttp(a, { fetchImpl: fetchImpl as never }).catch((e: Error) => (e.name === 'UsageError' ? 2 : 1));
-    expect(await http('POST', '/x', '--form-file', 'up=factory-work/review/data/sub')).toBe(2);
-    expect(await http('POST', '/x', '--form-file', 'up=factory-work/review/data/missing')).toBe(2);
-    expect(await http('POST', '/x', '--form-file', 'up=factory-work/review/data/big.bin')).toBe(2);
+    expect(await http('POST', '/x', '--form-file', 'up=zforge-work/review/data/sub')).toBe(2);
+    expect(await http('POST', '/x', '--form-file', 'up=zforge-work/review/data/missing')).toBe(2);
+    expect(await http('POST', '/x', '--form-file', 'up=zforge-work/review/data/big.bin')).toBe(2);
     expect(await http('POST', '/x', '--form', `c=${'a'.repeat(1024 * 1024 + 1)}`)).toBe(2);
     expect(fetchImpl).not.toHaveBeenCalled();
   });
@@ -380,35 +380,35 @@ describe('factory review http / screenshot CLI', () => {
     expect(await main(['review', 'screenshot', '/', '1'])).toBe(2);
     expect(await main(['review', 'screenshot', '/', '1', '--playwright', 'node_modules/playwright'])).toBe(2);
     expect(await main(['review', 'screenshot', '/', '1', '--playwright', '.'])).toBe(2);
-    process.env['FACTORY_PLAYWRIGHT_DIR'] = pwDir;
+    process.env['ZFORGE_PLAYWRIGHT_DIR'] = pwDir;
     try {
       expect(await main(['review', 'screenshot', '/', '1', '--playwright', 'node_modules/playwright'])).toBe(2);
     } finally {
-      delete process.env['FACTORY_PLAYWRIGHT_DIR'];
+      delete process.env['ZFORGE_PLAYWRIGHT_DIR'];
     }
   });
 
   it('a browser that was not installed tells the reviewer to go on without screenshots', async () => {
-    process.env['FACTORY_PLAYWRIGHT_DIR'] = join(pwDir, 'gone');
+    process.env['ZFORGE_PLAYWRIGHT_DIR'] = join(pwDir, 'gone');
     try {
       await expect(reviewScreenshot(['/', '1'], {})).rejects.toThrow(/the browser is not installed in this run .*review without screenshots/);
     } finally {
-      delete process.env['FACTORY_PLAYWRIGHT_DIR'];
+      delete process.env['ZFORGE_PLAYWRIGHT_DIR'];
     }
   });
 
-  it('in CI, a --playwright flag without FACTORY_PLAYWRIGHT_DIR is refused', async () => {
+  it('in CI, a --playwright flag without ZFORGE_PLAYWRIGHT_DIR is refused', async () => {
     quiet();
     useConfig({ start: 'x', ready: 'http://localhost:8787/', use: ['browser'] });
     const spawnImpl = vi.fn(() => stubChild(0));
     process.env['CI'] = 'true';
     try {
-      await expect(reviewScreenshot(['/', '1', '--playwright', pwDir], { spawnImpl })).rejects.toThrow(/FACTORY_PLAYWRIGHT_DIR/);
-      process.env['FACTORY_PLAYWRIGHT_DIR'] = pwDir;
+      await expect(reviewScreenshot(['/', '1', '--playwright', pwDir], { spawnImpl })).rejects.toThrow(/ZFORGE_PLAYWRIGHT_DIR/);
+      process.env['ZFORGE_PLAYWRIGHT_DIR'] = pwDir;
       expect(await reviewScreenshot(['/', '1'], { spawnImpl })).toBe(0);
     } finally {
       delete process.env['CI'];
-      delete process.env['FACTORY_PLAYWRIGHT_DIR'];
+      delete process.env['ZFORGE_PLAYWRIGHT_DIR'];
     }
     expect(spawnImpl).toHaveBeenCalledTimes(1);
   });
@@ -422,20 +422,20 @@ describe('factory review http / screenshot CLI', () => {
       argv = args;
       return stubChild(0);
     };
-    process.env['FACTORY_PLAYWRIGHT_DIR'] = pwDir;
+    process.env['ZFORGE_PLAYWRIGHT_DIR'] = pwDir;
     try {
       expect(await reviewScreenshot(['/dash', '2'], { spawnImpl })).toBe(0);
     } finally {
-      delete process.env['FACTORY_PLAYWRIGHT_DIR'];
+      delete process.env['ZFORGE_PLAYWRIGHT_DIR'];
     }
-    expect(argv).toEqual(['-e', SCREENSHOT_SCRIPT, realpathSync(pwDir), 'http://localhost:8787/dash', ORIGIN, 'factory-work/e2e/review-e2e-2.png']);
-    expect(out).toBe('factory-work/e2e/review-e2e-2.png\n');
+    expect(argv).toEqual(['-e', SCREENSHOT_SCRIPT, realpathSync(pwDir), 'http://localhost:8787/dash', ORIGIN, 'zforge-work/e2e/review-e2e-2.png']);
+    expect(out).toBe('zforge-work/e2e/review-e2e-2.png\n');
   });
 
-  it('a missing factory-work folder is a usage error', async () => {
+  it('a missing zforge-work folder is a usage error', async () => {
     quiet();
     useConfig({ start: 'x', ready: 'http://localhost:1/', use: ['api'] });
-    rmSync(join(dir, 'factory-work'), { recursive: true, force: true });
-    expect(await main(['review', 'http', 'POST', '/', '--data-file', 'factory-work/review/data/request.json'])).toBe(2);
+    rmSync(join(dir, 'zforge-work'), { recursive: true, force: true });
+    expect(await main(['review', 'http', 'POST', '/', '--data-file', 'zforge-work/review/data/request.json'])).toBe(2);
   });
 });

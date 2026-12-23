@@ -1,0 +1,15 @@
+id: azurite
+version: 1.0.0
+levels: [local]
+units:
+  - name: main
+    image: mcr.microsoft.com/azure-storage/azurite:3.38.0@sha256:c26024d62bf4a5b88a40968afd217234c00e1fc9a4790dc6105d1ca7979f6eec
+    start: service
+    ports: [10000, 10001, 10002]
+    env: {}
+inputs: {}
+outputs:
+  blob-url: http://localhost:10000/devstoreaccount1
+  queue-url: http://localhost:10001/devstoreaccount1
+  table-url: http://localhost:10002/devstoreaccount1
+  connection-string: DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://localhost:10000/devstoreaccount1;QueueEndpoint=http://localhost:10001/devstoreaccount1;TableEndpoint=http://localhost:10002/devstoreaccount1;

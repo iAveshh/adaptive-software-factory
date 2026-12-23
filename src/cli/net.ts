@@ -7,7 +7,7 @@ import { networkLines } from './pr-body.js';
 import { startProxy } from '../net/proxy.js';
 import { NETWORK_KINDS, NETWORK_MODES, STAGE_RE, networkRecordSchema, runRefused, selfcheckReport, type NetworkRecord } from '../net/report.js';
 
-/** `factory net proxy --port n --list file --log file`: runs until killed. */
+/** `zforge net proxy --port n --list file --log file`: runs until killed. */
 export async function netProxy(argv: string[]): Promise<number> {
   const v = parse(argv, { port: { type: 'string' }, list: { type: 'string' }, log: { type: 'string' } });
   const portText = required(v, 'port');
@@ -24,7 +24,7 @@ export async function netProxy(argv: string[]): Promise<number> {
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost']);
 
-/** `factory net selfcheck --proxy <url> --refused-host <host>`: exit 0 only when the limit holds, as this account sees it. */
+/** `zforge net selfcheck --proxy <url> --refused-host <host>`: exit 0 only when the limit holds, as this account sees it. */
 export async function netSelfcheck(argv: string[]): Promise<number> {
   const v = parse(argv, { proxy: { type: 'string' }, 'refused-host': { type: 'string' } });
   const proxy = required(v, 'proxy');
@@ -44,7 +44,7 @@ export async function netSelfcheck(argv: string[]): Promise<number> {
 }
 
 /**
- * `factory net own --tree <abs>` (trusted, the runner's user): no file of the work tree stays writable to another account
+ * `zforge net own --tree <abs>` (trusted, the runner's user): no file of the work tree stays writable to another account
  * (see src/net/own.ts). Exit 1 when something is left that is not ours, writable by group or others, or unreadable.
  */
 export async function netOwn(argv: string[]): Promise<number> {
@@ -81,7 +81,7 @@ function readLines(file: string): { lines: string[]; cut: boolean } {
 }
 
 /**
- * `factory net report --proxy-log f --kernel-log f --from-line n --stage s --kind k --mode m --record network.json`:
+ * `zforge net report --proxy-log f --kernel-log f --from-line n --stage s --kind k --mode m --record network.json`:
  * adds this run to the record and prints the next --from-line. `--from-line` counts lines of the proxy log already
  * reported; the kernel log is read whole (the trusted step passes only this run's reject lines).
  */
@@ -121,7 +121,7 @@ export async function netReport(argv: string[]): Promise<number> {
 }
 
 /**
- * `factory net line --record f --mode m`: the facts lines of the record, for the builder's prompt (the first line is the one
+ * `zforge net line --record f --mode m`: the facts lines of the record, for the builder's prompt (the first line is the one
  * the prompt uses). Nothing when the mode is off; an absent or unreadable record reads as unknown, never as "nothing refused".
  */
 export async function netLine(argv: string[]): Promise<number> {

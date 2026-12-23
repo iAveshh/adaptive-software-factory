@@ -46,11 +46,11 @@ export interface Model {
   lost: boolean;
 }
 
-const LOST = 'Lost contact with the factory server; retrying.';
-const NOT_LOADED = 'Could not load the factory status.';
+const LOST = 'Lost contact with the zforge server; retrying.';
+const NOT_LOADED = 'Could not load the zforge status.';
 /** How long the first answer may take before the card says it could not load. */
 const INITIAL_MS = 10_000;
-const UNREADABLE = 'The factory server sent an answer this card cannot read.';
+const UNREADABLE = 'The zforge server sent an answer this card cannot read.';
 
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null;
 const isView = (x: unknown): x is ChangeView => isObj(x) && typeof x['pr'] === 'number' && typeof x['status'] === 'string';
@@ -214,7 +214,7 @@ function App(p: { model: Model | null; on: Actions }) {
   // The waiting stripe starts moving after the first tick, so nothing moves on first paint.
   const [start] = useState(now);
   const m = p.model;
-  if (m === null) return <p class="loading tone-mut">Loading factory status…</p>;
+  if (m === null) return <p class="loading tone-mut">Loading zforge status…</p>;
   const error = m.lost ? LOST : m.error;
   let head = null;
   let body = null;
@@ -256,7 +256,7 @@ function App(p: { model: Model | null; on: Actions }) {
 }
 
 /**
- * Renders the card into `root`, then polls `factory_poll` every `pollMs` (5 s) and applies the differences.
+ * Renders the card into `root`, then polls `zforge_poll` every `pollMs` (5 s) and applies the differences.
  * Returns a function that stops polling and unmounts.
  */
 export function mount(root: HTMLElement, bridge: Bridge, opts: { pollMs?: number } = {}): () => void {
@@ -353,6 +353,6 @@ export function mount(root: HTMLElement, bridge: Bridge, opts: { pollMs?: number
   };
 }
 
-/** Browser entry: the bundled page has `<div id="factory-status">`. */
-const el = typeof document === 'undefined' ? null : document.getElementById('factory-status');
+/** Browser entry: the bundled page has `<div id="zforge-status">`. */
+const el = typeof document === 'undefined' ? null : document.getElementById('zforge-status');
 if (el !== null) mount(el, createAppBridge());

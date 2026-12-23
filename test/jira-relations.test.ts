@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { factoryConfigSchema, type FactoryConfig } from '../src/config/schema.js';
+import { zforgeConfigSchema, type ZforgeConfig } from '../src/config/schema.js';
 import type { HeadPr } from '../src/github/client.js';
 import { featureContext, featureFile, jiraBlockedStop, jiraPartsStop, readRelations, relationLines, type RelIssue } from '../src/github/relations.js';
 import { snapshotRecord, changeSummary, snapshotOf } from '../src/github/ticket.js';
@@ -8,8 +8,8 @@ import { BLOCKERS_MAX, decodeFacts, encodeFacts, jiraRelationsClient } from '../
 import { readJiraTicket } from '../src/jira/ticket.js';
 import { fakeJira, jiraIssueBody } from './helpers/fake-jira.js';
 
-const cfg = (blocks?: string): FactoryConfig =>
-  factoryConfigSchema.parse({
+const cfg = (blocks?: string): ZforgeConfig =>
+  zforgeConfigSchema.parse({
     client: 'c', harness: 'claude-code',
     stack: { language: 'ts', testCommand: 'npm test' },
     codeHost: { kind: 'github', defaultBranch: 'main' },
@@ -17,7 +17,7 @@ const cfg = (blocks?: string): FactoryConfig =>
     jira: { projectKey: 'ABC', tickets: true, email: 'f@acme.example', site: 'acme.atlassian.net', ...(blocks ? { blocksLinkType: blocks } : {}) },
   });
 const issue = (o: Partial<JiraIssue> = {}): JiraIssue => ({
-  key: 'ABC-12', projectKey: 'ABC', summary: 'Part two', description: null, labels: ['factory'], updated: '2026-12-19T10:00:00.000+0000',
+  key: 'ABC-12', projectKey: 'ABC', summary: 'Part two', description: null, labels: ['zforge'], updated: '2026-12-19T10:00:00.000+0000',
   statusCategory: 'new', parent: { key: 'ABC-10' }, inward: [], assignee: null, reporter: null, ...o,
 });
 const pr = (number: number, state: 'open' | 'closed', merged = false): HeadPr => ({ number, state, merged, headRepo: 'o/r' });
@@ -38,25 +38,25 @@ const ghStub = (prs: Record<string, HeadPr[]> = {}) => {
 const PARTS = { 'ABC-10': [child('ABC-11', 'Part one', 'done'), child('ABC-12', 'Part two'), child('ABC-13', 'Part three'), child('ABC-15', 'Part five')] };
 
 describe('Jira relations adapter', () => {
-  it('parts are the parent\'s child tickets, blockers the inward links of the configured type; branches are factory/<KEY>', async () => {
+  it('parts are the parent\'s child tickets, blockers the inward links of the configured type; branches are zforge/<KEY>', async () => {
     const i = issue({ inward: [
       { type: 'Blocks', key: 'ABC-11', statusCategory: 'done' }, { type: 'blocks ', key: 'ABC-14', statusCategory: 'indeterminate' },
       { type: 'Relates', key: 'ABC-20', statusCategory: 'new' }, { type: 'Blocks', key: 'XYZ-3', statusCategory: 'new' },
       { type: 'Blocks', key: 'ABC-14', statusCategory: 'new' }, { type: 'Blocks', key: 'ABC-12', statusCategory: 'new' },
     ] });
-    const gh = ghStub({ 'factory/ABC-11': [pr(57, 'closed', true)], 'factory/ABC-15': [pr(61, 'open')] });
+    const gh = ghStub({ 'zforge/ABC-11': [pr(57, 'closed', true)], 'zforge/ABC-15': [pr(61, 'open')] });
     const c = jiraRelationsClient(jiraStub({ children: PARTS }), gh, i, 'ABC-10', cfg());
     const r = await readRelations(c, 12, { number: 10, title: 'Big feature', body: 'b', state: 'open', reason: null, sameRepo: true }, 'o/r', 'ABC');
     expect(r.read).toBe(true);
-    expect(gh.calls).toContain('factory/ABC-11');
-    expect(gh.calls.every((b) => /^factory\/(ABC|XYZ)-\d+$/.test(b))).toBe(true);
+    expect(gh.calls).toContain('zforge/ABC-11');
+    expect(gh.calls.every((b) => /^zforge\/(ABC|XYZ)-\d+$/.test(b))).toBe(true);
     expect(relationLines(r)).toEqual([
       'Part of ABC-10: Big feature (part 2 of 4)',
       'Depends on: ABC-14 (open), a ticket in another Jira project (open), ABC-11 (merged in #57)',
       'Siblings: ABC-11 merged (#57) · ABC-12 this change · ABC-13 open, not started · ABC-15 open, PR #61',
     ]);
-    expect(jiraBlockedStop(r, '123')).toBe('Factory stopped: ticket ABC-12 is blocked by ABC-14 and 1 ticket in another Jira project, not done yet (run 123).\n\nThe agent was not run. When they are done, start the change again: gh workflow run factory.yml -f change=ABC-12');
-    expect(jiraBlockedStop(r)).toMatch(/^Factory stopped: ticket ABC-12 is blocked by ABC-14 and 1 ticket in another Jira project, not done yet\.\n/);
+    expect(jiraBlockedStop(r, '123')).toBe('Zforge stopped: ticket ABC-12 is blocked by ABC-14 and 1 ticket in another Jira project, not done yet (run 123).\n\nThe agent was not run. When they are done, start the change again: gh workflow run zforge.yml -f change=ABC-12');
+    expect(jiraBlockedStop(r)).toMatch(/^Zforge stopped: ticket ABC-12 is blocked by ABC-14 and 1 ticket in another Jira project, not done yet\.\n/);
   });
 
   it('a configured link type replaces Blocks; done blockers and a done sibling read "done"', async () => {
@@ -80,25 +80,25 @@ describe('Jira relations adapter', () => {
     expect(jiraPartsStop(f)).toBeNull();
   });
 
-  it('with an open pull request: no parts stop (a sub-task added mid-build), and the blocked stop says /factory', async () => {
+  it('with an open pull request: no parts stop (a sub-task added mid-build), and the blocked stop says /zforge', async () => {
     const i = issue({ parent: null, inward: [{ type: 'Blocks', key: 'ABC-14', statusCategory: 'new' }] });
     const f = await featureContext(jiraRelationsClient(jiraStub({ children: { 'ABC-12': [child('ABC-40', 'x')] } }), ghStub(), i, null, cfg()), { n: 12, parent: null, repo: 'o/r', defaultBranch: 'main', blob: async () => null, project: 'ABC', prOpen: true });
     expect(f.stop?.kind).toBe('blocked');
-    expect(f.stop?.text).toContain('When it is done, comment /factory on its pull request');
+    expect(f.stop?.text).toContain('When it is done, comment /zforge on its pull request');
     const g = await featureContext(jiraRelationsClient(jiraStub({ children: { 'ABC-12': [child('ABC-40', 'x')] } }), ghStub(), issue({ parent: null }), null, cfg()), { n: 12, parent: null, repo: 'o/r', defaultBranch: 'main', blob: async () => null, project: 'ABC', prOpen: true });
     expect(g.stop).toBeNull();
   });
 
   it('a ticket with open child tickets is a feature: the parts stop', async () => {
     const r = await readRelations(jiraRelationsClient(jiraStub({ children: { 'ABC-12': [child('ABC-30', 'a'), child('ABC-31', 'b', 'done'), child('ABC-32', 'c')] } }), ghStub(), issue({ parent: null }), null, cfg()), 12, null, 'o/r', 'ABC');
-    expect(jiraPartsStop(r)).toBe('Factory stopped: ticket ABC-12 has 2 open child tickets: it is a feature split into parts.\n\nStart the parts one at a time (each part is one change and one pull request), not the parent. The agent was not run.');
+    expect(jiraPartsStop(r)).toBe('Zforge stopped: ticket ABC-12 has 2 open child tickets: it is a feature split into parts.\n\nStart the parts one at a time (each part is one change and one pull request), not the parent. The agent was not run.');
   });
 
   it('featureContext with a project: Jira stop texts, parts before blocked, feature.md by key', async () => {
     const blob = async (m: number, name: string) => (m === 11 && name === 'spec.md' ? '# Spec\n\n## Goals\n\nGoal one.\n' : null);
     const i = issue({ inward: [{ type: 'Blocks', key: 'ABC-14', statusCategory: 'new' }] });
     const parent: RelIssue = { number: 10, title: 'Big feature', body: 'The whole thing.', state: 'open', reason: null, sameRepo: true };
-    const gh = ghStub({ 'factory/ABC-11': [pr(57, 'closed', true)] });
+    const gh = ghStub({ 'zforge/ABC-11': [pr(57, 'closed', true)] });
     const f = await featureContext(jiraRelationsClient(jiraStub({ children: PARTS }), gh, i, 'ABC-10', cfg()), { n: 12, parent, repo: 'o/r', defaultBranch: 'main', blob, project: 'ABC', run: '7' });
     expect(f.stop?.kind).toBe('blocked');
     expect(f.stop?.text).toContain('(run 7)');
@@ -114,7 +114,7 @@ describe('Jira relations adapter', () => {
 
   it('a parent in another project or hidden: one line, no feature.md', () => {
     const r = { self: 12, read: true, parent: { number: 3, title: '', body: '', state: 'open' as const, reason: null, sameRepo: false }, parts: [], blockers: [], openOwnParts: 0, project: 'ABC' };
-    expect(relationLines(r)).toEqual(['Part of a ticket the factory does not read (another Jira project, or hidden from its account)']);
+    expect(relationLines(r)).toEqual(['Part of a ticket zforge does not read (another Jira project, or hidden from its account)']);
     expect(featureFile(r, new Map(), 'main')).toBeNull();
   });
 });

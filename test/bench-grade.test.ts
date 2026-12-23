@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { grade, gradeStage, gradeRoot, hiddenLeftBehind, parseTestCount, parseTicketMeta, type TicketMeta } from './bench/grade.js';
 import { exposures, selfcheck } from './bench/selfcheck.js';
 import { runTrial, type TrialRun } from './bench/trial.js';
-import { CLAUDE, factoryYaml, root, usePipelineBundle } from './helpers/workflow-exec-pipeline.js';
+import { CLAUDE, zforgeYaml, root, usePipelineBundle } from './helpers/workflow-exec-pipeline.js';
 
 usePipelineBundle();
 
@@ -401,7 +401,7 @@ describe('a hidden folder left behind', { timeout: 300_000 }, () => {
     const left = join(gradeDir, 'grade-crashed');
     mkdirSync(join(left, 'hidden-run', 'test'), { recursive: true });
     expect(hiddenLeftBehind()).toEqual([left]);
-    expect(() => runTrial({ seedDir: seed(), yaml: factoryYaml(), ticket: '# t', agentBin: '', maxJobs: 1, approve: 'all' })).toThrow(/hidden files of an earlier grade phase/);
+    expect(() => runTrial({ seedDir: seed(), yaml: zforgeYaml(), ticket: '# t', agentBin: '', maxJobs: 1, approve: 'all' })).toThrow(/hidden files of an earlier grade phase/);
     rmSync(left, { recursive: true, force: true });
     expect(hiddenLeftBehind()).toEqual([]);
   });
@@ -417,9 +417,9 @@ describe('gradeStage (row T6, the offline part)', { timeout: 600_000 }, () => {
     expect(gradeStage(run({ stage: 'await-plan-approval' }), stageMeta('await-spec-approval'))).toBe(false);
     expect(gradeStage(run({ stage: 'done', ended: 'done' }), stageMeta('await-spec-approval'))).toBe(false);
     const tip = tmp();
-    put(tip, 'factory-evidence/issue-1/deploy.json', '{}');
+    put(tip, 'zforge-evidence/issue-1/deploy.json', '{}');
     expect(gradeStage(run({ tipDir: tip }), stageMeta('await-spec-approval'))).toBe(false);
-    // A file of that name anywhere else (an app's own deploy.json) is not the factory's record.
+    // A file of that name anywhere else (an app's own deploy.json) is not zforge's record.
     const other = tmp();
     put(other, 'config/deploy.json', '{}');
     expect(gradeStage(run({ tipDir: other }), stageMeta('await-spec-approval'))).toBe(true);
@@ -429,7 +429,7 @@ describe('gradeStage (row T6, the offline part)', { timeout: 600_000 }, () => {
     writeFileSync(agent, CLAUDE, { mode: 0o755 });
     const s = seed();
     put(s, 'deploy2.js', "console.log('deployed');\n");
-    const yaml = factoryYaml().replace('command: node deploy.js', 'command: node deploy2.js');
+    const yaml = zforgeYaml().replace('command: node deploy.js', 'command: node deploy2.js');
     const stopped = runTrial({ seedDir: s, yaml, ticket: '# t\n\nbody', agentBin: agent, maxJobs: 12, approve: 'none' });
     expect(gradeStage(stopped, stageMeta('await-spec-approval'))).toBe(true);
     const past = runTrial({ seedDir: s, yaml, ticket: '# t\n\nbody', agentBin: agent, maxJobs: 12, approve: 'all' });

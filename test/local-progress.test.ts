@@ -24,10 +24,10 @@ const put = (name: string, r: unknown): void => {
 };
 
 describe('progressDir', () => {
-  it('uses XDG_STATE_HOME', () => expect(progressDir(REPO, { XDG_STATE_HOME: '/s' })).toBe('/s/factory/runs/acme__webapp'));
-  it('falls back to ~/.local/state', () => expect(progressDir(REPO, {}, '/h')).toBe('/h/.local/state/factory/runs/acme__webapp'));
+  it('uses XDG_STATE_HOME', () => expect(progressDir(REPO, { XDG_STATE_HOME: '/s' })).toBe('/s/zforge/runs/acme__webapp'));
+  it('falls back to ~/.local/state', () => expect(progressDir(REPO, {}, '/h')).toBe('/h/.local/state/zforge/runs/acme__webapp'));
   it('lower-cases the slug, so the writer and the reader agree whatever the case', () => {
-    expect(progressDir('Acme/WebApp', { XDG_STATE_HOME: '/s' })).toBe('/s/factory/runs/acme__webapp');
+    expect(progressDir('Acme/WebApp', { XDG_STATE_HOME: '/s' })).toBe('/s/zforge/runs/acme__webapp');
     createProgressWriter({ repo: 'Acme/WebApp', change: 'issue-3', stage: 'build', pid: process.pid, env }).end('done');
     expect(readProgress('acme/webapp', { env }).map((r) => r.change)).toEqual(['issue-3']);
   });

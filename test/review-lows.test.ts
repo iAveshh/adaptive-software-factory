@@ -57,7 +57,7 @@ describe('closeRepliedLows (A1, A2, A4)', () => {
     const r = rec({ findings: [low({ status: 'fixed', closedRound: 1, closedBy: 'fix' })] });
     expect(closeRepliedLows(r, R).rec).toBe(r);
   });
-  it('never closes a factory-computed finding, also one recorded as low that has a reply (A4, Review Focus 8)', () => {
+  it('never closes a zforge-computed finding, also one recorded as low that has a reply (A4, Review Focus 8)', () => {
     const r = rec({ findings: [low({ id: 'e2e-none-ran', title: 'No end-to-end check ran' }), low()] });
     const out = closeRepliedLows(r, { ...R, 'e2e-none-ran': { text: 'not needed here', at: '2026-12-20T09:30:00.000Z' } });
     expect(out.closed).toEqual(['l1']);

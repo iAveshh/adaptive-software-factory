@@ -1,5 +1,5 @@
 import { ConfigError } from '../config/load.js';
-import type { FactoryConfig } from '../config/schema.js';
+import type { ZforgeConfig } from '../config/schema.js';
 import { fromRepo, readChangeAndText, readConfig, type ChangeView, type PullSummary, type ReviewText } from './change.js';
 import { GithubReadError, isNetworkError, isRateLimitError, type ReadClient } from './github.js';
 import { computeHealth, readClosed, type ClosedChange, type Health } from './health.js';
@@ -137,7 +137,7 @@ export function createStore(o: {
   let login: string | null = null;
   let defaultBranch: string | null = null;
   let headSha: string | null = null;
-  let cfg: FactoryConfig | null = null;
+  let cfg: ZforgeConfig | null = null;
   let version = 0;
   /** Each open change as read from GitHub. */
   const read = new Map<number, ChangeView>();
@@ -176,7 +176,7 @@ export function createStore(o: {
 
   const empty = (): Health => computeHealth([], [], now());
 
-  /** factory.yaml was not found on the default branch: the factory is not installed there. */
+  /** zforge.yaml was not found on the default branch: zforge is not installed there. */
   class ConfigMissing extends Error {}
 
   function build(): Snapshot {
@@ -228,15 +228,15 @@ export function createStore(o: {
       try {
         cfg = await deps.readConfig(client, repo, defaultBranch);
       } catch (e) {
-        if (e instanceof GithubReadError && e.status === 404) throw new ConfigMissing(`factory.yaml not found on ${defaultBranch} of ${repo}: is the factory installed?`);
+        if (e instanceof GithubReadError && e.status === 404) throw new ConfigMissing(`zforge.yaml not found on ${defaultBranch} of ${repo}: is zforge installed?`);
         throw e;
       }
       headSha = head;
     }
-    const prs = (await client.getAll<PullSummary>(`/repos/${repo}/pulls?state=open&per_page=100`)).filter((p) => p.head.ref.startsWith('factory/') && fromRepo(p, repo));
+    const prs = (await client.getAll<PullSummary>(`/repos/${repo}/pulls?state=open&per_page=100`)).filter((p) => p.head.ref.startsWith('zforge/') && fromRepo(p, repo));
     let runs: Run[] = [];
     try {
-      runs = (await client.get<{ workflow_runs?: Run[] }>(`/repos/${repo}/actions/workflows/factory.yml/runs?per_page=20`)).data.workflow_runs ?? [];
+      runs = (await client.get<{ workflow_runs?: Run[] }>(`/repos/${repo}/actions/workflows/zforge.yml/runs?per_page=20`)).data.workflow_runs ?? [];
     } catch (e) {
       if (!(e instanceof GithubReadError && e.status === 404)) throw e;
     }
@@ -262,7 +262,7 @@ export function createStore(o: {
       let view: ChangeView;
       let text: ReviewText | null;
       try {
-        ({ view, reviewText: text } = await deps.readChange(client, repo, p, cfg, { factoryLogin: login }));
+        ({ view, reviewText: text } = await deps.readChange(client, repo, p, cfg, { zforgeLogin: login }));
       } catch (e) {
         // GitHub as a whole is out of reach: pause and back off as for any other read.
         if (isNetwork(e) || (e instanceof GithubReadError && isRateLimit(e))) throw e;
@@ -312,7 +312,7 @@ export function createStore(o: {
         error = `Cannot read ${repo}: check the token has read access (HTTP ${e.status})`;
       } else if (e instanceof ConfigError) {
         paused = false;
-        error = `Cannot read factory.yaml on ${defaultBranch ?? 'the default branch'} of ${repo}: ${oneLine(e.message)}`;
+        error = `Cannot read zforge.yaml on ${defaultBranch ?? 'the default branch'} of ${repo}: ${oneLine(e.message)}`;
       } else if (e instanceof GithubReadError || isNetwork(e)) {
         paused = true;
         error = null;

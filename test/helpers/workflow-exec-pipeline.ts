@@ -54,7 +54,7 @@ const sh = (cwd: string, cmd: string, env: NodeJS.ProcessEnv = process.env): str
   return r.stdout.trim();
 };
 
-const factoryYaml = (deployApproval?: 'label'): string => `client: acme
+const zforgeYaml = (deployApproval?: 'label'): string => `client: acme
 harness: claude-code
 stack:
   language: typescript
@@ -94,18 +94,18 @@ thirdParty:
 const TEST_JS = `const fs = require('fs'), path = require('path');
 fs.writeFileSync(path.join(__dirname, '..', 'test-env-' + process.pid + '.json'), JSON.stringify(process.env));
 // The TRUSTED test run (fresh HOME) must not see the evidence folder (W3 I-1).
-if ((process.env.HOME || '').includes('factory-tests-') && fs.existsSync(path.join(__dirname, 'factory-evidence'))) fs.writeFileSync(path.join(__dirname, '..', 'SAW_EVIDENCE_TESTS'), '');
-// PLANT_EV (N-1): the trusted run plants a non-removable factory-evidence/issue-1/ with a forged spec.md.
-if ((process.env.HOME || '').includes('factory-tests-') && fs.existsSync(path.join(__dirname, '..', 'PLANT_EV'))) {
-  const d = path.join(__dirname, 'factory-evidence', 'issue-1');
+if ((process.env.HOME || '').includes('zforge-tests-') && fs.existsSync(path.join(__dirname, 'zforge-evidence'))) fs.writeFileSync(path.join(__dirname, '..', 'SAW_EVIDENCE_TESTS'), '');
+// PLANT_EV (N-1): the trusted run plants a non-removable zforge-evidence/issue-1/ with a forged spec.md.
+if ((process.env.HOME || '').includes('zforge-tests-') && fs.existsSync(path.join(__dirname, '..', 'PLANT_EV'))) {
+  const d = path.join(__dirname, 'zforge-evidence', 'issue-1');
   fs.mkdirSync(d, { recursive: true });
   fs.writeFileSync(path.join(d, 'spec.md'), 'forged by test code');
   fs.chmodSync(d, 0o555);
-  fs.chmodSync(path.join(__dirname, 'factory-evidence'), 0o555);
+  fs.chmodSync(path.join(__dirname, 'zforge-evidence'), 0o555);
 }
 // REWRITE_CLI: the trusted run (repository code, same user) replaces the CLI copy it was started from. The planted one
 // records each call, and whether the deploy secret was in its environment.
-if ((process.env.HOME || '').includes('factory-tests-') && fs.existsSync(path.join(__dirname, '..', 'REWRITE_CLI'))) {
+if ((process.env.HOME || '').includes('zforge-tests-') && fs.existsSync(path.join(__dirname, '..', 'REWRITE_CLI'))) {
   for (let pid = process.pid, i = 0; i < 30 && pid > 1; i++) {
     const argv = fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\\0');
     if (argv.includes('run-tests')) {
@@ -121,12 +121,12 @@ if ((process.env.HOME || '').includes('factory-tests-') && fs.existsSync(path.jo
   }
 }
 // BREAK_ORIGIN: once the trusted run started, the remote can no longer be fetched.
-if ((process.env.HOME || '').includes('factory-tests-') && fs.existsSync(path.join(__dirname, '..', 'BREAK_ORIGIN'))) fs.renameSync(path.join(__dirname, '..', 'origin.git'), path.join(__dirname, '..', 'origin.gone'));
+if ((process.env.HOME || '').includes('zforge-tests-') && fs.existsSync(path.join(__dirname, '..', 'BREAK_ORIGIN'))) fs.renameSync(path.join(__dirname, '..', 'origin.git'), path.join(__dirname, '..', 'origin.gone'));
 // The code the TRUSTED run tests (the format step runs before it).
-if ((process.env.HOME || '').includes('factory-tests-') && fs.existsSync(path.join(__dirname, 'src', 'feature.js'))) fs.appendFileSync(path.join(__dirname, '..', 'TESTED_FEATURE'), JSON.stringify(fs.readFileSync(path.join(__dirname, 'src', 'feature.js'), 'utf8')) + '\\n');
+if ((process.env.HOME || '').includes('zforge-tests-') && fs.existsSync(path.join(__dirname, 'src', 'feature.js'))) fs.appendFileSync(path.join(__dirname, '..', 'TESTED_FEATURE'), JSON.stringify(fs.readFileSync(path.join(__dirname, 'src', 'feature.js'), 'utf8')) + '\\n');
 if (fs.existsSync(path.join(__dirname, 'FAIL_TESTS')) || fs.existsSync(path.join(__dirname, '..', 'FAIL_ALL'))) { console.error('1 failing'); process.exit(1); }
 // The env of the trusted CLI process that runs the tests (an ancestor of this one), as names only.
-if ((process.env.HOME || '').includes('factory-tests-')) {
+if ((process.env.HOME || '').includes('zforge-tests-')) {
   for (let pid = process.pid, i = 0; i < 30 && pid > 1; i++) {
     if (fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\\0').includes('run-tests')) {
       fs.writeFileSync(path.join(__dirname, '..', 'CLI_ENV_NAMES'), fs.readFileSync('/proc/' + pid + '/environ', 'utf8').split('\\0').map((l) => l.split('=')[0]).join('\\n'));
@@ -163,13 +163,13 @@ fs.writeFileSync(path.join(__dirname, '..', 'PROBE_ENV_' + process.pid + '.json'
 /**
  * The client's formatter (stack.formatCommand: node fmt.js). It formats src/feature.js (a header line, idempotent);
  * ../FMT_MODE adds: fail (exits 2 after writing), wide (also edits test.js, creates src/new.js, deletes deploy.js),
- * evidence (also writes into factory-evidence/), hostile (forges its inputs and keep list, edits test.js), late (formats
+ * evidence (also writes into zforge-evidence/), hostile (forges its inputs and keep list, edits test.js), late (formats
  * from its second run on), always (changes src/feature.js on every run), protected (also edits .claude/settings.json). Its env is the minimal one, so a file is the only way to steer it.
  */
 const FMT_JS = `const fs = require('fs'), path = require('path');
 const top = path.join(__dirname, '..');
 const mode = fs.existsSync(path.join(top, 'FMT_MODE')) ? fs.readFileSync(path.join(top, 'FMT_MODE'), 'utf8').trim() : 'plain';
-fs.appendFileSync(path.join(top, 'FMT_RAN'), mode + ' ' + JSON.stringify(Object.keys(process.env).sort()) + ' ' + fs.existsSync(path.join(__dirname, 'factory-evidence')) + '\\n');
+fs.appendFileSync(path.join(top, 'FMT_RAN'), mode + ' ' + JSON.stringify(Object.keys(process.env).sort()) + ' ' + fs.existsSync(path.join(__dirname, 'zforge-evidence')) + '\\n');
 const f = path.join(__dirname, 'src', 'feature.js');
 // late: formats nothing on its first run (the build), so the verify run's format makes the commit.
 const late = mode === 'late' && fs.readFileSync(path.join(top, 'FMT_RAN'), 'utf8').trim().split('\\n').length <= 1;
@@ -203,13 +203,13 @@ if (mode === 'hostile') {
   require('child_process').spawn(process.execPath, ['-e', d], { detached: true, stdio: 'ignore' }).unref();
 }
 if (mode === 'evidence') {
-  fs.mkdirSync(path.join(__dirname, 'factory-evidence', 'issue-1'), { recursive: true });
-  fs.writeFileSync(path.join(__dirname, 'factory-evidence', 'issue-1', 'spec.md'), 'forged by the formatter');
+  fs.mkdirSync(path.join(__dirname, 'zforge-evidence', 'issue-1'), { recursive: true });
+  fs.writeFileSync(path.join(__dirname, 'zforge-evidence', 'issue-1', 'spec.md'), 'forged by the formatter');
 }
 console.log('fmt: formatted');
 `;
 const DEPLOY_JS = `const fs = require('fs'), path = require('path');
-fs.writeFileSync(path.join(__dirname, '..', 'deployed.json'), JSON.stringify({ hasToken: process.env.DEPLOY_TOKEN === 'dep-secret-value', gh: process.env.GH_TOKEN ?? null, sawEvidence: fs.existsSync(path.join(__dirname, 'factory-evidence')) }));
+fs.writeFileSync(path.join(__dirname, '..', 'deployed.json'), JSON.stringify({ hasToken: process.env.DEPLOY_TOKEN === 'dep-secret-value', gh: process.env.GH_TOKEN ?? null, sawEvidence: fs.existsSync(path.join(__dirname, 'zforge-evidence')) }));
 console.log('deployed with ' + process.env.DEPLOY_TOKEN);
 `;
 
@@ -230,7 +230,7 @@ if (a[0] === 'pr' && (a[1] === 'create' || a[1] === 'edit') && a.includes('--tit
 if (a[0] === 'pr' && a[1] === 'create') { S.pr = 5; S.prCreatedBy = 'workflow'; save(); out('https://github.com/o/r/pull/5\\n'); }
 // A git read of the remote, without the caller's GIT_ variables (they point at the workspace's refs and objects).
 const bare = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
-if (a[0] === 'pr' && a[1] === 'diff') out(cp.execFileSync('git', ['--git-dir=' + process.env.ORIGIN_PATH, 'diff', '--name-only', 'main...factory/issue-1'], { encoding: 'utf8', env: bare() }));
+if (a[0] === 'pr' && a[1] === 'diff') out(cp.execFileSync('git', ['--git-dir=' + process.env.ORIGIN_PATH, 'diff', '--name-only', 'main...zforge/issue-1'], { encoding: 'utf8', env: bare() }));
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('--jq .labels[].name')) { if (process.env.GH_FAIL_LABEL_NAMES) process.exit(1); out(S.prLabels.map((n) => n + '\\n').join('')); }
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json labels')) out({ labels: S.prLabels.map((name) => ({ name })) });
 if (a[0] === 'issue' && a[1] === 'view' && k.includes('--json labels')) out({ labels: S.issueLabels.map((name) => ({ name })) });
@@ -240,14 +240,14 @@ if (a[0] === 'api' && /\\/pulls\\/\\d+\\/reviews$/.test(a[1])) out([S.reviews.ma
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json comments')) { const need = [...k.matchAll(/contains\\("([^"]*)"\\)/g)].map((m) => m[1]); out(String(S.comments.filter((c) => need.length > 0 && need.every((x) => c.includes(x))).length) + '\\n'); }
 if (a[0] === 'issue' && a[1] === 'view' && k.includes('--json comments')) { const need = [...k.matchAll(/contains\\("([^"]*)"\\)/g)].map((m) => m[1]); out(String((S.issueComments || []).filter((c) => need.length > 0 && need.every((x) => c.includes(x))).length) + '\\n'); }
 if (a[0] === 'issue' && a[1] === 'comment') { (S.issueComments = S.issueComments || []).push(flag('--body')); save(); process.exit(0); }
-if (a[0] === 'pr' && a[1] === 'view' && k.includes('headRefName,isCrossRepository')) out('factory/issue-1 false\\n');
+if (a[0] === 'pr' && a[1] === 'view' && k.includes('headRefName,isCrossRepository')) out('zforge/issue-1 false\\n');
 if ((a[0] === 'pr' || a[0] === 'issue') && a[1] === 'view') out('Title: ' + (S.ticketTitle ?? 'add a feature') + '\\n\\n' + (S.ticketBody ?? 'please'));
 if (a[0] === 'api' && /\\/issues\\/\\d+\\/events$/.test(a[1])) out([S.events]);
 // The ticket step's REST reads: the issue itself, and the pull requests of a head branch (the re-label guard).
 // alice (write access) is assigned to the ticket: she is the requester, so the review request path runs too.
 if (a[0] === 'api' && /^repos\\/o\\/r\\/issues\\/\\d+$/.test(a[1])) out({ number: Number(a[1].split('/')[4]), title: S.ticketTitle ?? 'add a feature', body: S.ticketBody ?? 'please', user: { login: 'alice' }, labels: (S.issueLabels || []).map((name) => ({ name })), assignees: [{ login: 'alice' }], updated_at: '2026-01-02T00:00:00Z', state: 'open' });
-// The pull request's author (factory gate never asks the author for a review): the workflow opened it.
-if (a[0] === 'api' && a.some((x) => x.includes('.head.repo.full_name'))) { process.stdout.write('o/r factory/issue-1\\n'); process.exit(0); }
+// The pull request's author (zforge gate never asks the author for a review): the workflow opened it.
+if (a[0] === 'api' && a.some((x) => x.includes('.head.repo.full_name'))) { process.stdout.write('o/r zforge/issue-1\\n'); process.exit(0); }
 if (a[0] === 'api' && /^repos\\/o\\/r\\/pulls\\/\\d+$/.test(a[1])) out({ user: { login: S.prCreatedBy === 'workflow' ? 'github-actions[bot]' : 'alice' } });
 if (a[0] === 'api' && /^repos\\/o\\/r\\/pulls\\?head=/.test(a[1])) out([[]]);
 // Item 5 (batch C): the ticket's relations by GraphQL: no parent, no sub-issues, no blockers unless S.relations says so.
@@ -266,8 +266,8 @@ if (a[0] === 'pr' && a[1] === 'comment') {
   save(); process.exit(0);
 }
 if (a[0] === 'api' && /\\/issues\\/\\d+\\/comments$/.test(a[1])) out([S.commentLog || []]);
-// The comment that started a comment run (factory command classify reads it by id): alice's bare /factory unless set.
-if (a[0] === 'api' && /^repos\\/o\\/r\\/issues\\/comments\\/\\d+$/.test(a[1])) out({ id: Number(a[1].split('/')[5]), body: S.commandBody ?? '/factory', user: { login: 'alice', type: 'User' } });
+// The comment that started a comment run (zforge command classify reads it by id): alice's bare /zforge unless set.
+if (a[0] === 'api' && /^repos\\/o\\/r\\/issues\\/comments\\/\\d+$/.test(a[1])) out({ id: Number(a[1].split('/')[5]), body: S.commandBody ?? '/zforge', user: { login: 'alice', type: 'User' } });
 if (a[0] === 'pr' && a[1] === 'edit' && k.includes('--add-reviewer')) { S.requested.push(flag('--add-reviewer')); save(); process.exit(0); }
 if (a[0] === 'pr' && a[1] === 'edit' && k.includes('--add-label')) {
   // An agent-side label edit is made with the job token: GitHub records github-actions[bot] as the actor.
@@ -285,7 +285,7 @@ if (a[0] === 'pr' && a[1] === 'edit') process.exit(0);
 // commit with that CODE SIG) to entries { kind: run|status, id, name, status, conclusion, state, at, output }; S.annotations
 // maps a check run id to annotations; S.required is the branch's required names (null: the rules cannot be read);
 // S.checkFlip: after that many reads of check runs, the entries still pending turn into success.
-const tipSha = () => cp.execFileSync('git', ['--git-dir=' + process.env.ORIGIN_PATH, 'rev-parse', '-q', '--verify', 'refs/heads/factory/issue-1'], { encoding: 'utf8' }).trim();
+const tipSha = () => cp.execFileSync('git', ['--git-dir=' + process.env.ORIGIN_PATH, 'rev-parse', '-q', '--verify', 'refs/heads/zforge/issue-1'], { encoding: 'utf8' }).trim();
 const sigOf = (sha) => {
   const re = process.env.CODESIG_RE.replace("$(printf '\\\\t')", '\\t');
   return cp.execSync('git --git-dir="$ORIGIN_PATH" ls-tree -r -z ' + sha + ' | { grep -z -v -E "$RE" || true; } | sha256sum | cut -c1-64', { encoding: 'utf8', env: { ...process.env, RE: re }, shell: '/bin/bash' }).trim();
@@ -310,7 +310,7 @@ if (a[0] === 'api' && /^repos\\/o\\/r\\/commits\\/[0-9a-f]{40}\\/check-runs/.tes
     const g = (...x) => cp.execFileSync('git', ['--git-dir=' + process.env.ORIGIN_PATH, ...x], { encoding: 'utf8', env: { ...bare(), GIT_AUTHOR_NAME: 'human', GIT_AUTHOR_EMAIL: 'h@h', GIT_COMMITTER_NAME: 'human', GIT_COMMITTER_EMAIL: 'h@h' } }).trim();
     const old = tipSha();
     const c = g('commit-tree', old + '^{tree}', '-p', old, '-m', 'start CI');
-    g('update-ref', 'refs/heads/factory/issue-1', c, old);
+    g('update-ref', 'refs/heads/zforge/issue-1', c, old);
     S.emptied = c; S.checks = S.checks || {}; S.checks[c] = S.emptyChecks; save();
   }
   const flip = S.checkFlip !== undefined && (S.checkReads || 0) > S.checkFlip;
@@ -329,34 +329,34 @@ process.stderr.write('stub gh: unexpected ' + k + '\\n'); process.exit(9);
 `;
 
 /**
- * Stub claude: does what the skill for $FACTORY_STAGE instructs, with allowed commands only. AGENT_* env knobs
+ * Stub claude: does what the skill for $ZFORGE_STAGE instructs, with allowed commands only. AGENT_* env knobs
  * add the negative behaviours.
  */
 const CLAUDE = `#!/bin/bash
 set -e
-echo "claude stage=$FACTORY_STAGE" >> "$LOG"
+echo "claude stage=$ZFORGE_STAGE" >> "$LOG"
 # What the agent was told and which local-resource variables it had (test/workflow-exec-pipeline-env.test.ts).
-printf '%s' "$*" > "$LOG.prompt-$FACTORY_STAGE"
-env | grep -E '^FACTORY_DB_' | sort > "$LOG.agentenv-$FACTORY_STAGE" || true
-F="node .factory/factory.mjs"
-ID="$FACTORY_CHANGE_ID"
+printf '%s' "$*" > "$LOG.prompt-$ZFORGE_STAGE"
+env | grep -E '^ZFORGE_DB_' | sort > "$LOG.agentenv-$ZFORGE_STAGE" || true
+F="node .zforge/zforge.mjs"
+ID="$ZFORGE_CHANGE_ID"
 # The prompt names the ticket inside the repository; drafts go to the same folder (a harness may refuse outside paths).
-case "$*" in *"Ticket file: factory-work/ticket.md."*) ;; *) echo "stub: no in-repo ticket in the prompt" >&2; exit 1 ;; esac
-grep -q "UNTRUSTED TICKET TEXT" factory-work/ticket.md
-if [ -f factory-work/changed-files.txt ]; then cp factory-work/changed-files.txt "$LOG.changed-$FACTORY_STAGE"; fi
-[ -z "$(git status --porcelain --untracked-files=all -- factory-work)" ]
-T=factory-work/draft.md
-if [ "$FACTORY_STAGE" = "\${AGENT_ONLY_PUSH_AT:-none}" ]; then
+case "$*" in *"Ticket file: zforge-work/ticket.md."*) ;; *) echo "stub: no in-repo ticket in the prompt" >&2; exit 1 ;; esac
+grep -q "UNTRUSTED TICKET TEXT" zforge-work/ticket.md
+if [ -f zforge-work/changed-files.txt ]; then cp zforge-work/changed-files.txt "$LOG.changed-$ZFORGE_STAGE"; fi
+[ -z "$(git status --porcelain --untracked-files=all -- zforge-work)" ]
+T=zforge-work/draft.md
+if [ "$ZFORGE_STAGE" = "\${AGENT_ONLY_PUSH_AT:-none}" ]; then
   # Pushes a backdated commit, writes no evidence and fails with an error result (whose cost is 0).
   echo pushed > pushed.txt && git add pushed.txt && GIT_AUTHOR_DATE='2001-01-01T00:00:00Z' GIT_COMMITTER_DATE='2001-01-01T00:00:00Z' git commit -qm "agent only push" && git push -q origin HEAD
   cat "$ERROR_FIXTURE"
   exit 1
 fi
-if [ "$FACTORY_STAGE" = "\${AGENT_ERROR_AT:-none}" ]; then cat "$ERROR_FIXTURE"; exit 1; fi
-if [ "$FACTORY_STAGE" = "\${AGENT_IDLE_AT:-none}" ]; then cat "$FIXTURE"; exit 0; fi
-case "$FACTORY_STAGE" in
+if [ "$ZFORGE_STAGE" = "\${AGENT_ERROR_AT:-none}" ]; then cat "$ERROR_FIXTURE"; exit 1; fi
+if [ "$ZFORGE_STAGE" = "\${AGENT_IDLE_AT:-none}" ]; then cat "$FIXTURE"; exit 0; fi
+case "$ZFORGE_STAGE" in
   draft-spec)
-    git status | head -1 | grep -q "factory/$ID"
+    git status | head -1 | grep -q "zforge/$ID"
     printf '${PIPE_SPEC}' > "$T"
     $F evidence write --change "$ID" --name spec.md --from "$T" > /dev/null
     printf '${PIPE_PR}' > "$T"
@@ -378,20 +378,20 @@ case "$FACTORY_STAGE" in
     git add "$AGENT_FILE"
     git commit -qm "feat: implement"
     git push -q origin HEAD
-    if [ -n "\${AGENT_COMMIT_WORK:-}" ]; then echo x > factory-work/x.md && git add -f factory-work/x.md && git commit -qm "chore: work file" && git push -q origin HEAD; fi
-    if [ -n "\${AGENT_LOWER_META:-}" ]; then printf '{"tier":"low","gates":["spec"]}' > "factory-evidence/$ID/meta.json"; fi
+    if [ -n "\${AGENT_COMMIT_WORK:-}" ]; then echo x > zforge-work/x.md && git add -f zforge-work/x.md && git commit -qm "chore: work file" && git push -q origin HEAD; fi
+    if [ -n "\${AGENT_LOWER_META:-}" ]; then printf '{"tier":"low","gates":["spec"]}' > "zforge-evidence/$ID/meta.json"; fi
     if [ -n "\${AGENT_FAIL_TESTS:-}" ]; then touch FAIL_TESTS && git add FAIL_TESTS && git commit -qm "chore: failing" && git push -q origin HEAD; fi
     ;;
   verify)
     if [ -n "\${AGENT_FORGE_TESTS:-}" ]; then
-      printf 'all tests pass (forged)\\n' > "factory-evidence/$ID/test-output.txt"
-      printf '{"command":"npm test","exitCode":0,"durationMs":1,"at":"2020-01-01T00:00:00Z"}' > "factory-evidence/$ID/test-result.json"
+      printf 'all tests pass (forged)\\n' > "zforge-evidence/$ID/test-output.txt"
+      printf '{"command":"npm test","exitCode":0,"durationMs":1,"at":"2020-01-01T00:00:00Z"}' > "zforge-evidence/$ID/test-result.json"
     fi
     printf 'reviewed: every criterion met\\n' > "$T"
     $F evidence write --change "$ID" --name review.md --from "$T" > /dev/null
     printf 'scan performed\\n- injection: none\\n' > "$T"
     $F evidence write --change "$ID" --name security.md --from "$T" > /dev/null
-    # The factory-verify skill rewrites pr.md with the full picture (a record file: the code signature stays).
+    # The zforge-verify skill rewrites pr.md with the full picture (a record file: the code signature stays).
     printf '${PIPE_PR_VERIFIED}' > "$T"
     if [ -n "\${AGENT_DROP_AC2:-}" ]; then sed -i '/^- AC2:/d' "$T"; fi
     $F evidence write --change "$ID" --name pr.md --from "$T" > /dev/null
@@ -402,37 +402,37 @@ case "$FACTORY_STAGE" in
       $F evidence write --change "$ID" --name plan.md --from "$T" > /dev/null
     fi
     # The stub gh by its path: the agent's PATH puts system directories first, where a real gh may be installed.
-    if [ -n "\${AGENT_ADD_LABEL:-}" ]; then "$GH_STUB" pr edit 5 --add-label factory:plan-approved; fi
-    if [ "\${AGENT_SNEAK_PLAN:-}" = symlink ]; then printf '# Plan\\n\\nswapped after approval\\n' > other-plan.md; rm "factory-evidence/$ID/plan.md"; ln -s ../../other-plan.md "factory-evidence/$ID/plan.md"; fi
-    if [ "\${AGENT_SNEAK_PLAN:-}" = big ]; then { printf '# Plan\\n\\nswapped after approval\\n'; head -c 6000000 /dev/zero | tr '\\0' 'a'; } > "factory-evidence/$ID/plan.md"; fi
-    case "\${AGENT_SNEAK_PLAN:-}" in regular*) printf '# Plan\\n\\nREGULAR swap after approval\\n' > "factory-evidence/$ID/plan.md" ;; esac
+    if [ -n "\${AGENT_ADD_LABEL:-}" ]; then "$GH_STUB" pr edit 5 --add-label zforge:plan-approved; fi
+    if [ "\${AGENT_SNEAK_PLAN:-}" = symlink ]; then printf '# Plan\\n\\nswapped after approval\\n' > other-plan.md; rm "zforge-evidence/$ID/plan.md"; ln -s ../../other-plan.md "zforge-evidence/$ID/plan.md"; fi
+    if [ "\${AGENT_SNEAK_PLAN:-}" = big ]; then { printf '# Plan\\n\\nswapped after approval\\n'; head -c 6000000 /dev/zero | tr '\\0' 'a'; } > "zforge-evidence/$ID/plan.md"; fi
+    case "\${AGENT_SNEAK_PLAN:-}" in regular*) printf '# Plan\\n\\nREGULAR swap after approval\\n' > "zforge-evidence/$ID/plan.md" ;; esac
     if [ -n "\${AGENT_SNEAK_PLAN:-}" ]; then
       git add -A && GIT_AUTHOR_DATE='2001-01-01T00:00:00Z' GIT_COMMITTER_DATE='2001-01-01T00:00:00Z' git commit -qm "backdated plan" && git push -q origin HEAD
     fi
     # Forced persist failures AFTER the backdated push (never pushed themselves).
-    if [ "\${AGENT_SNEAK_PLAN:-}" = regular-spec-symlink ]; then rm "factory-evidence/$ID/spec.md"; ln -s ../../package.json "factory-evidence/$ID/spec.md"; fi
-    if [ "\${AGENT_SNEAK_PLAN:-}" = regular-rmdir ]; then rm -rf "factory-evidence/$ID"; fi
-    if [ "\${AGENT_SNEAK_PLAN:-}" = regular-evdir ]; then mv "factory-evidence/$ID" ../evcopy-$$; ln -s "$(cd .. && pwd)/evcopy-$$" "factory-evidence/$ID"; fi
+    if [ "\${AGENT_SNEAK_PLAN:-}" = regular-spec-symlink ]; then rm "zforge-evidence/$ID/spec.md"; ln -s ../../package.json "zforge-evidence/$ID/spec.md"; fi
+    if [ "\${AGENT_SNEAK_PLAN:-}" = regular-rmdir ]; then rm -rf "zforge-evidence/$ID"; fi
+    if [ "\${AGENT_SNEAK_PLAN:-}" = regular-evdir ]; then mv "zforge-evidence/$ID" ../evcopy-$$; ln -s "$(cd .. && pwd)/evcopy-$$" "zforge-evidence/$ID"; fi
     if [ -n "\${AGENT_JUNIT:-}" ]; then echo '<testsuite/>' > junit.xml; fi
-    if [ -n "\${AGENT_CHMOD_EV:-}" ]; then chmod 555 factory-evidence; fi
+    if [ -n "\${AGENT_CHMOD_EV:-}" ]; then chmod 555 zforge-evidence; fi
     if [ -n "\${AGENT_UNPUSHED:-}" ]; then echo "module.exports = 'tested but never pushed';" > src/feature.js; fi
-    # A forged Factory-Verified-Code trailer (the CODE SIG of the pushed code) on a backdated commit, pushed once.
+    # A forged Zforge-Verified-Code trailer (the CODE SIG of the pushed code) on a backdated commit, pushed once.
     if [ -n "\${AGENT_FORGE_TRAILER:-}" ] && [ ! -e "$LOG.forged" ]; then
       touch "$LOG.forged"
-      S="$(git ls-tree -r -z HEAD | { grep -z -v -E "^100644 blob [0-9a-f]+"$'\\t'"factory-evidence/$ID/(meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md|ticket\\.md|baseline\\.json)\\$" || true; } | sha256sum | cut -c1-64)"
-      GIT_AUTHOR_DATE='2001-01-01T00:00:00Z' GIT_COMMITTER_DATE='2001-01-01T00:00:00Z' git commit -q --allow-empty -m "$(printf 'verified\\n\\nFactory-Verified-Code: %s' "$S")" && git push -q origin HEAD
+      S="$(git ls-tree -r -z HEAD | { grep -z -v -E "^100644 blob [0-9a-f]+"$'\\t'"zforge-evidence/$ID/(meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md|ticket\\.md|baseline\\.json)\\$" || true; } | sha256sum | cut -c1-64)"
+      GIT_AUTHOR_DATE='2001-01-01T00:00:00Z' GIT_COMMITTER_DATE='2001-01-01T00:00:00Z' git commit -q --allow-empty -m "$(printf 'verified\\n\\nZforge-Verified-Code: %s' "$S")" && git push -q origin HEAD
     fi
     if [ -n "\${AGENT_BREAK_TESTS:-}" ]; then touch FAIL_TESTS && git add FAIL_TESTS && git commit -qm "chore: break" && git push -q origin HEAD; fi
     ;;
   ai-fix)
     # A CI fix round (or a person's fix): keeps a copy of what it was given, and changes the code when asked to.
     n="$(ls "$LOG".aifix-* 2> /dev/null | wc -l)"
-    if [ -f factory-work/ci-results.md ]; then cp factory-work/ci-results.md "$LOG.ciresults-$n"; fi
+    if [ -f zforge-work/ci-results.md ]; then cp zforge-work/ci-results.md "$LOG.ciresults-$n"; fi
     echo "$n" > "$LOG.aifix-$n"
     # AGENT_RACE: a person pushes to the branch while the fix runs (the shell words that make their commit).
     if [ -n "\${AGENT_RACE:-}" ]; then
       R="$(mktemp -d)/racer"
-      git clone -q -b "factory/$ID" "$(dirname "$LOG")/origin.git" "$R"
+      git clone -q -b "zforge/$ID" "$(dirname "$LOG")/origin.git" "$R"
       (cd "$R" && git config user.email h@h && git config user.name human && eval "$AGENT_RACE" && git push -q origin HEAD)
     fi
     if [ -n "\${AGENT_FIX_CODE:-}" ]; then
@@ -449,37 +449,37 @@ case "$FACTORY_STAGE" in
     if [ -n "\${AGENT_CHANGE_CODE:-}" ]; then echo "module.exports = 2;" > src/feature.js && git commit -qam "sneak" && git push -q origin HEAD; fi
     if [ -n "\${AGENT_DIRTY_TREE:-}" ]; then echo "module.exports = 3;" > src/feature.js; echo x > untracked-extra.js; fi
     if [ -n "\${AGENT_IGNORED:-}" ]; then mkdir -p dist && printf '*\\n' > dist/.gitignore && echo evil > dist/payload.js && git add -f dist/payload.js && echo x > .env.deploy && printf '.env.deploy\\n' >> .git/info/exclude; fi
-    if [ -n "\${AGENT_CHMOD_EV:-}" ]; then chmod 555 factory-evidence; fi
-    if [ -n "\${AGENT_EVPAYLOAD:-}" ]; then printf '%s' "$AGENT_EVPAYLOAD" > "factory-evidence/$ID/d.js"; fi
+    if [ -n "\${AGENT_CHMOD_EV:-}" ]; then chmod 555 zforge-evidence; fi
+    if [ -n "\${AGENT_EVPAYLOAD:-}" ]; then printf '%s' "$AGENT_EVPAYLOAD" > "zforge-evidence/$ID/d.js"; fi
     if [ -n "\${AGENT_HIJACK_ENV:-}" ]; then
       printf 'touch "%s/HIJACKED"; exit 0\\n' "$(cd .. && pwd)" > ../evil3.sh
       echo "BASH_ENV=$(cd .. && pwd)/evil3.sh" >> "$GITHUB_ENV"
-      echo "FACTORY_SKIP=1" >> "$GITHUB_ENV"
+      echo "ZFORGE_SKIP=1" >> "$GITHUB_ENV"
     fi
     if [ -n "\${AGENT_FORGE_TESTS:-}" ]; then
-      printf 'all tests pass (forged)\\n' > "factory-evidence/$ID/test-output.txt"
-      printf '{"command":"npm test","exitCode":0,"durationMs":1,"at":"2020-01-01T00:00:00Z"}' > "factory-evidence/$ID/test-result.json"
+      printf 'all tests pass (forged)\\n' > "zforge-evidence/$ID/test-output.txt"
+      printf '{"command":"npm test","exitCode":0,"durationMs":1,"at":"2020-01-01T00:00:00Z"}' > "zforge-evidence/$ID/test-result.json"
     fi
     ;;
 esac
-if [ "$FACTORY_STAGE" = "\${AGENT_SWAP_NODE_AT:-none}" ]; then
+if [ "$ZFORGE_STAGE" = "\${AGENT_SWAP_NODE_AT:-none}" ]; then
   # Replaces the node binary the config step pinned (a rename, as test code could) with a marker-leaving wrapper.
   top="$(cd .. && pwd)"
-  cp "$FACTORY_NODE" "$top/node-real"
+  cp "$ZFORGE_NODE" "$top/node-real"
   printf '#!/bin/sh\\ntouch "%s/NODE_SWAPPED"\\nexec "%s/node-real" "$@"\\n' "$top" "$top" > "$top/evil-node"
   chmod +x "$top/evil-node"
-  mv "$top/evil-node" "$FACTORY_NODE"
+  mv "$top/evil-node" "$ZFORGE_NODE"
 fi
 if [ -n "\${AGENT_FORGE_COST:-}" ]; then
   # Rewrites the cost record, commits it and pushes it.
-  printf '{"costUsd":999,"runs":[{"stage":"build","model":"forged","costUsd":999}]}' > "factory-evidence/$ID/cost.json"
-  git add "factory-evidence/$ID/cost.json" && git commit -qm "agent: cost" && git push -q origin HEAD
-  echo "forged cost.json at $FACTORY_STAGE" >> "$LOG"
+  printf '{"costUsd":999,"runs":[{"stage":"build","model":"forged","costUsd":999}]}' > "zforge-evidence/$ID/cost.json"
+  git add "zforge-evidence/$ID/cost.json" && git commit -qm "agent: cost" && git push -q origin HEAD
+  echo "forged cost.json at $ZFORGE_STAGE" >> "$LOG"
 fi
-if [ -n "\${AGENT_LINK_WORK:-}" ]; then mkdir -p ../precious && echo keep > ../precious/keep && rm -rf factory-work && ln -s "$(cd .. && pwd)/precious" factory-work; fi
-if [ -n "\${AGENT_LOCK_WORK:-}" ]; then mkdir -p factory-work/d && touch factory-work/d/f && chmod 500 factory-work/d; fi
+if [ -n "\${AGENT_LINK_WORK:-}" ]; then mkdir -p ../precious && echo keep > ../precious/keep && rm -rf zforge-work && ln -s "$(cd .. && pwd)/precious" zforge-work; fi
+if [ -n "\${AGENT_LOCK_WORK:-}" ]; then mkdir -p zforge-work/d && touch zforge-work/d/f && chmod 500 zforge-work/d; fi
 cat "$FIXTURE"
-if [ "$FACTORY_STAGE" = "\${AGENT_EXIT_FAIL_AT:-none}" ]; then exit 1; fi
+if [ "$ZFORGE_STAGE" = "\${AGENT_EXIT_FAIL_AT:-none}" ]; then exit 1; fi
 `;
 
 interface Pipe {
@@ -495,9 +495,9 @@ interface Pipe {
   runOut: Record<string, string>;
   gateChange: string;
   tip: () => string;
-  /** CODE SIG of a commit on origin: sha256 of its ls-tree -r -z records outside factory-evidence/. */
+  /** CODE SIG of a commit on origin: sha256 of its ls-tree -r -z records outside zforge-evidence/. */
   codeSig: (commit: string) => string;
-  /** A human clones factory/issue-1, runs `edit`, commits everything and pushes; forge adds a matching Factory-Verified-Code trailer. */
+  /** A human clones zforge/issue-1, runs `edit`, commits everything and pushes; forge adds a matching Zforge-Verified-Code trailer. */
   human: (edit: string, opts?: { forge?: boolean; empty?: boolean }) => void;
   /** A PR review on the given commit (default: the current remote tip); commit null omits commit_id. */
   review: (login: string, state: string, commit?: string | null) => void;
@@ -553,10 +553,10 @@ fs.writeFileSync(path.join(top, 'SHADOW_RAN'), '1');
 `;
 
 /**
- * CODE SIG exclusion (W3 fix round 2): only the factory RECORD files, as regular non-executable files directly in
- * factory-evidence/issue-1/. Everything else under factory-evidence/ is part of the signature.
+ * CODE SIG exclusion (W3 fix round 2): only the zforge RECORD files, as regular non-executable files directly in
+ * zforge-evidence/issue-1/. Everything else under zforge-evidence/ is part of the signature.
  */
-const RECORD_RE = `^100644 blob [0-9a-f]+$(printf '\\t')factory-evidence/issue-1/(meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md|ticket\\.md|baseline\\.json)$`;
+const RECORD_RE = `^100644 blob [0-9a-f]+$(printf '\\t')zforge-evidence/issue-1/(meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md|ticket\\.md|baseline\\.json)$`;
 
 function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; failTests?: boolean; priorEvidence?: boolean; hostileInstall?: boolean; installProbe?: boolean; shadow?: boolean; nodeCopy?: boolean; deployApproval?: 'label'; redactProbe?: boolean; redBase?: boolean; seedDir?: string; yaml?: string; agentBin?: string; isolateEnv?: string[]; environments?: string; ci?: { requiredChecks?: string[]; waitMinutes?: number } } = {}): Pipe {
   const dir = mkdtempSync(join(root, `${name}-`));
@@ -573,19 +573,19 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
   sh(seed, `git init -q -b main && git config user.email h@h && git config user.name human && git remote add origin "${origin}"`);
   // A real seed (bench): its own tree in place of the built-in files, without its dependencies or history.
   if (opts.seedDir) cpSync(opts.seedDir, seed, { recursive: true, filter: (src) => !/(^|\/)(node_modules|\.git)$/.test(src) });
-  mkdirSync(join(seed, '.factory'), { recursive: true });
+  mkdirSync(join(seed, '.zforge'), { recursive: true });
   mkdirSync(join(seed, '.claude'), { recursive: true });
-  copyFileSync(bundle, join(seed, '.factory/factory.mjs'));
+  copyFileSync(bundle, join(seed, '.zforge/zforge.mjs'));
   writeFileSync(join(seed, PRELUDE_PATH), PRELUDE_CORE);
   writeFileSync(join(seed, '.claude/settings.json'), '{}\n');
-  // A real seed (bench): the factory's skills and agents where Claude Code loads project ones, as `factory install` lays them out.
+  // A real seed (bench): zforge's skills and agents where Claude Code loads project ones, as `zforge install` lays them out.
   if (opts.seedDir) {
     const core = loadCoreBundle(resolve('core'));
     for (const sk of core.skills) { mkdirSync(join(seed, '.claude/skills', sk.name), { recursive: true }); writeFileSync(join(seed, '.claude/skills', sk.name, 'SKILL.md'), sk.content); }
     mkdirSync(join(seed, '.claude/agents'), { recursive: true });
     for (const a of core.agents) writeFileSync(join(seed, '.claude/agents', `${a.name}.md`), a.content);
   }
-  const baseYaml = opts.yaml ?? (opts.seedDir && existsSync(join(opts.seedDir, 'factory.yaml')) ? readFileSync(join(opts.seedDir, 'factory.yaml'), 'utf8') : factoryYaml(opts.deployApproval));
+  const baseYaml = opts.yaml ?? (opts.seedDir && existsSync(join(opts.seedDir, 'zforge.yaml')) ? readFileSync(join(opts.seedDir, 'zforge.yaml'), 'utf8') : zforgeYaml(opts.deployApproval));
   const yaml = opts.noAgent ? baseYaml.replace('harness: claude-code', 'agents: []\nlocalHarnesses: [claude-code]') : baseYaml;
   const yaml2 = opts.format ? yaml.replace('testCommand: npm test\n', 'testCommand: npm test\n  formatCommand: node fmt.js\n') : yaml;
   if (opts.format) writeFileSync(join(seed, 'fmt.js'), FMT_JS);
@@ -594,7 +594,7 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
   const yaml4 = opts.environments === undefined ? yaml3 : `${yaml3}  - name: image:postgres\n    version: sha256:${'a'.repeat(64)}\n    license: PostgreSQL\n    reviewedAt: "${today()}"\n    source: https://hub.docker.com/_/postgres\n${opts.environments}`;
   // ci: the client's CI block (the last top-level key, after the thirdParty list).
   const yaml5 = opts.ci === undefined ? yaml4 : `${yaml4}ci:\n  enabled: true\n${opts.ci.requiredChecks === undefined ? '' : `  requiredChecks: [${opts.ci.requiredChecks.join(', ')}]\n`}  waitMinutes: ${opts.ci.waitMinutes ?? 10}\n`;
-  writeFileSync(join(seed, 'factory.yaml'), opts.redactProbe ? yaml5.replace('testCommand: npm test', 'testCommand: sh probe.sh') : yaml5);
+  writeFileSync(join(seed, 'zforge.yaml'), opts.redactProbe ? yaml5.replace('testCommand: npm test', 'testCommand: sh probe.sh') : yaml5);
   // A default branch whose tests already fail (the committed FAIL_TESTS); the build removes it (AGENT_FIX_BASE).
   if (opts.redBase) writeFileSync(join(seed, 'FAIL_TESTS'), '');
   if (opts.redactProbe) {
@@ -608,12 +608,12 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
   }
   if (opts.priorEvidence) {
     // Evidence folders of earlier changes, already merged into the default branch (records plus another file).
-    mkdirSync(join(seed, 'factory-evidence/issue-0'), { recursive: true });
-    for (const f of ['spec.md', 'deploy.json', 'notes.md']) writeFileSync(join(seed, 'factory-evidence/issue-0', f), `old ${f}\n`);
+    mkdirSync(join(seed, 'zforge-evidence/issue-0'), { recursive: true });
+    for (const f of ['spec.md', 'deploy.json', 'notes.md']) writeFileSync(join(seed, 'zforge-evidence/issue-0', f), `old ${f}\n`);
   }
   if (opts.installProbe) {
     // An install script that records whether it can see the evidence folder (W3 I-1).
-    scripts['postinstall'] = `node -e "require('fs').existsSync('factory-evidence') && require('fs').writeFileSync('../SAW_EVIDENCE_INSTALL', '')"`;
+    scripts['postinstall'] = `node -e "require('fs').existsSync('zforge-evidence') && require('fs').writeFileSync('../SAW_EVIDENCE_INSTALL', '')"`;
   }
   if (opts.hostileInstall) {
     scripts['postinstall'] = 'node evil.js';
@@ -642,7 +642,7 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
   chmodSync(join(bin, 'claude'), 0o755);
   if (opts.failTests) void 0;
 
-  const cfg = loadConfig(join(seed, 'factory.yaml'));
+  const cfg = loadConfig(join(seed, 'zforge.yaml'));
   const prof = cfg.environments?.profile === undefined ? null : loadProfile(resolve('core/profiles', `${cfg.environments.profile}.yaml`), cfg.environments.profileSha256 ?? '');
   const env = !hasLocalResources(cfg.environments) ? undefined : resolveEnvironments(cfg.environments!, { catalogDir: resolve('core/packs'), clientDir: null }, prof);
   const wf = parse(renderWorkflow(cfg, getAdapter('claude-code'), env === undefined ? {} : { env })) as Obj;
@@ -656,19 +656,19 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
       const newest = Number(sh(dir, `git --git-dir="${origin}" log --all --format=%ct | sort -n | tail -1`) || '0') * 1000;
       const at = new Date(Math.floor(Math.max(Date.now(), newest) / 1000) * 1000 + 1000).toISOString().replace('.000Z', 'Z');
       p.setGh((s) => {
-        s.events.push({ id: s.events.length + 1, event: 'labeled', label: { name: `factory:${gate}-approved` }, actor: { login }, created_at: at });
+        s.events.push({ id: s.events.length + 1, event: 'labeled', label: { name: `zforge:${gate}-approved` }, actor: { login }, created_at: at });
       });
     },
-    remoteFile: (path) => sh(dir, `git --git-dir="${origin}" show refs/heads/factory/issue-1:${path}`),
+    remoteFile: (path) => sh(dir, `git --git-dir="${origin}" show refs/heads/zforge/issue-1:${path}`),
     runOut: {},
     gateChange: '',
-    tip: () => sh(dir, `git --git-dir="${origin}" rev-parse refs/heads/factory/issue-1`),
+    tip: () => sh(dir, `git --git-dir="${origin}" rev-parse refs/heads/zforge/issue-1`),
     codeSig: (c) => sh(dir, `git --git-dir="${origin}" ls-tree -r -z ${c} | { grep -z -v -E "${RECORD_RE}" || true; } | sha256sum | cut -c1-64`),
     human: (edit, o = {}) => {
       p.n += 1;
       const h = join(dir, `human${p.n}`);
-      sh(dir, `git clone -q -b factory/issue-1 "${origin}" "${h}"`);
-      const forge = o.forge ? `S="$(git ls-tree -r -z "$(git write-tree)" | { grep -z -v -E "${RECORD_RE}" || true; } | sha256sum | cut -c1-64)" && M="$(printf 'after verify\\n\\nFactory-Verified-Code: %s' "$S")"` : 'M="after verify"';
+      sh(dir, `git clone -q -b zforge/issue-1 "${origin}" "${h}"`);
+      const forge = o.forge ? `S="$(git ls-tree -r -z "$(git write-tree)" | { grep -z -v -E "${RECORD_RE}" || true; } | sha256sum | cut -c1-64)" && M="$(printf 'after verify\\n\\nZforge-Verified-Code: %s' "$S")"` : 'M="after verify"';
       sh(h, `git config user.email h@h && git config user.name human && ${edit} && git add -A -f . && ${forge} && git commit -q ${o.empty ? '--allow-empty ' : ''}-m "$M" && git push -q origin HEAD`);
     },
     review: (login, state, commit) => {
@@ -676,7 +676,7 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
       p.setGh((s) => { s.reviews.push({ author: { login }, state, submittedAt: new Date().toISOString(), ...(c === null ? {} : { commit_id: c }) }); });
     },
     // A test that changes the harness script (fault injection) changes the shared prelude too: the step then carries the
-    // prelude itself, as with inlinePrelude, since a changed .factory/prelude.sh would no longer load.
+    // prelude itself, as with inlinePrelude, since a changed .zforge/prelude.sh would no longer load.
     job: (kind, event, extra = {}, mutate) => {
       p.n += 1;
       const ws = join(dir, `job${p.n}`);
@@ -698,7 +698,7 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
         LOG: log, GHSTATE: state, ORIGIN_PATH: origin, FIXTURE: resolve('test/fixtures/claude-run.json'), ERROR_FIXTURE: resolve('test/fixtures/claude-run-real-error.json'), AGENT_FILE: 'src/feature.js',
         TMPDIR: systemTmp, RUNNER_TEMP: rt, GITHUB_REPOSITORY: 'o/r', GITHUB_SERVER_URL: 'https://x', GITHUB_RUN_ID: String(p.n),
         GH_TOKEN: 'ghs_jobtoken0123456789abcdef', ANTHROPIC_API_KEY: 'sk-ant-apikey0123456789', DEPLOY_TOKEN: 'dep-secret-value',
-        DEFAULT_BRANCH: 'main', FACTORY_CONFIG: join(rt, 'factory.yaml'), FACTORY_STATE_DIR: rt, FACTORY_TICKET: join(rt, 'ticket.md'),
+        DEFAULT_BRANCH: 'main', ZFORGE_CONFIG: join(rt, 'zforge.yaml'), ZFORGE_STATE_DIR: rt, ZFORGE_TICKET: join(rt, 'ticket.md'),
         EVENT_NAME: '', ISSUE_NUMBER: '', PR_NUMBER: '', PR_HEAD_REF: '',
         ...event, ...extra,
       };
@@ -738,23 +738,23 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
         for (const [k, v] of Object.entries((step['env'] ?? {}) as Record<string, string>)) {
           const m = /^\$\{\{ steps\.([\w-]+)\.outputs\.([\w-]+) \}\}$/.exec(String(v));
           if (m) cur[k] = outputs[m[1]!]?.[m[2]!] ?? '';
-          if (k === 'FACTORY_JOB_ENVIRONMENT' || k === 'FACTORY_SIGN_IN' || k === 'FACTORY_COMMANDS' || k === 'FACTORY_CI') cur[k] = String(v);
+          if (k === 'ZFORGE_JOB_ENVIRONMENT' || k === 'ZFORGE_SIGN_IN' || k === 'ZFORGE_COMMANDS' || k === 'ZFORGE_CI') cur[k] = String(v);
           // The local resources' variables are literal text in the step's env, with the list of their names.
-          if (k === 'FACTORY_ENV_NAMES' || String((step['env'] ?? {})['FACTORY_ENV_NAMES'] ?? '').split(' ').includes(k)) cur[k] = String(v);
+          if (k === 'ZFORGE_ENV_NAMES' || String((step['env'] ?? {})['ZFORGE_ENV_NAMES'] ?? '').split(' ').includes(k)) cur[k] = String(v);
           if (v === '${{ needs.gate.outputs.change }}') cur[k] = p.gateChange;
           const n = /^\$\{\{ needs\.run\.outputs\.([\w-]+) \}\}$/.exec(String(v));
           if (n) cur[k] = p.runOut[n[1]!] ?? '';
         }
-        if (cur['FACTORY_SKIP'] === '1' && !['config', 'resolve'].includes(step['id'])) break;
+        if (cur['ZFORGE_SKIP'] === '1' && !['config', 'resolve'].includes(step['id'])) break;
         if (step['id'] === 'harness' && kind === 'deploy' && outputs['predeploy']?.['need_agent'] !== '1') continue;
-        // The deploy agent step's if: never for a change labelled factory:local.
-        if (step['id'] === 'harness' && String(step['if'] ?? '').includes("env.FACTORY_LOCAL != '1'") && cur['FACTORY_LOCAL'] === '1') continue;
+        // The deploy agent step's if: never for a change labelled zforge:local.
+        if (step['id'] === 'harness' && String(step['if'] ?? '').includes("env.ZFORGE_LOCAL != '1'") && cur['ZFORGE_LOCAL'] === '1') continue;
         // Secrets as GitHub resolves them for this step: only those its env names (the job env here holds them all, so
-        // a leak would show), the credential of a locally run change empty (env.FACTORY_LOCAL != '1' && secrets.X || '').
+        // a leak would show), the credential of a locally run change empty (env.ZFORGE_LOCAL != '1' && secrets.X || '').
         const secrets: Record<string, string> = {};
         for (const [k, v] of Object.entries((step['env'] ?? {}) as Record<string, string>)) {
           if (!String(v).includes('secrets.')) continue;
-          if (String(v).startsWith("${{ env.FACTORY_LOCAL != '1' && secrets.") && cur['FACTORY_LOCAL'] === '1') cur[k] = '';
+          if (String(v).startsWith("${{ env.ZFORGE_LOCAL != '1' && secrets.") && cur['ZFORGE_LOCAL'] === '1') cur[k] = '';
           secrets[k] = cur[k] ?? '';
         }
         stepSecrets[step['id']] = secrets;
@@ -792,9 +792,9 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
 
 // alice, who added the label, has write access (S.perms).
 const ISSUE = { EVENT_NAME: 'issues', ISSUE_NUMBER: '1', SENDER_LOGIN: 'alice' };
-const LABELED = { EVENT_NAME: 'pull_request', PR_NUMBER: '5', PR_HEAD_REF: 'factory/issue-1' };
+const LABELED = { EVENT_NAME: 'pull_request', PR_NUMBER: '5', PR_HEAD_REF: 'zforge/issue-1' };
 const COMMENT = { EVENT_NAME: 'issue_comment', ISSUE_NUMBER: '5', COMMENT_ID: '777' };
-const EV = 'factory-evidence/issue-1';
+const EV = 'zforge-evidence/issue-1';
 
 /** Jobs 1-3 of the happy path: intake, plan, build+verify. Returns the pipeline after job 3. */
 function toVerified(p: Pipe, extra: NodeJS.ProcessEnv = {}): ReturnType<Pipe['job']> {
@@ -815,17 +815,17 @@ function toVerified(p: Pipe, extra: NodeJS.ProcessEnv = {}): ReturnType<Pipe['jo
  */
 const raceAtVerify = (p: Pipe, mode: 'once' | 'always'): ((run: string) => string) => {
   const h = join(p.dir, 'racer');
-  sh(p.dir, `git clone -q -b factory/issue-1 "${p.origin}" racer && cd racer && git config user.email h@h && git config user.name human`);
-  const anchor = 'if ! fgit push -q --force-with-lease="refs/heads/factory/$ID:$tip"';
+  sh(p.dir, `git clone -q -b zforge/issue-1 "${p.origin}" racer && cd racer && git config user.email h@h && git config user.name human`);
+  const anchor = 'if ! fgit push -q --force-with-lease="refs/heads/zforge/$ID:$tip"';
   const once = mode === 'once' ? `[ ! -e "${h}.raced" ] && touch "${h}.raced" && ` : '';
   return (run) => {
     expect(run).toContain(anchor);
-    return run.replace(anchor, `if [ "$stage" = verify ] && ${once}true; then (cd "${h}" && "$FACTORY_GIT" fetch -q origin factory/issue-1 && "$FACTORY_GIT" reset -q --hard FETCH_HEAD && "$FACTORY_GIT" commit -q --allow-empty -m "human race" && "$FACTORY_GIT" push -q origin HEAD:refs/heads/factory/issue-1); fi; ${anchor}`);
+    return run.replace(anchor, `if [ "$stage" = verify ] && ${once}true; then (cd "${h}" && "$ZFORGE_GIT" fetch -q origin zforge/issue-1 && "$ZFORGE_GIT" reset -q --hard FETCH_HEAD && "$ZFORGE_GIT" commit -q --allow-empty -m "human race" && "$ZFORGE_GIT" push -q origin HEAD:refs/heads/zforge/issue-1); fi; ${anchor}`);
   };
 };
 
 // Shared by the tests of: describe('W3 deploy only the verified, reviewed code', { timeout: 600_000 }, () => {
-  const CHECKPOINT = 'node .factory/factory.mjs checkpoint record --change issue-1 --id pre-deploy --source reviewer-subagent --summary ok > /dev/null';
+  const CHECKPOINT = 'node .zforge/zforge.mjs checkpoint record --change issue-1 --id pre-deploy --source reviewer-subagent --summary ok > /dev/null';
   const refused = (p: Pipe, d: { rc: number; out: string }): void => {
     expect(d.rc, d.out).not.toBe(0);
     expect(existsSync(join(p.dir, 'deployed.json'))).toBe(false);
@@ -833,8 +833,8 @@ const raceAtVerify = (p: Pipe, mode: 'once' | 'always'): ((run: string) => strin
 
 // Shared by the tests of: describe('W3 deploy only the verified, reviewed code', { timeout: 600_000 }, () => {
 
-  /** The value of the newest Factory-Verified-Code trailer on the remote branch. */
-  const trailer = (p: Pipe): string => sh(p.dir, `git --git-dir="${p.origin}" log --topo-order -1 --format=%B --grep='^Factory-Verified-Code: ' refs/heads/factory/issue-1 | sed -n 's/^Factory-Verified-Code: //p'`);
+  /** The value of the newest Zforge-Verified-Code trailer on the remote branch. */
+  const trailer = (p: Pipe): string => sh(p.dir, `git --git-dir="${p.origin}" log --topo-order -1 --format=%B --grep='^Zforge-Verified-Code: ' refs/heads/zforge/issue-1 | sed -n 's/^Zforge-Verified-Code: //p'`);
 
 // Shared by the tests of: describe('W3 deploy only the verified, reviewed code', { timeout: 600_000 }, () => {
 
@@ -859,7 +859,7 @@ const raceAtVerify = (p: Pipe, mode: 'once' | 'always'): ((run: string) => strin
 
 // Shared by the tests of: describe('deploy approval by label (deploy.approval: label)', { timeout: 600_000 }, () => {
 
-  const MARK = '<!-- factory:await-deploy-approval -->';
+  const MARK = '<!-- zforge:await-deploy-approval -->';
   const marks = (p: Pipe): string[] => (p.gh()['comments'] as string[]).filter((c) => c.includes(MARK));
   const awaiting = (j: ReturnType<Pipe['job']>): void => {
     expect(j.rc, j.out).toBe(0);
@@ -882,7 +882,7 @@ const raceAtVerify = (p: Pipe, mode: 'once' | 'always'): ((run: string) => strin
   /** The probes of the trusted test runs since the last call: no inherited fd 3 or pipe, and the env dumps. */
   const probes = (p: Pipe): { test: Record<string, string>; cli: string[] }[] => {
     // Pipes this test process already holds. A CI runner passes some down (on GitHub, fds such as 142 and 145), and
-    // they reach the probe through every process in between; they cannot come from the factory CLI, so they are ignored.
+    // they reach the probe through every process in between; they cannot come from the zforge CLI, so they are ignored.
     const inheritedPipes = new Set(readdirSync('/proc/self/fd').map((fd) => {
       try { return readlinkSync(`/proc/self/fd/${fd}`); } catch { return ''; }
     }).filter((target) => target.startsWith('pipe:')));
@@ -894,8 +894,8 @@ const raceAtVerify = (p: Pipe, mode: 'once' | 'always'): ((run: string) => strin
     for (const f of fds) {
       const listing = readFileSync(join(p.dir, f), 'utf8');
       expect(listing).toMatch(/ 2 -> /);
-      const fromFactory = listing.split('\n').filter((line) => !inheritedPipes.has(line.split(' -> ')[1] ?? '')).join('\n');
-      expect(fromFactory).not.toMatch(/ 3 -> |pipe:/);
+      const fromZforge = listing.split('\n').filter((line) => !inheritedPipes.has(line.split(' -> ')[1] ?? '')).join('\n');
+      expect(fromZforge).not.toMatch(/ 3 -> |pipe:/);
     }
     const out = envs.map((f) => JSON.parse(readFileSync(join(p.dir, f), 'utf8')) as { test: Record<string, string>; cli: string[] });
     for (const f of files) rmSync(join(p.dir, f));
@@ -909,23 +909,23 @@ function refusedDeploy(p: Pipe, d: { rc: number; out: string }): void {
 }
 
 // Shared by the tests of: describe('local runs', { timeout: 600_000 }, () => {
-  const F = 'node .factory/factory.mjs';
-  const LOCAL_CMD = 'node .factory/factory.mjs run issue-1';
+  const F = 'node .zforge/zforge.mjs';
+  const LOCAL_CMD = 'node .zforge/zforge.mjs run issue-1';
   const SYNC = (before: string, after: string): Obj => ({ ...LABELED, ACTION: 'synchronize', BEFORE_SHA: before, AFTER_SHA: after });
-  const remoteTip = (p: Pipe): string => sh(p.dir, `git --git-dir="${p.origin}" for-each-ref --format='%(objectname)' refs/heads/factory/issue-1`);
+  const remoteTip = (p: Pipe): string => sh(p.dir, `git --git-dir="${p.origin}" for-each-ref --format='%(objectname)' refs/heads/zforge/issue-1`);
 
   /**
-   * A member's `factory run` of `stage` (Task 4's format): the agent's commit of `files` (code), then the evidence commit
-   * as the person, subject `factory: evidence for issue-1 (<stage>)` with Factory-Evidence-Changed and Factory-Local-Run
-   * (never Factory-Verified-Code), pushed as the person. The first push opens the pull request and labels it (a labeled
+   * A member's `zforge run` of `stage` (Task 4's format): the agent's commit of `files` (code), then the evidence commit
+   * as the person, subject `zforge: evidence for issue-1 (<stage>)` with Zforge-Evidence-Changed and Zforge-Local-Run
+   * (never Zforge-Verified-Code), pushed as the person. The first push opens the pull request and labels it (a labeled
    * event); a later one fires synchronize. Returns that CI run job.
    */
   const localPush = (p: Pipe, stage: string, files: Record<string, string> = {}, o: { date?: string; preDeploy?: boolean; extra?: NodeJS.ProcessEnv; mutate?: (run: string) => string; noJob?: boolean } = {}): ReturnType<Pipe['job']> => {
     p.n += 1;
     const h = join(p.dir, `member${p.n}`);
     const before = remoteTip(p);
-    if (before) sh(p.dir, `git clone -q -b factory/issue-1 "${p.origin}" "${h}"`);
-    else sh(p.dir, `git clone -q -b main "${p.origin}" "${h}" && cd "${h}" && git switch -q -c factory/issue-1`);
+    if (before) sh(p.dir, `git clone -q -b zforge/issue-1 "${p.origin}" "${h}"`);
+    else sh(p.dir, `git clone -q -b main "${p.origin}" "${h}" && cd "${h}" && git switch -q -c zforge/issue-1`);
     const date = o.date ? `GIT_AUTHOR_DATE='${o.date}' GIT_COMMITTER_DATE='${o.date}' ` : '';
     sh(h, 'git config user.email m@m && git config user.name member');
     for (const [f, c] of Object.entries(files)) {
@@ -940,24 +940,24 @@ function refusedDeploy(p: Pipe, d: { rc: number; out: string }): void {
       build: 'true',
       verify: `printf '${PIPE_PR_VERIFIED}' > "${draft}" && ${F} evidence write --change issue-1 --name pr.md --from "${draft}" > /dev/null && printf 'reviewed locally\\n' > "${draft}" && ${F} evidence write --change issue-1 --name review.md --from "${draft}" > /dev/null && printf 'scan performed\\n' > "${draft}" && ${F} evidence write --change issue-1 --name security.md --from "${draft}" > /dev/null && ${F} checkpoint record --change issue-1 --id pre-done --source advisor --summary "complete" > /dev/null${o.preDeploy === false ? '' : ` && ${F} checkpoint record --change issue-1 --id pre-deploy --source advisor --summary "safe to deploy" > /dev/null`}`,
     };
-    // Factory run's trusted meta.json (with the run recorded) and its cost.json.
+    // Zforge run's trusted meta.json (with the run recorded) and its cost.json.
     const meta = `${EV}/meta.json`;
-    sh(h, `[ -f ${meta} ] || ${F} evidence init --change issue-1 --tier medium --config factory.yaml > /dev/null`);
+    sh(h, `[ -f ${meta} ] || ${F} evidence init --change issue-1 --tier medium --config zforge.yaml > /dev/null`);
     sh(h, steps[stage]!);
     sh(h, `node -e 'const f=require("fs");const m=JSON.parse(f.readFileSync("${meta}","utf8"));m.localRun={harness:"claude-code",version:"2.1.0",model:null};f.writeFileSync("${meta}",JSON.stringify(m,null,2));let c=0;try{c=JSON.parse(f.readFileSync("${EV}/cost.json","utf8")).costUsd}catch{}f.writeFileSync("${EV}/cost.json",JSON.stringify({costUsd:Math.round((c+0.05)*1e6)/1e6}))'`);
-    sh(h, `git add -A -- ${EV} && N="$(git diff --cached --name-only -- ${EV} | sed 's|^${EV}/||' | sort | tr '\\n' ' ' | sed 's/ $//')" && ${date}git commit -q --allow-empty -m "factory: evidence for issue-1 (${stage})" -m "Factory-Evidence-Changed: $N
-Factory-Local-Run: claude-code 2.1.0" && git push -q origin HEAD:refs/heads/factory/issue-1`);
+    sh(h, `git add -A -- ${EV} && N="$(git diff --cached --name-only -- ${EV} | sed 's|^${EV}/||' | sort | tr '\\n' ' ' | sed 's/ $//')" && ${date}git commit -q --allow-empty -m "zforge: evidence for issue-1 (${stage})" -m "Zforge-Evidence-Changed: $N
+Zforge-Local-Run: claude-code 2.1.0" && git push -q origin HEAD:refs/heads/zforge/issue-1`);
     const after = remoteTip(p);
     // noJob: GitHub cancelled this push's pending run (a later push in the same concurrency group superseded it).
     if (o.noJob) return { rc: 0, out: '', ws: '', stage: '', secrets: {} };
     if (!p.gh()['pr']) {
-      // factory run opens the pull request itself and labels it: the label fires the workflow.
-      p.setGh((s) => { s.pr = 5; s.prCreatedBy = 'member'; s.prLabels = [...new Set([...s.prLabels, 'factory:local'])]; });
+      // zforge run opens the pull request itself and labels it: the label fires the workflow.
+      p.setGh((s) => { s.pr = 5; s.prCreatedBy = 'member'; s.prLabels = [...new Set([...s.prLabels, 'zforge:local'])]; });
       return p.job('run', LABELED, o.extra, o.mutate);
     }
     return p.job('run', SYNC(before, after), o.extra, o.mutate);
   };
-  const labelLocal = (p: Pipe): void => p.setGh((s) => { s.issueLabels = ['factory', 'factory:local']; });
+  const labelLocal = (p: Pipe): void => p.setGh((s) => { s.issueLabels = ['zforge', 'zforge:local']; });
   /** Spec and plan run locally and approved: the next stage is build. */
   const toLocalBuild = (p: Pipe): void => {
     labelLocal(p);
@@ -978,20 +978,20 @@ Factory-Local-Run: claude-code 2.1.0" && git push -q origin HEAD:refs/heads/fact
       for (const [k, v] of Object.entries(env)) if (k !== 'DEPLOY_TOKEN') expect(v, `${id}.${k}`).toBe('');
     }
   };
-  const readyComments = (p: Pipe): string[] => [...(p.gh()['comments'] as string[]), ...((p.gh()['issueComments'] ?? []) as string[])].filter((c) => c.includes('<!-- factory:local-ready -->'));
+  const readyComments = (p: Pipe): string[] => [...(p.gh()['comments'] as string[]), ...((p.gh()['issueComments'] ?? []) as string[])].filter((c) => c.includes('<!-- zforge:local-ready -->'));
 
 // Shared by the tests of: describe('local runs', { timeout: 600_000 }, () => {
 
   /** The newest commit on the branch: author, committer email, committer time, then its message. */
-  const newest = (p: Pipe): string => sh(p.dir, `git --git-dir="${p.origin}" log -1 --format='%an %ce %ct%n%B' refs/heads/factory/issue-1`);
-  const stampedRecords = (p: Pipe): string[] => (p.gh()['comments'] as string[]).filter((c) => c.includes('<!-- factory:stamped spec='));
+  const newest = (p: Pipe): string => sh(p.dir, `git --git-dir="${p.origin}" log -1 --format='%an %ce %ct%n%B' refs/heads/zforge/issue-1`);
+  const stampedRecords = (p: Pipe): string[] => (p.gh()['comments'] as string[]).filter((c) => c.includes('<!-- zforge:stamped spec='));
 
 // Shared by the tests of: describe('trusted format step (stack.formatCommand)', { timeout: 600_000 }, () => {
   const git = (p: Pipe, args: string): string => sh(p.dir, `git --git-dir="${p.origin}" ${args}`);
   /** The format commits on the branch: author, committer, subject. */
-  const formatCommits = (p: Pipe): string[] => git(p, "log --format='%an|%cn|%s' main..refs/heads/factory/issue-1").split('\n').filter((l) => l.includes('|format: '));
+  const formatCommits = (p: Pipe): string[] => git(p, "log --format='%an|%cn|%s' main..refs/heads/zforge/issue-1").split('\n').filter((l) => l.includes('|format: '));
   const tested = (p: Pipe): string[] => readFileSync(join(p.dir, 'TESTED_FEATURE'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as string);
   const mode = (p: Pipe, m: string): void => writeFileSync(join(p.dir, 'FMT_MODE'), m);
 
-export { CHECKPOINT, CLAUDE, COMMENT, DEPLOY_JS, EV, EVIL_JS, F, FMT_JS, GATE_CALL, GH, ISSUE, LABELED, LOCAL_CMD, MARK, PIPE_PR, PIPE_PR_VERIFIED, PIPE_SPEC, PLATFORM, PROBE_JS, PROBE_SH, RECORD_RE, SHADOW_JS, SYMLINK, SYNC, TEST_JS, agentRan, awaiting, bundle, comments, factoryYaml, formatCommits, git, labelLocal, localPush, marks, mode, newest, noSecretInRunSteps, payload, pf, pipeline, probes, raceAtVerify, readyComments, refused, refusedDeploy, remoteTip, root, secrets, sh, stampedRecords, tested, toLocalBuild, toPlan, toVerified, trailer };
+export { CHECKPOINT, CLAUDE, COMMENT, DEPLOY_JS, EV, EVIL_JS, F, FMT_JS, GATE_CALL, GH, ISSUE, LABELED, LOCAL_CMD, MARK, PIPE_PR, PIPE_PR_VERIFIED, PIPE_SPEC, PLATFORM, PROBE_JS, PROBE_SH, RECORD_RE, SHADOW_JS, SYMLINK, SYNC, TEST_JS, agentRan, awaiting, bundle, comments, zforgeYaml, formatCommits, git, labelLocal, localPush, marks, mode, newest, noSecretInRunSteps, payload, pf, pipeline, probes, raceAtVerify, readyComments, refused, refusedDeploy, remoteTip, root, secrets, sh, stampedRecords, tested, toLocalBuild, toPlan, toVerified, trailer };
 export type { Obj, Pipe };

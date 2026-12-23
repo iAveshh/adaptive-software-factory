@@ -12,10 +12,10 @@ For a resource called `files`:
 
 | Variable | Value |
 | --- | --- |
-| `FACTORY_FILES_BLOB_URL` | `http://localhost:10000/devstoreaccount1` |
-| `FACTORY_FILES_QUEUE_URL` | `http://localhost:10001/devstoreaccount1` |
-| `FACTORY_FILES_TABLE_URL` | `http://localhost:10002/devstoreaccount1` |
-| `FACTORY_FILES_CONNECTION_STRING` | the development-storage connection string for those three endpoints |
+| `ZFORGE_FILES_BLOB_URL` | `http://localhost:10000/devstoreaccount1` |
+| `ZFORGE_FILES_QUEUE_URL` | `http://localhost:10001/devstoreaccount1` |
+| `ZFORGE_FILES_TABLE_URL` | `http://localhost:10002/devstoreaccount1` |
+| `ZFORGE_FILES_CONNECTION_STRING` | the development-storage connection string for those three endpoints |
 
 The ports are fixed (10000, 10001, 10002); only one `azurite` resource fits in a run.
 

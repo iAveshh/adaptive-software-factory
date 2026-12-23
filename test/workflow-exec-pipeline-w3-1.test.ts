@@ -28,10 +28,10 @@ describe('W3 deploy only the verified, reviewed code', { timeout: 600_000 }, () 
     // Since M-3 predeploy refuses first; the same check stays in deploy_tree_ok (restore and deploy steps) for a push
     // landing after predeploy.
     expect(d.out).toContain('protected paths on the remote tip differ from the default branch');
-    const steps = (parse(renderWorkflow(loadConfig(join(p.dir, 'seed', 'factory.yaml')), getAdapter('claude-code'), { inlinePrelude: true })) as Obj)['jobs']['deploy'].steps as Obj[];
+    const steps = (parse(renderWorkflow(loadConfig(join(p.dir, 'seed', 'zforge.yaml')), getAdapter('claude-code'), { inlinePrelude: true })) as Obj)['jobs']['deploy'].steps as Obj[];
     for (const id of ['restore', 'deploy']) expect(steps.find((x) => x['id'] === id)!['run']).toContain('if ! protected_as_default "$RTIP"; then');
   });
-  it('H1: code pushed to factory/<id> after verify is never deployed (verified needs the trailer of THIS code)', () => {
+  it('H1: code pushed to zforge/<id> after verify is never deployed (verified needs the trailer of THIS code)', () => {
     const p = pipeline('w3-code');
     expect(toVerified(p).stage).toBe('deploy');
     expect(trailer(p)).toBe(p.codeSig(p.tip()));
@@ -80,7 +80,7 @@ describe('W3 deploy only the verified, reviewed code', { timeout: 600_000 }, () 
     const anchor = 'if [ "$stage" = verify ]; then tested_code; fi';
     const j3 = p.job('run', LABELED, {}, (run) => {
       expect(run).toContain(anchor);
-      return run.replace(anchor, `if [ "$stage" = verify ]; then tested_code; ( "$FACTORY_GIT" clone -q -b factory/issue-1 "${p.origin}" "${hc}" && cd "${hc}" && "$FACTORY_GIT" -c user.email=h@h -c user.name=h commit -q --allow-empty -m x && echo 'module.exports = "RACE";' > src/feature.js && "$FACTORY_GIT" -c user.email=h@h -c user.name=h commit -qam race && "$FACTORY_GIT" push -q origin HEAD ) > /dev/null 2>&1; fi`);
+      return run.replace(anchor, `if [ "$stage" = verify ]; then tested_code; ( "$ZFORGE_GIT" clone -q -b zforge/issue-1 "${p.origin}" "${hc}" && cd "${hc}" && "$ZFORGE_GIT" -c user.email=h@h -c user.name=h commit -q --allow-empty -m x && echo 'module.exports = "RACE";' > src/feature.js && "$ZFORGE_GIT" -c user.email=h@h -c user.name=h commit -qam race && "$ZFORGE_GIT" push -q origin HEAD ) > /dev/null 2>&1; fi`);
     });
     expect(j3.stage).not.toBe('deploy');
     expect(trailer(p)).toBe('none');
@@ -129,7 +129,7 @@ describe('W3 deploy only the verified, reviewed code', { timeout: 600_000 }, () 
     const d = p.job('deploy', LABELED);
     expect(d.rc, d.out).toBe(0);
     expect(readFileSync(join(d.ws, 'src/auth/login.js'), 'utf8')).toBe('module.exports = "UNREVIEWED";\n');
-    expect((p.gh()['comments'] as string[]).find((c) => c.includes('<!-- factory:await-review -->'))).toContain('new code push needs a new approval');
+    expect((p.gh()['comments'] as string[]).find((c) => c.includes('<!-- zforge:await-review -->'))).toContain('new code push needs a new approval');
   });
   it('4: an approval without commit_id or on an unfetchable commit does not count', () => {
     const p = pipeline('w3-nocommit');
@@ -145,7 +145,7 @@ describe('W3 deploy only the verified, reviewed code', { timeout: 600_000 }, () 
     const p = pipeline('w3-ev-symlink');
     toPlan(p);
     p.human(SYMLINK);
-    // Since fix round 2 such a tree is never recorded as verified at all (symlink into factory-evidence/).
+    // Since fix round 2 such a tree is never recorded as verified at all (symlink into zforge-evidence/).
     expect(p.job('run', LABELED).stage).not.toBe('deploy');
     p.human(`printf '%s' '${payload(p, 'human')}' > ${EV}/d.js`);
     const d = p.job('deploy', LABELED);

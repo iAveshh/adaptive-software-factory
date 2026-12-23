@@ -25,7 +25,7 @@ export const change = (pr: number, over: Partial<ChangeView> = {}): ChangeView =
   return {
     pr, id: `issue-${pr}`, title: `Change ${pr}`, url: `https://github.com/${REPO}/pull/${pr}`, issue: pr, issueAuthor: 'me',
     stage, status, waitingSince: iso(12 * MIN), tests: 'passed', verdict: 'no blockers',
-    costUsd: 0.062, deployed: null, tier: 'low' as never, branch: `factory/issue-${pr}`, updatedAt: iso(12 * MIN),
+    costUsd: 0.062, deployed: null, tier: 'low' as never, branch: `zforge/issue-${pr}`, updatedAt: iso(12 * MIN),
     timeline: stage === 'done' ? timeline(null) : timeline(ROW_OF[stage] ?? 'deploy'), current: { kind: KIND_OF[status], since }, owner: 'me', ...over,
   };
 };

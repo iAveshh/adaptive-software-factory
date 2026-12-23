@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { accessSync, closeSync, constants, fchmodSync, fstatSync, lstatSync, openSync, readdirSync, readSync, renameSync, unlinkSync, writeSync, type Stats } from 'node:fs';
 
 /**
- * `factory net own` (docs/superpowers/plans/2026-12-22-app-under-review-sandbox.md, decision 3): the take-back of the work
+ * `zforge net own` (docs/superpowers/plans/2026-12-22-app-under-review-sandbox.md, decision 3): the take-back of the work
  * tree skips a file with more than one hard link (its inode may be shared with a file outside), so such a file can stay
  * writable to a network account. Harmless while the account is dead, not when the app under AI review runs as it beside
  * the reviewer. Every such file that is not ours, or that group or others may write, gets a new inode with the same content

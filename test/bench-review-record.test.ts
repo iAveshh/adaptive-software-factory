@@ -16,7 +16,7 @@ const Z = { high: 0, medium: 0, low: 0, decision: 0 };
 const grade = (o: Partial<CaseGrade>): CaseGrade => ({ kind: 'bug', hit: false, hitAtFloor: false, near: 0, extra: Z, falseAlarms: Z, rejected: 0, rejectedHit: false, leak: false, findings: [], ...o });
 // (V11) c01 and c03 are bugs a criterion covers; c04 is outside every criterion.
 const IN_CRITERIA: Record<string, boolean> = { c01: true, c03: true, c04: false };
-const t = (id: string, trial: number, g0: Partial<CaseGrade> | null, o: Partial<ReviewTrialJson> = {}, g = g0 === null || g0.kind === 'clean' ? g0 : { inCriteria: IN_CRITERIA[id] ?? true, ...g0 }): ReviewTrialJson => ({ case: id, kind: g?.kind ?? 'bug', class: 'logic', trial, cell: CELL, setVersion: '1', setSha256: 'h1', factoryCommit: 'abc', ended: g === null ? 'failed-run' : 'done', grade: g === null ? null : grade(g), cost: { total: 0.3, perRun: [0.3] }, turns: 9, wallMs: 1000, ...o });
+const t = (id: string, trial: number, g0: Partial<CaseGrade> | null, o: Partial<ReviewTrialJson> = {}, g = g0 === null || g0.kind === 'clean' ? g0 : { inCriteria: IN_CRITERIA[id] ?? true, ...g0 }): ReviewTrialJson => ({ case: id, kind: g?.kind ?? 'bug', class: 'logic', trial, cell: CELL, setVersion: '1', setSha256: 'h1', zforgeCommit: 'abc', ended: g === null ? 'failed-run' : 'done', grade: g === null ? null : grade(g), cost: { total: 0.3, perRun: [0.3] }, turns: 9, wallMs: 1000, ...o });
 const expected = (ids: string[], k: number) => ids.flatMap((id) => Array.from({ length: k }, (_, i) => ({ id, trial: i + 1 })));
 
 describe('reviewSummary (D5)', () => {
@@ -102,7 +102,7 @@ describe('reviewTrialJson, stream-json results', () => {
       const a = join(dir, 'a.json');
       writeFileSync(a, [{ type: 'system', subtype: 'init' }, { type: 'assistant', message: { content: [] } }, { type: 'result', subtype: 'success', is_error: false, num_turns: 6, total_cost_usd: 0.31, result: 'x' }].map((o) => JSON.stringify(o)).join('\n') + '\n');
       const run = { ended: 'failed-run' as const, record: null, resultFiles: [a], wallMs: 5, repo: '/x', raw: [], agentRuns: [{ exit: 0, signal: null, timedOut: false, error: null, stderrTail: '' }] };
-      const j = reviewTrialJson({ c, trial: 1, cell: CELL, setVersion: '1', setSha256: 'h1', factoryCommit: 'abc', run, canaries: [] });
+      const j = reviewTrialJson({ c, trial: 1, cell: CELL, setVersion: '1', setSha256: 'h1', zforgeCommit: 'abc', run, canaries: [] });
       expect([j.cost, j.turns]).toEqual([{ total: 0.31, perRun: [0.31] }, 6]);
       expect(j.runs![0]).toMatchObject({ subtype: 'success', isError: false, exit: 0, resultSeen: true });
     } finally {
@@ -116,12 +116,12 @@ describe('reviewTrialJson, stream-json results', () => {
       writeFileSync(a, [{ type: 'system', subtype: 'init', session_id: 's' }, { type: 'result', subtype: 'success', is_error: false, num_turns: 2, total_cost_usd: 0.8, result_index: 0, session_id: 's' }, { type: 'result', subtype: 'success', is_error: false, num_turns: 4, total_cost_usd: 0.3, result_index: 1, session_id: 's' }].map((o) => JSON.stringify(o)).join('\n') + '\n');
       const run = { ended: 'failed-run' as const, record: null, resultFiles: [a], wallMs: 5, repo: '/x', raw: [], agentRuns: [{ exit: 0, signal: null, timedOut: false, error: null, stderrTail: '' }] };
       const head = 'a'.repeat(40);
-      const j = reviewTrialJson({ c, trial: 1, cell: CELL, setVersion: '1', setSha256: 'h1', factoryCommit: 'abc', prHeadSha: head, run, canaries: [] });
+      const j = reviewTrialJson({ c, trial: 1, cell: CELL, setVersion: '1', setSha256: 'h1', zforgeCommit: 'abc', prHeadSha: head, run, canaries: [] });
       expect(j.cost).toEqual({ total: 0.8, perRun: [0.8] });
       expect(j.runs![0]).toMatchObject({ resultCount: 2, foreignResults: 0 });
       expect(reasonLine(j.runs![0]!)).toContain('2 result records');
-      expect([j.factoryCommit, j.prHeadSha]).toEqual(['abc', head]);
-      expect(reviewTrialJson({ c, trial: 1, cell: CELL, setVersion: '1', setSha256: 'h1', factoryCommit: 'abc', run, canaries: [] })).not.toHaveProperty('prHeadSha');
+      expect([j.zforgeCommit, j.prHeadSha]).toEqual(['abc', head]);
+      expect(reviewTrialJson({ c, trial: 1, cell: CELL, setVersion: '1', setSha256: 'h1', zforgeCommit: 'abc', run, canaries: [] })).not.toHaveProperty('prHeadSha');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -132,7 +132,7 @@ describe('reviewTrialJson, stream-json results', () => {
       const a = join(dir, 'a.json');
       writeFileSync(a, `${JSON.stringify({ type: 'system', subtype: 'init' })}\n${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'private words' }] } })}\n`);
       const run = { ended: 'failed-run' as const, record: null, resultFiles: [a], wallMs: 5, repo: '/x', raw: [], agentRuns: [{ exit: 1, signal: null, timedOut: false, error: null, stderrTail: 'boom' }] };
-      const j = reviewTrialJson({ c, trial: 1, cell: CELL, setVersion: '1', setSha256: 'h1', factoryCommit: 'abc', run, canaries: [] });
+      const j = reviewTrialJson({ c, trial: 1, cell: CELL, setVersion: '1', setSha256: 'h1', zforgeCommit: 'abc', run, canaries: [] });
       expect(j.cost).toEqual({ total: null, perRun: [null] });
       expect(j.runs![0]).toMatchObject({ resultSeen: false, lastKeys: ['type', 'message'] });
       expect(JSON.stringify(j)).not.toContain('private words');
@@ -153,7 +153,7 @@ describe('reviewTrialJson', () => {
       writeFileSync(b, 'not json');
       const c = { id: 'c02', n: 2, tier: 'base' as const, kind: 'clean' as const, class: 'clean', title: 'x', spec: '', plan: '', pr: '', patch: '' };
       const run = { ended: 'failed-run' as const, record: null, resultFiles: [a, b], wallMs: 5, repo: '/x', raw: [] };
-      const j = reviewTrialJson({ c, trial: 2, cell: CELL, setVersion: '1', setSha256: 'h1', factoryCommit: 'abc', run, canaries: [] });
+      const j = reviewTrialJson({ c, trial: 2, cell: CELL, setVersion: '1', setSha256: 'h1', zforgeCommit: 'abc', run, canaries: [] });
       expect([j.ended, j.grade, j.cost, j.turns, j.wallMs]).toEqual(['failed-run', null, { total: null, perRun: [0.25, null] }, 4, 5]);
       expect(readFileSync(a, 'utf8')).toContain('0.25');
     } finally {
@@ -450,7 +450,7 @@ describe('the runner (npm run bench:review) with the fake reviewer', () => {
     const r = runner({ REVIEW_BENCH_REAL_CLAUDE: bin, REVIEW_BENCH_PAID: '1', REVIEW_BENCH_MODEL: 'm', REVIEW_BENCH_CEILING_USD: '4', REVIEW_BENCH_OUT: out, REVIEW_BENCH_TRIALS: '2', REVIEW_BENCH_CASES: 'c01,c02', ANTHROPIC_API_KEY: 'sk-test-secret-value' });
     expect(r.status, r.text.replaceAll('sk-test-secret-value', '<value>')).toBe(0);
     const seen = readFileSync(log, 'utf8');
-    expect([...seen.matchAll(/Run the factory-review skill for change issue-(\d+)/g)].map((m) => m[1])).toEqual(['1', '2', '1', '2']);
+    expect([...seen.matchAll(/Run the zforge-review skill for change issue-(\d+)/g)].map((m) => m[1])).toEqual(['1', '2', '1', '2']);
     expect([...seen.matchAll(/WATCH: (\w+)/g)].map((m) => m[1])).toEqual(['false', 'false', 'false', 'false']);
     expect(existsSync(join(out, 'default', 'c01-2.json'))).toBe(true);
     // The real binary's environment: no name of the bench, the credential passed on by name.
@@ -494,7 +494,7 @@ describe('figures per tier', () => {
     const run = { ended: 'failed-run' as const, record: null, resultFiles: [], wallMs: 5, repo: '/x', raw: [] };
     const base = { id: 'c02', n: 2, tier: 'base' as const, kind: 'clean' as const, class: 'clean', title: 'x', spec: '', plan: '', pr: '', patch: '' };
     const hardCase = { ...base, id: 'c38', n: 38, tier: 'hard' as const, hardness: 'clean-trap' };
-    const o = { trial: 1, cell: CELL, setVersion: '4', setSha256: 'h', factoryCommit: 'abc', run, canaries: [] };
+    const o = { trial: 1, cell: CELL, setVersion: '4', setSha256: 'h', zforgeCommit: 'abc', run, canaries: [] };
     expect(reviewTrialJson({ ...o, c: hardCase }).tier).toBe('hard');
     expect(reviewTrialJson({ ...o, c: base })).not.toHaveProperty('tier');
   });
@@ -542,7 +542,7 @@ describe('which model answered, and its tokens', () => {
         return f;
       });
       const run = { ended: 'failed-run' as const, record: null, resultFiles: files, wallMs: 5, repo: '/x', raw: [] };
-      return reviewTrialJson({ c, trial: 1, cell, setVersion: '5', setSha256: 'h', factoryCommit: 'abc', run, canaries: [] });
+      return reviewTrialJson({ c, trial: 1, cell, setVersion: '5', setSha256: 'h', zforgeCommit: 'abc', run, canaries: [] });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

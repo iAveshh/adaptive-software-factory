@@ -1,4 +1,4 @@
-# Releases the factory (not part of what the factory installs in a client repository). Pushing a tag v<version> builds
+# Releases zforge (not part of what zforge installs in a client repository). Pushing a tag v<version> builds
 # one package from that commit, attests it and publishes it. Before the tag: the commit is on main and a `ci` run
 # started by hand there is green (docs/onboarding.md, "Make a release").
 name: release
@@ -28,6 +28,11 @@ jobs:
     env:
       TAG: ${{ github.ref_name }}
     steps:
+      # zforge verifies a release as built by this repository (src/member/release.ts): signed under another name it is
+      # refused, and an immutable release cannot be taken back.
+      - id: repository
+        run: |
+          [ "$GITHUB_REPOSITORY" = iAveshh/zenith-forge ] || { echo "::error::this repository is $GITHUB_REPOSITORY: rename the repository to iAveshh/zenith-forge first, then push the tag again"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -63,8 +68,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/release"
           npm pack --pack-destination "$RUNNER_TEMP/release"
           cd "$RUNNER_TEMP/release"
-          mv "adaptive-software-factory-$VERSION.tgz" "factory-$VERSION.tgz"
-          sha256sum "factory-$VERSION.tgz" > "factory-$VERSION.tgz.sha256"
+          sha256sum "zenith-forge-$VERSION.tgz" > "zenith-forge-$VERSION.tgz.sha256"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release
@@ -90,7 +94,7 @@ jobs:
       - id: checksum
         run: |
           cd release
-          sha256sum --check --strict "factory-${TAG#v}.tgz.sha256"
+          sha256sum --check --strict "zenith-forge-${TAG#v}.tgz.sha256"
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: release/*.tgz
@@ -101,4 +105,4 @@ jobs:
         run: |
           # Fails when the release exists: a release is never overwritten.
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --notes-file release/notes.md \
-            "release/factory-${TAG#v}.tgz" "release/factory-${TAG#v}.tgz.sha256"
+            "release/zenith-forge-${TAG#v}.tgz" "release/zenith-forge-${TAG#v}.tgz.sha256"

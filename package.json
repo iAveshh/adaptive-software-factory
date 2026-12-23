@@ -1,7 +1,7 @@
 {
-  "name": "adaptive-software-factory",
-  "version": "1.4.0",
-  "description": "Adaptive software factory: risk-tiered gates, evidence and deploy tooling for AI-assisted delivery",
+  "name": "zenith-forge",
+  "version": "2.0.0",
+  "description": "zenith-forge: risk-tiered gates, evidence and deploy tooling for AI-assisted delivery",
   "scripts": {
     "test": "vitest run",
     "build": "tsc -p tsconfig.build.json",
@@ -14,7 +14,7 @@
     "bench:review:hash": "tsx test/bench/review/set-hash.ts --write",
     "bench:review:set": "vitest run --config vitest.bench.config.ts test/bench/review/set-runs.bench.ts",
     "bench:review:confirm": "tsx test/bench/review/confirm-cli.ts",
-    "check:third-party": "node dist/factory.mjs third-party check",
+    "check:third-party": "node dist/zforge.mjs third-party check",
     "typecheck": "tsc --noEmit"
   },
   "keywords": [
@@ -27,12 +27,12 @@
   "license": "UNLICENSED",
   "type": "module",
   "bin": {
-    "factory": "dist/factory-member.mjs"
+    "zforge": "dist/zforge-member.mjs"
   },
   "files": [
-    "dist/factory.mjs",
-    "dist/factory-member.mjs",
-    "dist/factory-assistant.mjs",
+    "dist/zforge.mjs",
+    "dist/zforge-member.mjs",
+    "dist/zforge-assistant.mjs",
     "core",
     "third-party.json"
   ],

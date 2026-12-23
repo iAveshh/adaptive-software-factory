@@ -1,7 +1,7 @@
 /**
- * `factory command ...` (trusted, workflow only; a local run calls the same functions in src/github/command.ts):
+ * `zforge command ...` (trusted, workflow only; a local run calls the same functions in src/github/command.ts):
  * - `classify --repo R --pr n --comment <id>`: the comment that started the run, read by id through the API (never
- *   through the workflow's expressions): prints resume, revise, fix, update, other (no /factory command: a /decide
+ *   through the workflow's expressions): prints resume, revise, fix, update, other (no /zforge command: a /decide
  *   answer), unknown (one comment, then the run ends) or denied (no write access; the run ends).
  * - `pending --repo R --pr n --change <id> --stage <stage> --facts <json> --log <file> --out <dir>`: prints none or
  *   `<revise-spec|revise-plan|fix|update> <comment id>` (a pending update first); a redraft gets <dir>/feedback.md, a fix <dir>/human-findings.json and
@@ -10,7 +10,7 @@
  * - `done --repo R --pr n --kind <kind> --comment <id> (--commit <sha> --changed yes|no|lost | --changed failed)
  *   [--threads <file>]`: after the run, the replies in the threads passed on (fix) or the "unchanged" comment (revise);
  *   `failed`: the one "comment it again" comment of a claimed command whose run failed (B1).
- * - `pending ... --local [--mention "a b"]`: a factory:local change; only the one note that the member's run answers it.
+ * - `pending ... --local [--mention "a b"]`: a zforge:local change; only the one note that the member's run answers it.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -60,7 +60,7 @@ export async function commandPending(argv: string[]): Promise<number> {
   const log = readFileSync(required(v, 'log'), 'utf8');
   const out = required(v, 'out');
   const issueNo = issueNumberOf(changeId);
-  // --local: a factory:local change; CI only says once that the member's factory run answers the command (b3).
+  // --local: a zforge:local change; CI only says once that the member's zforge run answers the command (b3).
   const local = v['local'] === true ? { mention: (typeof v['mention'] === 'string' ? v['mention'] : '').split(' ').filter(Boolean) } : undefined;
   const r = await pendingCommand(gh, { pr, issue: issueNo, changeId, stage, facts, log, ...(local === undefined ? {} : { local }), ...(blocked === undefined ? {} : { blocked }) });
   if (r.feedback !== undefined) writeFileSync(join(out, 'feedback.md'), r.feedback, { mode: 0o600 });

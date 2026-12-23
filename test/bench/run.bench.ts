@@ -7,7 +7,7 @@
 //   BENCH_CEILING_USD  spend ceiling of the whole pass
 //   BENCH_OUT      folder for the results
 // Optional (the CI job `run` of factory-bench's bench.yml sets them; see `saveRun`):
-//   BENCH_FACTORY_COMMIT, BENCH_HARNESS_VERSION   recorded in each trial's run.json for the grade job
+//   BENCH_ZFORGE_COMMIT, BENCH_HARNESS_VERSION   recorded in each trial's run.json for the grade job
 //   HTTPS_PROXY, HTTP_PROXY, NO_PROXY             passed to the agent jobs by name and value (the account's only way out)
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -76,13 +76,13 @@ describe('bench pass', () => {
         expect(existsSync(ticketFile), ticketFile).toBe(true);
         const ticket = readFileSync(ticketFile, 'utf8');
         const seedDir = join(set, 'seeds', safeName('ticket app', frontMatter(ticket)['app'] ?? ''));
-        const yaml = readFileSync(join(seedDir, 'factory.yaml'), 'utf8');
+        const yaml = readFileSync(join(seedDir, 'zforge.yaml'), 'utf8');
         const started = Date.now();
         const r = runTrial({ seedDir, yaml, ticket, agentBin: agent, maxJobs: 12, approve: 'all', env: { ...credential, ...proxy, ...(real && model ? { ANTHROPIC_MODEL: model } : {}), BENCH_REAL_CLAUDE: realBin, BENCH_SHARE_USD: shareUsd.toFixed(2) } });
         writeFileSync(join(out, `${id}-${t}.json`), JSON.stringify({ id, trial: t, stage: r.stage, jobs: r.jobs, ended: r.ended }, null, 2));
         const aiReview = (parseYaml(yaml) as { aiReview?: { enabled?: boolean } } | null)?.aiReview?.enabled === true;
         saveRun(out, id, t, r, {
-          model, factoryCommit: process.env['BENCH_FACTORY_COMMIT'] ?? 'unknown', harnessVersion: process.env['BENCH_HARNESS_VERSION'] ?? 'unknown',
+          model, zforgeCommit: process.env['BENCH_ZFORGE_COMMIT'] ?? 'unknown', harnessVersion: process.env['BENCH_HARNESS_VERSION'] ?? 'unknown',
           wallMs: Date.now() - started, reviewer: aiReview ? 'on' : 'off', network: Object.keys(proxy).length > 0 ? 'model-only' : 'open', refusedGh: r.refusedGh,
         }, secrets);
         return { ended: r.ended, resultFiles: r.resultFiles };

@@ -19,10 +19,10 @@ export type Status = 'agent' | 'waiting' | 'failed' | 'done';
 export type ViewStage = Stage | 'pending-deployment';
 
 export const MARKERS: Partial<Record<Stage, string>> = {
-  'await-review': '<!-- factory:await-review',
-  'await-deploy-approval': '<!-- factory:await-deploy-approval',
+  'await-review': '<!-- zforge:await-review',
+  'await-deploy-approval': '<!-- zforge:await-deploy-approval',
   // The client's CI: the comment the wait for its required checks starts at.
-  'await-ci': '<!-- factory:await-ci',
+  'await-ci': '<!-- zforge:await-ci',
 };
 
 export type Row = 'spec' | 'plan' | 'build' | 'verify' | 'review' | 'deploy';
@@ -94,7 +94,7 @@ export function pair(starts: string[], ends: string[]): Span[] {
 /**
  * The row of a finished run: the latest stage with a commit listing its evidence file inside the run's window (its
  * start to its end plus the grace). Any such commit counts, not only the change's earliest one, so each re-run of a
- * stage (after a revoked approval) gets its own span. A local run's commit (a `Factory-Local-Run:` line) is left out.
+ * stage (after a revoked approval) gets its own span. A local run's commit (a `Zforge-Local-Run:` line) is left out.
  */
 export function rowOfRun(run: { from: string; to: string }, cs: EvidenceCommit[]): Row | null {
   let found: Row | null = null;
@@ -106,7 +106,7 @@ export function rowOfRun(run: { from: string; to: string }, cs: EvidenceCommit[]
 }
 
 /**
- * The finished run, mapped to `row`, only checked a local run's commit: a commit with a `Factory-Local-Run:` line
+ * The finished run, mapped to `row`, only checked a local run's commit: a commit with a `Zforge-Local-Run:` line
  * listing the row's evidence file is the newest such commit before the run started, and came after the last evidence
  * of every earlier row (the same pass through the stage). Such a run is not agent time.
  */
@@ -125,7 +125,7 @@ export function agentRowOfRun(run: { from: string; to: string }, cs: EvidenceCom
   return row !== null && !checksLocalCommit(run, row, cs) ? row : null;
 }
 
-/** A run a person started: the empty runs of the factory's own pushes say nothing about the change. */
+/** A run a person started: the empty runs of zforge's own pushes say nothing about the change. */
 const humanRun = (r: RawRun): boolean => !isBotLogin(r.triggering_actor?.login ?? r.actor?.login ?? '');
 
 /**
@@ -208,10 +208,10 @@ export function buildTimeline(i: {
 
   /** Each row's gate: what starts a wait and what ends it. */
   const gates: Partial<Record<Row, { starts: string[]; ends: string[] }>> = {
-    spec: { starts: commitTimes('spec'), ends: humanLabeled('factory:spec-approved') },
-    plan: { starts: commitTimes('plan'), ends: humanLabeled('factory:plan-approved') },
+    spec: { starts: commitTimes('spec'), ends: humanLabeled('zforge:spec-approved') },
+    plan: { starts: commitTimes('plan'), ends: humanLabeled('zforge:plan-approved') },
     verify: { starts: marked(MARKERS['await-review']!), ends: reviewerApprovals },
-    deploy: { starts: marked(MARKERS['await-deploy-approval']!), ends: humanLabeled('factory:deploy-approved') },
+    deploy: { starts: marked(MARKERS['await-deploy-approval']!), ends: humanLabeled('zforge:deploy-approved') },
   };
   // The label approvals the stage machine counts: each gate label's last event, still labeled, by a person.
   const inEffect = new Map(approvalsFromEvents(i.labelEvents).filter((a) => !isBotLogin(a.actor)).map((a) => [a.gate, a.actor]));

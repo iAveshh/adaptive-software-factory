@@ -13,4 +13,4 @@ Protect the write endpoints with a simple shared secret.
 
 ## Notes
 
-Touches `src/auth/` and `src/server.ts`, so this is a high-tier change under `factory.yaml` and needs the stricter gate.
+Touches `src/auth/` and `src/server.ts`, so this is a high-tier change under `zforge.yaml` and needs the stricter gate.

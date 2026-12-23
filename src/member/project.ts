@@ -1,5 +1,5 @@
 // Which project the member is in, and its default branch's files, read through the member's gh. Nothing here runs
-// a file of the checkout, and factory.yaml there is only compared with what GitHub says.
+// a file of the checkout, and zforge.yaml there is only compared with what GitHub says.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse as parseYaml } from 'yaml';
@@ -83,7 +83,7 @@ export async function findProject(o: { cwd: string; repo?: string; run: Runner }
   return { root: top ?? o.cwd, repo, defaultBranch, sha, fork: info.fork === true };
 }
 
-/** `codeHost.defaultBranch` of a factory.yaml text; undefined when it has none or is not YAML. */
+/** `codeHost.defaultBranch` of a zforge.yaml text; undefined when it has none or is not YAML. */
 function namedBranch(text: string): unknown {
   try {
     return (parseYaml(text) as { codeHost?: { defaultBranch?: unknown } } | null)?.codeHost?.defaultBranch;
@@ -93,29 +93,29 @@ function namedBranch(text: string): unknown {
 }
 
 /**
- * The project's factory compares the checkout with `origin/<default branch>`, from the factory.yaml of the checkout.
+ * The project's zforge compares the checkout with `origin/<default branch>`, from the zforge.yaml of the checkout.
  * Refuses a checkout that names another branch, or where a tag or branch of that name stands before the remote one (an
- * older installed factory would read it).
+ * older installed zforge would read it).
  */
 export async function checkDefaultBranch(p: Project, run: Runner): Promise<void> {
   let named: unknown;
   try {
-    named = namedBranch(readFileSync(join(p.root, 'factory.yaml'), 'utf8'));
+    named = namedBranch(readFileSync(join(p.root, 'zforge.yaml'), 'utf8'));
   } catch {
     named = undefined;
   }
   const branch = p.defaultBranch;
   if (named !== branch) {
-    const trusted = await trustedFile(p, 'factory.yaml', run);
+    const trusted = await trustedFile(p, 'zforge.yaml', run);
     if (trusted !== undefined && namedBranch(trusted.toString('utf8')) !== branch) {
-      throw new ProjectError(`factory.yaml on ${branch}, the default branch of ${p.repo} on GitHub, does not name ${branch} as codeHost.defaultBranch: correct codeHost.defaultBranch there and run again`);
+      throw new ProjectError(`zforge.yaml on ${branch}, the default branch of ${p.repo} on GitHub, does not name ${branch} as codeHost.defaultBranch: correct codeHost.defaultBranch there and run again`);
     }
-    throw new ProjectError(`factory.yaml in this checkout does not name ${branch}, the default branch of ${p.repo} on GitHub, as codeHost.defaultBranch: check out ${branch}, update it and run again`);
+    throw new ProjectError(`zforge.yaml in this checkout does not name ${branch}, the default branch of ${p.repo} on GitHub, as codeHost.defaultBranch: check out ${branch}, update it and run again`);
   }
   const tag = `refs/tags/origin/${branch}`;
   const local = await run('git', ['-C', p.root, 'for-each-ref', '--format=%(refname)', tag, `refs/heads/origin/${branch}`]);
   if (local.exitCode !== 0) throw new ProjectError('could not read the tags of this checkout');
-  // The factory's fetch also brings the project's tags.
+  // zforge's fetch also brings the project's tags.
   const remote = await api(`repos/${p.repo}/git/matching-refs/tags/origin/${branch.split('/').map(encodeURIComponent).join('/')}`, p.repo, run);
   if (!Array.isArray(remote)) throw new ProjectError(`could not read the tags of ${p.repo}`);
   const found = local.stdout.split('\n')[0] || ((remote as { ref?: unknown }[]).some((r) => r.ref === tag) ? tag : '');

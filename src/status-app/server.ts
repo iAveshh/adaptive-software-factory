@@ -6,7 +6,7 @@ import type { createStore, PollResult, Snapshot } from './store.js';
 import { changeText, inFlightText, overviewText, waitingText } from './text.js';
 import { inFlightOrder, waitingFor } from './waiting.js';
 
-export const VIEW_URI = 'ui://factory-status/view.html';
+export const VIEW_URI = 'ui://zforge-status/view.html';
 
 type Store = ReturnType<typeof createStore>;
 
@@ -47,19 +47,19 @@ function pollText(p: PollResult): string {
 
 export function createStatusServer(o: { store: Store; viewHtml: string }): McpServer {
   const { store, viewHtml } = o;
-  const server = new McpServer({ name: 'factory-status', version: '1.0.0' });
+  const server = new McpServer({ name: 'zforge-status', version: '1.0.0' });
   const ui = (visibility: ('model' | 'app')[]) => ({ ui: { resourceUri: VIEW_URI, visibility } });
 
-  registerAppResource(server, 'Factory status view', VIEW_URI, { description: 'Cards for the factory status tools.', mimeType: RESOURCE_MIME_TYPE }, async () => ({
+  registerAppResource(server, 'Zforge status view', VIEW_URI, { description: 'Cards for the zforge status tools.', mimeType: RESOURCE_MIME_TYPE }, async () => ({
     contents: [{ uri: VIEW_URI, mimeType: RESOURCE_MIME_TYPE, text: viewHtml }],
   }));
 
   registerAppTool(
     server,
-    'factory_overview',
+    'zforge_overview',
     {
-      title: 'Factory overview',
-      description: 'The software factory at a glance: the last 14 days of figures, then every open change and where it stands.',
+      title: 'Zforge overview',
+      description: 'zforge at a glance: the last 14 days of figures, then every open change and where it stands.',
       _meta: ui(['model', 'app']),
     },
     async () => {
@@ -71,10 +71,10 @@ export function createStatusServer(o: { store: Store; viewHtml: string }): McpSe
 
   registerAppTool(
     server,
-    'factory_in_flight',
+    'zforge_in_flight',
     {
-      title: 'Factory changes in flight',
-      description: 'Every open factory change: yours and waiting on you first, then other waiting and failed changes, then those an agent is working on, longest first.',
+      title: 'Zforge changes in flight',
+      description: 'Every open zforge change: yours and waiting on you first, then other waiting and failed changes, then those an agent is working on, longest first.',
       _meta: ui(['model', 'app']),
     },
     async () => {
@@ -88,10 +88,10 @@ export function createStatusServer(o: { store: Store; viewHtml: string }): McpSe
 
   registerAppTool(
     server,
-    'factory_waiting',
+    'zforge_waiting',
     {
       title: 'Waiting on people',
-      description: 'Factory changes waiting on a person (an approval or a review), yours first.',
+      description: 'Zforge changes waiting on a person (an approval or a review), yours first.',
       _meta: ui(['model', 'app']),
     },
     async () => {
@@ -110,10 +110,10 @@ export function createStatusServer(o: { store: Store; viewHtml: string }): McpSe
 
   registerAppTool(
     server,
-    'factory_change',
+    'zforge_change',
     {
-      title: 'Factory change',
-      description: 'One factory change by pull request number (pr) or change id (id, e.g. issue-15 or a Jira key such as ABC-12): stage, what it waits on, tests, review, cost and link.',
+      title: 'Zforge change',
+      description: 'One zforge change by pull request number (pr) or change id (id, e.g. issue-15 or a Jira key such as ABC-12): stage, what it waits on, tests, review, cost and link.',
       inputSchema: z.object({
         pr: z.number().int().positive().optional().describe('Pull request number'),
         id: z.string().min(1).optional().describe('Change id, e.g. issue-15 or a Jira key such as ABC-12'),
@@ -125,16 +125,16 @@ export function createStatusServer(o: { store: Store; viewHtml: string }): McpSe
       const c = await live(store);
       if ('text' in c) return result(c.text);
       const change: ChangeView | undefined = c.snapshot.open.find((v) => (pr !== undefined ? v.pr === pr : v.id === id));
-      if (change === undefined) return result(pr !== undefined ? `No open factory change #${pr}` : `No open factory change ${id}`);
+      if (change === undefined) return result(pr !== undefined ? `No open zforge change #${pr}` : `No open zforge change ${id}`);
       return result(changeText(change), { screen: 'change', change, cursor: null });
     },
   );
 
   registerAppTool(
     server,
-    'factory_poll',
+    'zforge_poll',
     {
-      title: 'Poll factory status',
+      title: 'Poll zforge status',
       description: 'For the status view: what changed since the cursor, a new cursor, and the latest line of each running local agent.',
       inputSchema: z.object({ cursor: z.number().int().nonnegative().nullable() }),
       _meta: ui(['app']),

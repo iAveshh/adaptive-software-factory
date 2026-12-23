@@ -84,7 +84,7 @@ describe('parseProxyLog', () => {
   });
 });
 
-describe('factory net report', () => {
+describe('zforge net report', () => {
   const dirs: string[] = [];
   afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
   const tmp = (): string => {
@@ -158,7 +158,7 @@ describe('factory net report', () => {
   });
 });
 
-describe('factory net report: the agent kind, --unknown, and factory net line (Task 14)', () => {
+describe('zforge net report: the agent kind, --unknown, and zforge net line (Task 14)', () => {
   const dirs: string[] = [];
   afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
   const tmp = (): string => {

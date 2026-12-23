@@ -7,18 +7,18 @@ import { deriveFacts } from '../src/gates/facts.js';
 import { nextStage, requiredGates } from '../src/gates/gates.js';
 import type { GithubClient } from '../src/github/client.js';
 
-/** rerunReviewOnResume, from the record and the `/factory` comments to the next stage. */
-describe('a /factory after a record with a start finding', () => {
+/** rerunReviewOnResume, from the record and the `/zforge` comments to the next stage. */
+describe('a /zforge after a record with a start finding', () => {
   const A = 'a'.repeat(40);
   const B = 'b'.repeat(40);
   const at = (day: number): string => `2026-01-0${day}T00:00:00Z`;
-  const base = loadConfig(resolve('test/fixtures/factory.valid.yaml'));
+  const base = loadConfig(resolve('test/fixtures/zforge.valid.yaml'));
   const config = { ...base, aiReview: { ...base.aiReview, enabled: true } };
   let root: string;
   beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'facts-resume-')); });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-  /** `rounds`: [day, code] per review round, the last one the record; `resumes`: the days of a person's /factory. */
+  /** `rounds`: [day, code] per review round, the last one the record; `resumes`: the days of a person's /zforge. */
   async function stage(rounds: [number, string][], resumes: number[], fixNoopDay?: number): Promise<string> {
     const [day, code] = rounds[rounds.length - 1]!;
     const finding = { id: 'e2e-port-in-use', severity: 'high', file: 'PR description', title: 't', body: 'b', status: 'open' };
@@ -30,7 +30,7 @@ describe('a /factory after a record with a start finding', () => {
     }));
     const gh = {
       permission: async () => 'write',
-      factoryComments: async () => resumes.map((d) => ({ login: 'alice', at: at(d) })),
+      zforgeComments: async () => resumes.map((d) => ({ login: 'alice', at: at(d) })),
       labelEvents: async () => [],
       reviews: async () => [],
       revocations: async () => [],
@@ -40,13 +40,13 @@ describe('a /factory after a record with a start finding', () => {
     return nextStage(requiredGates(config, 'low'), approvals, [], { ...facts, specDrafted: true, planDrafted: true, built: true, verified: true }, 'low');
   }
 
-  it('same code after an answered /factory, the ai-fix job failed: the builder, not the reviewer', async () => {
+  it('same code after an answered /zforge, the ai-fix job failed: the builder, not the reviewer', async () => {
     expect(await stage([[1, A], [3, A]], [2, 4])).toBe('ai-fix');
   });
-  it('the fix after an answered /factory made new code: the builder gets its first try on it', async () => {
+  it('the fix after an answered /zforge made new code: the builder gets its first try on it', async () => {
     expect(await stage([[1, A], [3, A], [4, B]], [2, 5])).toBe('ai-fix');
   });
-  it('a no-progress pause after an older answered /factory: the reviewer', async () => {
+  it('a no-progress pause after an older answered /zforge: the reviewer', async () => {
     expect(await stage([[1, A], [3, A], [4, A]], [2])).toBe('await-ai-review-help');
     expect(await stage([[1, A], [3, A], [4, A]], [2, 5])).toBe('ai-review');
   });

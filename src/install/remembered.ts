@@ -1,13 +1,13 @@
 // The answers of the last install: the owner and the action pins (design 4.1, F4).
 import { PINNED_ACTIONS } from '../ci/workflow.js';
 
-export const BEGIN_HASH = '# BEGIN adaptive-factory';
-export const END_HASH = '# END adaptive-factory';
+export const BEGIN_HASH = '# BEGIN zforge';
+export const END_HASH = '# END zforge';
 
 /** What `--owner` accepts, and what a remembered owner must match. */
 export const OWNER_RE = /^@[A-Za-z0-9][A-Za-z0-9._\/-]*$/;
 
-const MANIFEST = '.factory/MANIFEST.json';
+const MANIFEST = '.zforge/MANIFEST.json';
 type Pins = Record<string, string>;
 
 export interface Remembered { owner?: string; pins?: Pins; writtenPins?: Pins }
@@ -22,10 +22,10 @@ function blockOwner(text: string, path: string): string | undefined {
   if (begins.length === 0 && ends.length === 0) return undefined;
   const stop = (why: string, way = 'fix the block by hand or pass --owner'): Error => new Error(`${path}: ${why}, so the install cannot tell the owner; ${way}`);
   // --owner alone does not help here: the install cannot replace a block whose markers it cannot read.
-  if (begins.length !== 1 || ends.length !== 1 || ends[0]! < begins[0]!) throw stop('the adaptive-factory block is broken (it needs one BEGIN followed by one END marker)', 'fix the markers by hand (or remove the block), then re-run with --owner');
+  if (begins.length !== 1 || ends.length !== 1 || ends[0]! < begins[0]!) throw stop('the zforge block is broken (it needs one BEGIN followed by one END marker)', 'fix the markers by hand (or remove the block), then re-run with --owner');
   const owners = new Set(lines.slice(begins[0]! + 1, ends[0]).filter((l) => l !== '' && !l.startsWith('#')).map((l) => l.replace(/^\S+\s*/, '')));
-  if (owners.has('')) throw stop('a line of the adaptive-factory block has no owner');
-  if (owners.size > 1) throw stop(`the adaptive-factory block names more than one owner (${[...owners].join(', ')})`);
+  if (owners.has('')) throw stop('a line of the zforge block has no owner');
+  if (owners.size > 1) throw stop(`the zforge block names more than one owner (${[...owners].join(', ')})`);
   return [...owners][0];
 }
 
@@ -48,7 +48,7 @@ export function remembered(manifest: unknown, codeowners: string | undefined, gi
     const inBlock = codeowners === undefined ? undefined : blockOwner(codeowners, codeownersPath);
     const recorded = m['owner'];
     if (inBlock !== undefined && recorded !== undefined && inBlock !== recorded) {
-      throw new Error(`${codeownersPath}: the adaptive-factory block names ${inBlock} but ${MANIFEST} names ${String(recorded)}; pass --owner to say which one is right`);
+      throw new Error(`${codeownersPath}: the zforge block names ${inBlock} but ${MANIFEST} names ${String(recorded)}; pass --owner to say which one is right`);
     }
     const found = inBlock ?? recorded;
     if (found !== undefined) {

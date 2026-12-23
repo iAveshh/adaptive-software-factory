@@ -66,13 +66,13 @@ export function findPack(ref: string, src: PackSource, clientHashes: Record<stri
   const inCatalog = existsSync(join(src.catalogDir, id, 'pack.yaml'));
   const clientPath = src.clientDir === null ? null : join(src.clientDir, id);
   const inClient = clientPath !== null && existsSync(join(clientPath, 'pack.yaml'));
-  if (inCatalog && inClient) throw new Error(`${id} is a catalog pack: rename the folder factory-packs/${id}`);
+  if (inCatalog && inClient) throw new Error(`${id} is a catalog pack: rename the folder zforge-packs/${id}`);
   const dir = inCatalog ? join(src.catalogDir, id) : inClient ? clientPath! : null;
   if (dir === null) throw new Error(`${ref}: unknown pack ${id}`);
   if (inClient) {
     const want = clientHashes[id];
-    if (want === undefined) throw new Error(`${ref}: set environments.packs.${id} to the folder hash (factory validate-config --pack-hash factory-packs/${id})`);
-    if (folderHash(dir) !== want) throw new Error(`${ref}: factory-packs/${id} does not match environments.packs.${id}`);
+    if (want === undefined) throw new Error(`${ref}: set environments.packs.${id} to the folder hash (zforge validate-config --pack-hash zforge-packs/${id})`);
+    if (folderHash(dir) !== want) throw new Error(`${ref}: zforge-packs/${id} does not match environments.packs.${id}`);
   }
   const pack = loadPack(dir);
   if (pack.id !== id) throw new Error(`${ref}: ${dir}/pack.yaml has id ${pack.id}, expected ${id}`);

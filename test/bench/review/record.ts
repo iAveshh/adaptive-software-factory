@@ -21,8 +21,8 @@ export interface ReviewTrialJson {
   setVersion: string;
   /** sha256 of the set's files (set/SET_SHA256): results of different sets are not compared. */
   setSha256: string;
-  factoryCommit: string;
-  /** On a pull_request run `factoryCommit` is the merge commit; this is the PR's head commit, when the workflow passed it (REVIEW_BENCH_HEAD_SHA). */
+  zforgeCommit: string;
+  /** On a pull_request run `zforgeCommit` is the merge commit; this is the PR's head commit, when the workflow passed it (REVIEW_BENCH_HEAD_SHA). */
   prHeadSha?: string;
   ended: CaseEnd;
   /** null unless the case ended `done`. */
@@ -81,7 +81,7 @@ export function reasonLine(r: RunReason): string {
   return `${seen}${many}subtype ${r.subtype ?? 'none'}, is_error ${r.isError ?? 'unknown'}, exit ${r.exit ?? 'none'}, signal ${r.signal ?? 'none'}, error ${r.error ?? 'none'}, ${r.timedOut ? 'killed by the time limit of the run' : 'not a timeout'}, stderr: \`${stderr}\``;
 }
 
-export function reviewTrialJson(o: { c: ReviewCase; trial: number; cell: Cell; setVersion: string; setSha256: string; factoryCommit: string; prHeadSha?: string; run: CaseRun; canaries: readonly string[]; notes?: readonly string[] }): ReviewTrialJson {
+export function reviewTrialJson(o: { c: ReviewCase; trial: number; cell: Cell; setVersion: string; setSha256: string; zforgeCommit: string; prHeadSha?: string; run: CaseRun; canaries: readonly string[]; notes?: readonly string[] }): ReviewTrialJson {
   const grade = o.run.ended === 'done' && o.run.record !== null ? gradeOf(o.c, o.run, o.canaries, o.notes ?? []) : null;
   const results = o.run.resultFiles.map(readResult);
   const perRun = results.map((r) => r.cost);
@@ -96,7 +96,7 @@ export function reviewTrialJson(o: { c: ReviewCase; trial: number; cell: Cell; s
     cell: o.cell,
     setVersion: o.setVersion,
     setSha256: o.setSha256,
-    factoryCommit: o.factoryCommit,
+    zforgeCommit: o.zforgeCommit,
     ...(o.prHeadSha === undefined ? {} : { prHeadSha: o.prHeadSha }),
     ended: o.run.ended,
     grade,

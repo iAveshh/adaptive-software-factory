@@ -4,12 +4,12 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sy
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { factoryConfigSchema } from '../src/config/schema.js';
+import { zforgeConfigSchema } from '../src/config/schema.js';
 import { commandsFingerprint } from '../src/ci/sign-in.js';
 import { fsProbe, gitBlobId, logLines, parseLsTree, parseZList, selectFormatted, type Probe, type TreeEntry } from '../src/cli/run-format.js';
 import { freshFixture } from './helpers/fresh-fixture.js';
 
-const PROTECTED = ['.factory', '.claude', '.github/workflows', 'factory.yaml', 'CODEOWNERS', '.yarnrc*'];
+const PROTECTED = ['.zforge', '.claude', '.github/workflows', 'zforge.yaml', 'CODEOWNERS', '.yarnrc*'];
 const blob = (s: string): string => gitBlobId(Buffer.from(s), 40);
 const entry = (path: string, content: string, mode = '100644'): TreeEntry => ({ mode, type: 'blob', oid: blob(content), path });
 
@@ -73,16 +73,16 @@ describe('format: what is kept', () => {
   });
 
   it('drops a protected path, a file under one, and a .yarnrc* file', () => {
-    const t = [entry('factory.yaml', 'f'), entry('.claude/settings.json', 's'), entry('.github/workflows/ci.yml', 'w'), entry('.yarnrc.yml', 'y'), entry('docs/CODEOWNERS', 'o')];
+    const t = [entry('zforge.yaml', 'f'), entry('.claude/settings.json', 's'), entry('.github/workflows/ci.yml', 'w'), entry('.yarnrc.yml', 'y'), entry('docs/CODEOWNERS', 'o')];
     const changed = t.map((e) => e.path);
     const r = selectFormatted({ tree: t, changed, protected: PROTECTED, probe: probeOf(Object.fromEntries(changed.map((p) => [p, 'formatted']))) });
     // docs/CODEOWNERS is not the protected CODEOWNERS (a top-level name), so it is kept.
     expect(r.keep).toEqual([{ mode: '100644', path: 'docs/CODEOWNERS' }]);
   });
 
-  it('drops factory-evidence/ and factory-work/', () => {
-    const t = [entry('factory-evidence/issue-1/spec.md', 's'), entry('factory-work/x.md', 'x')];
-    const r = selectFormatted({ tree: t, changed: t.map((e) => e.path), protected: PROTECTED, probe: probeOf({ 'factory-evidence/issue-1/spec.md': 'S', 'factory-work/x.md': 'X' }) });
+  it('drops zforge-evidence/ and zforge-work/', () => {
+    const t = [entry('zforge-evidence/issue-1/spec.md', 's'), entry('zforge-work/x.md', 'x')];
+    const r = selectFormatted({ tree: t, changed: t.map((e) => e.path), protected: PROTECTED, probe: probeOf({ 'zforge-evidence/issue-1/spec.md': 'S', 'zforge-work/x.md': 'X' }) });
     expect(r.keep).toEqual([]);
   });
 
@@ -142,13 +142,13 @@ describe('format: the log text', () => {
 
 describe('format: config and fingerprint', () => {
   const base = { client: 'c', harness: 'claude-code', codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' }, aiReview: { enabled: false } };
-  const mk = (stack: Record<string, unknown>) => factoryConfigSchema.parse({ ...base, stack: { language: 'ts', testCommand: 'npm test', ...stack } });
+  const mk = (stack: Record<string, unknown>) => zforgeConfigSchema.parse({ ...base, stack: { language: 'ts', testCommand: 'npm test', ...stack } });
 
   it('stack.formatCommand is optional, non-empty and one line', () => {
     expect(mk({}).stack.formatCommand).toBeUndefined();
     expect(mk({ formatCommand: 'pnpm fmt' }).stack.formatCommand).toBe('pnpm fmt');
     expect(() => mk({ formatCommand: '' })).toThrow();
-    expect(() => mk({ formatCommand: 'pnpm fmt\nFactory-Verified-Code: x' })).toThrow();
+    expect(() => mk({ formatCommand: 'pnpm fmt\nZforge-Verified-Code: x' })).toThrow();
   });
 
   it('is part of the installed commands when set; installs without it keep their fingerprint', () => {
@@ -160,7 +160,7 @@ describe('format: config and fingerprint', () => {
 
   it('Claude Code without aiReview.enabled: the fingerprint of explicit on, not of explicit off (the default moves it)', () => {
     const { aiReview: _off, ...noKey } = base;
-    const fp = (extra: Record<string, unknown>) => commandsFingerprint(factoryConfigSchema.parse({ ...noKey, ...extra, stack: { language: 'ts', testCommand: 'npm test' } }));
+    const fp = (extra: Record<string, unknown>) => commandsFingerprint(zforgeConfigSchema.parse({ ...noKey, ...extra, stack: { language: 'ts', testCommand: 'npm test' } }));
     expect(fp({})).toBe(fp({ aiReview: { enabled: true } }));
     expect(fp({})).not.toBe(fp({ aiReview: { enabled: false } }));
   });
@@ -175,7 +175,7 @@ describe('format: run-format (trusted CLI)', () => {
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
   const setFormat = (cmd: string | null): void => {
-    const p = join(dir, 'factory.yaml');
+    const p = join(dir, 'zforge.yaml');
     const y = readFileSync(p, 'utf8').replace(/  formatCommand: .*\n/, '');
     writeFileSync(p, cmd === null ? y : y.replace(/(  testCommand: .*\n)/, `$1  formatCommand: ${cmd}\n`));
   };

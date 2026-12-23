@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
-import { factoryConfigSchema } from '../src/config/schema.js';
+import { zforgeConfigSchema } from '../src/config/schema.js';
 import {
   humanReviewerRequired,
   nextStage,
@@ -11,8 +11,8 @@ import {
   type CiFacts,
 } from '../src/gates/gates.js';
 
-const path = fileURLToPath(new URL('./fixtures/factory.valid.yaml', import.meta.url));
-const config = factoryConfigSchema.parse(parse(readFileSync(path, 'utf8')));
+const path = fileURLToPath(new URL('./fixtures/zforge.valid.yaml', import.meta.url));
+const config = zforgeConfigSchema.parse(parse(readFileSync(path, 'utf8')));
 
 const fresh: RunFacts = {
   specDrafted: false,
@@ -21,7 +21,7 @@ const fresh: RunFacts = {
   verified: false,
   deployed: false,
 };
-const bots = ['factory-bot'];
+const bots = ['zforge-bot'];
 const human = { gate: 'spec' as const, actor: 'alice' };
 const planHuman = { gate: 'plan' as const, actor: 'alice' };
 
@@ -50,7 +50,7 @@ describe('nextStage', () => {
   });
   it('bot approvals are ignored', () => {
     expect(
-      nextStage([...med], [{ gate: 'spec', actor: 'factory-bot' }], bots, { ...fresh, specDrafted: true }),
+      nextStage([...med], [{ gate: 'spec', actor: 'zforge-bot' }], bots, { ...fresh, specDrafted: true }),
     ).toBe('await-spec-approval');
   });
   it('spec approved by human => draft-plan', () => {
@@ -64,7 +64,7 @@ describe('nextStage', () => {
   it('medium waits at await-plan-approval until plan approved', () => {
     const f = { ...fresh, specDrafted: true, planDrafted: true };
     expect(nextStage([...med], [human], bots, f)).toBe('await-plan-approval');
-    expect(nextStage([...med], [human, { gate: 'plan', actor: 'factory-bot' }], bots, f)).toBe('await-plan-approval');
+    expect(nextStage([...med], [human, { gate: 'plan', actor: 'zforge-bot' }], bots, f)).toBe('await-plan-approval');
     expect(nextStage([...med], [human, planHuman], bots, f)).toBe('build');
   });
   it('idempotency: re-trigger with specDrafted and approved returns draft-plan, never draft-spec', () => {
@@ -91,7 +91,7 @@ describe('nextStage', () => {
 
   it('bot comparison is case-insensitive', () => {
     expect(
-      nextStage([...med], [{ gate: 'spec', actor: 'Factory-Bot' }], bots, { ...fresh, specDrafted: true }),
+      nextStage([...med], [{ gate: 'spec', actor: 'Zforge-Bot' }], bots, { ...fresh, specDrafted: true }),
     ).toBe('await-spec-approval');
   });
   it('deployed but not verified => verify', () => {
@@ -99,7 +99,7 @@ describe('nextStage', () => {
     expect(nextStage([...med], [human, planHuman], bots, f)).toBe('verify');
   });
   it('config where low requires plan => await-plan-approval', () => {
-    const c = factoryConfigSchema.parse({
+    const c = zforgeConfigSchema.parse({
       ...parse(readFileSync(path, 'utf8')),
       gates: { low: ['spec', 'plan'] },
     });
@@ -190,7 +190,7 @@ describe('deploy approval (label mode)', () => {
     expect(stage([dep('2030-01-01T00:00:00Z')], { ...ready, deployUpdatedAt: 'nonsense' })).toBe('await-deploy-approval');
   });
   it('a bot approval waits', () => {
-    expect(stage([dep('2026-01-03T00:00:00Z', 'factory-bot')])).toBe('await-deploy-approval');
+    expect(stage([dep('2026-01-03T00:00:00Z', 'zforge-bot')])).toBe('await-deploy-approval');
     expect(stage([dep('2026-01-03T00:00:00Z', 'other[bot]')])).toBe('await-deploy-approval');
   });
   it('a high tier still needs review first', () => {
@@ -252,13 +252,13 @@ describe('ai review stages', () => {
   });
   it('a fix that changed nothing => await-ai-review-help, never another ai-fix', () => {
     expect(stage({ reviewedCode: true, fixNoop: true })).toBe('await-ai-review-help');
-    // A push, or a reply or answer, goes back to a review; a person's /factory asks for one more fix.
+    // A push, or a reply or answer, goes back to a review; a person's /zforge asks for one more fix.
     expect(stage({ reviewedCode: false, fixNoop: true })).toBe('ai-review');
     expect(stage({ reviewedCode: true, fixNoop: true, repliesNewer: true })).toBe('ai-review');
     expect(stage({ reviewedCode: true, fixNoop: true, resumeRequested: true })).toBe('ai-fix');
     expect(stage({ reviewedCode: true, fixNoop: true, overridden: true })).toBe('await-deploy-approval');
   });
-  it('only reviewer-owed findings open => await-ai-review-help at once; /factory runs the reviewer again, never the builder', () => {
+  it('only reviewer-owed findings open => await-ai-review-help at once; /zforge runs the reviewer again, never the builder', () => {
     expect(stage({ reviewedCode: true, reviewerOwed: true })).toBe('await-ai-review-help');
     expect(stage({ reviewedCode: true, reviewerOwed: true, resumeRequested: true })).toBe('ai-review');
     expect(stage({ reviewedCode: true, reviewerOwed: true, paused: true, resumeRequested: true })).toBe('ai-review');
@@ -277,7 +277,7 @@ describe('ai review stages', () => {
     expect(stage({ reviewedCode: true, green: true, greenAt: GREEN_AT, reviewerOwed: true })).toBe('await-deploy-approval');
     expect(stage({ reviewedCode: true, green: true, greenAt: GREEN_AT, reviewerOwed: true }, [], ready, 'high')).toBe('await-review');
   });
-  it('only start findings (and reviewer-owed ones) at the pause: /factory runs the reviewer again, not the builder', () => {
+  it('only start findings (and reviewer-owed ones) at the pause: /zforge runs the reviewer again, not the builder', () => {
     // The first step is unchanged: an open start finding goes to ai-fix once.
     expect(stage({ reviewedCode: true })).toBe('ai-fix');
     for (const pause of [{ fixNoop: true }, { paused: true }]) {
@@ -293,12 +293,12 @@ describe('ai review stages', () => {
     expect(stage({ reviewedCode: true, paused: true })).toBe('await-ai-review-help');
     expect(stage({ reviewedCode: true, paused: true, onlyDecisionsOpen: true })).toBe('await-ai-review-help');
   });
-  it('a paused review resumes on a code push or a reply or answer (a review), or a person\'s /factory (one more fix)', () => {
+  it('a paused review resumes on a code push or a reply or answer (a review), or a person\'s /zforge (one more fix)', () => {
     expect(stage({ reviewedCode: false, paused: true })).toBe('ai-review');
     expect(stage({ reviewedCode: true, repliesNewer: true, paused: true })).toBe('ai-review');
     expect(stage({ reviewedCode: true, resumeRequested: true, paused: true })).toBe('ai-fix');
   });
-  it('outside a pause /factory changes nothing: the stage is the one the records give', () => {
+  it('outside a pause /zforge changes nothing: the stage is the one the records give', () => {
     expect(stage({ reviewedCode: true, resumeRequested: true })).toBe('ai-fix');
     expect(stage({ reviewedCode: true, resumeRequested: true, onlyDecisionsOpen: true })).toBe('await-decision');
     expect(stage({ reviewedCode: false, resumeRequested: true })).toBe('ai-review');
