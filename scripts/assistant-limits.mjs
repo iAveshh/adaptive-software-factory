@@ -83,7 +83,7 @@ function stopOurs() {
   }
 }
 
-// The last thing of every end of this script, a crash too: what a `finally` around all of it would do.
+// The last thing of every normal end or crash of this script (not Ctrl-C), a crash too: what a `finally` around all of it would do.
 process.on('exit', () => {
   stopOurs();
   try {

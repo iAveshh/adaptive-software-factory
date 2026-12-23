@@ -43,7 +43,7 @@ Batch 4 (`factory setup`), plan `docs/superpowers/plans/2026-12-22-front-door-se
 | FS4 | deploy with an environment on a plan without reviewers | the `label` question comes before the list; if GitHub made anything before refusing, it is named. With a deploy secret and a plan without environments: a refused environment is named, `deploy.secrets` can only be repository secrets there, and the rest is made | not run |
 | FS5 | `setup` on the trial repository | nothing existing is changed | not run |
 
-Batch 5 (the assistant): rows FA1 to FA6 are in [`assistant.md`](assistant.md). **FA2 to FA5 passed on 2026-12-23; FA1 and FA6 are not run.**
+Batch 5 (the assistant): rows FA1 to FA6 are in [`assistant.md`](assistant.md). **FA2 to FA5 passed on 2026-12-23; FA6 (Windows) passed later that day, and FA1 is not run.**
 
 ## Read-only run on the trial repository, 2026-12-23
 
