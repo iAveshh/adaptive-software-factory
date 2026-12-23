@@ -2683,7 +2683,7 @@ describe('network limits in the workflow (Phase 3, Tasks 11 and 12)', () => {
       // The step now loads the prelude, so it holds the token the prelude needs; the account never gets it.
       expect(d['env']).toMatchObject({ GH_TOKEN: '${{ github.token }}' });
       // The name says so: it must not claim "no secrets" for a step that holds the job token (the prelude signs in gh, and a
-      // stop comment needs it; a token-less prelude was not feasible, see docs/onboarding.md "Network limits").
+      // stop comment needs it; a token-less prelude was not feasible, see docs/guides/network.md).
       expect(d['name']).not.toContain('no secrets');
       expect(d['name']).toContain('holds the job token');
     }

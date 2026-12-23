@@ -696,7 +696,7 @@ describe('installZforge: the AI reviewer switch in a new zforge.yaml (2026-12-19
     const d = repo('ai-off');
     installZforge({ ...base(d), harness: 'copilot' });
     const text = read(d, 'zforge.yaml');
-    expect(text).toMatch(/\n# The AI reviewer \(docs\/workflow\.md, "AI review"\) needs claude-code; copilot cannot run it, so it is off\.\naiReview:\n  enabled: false\n/);
+    expect(text).toMatch(/\n# The AI reviewer \(docs\/guides\/ai-review\.md\) needs claude-code; copilot cannot run it, so it is off\.\naiReview:\n  enabled: false\n/);
     expect(parse(text).aiReview).toEqual({ enabled: false });
     expect(read(d, '.github/workflows/zforge.yml')).not.toContain('workflow_dispatch');
   });

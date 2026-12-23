@@ -28,7 +28,7 @@ zforge opens a pull request and comments when it waits for you.
 
 Labels on the issue do nothing. Labels from a bot, or from a person without write access, do not count.
 
-To change a spec or plan, comment `/zforge revise` with what you want. You can also edit the file on the branch. Its approval then no longer counts, so add the label again.
+To change a spec or plan, comment `/zforge revise` with what you want. You can also edit the file on the branch. Its approval then no longer counts, so add the label again. zforge compares the label with the trusted persisted commit date of the file.
 
 The spec and plan comments quote "Open questions". Answer them in a comment, then comment `/zforge revise`. Or approve, if they can stay open.
 

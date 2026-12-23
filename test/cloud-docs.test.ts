@@ -9,11 +9,13 @@ const section = (text: string, heading: string): string => {
   return end === -1 ? rest : rest.slice(0, end);
 };
 
+const services = readFileSync('docs/guides/services.md', 'utf8');
+
 describe('outside services: recipes and runbook', () => {
-  const guide = section(readFileSync('docs/onboarding.md', 'utf8'), '## Outside services');
+  const guide = services;
   it('has the two recipes and says what the agent may not do', () => {
-    expect(guide).toContain('### Recipe 1: Testcontainers');
-    expect(guide).toContain('### Recipe 2: service containers in your own CI');
+    expect(guide).toContain('\n## Testcontainers\n');
+    expect(guide).toContain('\n## Services in your own CI\n');
     expect(guide).toContain('stack.testCommand');
     expect(guide).toMatch(/no secret|no credential/);
   });
@@ -25,10 +27,10 @@ describe('outside services: recipes and runbook', () => {
 });
 
 describe('local services (environments): guide, workflow page, runbook, skills', () => {
-  const guide = section(readFileSync('docs/onboarding.md', 'utf8'), '## Local services (environments)');
+  const guide = section(services, '## Stand-ins under `environments`');
   it('the guide has the example, the naming rule, the re-install rule, client packs and the costs', () => {
     for (const word of ['environments:', 'ZFORGE_DB_URL', 're-run the install', 'zforge-packs/', 'thirdParty', 'image:postgres', 'localstack@1', 'gcp-emulators@1', 'azurite@1', 'container@1']) expect(guide, word).toContain(word);
-    expect(guide).toMatch(/before any step of zforge runs/);
+    expect(section(services, '## When a service fails')).toMatch(/before any step of zforge runs/);
     expect(guide).toMatch(/last free Community release/);
     expect(guide).toMatch(/no secret|hold no secret/);
   });
@@ -46,7 +48,7 @@ describe('local services (environments): guide, workflow page, runbook, skills',
 });
 
 describe('needs and profiles (E1b): guide, workflow page, runbook', () => {
-  const guide = section(readFileSync('docs/onboarding.md', 'utf8'), '### Needs and profiles');
+  const guide = section(services, '### Needs and profiles');
   it('the guide has the example, the commands, CODEOWNERS and the refusal', () => {
     for (const word of ['needs:', 'profile: local-only', 'profileSha256', 'zforge profile add', 'CODEOWNERS', 'aws-standard']) expect(guide, word).toContain(word);
     expect(guide).toContain('a name in both `needs` and `resources` is refused');
@@ -61,13 +63,15 @@ describe('needs and profiles (E1b): guide, workflow page, runbook', () => {
 
 describe("the client's CI (C1): workflow page, guide, runbook, agent files", () => {
   const wf = section(readFileSync('docs/workflow.md', 'utf8'), '## Client CI (ci.enabled)');
-  const guide = section(readFileSync('docs/onboarding.md', 'utf8'), '## Your CI in the loop');
+  const guide = readFileSync('docs/guides/your-ci.md', 'utf8');
   it('the workflow section says what counts, the claim, the permissions and why the wait is a bounded poll', () => {
     for (const word of ['Zforge-Ci-Fix', 'checks: read', 'statuses: read', 'CODE SIG', 'bounded', 'check_suite', 'workflow_run', 'after-merge', 'ci-results.md', 'await-ci']) expect(wf, word).toContain(word);
     expect(wf).toMatch(/check_run[^\n]*not confirmed|not confirmed[^\n]*check_run/);
   });
   it('the guide has the example, the required checks, the fork rule and /zforge fix', () => {
-    for (const word of ['ci:', 'requiredChecks', 'waitMinutes', 'fork', '/zforge fix', 'persist-credentials: false', 'E1-5']) expect(guide, word).toContain(word);
+    for (const word of ['ci:', 'requiredChecks', 'waitMinutes', 'fork', '/zforge fix', 'persist-credentials: false', 'services.md#when-a-service-fails']) expect(guide, word).toContain(word);
+    // What row E1-5 saw: an image that cannot be pulled fails the job before zforge's own steps.
+    expect(section(services, '## When a service fails')).toContain('Initialize containers');
   });
   it('the flow, the triggers and the limits of the workflow page mention the ci stage', () => {
     const page = readFileSync('docs/workflow.md', 'utf8');

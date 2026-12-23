@@ -263,4 +263,4 @@ The command asks for the value; never put it on the command line. You only need 
 
 - **Allow GitHub Actions to create and approve pull requests.** Open `https://github.com/<owner>/<repo>/settings/actions` and turn it on under "Workflow permissions". Without it zforge cannot open its pull request.
 - **Deploy environment.** Open `https://github.com/<owner>/<repo>/settings/environments` and create the environment named in `deploy.environment`. With `deploy.approval: environment`, add required reviewers to it, or every deploy is refused.
-- **Branch protection.** Open `https://github.com/<owner>/<repo>/settings/branches` and protect the default branch: require a pull request with code-owner review, require status checks, and block direct pushes. See "Prerequisites" in [onboarding.md](onboarding.md).
+- **Branch protection.** Open `https://github.com/<owner>/<repo>/settings/branches` and protect the default branch: require a pull request with code-owner review, require status checks, and block direct pushes. See [Protect the default branch](guides/set-up-by-hand.md#protect-the-default-branch).

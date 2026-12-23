@@ -6,14 +6,27 @@ import { describe, expect, it } from 'vitest';
 import { SETUP_USAGE } from '../src/member/setup.js';
 
 const read = (path: string): string => readFileSync(path, 'utf8');
-/** As GitHub makes the anchor of a heading. */
-const anchor = (heading: string): string => heading.toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, '').replaceAll(' ', '-');
-const anchors = (path: string): string[] => [...read(path).replace(/^```[\s\S]*?^```/gm, '').matchAll(/^#{1,6} +(.*)$/gm)].map((m) => anchor(m[1]!));
+/** As GitHub makes the anchor of a heading: a link counts as its text, and a repeat of a heading gets -1, -2. */
+const anchor = (heading: string): string => heading.trim().replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').toLowerCase().replace(/[^\p{L}\p{M}\p{N} _-]/gu, '').replaceAll(' ', '-');
+const prose = (path: string): string => read(path).replace(/^ *```[\s\S]*?^ *```/gm, '');
+const anchors = (path: string): string[] => {
+  const seen = new Map<string, number>();
+  return [...prose(path).matchAll(/^#{1,6} +(.*)$/gm)].map((m) => {
+    const id = anchor(m[1]!);
+    const n = seen.get(id) ?? 0;
+    seen.set(id, n + 1);
+    return n === 0 ? id : `${id}-${n}`;
+  });
+};
 
-function follows(path: string, id: string | undefined): void {
-  expect(existsSync(path), path).toBe(true);
-  if (id !== undefined) expect(anchors(path), `${path}#${id}`).toContain(id);
+function follows(path: string, id: string | undefined, from = path): void {
+  expect(existsSync(path), `${from}: ${path}`).toBe(true);
+  if (id !== undefined) expect(anchors(path), `${from}: ${path}#${id}`).toContain(id);
 }
+
+const markdownIn = (dir: string): string[] => readdirSync(dir).filter((f) => f.endsWith('.md')).map((f) => join(dir, f));
+const PAGES = ['README.md', ...markdownIn('docs'), ...markdownIn('docs/guides')];
+const SOURCES = readdirSync('src', { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts')).map((f) => join('src', f));
 
 describe('zforge setup: the documents', () => {
   it('docs/cli.md lists every flag of setup', () => {
@@ -29,17 +42,33 @@ describe('zforge setup: the documents', () => {
     const links = [...source.matchAll(/\$\{DOCS\}\/([\w.-]+)(?:#([\w-]+))?/g)];
     expect(links.length).toBeGreaterThan(0);
     for (const [, file, id] of links) follows(join('docs', file!), id);
-    // "point 5" of the prerequisites is the one about the project's own CI.
-    const prerequisites = /^## Prerequisites\n([\s\S]*?)^## /m.exec(read('docs/onboarding.md'))![1]!;
+    // "point 5" of what you need is the one about the project's own CI.
+    const prerequisites = /^## What you need\n([\s\S]*?)^## /m.exec(read('docs/guides/set-up-by-hand.md'))![1]!;
     expect(prerequisites).toMatch(/^5\. \*\*Your own CI/m);
   });
 
-  it.each(['README.md', 'docs/onboarding.md', 'docs/cli.md'])('every link of %s into the repository leads somewhere', (path) => {
-    for (const [, link] of read(path).replace(/^```[\s\S]*?^```/gm, '').matchAll(/\]\(([^)\s]+)\)/g)) {
+  it.each(PAGES)('every link of %s into the repository leads somewhere', (path) => {
+    for (const [, link] of prose(path).matchAll(/\]\(([^)\s]+)\)/g)) {
       if (/^[a-z]+:/.test(link!)) continue;
       const [file, id] = link!.split('#') as [string, string | undefined];
-      follows(file === '' ? path : join(dirname(path), file), id);
+      follows(file === '' ? path : join(dirname(path), file), id, path);
     }
+  });
+
+  // What a message or a written file of zforge names: `docs/<page>.md`, or the web address `${DOCS}/<page>.md`,
+  // each with its anchor or with a heading in quotes after it. Lines that are only a code comment are left out.
+  it('every page and heading that a string in the source names is there', () => {
+    let found = 0;
+    for (const source of SOURCES) {
+      const code = read(source).replace(/^\s*(\/\/|\/\*|\*).*$/gm, '');
+      for (const [, file, id, heading] of code.matchAll(/(?:\$\{DOCS\}\/|(?<![\w./-])docs\/)([\w./-]+?\.md)(?:#([\w-]+))?(?:, "([^"]+)")?/g)) {
+        const path = join('docs', file!);
+        found++;
+        follows(path, id, source);
+        if (heading !== undefined) follows(path, anchor(heading), source);
+      }
+    }
+    expect(found).toBeGreaterThan(10);
   });
 
   it('the first page of the README takes a newcomer from nothing to the first ticket', () => {

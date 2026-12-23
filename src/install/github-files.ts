@@ -401,7 +401,7 @@ function environmentsSuggestion(g: GithubFiles, config: ZforgeConfig): Suggestio
   const images = g.workflows.flatMap((w) => w.images).map(imageName);
   const found = SERVICES.filter(([, re]) => images.some((i) => re.test(i))).map(([name]) => name);
   if (found.length === 0) return [];
-  return [{ setting: 'environments', why: `your workflows start ${found.join(', ')}. Tests that need such a service need a stand-in under environments (docs/onboarding.md).` }];
+  return [{ setting: 'environments', why: `your workflows start ${found.join(', ')}. Tests that need such a service need a stand-in under environments (docs/guides/services.md).` }];
 }
 
 /** A path used inside a glob: its glob characters are literal. */

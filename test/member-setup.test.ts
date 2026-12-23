@@ -442,7 +442,7 @@ describe('zforge setup, the first run', () => {
     const s = scene(NODE, { checks: ['ci'] });
     const r = await setup(s, [], { say: ENTER });
     expect(r.out).toMatch(/does not start them.*close and reopen/s);
-    expect(r.out).toContain('docs/onboarding.md');
+    expect(r.out).toContain('docs/guides/set-up-by-hand.md');
   });
 
   it('warnings of the install are in the pull request, not on the terminal', async () => {
@@ -1124,7 +1124,7 @@ const SECOND_RUN = [
   "ANTHROPIC_API_KEY: gh now asks for its value. It goes straight to GitHub; I never see it.",
   "secret ANTHROPIC_API_KEY is set. GitHub shows only names: if the value was empty or wrong, set it again with: gh secret set ANTHROPIC_API_KEY --repo o/r",
   "",
-  "main requires checks to pass. GitHub does not start them on pull requests zforge opens: close and reopen such a pull request to start them (https://github.com/iAveshh/zenith-forge/blob/main/docs/onboarding.md#prerequisites, point 5).",
+  "main requires checks to pass. GitHub does not start them on pull requests zforge opens: close and reopen such a pull request to start them (https://github.com/iAveshh/zenith-forge/blob/main/docs/guides/set-up-by-hand.md#what-you-need, point 5).",
   "",
   "zforge is set up.",
   "Run `git pull` in your clone first: zforge.yaml is on GitHub, not in this folder yet.",
@@ -1252,7 +1252,7 @@ describe('zforge setup, the final review', () => {
     const r = await setup(s, ['--deploy', 'node d.mjs', '--deploy-approval', 'label', '--deploy-secret', 'DEPLOY_TOKEN'], { say: ['', '', '', 'y'] });
     expect(r.code, r.err).toBe(1);
     expect(r.out).toContain('Not allowed: environment staging, for its secrets');
-    expect(r.out).toContain('deploy.secrets can only be repository secrets there (docs/onboarding.md, "Deploy approval")');
+    expect(r.out).toContain('deploy.secrets can only be repository secrets there (docs/guides/deploy.md, "Approve a deploy")');
     expect(r.out).toContain('gh secret set DEPLOY_TOKEN --repo o/r');
     expect(r.secrets).toEqual(['ANTHROPIC_API_KEY --repo o/r']);
     expect(s.state()['labels']).toContain('zforge:deploy-approved');

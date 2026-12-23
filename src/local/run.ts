@@ -994,7 +994,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     // Browser checks need a Playwright the reviewer cannot change: the member's own, outside the repository.
     const playwright = reviewing ? playwrightOutside(env, [top, path]) : null;
     if (reviewing && e2e?.use.includes('browser') === true && playwright === null) {
-      out('Browser checks are skipped: set ZFORGE_PLAYWRIGHT_DIR to a Playwright package installed outside the repository (docs/onboarding.md, "Local runs").');
+      out('Browser checks are skipped: set ZFORGE_PLAYWRIGHT_DIR to a Playwright package installed outside the repository (docs/guides/local-runs.md, "AI review").');
     }
 
     // 8. The protected paths before the run.

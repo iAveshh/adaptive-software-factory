@@ -2,7 +2,7 @@
 
 Your tests can use a real database, queue or cloud stand-in without any secret. Pick one of three ways.
 
-A stand-in is a container that behaves like the real service. Its passwords are fixed test values.
+A stand-in is a container that behaves like the real service. It holds no secret: its passwords are fixed test values.
 
 | Way | Use it when | Limit |
 |---|---|---|
@@ -10,11 +10,11 @@ A stand-in is a container that behaves like the real service. Its passwords are 
 | [Testcontainers](#testcontainers) | your tests already start their own containers | needs Docker, so it needs network limits off |
 | [Services in your own CI](#services-in-your-own-ci) | a check of your own needs the service | zforge itself does not use it |
 
-zforge runs your tests itself, on GitHub's Ubuntu runner.
+zforge runs your `stack.testCommand` itself, on GitHub's Ubuntu runner, with no secret.
 
 ## Stand-ins under `environments`
 
-This example gives your tests a Postgres. Add it to `zforge.yaml`:
+This example gives your tests a Postgres, with no secret. Add it to `zforge.yaml`:
 
 ```yaml
 environments:
@@ -40,7 +40,7 @@ thirdParty:
 3. [Install again](set-up-by-hand.md). The workflow now holds the service.
 4. Commit `zforge.yaml` and `.github/workflows/zforge.yml` together, and merge the pull request.
 
-If the two files disagree, every run stops and asks you to install again. The deploy job runs your tests again, so it starts the services too.
+If the two files disagree, every run stops and asks you to re-run the install. The deploy job runs your tests again, so it starts the services too.
 
 Your tests read `ZFORGE_DB_URL`, `ZFORGE_DB_HOST` and `ZFORGE_DB_PORT`. The pattern is `ZFORGE_<RESOURCE>_<OUTPUT>`, in upper case, with `-` as `_`.
 
@@ -76,6 +76,8 @@ environments:
 1. Run `zforge profile add local-only --target .`. You see two lines to paste.
 2. Paste them under `environments:` and write your `needs`.
 3. Install again. Commit `zforge-packs/profiles/local-only.yaml`, `zforge.yaml` and the workflow together.
+
+A need has only a `type`, and a name in both `needs` and `resources` is refused. With `--owner`, the install adds a CODEOWNERS rule for `zforge.yaml` and `zforge-packs/`.
 
 `local-only` offers `postgres`, `redis`, `azure-blob`, `s3` and `pubsub`. `aws-standard` offers `postgres`, `redis`, `s3` and `sqs`. The agent cannot change `zforge.yaml` or `zforge-packs/`.
 
@@ -144,7 +146,7 @@ A push by zforge does not start this workflow. See [Use your own CI](your-ci.md)
 
 ## When a service fails
 
-If an image cannot be pulled or never gets healthy, the job fails at "Initialize containers". The reason is only in the Actions log. zforge comments with a link to it.
+If an image cannot be pulled or never gets healthy, the job fails at "Initialize containers", before any step of zforge runs. The reason is only in the Actions log. zforge still comments with a link to it.
 
 For local runs, start the same containers yourself and export the variables before `zforge run`.
 

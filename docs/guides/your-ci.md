@@ -76,6 +76,7 @@ An agent wrote the code on `zforge/*` branches. Treat them like pull requests fr
 ## Limits
 
 - If you use local services under `environments`, your CI must provide the same ones. See [Services](services.md). The builder is told not to skip or mock tests to get around it.
+- With `environments`, an image that cannot be pulled fails the job before zforge's steps. See [When a service fails](services.md#when-a-service-fails).
 - A deploy adds an evidence commit after your checks ran. A branch protection rule that requires checks needs one more run before you merge.
 - If a required check turns red before the deploy, the deploy refuses.
 
