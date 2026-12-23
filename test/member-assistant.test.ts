@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { assistantArgs, findClaude } from '../src/member/assistant.js';
+import { assistantArgs, assistantEnv, findClaude } from '../src/member/assistant.js';
 import { memberMain } from '../src/member/main.js';
 
 let root: string;
@@ -62,7 +62,7 @@ const argv = process.argv.slice(2);
 if (argv[0] === '--version') {
   process.stdout.write((mode.version ?? '2.1.356') + ' (Claude Code)\\n');
 } else {
-  fs.writeFileSync(path.join(dir, 'started'), JSON.stringify({ argv, cwd: process.cwd(), path: process.env.PATH, host: process.env.GH_HOST }));
+  fs.writeFileSync(path.join(dir, 'started'), JSON.stringify({ argv, cwd: process.cwd(), path: process.env.PATH, host: process.env.GH_HOST, agentView: process.env.CLAUDE_CODE_DISABLE_AGENT_VIEW, background: process.env.CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS }));
   if (mode.wait) {
     const timer = setInterval(() => { if (fs.existsSync(path.join(dir, 'go'))) clearInterval(timer); }, 20);
   }
@@ -88,12 +88,13 @@ function scene(mode: Record<string, unknown> = {}) {
   delete process.env['GH_TOKEN'];
   delete process.env['GITHUB_TOKEN'];
   delete process.env['GH_HOST'];
-  const started = (): { argv: string[]; cwd: string; path: string; host: string } | undefined =>
+  const started = (): { argv: string[]; cwd: string; path: string; host: string; agentView: string; background: string } | undefined =>
     existsSync(join(dir, 'started')) ? JSON.parse(readFileSync(join(dir, 'started'), 'utf8')) : undefined;
   return { dir, work, bin, started };
 }
 
 const PROGRAM = '/opt/factory/dist/factory-member.mjs';
+const GO_ON = "To go on, run factory again. claude --resume opens this conversation without the assistant's limits.\n";
 
 async function factory(argv: string[], cwd: string, deps: Parameters<typeof memberMain>[1] = {}) {
   let out = '';
@@ -138,6 +139,7 @@ describe('assistantArgs', () => {
         disableAutoMode: 'disable',
         disableBypassPermissionsMode: 'disable',
       },
+      disableAgentView: true,
       disableClaudeAiConnectors: true,
       disableRemoteControl: true,
       enableArtifact: false,
@@ -145,6 +147,10 @@ describe('assistantArgs', () => {
       syncClaudeAiPlugins: false,
       autoMemoryEnabled: false,
     });
+  });
+
+  it('come with an environment that turns agent view off and keeps a long tool call in the turn', () => {
+    expect(assistantEnv()).toEqual({ CLAUDE_CODE_DISABLE_AGENT_VIEW: '1', CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: '0' });
   });
 
   it('tell the model what it is for, in under 300 words', () => {
@@ -171,10 +177,14 @@ describe('factory without a command', () => {
   it('starts Claude Code at the top of the checkout, with GH_HOST for github.com', async () => {
     const s = scene();
     process.env['GH_HOST'] = 'ghe.example.com';
+    // What a member set for themselves does not count here.
+    vi.stubEnv('CLAUDE_CODE_DISABLE_AGENT_VIEW', '0');
+    vi.stubEnv('CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS', '5');
     const r = await factory([], join(s.work, 'sub'));
-    expect(r).toEqual({ code: 0, out: '', err: '' });
+    vi.unstubAllEnvs();
+    expect(r).toEqual({ code: 0, out: '', err: GO_ON });
     expect(s.started()).toMatchObject({
-      cwd: s.work, host: 'github.com',
+      cwd: s.work, host: 'github.com', agentView: '1', background: '0',
       argv: assistantArgs({ repo: 'o/r', node: process.execPath, server: '/opt/factory/dist/factory-assistant.mjs', program: PROGRAM }),
     });
   });
@@ -187,6 +197,18 @@ describe('factory without a command', () => {
     expect(argv.slice(-2)).toEqual(['--model', 'claude-opus-5-6']);
     // As origin spells it: the tool server compares the two exactly.
     expect(JSON.parse(argv[argv.indexOf('--mcp-config') + 1]!).mcpServers.factory.args).toContain('o/r');
+  });
+
+  it('passes on a model with [1m] at its end, and no other bracket', async () => {
+    const s = scene();
+    for (const model of ['opus[1m]', 'claude-sonnet-5-6[1m]']) {
+      const r = await factory(['--model', model], s.work);
+      expect(r.code, r.err).toBe(0);
+      expect(s.started()!.argv.slice(-2)).toEqual(['--model', model]);
+    }
+    for (const model of ['[1m]', 'opus[1m][1m]', 'opus[2m]', 'opus[1m]x', 'op[1m]us']) {
+      expect((await factory(['--model', model], s.work)).code, model).toBe(2);
+    }
   });
 
   it('a model that is no model id, a repeated option and an unknown one are wrong use', async () => {
@@ -206,6 +228,14 @@ describe('factory without a command', () => {
       expect(r.out).toContain('usage: factory');
     }
     expect(s.started()).toBeUndefined();
+  });
+
+  it('calls wrong use wrong use also where there is no terminal', async () => {
+    const s = scene();
+    for (const argv of [['--repo', 'o/r', 'check'], ['--model', 'a b'], ['--repo']]) {
+      const r = await factory(argv, s.work, { tty: false });
+      expect(r, argv.join(' ')).toMatchObject({ code: 2, out: '', err: 'usage: factory [--repo <owner>/<name>] [--model <model>]\n' });
+    }
   });
 
   /** One line on stderr, exit 1, nothing started. */
@@ -276,11 +306,11 @@ describe('factory without a command', () => {
     }
   });
 
-  it('gives back the code of a Claude Code that ends with an error, and says what still works', async () => {
+  it('gives back the code of a Claude Code that ends with another code than 0, and says what still works', async () => {
     const s = scene({ exit: 3 });
     const r = await factory([], s.work);
     expect(r.code).toBe(3);
-    expect(r.err).toMatch(/^Claude Code ended with an error.*factory check.*factory settings.*factory update.*\n$/);
+    expect(r.err).toBe(`Claude Code ended with code 3. The commands work without the assistant: factory check, factory settings, factory update (factory --help).\n${GO_ON}`);
   });
 
   it('stays while Claude Code runs: Ctrl-C is Claude Code\'s', async () => {

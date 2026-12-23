@@ -10,7 +10,7 @@ import { plain } from '../cli/settings.js';
 import { SUBCOMMANDS } from '../cli/subcommands.js';
 import { FACTORY_VERSION } from '../version.js';
 import { Stopped } from './ask.js';
-import { assistant, ASSISTANT_USAGE, type AssistantDeps } from './assistant.js';
+import { assistant, assistantOptions, ASSISTANT_USAGE, type AssistantDeps } from './assistant.js';
 import { CLI_PATH, exitCode, inspect, render } from './check.js';
 import { updateOpenChanges } from './open-changes.js';
 import { start } from './release.js';
@@ -136,6 +136,8 @@ export async function memberMain(argv: string[], deps: Partial<Omit<Deps, 'run'>
     }
     // No command, only the assistant's options: the assistant, for which there has to be someone to talk to.
     const bare = command === undefined || /^--(repo|model)(=|$)/.test(command);
+    // Wrong use is wrong use also where there is no terminal.
+    if (bare && assistantOptions(argv) === undefined) return usage(ASSISTANT_USAGE);
     if (bare && !(deps.tty ?? (process.stdin.isTTY === true && process.stdout.isTTY === true))) return showHelp(false);
     // The factory and its releases are on github.com, whatever host this member's gh is set to. Every gh call of these
     // commands, and what they start, gets it from here; `run` keeps the member's own.

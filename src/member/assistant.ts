@@ -46,6 +46,8 @@ const SETTINGS_JSON = JSON.stringify({
     disableAutoMode: 'disable',
     disableBypassPermissionsMode: 'disable',
   },
+  // Agent view (← on an empty prompt, /background) starts sessions without these limits, which outlive the terminal.
+  disableAgentView: true,
   disableClaudeAiConnectors: true,
   disableRemoteControl: true,
   enableArtifact: false,
@@ -72,6 +74,30 @@ export function assistantArgs(o: { repo: string; node: string; server: string; p
     '--disallowedTools', ...DENY,
     ...(o.model === undefined ? [] : ['--model', o.model]),
   ];
+}
+
+/** What the start sets in the environment, over what the member has there. */
+export function assistantEnv(): Record<string, string> {
+  return {
+    CLAUDE_CODE_DISABLE_AGENT_VIEW: '1',
+    // Else a tool call that runs over 2 minutes is moved to the background, and its answer comes after the turn.
+    CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: '0',
+  };
+}
+
+const GO_ON = "To go on, run factory again. claude --resume opens this conversation without the assistant's limits.";
+
+/** The options of the assistant; undefined for wrong use. A model may end with `[1m]`, for the long context. */
+export function assistantOptions(argv: string[]): { repo?: string; model?: string } | undefined {
+  let v: { repo?: string; model?: string };
+  try {
+    v = parseArgs({ args: argv, options: { repo: { type: 'string' }, model: { type: 'string' } } }).values;
+  } catch {
+    return undefined;
+  }
+  if (v.repo !== undefined && !validRepo(v.repo)) return undefined;
+  if (v.model !== undefined && !modelId.safeParse(v.model.replace(/\[1m\]$/, '')).success) return undefined;
+  return v;
 }
 
 /** `claude` in an absolute entry of PATH; `cmd` when there is only a claude.cmd, which does not start without a shell. */
@@ -126,14 +152,8 @@ async function claudeCode(run: Runner): Promise<string> {
 
 /** Starts the assistant and gives Claude Code's exit code; undefined for wrong use. */
 export async function assistant(argv: string[], cwd: string, run: Runner, deps: AssistantDeps = {}): Promise<number | undefined> {
-  let v: { repo?: string; model?: string };
-  try {
-    v = parseArgs({ args: argv, options: { repo: { type: 'string' }, model: { type: 'string' } } }).values;
-  } catch {
-    return undefined;
-  }
-  if (v.repo !== undefined && !validRepo(v.repo)) return undefined;
-  if (v.model !== undefined && !modelId.safeParse(v.model).success) return undefined;
+  const v = assistantOptions(argv);
+  if (v === undefined) return undefined;
 
   // Before anything is started; Claude Code and the tool server get this PATH too.
   if (process.env['PATH'] !== undefined) process.env['PATH'] = pathOutside(process.env['PATH'], projectFolder(cwd));
@@ -161,7 +181,10 @@ export async function assistant(argv: string[], cwd: string, run: Runner, deps: 
 
   const program = deps.program ?? fileURLToPath(import.meta.url);
   const args = assistantArgs({ repo: origin, node: process.execPath, server: join(dirname(program), 'factory-assistant.mjs'), program, ...(v.model === undefined ? {} : { model: v.model }) });
-  const code = await onThisTerminal(claude, args, root);
-  if (code !== 0) process.stderr.write('Claude Code ended with an error. The commands work without the assistant: factory check, factory settings, factory update (factory --help).\n');
+  const code = await onThisTerminal(claude, args, root, assistantEnv());
+  // Not zero is not always an error: "No" to Claude Code's question about trust ends it so.
+  if (code !== 0) process.stderr.write(`Claude Code ended with code ${code}. The commands work without the assistant: factory check, factory settings, factory update (factory --help).\n`);
+  // Claude Code prints how to resume the conversation, and that way has none of the limits.
+  process.stderr.write(`${GO_ON}\n`);
   return code;
 }
