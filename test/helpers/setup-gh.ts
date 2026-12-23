@@ -53,6 +53,7 @@ if (args.includes('-f')) {
 if (method === 'PUT' && p === 'actions/permissions/workflow') { s.actions = true; save(); return answer({}); }
 if (method === 'PUT' && (m = /^environments\\/([^/]+)$/.exec(p))) {
   if (body.reviewers && s.refuseReviewers) return no(422, 'Failed to create the environment protection rule. Please ensure the billing plan supports the required reviewers protection rule.');
+  if (s.refuseEnvironments) return no(422, 'Environments are not available for this plan');
   s.environments[m[1]] = !!body.reviewers; save(); return answer({ name: m[1] });
 }
 if (method === 'POST' && p === 'labels') { put(s.labels, body.name); save(); return answer(body); }

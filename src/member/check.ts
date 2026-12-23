@@ -15,6 +15,7 @@ import { compareVersions } from '../harness/index.js';
 import { CODEOWNERS_PATHS, onlyRefsDiffer, PROTECTED_OWNED_PATHS } from '../install/install.js';
 import { catalogEntry } from '../settings/edit.js';
 import { FACTORY_VERSION } from '../version.js';
+import { ownRule, ruleName } from './github-setup.js';
 import { trustedFile, type Project, type Runner } from './project.js';
 
 export type Mark = 'ok' | 'missing' | 'warning' | 'unknown';
@@ -331,7 +332,7 @@ async function factoryOwners(read: Read): Promise<{ path: string; one: string[];
 /** At most three, then how many more. */
 const named = (paths: string[]): string => `${paths.slice(0, 3).join(', ')}${paths.length > 3 ? ` and ${paths.length - 3} more` : ''}`;
 
-async function branchLines(p: Project, gh: GhCliClient, take: () => Why, files: Why, read: Read | undefined, factory: Command, setup: string | undefined): Promise<CheckLine[]> {
+async function branchLines(p: Project, run: Runner, gh: GhCliClient, take: () => Why, files: Why, read: Read | undefined, factory: Command, setup: string | undefined): Promise<CheckLine[]> {
   const b = p.defaultBranch;
   const page = `turn it on at https://github.com/${p.repo}/settings/branches`;
   const line = (state: Tri, why: Why, yes: string, no: string, whether: string, fix = page): CheckLine => {
@@ -348,8 +349,10 @@ async function branchLines(p: Project, gh: GhCliClient, take: () => Why, files: 
   const staleWhy = take();
   const approval = await gh.approvalRules(b).catch(() => ({ pullRequest: unreadable, required: unreadable, codeOwners: unreadable }));
   const why = take();
-  // Where no rule requires a pull request, setup adds one that also dismisses stale approvals.
-  const fix = approval.pullRequest === 'no' ? setup : undefined;
+  // Where no rule requires a pull request, setup adds one that also dismisses stale approvals. It changes none that is there.
+  const off = approval.pullRequest === 'no' && await ownRule(run, p.repo, b) === true;
+  const fix = off ? `the rule "${ruleName(b)}" is there but requires no pull request (it may be off): turn it on at https://github.com/${p.repo}/settings/rules`
+    : approval.pullRequest === 'no' ? setup : undefined;
   const lines = [line(stale, staleWhy, `${b} dismisses stale pull request approvals`, `approvals stay valid after new commits on ${b}`, `whether ${b} dismisses stale pull request approvals`, fix)];
   const required = line(approval.required, why, `${b} requires a pull request with approval`, `no pull request with approval is required on ${b}`, `whether a pull request with approval is required on ${b}`, fix);
   // 0 approvals: what `factory setup` makes when one person can write, who could not approve their own pull request.
@@ -440,7 +443,7 @@ export async function inspect(p: Project, run: Runner, now: Date, own: string | 
     ...(i === undefined ? [unread('Files', files === 'admin' ? `the files of ${p.defaultBranch} could not be read` : `the files of ${p.defaultBranch}`, files)] : fileLines(p, i, settings.cfg, own, factory)),
     ...settings.lines,
     ...await needLines(p, settings.cfg, gh, watch.take, repository, setup),
-    ...await branchLines(p, gh, watch.take, files, i?.read, factory, repository?.admin === true ? setup : undefined),
+    ...await branchLines(p, watch.run, gh, watch.take, files, i?.read, factory, repository?.admin === true ? setup : undefined),
     ...await changeLines(p, gh, watch.take, factory),
   ];
   lines.sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group));

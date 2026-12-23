@@ -7,7 +7,7 @@ import { cut, needs, plain, type Need } from '../cli/settings.js';
 import type { FactoryConfig } from '../config/schema.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { GhCliClient } from '../github/client.js';
-import { ProjectError, type Project } from './project.js';
+import { ProjectError, type Project, type Runner } from './project.js';
 import { tempFolder, withoutInterrupt } from './temp.js';
 
 export type { OnTerminal };
@@ -17,18 +17,20 @@ export interface Change {
   kind: 'label' | 'actions' | 'environment' | 'secret' | 'rule';
   /** A secret's or an environment's name. */
   name?: string;
+  /** The environment a secret goes into. */
+  environment?: string;
   /** The command that sets a secret, for a member without a terminal. */
   line?: string;
   make(run: FullRunner, terminal: OnTerminal): Promise<void>;
 }
-/** `stops`: no ticket can start until a person has put it right. */
-export interface Look { changes: Change[]; differs: { what: string; link: string; stops?: true }[]; unknown: string[]; admin: boolean }
+/** `stops`: what a person must do first, or tickets or deploys fail. */
+export interface Look { changes: Change[]; differs: { what: string; link: string; stops?: string }[]; unknown: string[]; admin: boolean }
 export interface Made {
   made: Change[];
   /** The first failure; `left` was not tried. */
   failed?: { change: Change; why: string; error: unknown };
   left: Change[];
-  /** What the organisation does not allow: the rest is made. */
+  /** What GitHub does not allow here: the rest is made. */
   refused: { change: Change; why: string }[];
   noSecret: string[];
   /** Secrets of which it could not be read whether they are there. */
@@ -41,7 +43,7 @@ export interface Made {
 export class ReviewersRefused extends Error {}
 /** Nothing was sent or nothing had to change; its message is a line for the member. */
 class Skipped extends Error {}
-/** The organisation does not allow this change, which stops no other. */
+/** GitHub does not allow this change here, which stops no other. */
 class Forbidden extends Error {}
 /** It could not be read right before whether the secret is there, so gh was not asked. */
 class Unread extends Error {}
@@ -90,7 +92,7 @@ async function send(run: FullRunner, method: 'PUT' | 'POST', path: string, body:
 
 const githubSaid = (r: Refusal): Error => new Error(`GitHub said: ${r.message} (${r.status})`);
 
-async function read(run: FullRunner, path: string, ...flags: string[]): Promise<unknown> {
+async function read(run: Runner, path: string, ...flags: string[]): Promise<unknown> {
   const r = await run('gh', ['api', path, ...flags]);
   if (r.exitCode !== 0) return undefined;
   try {
@@ -130,8 +132,8 @@ function actionsChange(repo: string, organisation: boolean): Change {
   };
 }
 
-/** `reviewers` empty: an environment without protection, for secrets. */
-function environmentChange(repo: string, name: string, reviewers: string[]): Change {
+/** `reviewers` empty: an environment without protection, for the `secrets`. */
+function environmentChange(repo: string, name: string, reviewers: string[], secrets: string[] = []): Change {
   const shown = plain(name);
   const link = `https://github.com/${repo}/settings/environments`;
   const extra = reviewers.length > MAX_REVIEWERS ? ` (GitHub takes ${MAX_REVIEWERS})` : '';
@@ -154,7 +156,12 @@ function environmentChange(repo: string, name: string, reviewers: string[]): Cha
       if (now !== 'missing') throw new Error(`could not read the environment ${shown}, so it was not written`);
       const r = await send(run, 'PUT', `repos/${repo}/environments/${encodeURIComponent(name)}`, ids.length === 0 ? {} : { reviewers: ids });
       if (r === undefined) return;
-      if (r.status !== 422 || ids.length === 0) throw githubSaid(r);
+      if (ids.length === 0) {
+        // A plan without environments may refuse it on every run, so it stops nothing else.
+        const set = secrets.map((s) => `gh secret set ${s} --repo ${repo}`).join(' and ');
+        throw new Forbidden(`GitHub did not make it: ${r.message} (${r.status}). If the repository's plan has no environments, deploy.secrets can only be repository secrets there (docs/onboarding.md, "Deploy approval"): ${set}`);
+      }
+      if (r.status !== 422) throw githubSaid(r);
       const left = (await gh.environmentState(name)).state === 'ok' ? `. It left the environment there without reviewers: ${link}` : '';
       const causes = ". Either the repository's plan has no required reviewers, or a reviewer has no read access to the repository";
       throw new ReviewersRefused(`GitHub does not take required reviewers for environment ${shown}: ${r.message} (${r.status})${causes}${left}`);
@@ -167,6 +174,7 @@ function secretChange(repo: string, need: Need): Change {
   return {
     kind: 'secret',
     name: need.name,
+    ...(need.environment === undefined ? {} : { environment: need.environment }),
     line: need.how,
     what: `secret ${need.name}${need.environment === undefined ? '' : ` in environment ${plain(need.environment)}`} (gh asks you for its value)`,
     make: async (run, terminal) => {
@@ -239,7 +247,13 @@ function ruleChange(repo: string, branch: string, writers: number, owner: { ask:
   };
 }
 
-const ruleName = (branch: string): string => `factory: protect ${plain(branch)}`;
+export const ruleName = (branch: string): string => `factory: protect ${plain(branch)}`;
+
+/** Whether a rule of setup's name is there, on or off; undefined when the rules cannot be read. */
+export async function ownRule(run: Runner, repo: string, branch: string): Promise<boolean | undefined> {
+  const sets = await read(run, `repos/${repo}/rulesets?per_page=100`, '--paginate', '--slurp');
+  return Array.isArray(sets) ? (sets.flat() as { name?: unknown }[]).some((s) => s.name === ruleName(branch)) : undefined;
+}
 
 /** How many people can push; undefined when GitHub does not say. */
 async function writers(run: FullRunner, repo: string): Promise<number | undefined> {
@@ -264,10 +278,10 @@ async function lookAtRule(p: Project, cfg: FactoryConfig, run: FullRunner, gh: G
     else if (classic !== 'yes' && rules !== 'yes') out.unknown.push(`whether ${plain(branch)} dismisses stale approvals  ->  ${link}`);
     return;
   }
-  const sets = await read(run, `repos/${p.repo}/rulesets?per_page=100`, '--paginate', '--slurp');
+  const own = await ownRule(run, p.repo, branch);
   const count = await writers(run, p.repo);
-  if (!Array.isArray(sets) || count === undefined) return unknown();
-  if ((sets.flat() as { name?: unknown }[]).some((s) => s.name === ruleName(branch))) {
+  if (own === undefined || count === undefined) return unknown();
+  if (own) {
     return void out.differs.push({ what: `a rule "${ruleName(branch)}" is there, but no pull request is required on ${plain(branch)} (the rule may be off)`, link });
   }
   const deploys = Object.values(cfg.gates).some((g) => g.includes('deploy'));
@@ -299,11 +313,11 @@ export async function look(p: Project, cfg: FactoryConfig, run: FullRunner, o: {
     } else if (need.kind === 'label') {
       // A note: the label is there in another case. It is not renamed.
       if (note === undefined) out.changes.push(labelChange(p.repo, need.name));
-      else out.differs.push({ what: `${need.what} is there in another case, which the factory does not accept: rename it to ${need.name}`, link: `https://github.com/${p.repo}/labels`, ...(need.optional === true ? {} : { stops: true as const }) });
+      else out.differs.push({ what: `${need.what} is there in another case, which the factory does not accept: rename it to ${need.name}`, link: `https://github.com/${p.repo}/labels`, ...(need.optional === true ? {} : { stops: 'rename the label' }) });
     } else if (need.kind === 'actions') {
       out.changes.push(actionsChange(p.repo, repository.organisation));
     } else if (need.kind === 'environment') {
-      if ((await gh.environmentState(need.name)).state === 'ok') out.differs.push({ what: `${need.what} has no required reviewers, so every deploy is refused`, link: environments });
+      if ((await gh.environmentState(need.name)).state === 'ok') out.differs.push({ what: `${need.what} has no required reviewers, so every deploy is refused`, link: environments, stops: 'add required reviewers to the environment' });
       else if (cfg.reviewers.length === 0) out.differs.push({ what: `${need.what} needs required reviewers, and factory.yaml names none in reviewers`, link: environments });
       else out.changes.push(environmentChange(p.repo, need.name, cfg.reviewers));
     } else {
@@ -315,7 +329,8 @@ export async function look(p: Project, cfg: FactoryConfig, run: FullRunner, o: {
   for (const name of forSecrets) {
     if (out.changes.some((c) => c.kind === 'environment' && c.name === name) || (await gh.environmentState(name)).state !== 'missing') continue;
     if (!list.some((n) => n.kind === 'environment' && n.reviewed === true)) {
-      out.changes.push(environmentChange(p.repo, name, []));
+      const its = out.changes.filter((c) => c.kind === 'secret' && c.environment === name).map((c) => c.name!);
+      out.changes.push(environmentChange(p.repo, name, [], its));
       continue;
     }
     // It needs reviewers and nobody is named: it is not made without them, so its secrets have no place.

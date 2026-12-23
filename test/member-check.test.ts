@@ -574,6 +574,13 @@ describe('factory check: what `factory setup` repairs', () => {
     expect(weak['approvals stay valid after new commits on main']).toBe('turn it on at https://github.com/o/r/settings/branches');
   });
 
+  it('a rule of that name that is there but requires nothing: the rules page, which setup does not change', async () => {
+    const lines = await fixes([[/protection$/, { status: 404, message: 'Branch not protected' }], [/^rulesets/, [[{ name: 'factory: protect main' }]]]]);
+    const fix = 'the rule "factory: protect main" is there but requires no pull request (it may be off): turn it on at https://github.com/o/r/settings/rules';
+    expect(lines['no pull request with approval is required on main']).toBe(fix);
+    expect(lines['approvals stay valid after new commits on main']).toBe(fix);
+  });
+
   it('not without the workflow, which setup refuses', async () => {
     const lines = await fixes([[/^labels\/factory$/, GONE]], { [WORKFLOW]: '' });
     expect(lines['label factory']).toBe('gh label create factory --repo o/r');

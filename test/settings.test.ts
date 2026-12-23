@@ -451,6 +451,8 @@ describe('factory settings', () => {
   it('says nothing about the placeholder deploy command when no gate deploys', async () => {
     const r = await run({ ...minimal(), deploy: { adapter: 'command', command: 'echo "TODO: set the deploy command" && exit 1', environment: 'staging' }, gates: { low: [], medium: [], high: [] } });
     expect(r.out).not.toContain('still the scaffold placeholder');
+    expect(r.out).toContain('  deploy.command: not used: no deploy\n');
+    expect(r.out).not.toContain('TODO');
   });
 
   it('still prints the file and each error when factory.yaml is not valid', async () => {

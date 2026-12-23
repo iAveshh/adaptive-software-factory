@@ -16,7 +16,9 @@ Entry (source): `node --import tsx src/cli.ts <subcommand> [flags]`. Installed f
 - `--high-risk <path|none>` (repeatable): the files or folders where every change needs a person's approval.
 - `--yes`: take the suggested answer of each question; it also opens the pull request when there is no GitHub setting to change. It does not accept GitHub changes. `--yes-github`: make the listed GitHub changes without asking. Without a terminal a missing answer stops the command and names its flag.
 - `--dry-run`: show `factory.yaml` and the list, and change nothing, on GitHub or in the repository.
-Secrets are asked by `gh secret set` on your terminal; without a terminal on both sides the command to run is printed. Exit codes: 0 done (also when a pull request is already open), 1 refused or not finished, 2 wrong use, 130 stopped with Ctrl-C at a question.
+
+Secrets are asked by `gh secret set` on your terminal; without a terminal on both sides the command to run is printed. Exit codes: 0 done (also when a pull request is already open), 1 refused or not finished, 2 wrong use, 130 stopped with Ctrl-C at a question. A login that is not an admin gets 0 while GitHub settings are still missing: `factory check` names them.
+
 ## `factory check` (the member's program only)
 
 `factory check [--repo <owner>/<name>] [--json]` lists what is missing or wrong in a project, and the fix (docs/onboarding.md, "Check the project", has a sample). The repository is that of `origin`, or `--repo`. Every file is read at the default branch with your `gh`, never from the checkout. It sends only GET requests and writes nothing; no code of the project runs. It costs one request for the file tree, one for each factory file, a few for the settings, and for the open factory changes: 2 for the default branch, up to 4 for each change and 2 for each commit that a changed one started from (about 50 for a normal project with a few open changes).

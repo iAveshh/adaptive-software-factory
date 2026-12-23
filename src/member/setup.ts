@@ -520,12 +520,14 @@ async function apply(x: Context, all: Change[]): Promise<Done> {
       }
     },
   }));
-  const secrets = changes.filter((c) => c.kind === 'secret');
   const first = await make(changes.filter((c) => c.kind !== 'secret'), x.run, x.terminal);
   const done: Done = { ...nothingDone(), made: first.made, left: first.left, refused: first.refused, ...(first.failed === undefined ? {} : { failed: first.failed }) };
   if (first.made.length > 0) say(`\nDone: ${first.made.map((c) => (c.kind === 'rule' ? `rule "factory: protect ${plain(x.p.defaultBranch)}"` : c.what)).join(', ')}.`);
   for (const note of first.notes) say(note);
   for (const r of first.refused) say(`\nNot allowed: ${r.change.what}\n  ${r.why}`);
+  // gh cannot set a secret in an environment that was not made; the refusal says what to do.
+  const noPlace = first.refused.filter((r) => r.change.kind === 'environment').map((r) => r.change.name);
+  const secrets = changes.filter((c) => c.kind === 'secret' && (c.environment === undefined || !noPlace.includes(c.environment)));
   if (first.failed !== undefined) {
     done.left = [...first.left, ...secrets];
     done.noSecret = secrets.map((s) => s.name!);
@@ -729,21 +731,24 @@ async function first(x: Context): Promise<number> {
     if (done.failed?.error instanceof ReviewersRefused && answers.deploy !== null) {
       say(`\n${done.failed.why}`);
       const made = done.made;
-      // Ctrl-C here comes after changes on GitHub, so it is not told as "nothing was changed".
-      const label = await labelApproval(x).catch((e: unknown) => {
-        if (e instanceof Stopped) return false;
+      // Ctrl-C from here comes after changes on GitHub, so it is not told as "nothing was changed".
+      const orStop = <T>(asked: Promise<T>, no: T): Promise<T> => asked.catch((e: unknown) => {
+        if (e instanceof Stopped) return no;
         throw e;
       });
-      if (!label) {
+      const stopped = (): number => {
         say('Stopped before the pull request. Nothing was pushed.');
         return 1;
-      }
+      };
+      if (!await orStop(labelApproval(x), false)) return stopped();
       answers.deploy.approval = 'label';
       prepared.clone.remove();
       prepared = await prepare(x, owner, answers);
       // A branch that is there is opened as it is, so it must hold this approval too.
       if (branch !== undefined) await sameAsBranch(x, branch, prepared, 'no pull request was opened');
       settings = await look(p, prepared.cfg, x.run, { rule: false });
+      // These are other changes than the ones agreed to, so they are listed and asked about.
+      if (await orStop(goAhead(x, settings, '', true), 'no') === 'no') return stopped();
       done = await apply(x, settings.changes);
       done.made = [...made, ...done.made];
     }
@@ -837,15 +842,17 @@ async function again(x: Context): Promise<number> {
     return 1;
   }
   if (done.refused.length > 0) {
-    say('\nNot finished: after an organisation owner has allowed what is named above, run `factory setup` again.');
+    const owner = done.refused.every((r) => r.change.kind === 'actions');
+    say(`\nNot finished: ${owner ? 'after an organisation owner has allowed what is named above' : 'see what is named above, then'}${owner ? ',' : ''} run \`factory setup\` again.`);
     return 1;
   }
   if (broken) {
     say(`\nNot finished: change factory.yaml as above, merge that, then run \`factory setup\` again.`);
     return 1;
   }
-  if (settings.differs.some((d) => d.stops === true)) {
-    say('\nNot finished: rename the label as above, then run `factory setup` again.');
+  const first = settings.differs.find((d) => d.stops !== undefined)?.stops;
+  if (first !== undefined) {
+    say(`\nNot finished: ${first} as above, then run \`factory setup\` again.`);
     return 1;
   }
   say(`\nThe factory is set up${settings.differs.length + settings.unknown.length > 0 ? ', but look at the points above' : ''}.`);

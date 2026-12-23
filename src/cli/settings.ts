@@ -46,9 +46,10 @@ const masked = (s: string): string => PASSWORDS.reduce((out, [re, to]) => out.re
 
 /** A problem of factory.yaml as printed: no control characters, no password written inside it. */
 export const shownProblem = (s: string): string => scrubSecrets(masked(plain(s)));
+const scaffoldDeploy = (cfg: FactoryConfig): boolean => /TODO: set the deploy command/.test(cfg.deploy.command);
 /** The scaffold's command is still there and a gate deploys; without a deploy nothing runs it. */
 export const deployPlaceholder = (cfg: FactoryConfig): boolean =>
-  /TODO: set the deploy command/.test(cfg.deploy.command) && Object.values(cfg.gates).some((g) => g.includes('deploy'));
+  scaffoldDeploy(cfg) && Object.values(cfg.gates).some((g) => g.includes('deploy'));
 
 export const cut = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 3)}...` : s);
 
@@ -306,7 +307,10 @@ export async function settingsCmd(argv: string[]): Promise<number> {
     problems = e.message.split('\n').slice(1).map((l) => l.replace(/^\s*-\s*/, ''));
   }
 
-  const out = [...settingLines(raw, v['all'] === true), 'Needs your attention', ...problems.map((p) => `  invalid: ${shownProblem(p)}`)];
+  // Without a deploy nothing runs the scaffold's command, so its TODO is not shown.
+  const unused = cfg !== undefined && scaffoldDeploy(cfg) && !deployPlaceholder(cfg);
+  const lines = settingLines(raw, v['all'] === true).map((l) => (unused && l.startsWith('  deploy.command: ') ? '  deploy.command: not used: no deploy' : l));
+  const out = [...lines, 'Needs your attention', ...problems.map((p) => `  invalid: ${shownProblem(p)}`)];
   let failed = problems.length > 0;
   if (cfg === undefined) {
     out.push('  Fix these first: the secrets, labels and repository settings are listed once factory.yaml is valid.');

@@ -390,7 +390,7 @@ describe('factory setup, the first run', () => {
     expect(r.out).toContain('Nothing was pushed');
     expect(s.branches()).toEqual(['main']);
     const t = scene(NODE, { refuseReviewers: true });
-    const yes = await setup(t, [], { say: ['', '', 'node d.mjs', '', 'y', 'y'] });
+    const yes = await setup(t, [], { say: ['', '', 'node d.mjs', '', 'y', 'y', 'y'] });
     expect(yes.code, yes.err).toBe(0);
     expect(parse(t.show(BRANCH, 'factory.yaml'))).toMatchObject({ deploy: { approval: 'label' } });
     expect(t.state()['labels']).toContain('factory:deploy-approved');
@@ -1014,7 +1014,7 @@ describe('factory setup: a left branch is taken over only when it is what setup 
 
   it('N2: a pull request that was not opened after the label was chosen names --deploy-approval label', async () => {
     const s = scene(NODE, { refuseReviewers: true, fail: ['GET repos/o/r/pulls$', 422, 'Validation Failed'] });
-    const r = await setup(s, [], { say: ['', '', 'node d.mjs', 'alice', 'y', 'y'] });
+    const r = await setup(s, [], { say: ['', '', 'node d.mjs', 'alice', 'y', 'y', 'y'] });
     expect(r.code).toBe(1);
     expect(r.err).toContain('run `factory setup` again with --deploy-approval label and give the same answers');
     s.set({ fail: null });
@@ -1178,5 +1178,78 @@ describe('factory settings after setup, as a newcomer sees it', () => {
     await memberMain(['settings'], { cwd: s.work });
     expect(out).toContain('Needs your attention\n  Not checked here, so these may be in place already; `factory check` looks on GitHub:\n  secret ANTHROPIC_API_KEY  ->  ');
     expect(out).not.toContain('To check these on GitHub');
+  });
+});
+
+describe('factory setup, the final review', () => {
+  const REFUSED = { refuseReviewers: true, private: true, organisation: true, plan: 'something-new' };
+  const AT_LABEL = ['', '', 'node d.mjs', '', 'y', 'y'];
+
+  it('F1: after GitHub refuses the reviewers the new list is printed, and "no" or Ctrl-C writes nothing more', async () => {
+    for (const last of ['n', '^C']) {
+      const s = scene(NODE, REFUSED);
+      let was: string[] = [];
+      let out = '';
+      vi.spyOn(process.stdout, 'write').mockImplementation((x) => ((out += String(x)), true));
+      const say = [...AT_LABEL];
+      const code = await memberMain(['setup'], {
+        cwd: s.work, host: pathToFileURL(join(s.dir, 'github')).href, cli, registry, tty: true, terminal: async () => 0,
+        line: async (q) => {
+          if (say.length > 0) return say.shift();
+          expect(q).toContain('Make these changes');
+          was = writes(s);
+          if (last === '^C') throw new Stopped();
+          return last;
+        },
+      });
+      vi.restoreAllMocks();
+      expect(code, out).toBe(1);
+      expect(out.slice(out.indexOf('GitHub does not take required reviewers'))).toContain('+ label factory:deploy-approved');
+      expect(out).toContain('Stopped before the pull request. Nothing was pushed.');
+      expect(was).not.toEqual([]);
+      expect(writes(s)).toEqual(was);
+      expect(s.branches()).toEqual(['main']);
+    }
+  });
+
+  it('F2: a later run with an environment without reviewers is not finished', async () => {
+    const s = scene();
+    await setup(s, [], { say: ['', '', 'node d.mjs', 'alice', 'y'] });
+    s.merge();
+    s.set({ environments: { staging: false } });
+    const r = await setup(s, [], { say: ['y'] });
+    expect(r.code, r.err).toBe(1);
+    expect(r.out).toContain('Not finished: add required reviewers to the environment as above, then run `factory setup` again.');
+    expect(r.out).not.toContain('The factory is set up');
+  });
+
+  it('F6: a non-admin\'s pull request says that the secret could not be read', async () => {
+    const s = scene(NODE, { admin: false });
+    expect((await setup(s, [], { say: ['', '', '', ''] })).code).toBe(0);
+    expect(s.posted().body).toContain('**Whether the secret is set could not be read.** An admin runs `factory setup` after the merge.');
+  });
+
+  it('FS4: a refused environment for secrets is named and stops no other change, on every run', async () => {
+    const s = scene(NODE, { private: true, organisation: true, refuseEnvironments: true });
+    const r = await setup(s, ['--deploy', 'node d.mjs', '--deploy-approval', 'label', '--deploy-secret', 'DEPLOY_TOKEN'], { say: ['', '', '', 'y'] });
+    expect(r.code, r.err).toBe(1);
+    expect(r.out).toContain('Not allowed: environment staging, for its secrets');
+    expect(r.out).toContain('deploy.secrets can only be repository secrets there (docs/onboarding.md, "Deploy approval")');
+    expect(r.out).toContain('gh secret set DEPLOY_TOKEN --repo o/r');
+    expect(r.secrets).toEqual(['ANTHROPIC_API_KEY --repo o/r']);
+    expect(s.state()['labels']).toContain('factory:deploy-approved');
+    expect(s.state()['actions']).toBe(true);
+    expect(s.posted().body).toContain('gh secret set DEPLOY_TOKEN --repo o/r');
+    s.merge();
+    const again = await setup(s, ['--yes-github']);
+    expect(again.code, again.err).toBe(1);
+    expect(again.secrets).toEqual([]);
+    expect(s.state()['rules']).toHaveLength(1);
+    expect(again.out).toContain('Not finished: see what is named above, then run `factory setup` again.');
+    // Set as a repository secret, as named: nothing is left.
+    s.set({ secrets: [...s.state()['secrets'], 'DEPLOY_TOKEN'] });
+    const done = await setup(s);
+    expect(done.code, done.out).toBe(0);
+    expect(done.out).toContain('The factory is set up');
   });
 });

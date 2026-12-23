@@ -232,7 +232,7 @@ describe('factory setup on GitHub: what is there stays', () => {
   it('an environment without reviewers is named with its link, and never written', async () => {
     const h = hub({ environments: new Map([['production', false]]) });
     const l = await look(P, config(), h.run, { rule: false });
-    expect(l.differs).toEqual([{ what: 'environment production has no required reviewers, so every deploy is refused', link: 'https://github.com/o/r/settings/environments' }]);
+    expect(l.differs).toEqual([{ what: 'environment production has no required reviewers, so every deploy is refused', link: 'https://github.com/o/r/settings/environments', stops: 'add required reviewers to the environment' }]);
     expect(l.changes.map((c) => c.kind)).not.toContain('environment');
   });
 
@@ -500,7 +500,7 @@ describe('factory setup on GitHub: fix round 1', () => {
     const h = hub({ labels: new Set(['Factory', 'factory:spec-approved', 'factory:plan-approved']) });
     const l = await look(P, config(), h.run, { rule: false });
     expect(l.changes.map((c) => c.kind)).not.toContain('label');
-    expect(l.differs).toEqual([{ what: 'label factory is there in another case, which the factory does not accept: rename it to factory', link: 'https://github.com/o/r/labels', stops: true }]);
+    expect(l.differs).toEqual([{ what: 'label factory is there in another case, which the factory does not accept: rename it to factory', link: 'https://github.com/o/r/labels', stops: 'rename the label' }]);
   });
 
   it('M2: a default branch that cannot be asked about is unknown', async () => {
