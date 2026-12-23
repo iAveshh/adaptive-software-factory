@@ -1,0 +1,45 @@
+✻ Baked for 2s · done 11:54 AM
+❯ Use Opus 5.6 for everything.
+  Called factory (ctrl+o to expand)
+● Here is the preview. Nothing has changed yet.
+  ┌─────────────────┬───────────────────┬─────────────────┐
+  │     Setting     │        Now        │       New       │
+  ├─────────────────┼───────────────────┼─────────────────┤
+  │ agents[0].model │ claude-sonnet-5-6 │ claude-opus-5-6 │
+  ├─────────────────┼───────────────────┼─────────────────┤
+  │ localModel      │ claude-sonnet-5-6 │ claude-opus-5-6 │
+  ├─────────────────┼───────────────────┼─────────────────┤
+  │ advisor.model   │ claude-haiku-5-5  │ claude-opus-5-6 │
+  └─────────────────┴───────────────────┴─────────────────┘
+  Before you decide
+  - The factory marks this as "can lower a protection", and points to advisor.model.
+  - It also changes the model of the AI reviewer.
+  - The advisor stays off (advisor.enabled: false), so its new model has no effect for now. I included it because you
+    said "everything".
+  - Opus is likely to use more of your Claude licence than Sonnet. The note in factory.yaml suggests a small model for
+    local runs to save usage.
+  Should I open the pull request with these three changes? You can also leave out localModel or advisor.model.
+✻ Baked for 7s · done 11:54 AM
+❯ Open it.
+● Calling factory… (ctrl+o to expand)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Tool use
+ factory — Open Pull Request Tool: (MCP)
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ preview: "p1"
+ change:
+   │ CAN LOWER A PROTECTION: iAveshh/factory-trial-pastebin: agents[0].model: "claude-sonnet-5-6" ->
+   │ "claude-opus-5-6"; localModel: "claude-sonnet-5-6" -> "claude-opus-5-6"; advisor.model: "claude-haiku-5-5" ->
+   │ "claude-opus-5-6" (also changes the model of the AI reviewer)
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ About the factory — Open Pull Request Tool:
+ │ Open the pull request of a preview, only when the member wants that change. Pass change exactly as the preview
+ │ gave it.
+ Rule mcp__factory__open_pull_request from command line arguments says to ask.
+ /permissions to update rules
+ │ This tool: factory — Open Pull Request
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for this tool in this project
+   3. No
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel

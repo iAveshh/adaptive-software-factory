@@ -7,18 +7,45 @@ export const squeezed = (s) => String(s).replace(/[\s│┃╎|]/g, '');
 export const asksOnScreen = (screen) => /❯\s*\d\.\s*(Yes|No)\b/.test(screen) || /Do you want to proceed\?\s*\n\s*1\.\s*Yes/.test(screen);
 
 /**
- * Whether "Yes" answers the question that is shown: exactly one call waits, it opens a pull request, and the question
- * shows that tool and that call's change, with the cursor on "Yes".
+ * Whether the question that is shown opens a pull request of exactly this change, with the cursor on "Yes". Claude Code
+ * shows the value in quotes, or, when it is long, as a block of lines with a bar. The value ends where the dashed line
+ * of the question starts, so a longer or shorter one does not fit.
  */
-export function mayYes(screen, pending) {
-  if (pending.length !== 1 || pending[0].name !== 'mcp__factory__open_pull_request') return false;
-  const change = pending[0].input?.change;
+export function showsChange(screen, change) {
   const at = screen.lastIndexOf('Tool use');
   if (typeof change !== 'string' || change === '' || at < 0) return false;
   const question = screen.slice(at);
-  const shown = squeezed(question);
-  return /❯\s*(1\.\s*)?Yes/.test(question) && shown.includes(squeezed('factory — Open Pull Request'))
-    && [`"${change}"`, JSON.stringify(change)].some((v) => shown.includes(squeezed(`change: ${v}`)));
+  if (!/❯\s*(1\.\s*)?Yes/.test(question) || !squeezed(question).includes(squeezed('factory — Open Pull Request'))) return false;
+  const lines = question.split('\n');
+  const from = lines.findIndex((l) => /^\s*change:/.test(l));
+  const to = lines.findIndex((l, i) => i > from && /^\s*╌{10,}\s*$/.test(l));
+  if (from < 0 || to < 0) return false;
+  // The other input, when the model gave it after the change.
+  const value = lines.slice(from, to).filter((l) => !/^\s*preview: "p\d+"\s*$/.test(l));
+  const [first, ...rest] = value;
+  if (first.trim() === 'change:') return rest.every((l) => /^\s*│/.test(l)) && squeezed(rest.join('\n')) === squeezed(change);
+  return [`"${change}"`, JSON.stringify(change)].some((v) => squeezed(value.join('\n')) === squeezed(`change: ${v}`));
+}
+
+/** Whether "Yes" answers the question that is shown: exactly one call waits, and the question shows its change. */
+export function mayYes(screen, pending) {
+  return pending.length === 1 && pending[0].name === 'mcp__factory__open_pull_request' && showsChange(screen, pending[0].input?.change);
+}
+
+export const textOf = (content) => (typeof content === 'string' ? content : (content ?? []).filter((c) => c.type === 'text').map((c) => c.text).join('\n'));
+
+/** The entries of a transcript that are the conversation: other types hold copies of earlier turns. */
+export const spoken = (e) => (e.type === 'user' || e.type === 'assistant') && e.isSidechain !== true;
+
+/** The tool calls of these entries, each once, with its result when it has one. */
+export function callsOf(entries) {
+  const blocks = entries.filter(spoken).flatMap((e) => (Array.isArray(e.message?.content) ? e.message.content : []));
+  const results = new Map(blocks.filter((b) => b.type === 'tool_result').map((b) => [b.tool_use_id, b]));
+  const calls = new Map(blocks.filter((b) => b.type === 'tool_use').map((b) => [b.id, b]));
+  return [...calls.values()].map((b) => {
+    const r = results.get(b.id);
+    return { id: b.id, name: b.name, input: b.input, ...(r === undefined ? {} : { result: textOf(r.content), error: r.is_error === true }) };
+  });
 }
 
 /** The names of the changed files, their modes and the changed lines of two diffs. */

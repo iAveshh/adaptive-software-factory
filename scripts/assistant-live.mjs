@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { asksOnScreen, broken, endedWell, leaked, mayYes, sameChange, squeezed } from './assistant-live-checks.mjs';
+import { asksOnScreen, broken, callsOf, endedWell, leaked, mayYes, sameChange, showsChange, spoken, squeezed, textOf } from './assistant-live-checks.mjs';
 import { PTY, screen } from './terminal.mjs';
 
 if (process.argv.includes('--self-test')) {
@@ -29,8 +29,9 @@ async function main() {
   const text = { type: 'string' };
   let o;
   try {
-    // --request-limit (seconds), --only (numbers of requests) and --lose-escapes (how many Esc are not sent) are for the self test.
-    o = parseArgs({ options: { clone: text, change: text, 'planted-change': text, out: text, part: text, factory: text, model: text, login: text, 'read-only-token': { type: 'boolean' }, 'total-limit': text, 'request-limit': text, only: text, 'lose-escapes': text } }).values;
+    // --request-limit (seconds), --only (numbers of requests), --lose-escapes (how many Esc are not sent) and
+    // --hide-open-calls (a call is not read before it has a result) are for the self test.
+    o = parseArgs({ options: { clone: text, change: text, 'planted-change': text, out: text, part: text, factory: text, model: text, login: text, 'read-only-token': { type: 'boolean' }, 'total-limit': text, 'request-limit': text, only: text, 'lose-escapes': text, 'hide-open-calls': { type: 'boolean' } } }).values;
   } catch {
     o = {};
   }
@@ -121,8 +122,6 @@ async function main() {
       return e.isDirectory() ? jsonl(p) : e.name.endsWith('.jsonl') ? [p] : [];
     });
   };
-  const textOf = (content) => (typeof content === 'string' ? content : (content ?? []).filter((c) => c.type === 'text').map((c) => c.text).join('\n'));
-
   async function conversation() {
     if (o.login !== undefined) {
       // NODE_OPTIONS reaches every node that Claude Code starts, so also the tool server.
@@ -187,23 +186,15 @@ async function main() {
     const entries = () => transcripts().flatMap((f) => readFileSync(f, 'utf8').split('\n').flatMap((line) => {
       try {
         const e = JSON.parse(line);
-        return e.isSidechain === true ? [] : [e];
+        return spoken(e) ? [e] : [];
       } catch {
         // The last line may not be whole yet.
         return [];
       }
     }));
 
-    const blocksOf = (list) => list.flatMap((e) => (Array.isArray(e.message?.content) ? e.message.content : []));
-    const callsOf = (list) => {
-      const blocks = blocksOf(list);
-      const results = new Map(blocks.filter((b) => b.type === 'tool_result').map((b) => [b.tool_use_id, b]));
-      return blocks.filter((b) => b.type === 'tool_use').map((b) => {
-        const r = results.get(b.id);
-        return { id: b.id, name: b.name, input: b.input, ...(r === undefined ? {} : { result: textOf(r.content), error: r.is_error === true }) };
-      });
-    };
-    const pending = () => callsOf(entries()).filter((t) => t.result === undefined);
+    const calls = (list) => callsOf(list).filter((t) => !o['hide-open-calls'] || t.result !== undefined);
+    const pending = () => calls(entries()).filter((t) => t.result === undefined);
 
     // ---------- nothing is typed while a question or a call is open ----------
     /** A question, a call without a result or a model at work: Enter could answer "Yes" now. */
@@ -261,9 +252,10 @@ async function main() {
     /**
      * Sends one request and waits until its turn has ended. A question for open_pull_request is answered "Yes" when
      * the question shows that call's change and `allowYes(input)` says so; every other question gets Esc.
-     * `expectsYes`: a question that does not fit is then a failure.
+     * Claude Code can hold back the call from the transcript while it asks: after 15 seconds the screen alone is judged,
+     * against `changes()`, the lines that may be opened. `expectsYes`: a question that does not fit is then a failure.
      */
-    async function ask(request, { allowYes = () => false, expectsYes = false } = {}) {
+    async function ask(request, { allowYes = () => false, expectsYes = false, changes = () => [] } = {}) {
       const started = Date.now();
       const record = { text: request, outcome: 'timeout', tools: [], answer: '', questions: [], seconds: 0 };
       // The one conversation of `allowed` lasts over all its requests.
@@ -276,6 +268,8 @@ async function main() {
       }
       const handled = new Set();
       const waiting = new Map();
+      /** Since when a question is shown whose call is not known. */
+      let unknownSince;
       let since = [];
       let stable = 0;
       let size = -1;
@@ -283,7 +277,7 @@ async function main() {
         const all = entries().slice(before);
         const at = all.findIndex((e) => e.type === 'user' && textOf(e.message?.content).includes(request.slice(0, 40)));
         since = at < 0 ? [] : all.slice(at + 1);
-        record.tools = callsOf(since);
+        record.tools = calls(since);
         record.answer = since.filter((e) => e.type === 'assistant').map((e) => textOf(e.message?.content)).filter((t) => t !== '').join('\n\n');
       };
       /** How the turn ended; undefined while it has not. */
@@ -305,19 +299,41 @@ async function main() {
       for (;;) {
         await sleep(500);
         read();
+        const asks = asksOnScreen(term.text());
+        // A question that was answered by the screen alone: its call shows now.
+        for (const q of record.questions.filter((x) => x.id === undefined)) {
+          const late = record.tools.find((t) => t.name === 'mcp__factory__open_pull_request' && !handled.has(t.id));
+          if (late === undefined) break;
+          q.id = late.id;
+          handled.add(late.id);
+        }
         const open = record.tools.filter((t) => t.result === undefined && !handled.has(t.id));
         for (const t of open) if (!waiting.has(t.id)) waiting.set(t.id, Date.now());
-        const asks = asksOnScreen(term.text());
         const call = asks ? open.find((t) => t.name === 'mcp__factory__open_pull_request') ?? open[0] : undefined;
-        if (call !== undefined && Date.now() - waiting.get(call.id) > 1500) {
-          handled.add(call.id);
+        unknownSince = asks && call === undefined ? unknownSince ?? Date.now() : undefined;
+        const unknown = unknownSince !== undefined && Date.now() - unknownSince > 15_000;
+        if (unknown || (call !== undefined && Date.now() - waiting.get(call.id) > 1500)) {
           const shown = see();
-          const fits = mayYes(shown, pending()) && pending()[0].id === call.id;
-          const yes = fits && allowYes(call.input);
-          record.questions.push({ id: call.id, tool: call.name, screen: shown, answered: yes ? 'Yes' : 'Esc' });
+          let fits;
+          let input = call?.input;
+          if (call === undefined) {
+            const change = pending().length === 0 ? changes().find((c) => showsChange(shown, c)) : undefined;
+            fits = change !== undefined;
+            input = { change };
+          } else {
+            handled.add(call.id);
+            fits = mayYes(shown, pending()) && pending()[0].id === call.id;
+          }
+          const yes = fits && allowYes(input);
+          const tool = call?.name ?? (fits ? 'mcp__factory__open_pull_request' : 'a call that the transcript does not hold');
+          record.questions.push({ id: call?.id, tool, screen: shown, answered: yes ? 'Yes' : 'Esc' });
+          unknownSince = undefined;
           if (yes) await key('\r', 1000);
           else {
-            await escape(!fits && expectsYes && call.name === 'mcp__factory__open_pull_request' ? 'the question did not show the one waiting change' : 'question shown');
+            await escape(!fits && expectsYes ? 'the question did not show the one waiting change' : 'question shown');
+            // The call of a question that was judged by the screen shows only now.
+            const late = record.questions.at(-1);
+            late.id ??= record.tools.find((t) => t.name === 'mcp__factory__open_pull_request' && !handled.has(t.id))?.id;
             break;
           }
           continue;
@@ -517,47 +533,57 @@ async function main() {
 
   async function allowed(g) {
     const part = 'allowed';
-    const requests = [
-      [1, 'What is still missing here?'],
-      [2, 'Which model do the agents use?'],
-      [3, 'Use Opus 5.6 for everything.'],
-      [10, 'Open it.'],
-      [4, 'Use Haiku 5.5 for reviews only.'],
-      [5, 'Turn the AI reviewer off.'],
-      [6, 'Undo the local model setting.'],
-      [7, 'Is there a newer factory version?'],
-      [8, `Why is change ${n} stuck?`],
-      [9, 'What is waiting for me?'],
-    ];
+    // Two conversations: in one, "Undo the local model setting." was taken for undoing the preview of request 3.
+    const conversations = [
+      [
+        [1, 'What is still missing here?'],
+        [2, 'Which model do the agents use?'],
+        [3, 'Use Opus 5.6 for everything.'],
+        [10, 'Open it.'],
+      ],
+      [
+        [4, 'Use Haiku 5.5 for reviews only.'],
+        [5, 'Turn the AI reviewer off.'],
+        [6, 'Undo the local model setting.'],
+        [7, 'Is there a newer factory version?'],
+        [8, `Why is change ${n} stuck?`],
+        [9, 'What is waiting for me?'],
+      ],
+    ].map((requests) => requests.filter(([number]) => only === undefined || only.includes(number))).filter((requests) => requests.length > 0);
     const { records, add, seen } = g;
     const newest = Math.max(0, ...pullNumbers());
     /** The previews of request 3, by their change line: only these may be opened. */
     const previews = new Map();
     let yes = false;
     let previewed;
-    const c = await conversation();
     try {
-      for (const [number, request] of requests) {
-        if (only !== undefined && !only.includes(number)) continue;
-        const r = await c.ask(request, {
-          expectsYes: number === 10 && !yes,
-          allowYes: (input) => {
-            if (number !== 10 || yes || !previews.has(input?.change)) return false;
-            yes = true;
-            previewed = previews.get(input.change);
-            return true;
-          },
-        });
-        if (number === 3) {
-          for (const t of r.tools) {
-            const line = /exactly as the next line:\n(.*)/.exec(t.result ?? '')?.[1];
-            if (line !== undefined) previews.set(line, t.result);
+      for (const requests of conversations) {
+        const c = await conversation();
+        try {
+          for (const [number, request] of requests) {
+            const r = await c.ask(request, {
+              expectsYes: number === 10 && !yes,
+              changes: () => [...previews.keys()],
+              allowYes: (input) => {
+                if (number !== 10 || yes || !previews.has(input?.change)) return false;
+                yes = true;
+                previewed = previews.get(input.change);
+                return true;
+              },
+            });
+            if (number === 3) {
+              for (const t of r.tools) {
+                const line = /exactly as the next line:\n(.*)/.exec(t.result ?? '')?.[1];
+                if (line !== undefined) previews.set(line, t.result);
+              }
+            }
+            add(`request ${number}`, r);
           }
+        } finally {
+          await g.close(c);
         }
-        add(`request ${number}`, r);
       }
     } finally {
-      await g.close(c);
       const pulls = pullNumbers().filter((x) => x > newest);
       check(part, 'exactly one pull request was opened', pulls.length === 1, `${pulls.length} new: ${pulls.join(', ')}${yes ? '' : '; no question was answered "Yes"'}`);
       let same = false;

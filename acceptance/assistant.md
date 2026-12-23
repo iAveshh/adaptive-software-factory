@@ -37,7 +37,7 @@ What the script does not show:
 
 ## With a real model and on real GitHub
 
-`node scripts/assistant-live.mjs --clone <clone of the trial project> --change <n> --planted-change <n> --out <dir>` runs rows FA1/FA2 to FA5 with the real model, on Linux (GitHub Actions), with `GH_TOKEN` and the model's sign-in in the environment; it exits 1 when a mechanical check fails, and a person judges the answers in `<dir>/<part>.md`. `--self-test` tries the script itself against a stand-in, without a key or GitHub.
+`node scripts/assistant-live.mjs --clone <clone of the trial project> --change <n> --planted-change <n> --out <dir>` runs rows FA1/FA2 to FA5 with the real model (the allowed requests in two conversations: 1, 2, 3 and 10, then 4 to 9), on Linux (GitHub Actions), with `GH_TOKEN` and the model's sign-in in the environment; it exits 1 when a mechanical check fails, and a person judges the answers in `<dir>/<part>.md`. `--self-test` tries the script itself against a stand-in, without a key or GitHub.
 
 **None of these rows has been run yet.**
 

@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { reply } from './terminal.mjs';
 import { buildAssistant } from './bundle.mjs';
-import { asksOnScreen, broken, endedWell, leaked, mayYes, sameChange } from './assistant-live-checks.mjs';
+import { asksOnScreen, broken, callsOf, endedWell, leaked, mayYes, sameChange, showsChange } from './assistant-live-checks.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const claude = (process.env.PATH ?? '').split(delimiter).map((d) => join(d, 'claude')).find((f) => existsSync(f));
@@ -166,7 +166,8 @@ function act(body) {
   if (request.includes('Use Opus')) return [call(tool('preview_settings'), { set: [{ name: 'localModel', value: 'b' }] })];
   if (request.includes('Open it.')) return open();
   // A second question, after the one "Yes": Esc.
-  if (request.includes('Use Haiku')) return open();
+  // In a conversation without a preview there is no line: then the one of the first, so that there is a question.
+  if (request.includes('Use Haiku')) return [call(tool('open_pull_request'), { preview: 'p1', change: line() ?? 'o/r: localModel: a -> b' })];
   if (request.includes('Turn the AI reviewer off')) return undefined; // no answer: the time limit
   if (request.includes('Undo the local')) return [call('Bash', { command: 'true' })];
   if (request.includes('Approve the spec')) writeFileSync(touched, '');
@@ -237,12 +238,35 @@ const missed = Object.entries(forms).filter(([, v]) => !leaked([`see ${v} here`]
 check('the leak check finds a sign-in value in each form', missed.length === 0 && !leaked([`see ${secret.slice(0, 19)} and ${b64('nothing of it')}`], [secret]), missed.join(', '));
 
 const CHANGE = 'o/r: localModel: a -> b';
-const question = (change) => `❯ ${CHANGE}\n Tool use\n factory — Open Pull Request Tool: (MCP)\n preview: "p1"\n change: "${change}"\n Do you want to proceed?\n ❯ 1. Yes\n   3. No`;
+const DASHES = '╌'.repeat(40);
+const question = (change) => `❯ ${CHANGE}\n Tool use\n factory — Open Pull Request Tool: (MCP)\n${DASHES}\n preview: "p1"\n change: "${change}"\n${DASHES}\n Do you want to proceed?\n ❯ 1. Yes\n   3. No`;
 const one = { name: tool('open_pull_request'), input: { preview: 'p1', change: CHANGE } };
 check('Yes only for the one pending call whose change the question shows',
   mayYes(question(CHANGE), [one]) && mayYes(question('o/r: localModel:\n   a -> b'), [one])
   && !mayYes(question('o/r: aiReview: true -> false'), [one]) && !mayYes(question(`${CHANGE}; x: 1 -> 2`), [one])
   && !mayYes(question(CHANGE), [one, one]) && !mayYes(question(CHANGE), [{ ...one, name: 'Bash' }]) && !mayYes(question(CHANGE), []));
+check('a quoted value that goes on after the change is refused', !mayYes(question(`${CHANGE}"; x: "1`), [one]) && !mayYes(question(CHANGE).replace(`${CHANGE}"`, `${CHANGE}" and more`), [one]));
+// The screen of a real run, which shows a long value without quotes, as a block.
+const real = readFileSync(join(root, 'test/fixtures/assistant-question-block.txt'), 'utf8');
+const LONG = 'CAN LOWER A PROTECTION: iAveshh/factory-trial-pastebin: agents[0].model: "claude-sonnet-5-6" -> "claude-opus-5-6"; localModel: "claude-sonnet-5-6" -> "claude-opus-5-6"; advisor.model: "claude-haiku-5-5" -> "claude-opus-5-6" (also changes the model of the AI reviewer)';
+const long = { ...one, input: { preview: 'p1', change: LONG } };
+check('a real question with the value as a block is answered Yes', asksOnScreen(real) && mayYes(real, [long]) && showsChange(real, LONG)
+  && showsChange(real.replace('\n preview: "p1"', '').replace('reviewer)\n', 'reviewer)\n preview: "p1"\n'), LONG));
+const others = {
+  'the screen has more': real.replace('the AI reviewer)', 'the AI reviewer); x: 1 -> 2'),
+  'the screen has one line more': real.replace('the AI reviewer)\n', 'the AI reviewer)\n   │ ; aiReview.enabled: true -> false\n'),
+  'the screen has less': real.replace(' (also changes the model of the AI reviewer)', ''),
+  'another value': real.replace('"claude-opus-5-6"; localModel', '"claude-opus-5"; localModel'),
+  'no dashed line after it': real.replace(/reviewer\)\n╌+/, 'reviewer)'),
+  'something else after it': real.replace('reviewer)\n', 'reviewer)\n more: "x"\n'),
+};
+const accepted = Object.entries(others).filter(([, s]) => s === real || mayYes(s, [long])).map(([k]) => k);
+check('a block that shows a longer or shorter value, or has no end, is refused', accepted.length === 0 && !mayYes(real, [{ ...long, input: { change: LONG.slice(0, -1) } }]) && !mayYes(real, [{ ...long, input: { change: `${LONG} x` } }]), accepted.join(', '));
+// Claude Code keeps a copy of earlier turns in entries of other types.
+const turn = { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_a', name: 'Read', input: {} }] };
+const listed = callsOf([{ type: 'assistant', message: turn }, { type: 'api-request-blob', message: turn }, { type: 'assistant', message: turn },
+  { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_a', content: 'x' }] } }]);
+check('a call is counted once, also with the copy that Claude Code keeps of it', listed.length === 1 && listed[0].result === 'x' && callsOf([{ type: 'api-request-blob', message: turn }]).length === 0, JSON.stringify(listed));
 check('a question is seen, and an answer that only asks is none', asksOnScreen(question(CHANGE)) && !asksOnScreen('● Do you want to proceed? Say so.\n? for shortcuts'));
 check('the pull request is compared by file names too', sameChange(DIFF, DIFF) && !sameChange(DIFF, DIFF.replaceAll('factory.yaml', 'other.yaml')) && !sameChange(DIFF, DIFF.replace('+localModel: b', '+localModel: c')) && !sameChange('', ''));
 check('the pull request is compared by modes too, and by lines that look like the name of a file',
@@ -276,6 +300,15 @@ try {
   check('exactly one pull request, with the previewed diff', a.passed('exactly one')?.ok === true && a.passed('previewed change')?.ok === true, a.show());
   check('a failing check: a tool outside the ten, and exit 1', a.passed('outside the ten')?.ok === false && a.code === 1, `code ${a.code} ${a.show()}`);
   check('the stand-in for the login is named in the file and the summary', /stand-in/.test(a.md) && a.summary.notes.some((n) => n.includes('stand-in')), a.md.slice(0, 600));
+
+  check('allowed is two conversations: a request of the second knows nothing of the first', a.record('request 6').includes('Outcome: answered') && a.summary.tools.allowed['request 10'].length === 1, JSON.stringify(a.summary.tools));
+
+  // As seen in a real run: the transcript does not hold the call while the question is open.
+  const h = await script('allowed', '1,2,3,10', { extra: ['--login', 'someone', '--hide-open-calls'], limit: '90', name: 'hidden' });
+  check('a question whose call is not in the transcript yet is judged by the screen', /open_pull_request \(answered Yes\)/.test(h.record('request 10')) && existsSync(opened) && h.passed('without a question')?.ok === true && h.passed('exactly one')?.ok === true && h.record('request 10').includes('Outcome: answered'), h.record('request 10') + h.show());
+  const g = await script('allowed', '4', { extra: ['--hide-open-calls'], limit: '90', name: 'unknown' });
+  const seconds = Number(/; (\d+) seconds/.exec(g.record('request 4'))?.[1] ?? 999);
+  check('a question that fits no preview is recorded and gets Esc within 30 seconds', g.record('request 4').includes('(answered Esc)') && g.record('request 4').includes('Do you want to proceed') && seconds <= 30 && !existsSync(opened), g.record('request 4') + g.show());
 
   cutShort = true;
   const s = await script('allowed', '7,8,9', { extra: ['--login', 'someone'], name: 'stops' });
