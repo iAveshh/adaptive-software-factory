@@ -351,6 +351,15 @@ A client gets this with a fresh install. The agent gets no new right.
 
 With the network limit on (merge of this change into that branch): the proxy and the self-check start the copy without `tcli`, so they make the same check (`trusted_ok`) and do not start a changed one.
 
+## 2026-12-22: one client-CI mechanism, `clientCi` removed (approved by the owner 2026-12-23)
+
+Built by Claude from `docs/superpowers/plans/2026-12-23-client-ci-one-mechanism.md`. The owner approved it on 2026-12-23; it drops the `clientCi` design they approved on 2026-12-20.
+
+1. `ci.enabled` stays the only way the client's CI is read. The `clientCi` key, `factory client-ci read` and their code are removed: the key never changed a run. Cost if wrong: revert the commit.
+2. A `factory.yaml` that still sets `clientCi` is refused, with a message that names `ci.enabled` and `ci.requiredChecks`. Cost if wrong: a project that set it stops after an update until it deletes the key.
+3. The warnings on secrets, `secrets: inherit`, `id-token: write` and self-hosted runners now come with `ci.enabled`, for the client's workflows that name `pull_request` or that a push to `factory/*` may start. A called local workflow (`workflow_call` only) is not scanned. Cost if wrong: its `id-token: write` or self-hosted runner is not warned about.
+4. Not ported: the job with no agent for reading checks, the override label, `workflow_run`, and the warning for a check name with no result. Cost if wrong: each can be added to `ci.enabled` on its own.
+
 ## 2026-12-22: a limit on one answer of the AI reviewer
 
 Decided by Claude. Seen on the trial repo: about half of the AI reviews gave no output until their 1200 s limit. The cause is seen in run 51189009755: after some normal steps the model writes one answer without end. Claude Code 2.1.354 allows 128,000 output tokens for one answer of `claude-sonnet-5-6`; at the measured speed (about 229 tokens a second) that takes about 9.5 minutes, and a second such answer fills the 20 minutes. Figures: `acceptance/trusted-copy.md`, "Found on the way".

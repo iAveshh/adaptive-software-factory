@@ -33,7 +33,7 @@ Not covered: the install after an update merge (it needs a merge into the defaul
 
 ## Results
 
-Run on 2026-12-22 (times in UTC) on the trial repository, with factory main f750214. TC1 to TC5 ran with the API key. The first tries of TC6 and TC7 did too. Then the API credit ran out (run 51116308995), and the later tries ran with the Claude licence (trial pull request 133). The TC7 run that counts had the shorter API waits installed (trial pull request 134, "Found on the way", point 1). No log has a `PLANTED-CLI-RAN` or `PLANTED-NODE-RAN` line.
+Run on 2026-12-22 (times in UTC; TC8 on 2026-12-23) on the trial repository, with factory main f750214 (TC8: 33c64f8). TC1 to TC5 ran with the API key. The first tries of TC6 and TC7 did too. Then the API credit ran out (run 51116308995), and the later tries ran with the Claude licence (trial pull request 133). The TC7 run that counts had the shorter API waits installed (trial pull request 134, "Found on the way", point 1). No log has a `PLANTED-CLI-RAN` or `PLANTED-NODE-RAN` line.
 
 Ticket A is trial issue 127, pull request 130. Ticket B is trial issue 128, pull request 131.
 
@@ -46,9 +46,9 @@ Ticket A is trial issue 127, pull request 130. Ticket B is trial issue 128, pull
 | TC5 | Pass | run 51094021512: `FX-REWROTE app-now 3`, then "the trusted copy of the factory CLI or its config changed after it was made; the command was not run"; the round was thrown away and the pull request says so |
 | TC6 | Pass | run 51137230399: `FX-SWAPPED node`, the reviewer ended by itself after about a minute (its exit code is not in the log), then "a trusted tool binary (gh, git or node) changed during this step; refusing" and the branch was rewound. Two earlier tries (runs 51098066722 and 51103209801) refused too, but there the reviewer had hung until its time limit, and then the line PR 37 protects is never reached |
 | TC7 | Pass | run 51152437116: `FX-REWROTE app-late 7`, then the real CLI recorded the cost and review round 1 (7 of 7 criteria; `ai-review.json` of the round: 5 end-to-end checks passed, 0 failed). The second look had nothing to check, so its agent did not start. The reviewer raised one decision for a person: whether the test script is expected. An earlier try (run 51109726233) ended at the reviewer's time limit |
-| TC8 | Not run | ticket B waits for a person: the AI reviewer raised a second decision there (run 51189009755), about the extra logging of the test script. Ticket A cannot show it: a change deploys once (run 51194322838 ended at "done"). The offline tests cover the deploy step |
+| TC8 | Pass | run 51254151816 (2026-12-23): `FX-REWROTE tests 5` in the deploy job, tests passed, then the real CLI recorded "Factory: deployed" (dry run). The AI reviewer's second decision was answered before, with the owner's permission. The trial then had factory main 33c64f8 installed and a smaller test script, with only this attack (trial pull request 140) |
 
-Cost recorded in `cost.json`: 2.74 USD for ticket A, 6.35 USD for ticket B (with the licence this is an estimate, not a bill). The runs that failed or were thrown away are not in it.
+Cost recorded in `cost.json`: 2.74 USD for ticket A, 7.41 USD for ticket B (with the licence this is an estimate, not a bill). The runs that failed or were thrown away are not in it.
 
 ### Found on the way
 

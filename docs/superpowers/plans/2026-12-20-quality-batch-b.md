@@ -8,6 +8,8 @@
 
 **Tech Stack:** TypeScript (ESM), Node 22, zod, vitest, esbuild, bash in `src/ci/script.ts`, `iptables` and `sudo` on `ubuntu-latest`.
 
+**Phase 4 and the client-CI rows are superseded** by `docs/superpowers/plans/2026-12-23-client-ci-one-mechanism.md` (pending the owner's decision); kept as history.
+
 **Spec:** three designs in `docs/superpowers/specs/`: `2026-12-20-client-ci-in-the-loop-design.md` ("the CI design"), `2026-12-20-network-limits-design.md` ("the network design"), `2026-12-20-test-ticket-set-design.md` ("the ticket design"). Executors read the design of their phase together with this plan.
 
 **Owner ruling (2026-12-20, own words):** "test on real github, for batch B - go with your recommendations use opus as reviewer/validator ... first lets build claude and get things working for claude, then will more to other harness". So:

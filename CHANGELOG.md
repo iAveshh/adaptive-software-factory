@@ -7,6 +7,8 @@ Each release has a section here. Read "Needs your attention" before you update a
 - `factory` without a command starts the assistant: in a clone of your project you ask in plain words what is missing, why a change is stuck, or for another setting. It uses your Claude Code (2.1.248 or later).
 - The assistant can prepare a settings or update pull request. It asks you with a line that names the change before it opens one, and a person merges it. It cannot approve, merge, comment, set labels, enter secrets or change GitHub settings.
 - `factory settings set`, `unset` and `update` take `--preview` and `--expect <digest>`, so that what is opened is what was previewed.
+- With `ci.enabled`, a required check that is `skipped` no longer passes when another job of the same workflow run failed, was cancelled or timed out. Before, a failed job made the jobs that `need` it read as green.
+- `validate-config` warns, with `ci.enabled`, when a workflow of yours that names `pull_request` uses secrets, `secrets: inherit`, `id-token: write` or a self-hosted runner.
 
 ### Needs your attention
 
@@ -15,6 +17,7 @@ Each release has a section here. Read "Needs your attention" before you update a
 - The assistant can read the files of your project, except common secret files. A key in an ordinary source file can be read.
 - Go on with a conversation by running `factory` again: `claude --resume` opens it without the assistant's limits. "Yes" to Claude Code's trust question also holds for plain `claude` in that folder.
 - The assistant was tested offline only. It was not run with a real model or on real GitHub.
+- The `clientCi` setting and `factory client-ci read` were removed. They never changed a run. If `factory.yaml` has `clientCi`, delete it before you update, and use `ci.enabled` and `ci.requiredChecks`: the new version refuses the file.
 
 ## 1.3.0 (2026-12-22)
 

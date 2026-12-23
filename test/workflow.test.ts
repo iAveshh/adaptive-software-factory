@@ -513,7 +513,6 @@ describe('jobs', () => {
       expect(out).toContain('environments');
       expect(out).toContain('ci.enabled');
       expect(out).toContain('network');
-      expect(out).toContain('clientCi');
     } finally {
       for (const x of spies) x.mockRestore();
     }
@@ -2113,8 +2112,8 @@ describe('shared prelude: loaded from .factory/prelude.sh by its sha256, not car
 });
 
 
-describe('off render pin (Batch B, network limits and client CI)', () => {
-  // With no `network` and no `clientCi`, the render may differ from the one before Batch B only in the prelude's sha256.
+describe('off render pin (Batch B, network limits)', () => {
+  // With no `network`, the render may differ from the one before Batch B only in the prelude's sha256.
   // So every PRELUDE_SHA256 in the text is replaced with a fixed word and the rest is pinned. Taken on the tree before
   // any change to src/ci/ for Batch B (and without PR 9's branch merged in); only a merge of PR 9 may move it.
   // Moved by the merge of PR 9's branch (2026-12-20): the three claude-code values, where the AI reviewer is on by default,
