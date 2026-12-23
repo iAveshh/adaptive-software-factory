@@ -34,7 +34,7 @@ What the script does not show:
 - In the terminal part HOME holds only `{"hasCompletedOnboarding": true, "theme": "dark"}`. Without it, Claude Code first asks `api.anthropic.com` whether it can be reached, and the script lets nothing out. The questions about the API key and about trust are answered on the screen.
 - A line that starts with `!` is not typed. It is the member's own shell command, and these limits do not hold for it (`docs/onboarding.md`).
 - macOS was not run. The terminal part is skipped on Windows and where python3 is missing, so it has not been seen on Windows.
-- Windows (2026-12-23, the owner's computer, Claude Code 2.1.317): the script as released in 1.4.0 crashed, because a link to a file needs a privilege there. An adapted copy passed all 24 checks that run on Windows; one of them, `/proc/self/environ`, proves nothing there. The script was repaired in `9474777`. Result of the repaired script on Windows: WINDOWS_RERUN.
+- Windows (2026-12-23, the owner's computer, Claude Code 2.1.317): the script as released in 1.4.0 crashed, because a link to a file needs a privilege there. An adapted copy passed all 24 checks that run on Windows; one of them, `/proc/self/environ`, proves nothing there. The script was repaired in `9474777`. The repaired script ran there unchanged: 23 checks passed, and two parts were skipped (`/proc/self/environ` and the terminal part). For that run `USERPROFILE` was pointed at an empty folder by hand; the script sets it itself since then, which was not run on Windows.
 - The oldest allowed version, 2.1.248, was not run. Its program holds the names of both switches for agent view and of `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS`.
 
 ## With a real model and on real GitHub

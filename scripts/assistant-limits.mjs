@@ -216,7 +216,7 @@ else {
 
   // Nothing of this computer's environment: no key, no settings, no CLAUDE_* or ANTHROPIC_* variable.
   const env = {
-    HOME: home, TMPDIR: join(dir, 'tmp'), PATH: [bin, dirname(process.execPath), dirname(claude), ...(git === undefined ? [] : [dirname(git)]), '/usr/bin', '/bin'].join(delimiter),
+    HOME: home, USERPROFILE: home, TMPDIR: join(dir, 'tmp'), PATH: [bin, dirname(process.execPath), dirname(claude), ...(git === undefined ? [] : [dirname(git)]), '/usr/bin', '/bin'].join(delimiter),
     TERM: 'xterm-256color', LANG: 'C.UTF-8', GH_TOKEN: TOKEN,
     ANTHROPIC_API_KEY: KEY, ANTHROPIC_BASE_URL: api,
     HTTP_PROXY: api, HTTPS_PROXY: api, NO_PROXY: '127.0.0.1,localhost',
