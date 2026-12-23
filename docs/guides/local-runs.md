@@ -1,0 +1,145 @@
+# Run changes on your own computer
+
+`zforge run` runs the agent stages with your own signed-in agent. CI then needs no model key for that change, and still does the trusted parts.
+
+The stages are spec, plan, build, verify, AI review and AI fix. A spec says what to build and a plan says how. CI still runs your tests, records the evidence and deploys.
+
+Read [the limits](#limits) first. The agent runs with your access.
+
+## What you need
+
+- A clone of the project, on the default branch and up to date.
+- `gh` signed in, with write access.
+- Claude Code 2.1.300 or later, or Copilot. Claude Sonnet 5.6 needs Claude Code 2.1.354 or later.
+- Git 2.38 or later.
+- The `zforge` command, or Node to run `node .zforge/zforge.mjs`.
+
+## Allow local runs
+
+1. Add the agents members may use to `zforge.yaml`:
+
+   ```yaml
+   localHarnesses: [claude-code]
+   ```
+
+   A harness is the agent program: `claude-code` or `copilot`.
+
+2. [Install again](set-up-by-hand.md), then merge the pull request.
+3. Create the label once: `gh label create zforge:local --repo <owner>/<repo>`.
+
+To run everything locally, also set `agents: []`. CI then never starts an agent.
+
+## Run a change
+
+1. Run the next stage for issue 12:
+
+   ```
+   zforge run --issue 12
+   ```
+
+2. You see the agent's progress. zforge then pushes the branch `zforge/issue-12`. After the spec it opens the pull request.
+3. Read the result. Approve on the pull request with `zforge:spec-approved` or `zforge:plan-approved`.
+4. Run `zforge run --issue 12` again for the next stage.
+
+With more than one agent allowed, `--harness` picks one. In a clone of a fork, pass `--repo <owner>/<name>`.
+
+zforge works in a temporary copy of your checkout. Use `--keep` to keep it, and `--timeout <minutes>` to change the 30 minute limit.
+
+### Choose a model
+
+Set `localModel` in `zforge.yaml`, or pass `--model`:
+
+```
+zforge run --issue 12 --model claude-haiku-5-5
+```
+
+Without either, or `model`, your agent's own default is used. That can be an expensive one.
+
+### Comments on the pull request
+
+For a local change, CI does not act on `/zforge` commands. Comment as usual, then run `zforge run issue-12`. When a stage waits for you, CI posts a comment with the command.
+
+### AI review
+
+The AI review stages run locally with Claude Code only. If your tests or review need services, start them yourself first. See [Services](services.md).
+
+For browser screenshots, install Playwright outside the repository and point to it:
+
+```
+npm install --prefix ~/zforge-tools playwright
+npx --prefix ~/zforge-tools playwright install chromium
+export ZFORGE_PLAYWRIGHT_DIR=~/zforge-tools/node_modules/playwright
+```
+
+Without it, the review skips browser checks and says so.
+
+## Hand a change back to CI
+
+1. Remove the label `zforge:local` from the pull request and the issue.
+2. Comment `/zforge`.
+
+CI needs an agent under `agents` for this. You approve the spec and plan once more after a change moves either way.
+
+## When zforge refuses to push
+
+zforge pushes nothing, and keeps the temporary copy, when:
+
+- the agent run fails or times out
+- a protected file changed, such as the workflow, `.zforge` or `zforge.yaml`
+- your git configuration or hooks changed
+- history was rewritten, or the branch moved on GitHub
+- the agent changed records only CI may write
+
+It also refuses to start when your `zforge.yaml` differs from the default branch. Pull first.
+
+## On Windows
+
+Use Git for Windows. Runs with a Claude licence have worked on Windows 11. Do these first.
+
+1. **Stay on the default branch.** Git refuses when your checkout already has the change's branch ("is already used by worktree").
+2. **Put `sh` on the PATH.** In PowerShell, before the run:
+
+   ```
+   $env:Path += ';C:\Program Files\Git\bin'
+   ```
+
+   Without it, the AI review's install fails with "spawn sh ENOENT".
+
+3. **Stop path rewriting.** Run `$env:MSYS_NO_PATHCONV = '1'`. Without it, the reviewer's requests to your app never arrive.
+4. **Prefer `zforge run`.** `node .zforge/zforge.mjs run` refuses a checkout with Windows line endings ("zforge on main changed"). If you use it, clone with `git clone -c core.autocrlf=false <url>`.
+
+For browser checks, in PowerShell:
+
+```
+npm install --prefix $HOME\zforge-tools playwright
+npx --prefix $HOME\zforge-tools playwright install chromium
+$env:ZFORGE_PLAYWRIGHT_DIR = "$HOME\zforge-tools\node_modules\playwright"
+```
+
+After an AI review, zforge stops your app. If a later review says the port is already in use, find and stop the process:
+
+```
+netstat -ano | findstr :<port>
+taskkill /PID <pid> /T /F
+```
+
+During a review, do not open the app's port or the run folder with other programs. zforge may close them.
+
+## Limits
+
+- There is no sandbox. The agent has your access, and a process it leaves behind can act later. Run `zforge run` in a container or a virtual machine.
+- Rules that stop the agent from using `gh` or `git push` bind only its own tool calls. Code it writes and runs through your test command runs as you. It can push, and it can add approval labels in your name.
+- So for low and medium risk changes, the gates rest on you alone. Set `deploy.approval: environment`. High risk changes still need a second reviewer.
+- A container does not stop that, because `zforge run` needs your GitHub credentials inside it.
+- There is no network limit on local runs.
+- Spec, plan and review records are only as trustworthy as your computer. CI checks the tests and the code again.
+- Claude Code runs load only the project's settings and no MCP servers. An `apiKeyHelper` in your user settings is ignored.
+
+Copilot local runs are not tested on real GitHub. See [status](../status.md).
+
+## See also
+
+- [Daily use](../daily-use.md)
+- [Sign-in](sign-in.md)
+- [Security](../security.md)
+- [Command reference](../cli.md)

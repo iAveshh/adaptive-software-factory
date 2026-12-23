@@ -1,0 +1,81 @@
+# Fix a problem
+
+Find what you see, then follow the fix.
+
+Start here: run `zforge check` in your clone. It changes nothing and prints the fix under each line that is not `ok`. Each workflow run also logs what the agent said and what it was denied.
+
+## `zforge setup` stops
+
+| You see | Fix |
+|---|---|
+| `sign in first: gh auth login` | run `gh auth login` |
+| `your GitHub login may not change workflow files` | run `gh auth refresh -s workflow`, then setup again |
+| `has no commit on main yet` | push a first commit |
+| `your login cannot write to <repo>` | ask for write access |
+| `<repo> is a fork` | run it in a clone of the original, or pass `--repo` |
+| `is not one plain command` | put the steps into one script and give that |
+| `there is no terminal to ask on` | add the flag it names |
+| `has a zforge.yaml on main that zforge setup did not write` | move that file away on your default branch |
+| `Your login is not an admin` | an admin runs `zforge setup` after the merge |
+| `your organisation does not allow it` | an organisation owner turns on "Allow GitHub Actions to create and approve pull requests" |
+| `GitHub does not take required reviewers for environment` | your plan has none, or a reviewer cannot read the repository; see [deploy](guides/deploy.md) |
+| `its plan does not offer one for private repositories` | there is no branch rule on this plan; see [security](security.md) |
+
+## Nothing happens after you label a ticket
+
+- The comment says the `zforge` label was added by someone without write access. A person with write access removes it and adds it again.
+- No pull request appears. Turn on **Settings, Actions, General, Allow GitHub Actions to create and approve pull requests**, then add the label again.
+- The log says `secret ... is empty`. Set it with `gh secret set <name> --repo <owner>/<repo>`.
+- No run starts at all. Check that the setup pull request is merged.
+
+## An approval label does nothing
+
+- Add it to the pull request, not the issue.
+- The person needs write access, and bots do not count.
+- The spec, plan or ticket changed after the label. Remove it and add it again.
+- For `zforge:deploy-approved`, the label must come after the latest verification. Remove it and add it again.
+- A high-risk change also needs the reviewer's approval, then a `/zforge` comment.
+
+## The run stops with a comment
+
+| The comment or log says | Fix |
+|---|---|
+| `re-run the zforge install and commit the workflow` | you changed commands, agent or sign-in by hand; run `zforge install --target .` and merge the result. `zforge settings set` does this for you |
+| `zforge was installed again on main` | comment `/zforge` |
+| `protected files differ from the default branch` | comment `/zforge update`; if workflow files changed, run `gh pr update-branch <number>` |
+| `stage ... did not advance after a run` | read the run log, correct the ticket or spec, comment `/zforge` |
+| `iteration cap reached` | comment `/zforge` |
+| `Zforge run failed at stage ...` | open the linked run, then comment `/zforge` |
+| `verification of stage verify was not recorded` | follow the reason given; often failing tests or a new push |
+| `AI review paused after round ...` | the comment lists the ways on; see [AI review](guides/ai-review.md) |
+| `nothing was deployed` | add required reviewers to the environment, or see [deploy](guides/deploy.md) |
+
+## The guard failed
+
+You see `the agent modified protected files or git state`. The agent changed `.zforge`, `.claude`, workflows, `zforge.yaml`, CODEOWNERS or similar. zforge reset the branch, commented and failed the run.
+
+1. Read the comment and the run log.
+2. Decide whether the change was right.
+3. If it was, make it on your default branch through a reviewed pull request. Then comment `/zforge`, or add the label `zforge` again.
+4. If it was not, fix the ticket that led the agent there. Delete any stray branch and start again.
+
+If the comment says `REWIND FAILED`, treat the branch as untrusted and check it by hand. If it says other refs changed protected paths, a person or the agent pushed them. zforge did not touch them; check them yourself.
+
+## Your CI shows no checks
+
+GitHub does not start workflows for zforge's own pushes. Close and reopen the pull request. See [your CI](guides/your-ci.md).
+
+## Other surprises
+
+- **A failed run with no jobs** appears after zforge pushed. GitHub records it for the push; nothing ran.
+- **The agent is denied a command it needs.** It may run your project's install, test and build commands. Add the work to one of them.
+- **A `thirdParty` entry is older than 180 days.** Run `zforge update`.
+- **`zforge run` says to run `claude update`.** Your Claude Code is too old for the model.
+- **`zforge` alone does not start.** The assistant needs Claude Code 2.1.248 or later. See [the assistant](guides/assistant.md).
+
+## See also
+
+- [Daily use](daily-use.md)
+- [Security](security.md)
+- [Settings](settings.md)
+- [Commands](cli.md)

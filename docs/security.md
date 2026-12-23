@@ -1,0 +1,95 @@
+# Security model and limits
+
+This page tells you what zforge protects, what it does not, and what you must set up.
+
+In short: the real gates are the human approvals, the deploy approval, and the check at deploy time that the deployed code is the verified code.
+
+## What is trusted
+
+- **People with write access.** Their labels, reviews and commands count. Bots do not.
+- **Your default branch.** The workflow takes the zforge tool and `zforge.yaml` from it, never from the change.
+- **Not trusted:** tickets, comments, issues, repository files, and everything the agent writes.
+
+The trusted test run is a QUALITY CONTROL, not a security gate. It runs code the agent can change, so that code can make itself pass. It catches honest mistakes.
+
+The files in `zforge-evidence/` are records, not gates. The agent must write some of them, so none can be tamper-proof against it. The review texts, the "How verified" lines and the test-integrity warning are aids for your review, not proof.
+
+## What the agent can reach
+
+- **It can** edit the code, run your install, test and build commands, and push to its own branch.
+- **It must not** change the workflow, `.zforge/`, `.claude/`, `zforge.yaml`, CODEOWNERS or the other protected files. With Claude Code its tools deny edits to the main ones. After each run zforge checks them all, and rewinds the branch if they changed.
+- **It must not** merge or approve. Its tools deny merging, and approvals from bots do not count. Only branch protection stops a push to your default branch.
+- **It holds** the model credential and the job's GitHub token in its environment, and may be able to read them.
+- **Copilot** restricts the agent less than Claude Code: it cannot deny edits by path.
+
+The agent's instruction files in subfolders, and `CLAUDE.local.md`, are not protected. Your project's build and test files (such as `package.json`) are not either. Read changes to them in the diff.
+
+### Code the agent writes
+
+The tests, install scripts and deploy command are code the agent can change. They run as the same user as the workflow. So they can read tokens, fake a test result, and may leave a process behind.
+
+This means `deploy.secrets` do reach agent-authored code during the deploy step. Unless network limits are on, install scripts on GitHub's runners also have `sudo`. They can then replace system programs within a job.
+
+### Network limits
+
+New Claude Code projects start with `network.mode: report`. It refuses no host and only reports. `enforce` refuses hosts that are not listed. Neither limits the AI reviewer or the deploy command. What the agent can read can still leave through the hosts it is allowed. See [network limits](guides/network.md).
+
+## What you must set on GitHub
+
+`zforge setup` adds most of these. Check them with `zforge check`.
+
+1. [Protect the default branch](guides/set-up-by-hand.md#protect-the-default-branch): require pull requests with code-owner review, require your checks, block direct pushes, admins included. This is required, because the agent is allowed to push its branch.
+2. Turn on "dismiss stale approvals", so an early approval does not cover later code. Not yet tried on GitHub: on a high-risk deploy, zforge's own commit may dismiss the reviewer's approval.
+3. Keep the CODEOWNERS entries that zforge adds for its protected files.
+4. For deploys, use a GitHub environment with required reviewers. Check yourself whether self-review and admin bypass are prevented; zforge only checks that a reviewer rule exists.
+5. Use one dedicated, low-limit model credential, and narrow deploy credentials.
+6. Point deploys at staging or a sandbox, never production.
+7. Use GitHub-hosted runners, or self-hosted runners that are new for every job. Reused runners are not safe.
+8. Read the diff before you approve, most of all without branch protection or environment reviewers.
+
+zforge does not require that a second person approves a spec or plan. Whoever wrote the ticket can approve it, if they have write access.
+
+## Known limits
+
+### Deploy approval by label
+
+`deploy.approval: label` is **weaker** than a protected environment.
+
+- It is only as safe as your default branch, which some plans cannot protect.
+- Anyone who can push to the change's branch can forge the verification record. An earlier label then deploys new, unreviewed code (low and medium risk).
+- Any program that holds a write user's GitHub token can add the label.
+- Without environment secrets, deploy secrets are repository secrets, which other workflows can read.
+
+### People and tokens with push access
+
+The "verified" record is a line in a commit message. Someone with push access, or code holding a job token, can forge it. Another change's job holds such a token and runs agent code. For low and medium risk, only the environment reviewers stand against this. High risk also needs a review of that exact code.
+
+### Credentials
+
+- A personal subscription token stored as a secret pays for every run, whoever opened the ticket. For a team, use an API key.
+- With OpenRouter or another third-party model endpoint, the job's GitHub token can reach that provider if the agent prints it.
+- On a self-hosted runner, do not keep a `cargo login`; project code could read it.
+
+### AI review
+
+The reviewer starts your app, which is the change's own code. It runs as the same user as the reviewer and may read the model credential. Use low-limit credentials, and never point it at a real service. With network limits on, the app is separated; this is not yet tried on a real runner.
+
+The reviewer is an agent. Its verdict does not replace your review.
+
+### Runs on a member's computer
+
+`zforge run` has no sandbox. The agent's own tools cannot run `gh` or push. But code it writes and runs through an allowed command uses your `gh` login and git credentials. It can add approval labels as you, and a container does not stop that. Low and medium risk then rest on that member alone. Use `deploy.approval: environment`, and a second reviewer for high risk.
+
+### Things to watch
+
+- A stray branch an agent pushes stays on GitHub until a person deletes it. Review it first.
+- Some of the agent's deny rules have not been confirmed on real tools. The check after each run is the backstop.
+
+The full trust model, layer by layer: [workflow](workflow.md).
+
+## See also
+
+- [How it works](how-it-works.md)
+- [Deploy](guides/deploy.md)
+- [Local runs](guides/local-runs.md)
+- [Status](status.md)

@@ -1,0 +1,137 @@
+# How zenith-forge works
+
+This page shows who does what from ticket to merge, and what zforge protects on the way.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/architecture-dark.svg"><img src="images/architecture-light.svg" alt="The zforge command changes zforge.yaml in your repository through a pull request. A ticket moves between three lanes. You write it, approve the spec and plan, and merge. AI agents write the spec, plan and code, verify it and review it. zforge, which is plain code, picks each step, runs your tests, guards its files, records everything and deploys only verified code." width="100%"></picture>
+
+## The command and the settings file
+
+You use the `zforge` command to set up, check, change settings and update. Your settings live in one file in your repository, `zforge.yaml`. Changes to files arrive as a pull request that you merge.
+
+The ticket itself runs on GitHub Actions, or on a member's computer if you [choose local runs](guides/local-runs.md).
+
+## You
+
+- **Write a ticket:** a GitHub issue with the label `zforge`.
+- **Approve the spec** (what will be built), for every change.
+- **Approve the plan** (how), for medium and high risk.
+- **Named reviewer:** for high risk, a person listed in `zforge.yaml` approves the pull request.
+- **Approve the deploy:** only if your project has a deploy command.
+- **Merge.** zforge never merges.
+
+A **gate** is a point where the change waits for a person.
+
+## AI agents
+
+The agent is Claude Code or Copilot. Each run does one stage, then ends.
+
+- **Spec** and **plan:** written as files on the change's branch, `zforge/issue-<number>`.
+- **Build:** the code and its tests.
+- **Verify:** a review and a security review of the change.
+- **AI review:** a second, read-only agent compares the change with the spec and plan. It comments on lines and loops with the builder. On by default with Claude Code; not available with Copilot. See [AI review](guides/ai-review.md).
+
+## zforge
+
+zforge is plain code, not AI. It runs as workflow steps around the agents.
+
+- **Picks the next step** from the records and your approvals.
+- **Runs your tests itself.** What the agent says about them does not count.
+- **Guards its own files.** If an agent changes them, the branch is rewound and the run fails.
+- **Records every step.**
+- **Deploys verified code only,** and only before the merge.
+
+The tool and settings that judge a run always come from your default branch, never from the change under work.
+
+### Every stage
+
+| Stage | Who acts next |
+|---|---|
+| `draft-spec`, `draft-plan` | agent |
+| `await-spec-approval`, `await-plan-approval` | you |
+| `build`, `verify` | agent |
+| `ai-review`, `ai-fix` | AI reviewer, then builder |
+| `await-decision`, `await-ai-review-help` | you |
+| `ci`, `ci-fix`, `await-ci` | your CI, the builder, or you (only with `ci.enabled`) |
+| `await-review` | named reviewer (high risk) |
+| `await-deploy-approval` | you (label approval) |
+| `deploy` | zforge, after the approval |
+| `done` | you merge |
+
+## Risk tiers
+
+Every change gets a tier: low, medium or high. Rules in `zforge.yaml` match changed paths and labels, and the highest match wins. With no match, the default is medium. The agent can raise a tier, never lower it.
+
+| Tier | Spec approval | Plan approval | Named reviewer | Deploy approval |
+|---|---|---|---|---|
+| low | yes | no | no | no deploy |
+| medium | yes | yes | no | yes |
+| high | yes | yes | yes | yes |
+
+This is the default. The deploy column applies only if you have a deploy command. `zforge setup` without one writes no deploy gate, so nothing asks you to approve a deploy.
+
+The tier is first set when the spec is drafted, before any file changes. So a change usually reaches low only through `tiers.default: low` or a label rule on the issue.
+
+## What is recorded, and where
+
+Each change has a folder, `zforge-evidence/<change-id>/`, on its branch. After the merge it is in your default branch.
+
+| File | Holds |
+|---|---|
+| `ticket.md` | the ticket as it was when the spec was written |
+| `spec.md`, `plan.md`, `pr.md` | what was asked, how, and the description |
+| `review.md`, `security.md` | the agent's own reviews |
+| `test-result.json`, `test-output.txt`, `baseline.json` | the tests zforge ran |
+| `meta.json`, `checkpoints.json`, `cost.json`, `deploy.json` | tier, checks by a second model, cost, deploy |
+| `ai-review*.json` | the AI reviewer's findings and answers |
+
+These are records, not proof against a dishonest agent. See [security](security.md).
+
+## What gets installed in your repository
+
+| Path | What it is |
+|---|---|
+| `zforge.yaml` | your settings, never overwritten by an install |
+| `.zforge/` | the zforge tool, shared shell code and an install record |
+| `.github/workflows/zforge.yml` | the generated workflow |
+| `.claude/`, or `.github/skills` and `.github/agents` | stage instructions for the agent |
+| `.github/ISSUE_TEMPLATE/zforge-change.yml` | the ticket form |
+| `AGENTS.md`, `CODEOWNERS` | a marked block is added; your text is kept |
+| `CLAUDE.md` or `.github/copilot-instructions.md` | one line that points to `AGENTS.md` |
+
+## Cases it handles
+
+These are covered by offline tests. Only some have been seen on real GitHub: see [status](status.md).
+
+| Situation | What happens |
+|---|---|
+| Tests fail, or the agent claims they passed | zforge runs them; a failure blocks verify and deploy |
+| The agent run fails or builds nothing | not counted as built |
+| Spec, plan or ticket changes after approval | the approval no longer counts |
+| A bot or a person without write access approves | ignored |
+| The agent changes the workflow, settings or its own rules | the branch is rewound and a comment says why |
+| Code is pushed after verification | verified again before any deploy |
+| Code is pushed while a deploy waits | the deploy is refused |
+| The default branch moves | zforge merges it in before planning, building or verifying |
+| That merge conflicts | a comment lists the files; you resolve them |
+| The secret is missing | the run stops before the agent starts |
+| The ticket tries to instruct the agent | the text is passed as untrusted data |
+| A stage makes no progress | the run fails instead of looping |
+| A pull request from a fork | skipped |
+
+## What it does not do
+
+- It never merges.
+- GitHub only: no GitLab, Bitbucket or Azure DevOps.
+- No production release flow. It deploys the pull request's branch to a staging or sandbox place.
+- No OpenCode (removed). Cursor is not supported.
+- No switch to a second agent when one fails.
+- No rule that a second person must approve a spec or plan.
+- No cost figure with Copilot, which reports none.
+- It does not learn from past changes.
+
+## See also
+
+- [Security](security.md)
+- [Daily use](daily-use.md)
+- [The workflow in detail](workflow.md)
+- [Settings](settings.md)
