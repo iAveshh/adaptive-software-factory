@@ -31,7 +31,7 @@ const EXCEPTIONS: { text: string; files?: string[]; reason: string }[] = [
     'Its `factory update` does not lead here',
     'The old `factory update` does not lead here',
     'First remove `factory.yaml`, `.factory/`, `.github/workflows/factory.yml`, the `factory-*` skills, the ticket form `factory-change.yml`, the hooks that call `.factory/`, and the marked `adaptive-factory` blocks in',
-    'To keep your settings, rename `factory.yaml` to `zforge.yaml` instead of removing it.',
+    'To keep your settings, rename `factory.yaml` to `zforge.yaml` instead of removing it, and rename `factory-packs/` to `zforge-packs/` if you have it; `factory-evidence/` holds old records and can stay.',
     '(to keep the settings, rename `factory.yaml` to `zforge.yaml`)',
   ].map((text) => ({ text, files: README_AND_CHANGELOG, reason: 'tells people how to leave the old package' })),
   { text: 'Up to 1.4.0 the product was called adaptive-software-factory and its command `factory`', files: ['docs/status.md'], reason: 'says what the older entries of that page were run with' },

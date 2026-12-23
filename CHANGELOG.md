@@ -2,7 +2,7 @@
 
 Each release has a section here. Read "Needs your attention" before you update a project.
 
-## 2.0.0 (2026-12-23)
+## 2.0.0 (2026-12-24)
 
 The product is now called zenith-forge, and its command is `zforge`.
 

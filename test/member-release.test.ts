@@ -250,7 +250,7 @@ describe('fetchRelease', () => {
   it.each(['01.5.0', '1.03.0', '1.3', 'v1.5.0', '1.5.0-rc.1', '1.5.0 ', '../1.5.0', ''])('refuses the version %j before any call', async (v) => {
     const s = scene();
     const w = watched();
-    await expect(fetchRelease(v, w.run)).rejects.toThrow(/^a version is written X\.Y\.Z, such as 1\.2\.0$/);
+    await expect(fetchRelease(v, w.run)).rejects.toThrow(/^a version is written X\.Y\.Z, such as 2\.0\.1$/);
     expect(w.calls).toEqual([]);
     expect(readdirSync(s.temp)).toEqual([]);
   });

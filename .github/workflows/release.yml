@@ -28,6 +28,11 @@ jobs:
     env:
       TAG: ${{ github.ref_name }}
     steps:
+      # zforge verifies a release as built by this repository (src/member/release.ts): signed under another name it is
+      # refused, and an immutable release cannot be taken back.
+      - id: repository
+        run: |
+          [ "$GITHUB_REPOSITORY" = iAveshh/zenith-forge ] || { echo "::error::this repository is $GITHUB_REPOSITORY: rename the repository to iAveshh/zenith-forge first, then push the tag again"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0

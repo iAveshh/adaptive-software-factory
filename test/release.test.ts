@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { readReleaseFiles, releaseNotes, releaseProblems, type ReleaseFiles } from '../scripts/release-check.mjs';
+import { ZFORGE_REPO } from '../src/member/release.js';
 
 /** A fixed day, so the ages of the reviews never make this file fail later. */
 const NOW = new Date('2026-12-22T12:00:00Z');
@@ -123,7 +124,9 @@ describe('the release workflow', () => {
     const at = order.map((o) => all.indexOf(o));
     expect(at.every((n) => n >= 0), String(at)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
-    expect(build.steps.find((s) => s.run)!.run).toContain('release-check');
+    // Before these, only the check of the repository's name: it is the first step of all.
+    expect(build.steps[0]!.id).toBe('repository');
+    expect(build.steps.filter((s) => s.run)[1]!.run).toContain('release-check');
   });
 
   it('attests the package and never overwrites a release', () => {
@@ -155,6 +158,14 @@ function git(cwd: string, ...args: string[]): string {
 describe('the release scripts', () => {
   it('uses bash with pipefail', () => {
     expect(wf.defaults).toEqual({ run: { shell: 'bash' } });
+  });
+
+  it('stops in a repository other than the one zforge takes its releases from', () => {
+    const check = (repository: string): { status: number | null; out: string } => runStep(step(build, 'repository'), temp(), { GITHUB_REPOSITORY: repository });
+    expect(check(ZFORGE_REPO).status).toBe(0);
+    const r = check('o/r');
+    expect(r.status).toBe(1);
+    expect(r.out).toContain(`rename the repository to ${ZFORGE_REPO} first`);
   });
 
   it('stops for a tag on a commit that is not on main', () => {

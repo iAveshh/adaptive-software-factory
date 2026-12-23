@@ -108,7 +108,7 @@ async function into(dir: string, version: string, run: Runner): Promise<string> 
 
 /** `into` a new private folder, which a signal removes until `unhook` or `remove`. */
 async function fetched(version: string, run: Runner): Promise<{ entry: string; unhook(): void; remove(): void }> {
-  if (!VERSION.test(version)) throw new ProjectError('a version is written X.Y.Z, such as 1.2.0');
+  if (!VERSION.test(version)) throw new ProjectError('a version is written X.Y.Z, such as 2.0.1');
   const temp = tempFolder();
   try {
     return { entry: await into(temp.dir, version, run), unhook: temp.unhook, remove: temp.remove };
