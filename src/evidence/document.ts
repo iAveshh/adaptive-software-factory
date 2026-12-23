@@ -130,10 +130,13 @@ export function specTitle(text: string): { title: string; jiraId: string | null 
 const jiraIdRe = (key: string): RegExp => new RegExp(`(?:^|[\\s(,])(${key}-[1-9][0-9]*)(?=$|[\\s),])`, 'g');
 
 /**
- * True when free text (a ticket's title and description) holds a Jira id of project `key`: the rule of the spec title,
- * after everything that is not part of an id (".", ":", "/", "*", ...) is read as a space.
+ * True when free text (a ticket's title and description) holds a Jira id of project `key`, outside HTML comments (an
+ * issue template's example). Lenient on purpose, unlike the spec title rule above: any case, and anything but a letter
+ * or digit may stand next to the id ("_KAN-5_", "feature/KAN-5-login"). A wrong stop is worse than a missed one, since
+ * `evidence write` still refuses a spec title without a proper id.
  */
-export const hasJiraId = (text: string, key: string): boolean => jiraIdRe(key).test(text.replace(/[^A-Za-z0-9_-]+/g, ' '));
+export const hasJiraId = (text: string, key: string): boolean =>
+  new RegExp(`(?<![A-Za-z0-9])${key}-[1-9][0-9]*(?![A-Za-z0-9])`, 'i').test(text.replace(/<!--[\s\S]*?-->/g, ' '));
 
 /**
  * The checker's Jira options for a change: the project key, and for a Jira change (its id is a Jira key of the project)

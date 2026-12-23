@@ -255,7 +255,7 @@ export async function ticketJiraId(argv: string[]): Promise<number> {
   if (hasJiraId(`${s.title}\n${s.body}`, key)) return 0;
   // Factory text and the configured key only: nothing of the ticket goes into the comment.
   const again = typeof v['pr'] === 'string' && v['pr'] !== '' ? 'comment /factory on this pull request' : 'remove the label factory from the issue and add it again';
-  process.stdout.write(`Factory stopped: this project needs a Jira id on every ticket, and this one has none. Add ${key}-<number> to the text of the issue, then ${again}. The agent was not run.\n`);
+  process.stdout.write(`Factory stopped: this project needs a Jira id on every ticket, and this one has none. Add \`${key}-<number>\` to the text of the issue, then ${again}. The agent was not run.\n`);
   return 0;
 }
 

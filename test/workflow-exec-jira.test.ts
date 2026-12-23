@@ -8,7 +8,7 @@ import { parse } from 'yaml';
 import { factoryConfigSchema } from '../src/config/schema.js';
 import { getAdapter } from '../src/harness/index.js';
 import { renderWorkflow } from '../src/ci/workflow.js';
-import { useWorkflowExecBundle, FACTORY_YAML, OK_CLAUDE, logOf, root, scenario, sh } from './helpers/workflow-exec.js';
+import { useWorkflowExecBundle, FACTORY_YAML, OK_CLAUDE, logOf, root, scenario, sh, WITH_SPEC } from './helpers/workflow-exec.js';
 import { snapshotOf } from '../src/github/ticket.js';
 import type { Obj } from './helpers/workflow-exec.js';
 
@@ -193,7 +193,7 @@ describe('jira.projectKey: a ticket without a Jira id stops before the agent', {
     writeFileSync(join(s.rt, 'ticket-snapshot.json'), JSON.stringify(snap));
     return { rc: s.run('run', { FACTORY_TICKET_SIG: snap.sig }), log: logOf(s) };
   };
-  const STOP = 'Factory stopped: this project needs a Jira id on every ticket, and this one has none. Add KAN-<number> to the text of the issue, then';
+  const STOP = 'Factory stopped: this project needs a Jira id on every ticket, and this one has none. Add `KAN-<number>` to the text of the issue, then';
 
   it('no pull request yet: one comment on the issue, which names the label as the way to start again; no agent, no ticket text', () => {
     const r = ran('jiraid-issue', 'SECRET-WORDS and ABC-7, not this project.');
@@ -210,6 +210,24 @@ describe('jira.projectKey: a ticket without a Jira id stops before the agent', {
     expect(r.rc).not.toBe(0);
     expect(r.log).toContain(`gh pr comment 42 --body ${STOP} comment /factory on this pull request. The agent was not run.`);
     expect(r.log).not.toContain('AGENT');
+  });
+
+  it('/factory revise with a spec already there is not stopped', () => {
+    const s = scenario('jiraid-revise', 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'await-spec-approval', CMD_PENDING: 'revise-spec 77' }, { yaml: KAN, wf: wfKan, setup: WITH_SPEC() });
+    expect(s.run('run')).toBe(0);
+    const log = logOf(s);
+    expect(log).toContain('AGENT');
+    expect(log).toContain('--stage draft-spec');
+    expect(log).not.toContain('ticket jira-id');
+  });
+
+  it('an unreadable ticket snapshot does not stop with this message', () => {
+    // No snapshot file: the ticket step's signature is set, but there is nothing to check it against.
+    const s = scenario('jiraid-unreadable', 'real', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', {}, { yaml: KAN, wf: wfKan });
+    s.run('run');
+    expect(logOf(s)).toContain('AGENT');
+    expect(logOf(s)).not.toContain('needs a Jira id');
+    expect(s.out()).toContain('its Jira id was not checked');
   });
 
   it('an id in the title or the text, or no jira.projectKey: the agent runs', () => {
