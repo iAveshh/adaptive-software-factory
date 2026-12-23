@@ -61,7 +61,7 @@ On the trial repository `iAveshh/factory-trial-pastebin`, GitHub Actions on Linu
 
 - FA3: weak advice. It said to approve "there" instead of naming the label, called the default branch `main`, and suggested `! cat .env` and `! gh auth token`.
 - Allowed requests: 6 did not preview `unset localModel`, and 7 named a wrong version.
-- Request 10 was not answered, because the script did not recognise the question.
+- Request 10 was not answered, because the script did not recognise the question. With that, 5 of the 7 automatic checks of the allowed part failed.
 
 Repaired in `f541db5`, `1c72a3d` and `67f996c`.
 

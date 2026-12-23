@@ -196,7 +196,7 @@ Changing repository settings is blocked from the cloud sessions, so the real `se
 
 ## 8. Reviews of this document
 
-Two separate Opus 5.6 agents checked it against the code on 2026-12-21. Both answered CONCERNS; their points are worked in. The second check's fixes were not checked a third time. Batch 5 (2026-12-23, merged as factory PR 45): the assistant's limits were checked with the real Claude Code 2.1.356 on Linux against a stand-in for the model (`acceptance/assistant.md`). Not tested yet: the assistant with a real model, an install from a real GitHub release, the attestation check, and anything here on real GitHub.
+Two separate Opus 5.6 agents checked it against the code on 2026-12-21. Both answered CONCERNS; their points are worked in. The second check's fixes were not checked a third time. Batch 5 (2026-12-23, merged as factory PR 45): the assistant's limits were checked with the real Claude Code 2.1.356 on Linux against a stand-in for the model (`acceptance/assistant.md`). Seen on real GitHub since then, on 2026-12-23: the assistant with a real model (licence sign-in, Linux; the same file) and rows of `acceptance/front-door.md`, among them the first release and its proof of origin. Both files say what is still open.
 
 ## 9. Left to the builder
 
