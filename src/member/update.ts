@@ -348,7 +348,9 @@ export async function update(argv: string[], cwd: string, run: FullRunner, deps:
     o.wrote = (manifest as { thirdParty?: unknown }).thirdParty;
     const target = await targetVersion(v.version, from, run);
     if (compareVersions(from, target) > 0 && v['allow-older'] !== true) {
-      throw new ProjectError(`${p.repo} has factory ${from}, which is newer than ${target}, so nothing was changed: add --allow-older to go back to ${target}`);
+      // Without --version, say where the target is from: a model took it for the version of the member's `factory`.
+      const is = v.version === undefined ? `the newest release is ${target}, and ${p.repo} already has the newer ${from}` : `${p.repo} has factory ${from}, which is newer than ${target}`;
+      throw new ProjectError(`${is}, so nothing was changed: add --allow-older to go back to ${target}`);
     }
     // Only that version can compare the files, so yours asks for no download to say so. --replace and --owner ask it to write.
     if (from === target && target !== FACTORY_VERSION && o.replace.length === 0 && o.owner === undefined) {

@@ -952,6 +952,12 @@ writeFileSync(process.env.RECORD, JSON.stringify({ argv: process.argv.slice(2), 
     expect(s.posted().body).toContain(`**This goes back to an older version of the factory.**`);
   });
 
+  it('without --version, a project that is newer than the newest release: says which is which', async () => {
+    const s = scene(older('1.1.0'), newer);
+    s.mode({ list: listed(FACTORY_VERSION) });
+    refused(s, await update(s), 1, new RegExp(`the newest release is ${FACTORY_VERSION}, and o/r already has the newer 1\\.10\\.0, so nothing was changed: add --allow-older to go back to ${FACTORY_VERSION}`));
+  });
+
   it('never goes below the first version that has update', async () => {
     const s = scene(older('1.2.0'), newer);
     refused(s, await update(s, ['--version', '1.1.0', '--allow-older']), 1, /factory 1\.1\.0 has no `factory update`: the oldest you can update to is 1\.2\.0/);

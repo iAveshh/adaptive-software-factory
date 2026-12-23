@@ -10,9 +10,10 @@ From version 1.4.0, not released yet. `factory [--repo <owner>/<name>] [--model 
 
 - `--repo <owner>/<name>`: must be the repository of `origin`. A fork is used only when named. `--model <model>`: the model, also with `[1m]` at its end; your own Claude Code settings are not loaded.
 - What it can do, cannot do and can read: [docs/onboarding.md](onboarding.md#ask-the-assistant). A pull request is opened only after a question that names the change, and a person merges it.
+- Do not run commands with `!` in it: they run without the limits, and what they print goes to the model.
 - To go on later, run `factory` again, not `claude --resume`, which has none of the limits.
 
-It exits with Claude Code's exit code; 1 when it cannot start, 2 for wrong use. It was not run with a real model or on real GitHub.
+It exits with Claude Code's exit code; 1 when it cannot start, 2 for wrong use. It was run with a real model on real GitHub with a licence sign-in on Linux, not with an API key or on Windows ([`acceptance/assistant.md`](../acceptance/assistant.md)).
 
 ## `factory setup` (the member's program only)
 `factory setup [--repo <owner>/<name>] [--client <name>] [--test <command>] [--install <command|none>] [--build <command|none>] [--agents <key|licence|local>] [--deploy <command|none>] [--environment <name>] [--deploy-approval <environment|label>] [--deploy-secret <NAME>]... [--owner <@owner>] [--reviewer <login>]... [--high-risk <path|none>]... [--yes] [--yes-github] [--dry-run]` sets the factory up in a project. It reads the project in a clean clone of the default branch and GitHub with your `gh`, asks, writes the factory's files into the clone and checks them, lists the GitHub changes, asks before it makes them and opens one pull request on `factory-setup/install`. Your checkout is not changed and nothing is merged. On a project that has the factory already it asks nothing about the project: it makes the GitHub settings that are still missing and then the branch rule; `factory.yaml` is never changed, and the flags about the project are named as ignored. It only adds: what is there and differs is named with a link. Without the package, run it as `node <factory folder>/dist/factory-member.mjs setup`.
