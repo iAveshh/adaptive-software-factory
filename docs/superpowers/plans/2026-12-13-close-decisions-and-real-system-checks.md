@@ -31,7 +31,7 @@ Steps:
 
 The owner asked for this on 2026-12-22: once the other work is closed, create a new factory repository, rename the factory to **zenith-forge**, and rename every bot and tag to match. Nothing is created or renamed before that.
 
-**State (2026-12-23):** the owner chose to plan it now. Design: `docs/superpowers/specs/2026-12-23-zenith-forge-rename-design.md`; plan: `docs/superpowers/plans/2026-12-23-zenith-forge-rename.md`. Both wait for the owner's answers and approval; nothing is renamed. Where they and this section differ, they are newer: the names were read again at 9cb54ed, versions 1.3.0 and 1.4.0 are published from the present repository, the move of installed projects is a one-time script instead of a bridge release, and the six questions below became four (visibility is part of the first; "tag" is read as in the design, section 3).
+**State (2026-12-23):** the owner chose to plan it now. Design: `docs/superpowers/specs/2026-12-23-zenith-forge-rename-design.md`; plan: `docs/superpowers/plans/2026-12-23-zenith-forge-rename.md`. The owner answered the questions the same day (rename the present repository, no new one; rename the three trial and bench repositories in use; first version 2.0.0; no support for the old names) and approved the start. Nothing is renamed yet. Where they and this section differ, they are newer: the names were read again at 9cb54ed, versions 1.3.0 and 1.4.0 are published from the present repository, the move of installed projects is a one-time script instead of a bridge release, and the six questions below became four (visibility is part of the first; "tag" is read as in the design, section 3).
 
 **When it starts:** the other open work in this plan and the handoff is closed, no factory pull request is open, and no change is running on an installed repository. These do not hold it up: the docs update (it comes after), the "before a first client" list, Phases 2 and 3, and items the owner put off (real cloud accounts) or parked. That is our reading; confirm it at the start.
 
@@ -81,7 +81,7 @@ The table applies that rule. Take the list again from the code when the work sta
 
 ### Steps
 
-- [ ] **Step 1:** Settle the questions below with the owner; list the names again from the code (done 2026-12-23); write a design and a plan of its own (written 2026-12-23, not approved yet).
+- [ ] **Step 1:** Settle the questions below with the owner; list the names again from the code (done 2026-12-23); write a design and a plan of its own (written, answered and approved 2026-12-23).
 - [ ] **Step 2 (owner):** Create the new repository, and set what does not come with the code: access for the Claude app, Actions settings, branch rule on `main`, the `v*` tag rule and immutable releases, secrets, labels. Scan the history for secrets before anything is public.
 - [ ] **Step 3:** Rename in the code, tests first, with one constant for the name where the code allows it, and a test that fails when an old name comes back outside the history files.
 - [ ] **Step 4:** Build the move for installed projects (old files, blocks and hooks out, new ones in, settings kept) and test it on a copy of a trial repository.

@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-23-zenith-forge-rename-design.md`
 
-**Written for the recommended answers.** If the owner answers question 1 with a new repository, Task 5 follows section 5 of the design, "With B or C"; the other tasks stay. Do not start before the owner has answered and approved.
+The owner's four answers are in the design, section 9. The owner approved the start on 2026-12-23; the merge of the rename needs its own yes.
 
 ## Global Constraints
 
@@ -122,8 +122,8 @@
 - [ ] For row Z6: release 2.0.1 with whatever the first rows repaired, by "Make a release" in `docs/onboarding.md`. Its pull request needs the owner's yes, and the owner types the tag line for `v2.0.1`.
 - [ ] Rows Z2 to Z8. Say the cost before Z3 and Z7. Each row gets its run or pull request number, or "not run" and why.
 - [ ] Owner's PC: remove the old package and install the new one. The status app is not in the package: build it from a checkout (`npm ci && npm run bundle`, `docs/status-app.md`) and register it as `zforge-status`. Jira: the display name of the shared account, if one is set, becomes `zforge-bot`.
-- [ ] If question 2 is yes: rename the three repositories, then the project's repository list and the names in the living docs.
-- [ ] Closing pull request, with Task 7: delete `scripts/move-project.mjs`, its test and its fixture; take their exceptions out of `test/old-name.test.ts`, and those for the three repositories if they were renamed. The owner merges.
+- [ ] Owner, last: rename the three repositories in use to `zforge-trial-pastebin`, `zforge-trial-python` and `zforge-bench`, then the project's repository list and the names in the living docs.
+- [ ] Closing pull request, with Task 7: delete `scripts/move-project.mjs`, its test and its fixture; take their exceptions out of `test/old-name.test.ts`, and those for the three renamed repositories. The owner merges.
 
 ### Task 7: Close
 

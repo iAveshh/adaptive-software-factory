@@ -1,6 +1,6 @@
 # Design: the name zenith-forge and its own repository
 
-Written 2026-12-23 against `main` at 9cb54ed. The owner's answers are in section 9. **Nothing is renamed before the owner approves this design.**
+Written 2026-12-23 against `main` at 9cb54ed. The owner's answers are in section 9. The owner approved the start on 2026-12-23. The merge of the rename needs its own yes.
 Plan: `docs/superpowers/plans/2026-12-23-zenith-forge-rename.md`.
 
 ## 1. What the owner asked, and what is decided
