@@ -357,5 +357,5 @@ Built by Claude on a branch from `docs/superpowers/plans/2026-12-23-client-ci-on
 
 1. `ci.enabled` stays the only way the client's CI is read. The `clientCi` key, `factory client-ci read` and their code are removed: the key never changed a run. Cost if wrong: revert the commit.
 2. A `factory.yaml` that still sets `clientCi` is refused, with a message that names `ci.enabled` and `ci.requiredChecks`. Cost if wrong: a project that set it stops after an update until it deletes the key.
-3. The warnings on secrets, `secrets: inherit`, `id-token: write` and self-hosted runners now come with `ci.enabled`, for the client's workflows that name `pull_request`. Cost if wrong: a workflow that runs only on `push` and holds secrets is not warned about.
+3. The warnings on secrets, `secrets: inherit`, `id-token: write` and self-hosted runners now come with `ci.enabled`, for the client's workflows that name `pull_request` or that a push to `factory/*` may start. A called local workflow (`workflow_call` only) is not scanned. Cost if wrong: its `id-token: write` or self-hosted runner is not warned about.
 4. Not ported: the job with no agent for reading checks, the override label, `workflow_run`, and the warning for a check name with no result. Cost if wrong: each can be added to `ci.enabled` on its own.

@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { parse as parseYaml } from 'yaml';
 import { classifyRisk, raiseOnly } from '../risk/tier.js';
 import { humanReviewerRequired, nextStage, requiredGates, type Approval, type RunFacts } from '../gates/gates.js';
 import { filledFromModel, reviewerHarnesses, type FactoryConfig } from '../config/schema.js';
@@ -118,9 +119,51 @@ export function ciProblems(cfg: FactoryConfig): string[] {
   return out;
 }
 
+/** Whether one GitHub branch pattern admits a `factory/<id>` branch; 'maybe' when a simple look cannot tell. */
+function admitsFactory(pattern: string): 'yes' | 'no' | 'maybe' {
+  if (['**', 'factory/**', 'factory/*'].includes(pattern)) return 'yes';
+  // `?` and `+` apply to the character before them, so it is not part of the fixed prefix.
+  const prefix = pattern.split(/[*[]|.[?+]/)[0]!;
+  if (!prefix.startsWith('factory/') && !'factory/'.startsWith(prefix)) return 'no';
+  // Without a `/` or `**` a pattern cannot match the slash in `factory/<id>`.
+  return pattern.includes('/') || pattern.includes('**') ? 'maybe' : 'no';
+}
+
+/** Whether a push to a `factory/*` branch starts the workflow. */
+function pushAdmitsFactory(text: string): 'yes' | 'no' | 'maybe' {
+  let on: unknown;
+  try {
+    on = (parseYaml(text) as { on?: unknown } | null)?.on;
+  } catch {
+    return /^[^#\n]*\bpush\b/m.test(text) ? 'maybe' : 'no';
+  }
+  if (typeof on === 'string') return on === 'push' ? 'yes' : 'no';
+  if (Array.isArray(on)) return on.includes('push') ? 'yes' : 'no';
+  if (typeof on !== 'object' || on === null || !('push' in on)) return 'no';
+  const f = ((on as { push: unknown }).push ?? {}) as Record<string, unknown>;
+  const list = (v: unknown): string[] => (Array.isArray(v) ? v : [v]).map(String);
+  let branch: 'yes' | 'no' | 'maybe' = 'yes';
+  if (f['branches'] !== undefined) {
+    const all = list(f['branches']);
+    const found = all.filter((p) => !p.startsWith('!')).map(admitsFactory);
+    const negated = all.some((p) => p.startsWith('!'));
+    if (found.every((x) => x === 'no')) branch = 'no';
+    else branch = !negated && found.includes('yes') ? 'yes' : 'maybe';
+  } else if (f['branches-ignore'] !== undefined) {
+    const found = list(f['branches-ignore']).map(admitsFactory);
+    if (found.includes('yes')) branch = 'no';
+    else if (found.includes('maybe')) branch = 'maybe';
+  } else if (f['tags'] !== undefined || f['tags-ignore'] !== undefined) {
+    return 'no';
+  }
+  // The documented empty commit changes no file: a path filter is not judged here.
+  if (branch !== 'no' && (f['paths'] !== undefined || f['paths-ignore'] !== undefined)) return 'maybe';
+  return branch;
+}
+
 /**
  * Warnings (never errors) when `ci.enabled`, each its own sentence naming the file: a workflow of the client's (not the
- * factory's own) whose text names `pull_request` uses a secret other than GITHUB_TOKEN (`secrets.X`, `secrets['X']`,
+ * factory's own) whose text names `pull_request`, or that a push to `factory/*` may start, uses a secret other than GITHUB_TOKEN (`secrets.X`, `secrets['X']`,
  * `toJSON(secrets)`), `secrets: inherit`, `id-token: write`, or a self-hosted runner. The client's CI runs agent-written
  * code once a person starts it, with whatever that CI can reach. A text search cannot tell where a secret is defined
  * (repository, environment or organisation level), nor what a reusable workflow from another repository uses.
@@ -129,9 +172,11 @@ export function ciSecretWarnings(cfg: FactoryConfig, workflows: readonly { name:
   if (!cfg.ci.enabled) return [];
   const out: string[] = [];
   const limit = 'A text search cannot tell where a secret is defined (repository, environment or organisation level), or what a reusable workflow from another repository uses.';
-  const runs = 'once a person starts the client\'s CI, agent-written code runs there with it';
   for (const { name: w, text } of workflows) {
-    if (FACTORY_WORKFLOW_FILES.includes(w) || !/^[^#\n]*\bpull_request(_target)?\b/m.test(text)) continue;
+    if (FACTORY_WORKFLOW_FILES.includes(w)) continue;
+    const push = /^[^#\n]*\bpull_request(_target)?\b/m.test(text) ? 'yes' : pushAdmitsFactory(text);
+    if (push === 'no') continue;
+    const runs = `once a person starts the client's CI, agent-written code runs there with it${push === 'maybe' ? ' (if its push filter admits factory/*)' : ''}`;
     const found = [
       ...[...text.matchAll(/secrets\.([A-Za-z_][A-Za-z0-9_]*)/g)].map((m) => m[1]!),
       ...[...text.matchAll(/secrets\[\s*(['"])([^'"\]]+)\1\s*\]/g)].map((m) => m[2]!),

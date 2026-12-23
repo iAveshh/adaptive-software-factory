@@ -80,8 +80,55 @@ describe('validate-config: secrets in the client\'s workflows (ci.enabled)', () 
   it('says nothing with ci off, for a workflow with no pull_request trigger, or for the factory\'s own files', () => {
     const body = 'k: ${{ secrets.X }}\n';
     expect(ciSecretWarnings(mk(), wf(body))).toEqual([]);
-    expect(ciSecretWarnings(on(), [{ name: 'release.yml', text: `on: push\n# pull_request\n${body}` }])).toEqual([]);
+    expect(ciSecretWarnings(on(), [{ name: 'release.yml', text: `on: workflow_call\n# pull_request\n${body}` }])).toEqual([]);
     expect(ciSecretWarnings(on(), [...wf(body, 'factory.yml'), ...wf(body, 'factory.yaml')])).toEqual([]);
+  });
+});
+
+describe('validate-config: push workflows with secrets (ci.enabled)', () => {
+  const on = (): FactoryConfig => mk({ ci: { enabled: true } });
+  const warnings = (trigger: string): string[] => ciSecretWarnings(on(), [{ name: 'release.yml', text: `${trigger}\njobs: {}\nk: \${{ secrets.X }}\n` }]);
+  const push = (filter: string): string => `on:\n  push:\n    ${filter}`;
+  it.each([
+    'on: push',
+    'on: [push, workflow_dispatch]',
+    'on:\n  push:',
+    push("branches: ['**']"),
+    push("branches: ['factory/**']"),
+    push("branches: [main, 'factory/*']"),
+    push('branches-ignore: [main]'),
+    push("branches: ['**']\n    tags: ['v*']"),
+  ])('warns without a condition: %j', (t) => {
+    const w = warnings(t);
+    expect(w).toHaveLength(1);
+    expect(w[0]).toContain('release.yml uses secrets (X)');
+    expect(w[0]).not.toContain('if its push filter');
+  });
+  it.each([
+    push('branches: [main]'),
+    push("branches: [main, 'releases/**', 'v*', '*', 'mai?n']"),
+    push("branches: [main, '!main']"),
+    push("branches-ignore: ['factory/**']"),
+    push("branches-ignore: ['**']"),
+    push("tags: ['v*']"),
+    push("tags-ignore: ['v*']"),
+    'on: workflow_dispatch',
+    'on: workflow_call',
+  ])('is quiet: %j', (t) => {
+    expect(warnings(t)).toEqual([]);
+  });
+  it.each([
+    push("branches: ['f*/**']"),
+    push('branches: [factory/issue-1]'),
+    push("branches: ['**', '!factory/**']"),
+    push("branches-ignore: ['fact*/**']"),
+    push("paths: ['src/**']"),
+    push("branches: ['**']\n    paths-ignore: ['docs/**']"),
+    'on: push\n  : [broken',
+  ])('warns with a condition when the filter cannot be judged: %j', (t) => {
+    const w = warnings(t);
+    expect(w).toHaveLength(1);
+    expect(w[0]).toContain('if its push filter admits factory/*');
   });
 });
 
