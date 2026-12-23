@@ -1159,6 +1159,9 @@ describe('the paused comment (await-ai-review-help)', () => {
     expect(pausedComment(rec(), {}, CODE)).toContain('the same findings stayed open without progress');
     const noop = { ...rec(), fixNoop: { codeSig: CODE, at: 't' } };
     expect(pausedComment(noop, {}, CODE)).toContain('the builder\'s last fix run changed no code and replied to nothing');
+    const lost = pausedComment({ ...rec(), fixNoop: { codeSig: CODE, at: 't', lost: true } }, {}, CODE);
+    expect(lost).toContain('committed changes that did not reach the branch');
+    expect(lost).not.toContain('changed no code');
     expect(pausedComment(noop, {}, 'b'.repeat(64))).toContain('the same findings stayed open without progress');
   });
 

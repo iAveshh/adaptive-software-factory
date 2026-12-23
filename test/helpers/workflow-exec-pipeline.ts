@@ -228,7 +228,9 @@ if (a[0] === 'pr' && a[1] === 'list') out(S.pr ? String(S.pr) + '\\n' : '');
 // The title and body the workflow sets (gh pr create or gh pr edit with --title).
 if (a[0] === 'pr' && (a[1] === 'create' || a[1] === 'edit') && a.includes('--title')) { S.prTitle = flag('--title'); S.prBody = a.includes('--body-file') ? fs.readFileSync(flag('--body-file'), 'utf8') : flag('--body'); save(); }
 if (a[0] === 'pr' && a[1] === 'create') { S.pr = 5; S.prCreatedBy = 'workflow'; save(); out('https://github.com/o/r/pull/5\\n'); }
-if (a[0] === 'pr' && a[1] === 'diff') out(cp.execFileSync('git', ['--git-dir=' + process.env.ORIGIN_PATH, 'diff', '--name-only', 'main...factory/issue-1'], { encoding: 'utf8' }));
+// A git read of the remote, without the caller's GIT_ variables (they point at the workspace's refs and objects).
+const bare = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
+if (a[0] === 'pr' && a[1] === 'diff') out(cp.execFileSync('git', ['--git-dir=' + process.env.ORIGIN_PATH, 'diff', '--name-only', 'main...factory/issue-1'], { encoding: 'utf8', env: bare() }));
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('--jq .labels[].name')) { if (process.env.GH_FAIL_LABEL_NAMES) process.exit(1); out(S.prLabels.map((n) => n + '\\n').join('')); }
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json labels')) out({ labels: S.prLabels.map((name) => ({ name })) });
 if (a[0] === 'issue' && a[1] === 'view' && k.includes('--json labels')) out({ labels: S.issueLabels.map((name) => ({ name })) });
@@ -303,6 +305,14 @@ const cks = (sha) => {
 if (a[0] === 'api' && /^repos\\/o\\/r\\/commits\\/[0-9a-f]{40}\\/check-runs/.test(a[1])) {
   // The reads that count for checkFlip are those of the tip's check runs.
   if (a[1].split('/')[4] === tipSha()) { S.checkReads = (S.checkReads || 0) + 1; save(); }
+  // S.emptyAtRead: at that read a person pushes an empty commit, whose checks are S.emptyChecks.
+  if (a[1].split('/')[4] === tipSha() && S.emptyAtRead !== undefined && S.checkReads >= S.emptyAtRead && !S.emptied) {
+    const g = (...x) => cp.execFileSync('git', ['--git-dir=' + process.env.ORIGIN_PATH, ...x], { encoding: 'utf8', env: { ...bare(), GIT_AUTHOR_NAME: 'human', GIT_AUTHOR_EMAIL: 'h@h', GIT_COMMITTER_NAME: 'human', GIT_COMMITTER_EMAIL: 'h@h' } }).trim();
+    const old = tipSha();
+    const c = g('commit-tree', old + '^{tree}', '-p', old, '-m', 'start CI');
+    g('update-ref', 'refs/heads/factory/issue-1', c, old);
+    S.emptied = c; S.checks = S.checks || {}; S.checks[c] = S.emptyChecks; save();
+  }
   const flip = S.checkFlip !== undefined && (S.checkReads || 0) > S.checkFlip;
   const runs = cks(a[1].split('/')[4]).filter((e) => e.kind === 'run').map((e, i) => {
     const pending = (e.status || 'completed') !== 'completed' && !flip;
@@ -419,12 +429,19 @@ case "$FACTORY_STAGE" in
     n="$(ls "$LOG".aifix-* 2> /dev/null | wc -l)"
     if [ -f factory-work/ci-results.md ]; then cp factory-work/ci-results.md "$LOG.ciresults-$n"; fi
     echo "$n" > "$LOG.aifix-$n"
+    # AGENT_RACE: a person pushes to the branch while the fix runs (the shell words that make their commit).
+    if [ -n "\${AGENT_RACE:-}" ]; then
+      R="$(mktemp -d)/racer"
+      git clone -q -b "factory/$ID" "$(dirname "$LOG")/origin.git" "$R"
+      (cd "$R" && git config user.email h@h && git config user.name human && eval "$AGENT_RACE" && git push -q origin HEAD)
+    fi
     if [ -n "\${AGENT_FIX_CODE:-}" ]; then
       echo "module.exports = 10 + $n;" > src/feature.js
       npm test > /dev/null
       git add src/feature.js
       git commit -qm "fix: failed checks ($n)"
-      git push -q origin HEAD
+      # A refused push does not end a real agent's run.
+      git push -q origin HEAD || true
     fi
     ;;
   deploy)

@@ -452,6 +452,8 @@ export async function pendingCommand(gh: CommandClient, o: { pr: number; issue: 
  */
 export async function commandDone(gh: Pick<CommandClient, 'issueComments' | 'comment' | 'replyToReviewComment' | 'listReviewComments'>, o: {
   pr: number; kind: 'revise-spec' | 'revise-plan' | 'fix'; id: number; commit: string; changed: boolean; threads: { finding: string; comment: number }[];
+  /** The run's commits never reached the branch (its push was refused). */
+  lost?: boolean;
   /** B1: the run of a claimed command failed; a claimed command never runs again by itself. */
   failed?: boolean;
 }): Promise<number> {
@@ -476,7 +478,8 @@ export async function commandDone(gh: Pick<CommandClient, 'issueComments' | 'com
   let n = 0;
   for (const t of o.threads) {
     if (!Number.isSafeInteger(t.comment) || t.comment <= 0 || replied.has(t.comment)) continue;
-    const what = o.changed ? `the commit that followed it is ${o.commit}` : `it changed no code (commit ${o.commit} records the run)`;
+    const what = o.lost === true ? `its commits did not reach the branch (commit ${o.commit} records the run)`
+      : o.changed ? `the commit that followed it is ${o.commit}` : `it changed no code (commit ${o.commit} records the run)`;
     await gh.replyToReviewComment(o.pr, t.comment, `${marker}\nFactory: this thread went to the fix run of \`/factory fix\` (comment ${o.id}) as ${/^h[0-9]{1,3}$/.test(t.finding) ? t.finding : 'a finding'}; ${what}. The factory does not resolve threads: resolve it when the change answers it.`);
     n++;
   }
