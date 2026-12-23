@@ -129,7 +129,7 @@ export async function postGate(gh: GateClient, g: GateInput, warn: (m: string) =
       author = (await twice(() => gh.prAuthor(g.pr))).toLowerCase();
     } catch {
       warn('the pull request author could not be read; nobody is asked for a review');
-      return `\nThe zforge could not ask ${valid(g.requesters).join(', ')} for a review (the pull request could not be read): ask by hand.`;
+      return `\nzforge could not ask ${valid(g.requesters).join(', ')} for a review (the pull request could not be read): ask by hand.`;
     }
     // Never the pull request's author (M10): GitHub refuses it, and a local run opens the pull request as the member.
     const who = valid(g.requesters).filter((l) => l.toLowerCase() !== author);
@@ -139,7 +139,7 @@ export async function postGate(gh: GateClient, g: GateInput, warn: (m: string) =
       return '';
     } catch {
       warn('could not request a review from the requester');
-      return `\nThe zforge could not request a review from ${who.join(', ')}: ask by hand.`;
+      return `\nzforge could not request a review from ${who.join(', ')}: ask by hand.`;
     }
   };
   switch (g.kind) {
@@ -161,7 +161,7 @@ export async function postGate(gh: GateClient, g: GateInput, warn: (m: string) =
         : g.stage === 'await-deploy-approval' ? 'It is ready for review; the deploy waits for its approval (see the comment that follows).'
           : g.stage === 'done' && g.deployed !== undefined
             ? `It is ready for review and merge. The deployed code is older: commit ${g.deployed.slice(0, 12)} was deployed, and the code changed after that (a fix, or a merge of the default branch). A change deploys once, so the code verified here is not deployed. If a fix made after the deploy must be deployed, open a follow-up ticket.`
-          : 'Nothing else waits on the zforge: it is ready for review and merge.';
+          : 'Nothing else waits on zforge: it is ready for review and merge.';
       const over = g.overridden === true ? ' The AI review did not approve this code: a person overrode it with the label zforge:ai-review-override (the history of this pull request shows who), so its open findings still stand. They are in its last comment.' : '';
       return post(`${key}\nChange verified (code ${g.code ?? 'unknown'}). ${next}${over}${failed}`);
     }

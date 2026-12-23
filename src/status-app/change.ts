@@ -262,7 +262,7 @@ export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSum
       reviews = reviews.filter((r) => r.state.toUpperCase() !== 'APPROVED' || Date.parse(r.submittedAt ?? '') > greenAt);
     }
   }
-  // As the zforge: an approval counts only on a commit that carries the head's code (no code pushed after it).
+  // As zforge: an approval counts only on a commit that carries the head's code (no code pushed after it).
   facts.reviewApproved = reviewApproved(reviews, cfg.reviewers, currentCodeCommits(commits));
   // As src/cli/facts.ts: every approval older than the workflow's newest revocation comment is stale.
   const revoked = newestMarked(comments, REVOKE_MARKER, WORKFLOW_BOT);

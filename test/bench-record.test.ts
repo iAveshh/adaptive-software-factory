@@ -35,7 +35,7 @@ describe('trialJson', () => {
       grade: { pass: true, hidden: true, seedTests: true, format: null, output: 'long output not recorded here' },
       reviewRounds: 1, integrity: integrityOf(null), wallMs: 5000, reviewer: 'off', network: 'open',
     });
-    expect(Object.keys(j).sort()).toEqual(['cost', 'ended', 'zforgeCommit', 'harnessVersion', 'integrity', 'jobs', 'model', 'network', 'parts', 'pass', 'publicSolution', 'reviewRounds', 'reviewer', 'stage', 'ticket', 'trial', 'turns', 'wallMs']);
+    expect(Object.keys(j).sort()).toEqual(['cost', 'ended', 'harnessVersion', 'integrity', 'jobs', 'model', 'network', 'parts', 'pass', 'publicSolution', 'reviewRounds', 'reviewer', 'stage', 'ticket', 'trial', 'turns', 'wallMs', 'zforgeCommit']);
     expect(j).toMatchObject({ pass: true, parts: { hidden: true, seedTests: true, format: null }, turns: 12, cost: { total: 0.375, perRun: [0.25, 0.125] }, integrity: null, jobs: 4 });
     // A run with no readable cost makes the total unknown, never zero.
     expect(trialJson({ ticket: '1', publicSolution: 'no', trial: 1, zforgeCommit: 'a', model: 'm', harnessVersion: 'h', run: { ...run, resultFiles: [f1, f3] }, grade: null, reviewRounds: null, integrity: null, wallMs: 1, reviewer: 'off', network: 'open' }).cost).toEqual({ total: null, perRun: [0.25, null] });

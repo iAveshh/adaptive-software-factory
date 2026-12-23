@@ -18,8 +18,8 @@ const MOVE = ['scripts/move-project.mjs', 'test/move-project.test.ts', 'test/fix
 
 /** The only places the old name may stand: exact strings, each with its reason. `files` limits a string to those files. */
 const EXCEPTIONS: { text: string; files?: string[]; reason: string }[] = [
-  { text: "join(o.appDir, 'factory.yaml')", files: ['test/bench/review/run-case.ts'], reason: "reads the frozen set's app, which keeps its file name: a changed file changes the set's hash" },
-  { text: 'set/app/factory.yaml', files: ['test/bench/review/run-case.ts', 'test/bench-review-path.test.ts'], reason: "the path of that file in the frozen set" },
+  { text: "APP_CONFIG = 'factory.yaml'", files: ['test/bench/review/run-case.ts'], reason: "the config file of the frozen set's app keeps its name: a changed file changes the set's hash" },
+  { text: 'set/app/factory.yaml', files: ['test/bench/review/run-case.ts', 'test/bench-review-path.test.ts'], reason: 'the path of that file in the frozen set' },
   { text: '2026-12-09-adaptive-software-factory-design.md', reason: 'the name of a history file' },
   { text: '2026-12-09-adaptive-software-factory-phase1.md', reason: 'the name of a history file' },
   ...['npm uninstall -g adaptive-software-factory', 'Its `factory update` does not lead here', 'The old `factory update` does not lead here'].map((text) => ({ text, files: ['README.md', 'CHANGELOG.md'], reason: 'tells people how to leave the old package' })),

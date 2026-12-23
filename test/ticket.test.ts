@@ -388,7 +388,7 @@ describe('gate comments (zforge gate)', async () => {
     r.gh.prAuthor = async () => { reads++; throw new Error('502'); };
     expect(await postGate(r.gh, { kind: 'review-ready', pr: 4, code: 'c'.repeat(64), stage: 'done', requesters: ['amy'] })).toBe('posted');
     expect(reads).toBe(2);
-    expect(r.posted[0]).toContain('\nThe zforge could not ask amy for a review (the pull request could not be read): ask by hand.\n\ncc @amy');
+    expect(r.posted[0]).toContain('\nzforge could not ask amy for a review (the pull request could not be read): ask by hand.\n\ncc @amy');
     expect(await postGate(r.gh, { kind: 'review-ready', pr: 4, code: 'c'.repeat(64), stage: 'done', requesters: ['amy'] })).toBe('skipped');
     // A request that fails once is tried again at once; failing twice, the comment says so.
     const q = fake();

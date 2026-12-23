@@ -868,7 +868,7 @@ describe('a .gitattributes with eol=crlf for zforge files', () => {
     const s = scene(attributes(text));
     const r = await zforge(s, ['set', 'stack.testCommand', 'pnpm test']);
     expect(r.code, r.err).toBe(0);
-    expect(changed(s)).toEqual([MANIFEST, WF, 'zforge.yaml']);
+    expect(changed(s)).toEqual([WF, MANIFEST, 'zforge.yaml']);
     for (const f of changed(s)) expect(stored(s, f), f).not.toContain('\r');
     expect(r.err).not.toMatch(/local edits|edited by hand/);
   });

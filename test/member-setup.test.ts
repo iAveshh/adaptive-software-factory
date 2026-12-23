@@ -170,7 +170,7 @@ describe('zforge setup, the first run', () => {
     expect(r.out).not.toMatch(JARGON);
     expect(r.err).toBe('');
 
-    expect(s.branches().sort()).toEqual([BRANCH, 'main']);
+    expect(s.branches().sort()).toEqual(['main', BRANCH]);
     expect(git(s.origin, 'rev-list', '--count', `main..${BRANCH}`)).toBe('1');
     const cfg = parse(s.show(BRANCH, 'zforge.yaml')) as Record<string, any>;
     expect(cfg).toMatchObject({ client: 'r', agents: [{ harness: 'claude-code', auth: 'anthropic-key' }], reviewers: ['octo'], stack: { testCommand: 'npm test', installCommand: 'npm ci', buildCommand: 'npm run build' } });
@@ -512,7 +512,7 @@ describe('zforge setup, run again', () => {
     expect(r.out).toContain('zforge settings set codeHost.defaultBranch main');
     expect(r.out).not.toContain('zforge is set up');
     expect(r.code).toBe(1);
-    expect(s.branches().sort()).toEqual([BRANCH, 'main']);
+    expect(s.branches().sort()).toEqual(['main', BRANCH]);
   });
 
   it('a deploy environment that nobody is named to approve is not finished', async () => {

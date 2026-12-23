@@ -163,7 +163,7 @@ export async function assistant(argv: string[], cwd: string, run: Runner, deps: 
   if (process.env['PATH'] !== undefined) process.env['PATH'] = pathOutside(process.env['PATH'], projectFolder(cwd));
 
   const root = await checkoutRoot(cwd, run);
-  if (root === undefined) throw new ProjectError('the assistant starts in a clone of your project: go to it (a project without the zforge: zforge setup)');
+  if (root === undefined) throw new ProjectError('the assistant starts in a clone of your project: go to it (a project without zforge: zforge setup)');
   let origin: string;
   try {
     origin = await originRepo(root, run);

@@ -4,7 +4,7 @@ Written 2026-12-19 for a new session that knows nothing about this work. It desc
 
 This page is the overview. Where it and a detailed document disagree, trust the code first, then `docs/status.md` and the master plan (`docs/superpowers/plans/2026-12-13-close-decisions-and-real-system-checks.md`, called "the plan" below).
 
-**Contents:** [Short version](#1-the-short-version) · [What we are building](#2-what-we-are-building-and-why) · [How it works](#3-how-a-change-moves-through-the-zforge) · [What is completed](#4-what-is-completed) · [What is proven](#5-what-is-proven-and-how) · [What is pending](#6-what-is-pending) · [Decisions](#7-decisions-already-made) · [Rules for working here](#8-rules-for-working-here) · [Repositories and branches](#9-repositories-and-branches) · [Only on the owner's computer](#10-what-exists-only-on-the-owners-computer) · [Working on the code](#11-working-on-the-code) · [Where to read more](#12-where-to-read-more)
+**Contents:** [Short version](#1-the-short-version) · [What we are building](#2-what-we-are-building-and-why) · [How it works](#3-how-a-change-moves-through-zforge) · [What is completed](#4-what-is-completed) · [What is proven](#5-what-is-proven-and-how) · [What is pending](#6-what-is-pending) · [Decisions](#7-decisions-already-made) · [Rules for working here](#8-rules-for-working-here) · [Repositories and branches](#9-repositories-and-branches) · [Only on the owner's computer](#10-what-exists-only-on-the-owners-computer) · [Working on the code](#11-working-on-the-code) · [Where to read more](#12-where-to-read-more)
 
 ## 1. The short version
 

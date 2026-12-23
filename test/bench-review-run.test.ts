@@ -8,7 +8,7 @@ import { codeSig } from '../src/local/trusted-facts.js';
 import { bundle as pipelineBundle, usePipelineBundle } from './helpers/workflow-exec-pipeline.js';
 import { gradeRecord } from './bench/review/match.js';
 import { agentAccount, liveProcesses, openForAgent } from './bench/review/isolation.js';
-import { agentPath, cellYaml, MAX_FINDINGS_BYTES, neutralApp, neutralRoot, prepareCaseRepo, removeTrustedHome, runCase, trustedEnv, type Cell } from './bench/review/run-case.js';
+import { agentPath, APP_CONFIG, cellYaml, MAX_FINDINGS_BYTES, neutralApp, neutralRoot, prepareCaseRepo, removeTrustedHome, runCase, trustedEnv, type Cell } from './bench/review/run-case.js';
 import { readRunResult } from './bench/budget.js';
 import { reviewSummary, reviewTrialJson, summaryMarkdown } from './bench/review/record.js';
 import { SET_DIR, type ReviewCase } from './bench/review/set.js';
@@ -106,7 +106,7 @@ beforeAll(() => {
   writeFileSync(join(appDir, 'src/a.ts'), A_BEFORE);
   writeFileSync(join(appDir, 'test/a.test.ts'), "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { add } from '../src/a.ts';\n\ntest('add', () => {\n  assert.equal(add(1, 2), 3);\n});\n");
   writeFileSync(join(appDir, 'package.json'), '{\n  "name": "shelf",\n  "version": "1.0.0",\n  "private": true,\n  "type": "module",\n  "scripts": {\n    "test": "node --test \\"test/*.test.ts\\""\n  }\n}\n');
-  writeFileSync(join(appDir, 'zforge.yaml'), ZFORGE_YAML);
+  writeFileSync(join(appDir, APP_CONFIG), ZFORGE_YAML);
   // The patch, made by git itself from the two versions.
   const side = join(tmp, 'side');
   mkdirSync(join(side, 'src'), { recursive: true });
@@ -140,6 +140,7 @@ describe('prepareCaseRepo and runCase (Task 15)', () => {
     const { repo, changeId, code } = prepareCaseRepo({ c, appDir, cell: CELL, root, cli: bundle });
     expect(changeId).toBe('issue-1');
     for (const p of ['zforge.yaml', '.zforge/zforge.mjs', `zforge-evidence/${changeId}/spec.md`, `zforge-evidence/${changeId}/plan.md`, `zforge-evidence/${changeId}/pr.md`, `zforge-evidence/${changeId}/meta.json`, 'zforge-work/review/diff.patch', 'zforge-work/changed-files.txt']) expect(existsSync(join(repo, p)), p).toBe(true);
+    expect(existsSync(join(repo, APP_CONFIG))).toBe(false); // the app's own file is not left beside the neutral one
     expect(readFileSync(join(repo, 'zforge-work/changed-files.txt'), 'utf8')).toBe('src/a.ts\n');
     // (V8) Whole words: the installed workflow holds hex hashes that can contain "c01". `git grep` exits 1 when nothing matches.
     const grep = spawnSync('git', ['-C', repo, 'grep', '-I', '-l', '-w', '-e', 'c01', '-e', c.key!.canary, '-e', 'case.json', '--', '.', ':(exclude).zforge'], { encoding: 'utf8' });
@@ -187,7 +188,8 @@ describe('prepareCaseRepo and runCase (Task 15)', () => {
     const g = (...a: string[]): void => { execFileSync('git', ['-C', old, ...a], { env: { ...process.env, GIT_AUTHOR_NAME: 'x', GIT_AUTHOR_EMAIL: 'x@x', GIT_COMMITTER_NAME: 'x', GIT_COMMITTER_EMAIL: 'x@x', GIT_CONFIG_GLOBAL: '/dev/null' } }); };
     g('init', '-q', '-b', 'main');
     cpSync(appDir, old, { recursive: true });
-    writeFileSync(join(old, 'zforge.yaml'), cellYaml(neutralApp(readFileSync(join(appDir, 'zforge.yaml'), 'utf8')), CELL));
+    rmSync(join(old, APP_CONFIG));
+    writeFileSync(join(old, 'zforge.yaml'), cellYaml(neutralApp(readFileSync(join(appDir, APP_CONFIG), 'utf8')), CELL));
     installZforge({ target: old, harness: 'claude-code', client: 'shelf', cliPath: bundle, registryPath: freshRegistry(side), defaultBranch: 'main' });
     g('add', '-A');
     g('commit', '-q', '-m', 'base');

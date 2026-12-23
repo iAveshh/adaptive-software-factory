@@ -90,7 +90,7 @@ describe('installZforge: fresh repo', () => {
     const m = read(a, '.zforge/MANIFEST.json');
     expect(m).toBe(read(b, '.zforge/MANIFEST.json'));
     const j = JSON.parse(m);
-    expect(Object.keys(j)).toEqual(['cliSha256', 'zforgeVersion', 'files', 'harness', 'pins', 'thirdParty', 'workflowActions', 'writtenPins']);
+    expect(Object.keys(j)).toEqual(['cliSha256', 'files', 'harness', 'pins', 'thirdParty', 'workflowActions', 'writtenPins', 'zforgeVersion']);
     expect(Object.keys(j.files)).toContain('.github/workflows/zforge.yml');
     expect(m).not.toMatch(/\d{4}-\d{2}-\d{2}T/);
   });

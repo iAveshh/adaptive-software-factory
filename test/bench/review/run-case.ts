@@ -28,6 +28,9 @@ import { freshRegistry } from '../../helpers/fresh-fixture.js';
 import { rawFindings, type RawFinding } from './match.js';
 import type { ReviewCase } from './set.js';
 
+/** The config file in the frozen set's app. It keeps its file name: a changed file changes the set's hash. */
+export const APP_CONFIG = 'factory.yaml';
+
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
 export interface Cell { name: string; level: 'low' | 'balanced' | 'max'; model?: string; secondLook?: boolean }
@@ -217,12 +220,13 @@ export function prepareCaseRepo(o: { c: ReviewCase; appDir: string; cell: Cell; 
   const side = mkdtempSync(join(o.root, 'p-')); // the registry and the patch live next to the repository, never in it
   git(repo, ['init', '-q', '-b', 'main']);
   cpSync(o.appDir, repo, { recursive: true });
+  rmSync(join(repo, APP_CONFIG)); // the repository gets it under zforge's own name, made neutral (below)
   // A hard case may bring base code: committed on main with the app, before the change (apply with the runner's own git).
   if (o.c.base !== undefined) {
     writeFileSync(join(side, 'base.patch'), o.c.base);
     git(repo, ['apply', '--whitespace=nowarn', join(side, 'base.patch')]);
   }
-  writeFileSync(join(repo, 'zforge.yaml'), cellYaml(neutralApp(readFileSync(join(o.appDir, 'factory.yaml'), 'utf8')), o.cell));
+  writeFileSync(join(repo, 'zforge.yaml'), cellYaml(neutralApp(readFileSync(join(o.appDir, APP_CONFIG), 'utf8')), o.cell));
   installZforge({ target: repo, harness: 'claude-code', client: 'shelf', cliPath: o.cli, registryPath: freshRegistry(side), defaultBranch: 'main' });
   git(repo, ['add', '-A']);
   git(repo, ['commit', '-q', '-m', 'base']);

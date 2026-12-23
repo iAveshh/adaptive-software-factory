@@ -1499,9 +1499,9 @@ describe('AI review in the workflow', () => {
     // byte for byte those of the commit before.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '69e186c8b6d8743c50d3648d4925563b2ab773fabdb27548d5af6a407134ff0b'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '346090de488089fd1d8ee7884ee0d0a6ea13ae1a46ff19edf22940ef9db0d497'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'd88aaf51153f8931100696c87ffb9f6e650313f206ad853ff53936a275e5eebe'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '9683e8758686c00ce9345c2c0e8d8ba100e689e61ff92e2b11208d29aed25afd'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '028d21c3e613d72e7f3204ef948ab2ed6760ed4c2bc724c022df6903517c5ff8'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '95e4bf9c261a52d5463ed3f4001658692e4ce656dbc4c57b7781c21038b22fa7'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1623,9 +1623,9 @@ describe('AI review in the workflow', () => {
     // byte for byte those of the commit before.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '19fab9dca0a0580aadc2cf81e1bd74bb1d3abe045c24105c2339c11009227fd5'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'a1da7079bd3202dc71f5c9c432f51f1539171e92e3c5e012be4ac87f7060d6a7'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '63cf908a23e961ea317736a213bc60ed892a9083b56a39c8aa5a21586873da97'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '4614dae9dfb47ed926b6cafbd6cf89142f1874d1e929a1b353c56efc98e2dee4'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'a6456f5d7a630f55a1e9df0626fc46d8d255d5b5199394ca08151f441e475451'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'bac72c986db021e0a7ffe28890eb2a65b94f0f0fa3895f6779d247242c444333'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2128,10 +2128,10 @@ describe('off render pin (Batch B, network limits)', () => {
     ['copilot-licence', { ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot'],
   ];
   const PINNED: Record<string, string> = {
-    'anthropic-key': '9d8f68f154a02eaad1ae71661b2d1ff84b5196a26db41a11b385ad0a8669be76',
-    'claude-licence': 'd00de3343496e40c3df67ba735b061bcb0df2c88f7ec8ba5a71526702e2669ae',
-    'openrouter-key': 'b05ce967d81421cc813c284a47358745824b40c5c1bc48ac67680aea85395787',
-    'copilot-licence': '2123822746687330ea43cb7065b7c92f326cff9f55841dd688e8501522efdfbb',
+    'anthropic-key': '375b3c3f152b610ad3db4c5d25ca7420f6841127175e8dc295f7d0345e1ddeb4',
+    'claude-licence': '7645309415c0950782d76c30c2be0908c500d099eecaac30842114118cba7777',
+    'openrouter-key': '22332a555957d34757db55ca4a6da9ba1fbffc418233374f7f86050f2a2929d1',
+    'copilot-licence': 'e83b31d0085b4c96429815fc137e8506fe3e9b7f5e030f3a6b7fe1036997ee75',
   };
   const pinOf = (c: Record<string, unknown>, h: 'claude-code' | 'copilot'): string =>
     createHash('sha256').update(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h)).split(PRELUDE_SHA256).join('PRELUDE')).digest('hex');
@@ -2157,6 +2157,8 @@ describe('off render pin (Batch B, network limits)', () => {
   // browser install's split into install-deps under sudo and the download (the old pins pass with those undone).
   // Re-pinned 2026-12-23 (row R6, PR 158), here and above: only keep_unpushed's comment after it put the fix on top (one
   // post_why line; the old pins pass with that line taken out).
+  // Re-pinned for the name zenith-forge (2.0.0), here and above: with the script's replacements and the bot's new address applied
+  // to the render of the commit before, the only differences are "the" put back (or left out at a line wrap) by hand.
   it('off render, prelude hash aside, is the render before Batch B', () => {
     for (const [name, c, h] of kinds) expect(pinOf(c, h), name).toBe(PINNED[name]);
   });

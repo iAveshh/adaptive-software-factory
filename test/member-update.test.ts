@@ -246,7 +246,7 @@ describe('zforge update, in the version of this program', () => {
     ].join('\n'));
     expect(s.calls()).not.toContain('release download');
     expect(s.calls()).toContain('api -i user');
-    expect(changed(s)).toEqual([MANIFEST, CLI, WF]);
+    expect(changed(s)).toEqual([WF, MANIFEST, CLI]);
     expect(git(s.origin, 'rev-list', '--count', `main..${BRANCH}`)).toBe('1');
     expect(git(s.origin, 'log', '-1', '--format=%an <%ae>', BRANCH)).toBe('Mem Ber <member@example.com>');
     expect(JSON.parse(s.show(BRANCH, MANIFEST))).toMatchObject({ zforgeVersion: ZFORGE_VERSION, owner: '@octo' });
@@ -332,7 +332,7 @@ describe('zforge update, in the version of this program', () => {
     const r = await update(s);
     expect(r.code, r.err).toBe(0);
     expect(r.out).toContain(`o/r has zforge ${ZFORGE_VERSION}, but its files are not the ones yours writes: they are written again.\n`);
-    expect(changed(s)).toEqual([MANIFEST, CLI, WF]);
+    expect(changed(s)).toEqual([WF, MANIFEST, CLI]);
     expect(s.posted().body).toContain(`This writes the files of zforge \`${ZFORGE_VERSION}\` again.`);
     expect(s.posted().body).not.toContain('Needs your attention');
   });
@@ -409,7 +409,7 @@ describe('zforge update, in the version of this program', () => {
     expect(r.err.trim().split('\n')).toHaveLength(1);
   });
 
-  it('a project without the zforge: says so, with the install line', async () => {
+  it('a project without zforge: says so, with the install line', async () => {
     const s = scene((d) => ['zforge.yaml', '.zforge', WF].forEach((f) => rmSync(join(d, f), { recursive: true })));
     refused(s, await update(s), 1, /^zforge is not installed here: o\/r has no zforge on main; run `zforge setup`\n$/);
   });
@@ -614,7 +614,7 @@ describe('zforge update: review fixes', () => {
     const r = await update(s);
     expect(r.code, r.err).toBe(0);
     expect(r.out).toContain(`Your own files, left alone; zforge has files of these names:\n  ${FORM}\n`);
-    expect(s.posted().body).toContain(`## Your own files\n\nThe zforge now has files of these names. Yours are left alone:\n\n- \`${FORM}\``);
+    expect(s.posted().body).toContain(`## Your own files\n\nzforge now has files of these names. Yours are left alone:\n\n- \`${FORM}\``);
     expect(`${r.out}${r.err}${s.posted().body}`).not.toMatch(/edited by hand|--replace|--force/);
     expect(changed(s)).not.toContain(FORM);
   });
@@ -1067,7 +1067,7 @@ describe('zforge update --preview and --expect', () => {
     } finally {
       vi.useRealTimers();
     }
-    expect(s.branches().sort()).toEqual([BRANCH, 'main']);
+    expect(s.branches().sort()).toEqual(['main', BRANCH]);
   });
 
   it.each([

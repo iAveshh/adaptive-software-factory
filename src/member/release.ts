@@ -1,4 +1,4 @@
-// Another version of the zforge: its release is downloaded with the member's gh, checked, unpacked into a private
+// Another version of zforge: its release is downloaded with the member's gh, checked, unpacked into a private
 // temporary folder and started. Nothing of the file is unpacked or started before its sha256 and its GitHub
 // attestation were both right. The sha256 comes from the same release, so the attestation is the proof. The file is
 // read once: what is hashed, attested and unpacked are those bytes.

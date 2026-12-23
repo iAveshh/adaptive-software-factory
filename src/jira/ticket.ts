@@ -94,7 +94,7 @@ export function asIssueInfo(cfg: ZforgeConfig, i: JiraIssue, text: string): Issu
  */
 export async function readJiraTicket(jira: JiraClient, cfg: ZforgeConfig, key: string, permission: (login: string) => Promise<string | null>, warn: (m: string) => void = () => undefined): Promise<JiraTicket> {
   const i = await jira.issue(key);
-  // Not marked for the zforge: nothing more is read, and nothing is written to the ticket (any dispatcher could name it).
+  // Not marked for zforge: nothing more is read, and nothing is written to the ticket (any dispatcher could name it).
   if (!i.labels.includes(ZFORGE_LABEL)) {
     return { issue: null, parent: null, parentKey: null, parts: { issue: null, comments: [], commentsLeft: 0, refs: [] }, snapshot: { ...snapshotOf(asIssueInfo(cfg, i, '')), key }, requesters: [], stop: unmarkedStop(key) };
   }

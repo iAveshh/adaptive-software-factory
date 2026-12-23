@@ -43,7 +43,7 @@ async function first(x: Context): Promise<number> {
   if (!dry) {
     const pull = await openPull(p, BRANCH, x.run);
     if (pull !== undefined) {
-      say(`Pull request #${pull.number} already sets up the zforge: ${pull.url}\nMerge it, then ${finish(x)}.`);
+      say(`Pull request #${pull.number} already sets up zforge: ${pull.url}\nMerge it, then ${finish(x)}.`);
       return 0;
     }
     const sha = await branchHead(x);
@@ -249,7 +249,7 @@ async function again(x: Context): Promise<number> {
     say(`\nNot finished: ${first} as above, then run \`zforge setup\` again.`);
     return 1;
   }
-  say(`\nThe zforge is set up${settings.differs.length + settings.unknown.length > 0 ? ', but look at the points above' : ''}.`);
+  say(`\nzforge is set up${settings.differs.length + settings.unknown.length > 0 ? ', but look at the points above' : ''}.`);
   if (untested(cfg)) say(UNTESTED);
   if (!existsSync(join(p.root, 'zforge.yaml'))) say('Run `git pull` in your clone first: zforge.yaml is on GitHub, not in this folder yet.');
   // zforge records only the files it wrote itself.
@@ -311,7 +311,7 @@ export async function setup(argv: string[], cwd: string, run: FullRunner, deps: 
   const has = async (path: string): Promise<boolean> => await trustedFile(p, path, run) !== undefined;
   const yaml = await has('zforge.yaml');
   const manifest = await has('.zforge/MANIFEST.json');
-  // A file of that name with nothing else of the zforge: setup did not write it, and it is not overwritten.
+  // A file of that name with nothing else of zforge: setup did not write it, and it is not overwritten.
   if (yaml && !manifest && !await has(WORKFLOW) && !await has('.zforge/zforge.mjs')) {
     throw new ProjectError(`${p.repo} has a zforge.yaml on ${p.defaultBranch} that \`zforge setup\` did not write: move it away on ${p.defaultBranch}, then run this again. Nothing was changed`);
   }
