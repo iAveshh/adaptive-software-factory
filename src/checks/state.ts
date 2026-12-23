@@ -33,22 +33,29 @@ export function fromStatus(s: { context: string; state: string; updated_at?: str
   return { name: s.context, result, conclusion: s.state, at: s.updated_at ?? '', source: 'status' };
 }
 
-const BROKE = new Set(['failure', 'cancelled', 'timed_out']);
-
 /**
- * GitHub ends a job `skipped` when a job it `needs` failed, so beside a failed, cancelled or timed-out run of the same check
- * suite a skip is a failure (the API does not say why a job was skipped). It takes the failed run's id, for its annotations.
+ * GitHub ends a job `skipped` when a job it `needs` failed, so beside a failing run (any conclusion but a passing one) of the
+ * same check suite a skip is a failure (the API does not say why a job was skipped). It takes the failed run's id, for its
+ * annotations. Beside a pending run of the suite, and none failing, it is pending.
  */
-function failSkips(reports: readonly CheckReport[]): CheckReport[] {
-  const broken = new Map(reports.filter((r) => r.suiteId !== undefined && BROKE.has(r.conclusion)).map((r) => [r.suiteId, r.checkRunId]));
+function judgeSkips(reports: readonly CheckReport[]): CheckReport[] {
+  const inSuite = (result: CheckResult): Map<number | undefined, number | undefined> =>
+    new Map(reports.filter((r) => r.suiteId !== undefined && r.result === result).map((r) => [r.suiteId, r.checkRunId]));
+  const broken = inSuite('fail');
+  const running = inSuite('pending');
   return reports.map((r) => {
-    if (r.conclusion !== 'skipped' || !broken.has(r.suiteId)) return r;
-    const id = broken.get(r.suiteId);
-    return { ...r, result: 'fail', conclusion: 'skipped after a failure', ...(id !== undefined ? { checkRunId: id } : {}) };
+    if (r.conclusion !== 'skipped') return r;
+    if (broken.has(r.suiteId)) {
+      const id = broken.get(r.suiteId);
+      return { ...r, result: 'fail', conclusion: 'skipped after a failure', ...(id !== undefined ? { checkRunId: id } : {}) };
+    }
+    return running.has(r.suiteId) ? { ...r, result: 'pending', conclusion: 'skipped beside a pending run' } : r;
   });
 }
 
-const RANK: Record<CheckResult, number> = { fail: 2, pending: 1, pass: 0 };
+const RANK: Record<CheckResult, number> = { fail: 3, pending: 2, pass: 1 };
+/** A skip ranks below a real pass, so the worst report of a commit is a skip only when there is nothing else. */
+const rank = (r: CheckReport): number => (r.conclusion === 'skipped' ? 0 : RANK[r.result]);
 
 /** How far ahead of the reading clock a report's date may be (clock skew between GitHub and the runner). */
 export const CLOCK_SKEW_MS = 60_000;
@@ -63,7 +70,7 @@ export const CLOCK_SKEW_MS = 60_000;
 function worstOnCommit(reports: readonly CheckReport[], app: number | undefined, now: Date): CheckReport | undefined {
   const limit = now.getTime() + CLOCK_SKEW_MS;
   const usable = reports.filter((r) => (app === undefined || (r.source === 'check-run' && r.appId === app)) && !(Date.parse(r.at) > limit));
-  const worse = (r: CheckReport, w: CheckReport | undefined): CheckReport => (w === undefined || RANK[r.result] > RANK[w.result] ? r : w);
+  const worse = (r: CheckReport, w: CheckReport | undefined): CheckReport => (w === undefined || rank(r) > rank(w) ? r : w);
   const runs = usable.filter((r) => r.source !== 'status');
   const statuses = usable.filter((r) => r.source === 'status');
   const latestStatus = statuses.reduce<CheckReport | undefined>((best, r) => {
@@ -88,25 +95,31 @@ export interface CiCommitReports extends CiCommit { reports: readonly CheckRepor
  * green run says nothing new about the code. A commit without the marker (a person's, also an empty one) clears a failure
  * as before. The marker is read from the commit message, so a commit the builder agent pushes itself, with no trailer, counts
  * as ordinary. A factory commit's own failure counts, and its pass or pending report counts only when no older commit has a report.
+ * A skip (nothing ran) never clears an older failure either, on any commit: it counts only when no older commit has a report.
  */
 export function ciReport(required: readonly RequiredCheck[] | null, commits: readonly CiCommitReports[], now: Date = new Date()): CiReport {
   if (required === null || required.length === 0) return { state: 'unknown', checks: [] };
-  const read = commits.map((c) => ({ ...c, reports: failSkips(c.reports) }));
+  const read = commits.map((c) => ({ ...c, reports: judgeSkips(c.reports) }));
   const checks: CiCheck[] = required.map((req) => {
     const name = typeof req === 'string' ? req : req.name;
     const app = typeof req === 'string' ? undefined : req.app;
     const make = (c: CiCommitReports, w: CheckReport): CiCheck => ({ name, result: w.result, conclusion: w.conclusion, commit: c.sha, ...(w.checkRunId !== undefined ? { checkRunId: w.checkRunId } : {}) });
     let weak: CiCheck | undefined;
+    let skip: CiCheck | undefined;
     for (const c of read) {
       const w = worstOnCommit(c.reports.filter((r) => r.name === name), app, now);
       if (w === undefined) continue;
+      if (w.conclusion === 'skipped') {
+        skip ??= make(c, w);
+        continue;
+      }
       if (c.factory === true && w.result !== 'fail') {
         weak ??= make(c, w);
         continue;
       }
       return make(c, w);
     }
-    return weak ?? { name, result: 'missing', conclusion: 'missing' };
+    return weak ?? skip ?? { name, result: 'missing', conclusion: 'missing' };
   });
   const has = (r: CiCheck['result']): boolean => checks.some((c) => c.result === r);
   const state: CiState = has('fail') ? 'failed' : has('pending') ? 'pending' : has('missing') ? 'missing' : 'green';

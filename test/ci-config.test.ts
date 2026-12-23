@@ -132,6 +132,28 @@ describe('validate-config: push workflows with secrets (ci.enabled)', () => {
   });
 });
 
+describe('validate-config: other events that run the factory branch\'s code, with secrets (ci.enabled)', () => {
+  const on = (): FactoryConfig => mk({ ci: { enabled: true } });
+  const warnings = (text: string): string[] => ciSecretWarnings(on(), [{ name: 'x.yml', text: `${text}\nk: \${{ secrets.X }}\n` }]);
+  const job = (step: string): string => `jobs:\n  a:\n    steps:\n      - ${step}`;
+  it.each([
+    'on: pull_request_review',
+    'on:\n  pull_request_review_comment:',
+    'on: create',
+    'on: [create]',
+    `on: issue_comment\n${job('run: gh pr checkout ${{ github.event.issue.number }}')}`,
+    `on:\n  issue_comment:\n${job('run: git fetch origin pull/${{ github.event.issue.number }}/head')}`,
+    `on: issue_comment\n${job('uses: actions/checkout@v4\n        with:\n          ref: ${{ steps.pr.outputs.ref }}')}`,
+    `on:\n  workflow_run:\n    workflows: [CI]\n${job('uses: actions/checkout@v4\n        with:\n          ref: ${{ github.event.workflow_run.head_sha }}')}`,
+    `on: workflow_run\n${job('uses: actions/download-artifact@v4')}`,
+  ])('warns: %j', (t) => expect(warnings(t)).toHaveLength(1));
+  it.each([
+    `on: issue_comment\n${job('uses: actions/checkout@v4')}`,
+    `on: workflow_run\n${job('uses: actions/checkout@v4')}`,
+    'on: workflow_dispatch\n# gh pr checkout, create',
+  ])('is quiet on the default branch\'s code: %j', (t) => expect(warnings(t)).toEqual([]));
+});
+
 describe('validate-config: report permissions of the client\'s workflows (ci.enabled)', () => {
   const on = (): FactoryConfig => mk({ ci: { enabled: true } });
   const files = (f: Record<string, string>): { name: string; text: string }[] => Object.entries(f).map(([name, text]) => ({ name, text }));

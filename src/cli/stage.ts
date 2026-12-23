@@ -161,9 +161,29 @@ function pushAdmitsFactory(text: string): 'yes' | 'no' | 'maybe' {
   return branch;
 }
 
+/** A sign that a workflow fetches or takes over the code of a pull request or of the run that started it. */
+const TAKES_HEAD = /gh\s+pr\s+checkout|refs\/pull\/|\bpull\/\$\{\{|head\.(sha|ref)\b|head_(sha|ref|branch|commit)\b|^[^#\n]*\bref\s*:.*\$\{\{|download-artifact/m;
+
+/**
+ * Whether an event other than `pull_request*` and `push` can run the factory branch's code. `create` runs the workflow on
+ * the ref just created (a factory branch, or a tag or branch a person makes from one). `issue_comment` and `workflow_run`
+ * run on the default branch, so only when the text takes the head's code (or, for the latter, its artifacts).
+ */
+function otherEventRunsFactoryCode(text: string): boolean {
+  let on: unknown;
+  try {
+    on = (parseYaml(text) as { on?: unknown } | null)?.on;
+  } catch {
+    on = [...text.matchAll(/^[^#\n]*\b(create|issue_comment|workflow_run)\b/gm)].map((m) => m[1]!);
+  }
+  const events = typeof on === 'string' ? [on] : Array.isArray(on) ? on : Object.keys((on ?? {}) as object);
+  return events.includes('create') || ((events.includes('issue_comment') || events.includes('workflow_run')) && TAKES_HEAD.test(text));
+}
+
 /**
  * Warnings (never errors) when `ci.enabled`, each its own sentence naming the file: a workflow of the client's (not the
- * factory's own) whose text names `pull_request`, or that a push to `factory/*` may start, uses a secret other than GITHUB_TOKEN (`secrets.X`, `secrets['X']`,
+ * factory's own) whose text names `pull_request` (also `_target`, `_review`, `_review_comment`), that another event can start
+ * on the factory branch's code (see above), or that a push to `factory/*` may start, uses a secret other than GITHUB_TOKEN (`secrets.X`, `secrets['X']`,
  * `toJSON(secrets)`), `secrets: inherit`, `id-token: write`, or a self-hosted runner. The client's CI runs agent-written
  * code once a person starts it, with whatever that CI can reach. A text search cannot tell where a secret is defined
  * (repository, environment or organisation level), nor what a reusable workflow from another repository uses.
@@ -174,7 +194,7 @@ export function ciSecretWarnings(cfg: FactoryConfig, workflows: readonly { name:
   const limit = 'A text search cannot tell where a secret is defined (repository, environment or organisation level), or what a reusable workflow from another repository uses.';
   for (const { name: w, text } of workflows) {
     if (FACTORY_WORKFLOW_FILES.includes(w)) continue;
-    const push = /^[^#\n]*\bpull_request(_target)?\b/m.test(text) ? 'yes' : pushAdmitsFactory(text);
+    const push = /^[^#\n]*\bpull_request(_target|_review|_review_comment)?\b/m.test(text) || otherEventRunsFactoryCode(text) ? 'yes' : pushAdmitsFactory(text);
     if (push === 'no') continue;
     const runs = `once a person starts the client's CI, agent-written code runs there with it${push === 'maybe' ? ' (if its push filter admits factory/*)' : ''}`;
     const found = [
