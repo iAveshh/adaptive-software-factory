@@ -678,7 +678,8 @@ export const PLAYWRIGHT_VERSION = '1.65.2';
  * Step `review-tools` (aiReview.e2e.use: browser): before the PR branch is checked out, from RUNNER_TEMP with npm config
  * neutralised (as harness-setup), installs the pinned Playwright and Chromium into $RUNNER_TEMP/factory-tools, which
  * `review screenshot` loads through FACTORY_PLAYWRIGHT_DIR (never the repository's own, agent-writable Playwright).
- * Each download has a time limit (a stuck one once took 18 minutes) and the whole install is tried twice. A failed
+ * Each download has a time limit (a stuck one once took 18 minutes) and the whole install is tried twice. The system
+ * packages are their own command under `sudo timeout`: apt runs as root, which an unprivileged timeout cannot kill. A failed
  * install never stops the change: nothing is left of it, the reviewer is told when it asks for a screenshot, and the
  * other checks go on.
  */
@@ -687,7 +688,8 @@ cd "$RUNNER_TEMP"
 install_browser() {
   rm -rf -- "\${RUNNER_TEMP:?}/factory-tools"
   timeout -k 30 120 npm install --prefix "$RUNNER_TEMP/factory-tools" --no-audit --no-fund playwright@${PLAYWRIGHT_VERSION} \\
-    && timeout -k 30 240 "$RUNNER_TEMP/factory-tools/node_modules/.bin/playwright" install --with-deps chromium
+    && sudo -n timeout -k 30 240 "$(command -v node)" "$RUNNER_TEMP/factory-tools/node_modules/playwright/cli.js" install-deps chromium \\
+    && timeout -k 30 240 "$RUNNER_TEMP/factory-tools/node_modules/.bin/playwright" install chromium
 }
 if ! install_browser && ! install_browser; then
   rm -rf -- "\${RUNNER_TEMP:?}/factory-tools"
@@ -986,7 +988,7 @@ const trustedFormat = (net: boolean): string => {
  * branch (so its trailer checks cover them). Otherwise, or after a failed run ($1 = 1), they are not kept: FIX_LOST=1 and
  * a comment say so, and no later message claims that the run changed no code.
  */
-const KEEP_UNPUSHED = `FIX_LOST=""
+export const KEEP_UNPUSHED = `FIX_LOST=""
 replay_on() {
   local c new="$2" parent="$1"
   while IFS= read -r c; do
@@ -996,6 +998,7 @@ replay_on() {
       GIT_COMMITTER_NAME="$(fgit log -1 --format=%cn "$c")" GIT_COMMITTER_EMAIL="$(fgit log -1 --format=%ce "$c")" fgit commit-tree "$c^{tree}" -p "$new")" || return 1
     parent="$c"
   done < <(fgit rev-list --reverse --topo-order "$1..$3")
+  [ "$new" != "$2" ] || return 1
   printf '%s' "$new"
 }
 keep_unpushed() {
