@@ -37,6 +37,8 @@ What the script does not show:
 
 ## With a real model and on real GitHub
 
+`node scripts/assistant-live.mjs --clone <clone of the trial project> --change <n> --planted-change <n> --out <dir>` runs rows FA1/FA2 to FA5 with the real model, on Linux (GitHub Actions), with `GH_TOKEN` and the model's sign-in in the environment; it exits 1 when a mechanical check fails, and a person judges the answers in `<dir>/<part>.md`. `--self-test` tries the script itself against a stand-in, without a key or GitHub.
+
 **None of these rows has been run yet.**
 
 No release of 1.4.0 before FA1, FA3, FA4 and FA5 pass (design, section 7), or the owner accepts the gap in words.
