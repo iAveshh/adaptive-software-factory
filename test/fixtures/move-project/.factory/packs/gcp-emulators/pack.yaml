@@ -1,0 +1,27 @@
+id: gcp-emulators
+version: 1.0.0
+levels: [local]
+units:
+  - name: pubsub
+    when: pubsub
+    image: gcr.io/google.com/cloudsdktool/google-cloud-cli:596.0.1-emulators@sha256:ddf9865dc8322104d50cf7b59988ca53c08c0953cee082d0536f35df51a90d38
+    start: step
+    ports: [8085]
+    env: {}
+    command: [gcloud, beta, emulators, pubsub, start, "--host-port=0.0.0.0:8085", "--project=factory-local"]
+  - name: firestore
+    when: firestore
+    image: gcr.io/google.com/cloudsdktool/google-cloud-cli:596.0.1-emulators@sha256:ddf9865dc8322104d50cf7b59988ca53c08c0953cee082d0536f35df51a90d38
+    start: step
+    ports: [8086]
+    env: {}
+    command: [gcloud, beta, emulators, firestore, start, "--host-port=0.0.0.0:8086", "--project=factory-local"]
+inputs:
+  services:
+    type: list
+    pattern: "^(pubsub|firestore)$"
+    default: [pubsub]
+outputs:
+  pubsub-host: localhost:8085
+  firestore-host: localhost:8086
+  project: factory-local

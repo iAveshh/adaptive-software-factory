@@ -1,0 +1,7 @@
+id: container
+version: 1.0.0
+levels: [local]
+generic: true
+units: []
+inputs: {}
+outputs: {}
