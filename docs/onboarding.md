@@ -918,16 +918,6 @@ It lists the open `zforge/*` pull requests whose workflow or zforge files are be
 
 Without the package, update with a checkout of zforge, as below.
 
-Pull the zforge repo, `npm run bundle`, and run `install --target <client-repo>` again. Unchanged files are reported as such, managed files are refreshed, and any managed file with local edits (differing from both the last install and the new version) is `skipped` with a warning. Use `--force` to overwrite those. Changes in behaviour to expect when updating an install made before sign-in options and deploy approval (re-install: the CLI and the workflow belong together). The required-reviewers check exists only in the new workflow: an old `zforge.yml` with the new CLI still deploys in `environment` mode without it. So if the install reports `.github/workflows/zforge.yml` as `skipped` (local edits) while it replaces the CLI, merge the new workflow by hand or re-run with `--force` before relying on the check.
-
-- A config that lists the agent's secret (for example `ANTHROPIC_API_KEY`) in `deploy.secrets`, in the old `harness:` form too, now fails `validate-config`, which stops every run. Give the deploy command its own secret under another name.
-- The workflow now refuses to start the agent when its secret is empty.
-- A deploy in the default `environment` mode is now refused unless the environment is confirmed to have required reviewers. A repository whose plan refuses the reviewer rule must set `deploy.approval: label`.
-- Renaming `deploy.environment` (even only its letter case) needs a re-install, or the deploy is refused.
-- Changing `agents`, `harness` or `harnessVersion` needs a re-install, or the agent is not run. The one exception is a Claude Code `model`. A `claude-code` `version` is ignored by the install but is part of this check too. So is the Claude Code version zforge installs. Like the reviewers check, this one exists only in the new workflow.
-
-- Changing `stack.testCommand`, `buildCommand` or `installCommand` needs a re-install, or nothing runs.
-- Specs and pull-request descriptions now follow the documentation standard, and the install adds the ticket form. Changes started before the update keep the old format (no `docStandard` marker). A new change blocks at verify until `pr.md` is well-formed.
-- A change that was open during an update still carries the old `.zforge/` and workflow, which are protected files, so its next run stops. Merge the default branch into its branch first; it is then verified again.
+Pull the zforge repo, `npm run bundle`, and run `install --target <client-repo>` again. Unchanged files are reported as such, managed files are refreshed, and any managed file with local edits (differing from both the last install and the new version) is `skipped` with a warning. Use `--force` to overwrite those.
 
 A re-install needs no pins file (see "Action pins"). Re-review the 180-day registry rule.
