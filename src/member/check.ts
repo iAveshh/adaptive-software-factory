@@ -149,7 +149,7 @@ function fileLines(p: Project, i: Installed, cfg: ZforgeConfig | undefined, own:
   const m = i.manifest;
   const repair = m === undefined ? REINSTALL : zforge('update');
   const gone = (path: string): CheckLine => ({ group: 'Files', mark: 'missing', what: `${path} is not on ${p.defaultBranch}`, fix: repair, stopsRuns: true });
-  if (m === undefined) lines.push({ group: 'Files', mark: 'unknown', what: `${MANIFEST} could not be read, so zforge files were not checked` });
+  if (m === undefined) lines.push({ group: 'Files', mark: 'unknown', what: `${MANIFEST} could not be read, so the zforge files were not checked` });
   for (const path of [WORKFLOW, CLI_PATH]) if (i.files.get(path) === undefined) lines.push(gone(path));
 
   const hash = workflow === undefined ? undefined : /ZFORGE_PRELUDE:\s*["']?([0-9a-f]{64})/.exec(workflow)?.[1];
@@ -298,7 +298,7 @@ function covers(pattern: string, path: string): boolean {
   return new RegExp(`${anchored ? '^' : '(?:^|/)'}${body}${under}$`).test(path);
 }
 
-/** zforge paths with one person as only owner, or with none, in the CODEOWNERS that GitHub reads. */
+/** The zforge paths with one person as only owner, or with none, in the CODEOWNERS that GitHub reads. */
 async function zforgeOwners(read: Read): Promise<{ path: string; one: string[]; none: string[] } | undefined> {
   for (const [at, path] of CODEOWNERS_PATHS.entries()) {
     const text = await read(path);
@@ -361,13 +361,13 @@ async function branchLines(p: Project, run: Runner, gh: GhCliClient, take: () =>
   }
   if (approval.codeOwners === 'unreadable') lines.push(unread('GitHub', `whether a code owner's approval is required on ${b}`, why));
   if (approval.codeOwners === 'yes') {
-    const whose = 'who owns zforge files in CODEOWNERS';
+    const whose = 'who owns the zforge files in CODEOWNERS';
     if (read === undefined) lines.push(unread('GitHub', whose, files));
     else {
       try {
         const owners = await zforgeOwners(read);
-        if (owners !== undefined && owners.none.length > 0) lines.push({ group: 'GitHub', mark: 'warning', what: `${named(owners.none)} ${owners.none.length === 1 ? 'has' : 'have'} no code owner`, fix: `to move zforge block back to the end of ${owners.path}, ${zforge('update')}` });
-        if (owners !== undefined && owners.one.length > 0) lines.push({ group: 'GitHub', mark: 'warning', what: `one code owner cannot approve their own pull request: ${named(owners.one)}`, fix: `add a second owner, or a team, to zforge lines of ${owners.path}` });
+        if (owners !== undefined && owners.none.length > 0) lines.push({ group: 'GitHub', mark: 'warning', what: `${named(owners.none)} ${owners.none.length === 1 ? 'has' : 'have'} no code owner`, fix: `to move the zforge block back to the end of ${owners.path}, ${zforge('update')}` });
+        if (owners !== undefined && owners.one.length > 0) lines.push({ group: 'GitHub', mark: 'warning', what: `one code owner cannot approve their own pull request: ${named(owners.one)}`, fix: `add a second owner, or a team, to the zforge lines of ${owners.path}` });
       } catch {
         lines.push(unread('GitHub', whose, take()));
       }
@@ -410,7 +410,7 @@ async function setupPull(p: Project, run: Runner): Promise<{ number: number; url
   }
 }
 
-/** `repoGiven`: check was given --repo, so zforge commands it names need it too. */
+/** `repoGiven`: check was given --repo, so the zforge commands it names need it too. */
 export async function inspect(p: Project, run: Runner, now: Date, own: string | null = ownCliHash(), repoGiven = false): Promise<{ lines: CheckLine[]; projectVersion: string | null }> {
   const zforge: Command = (rest) => `zforge ${rest}${repoGiven ? ` --repo ${p.repo}` : ''}`;
   const watch = watched(run);

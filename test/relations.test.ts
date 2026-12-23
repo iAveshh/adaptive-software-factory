@@ -76,7 +76,7 @@ describe('relations (item 5)', () => {
     expect(blockedStop(done)).toBeNull();
   });
 
-  it('zforge label on an issue with open parts in this repository is refused; all parts closed: an ordinary ticket', async () => {
+  it('the zforge label on an issue with open parts in this repository is refused; all parts closed: an ordinary ticket', async () => {
     const parent = await readRelations(fake({ own: [iss(60, 'a'), iss(61, 'b', { state: 'closed' }), iss(62, 'c', { sameRepo: false })], parts: null }), 59, null, 'o/r');
     expect(partsStop(parent)).toContain('this ticket has 1 open sub-issue: it is a feature split into parts. Label the parts with zforge');
     const closed = await readRelations(fake({ own: [iss(61, 'b', { state: 'closed' })], parts: null }), 59, null, 'o/r');

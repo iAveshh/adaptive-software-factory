@@ -223,7 +223,7 @@ describe('zforge settings set', () => {
     expect(manifest.zforgeVersion).toBe(ZFORGE_VERSION);
     expect(manifest.cliSha256).toBe(JSON.parse(s.show('main', MANIFEST)).cliSha256);
     expect(s.posted().body.split('\n')[0]).toBe('**This can lower a protection:** `stack.testCommand`');
-    expect(s.posted().body).toContain(`The workflow and zforge files were written again with zforge ${ZFORGE_VERSION}. Files in this pull request: \`zforge.yaml\`, `);
+    expect(s.posted().body).toContain(`The workflow and the zforge files were written again with zforge ${ZFORGE_VERSION}. Files in this pull request: \`zforge.yaml\`, `);
     expect(s.posted().body).toContain('Zforge changes are open: after you merge this, run `zforge update --open-changes` to bring them up to date.');
     expect(s.calls()).toContain('api -i user');
   });

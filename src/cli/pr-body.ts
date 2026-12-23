@@ -143,7 +143,7 @@ function withoutJiraLead(title: string, key: string): string {
   return out === '' ? title : withoutJira(out, key);
 }
 
-/** The heading of zforge block: pr.md text that names it is altered, so only zforge's block carries it. */
+/** The heading of the zforge block: pr.md text that names it is altered, so only zforge's block carries it. */
 const BLOCK_HEADING = 'Zforge facts (measured by zforge)';
 
 /**
@@ -156,7 +156,7 @@ export const defang = (s: string): string =>
     .replace(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b/gi, (m) => `${m[0]}\u200b${m.slice(1)}`)
     .replace(/&(?=num;|commat;|#0*(?:35|64)(?![0-9])|#x0*(?:23|40)(?![0-9a-f]))/gi, '&amp;')
     .replace(/</g, '&lt;')
-    .replace(/Zforge facts \(measured by zforge\)/gi, (m) => `${m.slice(0, 13)}\u200b${m.slice(13)}`);
+    .replace(/Zforge facts \(measured by zforge\)/gi, (m) => `${m.slice(0, 12)}\u200b${m.slice(12)}`);
 
 /** The fence that closes a code block still open at the end of `text` (with a leading newline), or ''. */
 function closer(text: string): string {

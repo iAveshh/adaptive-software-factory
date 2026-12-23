@@ -51,7 +51,7 @@ exit "$rc"
       rmSync(dir, { recursive: true, force: true });
     }
   };
-  const REFUSED = '::error::the trusted copy of zforge CLI or its config changed after it was made; the command was not run';
+  const REFUSED = '::error::the trusted copy of the zforge CLI or its config changed after it was made; the command was not run';
   const PLANT = 'rm -f "$d/zforge-trusted.mjs"; echo "console.log(\'planted\')" > "$d/zforge-trusted.mjs"';
 
   it('an unchanged copy runs', () => {
@@ -115,7 +115,7 @@ describe('the loop takes a new copy after the repository\'s tests and install ra
     const s = baseline('tc-baseline-unreadable');
     expect(s.run('run', {}, unreadable)).not.toBe(0);
     const log = logOf(s.log);
-    expect(log).toContain('Zforge stopped: after the baseline tests the trusted copy of zforge CLI could not be made again');
+    expect(log).toContain('Zforge stopped: after the baseline tests the trusted copy of the zforge CLI could not be made again');
     expect(log).not.toContain('AGENT-LAUNCHED');
     expect(log).not.toContain('HIJACKED');
   });

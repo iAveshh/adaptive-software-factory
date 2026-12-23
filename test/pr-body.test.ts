@@ -71,7 +71,7 @@ describe('buildPrText', () => {
     expect(r.body).toContain('Tier: medium');
     expect(r.body).toContain('Evidence: zforge-evidence/issue-19/');
     expect(r.body).not.toContain('Jira:');
-    // zforge block comes first: nothing in pr.md can hide it.
+    // The zforge block comes first: nothing in pr.md can hide it.
     expect(r.body.startsWith('### Zforge facts (measured by zforge)\nCloses #19\n')).toBe(true);
     expect(r.body.indexOf('Evidence: zforge-evidence/issue-19/\n\n---\n\n## Why')).toBeGreaterThan(0);
   });
@@ -158,7 +158,7 @@ describe('buildPrText', () => {
     // The measured facts survive the cut.
     expect(r.body).toContain('Closes #19');
     expect(r.body).toContain('Evidence: zforge-evidence/issue-19/');
-    // An unclosed code fence is closed before zforge block.
+    // An unclosed code fence is closed before the zforge block.
     const fenced = buildPrText({ id: ID, evidenceDir: folder({ 'pr.md': PR.replace('## Out of scope\nNone', '## Out of scope\nNone\n```ts\nx') }), numstat: NUMSTAT, config: mk(), secrets: [] });
     expect(fenced.body).toMatch(/x\n```\n$/);
   });
@@ -167,10 +167,10 @@ describe('buildPrText', () => {
 describe('pr.md cannot steer what the pull request does or hide the measured facts', () => {
   const build = (why: string, title = '# Show sizes of 1 TB and more in TB') =>
     buildPrText({ id: ID, evidenceDir: folder({ 'pr.md': PR.replace('Users asked for it.', why).replace('# Show sizes of 1 TB and more in TB', title) }), numstat: NUMSTAT, config: mk(), secrets: [] });
-  /** The pr.md part of a body: everything before zforge block. */
+  /** The pr.md part of a body: everything before the zforge block. */
   const prPart = (body: string): string => body.slice(body.indexOf('\n\n---\n\n') + 7).replace(/\n$/, '');
 
-  it('closing keywords are neutralised whatever follows them, zforge block still closes', () => {
+  it('closing keywords are neutralised whatever follows them, the zforge block still closes', () => {
     const r = build('Fixes [x](https://github.com/o/r/issues/5), Closes&nbsp;https://github.com/o/r/pull/5 and RESOLVED later.');
     const part = prPart(r.body);
     expect(part).not.toMatch(/\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\b/i);

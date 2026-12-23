@@ -165,7 +165,7 @@ function pushAdmitsZforge(text: string): 'yes' | 'no' | 'maybe' {
 const TAKES_HEAD = /gh\s+pr\s+checkout|refs\/pull\/|\bpull\/\$\{\{|head\.(sha|ref)\b|head_(sha|ref|branch|commit)\b|^[^#\n]*\bref\s*:.*\$\{\{|download-artifact/m;
 
 /**
- * Whether an event other than `pull_request*` and `push` can run zforge branch's code. `create` runs the workflow on
+ * Whether an event other than `pull_request*` and `push` can run the zforge branch's code. `create` runs the workflow on
  * the ref just created (a zforge branch, or a tag or branch a person makes from one). `issue_comment` and `workflow_run`
  * run on the default branch, so only when the text takes the head's code (or, for the latter, its artifacts).
  */
@@ -181,9 +181,9 @@ function otherEventRunsZforgeCode(text: string): boolean {
 }
 
 /**
- * Warnings (never errors) when `ci.enabled`, each its own sentence naming the file: a workflow of the client's (not the
+ * Warnings (never errors) when `ci.enabled`, each its own sentence naming the file: a workflow of the client's (not
  * zforge's own) whose text names `pull_request` (also `_target`, `_review`, `_review_comment`), that another event can start
- * on zforge branch's code (see above), or that a push to `zforge/*` may start, uses a secret other than GITHUB_TOKEN (`secrets.X`, `secrets['X']`,
+ * on the zforge branch's code (see above), or that a push to `zforge/*` may start, uses a secret other than GITHUB_TOKEN (`secrets.X`, `secrets['X']`,
  * `toJSON(secrets)`), `secrets: inherit`, `id-token: write`, or a self-hosted runner. The client's CI runs agent-written
  * code once a person starts it, with whatever that CI can reach. A text search cannot tell where a secret is defined
  * (repository, environment or organisation level), nor what a reusable workflow from another repository uses.

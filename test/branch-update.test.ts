@@ -46,7 +46,7 @@ describe('item 8: measure and merge', () => {
     run(['switch', '-q', '-c', 'zforge/issue-1']);
     const tip = commit('change', { 'src/a.ts': 'A\n', 'zforge-evidence/issue-1/spec.md': 's' });
     fresh();
-    const git = bareGit(bare, { name: 'zforge-bot', email: 'zforge-bot@users.noreply.github.com' });
+    const git = bareGit(bare, { name: 'zforge-bot', email: 'zforge-bot@zforge.invalid' });
     expect(await mergeTreeAvailable(git)).toBe(true);
     const main0 = run(['rev-parse', 'main']);
     const f0 = await measure(git, tip, main0, PROTECTED_PATHS);

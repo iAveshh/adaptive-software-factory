@@ -766,7 +766,7 @@ describe('only zforge\'s own posts count (recorded ids, unedited bodies)', () =>
     expect(await paused(gh, 7, record(), {}, code)).toBe(false);
   });
 
-  it('the paused comment mentions the requester after zforge text; a login that does not match is left out', async () => {
+  it('the paused comment mentions the requester after the zforge text; a login that does not match is left out', async () => {
     const gh = new FakePr();
     const code = 'c'.repeat(64);
     expect(await postPaused(gh, 7, record(), {}, code, gh.log, ['amy', 'bad login', 'bo'])).toBe(true);

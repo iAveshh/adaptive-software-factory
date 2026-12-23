@@ -333,7 +333,7 @@ function harnessStep(config: ZforgeConfig, adapter: HarnessAdapter, auth: CiAuth
     tools['ZFORGE_DISMISS_RUN'] = DISMISS_RUN;
   }
   return {
-    id: 'harness', name: 'Run zforge harness', if: SKIP_GUARD + extraIf,
+    id: 'harness', name: 'Run the zforge harness', if: SKIP_GUARD + extraIf,
     // The only places the agent credential appears: this step, in the run and deploy jobs, under the env name the
     // adapter's ciAuth gives it.
     env: withEnvVars({ ...fixed, ...authEnv, ...h.env, ...tools }),
@@ -366,7 +366,7 @@ function harnessFixedEnv(config: ZforgeConfig, cred: string | null): Record<stri
 function noAgentHarnessStep(config: ZforgeConfig): Step {
   const prefixes = stackCommandPrefixes(config);
   return {
-    id: 'harness', name: 'Run zforge harness (no CI agent)', if: SKIP_GUARD,
+    id: 'harness', name: 'Run the zforge harness (no CI agent)', if: SKIP_GUARD,
     env: withEnvVars({ ...harnessFixedEnv(config, null), ...(config.aiReview.enabled ? { ZFORGE_ANSWER_RUN: ANSWER_RUN, ZFORGE_DISMISS_RUN: DISMISS_RUN } : {}) }),
     run: runHarnessScript('false', '', null, prefixes, 'local', config.stack.formatCommand !== undefined, aiRender(config), envVarNames(), config.ci.enabled, netOn(config)),
   };

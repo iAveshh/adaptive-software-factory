@@ -201,7 +201,7 @@ export const zforgeConfigSchema = z.strictObject({
      */
     baselineTests: z.boolean().default(true),
     /**
-     * The language tools the run and deploy jobs install (official setup actions, every cache off) before the
+     * The language tools the run and deploy jobs install (official setup actions, every cache off) before
      * zforge's own steps. Absent: what the runner image has. Changing it needs a re-install.
      */
     tools: stackTools.optional(),

@@ -24,7 +24,7 @@ describe('ciReport', () => {
     // a zforge commit's own failure counts; its pending run never hides an older failure
     expect(ciReport(['a'], [{ sha: 'B', zforge: true, reports: [r('a', 'fail')] }, { sha: 'A', reports: [r('a', 'pass')] }]).state).toBe('failed');
     expect(ciReport(['a'], [{ sha: 'B', zforge: true, reports: [r('a', 'pending')] }, A]).state).toBe('failed');
-    // no older failure: zforge commit's own green or pending still counts (the code commit itself is a zforge commit)
+    // no older failure: the zforge commit's own green or pending still counts (the code commit itself is a zforge commit)
     expect(ciReport(['a'], [B]).state).toBe('green');
     expect(ciReport(['a'], [{ sha: 'B', zforge: true, reports: [r('a', 'pending')] }, { sha: 'A', reports: [] }]).state).toBe('pending');
   });

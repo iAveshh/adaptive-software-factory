@@ -118,10 +118,10 @@ describe('validate-config: push workflows with secrets (ci.enabled)', () => {
     expect(warnings(t)).toEqual([]);
   });
   it.each([
-    push("branches: ['f*/**']"),
+    push("branches: ['z*/**']"),
     push('branches: [zforge/issue-1]'),
     push("branches: ['**', '!zforge/**']"),
-    push("branches-ignore: ['fact*/**']"),
+    push("branches-ignore: ['zfor*/**']"),
     push("paths: ['src/**']"),
     push("branches: ['**']\n    paths-ignore: ['docs/**']"),
     'on: push\n  : [broken',
@@ -132,7 +132,7 @@ describe('validate-config: push workflows with secrets (ci.enabled)', () => {
   });
 });
 
-describe('validate-config: other events that run zforge branch\'s code, with secrets (ci.enabled)', () => {
+describe('validate-config: other events that run the zforge branch\'s code, with secrets (ci.enabled)', () => {
   const on = (): ZforgeConfig => mk({ ci: { enabled: true } });
   const warnings = (text: string): string[] => ciSecretWarnings(on(), [{ name: 'x.yml', text: `${text}\nk: \${{ secrets.X }}\n` }]);
   const job = (step: string): string => `jobs:\n  a:\n    steps:\n      - ${step}`;

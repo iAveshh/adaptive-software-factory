@@ -50,7 +50,7 @@ export function createStatusServer(o: { store: Store; viewHtml: string }): McpSe
   const server = new McpServer({ name: 'zforge-status', version: '1.0.0' });
   const ui = (visibility: ('model' | 'app')[]) => ({ ui: { resourceUri: VIEW_URI, visibility } });
 
-  registerAppResource(server, 'Zforge status view', VIEW_URI, { description: 'Cards for zforge status tools.', mimeType: RESOURCE_MIME_TYPE }, async () => ({
+  registerAppResource(server, 'Zforge status view', VIEW_URI, { description: 'Cards for the zforge status tools.', mimeType: RESOURCE_MIME_TYPE }, async () => ({
     contents: [{ uri: VIEW_URI, mimeType: RESOURCE_MIME_TYPE, text: viewHtml }],
   }));
 

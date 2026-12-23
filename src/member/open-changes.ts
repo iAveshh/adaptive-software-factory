@@ -41,7 +41,7 @@ async function updateBranch(p: Project, c: OpenPull, run: FullRunner): Promise<{
   return { said: `not updated, ${message === '' ? 'GitHub did not answer' : `GitHub says: ${plain(message.slice(0, 200))}`}`, failed: true };
 }
 
-/** zforge version on the default branch; undefined when it cannot be read. */
+/** The zforge version on the default branch; undefined when it cannot be read. */
 async function projectVersion(p: Project, gh: GhCliClient): Promise<string | undefined> {
   const text = await gh.jsonFile(MANIFEST, p.sha).catch(() => undefined);
   return text === undefined ? undefined : manifestOf(JSON.stringify(text))?.zforgeVersion;

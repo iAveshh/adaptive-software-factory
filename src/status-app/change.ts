@@ -434,7 +434,7 @@ function reviewOf(ai: AiRead, facts: AiReviewFacts, issueComments: RawComment[],
   const comments: ReviewComment[] = [];
   /** The finding each zforge line comment is about, by comment id: a reply in its thread is about it too. */
   const threadOf = new Map<number, string>();
-  /** zforge comment posting each finding (the earliest). */
+  /** The zforge comment posting each finding (the earliest). */
   const postOf = new Map<string, { at: string; url: string }>();
   const add = (raw: { id?: number; body?: string; created_at: string; user?: Login; html_url?: string }, inReplyTo?: number): void => {
     const body = typeof raw.body === 'string' ? raw.body : '';

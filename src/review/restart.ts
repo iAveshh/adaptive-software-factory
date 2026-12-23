@@ -17,7 +17,7 @@ export function shouldRestart(o: {
 }
 
 /**
- * `gh` arguments of the restart: zforge workflow from the DEFAULT branch (`ref`), so the restarted run's workflow
+ * `gh` arguments of the restart: the zforge workflow from the DEFAULT branch (`ref`), so the restarted run's workflow
  * file always comes from the protected default branch; the change id travels only in the `change` input.
  */
 export function dispatchArgs(change: string, ref: string): string[] {

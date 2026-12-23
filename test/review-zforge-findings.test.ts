@@ -97,7 +97,7 @@ describe('startFindingFrom, changedFilesFinding, localFacts (A2)', () => {
 });
 
 describe('review record opens and closes the four findings from the facts (A2)', () => {
-  it('opens the start finding with zforge title, then closes it when the app started', async () => {
+  it('opens the start finding with the zforge title, then closes it when the app started', async () => {
     expect(await record([], SIG1, NO_E2E, { flags: ci('no', 'no', [FORGED]) })).toBe(0);
     expect(all().find((f) => f.id === 'e2e-port-in-use')).toMatchObject({ severity: 'high', file: 'PR description', title: "The app's port was already in use", status: 'open', body: 'tail of the log' });
     expect(rec().green).toBe(false);
@@ -149,14 +149,14 @@ describe('review record without facts (old callers) and with local facts (A2, A5
     expect(await record([])).toBe(0);
     expect(of('reviewer-changed-files')).toEqual([['high', 'open', undefined]]);
   });
-  it('local facts: read from zforge object of the findings file', async () => {
+  it('local facts: read from the zforge object of the findings file', async () => {
     expect(await record({ findings: [finding()], zforge: { reviewerChangedFiles: false, startFinding: FORGED } }, SIG1, NO_E2E, { flags: ['--local-facts'] })).toBe(0);
     expect(all().map((f) => [f.id, f.title]).sort()).toEqual([['e2e-port-in-use', "The app's port was already in use"], ['h1', 'Null dereference']]);
     await record({ findings: [], zforge: { reviewerChangedFiles: true, startFinding: null } }, SIG1, NO_E2E, { flags: ['--local-facts'] });
     expect(of('e2e-port-in-use')).toEqual([['high', 'fixed', 'trusted']]);
     expect(of('reviewer-changed-files')).toEqual([['high', 'open', undefined]]);
   });
-  it('local facts: a file without zforge object is refused, and the text says to pull first (V6)', async () => {
+  it('local facts: a file without the zforge object is refused, and the text says to pull first (V6)', async () => {
     expect(await record({ findings: [finding()] }, SIG1, NO_E2E, { flags: ['--local-facts'] })).not.toBe(0);
     expect(readReviewRecord(join(ev, ID))).toBeNull();
     expect(errors()).toContain(`review-findings.json carries no zforge facts (it was written by an older zforge): pull the default branch so .zforge/ is current, then run the stage locally again: node .zforge/zforge.mjs run ${ID}`);

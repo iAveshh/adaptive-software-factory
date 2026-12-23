@@ -398,7 +398,7 @@ describe('sign-in drift: the workflow carries a fingerprint of agents[0] that zf
       const r = await check(yaml, fp);
       expect(r.rc, r.out).toBe(1);
       expect(r.out).toContain('"ok":false');
-      expect(r.out).toContain('re-run zforge install and commit the workflow');
+      expect(r.out).toContain('re-run the zforge install and commit the workflow');
       // The model is not named: with Claude Code it is not part of the sign-in.
       expect(r.out).toContain('(agents or harness: harness, auth, version,');
       expect(r.out).toContain('or zforge now installs another Claude Code');
@@ -495,7 +495,7 @@ describe('jobs', () => {
       const run = (fp: string): Promise<number> => main(['sign-in-check', '--config', join(dir, 'zforge.yaml'), `--commands=${fp}`]);
       expect(await run(commandsFingerprint(loadConfig(join(dir, 'zforge.yaml'))))).toBe(0);
       expect(await run(commandsFingerprint(mk({ stack: { language: 'ts', testCommand: 'npm run other' } })))).toBe(1);
-      expect(out).toContain('re-run zforge install');
+      expect(out).toContain('re-run the zforge install');
       expect(out).toContain('stack.tools');
       expect(await run('')).toBe(1);
     } finally {
@@ -1556,7 +1556,7 @@ describe('AI review in the workflow', () => {
     // so only ZFORGE_PRELUDE (and the loader's sha256) changed; checked the same way, all six renders, ci off.
     // Re-pinned for the third CI review (2026-12-21): ci_rounds counts a round as used up only when its evidence commit has the
     // same code, so only ZFORGE_PRELUDE (and the loader's sha256) changed; checked the same way, all six renders, ci off.
-    // Q4 (2026-12-19): resolve checks that the person who added zforge label has write access (ticket starter,
+    // Q4 (2026-12-19): resolve checks that the person who added the zforge label has write access (ticket starter,
     // SENDER_LOGIN) before the re-labelled ticket guard.
     // Q2 (2026-12-19): pr_text writes the diff to "$PRT/p" in its own statement and passes --patch-file (the
     // test-integrity line); review_prompt passes zforge's own "$RD/diff.patch".
@@ -1669,7 +1669,7 @@ describe('AI review in the workflow', () => {
     const DISMISS_RUN = "${{ github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '/dismiss ') }}";
     expect(env['ZFORGE_DISMISS_RUN']).toBe(DISMISS_RUN);
     expect(JSON.stringify((on['jobs']['deploy'].steps as Obj[]).map((s) => s['env'] ?? {}))).not.toContain('ZFORGE_DISMISS_RUN');
-    // A zforge with no CI agent gets it too (its loop is always in local mode, so the value changes nothing there).
+    // An install with no CI agent gets it too (its loop is always in local mode, so the value changes nothing there).
     const local = render(ai({ harness: undefined, agents: [], localHarnesses: ['claude-code'] }));
     expect((local['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'harness')!['env']['ZFORGE_DISMISS_RUN']).toBe(DISMISS_RUN);
     const off = renderWorkflow(ai({}, { enabled: false }), adapter);
@@ -2949,7 +2949,7 @@ describe('stack.tools in the workflow', () => {
     expect(commandsFingerprint(withTools({ python: '3.13' }))).not.toBe(a);
     expect(commandsFingerprint(withTools({ go: '3.12' }))).not.toBe(a);
   });
-  it('run and deploy: checkout, the tool steps, stack-tools, zforge node 22, config; then the rest as before', () => {
+  it('run and deploy: checkout, the tool steps, stack-tools, the zforge node 22, config; then the rest as before', () => {
     for (const job of ['run', 'deploy']) {
       const l = jobSteps(on, job).map(label);
       expect(l.slice(0, 11), job).toEqual(['actions/checkout', 'tool-node', 'tool-python', 'tool-java', 'tool-go', 'tool-dotnet', 'stack-tools', 'actions/setup-node', 'config', 'harness-setup', 'resolve']);

@@ -385,7 +385,7 @@ export function deliveredStop(o: { issue: number; repo: string; defaultBranch: s
       ...(merged.length > 0 ? [`its pull request #${merged[0]} was merged`] : []),
       ...(o.evidenceOnDefault ? [`zforge-evidence/issue-${o.issue}/ is on ${o.defaultBranch}`] : []),
     ].join(' and ');
-    return `${marker}\nZforge stopped: this ticket was already delivered (${where}). Adding zforge label again does not run it again, and the agent was not run. For more work, open a follow-up ticket (it can be a sub-issue of the same parent).`;
+    return `${marker}\nZforge stopped: this ticket was already delivered (${where}). Adding the zforge label again does not run it again, and the agent was not run. For more work, open a follow-up ticket (it can be a sub-issue of the same parent).`;
   }
   if (closed.length > 0) {
     return `${marker}\nZforge stopped: zforge's pull request #${closed[0]} for this ticket was closed without merging, and the agent was not run. To go on with it, reopen #${closed[0]} and comment /zforge there. To start over, open a new ticket.`;

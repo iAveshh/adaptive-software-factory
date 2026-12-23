@@ -40,7 +40,7 @@ describe('runTrial (row T1)', { timeout: 600_000 }, () => {
     // The seed folder and the yaml given are the ones used, not the built-in ones.
     expect(JSON.parse(readFileSync(join(r.tipDir, 'zforge-evidence/issue-1/deploy.json'), 'utf8'))).toMatchObject({ command: 'node deploy2.js', success: true });
   });
-  it('the trial repo carries zforge skills and agents where Claude Code looks for them', () => {
+  it('the trial repo carries the zforge skills and agents where Claude Code looks for them', () => {
     const r = runTrial({ ...base(), approve: 'none' });
     for (const f of ['.claude/skills/zforge-intake/SKILL.md', '.claude/skills/zforge-build/SKILL.md', '.claude/agents/reviewer.md']) {
       expect(existsSync(join(r.tipDir, f)), f).toBe(true);

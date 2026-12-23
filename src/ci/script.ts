@@ -9,6 +9,7 @@ import type { ZforgeConfig } from '../config/schema.js';
 import { CI_RESULTS_NOTE, COMMAND_NOTES, envNote, FORMAT_NOTE, projectCommandsText, promptText } from '../local/prompt.js';
 import { PR_SOURCES } from '../cli/pr-body.js';
 import { SECOND_LOOK_NOTE } from '../review/second-look.js';
+import { BOT_EMAIL, BOT_NAME } from '../bot.js';
 import { createHash } from 'node:crypto';
 import { NET_FUNCTIONS, NET_KEEP_DIR } from './net-shell.js';
 import type { StartStep } from '../env/resolve.js';
@@ -19,6 +20,9 @@ import type { StartStep } from '../env/resolve.js';
  * executes anything from the PR checkout.
  */
 const CLI = 'node $RUNNER_TEMP/zforge-trusted.mjs';
+
+/** BOT_EMAIL as a `git log --committer` pattern takes it, where a dot means any character. */
+const BOT_EMAIL_PATTERN = BOT_EMAIL.replace(/\./g, '\\.');
 
 /**
  * The open pull request of branch $1 (a shell word), from THIS repository only: a fork's pull request can carry the
@@ -84,7 +88,7 @@ const TCLI = `# Untrusted code runs as the same user and can rewrite the copy: b
 # still running could swap them afterwards: the documented same-user limit). Every start of the copy checks here.
 trusted_ok() {
   if [ -z "$TSUM" ] || ! sha256sum -c <<< "$TSUM" &> /dev/null; then
-    echo "::error::the trusted copy of zforge CLI or its config changed after it was made; the command was not run" >&2
+    echo "::error::the trusted copy of the zforge CLI or its config changed after it was made; the command was not run" >&2
     return 1
   fi
 }
@@ -342,7 +346,7 @@ fi
 git show "origin/$DEFAULT_BRANCH:.zforge/prelude.sh" > "$RUNNER_TEMP/zforge-prelude.sh" 2> /dev/null || rm -f -- "$RUNNER_TEMP/zforge-prelude.sh"
 PRELUDE_OK=1
 if [ -n "\${ZFORGE_PRELUDE:-}" ] && [ "$(printf '%s' "$(cat -- "$RUNNER_TEMP/zforge-prelude.sh" 2> /dev/null || true)" | sha256sum | cut -d' ' -f1)" != "$ZFORGE_PRELUDE" ]; then
-  echo "::error::.zforge/prelude.sh on the default branch is missing or is not the one this workflow was rendered with; run zforge install again and commit all its files"
+  echo "::error::.zforge/prelude.sh on the default branch is missing or is not the one this workflow was rendered with; run the zforge install again and commit all its files"
   PRELUDE_OK=""
 fi
 ${CLI} validate-config --config "$RUNNER_TEMP/zforge.yaml"
@@ -357,7 +361,7 @@ if [ -z "$PRELUDE_OK" ] || ! ${CLI} sign-in-check --config "$RUNNER_TEMP/zforge.
     N="$(gh pr view "$PR_NUMBER" --json comments --jq "[.comments[].body | select(contains(\\"$MARK\\"))] | length" || echo 0)"
     if [ "\${N:-0}" = 0 ]; then
       gh pr comment "$PR_NUMBER" --body "$MARK
-Zforge stopped: zforge was installed again on $DEFAULT_BRANCH with other commands or another zforge version, and this run still had the workflow from before that. Nothing was run. A person with write access comments /zforge to go on (such a run takes the workflow of $DEFAULT_BRANCH). If this stop comes back, merge $DEFAULT_BRANCH into this branch once: \\\`gh pr update-branch $PR_NUMBER\\\`; on a branch that is up to date, run zforge install again." > /dev/null || echo "::warning::could not post the comment"
+Zforge stopped: zforge was installed again on $DEFAULT_BRANCH with other commands or another zforge version, and this run still had the workflow from before that. Nothing was run. A person with write access comments /zforge to go on (such a run takes the workflow of $DEFAULT_BRANCH). If this stop comes back, merge $DEFAULT_BRANCH into this branch once: \\\`gh pr update-branch $PR_NUMBER\\\`; on a branch that is up to date, run the zforge install again." > /dev/null || echo "::warning::could not post the comment"
     fi
   fi
   exit 1
@@ -482,7 +486,7 @@ if [ "$EVENT_NAME" = issues ]; then
       printf '%s\n' '<!-- zforge:stopped -->' 'Zforge stopped: the \`zforge\` label was added by someone, who does not have write access to this repository, or the check could not be made. The agent was not run. A person with write access removes the label and adds it again.' > "$G/s"
     fi
     gh issue comment "$ISSUE_NUMBER" --body-file "$G/s" > /dev/null || echo "::warning::could not post the comment"
-    skip "zforge label on #$ISSUE_NUMBER was not added by a person with write access"
+    skip "the zforge label on #$ISSUE_NUMBER was not added by a person with write access"
   fi
   EVD=no
   if [ -n "$(git ls-tree -d --name-only "origin/$DEFAULT_BRANCH" -- "zforge-evidence/$ID")" ]; then EVD=yes; fi
@@ -490,7 +494,7 @@ if [ "$EVENT_NAME" = issues ]; then
   # The CLI failing does not let a ticket with evidence on the default branch run again (m7).
   if [ "$GR" = failed ] && [ "$EVD" = yes ]; then
     GR=stop
-    printf '%s\n' '<!-- zforge:stopped -->' "Zforge stopped: this ticket was already delivered (zforge-evidence/$ID/ is on $DEFAULT_BRANCH). Adding zforge label again does not run it again, and the agent was not run. For more work, open a follow-up ticket (it can be a sub-issue of the same parent)." > "$G/c"
+    printf '%s\n' '<!-- zforge:stopped -->' "Zforge stopped: this ticket was already delivered (zforge-evidence/$ID/ is on $DEFAULT_BRANCH). Adding the zforge label again does not run it again, and the agent was not run. For more work, open a follow-up ticket (it can be a sub-issue of the same parent)." > "$G/c"
   fi
   if [ "$GR" = stop ]; then
     gh issue comment "$ISSUE_NUMBER" --body-file "$G/c" > /dev/null || echo "::warning::could not post the comment"
@@ -513,7 +517,7 @@ else
   # Only an issue event may create the branch, and always from the default branch.
 ${jiraKey === undefined ? `  [ "$EVENT_NAME" = "issues" ] || skip "branch $BR does not exist on origin"
 ` : `  # jira.tickets: a person's dispatch of a key of the configured Jira project starts a change too (the ticket step then
-  # reads the ticket and stops the run unless it carries zforge label).
+  # reads the ticket and stops the run unless it carries the zforge label).
   if [ "$EVENT_NAME" != "issues" ]; then
     { [ "$EVENT_NAME" = workflow_dispatch ] && [[ "$ID" =~ ^${jiraKey}-[1-9][0-9]{0,9}$ ]]; } || skip "branch $BR does not exist on origin"
   fi
@@ -933,7 +937,7 @@ trusted_format() {
       format_take "\${e%% *}" "\${e#* }" "$idx" || r=$?
       if [ "$r" -eq 2 ]; then ok=""; fi
     done < "$d/keep"
-    # The tree may differ from the tip only in the change's files (FMT_SET), outside the protected paths and the
+    # The tree may differ from the tip only in the change's files (FMT_SET), outside the protected paths and
     # zforge's folders; whatever the keep list said, anything else drops the whole format commit.
     if [ -z "$ok" ] || ! tree="$(GIT_INDEX_FILE="$idx" fgit write-tree)" || ! format_in_set "$tree" \\
       || ! fgit diff --quiet "$RTIP" "$tree" -- "\${PROTECTED[@]}" zforge-evidence zforge-work; then
@@ -944,8 +948,8 @@ trusted_format() {
       else
         echo "format: the format command changed only files outside the change; they were restored, nothing to commit"
       fi
-    elif ! IFS= read -r m < "$d/msg" || [[ "$m" != "format: "* ]] || ! commit="$(printf '%s\\n' "$m" | GIT_AUTHOR_NAME=zforge-bot GIT_AUTHOR_EMAIL=zforge-bot@users.noreply.github.com \\
-      GIT_COMMITTER_NAME=zforge-bot GIT_COMMITTER_EMAIL=zforge-bot@users.noreply.github.com fgit commit-tree "$tree" -p "$RTIP")"; then
+    elif ! IFS= read -r m < "$d/msg" || [[ "$m" != "format: "* ]] || ! commit="$(printf '%s\\n' "$m" | GIT_AUTHOR_NAME=${BOT_NAME} GIT_AUTHOR_EMAIL=${BOT_EMAIL} \\
+      GIT_COMMITTER_NAME=${BOT_NAME} GIT_COMMITTER_EMAIL=${BOT_EMAIL} fgit commit-tree "$tree" -p "$RTIP")"; then
       echo "::warning::the format commit could not be made; nothing was formatted, and the run goes on with the unformatted code"
     elif ! fgit push -q --force-with-lease="refs/heads/zforge/$ID:$RTIP" "$ORIGIN_URL" "$commit:refs/heads/zforge/$ID"; then
       echo "::warning::the format commit could not be pushed (a concurrent push to zforge/$ID?); nothing was formatted, and the run goes on with the unformatted code"
@@ -1757,7 +1761,7 @@ persist_evidence() {
       PERSIST_FORGED=1
       vcode=none
     fi
-    # I2: a commit pushed during an agent run that carries a Zforge-Command-Handled or Zforge-Ticket-Sig line (only the
+    # I2: a commit pushed during an agent run that carries a Zforge-Command-Handled or Zforge-Ticket-Sig line (only
     # zforge writes them; zforge run refuses them too) fails the persist, and the run is rewound.
     if [ -z "\${LOCAL_MODE:-}" ] && grep -Eq '^Zforge-(Command-Handled|Ticket-Sig):' <<< "\${n:-}"; then
       echo "::error::a commit pushed during the run carries a Zforge-Command-Handled or Zforge-Ticket-Sig line"
@@ -1839,8 +1843,8 @@ persist_evidence() {
   # The ticket snapshot's signature is carried by every persist commit, so a line an agent pushed never stands newest.
   if [[ "\${TICKET_SNAP:-}" =~ ^[0-9a-f]{64}$ ]]; then msg="$msg"$'\\n'"Zforge-Ticket-Sig: $TICKET_SNAP"; fi
   PERSIST_VCODE="$vcode"
-  commit="$(printf '%s\n' "$msg" | GIT_AUTHOR_NAME=zforge-bot GIT_AUTHOR_EMAIL=zforge-bot@users.noreply.github.com \
-    GIT_COMMITTER_NAME=zforge-bot GIT_COMMITTER_EMAIL=zforge-bot@users.noreply.github.com fgit commit-tree "$tree" -p "$base")" || return 1
+  commit="$(printf '%s\n' "$msg" | GIT_AUTHOR_NAME=${BOT_NAME} GIT_AUTHOR_EMAIL=${BOT_EMAIL} \
+    GIT_COMMITTER_NAME=${BOT_NAME} GIT_COMMITTER_EMAIL=${BOT_EMAIL} fgit commit-tree "$tree" -p "$base")" || return 1
   if ! fgit push -q --force-with-lease="refs/heads/zforge/$ID:$tip" "$ORIGIN_URL" "$commit:refs/heads/zforge/$ID"; then
     # Cut off: the push may have landed all the same (its own commit is the tip). Not landed: the caller tries again.
     # Unread: the next attempt finds out (PERSIST_SENT, kept only inside a caller's loop).
@@ -2510,7 +2514,7 @@ export const PRELUDE_SHA256 = createHash('sha256').update(PRELUDE_CORE.replace(/
  */
 export const PRELUDE_LOADER = `FX_PRELUDE="$(cat -- "$RUNNER_TEMP/zforge-prelude.sh" 2> /dev/null)" || FX_PRELUDE=""
 if [ "$(printf '%s' "$FX_PRELUDE" | sha256sum | cut -d' ' -f1)" != "${PRELUDE_SHA256}" ]; then
-  echo "::error::${PRELUDE_PATH} on the default branch is missing or is not the one this workflow was rendered with; run zforge install again and commit all its files (on a pull request: gh pr update-branch)"
+  echo "::error::${PRELUDE_PATH} on the default branch is missing or is not the one this workflow was rendered with; run the zforge install again and commit all its files (on a pull request: gh pr update-branch)"
   exit 1
 fi
 eval "$FX_PRELUDE"
@@ -2864,7 +2868,7 @@ ${ai.secondLook === true ? '  SL_OUT="$RD/findings.json"\n' : ''}  if ! review_r
 `;
 
 /**
- * LOCAL MODE of the run job's loop: a change labelled zforge:local (ZFORGE_LOCAL=1), or a zforge with no CI agent.
+ * LOCAL MODE of the run job's loop: a change labelled zforge:local (ZFORGE_LOCAL=1), or an install with no CI agent.
  * The step holds no model credential and starts no agent. For each agent stage the member ran with `zforge run`, CI does
  * the trusted part exactly as after a CI run (sync_to_pushed, trusted_tests, persist_evidence, the verified-code record);
  * a stage not run yet gets one comment per branch tip naming the local command. Every commit on the branch is a person's
@@ -3067,7 +3071,7 @@ stamped_ids() {
 # pushed before posting it. A record the agent made up names blobs no such commit holds, and is ignored.
 stamp_backed() {
   local c
-  for c in $(fgit log --format=%H --committer='^zforge-bot <zforge-bot@users\\.noreply\\.github\\.com>' --invert-grep --grep='^Zforge-Local-Run:' refs/remotes/tip 2> /dev/null); do
+  for c in $(fgit log --format=%H --committer='^${BOT_NAME} <${BOT_EMAIL_PATTERN}>' --invert-grep --grep='^Zforge-Local-Run:' refs/remotes/tip 2> /dev/null); do
     # Only the stamp and evidence commits (never a format commit, which holds whatever the tip had).
     case "$(fgit log -1 --format=%s "$c" 2> /dev/null || true)" in "zforge: stamp for $ID" | "zforge: evidence for $ID ("*) ;; *) continue ;; esac
     [ "$(fgit rev-parse -q --verify "$c:$EV/spec.md" 2> /dev/null || echo none) $(fgit rev-parse -q --verify "$c:$EV/plan.md" 2> /dev/null || echo none) $(if [ "$3" = unset ]; then echo unset; else fgit rev-parse -q --verify "$c:$EV/ticket.md" 2> /dev/null || echo none; fi)" != "$1 $2 $3" ] || return 0
@@ -3107,20 +3111,20 @@ local_records() {
       # n6: a ticket record a member's commit wrote takes its time from this stamp, never from the member's clock (one
       # CI's persist wrote already has CI's date: stamping it again would make an approval given since then stale).
       c="$(fgit log -1 --format=%H refs/remotes/tip -- "$EV/ticket.md" 2> /dev/null || true)"
-      if [ "$bt" != "$rt" ] && [ -n "$c" ] && { [ "$(fgit log -1 --format='%cn %ce' "$c")" != "zforge-bot zforge-bot@users.noreply.github.com" ] || grep -q '^Zforge-Local-Run:' <<< "$(fgit log -1 --format=%B "$c")"; }; then names="$names ticket.md"; fi
+      if [ "$bt" != "$rt" ] && [ -n "$c" ] && { [ "$(fgit log -1 --format='%cn %ce' "$c")" != "${BOT_NAME} ${BOT_EMAIL}" ] || grep -q '^Zforge-Local-Run:' <<< "$(fgit log -1 --format=%B "$c")"; }; then names="$names ticket.md"; fi
     fi
     msg=""
     if [ -n "$names" ]; then msg=$'\n'"Zforge-Evidence-Changed:$names"; fi
     c="$(fgit log --topo-order -1 --format=%H --grep='^Zforge-Verified-Code: ' refs/remotes/tip --not "$BASE_SHA" 2> /dev/null || true)"
     if [ -n "$c" ] && [ "$(verified_trailer refs/remotes/tip)" = "$(code_sig refs/remotes/tip || true)" ]; then
-      if [ "$(fgit log -1 --format='%cn %ce' "$c")" != "zforge-bot zforge-bot@users.noreply.github.com" ] || [[ "$(fgit log -1 --format=%s "$c")" != "zforge: evidence for $ID ("* ]] || grep -q '^Zforge-Local-Run:' <<< "$(fgit log -1 --format=%B "$c")"; then
+      if [ "$(fgit log -1 --format='%cn %ce' "$c")" != "${BOT_NAME} ${BOT_EMAIL}" ] || [[ "$(fgit log -1 --format=%s "$c")" != "zforge: evidence for $ID ("* ]] || grep -q '^Zforge-Local-Run:' <<< "$(fgit log -1 --format=%B "$c")"; then
         echo "::warning::a Zforge-Verified-Code line on $c was not written by zforge; it is cleared"
         msg="$msg"$'\n'"Zforge-Verified-Code: none"
       fi
     fi
     [ -n "$msg" ] || return 0
-    commit="$(printf 'zforge: stamp for %s\\n%s\\n' "$ID" "$msg" | GIT_AUTHOR_NAME=zforge-bot GIT_AUTHOR_EMAIL=zforge-bot@users.noreply.github.com \\
-      GIT_COMMITTER_NAME=zforge-bot GIT_COMMITTER_EMAIL=zforge-bot@users.noreply.github.com fgit commit-tree "$tip^{tree}" -p "$tip")" || return 1
+    commit="$(printf 'zforge: stamp for %s\\n%s\\n' "$ID" "$msg" | GIT_AUTHOR_NAME=${BOT_NAME} GIT_AUTHOR_EMAIL=${BOT_EMAIL} \\
+      GIT_COMMITTER_NAME=${BOT_NAME} GIT_COMMITTER_EMAIL=${BOT_EMAIL} fgit commit-tree "$tip^{tree}" -p "$tip")" || return 1
     if fgit push -q --force-with-lease="refs/heads/zforge/$ID:$tip" "$ORIGIN_URL" "$commit:refs/heads/zforge/$ID"; then
       tgit fetch -q --no-tags "$FR" "$commit" || return 1
       tgit update-ref "refs/remotes/origin/zforge/$ID" "$commit" || return 1
@@ -3141,7 +3145,7 @@ Zforge: stamped$names with the date of this run; an approval given before it is 
  * the one the default branch's zforge.yaml configures now (see signInFingerprint).
  */
 const SIGN_IN_CHECK = `if ! tcli sign-in-check --config "$ZFORGE_CONFIG" --fingerprint="\${ZFORGE_SIGN_IN:-}"; then
-  comment "Zforge stopped: the agent was not run. agents (or harness) in zforge.yaml on the default branch changed since the workflow was installed: re-run zforge install and commit the workflow."
+  comment "Zforge stopped: the agent was not run. agents (or harness) in zforge.yaml on the default branch changed since the workflow was installed: re-run the zforge install and commit the workflow."
   exit 1
 fi
 `;
@@ -3307,10 +3311,10 @@ export function runHarnessScript(command: string, head = '', credential: string 
   if (credential !== null && !ENV_NAME.test(credential)) throw new Error(`invalid credential env name ${JSON.stringify(credential)}`);
   if (mode === 'local' && credential !== null) throw new Error('the local-mode loop holds no credential');
   return `${prelude(command, head, projectCommands, format, ai, true, true, envNames, ci, net)}
-# LOCAL_MODE: the loop of a locally run change (zforge:local) or of a zforge with no CI agent; no agent runs.
+# LOCAL_MODE: the loop of a locally run change (zforge:local) or of an install with no CI agent; no agent runs.
 ${loopModeHead(mode, credential)}${mode === 'agent' ? '' : localFunctions(format, ai)}${SIGN_IN_CHECK}# The trusted tests run in this step: the agent credential is removed from the process that runs them.
 UNSET_FOR_TESTS="${credential ?? ''}"
-# Item 2: the requester (the ticket step derives it from the API on every run: zforge label's actor and the
+# Item 2: the requester (the ticket step derives it from the API on every run: the zforge label's actor and the
 # assignees, each with write access). The only @mentions zforge writes, at most 5, each matched again here.
 REQUESTERS=""
 if [[ "\${ZFORGE_REQUESTERS:-}" =~ ^([A-Za-z0-9][A-Za-z0-9-]{0,38}( |$)){0,5}$ ]]; then REQUESTERS="\${ZFORGE_REQUESTERS:-}"; fi
@@ -3390,7 +3394,7 @@ baseline() {
     trusted_tests baseline || rc=$?
     # The tests could have rewritten the trusted copy.
     if ! extract_trusted; then
-      comment "Zforge stopped: after the baseline tests the trusted copy of zforge CLI could not be made again. The agent was not run. Comment /zforge to try again."
+      comment "Zforge stopped: after the baseline tests the trusted copy of the zforge CLI could not be made again. The agent was not run. Comment /zforge to try again."
       return 1
     fi
     # What the tests left must not reach the build agent: a tree that cannot be brought back stops (m3).
@@ -3497,8 +3501,8 @@ cmd_claim() {
   [ "$(own_sha)" = "$CMD_TIP" ] || return 1
   fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/zforge/$ID:refs/remotes/tip" || return 1
   [ "$(fgit rev-parse refs/remotes/tip)" = "$CMD_TIP" ] || return 1
-  commit="$(printf 'zforge: command for %s\\n\\nZforge-Command-Handled: %s\\n' "$ID" "$CMD" | GIT_AUTHOR_NAME=zforge-bot GIT_AUTHOR_EMAIL=zforge-bot@users.noreply.github.com \\
-    GIT_COMMITTER_NAME=zforge-bot GIT_COMMITTER_EMAIL=zforge-bot@users.noreply.github.com fgit commit-tree "$CMD_TIP^{tree}" -p "$CMD_TIP")" || return 1
+  commit="$(printf 'zforge: command for %s\\n\\nZforge-Command-Handled: %s\\n' "$ID" "$CMD" | GIT_AUTHOR_NAME=${BOT_NAME} GIT_AUTHOR_EMAIL=${BOT_EMAIL} \\
+    GIT_COMMITTER_NAME=${BOT_NAME} GIT_COMMITTER_EMAIL=${BOT_EMAIL} fgit commit-tree "$CMD_TIP^{tree}" -p "$CMD_TIP")" || return 1
   fgit push -q --force-with-lease="refs/heads/zforge/$ID:$CMD_TIP" "$ORIGIN_URL" "$commit:refs/heads/zforge/$ID" || return 1
   tgit fetch -q --no-tags "$FR" "$commit" || return 1
   tgit update-ref "refs/remotes/origin/zforge/$ID" "$commit" || return 1
@@ -3693,7 +3697,7 @@ ${ai === null && !ci ? '' : `  # One pass past the cap: a stage that runs no age
   if [ -n "$PR" ] && [ -n "$LOCAL_MODE" ] && [ "$i" = 1 ]; then
     fgit log --format=%B refs/remotes/tip --not "$BASE_SHA" > "$RUNNER_TEMP/cmd-local-log" 2> /dev/null \\
       && tcli command pending --repo "$GITHUB_REPOSITORY" --pr "$PR" --change "$ID" --stage "$STAGE" --facts "$FACTS" --log "$RUNNER_TEMP/cmd-local-log" --out "$RUNNER_TEMP" --local --mention "$REQUESTERS" > /dev/null \\
-      || echo "::warning::zforge commands could not be read"
+      || echo "::warning::the zforge commands could not be read"
   fi
   # Item 8: the default branch merged in first (a /zforge update, or automatically once per job); a merge reads the
   # branch again, conflicts wait for a person (await-conflict-help), a refusal stops. A failed measure changes nothing.
@@ -3945,8 +3949,8 @@ ci_claim() {
   [ "$(own_sha)" = "$tip" ] || return 1
   fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/zforge/$ID:refs/remotes/tip" || return 1
   [ "$(fgit rev-parse refs/remotes/tip)" = "$tip" ] || return 1
-  commit="$(printf 'zforge: ci fix for %s\\n\\nZforge-Ci-Fix: %s\\n' "$ID" "$TIP_CODE" | GIT_AUTHOR_NAME=zforge-bot GIT_AUTHOR_EMAIL=zforge-bot@users.noreply.github.com \\
-    GIT_COMMITTER_NAME=zforge-bot GIT_COMMITTER_EMAIL=zforge-bot@users.noreply.github.com fgit commit-tree "$tip^{tree}" -p "$tip")" || return 1
+  commit="$(printf 'zforge: ci fix for %s\\n\\nZforge-Ci-Fix: %s\\n' "$ID" "$TIP_CODE" | GIT_AUTHOR_NAME=${BOT_NAME} GIT_AUTHOR_EMAIL=${BOT_EMAIL} \\
+    GIT_COMMITTER_NAME=${BOT_NAME} GIT_COMMITTER_EMAIL=${BOT_EMAIL} fgit commit-tree "$tip^{tree}" -p "$tip")" || return 1
   fgit push -q --force-with-lease="refs/heads/zforge/$ID:$tip" "$ORIGIN_URL" "$commit:refs/heads/zforge/$ID" || return 1
   tgit fetch -q --no-tags "$FR" "$commit" || return 1
   tgit update-ref "refs/remotes/origin/zforge/$ID" "$commit" || return 1
@@ -4070,7 +4074,7 @@ export function predeployScript(noCiAgent = false, ai: AiReviewRender | null = n
 NO_CI_AGENT=${noCiAgent ? '1' : '""'}
 # FIRST: with deploy.approval: environment, an environment without required reviewers approves nothing, so refuse.
 if ! tcli deploy-gate --repo "$GITHUB_REPOSITORY" --config "$ZFORGE_CONFIG" --environment="\${ZFORGE_JOB_ENVIRONMENT:-}"; then
-  comment "Zforge stopped: nothing was deployed (see the workflow logs). Either the deploy environment has no required reviewers or its protection rules could not be read: add required reviewers to it, or set deploy.approval: label in zforge.yaml on the default branch. Or deploy.environment changed since the workflow was installed: re-run zforge install and commit the workflow."
+  comment "Zforge stopped: nothing was deployed (see the workflow logs). Either the deploy environment has no required reviewers or its protection rules could not be read: add required reviewers to it, or set deploy.approval: label in zforge.yaml on the default branch. Or deploy.environment changed since the workflow was installed: re-run the zforge install and commit the workflow."
   exit 1
 fi
 PREDEPLOY=1
@@ -4158,7 +4162,7 @@ if ! trusted_tests; then
   exit 1
 fi
 # A new copy: the tests could have rewritten it.
-extract_trusted || { comment "Zforge stopped: after the trusted tests the trusted copy of zforge CLI could not be made again; nothing was deployed. Comment /zforge to try again."; exit 1; }
+extract_trusted || { comment "Zforge stopped: after the trusted tests the trusted copy of the zforge CLI could not be made again; nothing was deployed. Comment /zforge to try again."; exit 1; }
 # The CLI's own deploy checks (evidence, checkpoints, no prior success) against the real evidence folder FIRST; then
 # the evidence folder is hidden and the deploy command runs (I-1), writing deploy.json into OUT_DIR.
 ZFORGE_DEPLOY_ALLOWED=1 tcli deploy --change "$ID" --check-only --config "$ZFORGE_CONFIG"

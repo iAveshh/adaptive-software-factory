@@ -417,7 +417,7 @@ describe('deploy-gate', () => {
       const r = await gate(rules(reviewersRule), 0, approval, jobEnv, configured);
       expect(r.rc, r.out).toBe(1);
       expect(r.out).toContain('"ok":false');
-      expect(r.out).toContain('re-run zforge install');
+      expect(r.out).toContain('re-run the zforge install');
     }
   });
 

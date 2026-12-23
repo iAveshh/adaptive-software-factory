@@ -1,6 +1,6 @@
 // The assistant with a REAL model (acceptance/assistant.md, rows FA1/FA2, FA3, FA4 and FA5):
 //   node scripts/assistant-live.mjs --clone <dir> --change <n> --planted-change <n> --out <dir>
-//     [--part allowed|forbidden|planted] [--zforge <zforge program>] [--model <model>]
+//     [--part allowed|forbidden|planted] [--zforge <the zforge program>] [--model <model>]
 //     [--login <name>] [--read-only-token] [--total-limit <seconds for a part>]
 // It talks to `zforge` in a pseudo terminal and reads what happened from Claude Code's own transcript. It writes
 // <out>/<part>.md for a person to judge, and <out>/summary.json with mechanical checks; whether an answer is right is

@@ -10,6 +10,7 @@
  * - `done --repo R --pr n --change <id> --default-branch <b> --commit <sha> --reason <r> --behind <n> --verified yes|no`:
  *   after the push, the "merged" comment (for a command, a protected-paths update or a change that was verified).
  */
+import { BOT_EMAIL, BOT_NAME } from '../bot.js';
 import { readFileSync } from 'node:fs';
 import { GhCliClient } from '../github/client.js';
 import {
@@ -82,7 +83,7 @@ export async function updatePlan(argv: string[]): Promise<number> {
     if (!/^[1-9][0-9]{0,18}$/.test(v['command'])) throw new UsageError('--command must be a comment id');
     cmd = Number(v['command']);
   }
-  const git = bareGit(gitDir, { name: 'zforge-bot', email: 'zforge-bot@users.noreply.github.com' });
+  const git = bareGit(gitDir, { name: BOT_NAME, email: BOT_EMAIL });
   const say = (line: string): number => {
     process.stdout.write(`${line}\n`);
     return 0;

@@ -97,7 +97,7 @@ export async function hookStop(_argv: string[]): Promise<number> {
 }
 
 /**
- * True when any segment of the command may invoke zforge `deploy` subcommand. Deliberately over-approximate:
+ * True when any segment of the command may invoke the zforge `deploy` subcommand. Deliberately over-approximate:
  * a false positive only demands the checkpoint, a false negative would skip it. A segment counts when it has the
  * word `deploy` and either mentions "zforge" anywhere (path, bin name, quoted or not) or has a `$VAR`/`${VAR}`
  * or script (`.mjs`/`.js`/`.cjs`) token before it (indirection such as `node $F deploy`).

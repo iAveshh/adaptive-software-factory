@@ -35,7 +35,7 @@ export function initialFrom(r: ToolResult): Initial {
     const cursor = typeof sc['cursor'] === 'number' ? sc['cursor'] : null;
     return { screen: sc['screen'], data: sc, cursor };
   }
-  return { screen: 'error', data: textOf(r) || 'zforge server gave no answer.', cursor: null };
+  return { screen: 'error', data: textOf(r) || 'The zforge server gave no answer.', cursor: null };
 }
 
 const preferred = (): Theme =>

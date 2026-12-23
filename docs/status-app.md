@@ -1,4 +1,4 @@
-# Status app
+# zenith-forge status app
 
 A small local MCP App. It shows the state of zforge's changes as cards in a chat app. It is read-only. The buttons only open GitHub in your browser.
 

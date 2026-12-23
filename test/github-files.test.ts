@@ -178,7 +178,7 @@ jobs:
     expect(cred('jobs:\n  a: { permissions: write-all }\n')).toBe(true);
   });
 
-  it('lists issue forms and knows whether Dependabot updates zforge workflow', () => {
+  it('lists issue forms and knows whether Dependabot updates the zforge workflow', () => {
     const dep = (entry: string) => read({ '.github/dependabot.yml': `version: 2\nupdates:\n  - package-ecosystem: ${entry}\n` }).dependabotActions;
     expect(dep('github-actions')).toBe(true);
     expect(dep('npm')).toBe(false);
@@ -447,7 +447,7 @@ jobs:
     expect(by(githubSuggestions(g, mk(), ['latest/migrations/1.sql']), 'tiers.rules')).toBeDefined();
   });
 
-  it('dependabot: exclude zforge workflow', () => {
+  it('dependabot: exclude the zforge workflow', () => {
     const g = read({ '.github/dependabot.yml': 'version: 2\nupdates:\n  - package-ecosystem: github-actions\n    directory: /\n' });
     const s = by(githubSuggestions(g, mk(), []), '.github/dependabot.yml')!;
     expect(parse(s.yaml!)).toEqual({ 'exclude-paths': ['.github/workflows/zforge.yml'] });

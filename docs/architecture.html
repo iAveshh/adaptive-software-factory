@@ -1,5 +1,5 @@
-<title>Adaptive Software Zforge</title>
-<meta name="claude:search" content="Animated architecture diagram of the Adaptive Software Zforge. A change travels through swimlanes from ticket to deploy, showing who acts, what the trusted workflow checks and which evidence files are written. Toggle between what is built and the approved multi-harness design.">
+<title>zenith-forge</title>
+<meta name="claude:search" content="Animated architecture diagram of the zenith-forge. A change travels through swimlanes from ticket to deploy, showing who acts, what the trusted workflow checks and which evidence files are written. Toggle between what is built and the approved multi-harness design.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@600;700&display=swap">
 <style>
@@ -44,7 +44,7 @@ ul.plain{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px}
 </style>
 <main>
   <header>
-    <h1>Adaptive Software Zforge</h1>
+    <h1>zenith-forge</h1>
     <p class="sub">One change, from ticket to deploy. Agents write, the trusted workflow checks, and people approve.</p>
   </header>
   <div class="bar">
@@ -54,7 +54,7 @@ ul.plain{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px}
     <span class="seg" role="group" aria-label="Playback"><button id="prev">Back</button><button id="play">Pause</button><button id="next">Step</button></span>
     <span class="flag" id="flag"></span>
   </div>
-  <div class="board" id="board"><svg id="svg" viewBox="0 0 1250 520" role="img" aria-label="Swimlane diagram of zforge pipeline"></svg></div>
+  <div class="board" id="board"><svg id="svg" viewBox="0 0 1250 520" role="img" aria-label="Swimlane diagram of the zforge pipeline"></svg></div>
   <div class="cols">
     <section class="card" aria-live="polite"><h2 id="s-title"></h2><p id="s-text"></p></section>
     <section class="card"><h2>Evidence folder</h2><p class="sub" style="font:12px var(--mono);margin-bottom:8px">zforge-evidence/&lt;change-id&gt;/</p><ul id="files"></ul></section>
@@ -150,7 +150,7 @@ function render(animate){
   token.setAttribute('cx',pos[0]);token.setAttribute('cy',pos[1]);if(k<1)requestAnimationFrame(move)};
  move(t0);
  $('s-title').textContent=s.t;
- const note=local&&s.v[0][0]==='agent'?' Here it runs on the member’s machine with their own licence; zforge command pushes the result and CI re-checks it.':'';
+ const note=local&&s.v[0][0]==='agent'?' Here it runs on the member’s machine with their own licence; the zforge command pushes the result and CI re-checks it.':'';
  $('s-text').textContent=s.d+note;
  const done=new Set(steps.slice(0,step).flatMap(x=>x.f));
  $('files').innerHTML=ALL.map(f=>`<li class="${done.has(f)?'in':s.f.includes(f)?'in new':''}">${f}</li>`).join('');

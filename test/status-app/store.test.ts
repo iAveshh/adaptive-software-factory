@@ -24,7 +24,7 @@ function setup() {
     agent: [15, 16, 17] as number[],
     /** Each PR's AI review text, as readChange gives it apart from the view. */
     text: {} as Record<number, ReviewText>,
-    /** zforge login each readChange was given. */
+    /** The zforge login each readChange was given. */
     zforgeLogins: [] as (string | undefined)[],
   };
   const pr = (n: number, updated = '2026-12-14T11:00:00Z'): PullSummary => ({

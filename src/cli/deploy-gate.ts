@@ -17,7 +17,7 @@ export async function deployGateCmd(argv: string[]): Promise<number> {
   if (v['environment'] !== name) {
     const m =
       `the deploy job does not run in the configured environment "${name}" (it runs in ` +
-      `${JSON.stringify(v['environment'] ?? '')}); re-run zforge install and commit the workflow`;
+      `${JSON.stringify(v['environment'] ?? '')}); re-run the zforge install and commit the workflow`;
     throw new Blocked(m, [m]);
   }
   if (cfg.deploy.approval === 'label') {

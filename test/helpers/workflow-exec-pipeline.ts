@@ -553,7 +553,7 @@ fs.writeFileSync(path.join(top, 'SHADOW_RAN'), '1');
 `;
 
 /**
- * CODE SIG exclusion (W3 fix round 2): only zforge RECORD files, as regular non-executable files directly in
+ * CODE SIG exclusion (W3 fix round 2): only the zforge RECORD files, as regular non-executable files directly in
  * zforge-evidence/issue-1/. Everything else under zforge-evidence/ is part of the signature.
  */
 const RECORD_RE = `^100644 blob [0-9a-f]+$(printf '\\t')zforge-evidence/issue-1/(meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md|ticket\\.md|baseline\\.json)$`;
@@ -882,7 +882,7 @@ const raceAtVerify = (p: Pipe, mode: 'once' | 'always'): ((run: string) => strin
   /** The probes of the trusted test runs since the last call: no inherited fd 3 or pipe, and the env dumps. */
   const probes = (p: Pipe): { test: Record<string, string>; cli: string[] }[] => {
     // Pipes this test process already holds. A CI runner passes some down (on GitHub, fds such as 142 and 145), and
-    // they reach the probe through every process in between; they cannot come from zforge CLI, so they are ignored.
+    // they reach the probe through every process in between; they cannot come from the zforge CLI, so they are ignored.
     const inheritedPipes = new Set(readdirSync('/proc/self/fd').map((fd) => {
       try { return readlinkSync(`/proc/self/fd/${fd}`); } catch { return ''; }
     }).filter((target) => target.startsWith('pipe:')));

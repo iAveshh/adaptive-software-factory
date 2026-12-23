@@ -46,11 +46,11 @@ export interface Model {
   lost: boolean;
 }
 
-const LOST = 'Lost contact with zforge server; retrying.';
-const NOT_LOADED = 'Could not load zforge status.';
+const LOST = 'Lost contact with the zforge server; retrying.';
+const NOT_LOADED = 'Could not load the zforge status.';
 /** How long the first answer may take before the card says it could not load. */
 const INITIAL_MS = 10_000;
-const UNREADABLE = 'zforge server sent an answer this card cannot read.';
+const UNREADABLE = 'The zforge server sent an answer this card cannot read.';
 
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null;
 const isView = (x: unknown): x is ChangeView => isObj(x) && typeof x['pr'] === 'number' && typeof x['status'] === 'string';

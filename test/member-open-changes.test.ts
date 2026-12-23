@@ -24,7 +24,7 @@ interface Hub {
   deployed?: string[];
   /** Branches whose deploy.json is not JSON. */
   broken?: string[];
-  /** zforge version of the project. */
+  /** The zforge version of the project. */
   project?: string;
   /** Requests that GitHub refuses for its rate limit. */
   limited?: RegExp;
@@ -235,7 +235,7 @@ describe('zforge update --open-changes', () => {
     expect(r.puts).toEqual([]);
   });
 
-  it('a change that edited zforge files itself is listed apart, and not sent to update-branch', async () => {
+  it('a change that edited the zforge files itself is listed apart, and not sent to update-branch', async () => {
     const hub: Hub = { pages: [[pull(31, 'b'), pull(32, 'c')]], mergeBase: { [sha('b')]: sha('9'), [sha('c')]: sha('9') } };
     for (let i = 0; i < 2; i++) {
       const r = await update(hub, ['--yes']);

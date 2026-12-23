@@ -361,7 +361,7 @@ function bodyOf(pl: Plan, files: string[], warnings: string[], open: number | un
     lines.push(`- ${named(c)}: ${c.entry.what}`, `  - Old: ${code(valueOf(pl.before, c.name, max))}`, `  - New: ${code(valueOf(pl.after, c.name, max))}`);
   }
   lines.push('', pl.render
-    ? `The workflow and zforge files were written again with zforge ${ZFORGE_VERSION}. Files in this pull request: ${files.map(code).join(', ')}.`
+    ? `The workflow and the zforge files were written again with zforge ${ZFORGE_VERSION}. Files in this pull request: ${files.map(code).join(', ')}.`
     : 'The workflow was not written again: this change needs only `zforge.yaml`.');
   // Then each open change is behind the default branch.
   const behind = files.some((f) => f.startsWith('.github/workflows/') || f.startsWith('.zforge/'));

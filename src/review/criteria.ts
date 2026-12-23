@@ -10,7 +10,7 @@ export const CRITERIA_UNVERIFIED_ID = 'criteria-unverified';
 export const CRITERIA_UNMET_ID = 'criteria-unmet';
 
 /**
- * Findings that mean CI may have lost the reviewer's `criteria` list: the check is held while one is an open high. The
+ * Findings that mean CI may have lost the reviewer's `criteria` list: the check is held while one is an open high.
  * zforge's own are always open highs; the same id written by the reviewer with another severity holds nothing.
  */
 export const HOLD_CRITERIA_IDS: readonly string[] = ['e2e-app-start', 'e2e-port-in-use', 'e2e-install-failed', 'reviewer-changed-files'];

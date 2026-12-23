@@ -503,7 +503,7 @@ exec "${join(bin, 'gh-stub')}" "$@"
       });
 
       it('(WGB10) b4: a stamp record from before ticket.md was stamped does not make spec and plan stamped again', () => {
-        const setup = localCommit('draft-spec', { 'spec.md': 'spec' }, `&& GIT_COMMITTER_NAME=zforge-bot GIT_COMMITTER_EMAIL=zforge-bot@users.noreply.github.com git commit -q --allow-empty -m 'zforge: stamp for issue-1' -m 'Zforge-Evidence-Changed: spec.md' && echo ticket > ${EVD}/ticket.md && git add -A && GIT_COMMITTER_NAME=zforge-bot GIT_COMMITTER_EMAIL=zforge-bot@users.noreply.github.com git commit -qm 'zforge: evidence for issue-1 (ticket)' -m 'Zforge-Evidence-Changed: ticket.md' -m 'Zforge-Verified-Code: none'`);
+        const setup = localCommit('draft-spec', { 'spec.md': 'spec' }, `&& GIT_COMMITTER_NAME=zforge-bot GIT_COMMITTER_EMAIL=zforge-bot@zforge.invalid git commit -q --allow-empty -m 'zforge: stamp for issue-1' -m 'Zforge-Evidence-Changed: spec.md' && echo ticket > ${EVD}/ticket.md && git add -A && GIT_COMMITTER_NAME=zforge-bot GIT_COMMITTER_EMAIL=zforge-bot@zforge.invalid git commit -qm 'zforge: evidence for issue-1 (ticket)' -m 'Zforge-Evidence-Changed: ticket.md' -m 'Zforge-Verified-Code: none'`);
         const s = scenario('wgb-stamp-old', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'await-spec-approval', ANTHROPIC_API_KEY: '' }, { setup });
         const spec = sh(s.work, `git --git-dir="${s.origin}" rev-parse zforge/issue-1:${EVD}/spec.md`);
         s.env['COMMENTS_JSON'] = JSON.stringify([[{ id: 1, body: `<!-- zforge:stamped spec=${spec} plan=none -->\nZforge: stamped`, user: { login: 'github-actions[bot]' }, created_at: '2026-01-01T00:00:00Z' }]]);
@@ -525,7 +525,7 @@ exec "${join(bin, 'gh-stub')}" "$@"
         expect(logOf(s)).not.toContain('AGENT');
         // A ticket record CI's own persist wrote already has CI's date: it is not stamped again.
         const ci = scenario('wgb-stamp-ci', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'await-spec-approval', ANTHROPIC_API_KEY: '' },
-          { setup: localCommit('draft-spec', { 'spec.md': 'spec' }, `&& echo ticket > ${EVD}/ticket.md && git add -A && GIT_COMMITTER_NAME=zforge-bot GIT_COMMITTER_EMAIL=zforge-bot@users.noreply.github.com git commit -qm 'zforge: evidence for issue-1 (ticket)' -m 'Zforge-Evidence-Changed: ticket.md' -m 'Zforge-Verified-Code: none'`) });
+          { setup: localCommit('draft-spec', { 'spec.md': 'spec' }, `&& echo ticket > ${EVD}/ticket.md && git add -A && GIT_COMMITTER_NAME=zforge-bot GIT_COMMITTER_EMAIL=zforge-bot@zforge.invalid git commit -qm 'zforge: evidence for issue-1 (ticket)' -m 'Zforge-Evidence-Changed: ticket.md' -m 'Zforge-Verified-Code: none'`) });
         labelLocal(ci);
         expect(ci.run('run')).toBe(0);
         expect(sh(ci.work, `git --git-dir="${ci.origin}" log -1 --format='%s|%b' zforge/issue-1`)).toBe('zforge: stamp for issue-1|Zforge-Evidence-Changed: spec.md');

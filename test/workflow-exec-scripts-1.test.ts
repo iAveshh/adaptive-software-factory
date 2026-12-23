@@ -75,7 +75,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     for (const [name, over, yaml] of cases) {
       const s = scenario(name, 'real', 'echo AGENT-LAUNCHED >> "$LOG"; ' + WRITE_SPEC, {}, yaml ? { yaml } : {});
       expect(s.run('run', over), name).not.toBe(0);
-      expect(s.out()).toContain('re-run zforge install');
+      expect(s.out()).toContain('re-run the zforge install');
       expect(logOf(s)).not.toContain('AGENT-LAUNCHED');
       expect(remoteRef(s)).toBe('');
     }

@@ -1,7 +1,7 @@
 {
   "name": "zenith-forge",
   "version": "2.0.0",
-  "description": "Adaptive software zforge: risk-tiered gates, evidence and deploy tooling for AI-assisted delivery",
+  "description": "zenith-forge: risk-tiered gates, evidence and deploy tooling for AI-assisted delivery",
   "scripts": {
     "test": "vitest run",
     "build": "tsc -p tsconfig.build.json",

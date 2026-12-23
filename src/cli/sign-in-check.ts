@@ -16,7 +16,7 @@ export async function signInCheckCmd(argv: string[]): Promise<number> {
       const m =
         'this workflow was not installed for the stack commands zforge.yaml configures now (testCommand, buildCommand, ' +
         'installCommand or formatCommand, stack.tools, aiReview: on, e2e start, command, browser, secondLook or levelByTier, environments, network, or ci.enabled), or zforge was updated since; ' +
-        're-run zforge install and commit the workflow';
+        're-run the zforge install and commit the workflow';
       throw new Blocked(m, [m]);
     }
     process.stdout.write('ok: the workflow was installed for the configured stack commands\n');
@@ -27,7 +27,7 @@ export async function signInCheckCmd(argv: string[]): Promise<number> {
     const m =
       `this workflow was not installed for the sign-in zforge.yaml configures now (${copilot ? 'model, ' : ''}agents or harness: harness, auth, ` +
       `${copilot ? 'model, ' : ''}version, baseUrl or secret name)${copilot ? '' : ', or zforge now installs another Claude Code'}; ` +
-      're-run zforge install and commit the workflow';
+      're-run the zforge install and commit the workflow';
     throw new Blocked(m, [m]);
   }
   process.stdout.write('ok: the workflow was installed for the configured sign-in\n');

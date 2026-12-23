@@ -213,9 +213,9 @@ describe('the job environment is fixed at install, zforge.yaml is read at run ti
     expect(j3.stage, j3.out).toBe('deploy');
     const d = p.job('deploy', LABELED);
     refusedDeploy(p, d);
-    expect(d.out).toContain('re-run zforge install');
+    expect(d.out).toContain('re-run the zforge install');
     expect(d.out).not.toContain('--- harness');
-    expect((p.gh()['comments'] as string[]).some((c) => c.includes('re-run zforge install'))).toBe(true);
+    expect((p.gh()['comments'] as string[]).some((c) => c.includes('re-run the zforge install'))).toBe(true);
   });
 });
 
@@ -225,7 +225,7 @@ describe('the sign-in is fixed at install, zforge.yaml is read at run time', { t
     sh(join(p.dir, 'seed'), `sed -i 's/^harness: claude-code$/agents:\\n  - harness: claude-code\\n    auth: claude-licence/' zforge.yaml && grep -q claude-licence zforge.yaml && git commit -qam signin && git push -q origin main`);
     const j = p.job('run', ISSUE);
     expect(j.rc, j.out).not.toBe(0);
-    expect(j.out).toContain('re-run zforge install');
+    expect(j.out).toContain('re-run the zforge install');
     expect(readFileSync(p.log, 'utf8')).not.toContain('claude stage=');
   });
   it('the deploy job refuses the same way before its agent starts; the trusted tests of the run job never held the agent credential', () => {
@@ -242,9 +242,9 @@ describe('the sign-in is fixed at install, zforge.yaml is read at run time', { t
     });
     refusedDeploy(p, d);
     expect(d.out).toContain('--- harness');
-    expect(d.out).toContain('re-run zforge install');
+    expect(d.out).toContain('re-run the zforge install');
     expect(readFileSync(p.log, 'utf8')).not.toContain('claude stage=deploy');
-    expect((p.gh()['comments'] as string[]).some((c) => c.includes('re-run zforge install'))).toBe(true);
+    expect((p.gh()['comments'] as string[]).some((c) => c.includes('re-run the zforge install'))).toBe(true);
   });
 });
 

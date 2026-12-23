@@ -76,7 +76,7 @@ const refOf = (project: string | undefined, n: number): string => (project === u
 /** The change id of ticket n: issue-12, or ABC-12. */
 const idOf = (project: string | undefined, n: number): string => (project === undefined ? `issue-${n}` : `${project}-${n}`);
 
-/** zforge pull request of a branch: the open one, else the newest merged, else the newest closed (this repository only). */
+/** The zforge pull request of a branch: the open one, else the newest merged, else the newest closed (this repository only). */
 export function zforgePr(prs: HeadPr[], repo: string): HeadPr | null {
   const own = prs.filter((p) => p.headRepo.toLowerCase() === repo.toLowerCase()).sort((a, b) => b.number - a.number);
   return own.find((p) => p.state === 'open') ?? own.find((p) => p.merged) ?? own[0] ?? null;
@@ -177,7 +177,7 @@ export function blockedStop(r: Relations, labelKey?: string): string | null {
   return `<!-- zforge:blocked ${[...ours, ...(others > 0 ? [`x${others}`] : [])].join(',')}${key} -->\nZforge stopped: this ticket is blocked by ${named.join(', ')}, not closed yet. The agent was not run. When the blocking issue${open.length === 1 ? ' is' : 's are'} closed (merged), remove the label zforge from this ticket and add it again.`;
 }
 
-/** The comment that refuses zforge label on an issue with open parts in this repository, or null. */
+/** The comment that refuses the zforge label on an issue with open parts in this repository, or null. */
 export function partsStop(r: Relations): string | null {
   if (!r.read || r.openOwnParts === 0) return null;
   return `<!-- zforge:parts -->\nZforge stopped: this ticket has ${r.openOwnParts} open sub-issue${r.openOwnParts === 1 ? '' : 's'}: it is a feature split into parts. Label the parts with zforge, one at a time (each part is one change and one pull request), not the parent. The agent was not run.`;

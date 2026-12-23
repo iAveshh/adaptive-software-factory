@@ -3,7 +3,7 @@ import { EV, ISSUE, LABELED, localPush, pipeline, sh, toLocalBuild, usePipelineB
 
 usePipelineBundle();
 
-describe('default branch moved ahead of zforge branch', { timeout: 600_000 }, () => {
+describe('default branch moved ahead of the zforge branch', { timeout: 600_000 }, () => {
   // Seen on a real trial run: BASE_SHA (the default branch tip) was not an ancestor of the pushed tip (no merge of
   // the default branch had happened), so it was missing from the fresh repo that holds only zforge/<id>;
   // branch_has_code's three-dot diff failed and a build that pushed code was not counted as built.

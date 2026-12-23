@@ -1,6 +1,6 @@
 /**
  * `zforge run <change-id>`: the next agent stage of one change on the member's own machine, with their own signed-in
- * harness CLI, in a throwaway worktree. The trusted parts stay here: zforge checkout must equal the default
+ * harness CLI, in a throwaway worktree. The trusted parts stay here: the zforge checkout must equal the default
  * branch, the stage is computed from trusted facts (src/local/trusted-facts.ts), the agent may not push (its harness
  * denies it, and the remote branch is re-read before the push), protected paths are checked, and only this command
  * commits the evidence and pushes, as the member.
@@ -847,7 +847,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
           try {
             r = await pendingCommand(d.gh, { pr, issue: issueNumber, changeId: id, stage: st.stage, facts: st.facts, log });
           } catch (e) {
-            err(`warning: zforge commands on #${pr} could not be read: ${firstLine(e)}`);
+            err(`warning: the zforge commands on #${pr} could not be read: ${firstLine(e)}`);
           }
         }
         if (/^refused [1-9][0-9]{0,18}$/.test(r.line)) {

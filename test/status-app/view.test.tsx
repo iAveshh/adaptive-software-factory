@@ -455,7 +455,7 @@ describe('status view', () => {
     unmount = mount(root, bridge);
     await flush();
     expect(text()).not.toContain('Loading');
-    expect(q('[data-error]')[0]?.textContent).toBe('Could not load zforge status.');
+    expect(q('[data-error]')[0]?.textContent).toBe('Could not load the zforge status.');
   });
 
   it('no first answer within 10 s shows the same error', async () => {
@@ -466,7 +466,7 @@ describe('status view', () => {
     expect(text()).toContain('Loading');
     await vi.advanceTimersByTimeAsync(1);
     expect(text()).not.toContain('Loading');
-    expect(q('[data-error]')[0]?.textContent).toBe('Could not load zforge status.');
+    expect(q('[data-error]')[0]?.textContent).toBe('Could not load the zforge status.');
   });
 
   it('polling stops after unmount', async () => {
@@ -493,7 +493,7 @@ describe('status view', () => {
     };
     unmount = mount(root, bridge);
     await flush();
-    expect(q('[data-error]')[0]?.textContent).toBe('Could not load zforge status.');
+    expect(q('[data-error]')[0]?.textContent).toBe('Could not load the zforge status.');
   });
 
   it('an unreadable first answer that throws while read shows the error at once', async () => {
@@ -505,7 +505,7 @@ describe('status view', () => {
     };
     unmount = mount(root, bridge);
     await flush();
-    expect(q('[data-error]')[0]?.textContent).toBe('Could not load zforge status.');
+    expect(q('[data-error]')[0]?.textContent).toBe('Could not load the zforge status.');
   });
   it('elapsed: null for a missing or unparsable time, never negative', () => {
     expect(elapsed(null, NOW)).toBeNull();

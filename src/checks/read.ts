@@ -17,7 +17,7 @@ export class CiReader {
   private readonly list: readonly CiCommit[];
   private readonly commits: readonly string[];
 
-  /** `commits` newest first: a sha, or a sha with zforge flag (a commit zforge made). */
+  /** `commits` newest first: a sha, or a sha with the zforge flag (a commit zforge made). */
   constructor(
     private readonly gh: ChecksClient,
     private readonly cfg: ZforgeConfig,

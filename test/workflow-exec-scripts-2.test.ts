@@ -216,7 +216,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     const fix = `${SHOW_INPUT}cat "$FIXTURE"`;
     const s = scenario('wgb-claim', 'fake', fix, { STUB_PR: '42', STAGES: 'done', CMD_PENDING: 'fix 78' }, { setup: WITH_SPEC('', true) });
     // Another run claims the same command between this run's read and its claim.
-    const other = `(cd "$(mktemp -d)" && git clone -q -b zforge/issue-1 "$ORIGIN_PATH" o && cd o && git -c user.name=zforge-bot -c user.email=zforge-bot@users.noreply.github.com commit -q --allow-empty -m 'zforge: command for issue-1' -m 'Zforge-Command-Handled: fix 78' && git push -q origin HEAD:refs/heads/zforge/issue-1)`;
+    const other = `(cd "$(mktemp -d)" && git clone -q -b zforge/issue-1 "$ORIGIN_PATH" o && cd o && git -c user.name=zforge-bot -c user.email=zforge-bot@zforge.invalid commit -q --allow-empty -m 'zforge: command for issue-1' -m 'Zforge-Command-Handled: fix 78' && git push -q origin HEAD:refs/heads/zforge/issue-1)`;
     expect(s.run('run', {}, (x) => x.replace('cmd_claim() {\n  local commit\n', `cmd_claim() {\n  local commit\n  if [ -z "\${RACED:-}" ]; then RACED=1; ${other}; fi\n`))).toBe(0);
     expect(logOf(s)).not.toContain('prompt: ');
     expect(readFileSync(join(s.dir, 'harness.out'), 'utf8')).toContain('the /zforge command was answered by another run');

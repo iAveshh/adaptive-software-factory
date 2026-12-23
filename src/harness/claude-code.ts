@@ -1,7 +1,7 @@
 import { extractCost } from '../evidence/cost.js';
 import type { CiAuth, HarnessAdapter, HeadlessOpts, InstallFile } from './types.js';
 
-/** Fixed path convention for zforge CLI inside a client repo (built in a later task). */
+/** Fixed path convention for the zforge CLI inside a client repo (built in a later task). */
 export const ZFORGE_CLI = 'node .zforge/zforge.mjs';
 
 /**
@@ -108,7 +108,7 @@ export const REVIEW_OUTPUT_FILES = ['findings.json', 'e2e.md', 'e2e.json'] as co
 export const REVIEW_REQUEST_FILE = 'data/request.json';
 
 /**
- * zforge CLI subcommands the AI REVIEWER may call: its only access to the app zforge started. They pin every
+ * The zforge CLI subcommands the AI REVIEWER may call: its only access to the app zforge started. They pin every
  * request to the `aiReview.e2e.ready` origin. Not part of AGENT_CLI_SUBCOMMANDS: the builder's allowance does not change.
  */
 export const REVIEWER_CLI_SUBCOMMANDS = ['review http', 'review screenshot'] as const;

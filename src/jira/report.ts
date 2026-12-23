@@ -1,7 +1,7 @@
 /**
  * What zforge tells a Jira ticket (docs/superpowers/specs/2026-12-19-jira-tickets-design.md, "Written back to
  * Jira"; batch 2 plan as corrected by Fable 5.2). A reconciler: each call works out every notice that should exist from
- * state it reads itself (the change's pull request and branch, zforge bot's marker comments, deploy.json on the
+ * state it reads itself (the change's pull request and branch, the zforge bot's marker comments, deploy.json on the
  * branch) plus enumerated facts from the workflow (the run job's result, resolve's "delivered"), and posts the ones not
  * yet on the ticket. Nothing here takes agent-written text: no PR title or body, no spec, no free-text output.
  *
@@ -32,7 +32,7 @@ export interface ReportState {
   branchExists: boolean;
   /** Resolve refused a dispatch of a delivered ticket. */
   delivered: boolean;
-  /** Marker lines of zforge bot's comments on the pull request, oldest first. */
+  /** Marker lines of the zforge bot's comments on the pull request, oldest first. */
   markers: string[];
   /** The commit a successful deploy.json on the branch names, or null. */
   deployedCommit: string | null;
@@ -64,7 +64,7 @@ function markerValueOk(kind: string, value: string | undefined): boolean {
 /** At most this many notices are posted by one report; the rest wait for the next (a flood of forged markers stays small). */
 export const NOTICES_PER_REPORT = 10;
 
-/** The marker lines of zforge bot's comments (the workflow's own login only). */
+/** The marker lines of the zforge bot's comments (the workflow's own login only). */
 export function markerLines(comments: IssueComment[]): string[] {
   const out: string[] = [];
   for (const c of comments) {

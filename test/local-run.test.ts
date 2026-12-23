@@ -1101,7 +1101,7 @@ printf '%s' "$ZFORGE_PROMPT"`);
     }
   });
 
-  // A branch at build with spec and plan approved; `more` adds further commands (run on zforge branch).
+  // A branch at build with spec and plan approved; `more` adds further commands (run on the zforge branch).
   const META = `'{"zforgeVersion":"0","harness":null,"auth":null,"tier":"medium","gates":["spec","plan","deploy"]}'`;
   const approved: LabelEvent[] = [
     { label: 'zforge:spec-approved', actor: 'alice', action: 'labeled', createdAt: '2099-01-01T00:00:00Z' },
@@ -2153,7 +2153,7 @@ env > "$DIR/agent-env"`;
     expect(p.ran()).toBe(false);
   }, 120_000);
 
-  it('a ticket without zforge label stops before any agent', async () => {
+  it('a ticket without the zforge label stops before any agent', async () => {
     const s = scenario('jira-unmarked', DRAFT_JIRA, { yaml: JIRA_YAML });
     const r = await run(s, { changeId: KEY, env: { ...s.env, JIRA_EMAIL: 'me@acme.example', JIRA_API_TOKEN: 't' } }, fakeGh(), jiraDeps(['other']));
     expect(r.code).not.toBe(0);

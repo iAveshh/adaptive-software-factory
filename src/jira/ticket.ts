@@ -17,7 +17,7 @@ import type { RelIssue } from '../github/relations.js';
 /** The two sections a Jira ticket must have before the agent runs (the GitHub form's required fields). */
 export const JIRA_REQUIRED_SECTIONS: readonly string[] = TICKET_SECTIONS.filter((s) => s.required).map((s) => s.name);
 
-/** A stop before the agent: `text` is zforge comment for the Jira ticket (no ticket text in it). */
+/** A stop before the agent: `text` is the zforge comment for the Jira ticket (no ticket text in it). */
 export interface JiraStop { kind: 'unmarked' | 'sections'; text: string }
 
 export interface JiraTicket {
@@ -46,7 +46,7 @@ export function missingSections(text: string): string[] {
 export function sectionsStop(key: string, missing: string[]): JiraStop {
   return {
     kind: 'sections',
-    text: `Zforge stopped: ticket ${key} has no ${missing.map((m) => `"${m}"`).join(' and ')} heading in its description. Add the heading${missing.length > 1 ? 's' : ''} (the template zforge installer printed has them) and start the change again. The agent was not run.`,
+    text: `Zforge stopped: ticket ${key} has no ${missing.map((m) => `"${m}"`).join(' and ')} heading in its description. Add the heading${missing.length > 1 ? 's' : ''} (the template the zforge installer printed has them) and start the change again. The agent was not run.`,
   };
 }
 
@@ -98,7 +98,7 @@ export async function readJiraTicket(jira: JiraClient, cfg: ZforgeConfig, key: s
   if (!i.labels.includes(ZFORGE_LABEL)) {
     return { issue: null, parent: null, parentKey: null, parts: { issue: null, comments: [], commentsLeft: 0, refs: [] }, snapshot: { ...snapshotOf(asIssueInfo(cfg, i, '')), key }, requesters: [], stop: unmarkedStop(key) };
   }
-  // The parent (item 5): in this project it is read and joins the signature. In another project, or hidden from the
+  // The parent (item 5): in this project it is read and joins the signature. In another project, or hidden from
   // zforge's account (404), it is not read, not signed, and gives no parts; that is stable, so no false "ticket changed".
   // Any other failure leaves the whole ticket unread (it throws): the run stops, fail closed.
   let parent: RelIssue | null = null;

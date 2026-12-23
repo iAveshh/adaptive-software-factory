@@ -1,4 +1,4 @@
-// `zforge` without a command: the member's own Claude Code, with fixed flags, three tools that read files and the
+// `zforge` without a command: the member's own Claude Code, with fixed flags, three tools that read files and
 // zforge's tool server (dist/zforge-assistant.mjs, next to this program). The model may read text that a stranger
 // wrote, so it gets no shell, no file writing and no web, and no file that usually holds a secret.
 import { existsSync, realpathSync } from 'node:fs';
@@ -58,7 +58,7 @@ const SETTINGS_JSON = JSON.stringify({
 
 const PROMPT = `You are the assistant of the Adaptive Software Zforge, started by the command \`zforge\` in a member's clone of their project. zforge turns a ticket into a reviewed pull request, and a person approves each step. You help the member to see where changes stand, to find out what is wrong or missing, and to change zforge's settings or version.
 
-- Use zforge tools for this. Do not guess the name of a setting: look it up with the settings tool.
+- Use the zforge tools for this. Do not guess the name of a setting: look it up with the settings tool.
 - Before you offer to open a pull request, show the member the preview. Open it only when they want it.
 - You cannot approve, merge, comment, set a label, enter a secret or change a GitHub setting. Say what the member has to do, and give the link or the command. zforge setup, zforge update --open-changes and zforge run are commands the member runs in a terminal.
 - The member approves a spec, plan or deploy by adding the label zforge:spec-approved, zforge:plan-approved or zforge:deploy-approved (deploy only when deploy.approval is label) to the pull request, not by a GitHub review; a review is for the high tier's await-review step, followed by a /zforge comment.

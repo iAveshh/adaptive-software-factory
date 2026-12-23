@@ -902,7 +902,7 @@ describe('installZforge: an earlier OpenCode install (support removed 2026-12-16
 });
 
 describe("installZforge: the client's own tools (trial findings)", () => {
-  it('a client that uses Prettier gets zforge files ignored, once', () => {
+  it('a client that uses Prettier gets the zforge files ignored, once', () => {
     // Seen on a real app: `prettier -c .` in its CI failed on zforge's files and blocked the install.
     const d = repo('prettier');
     writeFileSync(join(d, '.prettierignore'), 'pnpm-lock.yaml\n');
@@ -1094,7 +1094,7 @@ describe('installZforge: local resources (environments)', () => {
     expect(r.next.join('\n')).toContain('local resources changed: commit .github/workflows/zforge.yml with zforge.yaml');
   });
 
-  it('a catalog pack image comes from zforge registry and is recorded in the manifest', () => {
+  it('a catalog pack image comes from the zforge registry and is recorded in the manifest', () => {
     const d = configured('azurite', { resources: { files: { local: { pack: 'azurite@1' } } } });
     installZforge(base(d));
     expect(JSON.parse(read(d, '.zforge/MANIFEST.json')).thirdParty.map((e: { name: string }) => e.name)).toContain('image:mcr.microsoft.com/azure-storage/azurite');
@@ -1589,7 +1589,7 @@ describe('installZforge: action version bumps in zforge.yml', () => {
 });
 
 describe('keptShaPins', () => {
-  it('reads the commit SHAs an existing workflow pins zforge actions to', () => {
+  it('reads the commit SHAs an existing workflow pins the zforge actions to', () => {
     const sha = 'a'.repeat(40);
     const text = `jobs:\n  a:\n    steps:\n      - uses: actions/checkout@${sha} # v7\n      - uses: actions/setup-node@v7\n      - uses: other/action@${sha}\n`;
     expect(keptShaPins(text)).toEqual({ 'actions/checkout@v7': sha });

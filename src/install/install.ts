@@ -125,13 +125,13 @@ export interface InstallResult {
 export const DEFAULT_AUTH: Record<Harness, AuthKind> = { 'claude-code': 'anthropic-key', copilot: 'copilot-licence', cursor: 'anthropic-key' };
 const LICENCE_WARNING = "one person's licence pays for every run on this repository";
 
-/** zforge repo root, found from this module (src/install/ under tsx, dist/ in the bundle). */
+/** The zforge repo root, found from this module (src/install/ under tsx, dist/ in the bundle). */
 function zforgeRoot(): string {
   const here = dirname(fileURLToPath(import.meta.url));
   for (const c of [resolve(here, '..', '..'), resolve(here, '..')]) {
     if (existsSync(join(c, 'core', 'AGENTS.md')) && existsSync(join(c, 'third-party.json'))) return c;
   }
-  throw new Error('cannot locate zforge repo root (core/ and third-party.json); pass --core, --registry and --cli');
+  throw new Error('cannot locate the zforge repo root (core/ and third-party.json); pass --core, --registry and --cli');
 }
 
 const sha256 = (b: Buffer | string): string => createHash('sha256').update(b).digest('hex');
@@ -548,7 +548,7 @@ function previousRefs(recorded: unknown, pins: Record<string, string>): Record<s
 }
 
 /**
- * True when zforge.yml is as the last install left it, or differs only in the refs (and trailing comments) of the
+ * True when zforge.yml is as the last install left it, or differs only in the refs (and trailing comments) of
  * zforge's own actions (a version bump, for example by Dependabot).
  */
 export function onlyRefsDiffer(existing: string, prevHash: string, recorded: unknown, pins: Record<string, string>): boolean {
@@ -1144,7 +1144,7 @@ export function installZforge(opts: InstallOptions): InstallResult {
     ops.push({ path: ignorePath, content: Buffer.from(content), managed: false });
   }
   if (ESLINT_CONFIGS.some((f) => existsSync(join(root, f)))) {
-    result.warnings.push("ESLint is configured: add '.zforge/**' to its ignores (the installer does not edit your lint config), or your lint check fails on zforge bundle");
+    result.warnings.push("ESLint is configured: add '.zforge/**' to its ignores (the installer does not edit your lint config), or your lint check fails on the zforge bundle");
   }
 
   // 3b. ticket form (a managed file: a client's own file of this name is kept, with the local-edit warning)
@@ -1189,7 +1189,7 @@ export function installZforge(opts: InstallOptions): InstallResult {
         throw new Error(`environments:\n  - ${(e as Error).message}`);
       }
       if (profile.name !== name) throw new Error(`environments:\n  - zforge-packs/profiles/${name}.yaml has name ${profile.name}, expected ${name}`);
-      if (owner === undefined) result.warnings.push("zforge-packs/ holds the profile that decides what every project's needs become: add a CODEOWNERS rule naming zforge owner for /zforge-packs/ and /zforge.yaml and require code-owner review");
+      if (owner === undefined) result.warnings.push("zforge-packs/ holds the profile that decides what every project's needs become: add a CODEOWNERS rule naming the zforge owner for /zforge-packs/ and /zforge.yaml and require code-owner review");
     }
     if (Object.keys(config.environments.resources).length > 0 || Object.keys(config.environments.needs).length > 0) {
       try {

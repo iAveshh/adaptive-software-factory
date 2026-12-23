@@ -95,7 +95,7 @@ export interface CiCommitReports extends CiCommit { reports: readonly CheckRepor
 
 /**
  * `commits` newest first (all with the same code). Per required name the newest commit that has a report for it decides,
- * with one rule: a failure is cleared only by a later report on a commit without zforge's marker. In local mode the
+ * with one rule: a failure is cleared only by a later report on a commit without zforge's marker. In local mode
  * zforge's own claim and evidence commits are pushed with the member's credentials and start the client's CI, so their
  * green run says nothing new about the code. A commit without the marker (a person's, also an empty one) clears a failure
  * as before. The marker is read from the commit message, so a commit the builder agent pushes itself, with no trailer, counts

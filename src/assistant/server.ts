@@ -146,7 +146,7 @@ export function createAssistantServer(o: { repo: string; run: Run; store: Store 
   tool('check', 'List what is missing or wrong in this project, with the fix for each. Use it when something does not work or the member asks what is left to set up.', NONE, async () =>
     relay(await run(['check', '--repo', repo]), true));
 
-  tool('settings', "Show zforge settings of this folder's zforge.yaml and their values; all also lists the unset ones with their defaults. Use it to find a setting's name before a change.", z.strictObject({ all: z.boolean().optional() }), async ({ all }) =>
+  tool('settings', "Show the zforge settings of this folder's zforge.yaml and their values; all also lists the unset ones with their defaults. Use it to find a setting's name before a change.", z.strictObject({ all: z.boolean().optional() }), async ({ all }) =>
     relay(await run(all === true ? ['settings', '--all'] : ['settings']), true));
 
   /** The store's snapshot, or why there is none. */

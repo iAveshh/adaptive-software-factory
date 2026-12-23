@@ -1,7 +1,7 @@
 <!-- Generated from src/settings/catalog.ts. Do not edit: npm run bundle && node dist/zforge.mjs settings --markdown > docs/settings.md -->
 # Settings
 
-Every setting of zforge, and where it lives. To see the settings of one project and what it still needs, run this in the project:
+Every setting of zenith-forge, and where it lives. To see the settings of one project and what it still needs, run this in the project:
 
 ```
 node .zforge/zforge.mjs settings --remote --repo <owner>/<repo>
@@ -25,7 +25,7 @@ With the `zforge` command, change a setting like this, and `zforge settings unse
 zforge settings set <name> <value>
 ```
 
-It opens a pull request, and when the last column of a setting says **yes** that pull request holds the files the install writes too. By hand, without the package: edit `zforge.yaml`, and for a **yes** setting run zforge install again and commit what it writes.
+It opens a pull request, and when the last column of a setting says **yes** that pull request holds the files the install writes too. By hand, without the package: edit `zforge.yaml`, and for a **yes** setting run the zforge install again and commit what it writes.
 
 ## Commands for your language
 
@@ -214,7 +214,7 @@ stack:
 
 | Setting | What it does | Default | Install again |
 |---|---|---|---|
-| `network.mode` | Limits which hosts zforge workflow lets the code of a change reach (Claude Code only, not in `zforge run`): under `enforce` the install, tests, build and format reach only the hosts of `network.deps` and `network.tests`, the agent only its model provider and GitHub, the app under AI review only its own machine; `report` refuses no host and records what it would refuse, but the agent and these runs are already separate accounts without `sudo` or Docker; `off` is no limit. | not set (off) | yes |
+| `network.mode` | Limits which hosts the zforge workflow lets the code of a change reach (Claude Code only, not in `zforge run`): under `enforce` the install, tests, build and format reach only the hosts of `network.deps` and `network.tests`, the agent only its model provider and GitHub, the app under AI review only its own machine; `report` refuses no host and records what it would refuse, but the agent and these runs are already separate accounts without `sudo` or Docker; `off` is no limit. | not set (off) | yes |
 | `network.deps` | Hosts the dependency install may reach under `enforce` (`registry.npmjs.org` is added for TypeScript and JavaScript). | not set (none) | yes |
 | `network.tests` | Hosts the tests, build and format runs may reach under `enforce`. | not set (none) | yes |
 | `network.deploy` | Hosts a deploy is expected to reach (a note for readers: the deploy is not limited and is not held to this list). | not set (none) | yes |

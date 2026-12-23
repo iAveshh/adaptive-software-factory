@@ -320,7 +320,7 @@ describe('buildTimeline', () => {
 });
 
 describe('the client CI in the timeline', () => {
-  it('await-ci has a marker (zforge comment the wait starts at) and belongs to the verify row', () => {
+  it('await-ci has a marker (the zforge comment the wait starts at) and belongs to the verify row', () => {
     expect(MARKERS['await-ci']).toBe('<!-- zforge:await-ci');
   });
 });

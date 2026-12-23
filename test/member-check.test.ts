@@ -309,7 +309,7 @@ describe('zforge check: files', () => {
 
   it('a MANIFEST.json that cannot be read is unknown', async () => {
     const lines = await check(hub({ '.zforge/MANIFEST.json': '{' }));
-    expect(lines.filter((l) => l.group === 'Files')).toContainEqual({ group: 'Files', mark: 'unknown', what: '.zforge/MANIFEST.json could not be read, so zforge files were not checked' });
+    expect(lines.filter((l) => l.group === 'Files')).toContainEqual({ group: 'Files', mark: 'unknown', what: '.zforge/MANIFEST.json could not be read, so the zforge files were not checked' });
   });
 });
 
@@ -480,8 +480,8 @@ describe('zforge check: GitHub', () => {
 
   const owners: [RegExp, unknown] = [/protection$/, { required_pull_request_reviews: { dismiss_stale_reviews: true, required_approving_review_count: 1, require_code_owner_reviews: true } }];
 
-  it('warns when code-owner review is required and one person owns zforge files', async () => {
-    expect(await github([owners])).toEqual([{ group: 'GitHub', mark: 'warning', what: `${SOLE}: /.zforge/, /zforge-packs/, /.claude/ and ${PROTECTED_OWNED_PATHS.length - 2 - 3} more`, fix: 'add a second owner, or a team, to zforge lines of .github/CODEOWNERS' }]);
+  it('warns when code-owner review is required and one person owns the zforge files', async () => {
+    expect(await github([owners])).toEqual([{ group: 'GitHub', mark: 'warning', what: `${SOLE}: /.zforge/, /zforge-packs/, /.claude/ and ${PROTECTED_OWNED_PATHS.length - 2 - 3} more`, fix: 'add a second owner, or a team, to the zforge lines of .github/CODEOWNERS' }]);
   });
 
   const two = (): string => healthy['.github/CODEOWNERS']!.replaceAll('@alice', '@alice @bob');
@@ -509,7 +509,7 @@ describe('zforge check: GitHub', () => {
   });
 
   it('warns when a later rule without owners leaves a zforge path unowned', async () => {
-    const fix = `to move zforge block back to the end of .github/CODEOWNERS, ${UPDATE}`;
+    const fix = `to move the zforge block back to the end of .github/CODEOWNERS, ${UPDATE}`;
     expect(await github([owners], { '.github/CODEOWNERS': `${two()}/zforge.yaml\n` })).toEqual([{ group: 'GitHub', mark: 'warning', what: '/zforge.yaml has no code owner', fix }]);
     expect(await whats(`${two()}/zforge.yaml # ours\n/AGENTS.md\n`)).toEqual(['/zforge.yaml, /AGENTS.md have no code owner']);
     // Before the block it is overruled; a file GitHub does not read is not judged.
@@ -594,7 +594,7 @@ describe('zforge check: open changes', () => {
   const changes = async (pulls: unknown[], answers: [RegExp, unknown][] = []): Promise<CheckLine[]> =>
     (await check(hub({}, [[/^pulls\?/, [pulls]], ...answers]))).filter((l) => l.group === 'Changes');
 
-  it('counts zforge branches', async () => {
+  it('counts the zforge branches', async () => {
     expect(await changes([])).toEqual([{ group: 'Changes', mark: 'ok', what: 'no open zforge changes' }]);
     expect(await changes([pull(1, 'zforge/issue-1', 'h1'), pull(2, 'feature', 'h2')])).toEqual([{ group: 'Changes', mark: 'ok', what: '1 open zforge change' }]);
   });
@@ -609,7 +609,7 @@ describe('zforge check: open changes', () => {
     ]);
   });
 
-  it('a change behind zforge files alone is behind too', async () => {
+  it('a change behind the zforge files alone is behind too', async () => {
     const lines = await changes([pull(31, 'zforge/issue-3', 'old')], [
       [/^contents$/, [{ name: '.zforge', type: 'dir', sha: 'f1' }]],
       [/^contents\?ref=old/, [{ name: '.zforge', type: 'dir', sha: 'f0' }]], from('old'), deployNone,
@@ -790,7 +790,7 @@ describe('zforge check: the command', () => {
     expect(r.code).toBe(1);
   });
 
-  it('with --repo, zforge commands in the fixes name it too', async () => {
+  it('with --repo, the zforge commands in the fixes name it too', async () => {
     const h = hub(manifestWith((m) => (m.zforgeVersion = '1.0.0')));
     const r = await command(['check', '--json', '--repo', 'o/r'], h, root);
     expect((JSON.parse(r.out) as { lines: CheckLine[] }).lines.map((l) => l.fix)).toContain('zforge update --repo o/r');

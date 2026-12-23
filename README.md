@@ -1,4 +1,4 @@
-# Adaptive Software Zforge
+# zenith-forge
 
 You write a ticket in your GitHub repository, and an AI coding agent writes the spec (what will be built), the plan (how) and the code, and checks them. You approve the steps that matter, and you merge the result.
 
@@ -13,10 +13,12 @@ You need:
 **1. Install zforge** on your computer, once:
 
 ```bash
-npm install -g https://github.com/iAveshh/zenith-forge/releases/download/v1.4.0/zenith-forge-1.4.0.tgz
+npm install -g https://github.com/iAveshh/zenith-forge/releases/download/v2.0.0/zenith-forge-2.0.0.tgz
 ```
 
 This gives the `zforge` command. The [releases page](https://github.com/iAveshh/zenith-forge/releases) shows the newest version. How to check the download first: [`docs/onboarding.md`](docs/onboarding.md#from-a-release). This page describes the `main` branch, which can be ahead of the newest release: `CHANGELOG.md` says what each version has.
+
+If you installed the package under the old name (1.x), remove it: `npm uninstall -g adaptive-software-factory`. Its `factory update` does not lead here: it says `could not download release ...: check your network and run this again`. A project that it set up keeps its old files, and this release does not move them.
 
 If your computer does not allow a global install, clone this repository, run `npm ci` and `npm run bundle` in it, and write `node <zforge folder>/dist/zforge-member.mjs` where this page says `zforge`.
 
@@ -40,7 +42,7 @@ zforge settings                       # the settings; change one: zforge setting
 zforge update                         # move to a newer zforge version, with a pull request
 ```
 
-**Or just type `zforge` and ask** (from version 1.4.0). In a clone of your project, the assistant answers in plain words, for example:
+**Or just type `zforge` and ask.** In a clone of your project, the assistant answers in plain words, for example:
 
 - "what is missing?"
 - "why is change 31 stuck?"
@@ -103,7 +105,7 @@ Every change gets a tier from the paths it touches and its labels. The agent can
 | Path | What |
 |---|---|
 | `zforge.yaml` | your settings (written once, never overwritten) |
-| `.zforge/zforge.mjs` | zforge tool, a single file |
+| `.zforge/zforge.mjs` | the zforge tool, a single file |
 | `.zforge/prelude.sh` | shell code all trusted workflow steps share; each step checks its hash before running it |
 | `.github/workflows/zforge.yml` | the generated workflow |
 | `.claude/`, or `.github/skills` and `.github/agents` | the stage instructions and reviewer, for Claude Code or Copilot |
@@ -302,7 +304,7 @@ These behaviours are covered by the offline tests. Only some have been seen on r
 | Someone pushes code after verification | It is verified again before it can deploy |
 | Someone pushes while the deploy waits for approval | The deploy is refused |
 | A high-risk approval was given on older code | It does not count |
-| A protected file changed on the default branch | Merge the default branch into zforge branch, then it verifies again |
+| A protected file changed on the default branch | Merge the default branch into the zforge branch, then it verifies again |
 | The secret is missing, or the sign-in or stack commands changed without re-installing | The run stops before the agent starts |
 | The ticket contains instructions aimed at the agent | The text is passed as untrusted data, in a file |
 | A stage makes no progress | The job fails instead of looping |
@@ -342,7 +344,7 @@ Full trust model: [`docs/workflow.md`](docs/workflow.md).
 |---|---|
 | No pull request appears after the spec | Turn on "Allow GitHub Actions to create and approve pull requests" |
 | Run stops: secret is empty | Set the secret the installer named |
-| Run stops: re-run zforge install | You changed the agent, sign-in or stack commands; install again and commit |
+| Run stops: re-run the zforge install | You changed the agent, sign-in or stack commands; install again and commit |
 | Adding an approval label does nothing | Add it to the pull request, not the issue |
 | Your CI shows no checks on zforge's pull request | Close and reopen it |
 | A run marked failed, with no jobs, after zforge pushed | Seen in the trial; nothing ran in it |
@@ -369,7 +371,7 @@ npm run check:third-party
 
 | Path | What |
 |---|---|
-| `src/` | zforge tool: commands, config, risk, gates, evidence, agent adapters, workflow generator, installer |
+| `src/` | the zforge tool: commands, config, risk, gates, evidence, agent adapters, workflow generator, installer |
 | `core/` | stage skills, reviewer agent and `AGENTS.md`, shared by all agents |
 | `test/` | offline tests, including the whole pipeline against local repositories |
 | `sample-app/` | a small TypeScript app used as the trial project |

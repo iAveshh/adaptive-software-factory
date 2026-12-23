@@ -128,7 +128,7 @@ describe('local runs', { timeout: 600_000 }, () => {
     const stamp = newest(p);
     expect(stamp).toContain('zforge: stamp for issue-1');
     expect(stamp).toMatch(/^Zforge-Evidence-Changed: spec\.md$/m);
-    expect(stamp.startsWith('zforge-bot zforge-bot@users.noreply.github.com')).toBe(true);
+    expect(stamp.startsWith('zforge-bot zforge-bot@zforge.invalid')).toBe(true);
     expect(Number(stamp.split('\n')[0]!.split(' ')[2])).toBeGreaterThan(Date.now() / 1000 - 600);
     // No file changed.
     expect(sh(p.dir, `git --git-dir="${p.origin}" diff --name-only refs/heads/zforge/issue-1~1 refs/heads/zforge/issue-1`)).toBe('');
@@ -183,7 +183,7 @@ describe('local runs', { timeout: 600_000 }, () => {
     const msg = newest(p);
     expect(msg).toContain('zforge: stamp for issue-1');
     expect(msg).toMatch(/^Zforge-Verified-Code: none$/m);
-    expect(msg.startsWith('zforge-bot zforge-bot@users.noreply.github.com')).toBe(true);
+    expect(msg.startsWith('zforge-bot zforge-bot@zforge.invalid')).toBe(true);
   });
   it('code pushed while CI checks a local verify is not recorded as verified; the ready comment is posted', () => {
     const p = pipeline('local-verify-race');

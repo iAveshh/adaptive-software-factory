@@ -1,4 +1,4 @@
-# Third-party registry
+# zenith-forge: third-party registry
 
 Spec rule: every third-party skill or plugin is reviewed and version-pinned before it enters a client install. `third-party.json` is the owner's record of what was reviewed. `zforge third-party check` and `zforge validate-config` (for a client's `thirdParty`) enforce the mechanical part.
 

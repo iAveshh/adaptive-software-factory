@@ -4,13 +4,18 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 ## 2.0.0 (2026-12-23)
 
+The product is now called zenith-forge, and its command is `zforge`.
+
 - With `ci.enabled`, the wait for your checks reads the branch again at every poll, so an empty commit that you push while the run waits counts.
 - With `aiReview.e2e.use: browser`, each download of the reviewer's browser install has a time limit and the install is tried twice.
-- An empty commit pushed while a fix run works no longer loses the fix: the factory puts it on top, without a force push. After any other push the fix is still not kept, and the comments now say so instead of saying that the run changed no code.
+- An empty commit pushed while a fix run works no longer loses the fix: zforge puts it on top, without a force push. After any other push the fix is still not kept, and the comments now say so instead of saying that the run changed no code.
 
 ### Needs your attention
 
-- 2.0.0 is the oldest version that `factory update` moves a project to.
+- Every name is new. The repository and the package are `zenith-forge`, and the release file is `zenith-forge-<version>.tgz`. The command is `zforge`, and so are the settings file `zforge.yaml`, the folders `.zforge/`, `zforge-evidence/` and `zforge-packs/`, the workflow `zforge.yml`, the labels (`zforge`, `zforge:spec-approved` and the others), the comment command `/zforge`, the branches `zforge/*`, the `ZFORGE_*` variables and the bot `zforge-bot`. The old names are not read any more.
+- The old `factory update` does not lead here: it cannot move a project to 2.0.0. It says `could not download release ...: check your network and run this again`.
+- Remove the old package, `npm uninstall -g adaptive-software-factory`, then install zenith-forge (see `README.md`).
+- 2.0.0 is the oldest version that `zforge update` moves a project to.
 
 ## 1.4.0 (2026-12-23)
 

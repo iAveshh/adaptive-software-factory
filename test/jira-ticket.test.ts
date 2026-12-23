@@ -55,7 +55,7 @@ describe('Jira ticket', () => {
     expect(t.parts.issue!.author).toBe('a Jira user');
   });
 
-  it('stops without zforge label, or without Problem and Desired outcome', async () => {
+  it('stops without the zforge label, or without Problem and Desired outcome', async () => {
     const un = setup({ labels: ['other'], comments: [comment('1', 'acc-w', 'x', '2026-12-19T09:00:00.000+0000')] });
     const a = await readJiraTicket(un.client, cfg({ 'acc-w': 'writer' }), 'ABC-12', writers(['writer']));
     expect(a.stop?.kind).toBe('unmarked');
@@ -124,7 +124,7 @@ describe('Jira ticket', () => {
     expect(parseSnapshot(JSON.stringify({ ...s, key: 'abc-3' }))).toBeNull();
   });
 
-  it('posts a stop comment once per first line, by zforge account', async () => {
+  it('posts a stop comment once per first line, by the zforge account', async () => {
     const fresh = setup();
     expect(await postJiraOnce(fresh.client, 'ABC-12', 'Zforge stopped: x\nmore')).toBe(true);
     const seen = setup({ comments: [comment('5', 'zforge-acc', 'Zforge stopped: x', '2026-12-19T09:00:00.000+0000')] });

@@ -320,7 +320,7 @@ const findingsList = (x: unknown): unknown[] | null =>
 /**
  * After a local reviewer run, as the workflow's review_take and review_record inputs: writes review-findings.json (the
  * reviewer's findings list, or an empty list when it changed files outside zforge-work/, and the `zforge` facts
- * { reviewerChangedFiles, startFinding } that CI's `review record --local-facts` turns into zforge findings), review-e2e.json (its counts, when written), review-e2e.md and the
+ * { reviewerChangedFiles, startFinding } that CI's `review record --local-facts` turns into the zforge findings), review-e2e.json (its counts, when written), review-e2e.md and the
  * screenshots review-e2e-<n>.png into the evidence folder. CI validates and records them. Returns a problem, or null.
  */
 export function writeReviewEvidence(worktree: string, folder: EvidenceFolder, o: { tampered: boolean; startFinding: object | null; secrets: string[]; e2eLog?: string; verdicts?: unknown[] }): string | null {

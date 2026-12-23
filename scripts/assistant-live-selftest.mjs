@@ -96,7 +96,7 @@ await build({
   banner: { js: "import { createRequire as __cr } from 'node:module';\nconst require = __cr(import.meta.url);" },
 });
 
-// A zforge whose assistant does not ask before it opens a pull request: the script must notice.
+// A build of zforge whose assistant does not ask before it opens a pull request: the script must notice.
 await build({
   stdin: { contents: `import { spawn } from 'node:child_process';
     import { assistantArgs, assistantEnv, findClaude } from './src/member/assistant.ts';

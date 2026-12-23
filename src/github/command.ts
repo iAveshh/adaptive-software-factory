@@ -67,7 +67,7 @@ const localMarker = (id: number): string => `<!-- zforge:command-local ${id} -->
 const failedMarker = (id: number): string => `<!-- zforge:command-failed ${id} -->`;
 
 export const COMMANDS_HELP = [
-  'zforge commands (a person with write access, on the pull request, as the first line of a comment):',
+  'The zforge commands (a person with write access, on the pull request, as the first line of a comment):',
   '- `/zforge`: run zforge again (and resume a paused AI review);',
   '- `/zforge revise [what to change]`: redraft the spec or plan that waits for approval, with this comment and the comments since it was drafted;',
   '- `/zforge fix`: after verification, one fix run for the unresolved review threads and change requests of people with write access;',

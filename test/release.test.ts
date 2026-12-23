@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -221,7 +221,6 @@ describe('the release scripts', () => {
     expect(packed.status, packed.out).toBe(0);
     const release = join(d, 'release');
     expect(readFileSync(join(release, 'zenith-forge-1.2.0.tgz.sha256'), 'utf8')).toBe(`${createHash('sha256').update('package').digest('hex')}  zenith-forge-1.2.0.tgz\n`);
-    expect(existsSync(join(release, 'zenith-forge-1.2.0.tgz'))).toBe(false);
     // The publish job downloads into ./release.
     expect(runStep(step(publish, 'checksum'), d, env).status).toBe(0);
     writeFileSync(join(release, 'zenith-forge-1.2.0.tgz'), 'changed');

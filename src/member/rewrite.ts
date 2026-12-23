@@ -1,4 +1,4 @@
-// What `settings set` and `update` share: find the installed zforge, check a zforge.yaml, write zforge files into
+// What `settings set` and `update` share: find the installed zforge, check a zforge.yaml, write the zforge files into
 // a clone with the installer, refuse what was edited by hand, and put text into a pull request.
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
