@@ -20,7 +20,7 @@ and stops it again. Exit 0 means healthy; 1 means the deploy failed; 2 means a b
 
 ## Zforge acceptance
 
-This directory is the proof repo for the adaptive software zforge's Phase 1 acceptance. Copy it into
+This directory is the proof repo for zenith-forge's Phase 1 acceptance. Copy it into
 its own GitHub repository, run `zforge install` (see zforge's `docs/onboarding.md`), then drive the
 tickets in `acceptance-tickets/` through the three gates:
 

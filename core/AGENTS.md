@@ -1,4 +1,4 @@
-# Adaptive Software Zforge
+# zenith-forge
 
 Shared instructions for every harness. zforge turns a ticket into a reviewed, verified pull request through gated stages, with a human approving each gate.
 

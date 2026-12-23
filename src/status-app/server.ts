@@ -59,7 +59,7 @@ export function createStatusServer(o: { store: Store; viewHtml: string }): McpSe
     'zforge_overview',
     {
       title: 'Zforge overview',
-      description: 'The software zforge at a glance: the last 14 days of figures, then every open change and where it stands.',
+      description: 'zforge at a glance: the last 14 days of figures, then every open change and where it stands.',
       _meta: ui(['model', 'app']),
     },
     async () => {

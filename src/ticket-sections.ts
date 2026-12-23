@@ -16,7 +16,7 @@ export const TICKET_SECTIONS: readonly TicketSection[] = [
 /** The description template for a Jira ticket (written by zforge install with jira.tickets on). */
 export function jiraTemplate(projectKey: string): string {
   return [
-    '# Jira ticket template for the software zforge (managed by `zforge install`)',
+    '# Jira ticket template for zforge (managed by `zforge install`)',
     '',
     `Write the description of a ${projectKey} ticket with these headings (Jira's "Heading 2"). The required ones must be`,
     'there, or zforge comments on the ticket and does not start.',

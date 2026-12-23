@@ -858,7 +858,7 @@ function ticketForm(jiraKey: string | undefined): string {
   body.push(...TICKET_SECTIONS.map((x) => field(x.name, x.description, x.required)));
   return '# Managed by `zforge install`. Add the label `zforge` after creating the ticket to start the run.\n' + stringifyYaml({
     name: 'Zforge change',
-    description: 'A change for the software zforge to build',
+    description: 'A change for zforge to build',
     title: 'Add ...',
     body,
   }, { lineWidth: 0 });

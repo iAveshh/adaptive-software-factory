@@ -37,7 +37,7 @@ interface Text { answers: Answers; warning: string | undefined; cfg: ZforgeConfi
 
 export function pullText(t: Text): string {
   const { answers: a, cfg } = t;
-  const lines = ['This adds the software zforge to the project. `zforge setup` wrote it. Nothing changes until you merge it.'];
+  const lines = ['This adds zforge to the project. `zforge setup` wrote it. Nothing changes until you merge it.'];
   const section = (title: string, body: string[]): void => {
     if (body.length > 0) lines.push('', `## ${title}`, '', ...body);
   };
