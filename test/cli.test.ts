@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { FACTORY_VERSION } from '../src/version.js';
 import { GOOD_PR, GOOD_SPEC } from './helpers/docs.js';
 import { freshFixture } from './helpers/fresh-fixture.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -157,7 +158,7 @@ describe('evidence', () => {
   it('init records tier and gates; verify lists missing', () => {
     expect(run(['evidence', 'init', '--change', 'c1', '--tier', 'high']).code).toBe(0);
     const meta = JSON.parse(readFileSync(ev('c1', 'meta.json'), 'utf8'));
-    expect(meta).toMatchObject({ factoryVersion: '1.3.0', harness: 'claude-code', auth: 'anthropic-key', tier: 'high', gates: ['spec', 'plan', 'deploy'] });
+    expect(meta).toMatchObject({ factoryVersion: FACTORY_VERSION, harness: 'claude-code', auth: 'anthropic-key', tier: 'high', gates: ['spec', 'plan', 'deploy'] });
     expect('model' in meta).toBe(false);
     const r = run(['evidence', 'verify', '--change', 'c1']);
     expect(r.code).toBe(1);

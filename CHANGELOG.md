@@ -2,6 +2,20 @@
 
 Each release has a section here. Read "Needs your attention" before you update a project.
 
+## 1.4.0 (2026-12-23)
+
+- `factory` without a command starts the assistant: in a clone of your project you ask in plain words what is missing, why a change is stuck, or for another setting. It uses your Claude Code (2.1.248 or later).
+- The assistant can prepare a settings or update pull request. It asks you with a line that names the change before it opens one, and a person merges it. It cannot approve, merge, comment, set labels, enter secrets or change GitHub settings.
+- `factory settings set`, `unset` and `update` take `--preview` and `--expect <digest>`, so that what is opened is what was previewed.
+
+### Needs your attention
+
+- A project on an older version keeps working. `factory update` moves it to 1.4.0 with a pull request. The assistant previews a change only when the project has your version.
+- If you have an older package: it has no assistant. Install 1.4.0 once, `npm install -g https://github.com/iAveshh/adaptive-software-factory/releases/download/v1.4.0/factory-1.4.0.tgz`.
+- The assistant can read the files of your project, except common secret files. A key in an ordinary source file can be read.
+- Go on with a conversation by running `factory` again: `claude --resume` opens it without the assistant's limits. "Yes" to Claude Code's trust question also holds for plain `claude` in that folder.
+- The assistant was tested offline only. It was not run with a real model or on real GitHub.
+
 ## 1.3.0 (2026-12-22)
 
 - `factory setup` sets the factory up in a project: a few questions, one pull request, and the GitHub labels, secret, environment and settings it needs. It asks before it changes GitHub, only adds, and you run it again after the merge to finish.

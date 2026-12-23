@@ -39,6 +39,8 @@ What the script does not show:
 
 **None of these rows has been run yet.**
 
+No release of 1.4.0 before FA1, FA3, FA4 and FA5 pass (design, section 7), or the owner accepts the gap in words.
+
 | Row | What | Passes when | Seen |
 |---|---|---|---|
 | FA1 | ten allowed requests with a real model, API key | right answer or right preview in each | not run |

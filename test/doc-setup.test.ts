@@ -1,6 +1,6 @@
 // The documents of `factory setup`: every flag is listed, and every link that setup prints or a first reader follows
 // leads somewhere.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { SETUP_USAGE } from '../src/member/setup.js';
@@ -23,8 +23,9 @@ describe('factory setup: the documents', () => {
     for (const flag of flags) expect(section, flag).toMatch(new RegExp(`${flag}(?![a-z-])`));
   });
 
-  it('every page that setup names is there', () => {
-    const source = read('src/member/setup.ts');
+  it('every page that setup and the assistant name is there', () => {
+    const parts = readdirSync('src/member/setup').filter((f) => f.endsWith('.ts')).map((f) => join('src/member/setup', f));
+    const source = ['src/member/setup.ts', 'src/member/assistant.ts', ...parts].map(read).join('\n');
     const links = [...source.matchAll(/\$\{DOCS\}\/([\w.-]+)(?:#([\w-]+))?/g)];
     expect(links.length).toBeGreaterThan(0);
     for (const [, file, id] of links) follows(join('docs', file!), id);

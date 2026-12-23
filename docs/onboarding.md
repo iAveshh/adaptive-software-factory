@@ -18,6 +18,30 @@ Consultant-side procedure. `factory install` runs against a checkout of the clie
 
 The way in is the release package, which gives the `factory` command ([From a release](#from-a-release)). It is available from the first release, and none exists yet. Until then, run it from a checkout of this repository ([From this repository](#from-this-repository)).
 
+## Ask the assistant
+
+Type `factory` without a command, in a terminal, in a clone of your project. The project must have the factory, `gh` must be signed in, and you need Claude Code 2.1.248 or later, signed in. It starts your own Claude Code, so it runs as you and your sign-in pays for it.
+
+Ask in your own words, for example:
+
+- "what is missing?"
+- "why is change 31 stuck?"
+- "use Sonnet 5.6 for reviews"
+
+**It can** run `factory check`, show the settings and the open changes, preview a settings change or an update, and open the pull request of a preview. It opens one only after a question that names the change. Read that line before you say yes: `LOWERS A PROTECTION:` at its start means what it says. A person merges the pull request.
+
+**It cannot** approve, merge, comment, set a label, enter a secret or change a GitHub setting. It has no shell, no `gh`, no file writing and no web access. It does not run `setup`, `update --open-changes` or `run`; it tells you the command.
+
+**It can read** the files of your project, except common secret files (`.env`, keys, certificates, credential files, Terraform state, `.git`). That list cannot know every file: a key in an ordinary source file can be read. What it reads goes to the model.
+
+- To go on with a longer conversation, run `factory` again. Do not use `claude --resume`, which Claude Code prints when it ends: it opens the conversation without the assistant's limits.
+- Claude Code asks whether you trust the folder. "Yes" also holds for plain `claude` in that folder.
+- Your own Claude Code settings are not loaded. `factory --model <model>` picks the model; without it, Claude Code's default is used.
+- On Windows, a preview that is stopped because it takes too long can leave a temporary clone in your temporary folder.
+- Without Claude Code, the commands work the same.
+
+It was tested offline, with a stand-in for the model and for GitHub. It has not been run with a real model or on real GitHub: rows FA1 to FA6 in [`acceptance/assistant.md`](../acceptance/assistant.md).
+
 ## Prerequisites
 
 1. **Agent sign-in.** Choose one row of "Sign-in options" below and store the one repository secret it needs (none for `copilot-org`). Use a dedicated, low-limit credential.

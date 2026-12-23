@@ -1,6 +1,6 @@
 # A front door for the factory: four commands and an assistant. Design (2026-12-21)
 
-Status: **approved by the owner on 2026-12-21 (decision card), all five batches, the assistant included.** The owner chose "Commands plus an AI assistant" on 2026-12-21 (the options and reasons: https://claude.ai/artifact/2kYjU7pgrLhFUfSAEqX5pE). Nothing here is built. Points marked **Call** were decided by the planner and can be changed. "Seen" means run for this design on `main` at `25fe3a9`.
+Status: **approved by the owner on 2026-12-21 (decision card), all five batches, the assistant included.** The owner chose "Commands plus an AI assistant" on 2026-12-21 (the options and reasons: https://claude.ai/artifact/2kYjU7pgrLhFUfSAEqX5pE). Nothing was built when it was written; the state of each batch is in the master plan. Points marked **Call** were decided by the planner and can be changed. "Seen" means run for this design on `main` at `25fe3a9`.
 
 ## 1. Intent
 
@@ -155,7 +155,7 @@ A member runs `factory` and asks: "use Sonnet 5.6 for reviews", "why is change 3
 | preview a settings change or an update | no | no |
 | open the previewed pull request | yes | yes |
 
-- The server keeps each preview. "Open" takes only the id of a preview, so what is opened is what was shown.
+- The server keeps each preview. "Open" takes the id of a preview and its exact change line, which the server built. Claude Code's question shows the tool's input, and an id alone says nothing: so the question names the change. A line that differs opens nothing. The command itself stops when the result is no longer the previewed one.
 - The assistant gets no shell, no `gh`, no file writing and no web access. The server never returns a token or a secret. The deny list cannot know every file: a key left in an ordinary source file can be read, as in any Claude Code session.
 - Seen on 2.1.354 with a stand-in for the model: the project's `CLAUDE.md`, skills, hooks and `.mcp.json` did not load, and a file outside the project could not be read. An "always ask" rule from `--settings` was kept. Choosing "don't ask again" still asked the next time, but left a rule in the project's `.claude/settings.local.json`; it names a tool that normal sessions do not have.
 - `--restricted` skips the member's own settings, so a member who signs in through a helper in those settings may not be able to start. This is not tested. `factory` then says so, and the commands still work.
@@ -181,7 +181,7 @@ Each batch is its own pull request, tests first, built by Sonnet 5.6 and reviewe
 2. **Releases and `check`:** F5, then `check`, which is useful at once on existing installs.
 3. **`update` and `settings set`,** which share the pull-request code.
 4. **`setup`.**
-5. **The assistant.**
+5. **The assistant.** Built, not merged (plan `docs/superpowers/plans/2026-12-23-front-door-assistant.md`). No release of 1.4.0 before rows FA1, FA3, FA4 and FA5 in `acceptance/assistant.md` pass, or the owner accepts the gap in words.
 
 Before batch 3, a short test of the idea to keep the workflow in one shared place (a reusable workflow), so a project holds only a short file with a version. It must keep the secrets, the environment approval and the checks against the default branch working. If it does, it gets its own design; batches 1 and 2 do not depend on it.
 
@@ -196,7 +196,7 @@ Changing repository settings is blocked from the cloud sessions, so the real `se
 
 ## 8. Reviews of this document
 
-Two separate Opus 5.6 agents checked it against the code on 2026-12-21. Both answered CONCERNS; their points are worked in. The second check's fixes were not checked a third time. Not tested yet: the assistant with a real model, an install from a real GitHub release, the attestation check, and anything here on real GitHub.
+Two separate Opus 5.6 agents checked it against the code on 2026-12-21. Both answered CONCERNS; their points are worked in. The second check's fixes were not checked a third time. Batch 5 (2026-12-23, built, not merged): the assistant's limits were checked with the real Claude Code 2.1.356 on Linux against a stand-in for the model (`acceptance/assistant.md`). Not tested yet: the assistant with a real model, an install from a real GitHub release, the attestation check, and anything here on real GitHub.
 
 ## 9. Left to the builder
 
