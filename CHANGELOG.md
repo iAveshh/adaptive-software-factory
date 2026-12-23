@@ -2,6 +2,10 @@
 
 Each release has a section here. Read "Needs your attention" before you update a project.
 
+## Unreleased
+
+- New setting `approvals.reviewersOnly` (default `false`): when `true`, only a login listed in `reviewers` approves a spec or a plan, and another person's approval label gets a comment. The deploy label is not limited.
+
 ## 2.0.0 (2026-12-24)
 
 The product is now called zenith-forge, and its command is `zforge`.

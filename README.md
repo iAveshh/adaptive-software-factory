@@ -279,6 +279,8 @@ A member can run the agent stages on their own machine instead of in CI: `node .
 | Approve the deploy (environment, or add `zforge:deploy-approved`) | tests again, deploys, records it |
 | Run your own CI, then merge the pull request. Close the issue | |
 
+Any person with write access can approve a spec or a plan. With `approvals.reviewersOnly: true` in `zforge.yaml`, only a login listed in `reviewers` can; the deploy label is not limited.
+
 - Comment `/zforge` on a pull request to run the current stage again.
 - To change a spec or plan, edit it on the branch. The matching approval goes stale and you approve again.
 - Several people can work on different changes at once; each has its own branch, evidence and run queue.
@@ -299,6 +301,7 @@ These behaviours are covered by the offline tests. Only some have been seen on r
 | The agent run fails or builds nothing | Not counted as built; the next run builds again |
 | Spec or plan changes after approval | The approval is stale |
 | A bot, or someone without write access, adds an approval | Ignored |
+| With `approvals.reviewersOnly`, someone who is not in `reviewers` adds a spec or plan approval | It does not count, and a comment says who can approve |
 | The agent tries to lower the risk tier | No effect |
 | The agent changes the workflow, config or its own rules | The branch is rewound and the run fails with a comment |
 | Someone pushes code after verification | It is verified again before it can deploy |
