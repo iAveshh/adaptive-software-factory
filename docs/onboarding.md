@@ -44,7 +44,7 @@ Ask in your own words, for example:
 - On Windows, a preview that is stopped because it takes too long can leave a temporary clone in your temporary folder.
 - Without Claude Code, the commands work the same.
 
-It was tested offline, with a stand-in for the model and for GitHub. It has not been run with a real model or on real GitHub: rows FA1 to FA6 in [`acceptance/assistant.md`](../acceptance/assistant.md).
+It was tested offline, with a stand-in for the model and for GitHub, and run with a real model on real GitHub on 2026-12-23: Sonnet 5.6 with a licence sign-in, on Linux. It has not been run with an API key or on Windows. What was seen, and its limits: [`acceptance/assistant.md`](../acceptance/assistant.md).
 
 ## Prerequisites
 
