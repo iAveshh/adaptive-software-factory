@@ -42,3 +42,12 @@ Batch 4 (`factory setup`), plan `docs/superpowers/plans/2026-12-22-front-door-se
 | FS3 | `setup` with the licence on another repository, and its first ticket | the same | not run |
 | FS4 | deploy with an environment on a plan without reviewers | the `label` question comes before the list; if GitHub made anything before refusing, it is named. With a deploy secret and a plan without environments: a refused environment is named, `deploy.secrets` can only be repository secrets there, and the rest is made | not run |
 | FS5 | `setup` on the trial repository | nothing existing is changed | not run |
+
+## Read-only run on the trial repository, 2026-12-23
+
+Not a pass of any row: nothing was pushed or changed, and Claude's limited login was used. The trial has version 1.2.0 (a build of main plus factory PR 41).
+
+- `factory check`: 12 ok, 0 missing, 3 warnings about open changes, 8 `unknown` (secrets, environment, Actions switch, branch rules). Nothing this login cannot read was called ok. For FC2 the comparison with the settings pages is still missing.
+- `settings set --dry-run`: `model` changes one line of `factory.yaml` and warns that `agents[0].model` and `localModel` win; `agents[0].auth` changes `factory.yaml`, the workflow and the manifest together.
+- `update --dry-run` with the 1.3.0 package: only `factory.mjs` and the manifest change.
+- `setup --dry-run` (1.3.0): finds the installed factory, proposes no change, and lists 5 things it could not read.
