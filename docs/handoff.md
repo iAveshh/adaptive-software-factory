@@ -141,9 +141,9 @@ Two older weaknesses seen while building (trusted commands after the reviewer in
 
 Once every open real-GitHub row is run (or written down as not testable), the licence and API-key paths are both proven, billing and secrets are settled, and the open zforge pull requests are merged or closed, bring all the zforge docs up to date with what was actually built and seen: `README.md`, onboarding (with the Windows set-up notes), status, this handoff, the CLI and workflow pages, the config reference, and the cloud and AI reviewer docs. Asked by the owner on 2026-12-21. Steps and the full list: the master plan, "Reminder: bring the zforge docs up to date once everything works".
 
-### Later: a new repository and the name zenith-forge
+### The name zenith-forge
 
-Asked by the owner on 2026-12-22: once the other work is closed, create a new zforge repository, rename zforge to zenith-forge, and rename every bot and tag to match (every part is called `zforge`, such as `zforge-bot` and `zforge:spec-approved`). Nothing is created or renamed yet. It comes before the docs update above and before a first client, and release 1.1.0 does not wait for it. What carries the old name, what breaks in a project that has zforge, the steps and the questions for the owner: the master plan, "To do later: a new repository and the name zenith-forge". Design and plan written and approved on 2026-12-23 (the present repository is renamed, no new one); the work has started: `docs/superpowers/specs/2026-12-23-zenith-forge-rename-design.md`.
+Asked on 2026-12-22, decided on 2026-12-23: this repository is renamed to zenith-forge and every part to `zforge`. The code is renamed; the repository and our own projects follow. Design: `docs/superpowers/specs/2026-12-23-zenith-forge-rename-design.md`.
 
 ### Found in the licence run (2026-12-21, not fixed yet)
 
@@ -244,7 +244,7 @@ Outside services (2026-12-20): a draft design answers how the agents can build a
 4. The "before a first client" list, when a client is in sight.
 5. Design Phase 2 as its own project.
 6. The front door, approved 2026-12-21 (see "Front door").
-7. When the other open work is closed (items 4 and 5 do not hold it up): the new repository and the name zenith-forge (see "Later: a new repository and the name zenith-forge").
+7. Asked on 2026-12-22, decided on 2026-12-23: this repository is renamed to zenith-forge and every part to `zforge`. The code is renamed; the repository and our own projects follow.
 8. Then update the zforge docs (see "When everything works: update the docs").
 
 ## 7. Decisions already made
@@ -293,7 +293,7 @@ From the owner. They still apply.
 
 | Repository | Visibility | What it is for |
 |---|---|---|
-| `iAveshh/zenith-forge` | private | zforge; default branch `main` |
+| `iAveshh/zenith-forge` | public | zforge; default branch `main` |
 | `iAveshh/factory-trial-pastebin` | public | the trial: a copy of a real app with branch protection and its own CI; default branch `goshujin` |
 | `iAveshh/factory-acceptance-env` | public | tests of the GitHub environment approval |
 | `iAveshh/factory-acceptance` | private | early acceptance runs |

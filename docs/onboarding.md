@@ -16,7 +16,7 @@ The rest of this page is the way by hand, and what `zforge setup` does not ask a
 
 Consultant-side procedure. `zforge install` runs against a checkout of the client repo; the generated workflow never calls it.
 
-The way in is the release package, which gives the `zforge` command ([From a release](#from-a-release)). The first release is 1.3.0. To use what is on `main` before its release, run it from a checkout of this repository ([From this repository](#from-this-repository)).
+The way in is the release package, which gives the `zforge` command ([From a release](#from-a-release)). The first release under this name is 2.0.0. To use what is on `main` before its release, run it from a checkout of this repository ([From this repository](#from-this-repository)).
 
 ## Ask the assistant
 
@@ -44,7 +44,7 @@ Ask in your own words, for example:
 - On Windows, a preview that is stopped because it takes too long can leave a temporary clone in your temporary folder.
 - Without Claude Code, the commands work the same.
 
-It was tested offline, with a stand-in for the model and for GitHub, and run with a real model on real GitHub on 2026-12-23: Sonnet 5.6 with a licence sign-in, on Linux, and the same day on Windows with published 1.4.0, Claude Code 2.1.317, Opus 5.5 and a licence sign-in. It has not been run with an API key or on macOS. What was seen, and its limits: [`acceptance/assistant.md`](../acceptance/assistant.md).
+It was tested offline, with a stand-in for the model and for GitHub, and run with a real model on real GitHub on 2026-12-23: Sonnet 5.6 with a licence sign-in, on Linux, and the same day on Windows with 1.4.0, published under the old name, Claude Code 2.1.317, Opus 5.5 and a licence sign-in. It has not been run with an API key or on macOS. What was seen, and its limits: [`acceptance/assistant.md`](../acceptance/assistant.md).
 
 ## Prerequisites
 
@@ -157,9 +157,9 @@ The approval counts only when it was given after the current code was verified. 
 
 ### From a release
 
-Each version has a release on this repository with one package file, so you need no copy of the repository. It needs Node 22 or later. Install it once per computer; the command is then `zforge`, which takes the arguments shown below for `node dist/zforge.mjs`. The first release is 1.3.0 (2026-12-23). The other way round does not hold: `node dist/zforge.mjs` has no `check`, `settings set` or `update`: without the installed package, run them as `node <zforge folder>/dist/zforge-member.mjs <command>` in your project.
+Each version has a release on this repository with one package file, so you need no copy of the repository. It needs Node 22 or later. Install it once per computer; the command is then `zforge`, which takes the arguments shown below for `node dist/zforge.mjs`. The first release under this name is 2.0.0. The other way round does not hold: `node dist/zforge.mjs` has no `check`, `settings set` or `update`: without the installed package, run them as `node <zforge folder>/dist/zforge-member.mjs <command>` in your project.
 
-`zforge --help` lists the commands. Two of them differ from `node dist/zforge.mjs`: `zforge settings` reads the `zforge.yaml` at the top of your checkout (with `--remote` it takes the repository from `origin`, unless you give `--repo`; with `--config <file>` it does not, so give `--repo`), and `zforge run` does not start zforge of your checkout. It reads `.zforge/zforge.mjs` from the project's default branch with your `gh`, and runs that. It stops when `codeHost.defaultBranch` in your checkout's `zforge.yaml` is not the project's default branch on GitHub, or when a tag or local branch has the name `origin/<default branch>`. zforge it starts still runs the project's own commands on the change's code (install, tests, formatter), by design. In a clone of a fork `zforge run` needs `--repo <owner>/<name>` with the fork's name, because a fork's default branch is not the project's trusted code.
+`zforge --help` lists the commands. Two of them differ from `node dist/zforge.mjs`: `zforge settings` reads the `zforge.yaml` at the top of your checkout (with `--remote` it takes the repository from `origin`, unless you give `--repo`; with `--config <file>` it does not, so give `--repo`), and `zforge run` does not start the copy of zforge in your checkout. It reads `.zforge/zforge.mjs` from the project's default branch with your `gh`, and runs that. It stops when `codeHost.defaultBranch` in your checkout's `zforge.yaml` is not the project's default branch on GitHub, or when a tag or local branch has the name `origin/<default branch>`. The zforge it starts still runs the project's own commands on the change's code (install, tests, formatter), by design. In a clone of a fork `zforge run` needs `--repo <owner>/<name>` with the fork's name, because a fork's default branch is not the project's trusted code.
 
 Short, which checks nothing:
 
@@ -236,7 +236,7 @@ It changes nothing. It reads the project's default branch and your repository se
 ```
 Checked acme/shop on GitHub, its default branch.
 
-Files     ok       version 1.2.0
+Files     ok       version 2.0.0
           ok       22 zforge files are as the install left them
           ok       prelude.sh matches the workflow
           ok       the workflow matches zforge.yaml
@@ -896,6 +896,8 @@ When a release run fails: if only the green `ci` run on `main` was missing, get 
 
 ## Updating
 
+This works for projects set up with 2.0.0 or later. A project set up under the old name (1.x) cannot be updated: see the [README](../README.md).
+
 With the `zforge` command ([From a release](#from-a-release)), in your clone:
 
 ```
@@ -914,19 +916,7 @@ It lists the open `zforge/*` pull requests whose workflow or zforge files are be
 
 ### By hand
 
-Without the package, update with a checkout of zforge, as below. The notes by date are for installs made before the releases.
-
-**Updating across 2026-12-21 (the CI model is read when a run starts):** re-run the install once and commit all its files. After that, a changed Claude Code `model` needs no re-install.
-
-**Updating across 2026-12-19 (AI reviewer on by default):** after updating, the AI reviewer is on for a Claude Code install unless `zforge.yaml` sets `aiReview.enabled: false`. The re-install then renders it into the workflow. It adds agent runs (cost) per change, a `workflow_dispatch` trigger and the restart job. A config with Copilot as the CI agent or a local harness stays off.
-
-Changes in flight when you update a Claude Code install whose `zforge.yaml` has no `aiReview.enabled`:
-
-- The commands fingerprint changes even though you did not edit `zforge.yaml`. A run that still uses the old workflow with the new CLI stops at the commands check (it fails closed). A change stopped this way goes on after the re-install when its branch is updated or a person comments `/zforge`, as the stop comment says. So before you update: let runs finish, approve or cancel waiting deploys, then re-install (as in the "one queue per change" note below).
-- With the new workflow, a change that is verified but not yet deployed gets `ai-review` next. A high-tier review approval or a `zforge:deploy-approved` label given before then counts only after the green AI review record, so people may need to approve again.
-- To keep the reviewer off, set `aiReview.enabled: false` in `zforge.yaml` before you re-install.
-
-**Updating across 2026-12-19 (one queue per change):** before you merge the new workflow, let zforge runs that are going finish, and approve or cancel deploys that wait for an environment approval. A run of the old workflow and one of the new do not wait for each other.
+Without the package, update with a checkout of zforge, as below.
 
 Pull the zforge repo, `npm run bundle`, and run `install --target <client-repo>` again. Unchanged files are reported as such, managed files are refreshed, and any managed file with local edits (differing from both the last install and the new version) is `skipped` with a warning. Use `--force` to overwrite those. Changes in behaviour to expect when updating an install made before sign-in options and deploy approval (re-install: the CLI and the workflow belong together). The required-reviewers check exists only in the new workflow: an old `zforge.yml` with the new CLI still deploys in `environment` mode without it. So if the install reports `.github/workflows/zforge.yml` as `skipped` (local edits) while it replaces the CLI, merge the new workflow by hand or re-run with `--force` before relying on the check.
 

@@ -15,6 +15,7 @@ The product is now called zenith-forge, and its command is `zforge`.
 - Every name is new. The repository and the package are `zenith-forge`, and the release file is `zenith-forge-<version>.tgz`. The command is `zforge`, and so are the settings file `zforge.yaml`, the folders `.zforge/`, `zforge-evidence/` and `zforge-packs/`, the workflow `zforge.yml`, the labels (`zforge`, `zforge:spec-approved` and the others), the comment command `/zforge`, the branches `zforge/*`, the `ZFORGE_*` variables and the bot `zforge-bot`. The old names are not read any more.
 - The old `factory update` does not lead here: it cannot move a project to 2.0.0. It says `could not download release ...: check your network and run this again`.
 - Remove the old package, `npm uninstall -g adaptive-software-factory`, then install zenith-forge (see `README.md`).
+- A project set up with 1.x is not moved: before `zforge setup` or `zforge install`, remove its old files (to keep the settings, rename `factory.yaml` to `zforge.yaml`), or both workflows would run; `README.md` lists the files.
 - 2.0.0 is the oldest version that `zforge update` moves a project to.
 
 ## 1.4.0 (2026-12-23)

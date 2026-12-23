@@ -16,15 +16,30 @@ const UNTOUCHED = ['docs/superpowers/', 'docs/decisions.md', 'docs/harness-resea
 /** Until the projects are moved (plan, Task 6): the one-time script reads the old names. */
 const MOVE = ['scripts/move-project.mjs', 'test/move-project.test.ts', 'test/fixtures/move-project/'];
 
+/** The code: it names no other repository of ours, but for the one line below. */
+const CODE = ['src/', 'core/', 'scripts/'];
+const README_AND_CHANGELOG = ['README.md', 'CHANGELOG.md'];
+
 /** The only places the old name may stand: exact strings, each with its reason. `files` limits a string to those files. */
 const EXCEPTIONS: { text: string; files?: string[]; reason: string }[] = [
   { text: "APP_CONFIG = 'factory.yaml'", files: ['test/bench/review/run-case.ts'], reason: "the config file of the frozen set's app keeps its name: a changed file changes the set's hash" },
   { text: 'set/app/factory.yaml', files: ['test/bench/review/run-case.ts', 'test/bench-review-path.test.ts'], reason: 'the path of that file in the frozen set' },
   { text: '2026-12-09-adaptive-software-factory-design.md', reason: 'the name of a history file' },
   { text: '2026-12-09-adaptive-software-factory-phase1.md', reason: 'the name of a history file' },
-  ...['npm uninstall -g adaptive-software-factory', 'Its `factory update` does not lead here', 'The old `factory update` does not lead here'].map((text) => ({ text, files: ['README.md', 'CHANGELOG.md'], reason: 'tells people how to leave the old package' })),
-  ...['factory-trial-pastebin', 'factory-trial-python', 'factory-bench', 'factory-acceptance-opencode', 'factory-acceptance-env', 'factory-acceptance'].map((text) => ({ text, reason: 'another repository of ours, under this name until Task 6' })),
+  ...[
+    'npm uninstall -g adaptive-software-factory',
+    'Its `factory update` does not lead here',
+    'The old `factory update` does not lead here',
+    'First remove `factory.yaml`, `.factory/`, `.github/workflows/factory.yml`, the `factory-*` skills, the ticket form `factory-change.yml`, the hooks that call `.factory/`, and the marked `adaptive-factory` blocks in',
+    'To keep your settings, rename `factory.yaml` to `zforge.yaml` instead of removing it.',
+    '(to keep the settings, rename `factory.yaml` to `zforge.yaml`)',
+  ].map((text) => ({ text, files: README_AND_CHANGELOG, reason: 'tells people how to leave the old package' })),
+  { text: 'Up to 1.4.0 the product was called adaptive-software-factory and its command `factory`', files: ['docs/status.md'], reason: 'says what the older entries of that page were run with' },
+  { text: "const LONG = 'CAN LOWER A PROTECTION: iAveshh/factory-trial-pastebin: agents[0].model:", files: ['scripts/assistant-live-selftest.mjs'], reason: 'the question as recorded from the trial repository, under this name until Task 6' },
 ];
+
+/** Our other repositories, under these names until Task 6. A whole name only: `factory-bench-agent` is not one. */
+const REPOSITORIES = /factory-(?:trial-pastebin|trial-python|bench|acceptance(?:-env|-opencode)?)(?![\w-])/g;
 
 const inScope = (path: string): boolean => ![...UNTOUCHED, ...MOVE].some((p) => (p.endsWith('/') ? path.startsWith(p) : path === p));
 const tracked = (): string[] => spawnSync('git', ['ls-files', '-z'], { encoding: 'utf8', maxBuffer: 1 << 26 }).stdout.split('\0').filter((p) => p !== '' && inScope(p));
@@ -38,7 +53,15 @@ function checked(path: string, text: string): string {
     t = t.slice(0, end);
   }
   for (const e of EXCEPTIONS) if (e.files === undefined || e.files.includes(path)) t = t.replaceAll(e.text, '');
-  return t;
+  return CODE.some((p) => path.startsWith(p)) ? t : t.replace(REPOSITORIES, '');
+}
+
+/** The recordings of GitHub's answers hold files as base64: what those say, decoded. */
+function decoded(value: unknown): string[] {
+  if (typeof value !== 'object' || value === null) return [];
+  const o = value as Record<string, unknown>;
+  const own = o['encoding'] === 'base64' && typeof o['content'] === 'string' ? [Buffer.from(o['content'], 'base64').toString('utf8')] : [];
+  return [...own, ...Object.values(o).flatMap(decoded)];
 }
 
 const hits = (name: string, text: string, pattern: RegExp): string[] => text.split('\n').flatMap((l, i) => (pattern.test(l) ? [`${name}:${i + 1}: ${l.trim().slice(0, 160)}`] : []));
@@ -52,6 +75,14 @@ describe('the old name', () => {
 
   it('no text holds the old name', () => {
     expect(tracked().flatMap((p) => hits(p, checked(p, readFileSync(p, 'utf8')), OLD))).toEqual([]);
+  });
+
+  it('no recorded file content holds the old name', () => {
+    const contents = tracked()
+      .filter((p) => p.startsWith('test/fixtures/status-app/') && p.endsWith('.json'))
+      .flatMap((p) => decoded(JSON.parse(readFileSync(p, 'utf8'))).map((text) => ({ p, text })));
+    expect(contents.length).toBeGreaterThan(5);
+    expect(contents.flatMap(({ p, text }) => hits(`${p} (decoded)`, checked(p, text), OLD))).toEqual([]);
   });
 });
 

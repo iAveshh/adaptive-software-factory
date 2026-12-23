@@ -1,4 +1,4 @@
-// The `zforge` command on a member's computer. zforge it runs comes from the default branch, not the checkout.
+// The `zforge` command on a member's computer. The zforge it runs comes from the default branch, not the checkout.
 // That zforge's `run-tests` and `run-format` run the project's own commands, by design.
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

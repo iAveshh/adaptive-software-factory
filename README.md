@@ -18,7 +18,7 @@ npm install -g https://github.com/iAveshh/zenith-forge/releases/download/v2.0.0/
 
 This gives the `zforge` command. The [releases page](https://github.com/iAveshh/zenith-forge/releases) shows the newest version. How to check the download first: [`docs/onboarding.md`](docs/onboarding.md#from-a-release). This page describes the `main` branch, which can be ahead of the newest release: `CHANGELOG.md` says what each version has.
 
-If you installed the package under the old name (1.x), remove it: `npm uninstall -g adaptive-software-factory`. Its `factory update` does not lead here: it says `could not download release ...: check your network and run this again`. A project that it set up keeps its old files, and this release does not move them.
+If you installed the package under the old name (1.x), remove it: `npm uninstall -g adaptive-software-factory`. Its `factory update` does not lead here: it says `could not download release ...: check your network and run this again`. A project set up with 1.x keeps its old files and is not moved. Do not run `zforge setup` or `zforge install` in it while they are there: both workflows would run. First remove `factory.yaml`, `.factory/`, `.github/workflows/factory.yml`, the `factory-*` skills, the ticket form `factory-change.yml`, the hooks that call `.factory/`, and the marked `adaptive-factory` blocks in `AGENTS.md`, `CODEOWNERS` and other files. To keep your settings, rename `factory.yaml` to `zforge.yaml` instead of removing it.
 
 If your computer does not allow a global install, clone this repository, run `npm ci` and `npm run bundle` in it, and write `node <zforge folder>/dist/zforge-member.mjs` where this page says `zforge`.
 
@@ -127,7 +127,7 @@ The same result as `zforge setup`, step by step.
 
 ### 1. Get zforge
 
-The way in is the release package, which needs no copy of this repository. The first release is 1.3.0:
+The way in is the release package, which needs no copy of this repository. The first release under this name is 2.0.0:
 
 ```bash
 npm install -g https://github.com/iAveshh/zenith-forge/releases/download/v<version>/zenith-forge-<version>.tgz
