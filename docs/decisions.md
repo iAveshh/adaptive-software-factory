@@ -350,3 +350,14 @@ Decided by Claude under the owner's "decide for yourself". Agents, repository te
 A client gets this with a fresh install. The agent gets no new right.
 
 With the network limit on (merge of this change into that branch): the proxy and the self-check start the copy without `tcli`, so they make the same check (`trusted_ok`) and do not start a changed one.
+
+## 2026-12-22: a limit on one answer of the AI reviewer
+
+Decided by Claude. Seen on the trial repo: about half of the AI reviews gave no output until their 1200 s limit. The cause is seen in run 51189009755: after some normal steps the model writes one answer without end. Claude Code 2.1.354 allows 128,000 output tokens for one answer of `claude-sonnet-5-6`; at the measured speed (about 229 tokens a second) that takes about 9.5 minutes, and a second such answer fills the 20 minutes. Figures: `acceptance/trusted-copy.md`, "Found on the way".
+
+1. **The reviewer and the second look run with `CLAUDE_CODE_MAX_OUTPUT_TOKENS=32000`,** in CI and in a local run (there it replaces the member's own value). The endless answer is then cut after about 140 s, Claude Code tells the model to go on, and the review can finish. The 130 reviews of the known-bug set used about 2,500 to 6,500 output tokens for a whole review, so the limit leaves room. Cost if wrong: a very long findings file is written in more than one piece.
+2. **Not for the other stages.** The endless answer was only seen in reviews, and a builder can need a long answer for a big file. Look again if a build or verify run uses up its time without output.
+3. **An earlier explanation was wrong and its change is dropped:** a silent Claude API, with shorter waits (`CLAUDE_ENABLE_BYTE_WATCHDOG=0`, `API_TIMEOUT_MS=180000`). Two real reviews hung with it. It was never on `main`.
+4. **Not done:** one more try by the factory when a review ends without output. Several endless answers in one review could still use up its time, and more easily the second look's 10 minutes (then every finding stands).
+
+A client gets this with a fresh install. The agent gets no new right.
