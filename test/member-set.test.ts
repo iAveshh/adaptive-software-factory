@@ -9,6 +9,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { fullRunner, type FullRunner } from '../src/cli/runner.js';
 import { installFactory } from '../src/install/install.js';
 import { memberMain } from '../src/member/main.js';
+import { previewDigest, type Preview } from '../src/member/preview.js';
 import { SETTINGS } from '../src/settings/catalog.js';
 import { V1_1_0 } from '../src/member/set.js';
 import { FACTORY_VERSION } from '../src/version.js';
@@ -1023,5 +1024,144 @@ describe('factory settings set: what confused a newcomer', () => {
     expect(s.posted().body).toContain('**This can lower a protection:** `stack.testCommand`');
     const t = scene();
     expect((await factory(t, ['set', 'model', 'claude-sonnet-5-6'])).out).not.toContain('lower a protection');
+  });
+});
+
+/** The JSON object on the last line of a preview. */
+const previewOf = (out: string): Preview => (JSON.parse(out.trimEnd().split('\n').at(-1)!) as { preview: Preview }).preview;
+
+describe('factory settings set --preview and --expect', () => {
+  const MOVED = /^this is not what was previewed: the project changed since then\. Preview it again\n$/;
+  const open = async (s: Scene, args: string[]): Promise<string> => {
+    const r = await factory(s, [...args, '--preview']);
+    expect(r.code, r.err).toBe(0);
+    return previewOf(r.out).digest;
+  };
+  /** One more commit on the default branch. */
+  const move = (s: Scene, change: () => void): void => {
+    change();
+    git(s.work, 'add', '-A');
+    git(s.work, 'commit', '-qm', 'moved');
+    git(s.work, 'push', '-q', s.origin, 'main');
+  };
+
+  it('a preview is the dry run with one more line, and pushes nothing', async () => {
+    const s = scene();
+    const dry = await factory(s, ['set', 'model', 'claude-sonnet-5-6', '--dry-run']);
+    const r = await factory(s, ['set', 'model', 'claude-sonnet-5-6', '--preview']);
+    expect(r.code, r.err).toBe(0);
+    expect(dry.out).toMatch(/--dry-run: nothing was pushed, and no pull request was opened\n$/);
+    expect(r.out.startsWith(`${dry.out}{"preview":{`)).toBe(true);
+    expect(r.out.slice(dry.out.length).split('\n')).toHaveLength(2);
+    expect(previewOf(r.out)).toEqual({
+      digest: expect.stringMatching(/^[0-9a-f]{64}$/), repo: 'o/r', title: 'factory: set model',
+      changes: [{ name: 'model', old: 'not set', new: '"claude-sonnet-5-6"' }],
+      lowers: [], reach: ['the AI reviewer', 'the advisor'],
+    });
+    expect(added(s)).toBe('');
+    expect(existsSync(join(s.dir, 'posted.json'))).toBe(false);
+  });
+
+  it('--expect with the digest of the preview opens that pull request', async () => {
+    const s = scene();
+    const digest = await open(s, ['set', 'model', 'claude-sonnet-5-6']);
+    const r = await factory(s, ['set', 'model', 'claude-sonnet-5-6', '--expect', digest]);
+    expect(r, r.err).toMatchObject({ code: 0, err: '' });
+    expect(r.out).toContain('Opened pull request #12');
+    expect(r.out).not.toContain('"preview"');
+    expect(changed(s)).toEqual(['factory.yaml']);
+  });
+
+  it('a preview of unset, with a workflow and a login without the workflow permission, names what it lowers and shortens no value', async () => {
+    const long = `node ${'x'.repeat(5000)}`;
+    const s = scene((d) => swap('factory.yaml', /^( *testCommand: ).*$/m, `$1${long}`)(d));
+    s.mode({ scopes: 'repo' });
+    const r = await factory(s, ['set', 'stack.testCommand', 'pnpm test', '--preview']);
+    expect(r.code, r.err).toBe(0);
+    const p = previewOf(r.out);
+    expect(p.lowers).toEqual(['stack.testCommand']);
+    expect(p.changes).toEqual([{ name: 'stack.testCommand', old: JSON.stringify(long), new: '"pnpm test"' }]);
+  });
+
+  it('a preview of unset says that the new value is not set, and --expect opens it', async () => {
+    const s = scene((d) => append('factory.yaml', 'model: claude-sonnet-5-6\n')(d));
+    const r = await factory(s, ['unset', 'model', '--preview']);
+    expect(r.code, r.err).toBe(0);
+    expect(previewOf(r.out)).toMatchObject({ title: 'factory: unset model', changes: [{ name: 'model', old: '"claude-sonnet-5-6"', new: 'not set' }] });
+    expect((await factory(s, ['unset', 'model', '--expect', previewOf(r.out).digest])).out).toContain('Opened pull request #12');
+  });
+
+  it('a default branch with one more commit is refused, and nothing is pushed', async () => {
+    const s = scene();
+    const digest = await open(s, ['set', 'model', 'claude-sonnet-5-6']);
+    move(s, () => writeFileSync(join(s.work, 'more'), 'x'));
+    refused(s, await factory(s, ['set', 'model', 'claude-sonnet-5-6', `--expect=${digest}`]), 1, MOVED);
+  });
+
+  it('a default branch where only a file mode differs is refused', async () => {
+    const s = scene();
+    const digest = await open(s, ['set', 'model', 'claude-sonnet-5-6']);
+    move(s, () => chmodSync(join(s.work, 'factory.yaml'), 0o755));
+    refused(s, await factory(s, ['set', 'model', 'claude-sonnet-5-6', '--expect', digest]), 1, MOVED);
+  });
+
+  it('another value than the previewed one is refused', async () => {
+    const s = scene();
+    const digest = await open(s, ['set', 'model', 'claude-sonnet-5-6']);
+    refused(s, await factory(s, ['set', 'model', 'claude-opus-5-6', '--expect', digest]), 1, MOVED);
+  });
+
+  it('the digest is the same on another day', async () => {
+    const s = scene();
+    const first = await open(s, ['set', 'stack.testCommand', 'pnpm test']);
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 3 * 86_400_000 });
+    try {
+      expect(await open(s, ['set', 'stack.testCommand', 'pnpm test'])).toBe(first);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('the digest covers the repository, the commit, the branch, the title and the tree', () => {
+    const base = { repo: 'o/r', sha: 'a', branch: 'b', title: 't', tree: 'c' };
+    const all = [base, ...Object.keys(base).map((k) => ({ ...base, [k]: 'other' }))].map(previewDigest);
+    expect(new Set(all).size).toBe(6);
+  });
+
+  it('--expect with the pull request open already gives the answer of today', async () => {
+    const s = scene();
+    const digest = await open(s, ['set', 'model', 'claude-sonnet-5-6']);
+    s.mode({ pulls: [{ number: 12, html_url: 'https://github.com/o/r/pull/12' }] });
+    const r = await factory(s, ['set', 'model', 'claude-sonnet-5-6', '--expect', digest]);
+    expect(r).toMatchObject({ code: 0, out: 'Pull request #12 is already open for this change: https://github.com/o/r/pull/12\n' });
+  });
+
+  it('with nothing to change there is no preview line', async () => {
+    const s = scene((d) => append('factory.yaml', 'model: claude-sonnet-5-6\n')(d));
+    const r = await factory(s, ['set', 'model', 'claude-sonnet-5-6', '--preview']);
+    expect(r).toMatchObject({ code: 0, out: 'nothing to change: model is "claude-sonnet-5-6"\n' });
+  });
+
+  it.each([
+    [['--expect', 'abc']],
+    [['--expect', 'G'.repeat(64)]],
+    [['--expect']],
+    [['--expect', 'a'.repeat(64), '--expect', 'a'.repeat(64)]],
+    [['--preview', '--expect', 'a'.repeat(64)]],
+  ])('%j is wrong use', async (args) => {
+    const s = scene();
+    refused(s, await factory(s, ['set', 'model', 'claude-sonnet-5-6', ...args]), 2, /--expect|--preview|^usage: /);
+    expect(s.calls()).toBe('');
+  });
+
+  it.each(['', '1'])('a project that another release serves stops before any download (FACTORY_HANDED_OVER=%j)', async (handed) => {
+    const path = (d: string): string => join(d, MANIFEST);
+    const s = scene((d) => writeFileSync(path(d), JSON.stringify({ ...JSON.parse(readFileSync(path(d), 'utf8')), factoryVersion: '1.9.0', cliSha256: 'f'.repeat(64) })));
+    process.env['FACTORY_HANDED_OVER'] = handed;
+    for (const option of [['--preview'], ['--expect', 'a'.repeat(64)]]) {
+      const r = await factory(s, ['set', 'model', 'claude-sonnet-5-6', ...option]);
+      refused(s, r, 1, new RegExp(`^this project has factory 1\\.9\\.0, yours is ${FACTORY_VERSION.replaceAll('.', '\\.')}: run factory update first\\n$`));
+    }
+    expect(s.calls()).not.toMatch(/release|attestation/);
   });
 });
