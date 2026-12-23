@@ -28,7 +28,7 @@ const COMMANDS: [string, string][] = [
 ];
 
 function help(all: boolean): string {
-  const lines = ['usage: zforge [<command>] [options]', '', '  zforge   without a command, on a terminal: the assistant, which you ask in plain words (needs Claude Code; --model <model>)', ...COMMANDS.map(([name, what]) => `  ${name.padEnd(10)}${what}`), '', '--version prints the version.'];
+  const lines = ['usage: zforge [<command>] [options]', '', '  zforge    without a command, on a terminal: the assistant, which you ask in plain words (needs Claude Code; --model <model>)', ...COMMANDS.map(([name, what]) => `  ${name.padEnd(10)}${what}`), '', '--version prints the version.'];
   if (all) lines.push('', 'Also, as in .zforge/zforge.mjs:', ...SUBCOMMANDS.map((s) => `  ${s}`));
   else lines.push('--help --all lists every other command.');
   return `${lines.join('\n')}\n`;
