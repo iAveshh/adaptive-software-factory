@@ -521,6 +521,37 @@ describe('A6 approver authority', async () => {
     expect(out.map((x) => x.actor)).toEqual(['w', 'm', 'a', 'w']);
     expect(asked).toEqual(['w', 'm', 'a', 't', 'r', 'nobody']);
   });
+  it('authorisedApprovals with a reviewer list: only spec and plan are limited to it, in any letter case, on top of the other checks', async () => {
+    const roles: Record<string, string> = { dev: 'write', alice: 'write', reader: 'read', 'ci-bot': 'write' };
+    const asked: string[] = [];
+    const perm = async (l: string) => { asked.push(l); return roles[l.toLowerCase()] ?? null; };
+    const all = (actor: string) => (['spec', 'plan', 'deploy'] as const).map((gate) => ({ gate, actor }));
+    const gates = async (actor: string, approvers?: string[], extra: string[] = []) => (await authorisedApprovals(all(actor), perm, extra, approvers)).map((a) => a.gate);
+    expect(await gates('dev')).toEqual(['spec', 'plan', 'deploy']);
+    expect(await gates('dev', ['alice'])).toEqual(['deploy']);
+    expect(await gates('Alice', ['aLICE'])).toEqual(['spec', 'plan', 'deploy']);
+    expect(await gates('reader', ['reader'])).toEqual([]);
+    expect(await gates('ci-bot', ['ci-bot'], ['ci-bot'])).toEqual([]);
+    expect(await gates('renovate[bot]', ['renovate[bot]'])).toEqual([]);
+    expect(await gates('dev', [])).toEqual(['deploy']);
+    // Nobody is looked up for a gate the list already refuses.
+    asked.length = 0;
+    await authorisedApprovals([{ gate: 'spec', actor: 'dev' }], perm, [], ['alice']);
+    expect(asked).toEqual([]);
+  });
+  it('next-stage --pr with approvals.reviewersOnly: a writer outside reviewers does not count; a newer add by one voids a reviewer approval', () => {
+    writeFileSync(join(dir, 'zforge.yaml'), `${readFileSync(join(dir, 'zforge.yaml'), 'utf8').replace(/^reviewers:.*\n(?: +- .*\n)*/m, '')}\nreviewers: [Alice]\napprovals:\n  reviewersOnly: true\n`);
+    const facts = '{"specDrafted":true,"planDrafted":false,"built":false,"verified":false,"deployed":false}';
+    const add = (id: number, login: string) => ({ id, event: 'labeled', label: { name: 'zforge:spec-approved' }, actor: { login }, created_at: `2026-01-0${id}T00:00:00Z` });
+    const stage = (...events: object[]) => {
+      const write = '{"permission":"write","role_name":"write"}';
+      const PATH = stubGh({ 'api repos/o/r/issues/7/events --paginate --slurp': JSON.stringify([events]), 'api repos/o/r/collaborators/dev/permission': write, 'api repos/o/r/collaborators/alice/permission': write });
+      return run(['next-stage', '--tier', 'medium', '--facts', facts, '--pr', '7', '--repo', 'o/r'], { env: { PATH } });
+    };
+    expect(stage(add(1, 'dev')).out).toBe('await-spec-approval\n');
+    expect(stage(add(1, 'alice')).out).toBe('draft-plan\n');
+    expect(stage(add(1, 'alice'), add(2, 'dev')).out).toBe('await-spec-approval\n');
+  });
   it('next-stage --pr ignores a triage-role approver and counts a maintainer', () => {
     run(['evidence', 'init', '--change', 'n1', '--tier', 'medium']);
     const facts = '{"specDrafted":true,"planDrafted":false,"built":false,"verified":false,"deployed":false}';

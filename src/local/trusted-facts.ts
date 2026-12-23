@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CiCommit } from '../checks/state.js';
-import type { ZforgeConfig, Tier } from '../config/schema.js';
+import { specPlanApprovers, type ZforgeConfig, type Tier } from '../config/schema.js';
 import type { EvidenceFolder } from '../evidence/folder.js';
 import { nextStage, requiredGates, type RunFacts, type Stage } from '../gates/gates.js';
 import { approvalsFromEvents, authorisedApprovals, WORKFLOW_BOT, type GithubClient, type Review } from '../github/client.js';
@@ -315,7 +315,7 @@ export async function localStage(o: {
   });
   // A local run never gates on the client's CI (no ci input here would read as unknown, so always await-ci): CI does.
   delete facts.ci;
-  const approvals = o.pr === null ? [] : await authorisedApprovals(approvalsFromEvents(await o.gh.labelEvents(o.pr)), (l) => o.gh.permission(l));
+  const approvals = o.pr === null ? [] : await authorisedApprovals(approvalsFromEvents(await o.gh.labelEvents(o.pr)), (l) => o.gh.permission(l), [], specPlanApprovers(o.config));
   const stage = nextStage(requiredGates(o.config, tier), approvals, [WORKFLOW_BOT], facts, tier, o.config.deploy.approval);
   return { stage, tier, facts };
 }

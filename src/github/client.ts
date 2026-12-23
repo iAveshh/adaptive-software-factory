@@ -1072,17 +1072,29 @@ export function isBotLogin(login: string): boolean {
 }
 
 /**
+ * With `approvers` (`specPlanApprovers`; undefined: no limit), drops every spec and plan approval by a login that is
+ * not in the list (compared without case). A deploy approval is never limited by it.
+ */
+export function limitApprovals(approvals: Approval[], approvers: readonly string[] | undefined): Approval[] {
+  if (approvers === undefined) return approvals;
+  const allowed = new Set(approvers.map((a) => a.toLowerCase()));
+  return approvals.filter((a) => a.gate === 'deploy' || allowed.has(a.actor.toLowerCase()));
+}
+
+/**
  * Drops approvals by bots (any `[bot]` login or a name in `extraBots`) and by actors whose repository role is not
- * write, maintain or admin. One permission lookup per login; a failed lookup means not an approver (fail closed).
+ * write, maintain or admin, and spec and plan approvals that `approvers` does not list (`limitApprovals`). One
+ * permission lookup per login; a failed lookup means not an approver (fail closed).
  */
 export async function authorisedApprovals(
   approvals: Approval[],
   permission: (login: string) => Promise<string | null>,
   extraBots: string[] = [],
+  approvers?: readonly string[],
 ): Promise<Approval[]> {
   const isApprover = approverCheck(permission, extraBots);
   const out: Approval[] = [];
-  for (const a of approvals) if (await isApprover(a.actor)) out.push(a);
+  for (const a of limitApprovals(approvals, approvers)) if (await isApprover(a.actor)) out.push(a);
   return out;
 }
 
