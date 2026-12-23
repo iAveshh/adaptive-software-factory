@@ -10,6 +10,7 @@ import { plain } from '../cli/settings.js';
 import { SUBCOMMANDS } from '../cli/subcommands.js';
 import { FACTORY_VERSION } from '../version.js';
 import { Stopped } from './ask.js';
+import { assistant, ASSISTANT_USAGE, type AssistantDeps } from './assistant.js';
 import { CLI_PATH, exitCode, inspect, render } from './check.js';
 import { updateOpenChanges } from './open-changes.js';
 import { start } from './release.js';
@@ -27,7 +28,7 @@ const COMMANDS: [string, string][] = [
 ];
 
 function help(all: boolean): string {
-  const lines = ['usage: factory <command> [options]', '', ...COMMANDS.map(([name, what]) => `  ${name.padEnd(10)}${what}`), '', '--version prints the version.'];
+  const lines = ['usage: factory [<command>] [options]', '', '  factory   without a command, on a terminal: the assistant, which you ask in plain words (needs Claude Code; --model <model>)', ...COMMANDS.map(([name, what]) => `  ${name.padEnd(10)}${what}`), '', '--version prints the version.'];
   if (all) lines.push('', 'Also, as in .factory/factory.mjs:', ...SUBCOMMANDS.map((s) => `  ${s}`));
   else lines.push('--help --all lists every other command.');
   return `${lines.join('\n')}\n`;
@@ -113,7 +114,7 @@ async function check(argv: string[], cwd: string, run: Runner): Promise<number |
   return exitCode(lines);
 }
 
-export async function memberMain(argv: string[], deps: Partial<Omit<Deps, 'run'>> & Pick<UpdateDeps, 'ask'> & SetupDeps & { run?: Runner; settingsRun?: FullRunner } = {}): Promise<number> {
+export async function memberMain(argv: string[], deps: Partial<Omit<Deps, 'run'>> & Pick<UpdateDeps, 'ask'> & SetupDeps & AssistantDeps & { run?: Runner; settingsRun?: FullRunner } = {}): Promise<number> {
   const run = deps.run ?? spawnRunner;
   const cwd = deps.cwd ?? process.cwd();
   const [command, ...rest] = argv;
@@ -124,17 +125,22 @@ export async function memberMain(argv: string[], deps: Partial<Omit<Deps, 'run'>
   try {
     // Two subcommands that start with the name of a command.
     if (command === 'update' && (rest[0] === 'plan' || rest[0] === 'done')) return await main(argv);
-    if (command === undefined || command === '--help' || command === '-h') {
-      process.stdout.write(help(rest.includes('--all')));
+    const showHelp = (all: boolean): number => {
+      process.stdout.write(help(all));
       return 0;
-    }
+    };
+    if (command === '--help' || command === '-h') return showHelp(rest.includes('--all'));
     if (command === '--version') {
       process.stdout.write(`${FACTORY_VERSION}\n`);
       return 0;
     }
+    // No command, only the assistant's options: the assistant, for which there has to be someone to talk to.
+    const bare = command === undefined || /^--(repo|model)(=|$)/.test(command);
+    if (bare && !(deps.tty ?? (process.stdin.isTTY === true && process.stdout.isTTY === true))) return showHelp(false);
     // The factory and its releases are on github.com, whatever host this member's gh is set to. Every gh call of these
     // commands, and what they start, gets it from here; `run` keeps the member's own.
-    if (command === 'setup' || command === 'check' || command === 'settings' || command === 'update') process.env['GH_HOST'] = 'github.com';
+    if (bare || command === 'setup' || command === 'check' || command === 'settings' || command === 'update') process.env['GH_HOST'] = 'github.com';
+    if (bare) return await assistant(argv, cwd, run, deps) ?? usage(ASSISTANT_USAGE);
     // The factory would take the last one, not the one checked here.
     if (command === 'run') return rest.filter(isRepo).length > 1 ? usage('give --repo once') : await runTrusted(rest, cwd, run);
     if (command === 'setup') return await setup(rest, cwd, deps.settingsRun ?? fullRunner, deps) ?? usage(SETUP_USAGE);

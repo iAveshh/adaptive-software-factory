@@ -124,10 +124,10 @@ export async function fetchRelease(version: string, run: Runner): Promise<{ entr
   return { entry, remove };
 }
 
-/** Runs the file with node, on this terminal, and gives its exit code. */
-export function start(file: string, args: string[], cwd: string, env: Record<string, string> = {}): Promise<number> {
+/** Runs the program on this terminal and gives its exit code; rejects when it cannot be started. */
+export function onThisTerminal(file: string, args: string[], cwd: string, env: Record<string, string> = {}): Promise<number> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [file, ...args], { cwd, stdio: 'inherit', env: { ...process.env, ...env } });
+    const child = spawn(file, args, { cwd, stdio: 'inherit', shell: false, env: { ...process.env, ...env } });
     // Ctrl-C reaches the child by itself; this process stays, to give its exit code back and remove the file.
     const stay = (): void => {};
     const pass = (signal: NodeJS.Signals): void => void child.kill(signal);
@@ -149,6 +149,10 @@ export function start(file: string, args: string[], cwd: string, env: Record<str
     });
   });
 }
+
+/** Runs the file with node, on this terminal, and gives its exit code. */
+export const start = (file: string, args: string[], cwd: string, env: Record<string, string> = {}): Promise<number> =>
+  onThisTerminal(process.execPath, [file, ...args], cwd, env);
 
 /** Starts that version's `factory` with these arguments on this terminal; its exit code. */
 export async function runRelease(version: string, argv: string[], cwd: string, run: Runner): Promise<number> {

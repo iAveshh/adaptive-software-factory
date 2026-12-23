@@ -32,6 +32,7 @@
   "files": [
     "dist/factory.mjs",
     "dist/factory-member.mjs",
+    "dist/factory-assistant.mjs",
     "core",
     "third-party.json"
   ],

@@ -1,4 +1,4 @@
-// Bundles src/cli.ts into dist/factory.mjs, the member's program into dist/factory-member.mjs, and the status app (server with its view inlined) into dist/factory-status.mjs.
+// Bundles src/cli.ts into dist/factory.mjs, the member's program into dist/factory-member.mjs, the assistant's tool server into dist/factory-assistant.mjs, and the status app (server with its view inlined) into dist/factory-status.mjs.
 import { build } from 'esbuild';
 import { chmodSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -18,6 +18,8 @@ async function buildProgram(entry, outfile) {
 export const buildCli = (outfile = 'dist/factory.mjs') => buildProgram('src/cli.ts', outfile);
 /** `factory` on a member's computer (package.json `bin`). */
 export const buildMember = (outfile = 'dist/factory-member.mjs') => buildProgram('src/member/cli.ts', outfile);
+/** The tool server of the assistant; the member's program looks for it next to itself. */
+export const buildAssistant = (outfile = 'dist/factory-assistant.mjs') => buildProgram('src/assistant/main.ts', outfile);
 
 /** The view as one self-contained HTML document: styles and script inlined, nothing fetched. */
 export async function buildViewHtml() {
@@ -66,6 +68,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   await buildCli(process.argv[2] ?? 'dist/factory.mjs');
   if (process.argv[2] === undefined) {
     await buildMember();
+    await buildAssistant();
     await buildStatusApp();
   }
 }
