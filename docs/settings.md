@@ -143,6 +143,7 @@ stack:
 | `gates.medium` | The approvals a medium-risk change waits for, and without `deploy` in the list it is not deployed. | ["spec","plan","deploy"] | no |
 | `gates.high` | The approvals a high-risk change waits for, and without `deploy` in the list it is not deployed. | ["spec","plan","deploy"] | no |
 | `reviewers` | The GitHub logins who can approve a high-risk change, which waits for one of them; at least one is needed when anything can be high risk. Example: `["octocat"]`. | [] | no |
+| `approvals.reviewersOnly` | Only a login in `reviewers` (with write access, not a bot) approves a spec or a plan, instead of any person with write access; it does not change who approves a deploy, and `true` needs at least one reviewer. | false | no |
 
 ## Deploy
 

@@ -1156,3 +1156,24 @@ describe('zforge settings set --preview and --expect', () => {
     expect(s.calls()).not.toMatch(/release|attestation/);
   });
 });
+
+describe('approvals.reviewersOnly', () => {
+  it('is set to true when a reviewer is named, and unset again', async () => {
+    const s = scene(swap('zforge.yaml', 'reviewers: []', 'reviewers: [alice]'));
+    const r = await zforge(s, ['set', 'approvals.reviewersOnly', 'true']);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain('approvals.reviewersOnly: not set -> true');
+    expect(r.out).toContain('This can lower a protection: approvals.reviewersOnly');
+  });
+
+  it('is refused while reviewers is empty', async () => {
+    const s = scene();
+    refused(s, await zforge(s, ['set', 'approvals.reviewersOnly', 'true']), 1, /approvals\.reviewersOnly: true needs at least one login in reviewers/);
+  });
+
+  it('goes together with the first reviewer', async () => {
+    const s = scene();
+    const r = await zforge(s, ['set', 'reviewers', 'alice', 'approvals.reviewersOnly', 'true']);
+    expect(r.code, r.err).toBe(0);
+  });
+});

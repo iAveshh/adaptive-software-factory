@@ -22,11 +22,15 @@ import { modelNeeds } from '../harness/model-needs.js';
 
 /** Problems beyond the schema: a configured high tier needs at least one human reviewer (A4). */
 export function configProblems(cfg: ZforgeConfig): string[] {
+  const out: string[] = [];
+  if (cfg.approvals.reviewersOnly && cfg.reviewers.length === 0) {
+    out.push('approvals.reviewersOnly: true needs at least one login in reviewers, or nobody can approve a spec or a plan');
+  }
   const highUsed = cfg.tiers.default === 'high' || cfg.tiers.rules.some((r) => r.tier === 'high');
   if (highUsed && humanReviewerRequired('high') && cfg.reviewers.length === 0) {
-    return ['reviewers: the high tier is configured (tiers.default or a rule), so at least one human reviewer login is required'];
+    out.push('reviewers: the high tier is configured (tiers.default or a rule), so at least one human reviewer login is required');
   }
-  return [];
+  return out;
 }
 
 /** Everything validate-config checks beyond the schema; `now` and `pin` are injectable so tests never depend on the wall clock or zforge's pin. */
