@@ -134,7 +134,7 @@ The script starts the real `claude` with `assistantArgs` and `-p`, against a sma
 
 - [ ] The guide says in plain words what the assistant can and cannot do, what it can read, and that Claude Code runs as the member.
 - [ ] Spec 4.4: "open" takes the preview and the exact change line, and why.
-- [x] No release of 1.4.0 before FA1, FA3, FA4 and FA5 pass (spec section 7), or the owner accepts the gap in words. The owner accepted on 2026-12-23 (decision card "Merge, then release 1.4.0") that 1.4.0 is released with row FA1 (API key: no credit) open and named as open; FA6 (Windows) is open too.
+- [x] No release of 1.4.0 before FA1, FA3, FA4 and FA5 pass (spec section 7), or the owner accepts the gap in words. The owner accepted on 2026-12-23 (decision card "Merge, then release 1.4.0") that 1.4.0 is released with row FA1 (API key: no credit) open and named as open; FA6 (Windows) was open then too; it passed after the release, on 2026-12-23.
 - [ ] The whole suite, the pipeline tests and the final whole-branch review on Opus 5.6.
 
 ## Review of this plan

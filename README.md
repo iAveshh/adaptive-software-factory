@@ -61,7 +61,7 @@ Early. Read this before relying on it.
 - **Sign-ins tried for real:** `anthropic-key` with Claude Code; `claude-licence` (spec stage only) and `openrouter-key` (that run stopped part-way when the credit ran out) with Claude Code. No other sign-in, and nothing on Copilot, has run against a real provider.
 - **OpenCode is no longer supported** (removed 2026-12-16; see [`docs/decisions.md`](docs/decisions.md)). Use Claude Code or Copilot.
 - **Everything else is tested against stand-ins** for GitHub and the agent tools. That proves the factory behaves as designed, not that real tools behave as assumed.
-- **Not yet exercised for real:** `factory setup` (rows FS1 to FS5 in [`acceptance/front-door.md`](acceptance/front-door.md)), the assistant with an API key or on Windows (rows FA1 and FA6 in [`acceptance/assistant.md`](acceptance/assistant.md); FA2 to FA5 passed with a licence on Linux), Copilot and the weekly `health` job (GitHub started no scheduled run). The rewind of a protected-file change has been seen once, with an outside push standing in for the agent.
+- **Not yet exercised for real:** `factory setup` (rows FS1 to FS5 in [`acceptance/front-door.md`](acceptance/front-door.md)), the assistant with an API key or on macOS (row FA1 in [`acceptance/assistant.md`](acceptance/assistant.md); FA2 to FA5 passed with a licence on Linux, FA6 on Windows), Copilot and the weekly `health` job (GitHub started no scheduled run). The rewind of a protected-file change has been seen once, with an outside push standing in for the agent.
 
 Details: [`docs/status.md`](docs/status.md) and [`acceptance/phase1-results.md`](acceptance/phase1-results.md).
 
