@@ -9,6 +9,8 @@ Each release has a section here. Read "Needs your attention" before you update a
 - `factory settings set`, `unset` and `update` take `--preview` and `--expect <digest>`, so that what is opened is what was previewed.
 - With `ci.enabled`, a required check that is `skipped` no longer passes when another job of the same workflow run failed, was cancelled or timed out. Before, a failed job made the jobs that `need` it read as green.
 - `validate-config` warns, with `ci.enabled`, when a workflow of yours that names `pull_request` uses secrets, `secrets: inherit`, `id-token: write` or a self-hosted runner.
+- With Jira on, a ticket that names no Jira id stops before the agent runs, with a comment that says what to add and how to start again. Before, the agent ran first and the stop did not say why.
+- `factory settings set` and `update` no longer refuse a GitHub login that can push workflow files but whose permissions GitHub does not list.
 
 ### Needs your attention
 
