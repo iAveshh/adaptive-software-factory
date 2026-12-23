@@ -283,7 +283,7 @@ export function createStore(o: {
     overlay();
     const at = now();
     if (closedDue || closedAt === null || at - closedAt >= CLOSED_EVERY_MS) {
-      ({ changes: closed, leftOut: closedLeftOut } = await deps.readClosed(client, repo, new Date(at - CLOSED_DAYS * 86_400_000).toISOString(), { aiReview: cfg.aiReview?.enabled === true }));
+      ({ changes: closed, leftOut: closedLeftOut } = await deps.readClosed(client, repo, new Date(at - CLOSED_DAYS * 86_400_000).toISOString(), { aiReview: cfg.aiReview?.enabled === true, approvers: cfg.approvals?.reviewersOnly === true ? cfg.reviewers : undefined }));
       closedAt = at;
       closedDue = false;
       healthStale = true;

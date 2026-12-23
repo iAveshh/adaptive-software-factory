@@ -643,3 +643,32 @@ describe('the Jira ticket of a change', () => {
     expect('ticket' in (await at(commits16[commits16.length - 1]!.sha.slice(0, 7)))).toBe(false);
   });
 });
+
+describe('approvals.reviewersOnly', () => {
+  const only = (reviewers: string[]) => config((c) => ({ ...c, reviewers, approvals: { reviewersOnly: true } }));
+  /** PR 16 with only its spec drafted, and the label events up to and with the spec approval by iAveshh. */
+  const afterSpecLabel = async (cfg: ZforgeConfig) => {
+    const approval = events16.find((e) => e.label?.name === 'zforge:spec-approved')!;
+    const cs = commits16.slice(0, 1);
+    const over = { '/pulls/16/commits': cs, '/issues/16/events': [approval], [RUNS16]: RUN_OK };
+    return readChange(fake(over), REPO, { ...open16, head: { ...pr16.head, sha: cs[0]!.sha } }, cfg);
+  };
+  const specRow = (v: Awaited<ReturnType<typeof afterSpecLabel>>) => v.timeline.find((e) => e.row === 'spec')!;
+
+  it('a label of somebody outside reviewers does not move the card or end its wait, and the card says who does', async () => {
+    const v = await afterSpecLabel(await only(['carol']));
+    expect(v).toMatchObject({ stage: 'await-spec-approval', status: 'waiting', approvers: ['carol'] });
+    expect(v.waitingSince).not.toBeNull();
+    expect(specRow(v)).toMatchObject({ state: 'current', approvedBy: null });
+    expect(specRow(v).wait).toHaveLength(1);
+  });
+
+  it('a reviewer label counts in any letter case, and with the switch off any person label does', async () => {
+    for (const cfg of [await only(['iaveshh']), await config((c) => ({ ...c, reviewers: ['carol'] }))]) {
+      const v = await afterSpecLabel(cfg);
+      expect(v.stage).toBe('draft-plan');
+      expect(specRow(v).approvedBy).toBe('iAveshh');
+      expect('approvers' in v).toBe(false);
+    }
+  });
+});

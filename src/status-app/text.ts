@@ -25,7 +25,8 @@ export function ageText(ms: number): string {
 
 function stateText(v: ChangeView, now: number): string {
   if (v.status === 'waiting') {
-    const state = WAITING_ON[v.stage] ?? 'waiting on a person';
+    const who = v.approvers === undefined ? '' : ` by a reviewer (${v.approvers.join(', ')})`;
+    const state = `${WAITING_ON[v.stage] ?? 'waiting on a person'}${who}`;
     const since = v.waitingSince === null ? NaN : Date.parse(v.waitingSince);
     return Number.isNaN(since) ? state : `${state} for ${ageText(now - since)}`;
   }

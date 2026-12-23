@@ -497,6 +497,21 @@ describe('zforge setup, run again', () => {
     expect(again.out.trimEnd().split('\n').at(-1)).toContain('https://github.com/o/r/issues/new?template=zforge-change.yml');
   });
 
+  it('with approvals.reviewersOnly a missing approval label is explained with who adds it', async () => {
+    const s = scene();
+    await setup(s, [], { say: ENTER, leaveSecret: true });
+    s.merge();
+    git(s.work, 'pull', '-q', s.origin, 'main');
+    const yaml = join(s.work, 'zforge.yaml');
+    writeFileSync(yaml, `${readFileSync(yaml, 'utf8').replace(/^reviewers:.*(\n +- .*)*/m, 'reviewers: [octo]')}\napprovals:\n  reviewersOnly: true\n`);
+    git(s.work, 'commit', '-qam', 'only reviewers approve');
+    git(s.work, 'push', '-q', s.origin, 'HEAD:main');
+    s.set({ labels: ['zforge'] });
+    const r = await setup(s, ['--dry-run']);
+    expect(r.out).toContain('(a reviewer with write access (octo) adds it to approve the spec: the written description of what will be built)');
+    expect(r.out).toContain('(a reviewer with write access (octo) adds it to approve the plan: how it will be built)');
+  });
+
   it('a wrong setting is named with its fix, and zforge.yaml is not changed', async () => {
     const s = scene();
     await setup(s, [], { say: ENTER });

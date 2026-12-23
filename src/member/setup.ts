@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { onTerminal, type FullRunner } from '../cli/runner.js';
 import { plain, shownProblem } from '../cli/settings.js';
-import { agentSecretName, hasCiAgent } from '../config/schema.js';
+import { agentSecretName, hasCiAgent, specPlanApprovers } from '../config/schema.js';
 import { GhCliClient } from '../github/client.js';
 import { detectStack, TEST_COMMAND_UNSET, type DetectedStack } from '../install/detect.js';
 import { validEnvironment } from '../install/install.js';
@@ -209,7 +209,7 @@ async function again(x: Context): Promise<number> {
   say(`zforge's files are on ${plain(p.defaultBranch)} of ${p.repo}. Checking what GitHub still needs.`);
   const owner = (manifest as { owner?: string }).owner;
   const settings = await look(p, cfg, x.run, { rule: true, ...(owner === undefined ? {} : { owner }) });
-  const go = await goAhead(x, settings, 'Ask an admin to run `zforge setup`.', false);
+  const go = await goAhead(x, settings, 'Ask an admin to run `zforge setup`.', false, specPlanApprovers(cfg));
   if (x.flags['dry-run'] === true) {
     say('\n--dry-run: nothing was changed.');
     return 0;

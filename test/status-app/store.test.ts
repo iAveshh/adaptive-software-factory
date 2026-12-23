@@ -211,6 +211,19 @@ describe('store', () => {
     expect(snap2.paused).toBe(false);
   });
 
+  it('reads the closed changes with the reviewers only where approvals.reviewersOnly is on', async () => {
+    for (const on of [false, true]) {
+      const seen: unknown[] = [];
+      const store = createStore({
+        client: { get: async () => ({ status: 200 as const, data: { login: 'me', default_branch: 'main', commit: { sha: 'a' } } as never, changed: true }), getAll: async () => [] as never, rateLimited: () => null } as ReadClient,
+        repo: 'o/r',
+        deps: { readConfig: async () => ({ reviewers: ['kim'], approvals: { reviewersOnly: on }, deploy: { approval: 'environment' }, gates: {} }) as never, readClosed: async (_c, _r, _s, o) => (seen.push(o?.approvers), { changes: [], leftOut: 0 }) },
+      });
+      await store.refresh();
+      expect(seen).toEqual([on ? ['kim'] : undefined]);
+    }
+  });
+
   it('does not hit GitHub on polls while a backoff is pending after a failed first load', async () => {
     const { s, st } = setup();
     st.fail = new GithubReadError(0, 'network');

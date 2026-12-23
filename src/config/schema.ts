@@ -446,6 +446,14 @@ export function specPlanApprovers(c: Pick<ZforgeConfig, 'approvals' | 'reviewers
   return c.approvals.reviewersOnly ? c.reviewers : undefined;
 }
 
+/** Who approves a spec or plan, as zforge's texts say it (`approvers`: specPlanApprovers). Logins without `@`. */
+export function approverWords(approvers: readonly string[] | undefined): string {
+  return approvers === undefined ? 'a person with write access' : `a reviewer with write access (${approvers.join(', ')})`;
+}
+
+/** A sentence's first letter in capitals. */
+export const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+
 /** True when zforge.yaml configures a CI agent (`agents` is empty for a local-only team). */
 export function hasCiAgent(config: Pick<ZforgeConfig, 'agents'>): boolean {
   return config.agents.length > 0;

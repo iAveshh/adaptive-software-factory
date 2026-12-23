@@ -12,7 +12,7 @@ import { tmpdir as osTmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { ConfigError, parseConfig } from '../config/load.js';
-import { OPENCODE_REMOVED, type ZforgeConfig, type Harness, type Tier } from '../config/schema.js';
+import { approverWords, capital, OPENCODE_REMOVED, specPlanApprovers, type ZforgeConfig, type Harness, type Tier } from '../config/schema.js';
 import { stackCommandPrefixes } from '../ci/prefixes.js';
 import { requiredGates, type Stage } from '../gates/gates.js';
 import { WORKFLOW_BOT, type ChecksClient, type CommandRunner, type LocalGithubClient } from '../github/client.js';
@@ -143,6 +143,13 @@ export const WAITS_ON: Readonly<Record<string, string>> = {
   deploy: 'It waits for CI to deploy it after the deploy approval.',
   done: 'It is done.',
 };
+
+/** `WAITS_ON`, with the reviewers named where approvals.reviewersOnly leaves the approval to them. */
+export function waitsOn(stage: string, config: ZforgeConfig): string | undefined {
+  const approvers = specPlanApprovers(config);
+  const doc = /^await-(spec|plan)-approval$/.exec(stage)?.[1];
+  return approvers === undefined || doc === undefined ? WAITS_ON[stage] : `It waits for ${approverWords(approvers)} to add the label zforge:${doc}-approved.`;
+}
 
 /** git with these arguments in `cwd`; rejects with git's stderr on a non-zero exit. */
 export function gitRunner(cwd: string, env: NodeJS.ProcessEnv = process.env): Git {
@@ -507,8 +514,9 @@ async function onTopOfBaseline(gitWith: (extra: NodeJS.ProcessEnv) => Git, tmp: 
 /** What comes after a pushed stage: its human gate, or another run. */
 export function nextStep(stage: Stage, config: ZforgeConfig, tier: Tier): string {
   const gates = requiredGates(config, tier);
-  if (stage === 'draft-spec' && gates.includes('spec')) return 'spec approval (a person with write access adds the label zforge:spec-approved)';
-  if (stage === 'draft-plan' && gates.includes('plan')) return 'plan approval (a person with write access adds the label zforge:plan-approved)';
+  const who = approverWords(specPlanApprovers(config));
+  if (stage === 'draft-spec' && gates.includes('spec')) return `spec approval (${who} adds the label zforge:spec-approved)`;
+  if (stage === 'draft-plan' && gates.includes('plan')) return `plan approval (${who} adds the label zforge:plan-approved)`;
   if (stage === 'verify' && config.aiReview.enabled) return 'the AI review (run again; it runs the reviewer)';
   if (stage === 'ai-review' || stage === 'ai-fix') return 'CI records and posts the review; run again when it asks';
   if (stage === 'verify' && tier === 'high') return 'the review (a configured reviewer approves the pull request)';
@@ -808,9 +816,9 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         throw new Stop(`the ticket changed, and its record could not be pushed: ${firstLine(e)}`);
       }
       const planned = (await wt(['ls-tree', '--name-only', start, '--', `zforge-evidence/${id}/plan.md`])).trim() !== '';
-      const text = changedComment(snapshot, changeSummary(old?.startsWith(TICKET_HEADER) ? old : null, snapshot), planned);
+      const text = changedComment(snapshot, changeSummary(old?.startsWith(TICKET_HEADER) ? old : null, snapshot), planned, specPlanApprovers(config));
       if (pr !== null) await d.gh.comment(pr, text).catch((e: unknown) => err(`warning: the notice could not be posted: ${firstLine(e)}`));
-      throw new Stop(`The ticket ${ticketName(snapshot)} changed after the spec was drafted; zforge recorded it. A person with write access approves the spec again (remove zforge:spec-approved and add it again), then run again.`, 0, true);
+      throw new Stop(`The ticket ${ticketName(snapshot)} changed after the spec was drafted; zforge recorded it. ${capital(approverWords(specPlanApprovers(config)))} approves the spec again (remove zforge:spec-approved and add it again), then run again.`, 0, true);
     }
     let st!: Awaited<ReturnType<typeof localStage>>;
     let stage!: Stage;
@@ -881,7 +889,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     if (command !== null) out(`Answering /zforge ${command.kind === 'fix' ? 'fix' : 'revise'} (comment ${command.id}) on #${pr}: stage ${stage}.`);
     const humanFix = command?.kind === 'fix';
     const skill = SKILLS[stage];
-    if (skill === undefined) throw new Stop(`Nothing to run: ${id} is at ${stage}. ${WAITS_ON[stage] ?? ''}`.trim(), 0, true);
+    if (skill === undefined) throw new Stop(`Nothing to run: ${id} is at ${stage}. ${waitsOn(stage, config) ?? ''}`.trim(), 0, true);
     // CI's local_stage accepts only a local commit of the stage it computes itself (the same as stage).
     // A member's replies CI has not recorded yet: they change the facts (and so the stage), and CI consumes them in its
     // next run whatever stage it computes.

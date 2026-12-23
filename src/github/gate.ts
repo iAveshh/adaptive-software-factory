@@ -6,7 +6,8 @@
  * per document, code or ticket; the CI agent posts as the same bot and could pre-post a marker: that silences a notice
  * only, never a gate (docs/workflow.md, limits).
  */
-import type { IssueComment } from './client.js';
+import { approvalsFromEvents, authorisedApprovals, isBotLogin, type IssueComment, type LabelEvent } from './client.js';
+import { approverWords, capital } from '../config/schema.js';
 import { LOGIN_RE, PEOPLE_MAX } from './ticket.js';
 import { STAGES } from '../gates/gates.js';
 import { sectionOf } from '../evidence/document.js';
@@ -42,6 +43,9 @@ export interface GateInput {
   deployed?: string;
   /** review-ready: a person overrode the AI review for this code (facts). */
   overridden?: boolean;
+  /** spec-ready / plan-ready with approvals.reviewersOnly: who alone approves; and the label that does not count. */
+  approvers?: string[];
+  notCounted?: NotCounted;
   /** await-review: the configured reviewers; and the deploy approval mode. */
   reviewers?: string[];
   deployApproval?: 'environment' | 'label';
@@ -91,6 +95,25 @@ export const withMentions = (text: string, logins: string[]): string => {
   const who = valid(logins);
   return who.length === 0 ? text : `${text}\n\ncc ${who.map((l) => `@${l}`).join(' ')}`;
 };
+/** The person behind a gate label that does not count, and when they added it. */
+export interface NotCounted { actor: string; at?: string }
+
+/**
+ * With approvals.reviewersOnly: the `gate` label that is on and does not count (the adder is not listed, is a bot or has
+ * no write access; the same check as the stage's), or undefined. A label that is not later than `since`, the spec's or
+ * plan's time, is not about this document (an unreadable time keeps every label, as the stage machine does).
+ */
+export async function notCountedApproval(
+  events: LabelEvent[], gate: 'spec' | 'plan', approvers: readonly string[], permission: (login: string) => Promise<string | null>, since?: string,
+): Promise<NotCounted | undefined> {
+  const a = approvalsFromEvents(events).find((x) => x.gate === gate);
+  if (a === undefined) return undefined;
+  const from = Date.parse(since ?? '');
+  if (!Number.isNaN(from) && !(a.at !== undefined && Date.parse(a.at) > from)) return undefined;
+  if ((await authorisedApprovals([a], permission, [], approvers)).length > 0) return undefined;
+  return a.at === undefined ? { actor: a.actor } : { actor: a.actor, at: a.at };
+}
+
 const reviewKey = (code: string): string => `<!-- zforge:review-ready ${code} -->`;
 
 /**
@@ -147,11 +170,23 @@ export async function postGate(gh: GateClient, g: GateInput, warn: (m: string) =
     case 'plan-ready': {
       const doc = g.kind === 'spec-ready' ? 'spec' : 'plan';
       const key = `<!-- zforge:${g.kind} ${g.at ?? 'unknown'} -->`;
-      if (has(key)) return 'skipped';
+      // Once per label event, also when the ready comment is there already. No mentions: nobody is asked to act by name.
+      const ignored = async (): Promise<'posted' | 'skipped'> => {
+        if (g.approvers === undefined || g.notCounted === undefined) return 'skipped';
+        const { actor, at } = g.notCounted;
+        const mark = `<!-- zforge:approval-not-counted ${doc} ${at ?? 'unknown'} -->`;
+        if (has(mark)) return 'skipped';
+        const by = isBotLogin(actor) || !LOGIN_RE.test(actor) ? 'a bot' : actor;
+        await gh.comment(g.pr, `${mark}\nThe label zforge:${doc}-approved was added by ${by} and does not count: here only ${approverWords(g.approvers)} approves the ${doc} (approvals.reviewersOnly). A reviewer who agrees removes the label and adds it again.`);
+        return 'posted';
+      };
+      if (has(key)) return ignored();
       // The first time for the spec, the pull request is assigned to the requester (both modes: a local run opens it).
       if (doc === 'spec' && valid(g.requesters).length > 0) await gh.addAssignees(g.pr, valid(g.requesters)).catch(() => warn('could not assign the pull request to the requester'));
       const q = g.doc === undefined ? '' : openQuestions(g.doc, doc, g.secrets);
-      return post(`${key}\n${doc === 'spec' ? 'Spec' : 'Plan'} drafted (tier ${g.tier ?? 'unknown'}). A person with write access approves it by adding the label zforge:${doc}-approved. Approve with the label, not with a pull request review: a review does not move zforge. To have it redrafted instead, comment \`/zforge revise\` with what to change.${q === '' ? '' : `\n\n${q}`}`);
+      await post(`${key}\n${doc === 'spec' ? 'Spec' : 'Plan'} drafted (tier ${g.tier ?? 'unknown'}). ${capital(approverWords(g.approvers))} approves it by adding the label zforge:${doc}-approved. Approve with the label, not with a pull request review: a review does not move zforge. To have it redrafted instead, comment \`/zforge revise\` with what to change.${q === '' ? '' : `\n\n${q}`}`);
+      await ignored();
+      return 'posted';
     }
     case 'review-ready': {
       const key = reviewKey(g.code ?? 'unknown');

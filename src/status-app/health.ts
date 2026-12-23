@@ -84,7 +84,7 @@ const allMarked = (comments: RawComment[], marker: string): string[] =>
   comments.filter((m) => m.body?.includes(marker)).map((m) => m.created_at);
 
 /** One closed zforge pull request: when its ticket opened, what it cost, how long it waited on people and how long the agent worked. */
-async function readOne(c: ReadClient, repo: string, pr: PullSummary, aiReview: boolean): Promise<ClosedChange> {
+async function readOne(c: ReadClient, repo: string, pr: PullSummary, aiReview: boolean, approvers: readonly string[] | undefined): Promise<ClosedChange> {
   const base = `/repos/${repo}`;
   const n = pr.number;
   const id = pr.head.ref.replace(/^zforge\//, '');
@@ -116,14 +116,18 @@ async function readOne(c: ReadClient, repo: string, pr: PullSummary, aiReview: b
     facts.planUpdatedAt = later(facts.planUpdatedAt, revoked);
   }
   const labelEvents = labelEventsFromRest(rawEvents);
-  const humanLabeled = (label: string): string[] =>
-    labelEvents.filter((e) => e.label === label && e.action === 'labeled' && e.actor !== '' && !isBotLogin(e.actor) && e.createdAt).map((e) => e.createdAt!);
+  const humanLabeled = (label: string, by?: readonly string[]): string[] => {
+    const allowed = by === undefined ? undefined : new Set(by.map((r) => r.toLowerCase()));
+    return labelEvents
+      .filter((e) => e.label === label && e.action === 'labeled' && e.actor !== '' && !isBotLogin(e.actor) && e.createdAt && (allowed === undefined || allowed.has(e.actor.toLowerCase())))
+      .map((e) => e.createdAt!);
+  };
   const approvedReviews = rawReviews.filter((r) => r.state === 'APPROVED' && r.user?.login && !isBotLogin(r.user.login) && r.submitted_at).map((r) => r.submitted_at!);
 
   const waitsAt = (kind: ApprovalKind, starts: string[], ends: string[]): ClosedChange['waits'] => pair(starts, ends).map((s) => ({ kind, ...s }));
   const waits = [
-    ...waitsAt('spec', facts.specUpdatedAt ? [facts.specUpdatedAt] : [], humanLabeled('zforge:spec-approved')),
-    ...waitsAt('plan', facts.planUpdatedAt ? [facts.planUpdatedAt] : [], humanLabeled('zforge:plan-approved')),
+    ...waitsAt('spec', facts.specUpdatedAt ? [facts.specUpdatedAt] : [], humanLabeled('zforge:spec-approved', approvers)),
+    ...waitsAt('plan', facts.planUpdatedAt ? [facts.planUpdatedAt] : [], humanLabeled('zforge:plan-approved', approvers)),
     ...waitsAt('review', allMarked(comments, MARKERS['await-review']!), approvedReviews),
     ...waitsAt('deploy', allMarked(comments, MARKERS['await-deploy-approval']!), humanLabeled('zforge:deploy-approved')),
   ].sort((a, b) => t(a.from) - t(b.from));
@@ -188,7 +192,7 @@ function checkShape(path: string, rawCommits: unknown[], lists: unknown[][], run
  * for the figures; with `aiReview` each one's review record too. One that cannot be read is left out and counted in
  * `leftOut`, so it does not block the rest.
  */
-export async function readClosed(c: ReadClient, repo: string, since: string, o: { aiReview?: boolean } = {}): Promise<{ changes: ClosedChange[]; leftOut: number }> {
+export async function readClosed(c: ReadClient, repo: string, since: string, o: { aiReview?: boolean; approvers?: readonly string[] | undefined } = {}): Promise<{ changes: ClosedChange[]; leftOut: number }> {
   const prs: PullSummary[] = [];
   for (let page = 1; ; page++) {
     const { data } = await c.get<PullSummary[]>(`/repos/${repo}/pulls?state=closed&sort=updated&direction=desc&per_page=${PAGE}&page=${page}`);
@@ -202,7 +206,7 @@ export async function readClosed(c: ReadClient, repo: string, since: string, o: 
   let leftOut = 0;
   for (const p of zforge) {
     try {
-      changes.push(await readOne(c, repo, p, o.aiReview === true));
+      changes.push(await readOne(c, repo, p, o.aiReview === true, o.approvers));
     } catch (e) {
       if (!unreadable(c, e)) throw e;
       leftOut++;
