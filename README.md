@@ -51,7 +51,12 @@ zforge settings        # show settings; change one: zforge settings set <name> <
 zforge update          # move to a newer zforge version, with a pull request
 ```
 
-More: [Daily use](docs/daily-use.md).
+More: [Daily use](docs/daily-use.md) and [update zforge](docs/guides/updating.md).
+
+## What it costs
+
+Each stage is its own paid agent run on your key or subscription, plus GitHub Actions minutes. AI review adds runs, [with a cap per run](docs/guides/ai-review.md). Set a spending limit on the key.
+As one example, a small trial ticket with an API key cost about 2 US dollars. With Claude Code, each change records its cost in `cost.json`.
 
 ## Status
 
@@ -71,10 +76,14 @@ zenith-forge is early. Earlier versions ran whole tickets on real GitHub; versio
 | How do I reach my first merged ticket? | [Get started](docs/get-started.md) |
 | What do I do each day? | [Daily use](docs/daily-use.md) |
 | What happens behind the scenes? | [How it works](docs/how-it-works.md) |
+| How do I move to a newer version? | [Update zforge](docs/guides/updating.md) |
+| How do I remove zforge? | [Remove zforge](docs/guides/updating.md#remove-zforge) |
 | What can the agent reach, and what must I set? | [Security](docs/security.md) |
 | Something stopped. Why? | [Troubleshooting](docs/troubleshooting.md) |
 | Which settings and commands exist? | [Settings](docs/settings.md), [commands](docs/cli.md) |
 | How do I set it up without `zforge setup`? | [Set up by hand](docs/guides/set-up-by-hand.md) |
+
+Guides: [sign-in](docs/guides/sign-in.md), [Copilot](docs/guides/copilot.md), [deploy](docs/guides/deploy.md), [updating](docs/guides/updating.md), [assistant](docs/guides/assistant.md), [AI review](docs/guides/ai-review.md), [your CI](docs/guides/your-ci.md), [services](docs/guides/services.md), [network limits](docs/guides/network.md), [Jira](docs/guides/jira.md), [local runs](docs/guides/local-runs.md), [set up by hand](docs/guides/set-up-by-hand.md).
 
 For maintainers: [maintainers](docs/maintainers.md), [status](docs/status.md), [the workflow](docs/workflow.md), [`acceptance/`](acceptance/); build with `npm run bundle`, test with `npm test`.
 

@@ -1,13 +1,23 @@
 <!-- Generated from src/settings/catalog.ts. Do not edit: npm run bundle && node dist/zforge.mjs settings --markdown > docs/settings.md -->
 # Settings
 
-Every setting of zenith-forge, and where it lives. To see the settings of one project and what it still needs, run this in the project:
+Every setting of zenith-forge, and where it lives. To see the settings of one project, change one, and see what is still missing, run these in the project:
+
+```
+zforge settings
+zforge settings set <name> <value>
+zforge check
+```
+
+Add `--all` to `zforge settings` to see the settings you did not set too.
+
+### Without the installed command
 
 ```
 node .zforge/zforge.mjs settings --remote --repo <owner>/<repo>
 ```
 
-Add `--all` to see the settings you did not set too.
+To change a setting by hand, edit `zforge.yaml`, and when the last column of a setting says **yes**, run the zforge install again and commit what it writes.
 
 ## Where settings live
 
@@ -19,13 +29,7 @@ Add `--all` to see the settings you did not set too.
 | Labels | how people start and approve changes | `gh label create` |
 | GitHub repository settings | the deploy environment, pull request rights, branch protection | the Settings pages of the repository |
 
-With the `zforge` command, change a setting like this, and `zforge settings unset <name>` puts it back to its default:
-
-```
-zforge settings set <name> <value>
-```
-
-It opens a pull request, and when the last column of a setting says **yes** that pull request holds the files the install writes too. By hand, without the package: edit `zforge.yaml`, and for a **yes** setting run the zforge install again and commit what it writes.
+`zforge settings set` opens a pull request, and when the last column of a setting says **yes** that pull request holds the files the install writes too. `zforge settings unset <name>` puts a setting back to its default.
 
 ## Commands for your language
 

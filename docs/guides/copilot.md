@@ -40,7 +40,7 @@ A `model` or `agents[0].model` that you set is passed to Copilot too. Set one th
 ## What you get
 
 - Skills in `.github/skills/`, agents in `.github/agents/`, a block in `AGENTS.md` and one line in `.github/copilot-instructions.md`.
-- No hooks. zforge's checkpoints rely on the skills, on the deploy command's own check and on the workflow guard. A checkpoint goes to the reviewer subagent, because Copilot has no built-in advisor.
+- No hooks. zforge's checkpoints (checks the agent records before it moves on) rely on the skills, on the deploy command's own check and on the workflow guard. A checkpoint goes to the reviewer subagent, because Copilot has no built-in advisor (a second model the agent may ask).
 
 ## Limits to accept
 

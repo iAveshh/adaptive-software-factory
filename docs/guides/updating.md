@@ -60,13 +60,38 @@ In a checkout of zenith-forge, run `git pull`, `npm ci` and `npm run bundle`. Th
 node <zforge folder>/dist/zforge-member.mjs update
 ```
 
-To write the files into your own branch instead, run `node <zforge folder>/dist/zforge.mjs install --target .`. Commit, open a pull request and merge it. Edited files are skipped unless you add `--force`.
+To write the files into your own branch instead, run `node <zforge folder>/dist/zforge-member.mjs install --target .`. Commit, open a pull request and merge it. Edited files are skipped unless you add `--force`.
 
 The install refuses when its list of reviewed dependencies is older than 180 days. If `zforge.yaml` has dependency entries you edited, review them and set their `reviewedAt` date.
 
 ## Coming from 1.x
 
 A project set up with a 1.x version cannot be updated, and `zforge` does not move it. Remove the old package and the old project files first, then set up again. The [README](../../README.md) lists what to remove and what you can keep.
+
+## Remove zforge
+
+These steps are for 2.0.0 and later. There is no uninstall command, so you remove the files yourself.
+
+1. Merge or close every open `zforge/*` pull request. Let running zforge runs finish.
+2. On a new branch, open `.zforge/MANIFEST.json`. Its `files` list names what the install manages: agent files, the ticket form and the workflow.
+3. Delete the files in that list.
+4. Delete `.zforge/`, `zforge.yaml` and `zforge-packs/` if you have it. `zforge-evidence/` holds records of past changes; keep it or delete it.
+5. Edit the shared files. Keep your own text.
+
+   | File | Remove |
+   |---|---|
+   | `AGENTS.md` | the block from `<!-- BEGIN zforge -->` to `<!-- END zforge -->` |
+   | `CODEOWNERS`, `.prettierignore` | the block from `# BEGIN zforge` to `# END zforge` |
+   | `CLAUDE.md` | the line `@AGENTS.md`, if the install added it |
+   | `.github/copilot-instructions.md` (Copilot) | the line `Follow the instructions in AGENTS.md at the repository root.` |
+   | `.claude/settings.json` | the hooks that run `node .zforge/zforge.mjs`, and `advisorModel` if zforge set it |
+
+   Delete a file that is then empty. Remove `.zforge/**` from your ESLint ignores if you added it.
+6. Open a pull request and merge it.
+7. Delete the labels you have. For each one, run `gh label delete <name> --repo <owner>/<repo>`. The names are `zforge`, `zforge:spec-approved`, `zforge:plan-approved`, `zforge:deploy-approved`, `zforge:local` and `zforge:ai-review-override`.
+8. Delete the secrets that nothing else uses: the agent sign-in secret, and `JIRA_EMAIL` and `JIRA_API_TOKEN` for Jira. Check the deploy environment and its secrets too.
+9. Decide about the branch rule. `zforge setup` names the one it adds `zforge: protect <branch>`. It protects your branch without zforge too, so keep it unless you do not want it.
+10. Run `npm uninstall -g zenith-forge` to remove the command from your computer.
 
 ## See also
 

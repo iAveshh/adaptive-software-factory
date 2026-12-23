@@ -18,7 +18,7 @@ Read [the limits](#limits) first. The agent runs with your access.
 
 A harness is the agent program: `claude-code` or `copilot`.
 
-1. Name the agents members may use. The command opens a pull request with `zforge.yaml` and the new files.
+1. Name the agents members may use. The command opens a pull request with `zforge.yaml` and any new files.
 
    ```bash
    zforge settings set localHarnesses claude-code
@@ -26,6 +26,8 @@ A harness is the agent program: `claude-code` or `copilot`.
 
 2. Merge the pull request.
 3. Create the label once: `gh label create zforge:local --repo <owner>/<repo>`.
+
+`validate-config` refuses `copilot` in `localHarnesses` while `aiReview.enabled` is `true` or network limits are on. A new install can have both. See [Use GitHub Copilot](copilot.md).
 
 To run everything locally, CI must have no agent. The command cannot set this, so edit by hand:
 

@@ -3,6 +3,7 @@
  * are untrusted data: they are parsed, never run; a symlink is never followed; an unreadable or malformed file is listed
  * and passed over; every string that comes out of them is stripped of control characters and capped.
  */
+import { DOCS } from '../docs-url.js';
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import picomatch from 'picomatch';
@@ -401,7 +402,7 @@ function environmentsSuggestion(g: GithubFiles, config: ZforgeConfig): Suggestio
   const images = g.workflows.flatMap((w) => w.images).map(imageName);
   const found = SERVICES.filter(([, re]) => images.some((i) => re.test(i))).map(([name]) => name);
   if (found.length === 0) return [];
-  return [{ setting: 'environments', why: `your workflows start ${found.join(', ')}. Tests that need such a service need a stand-in under environments (docs/guides/services.md).` }];
+  return [{ setting: 'environments', why: `your workflows start ${found.join(', ')}. Tests that need such a service need a stand-in under environments (${DOCS}/guides/services.md).` }];
 }
 
 /** A path used inside a glob: its glob characters are literal. */

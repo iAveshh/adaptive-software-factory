@@ -43,7 +43,7 @@ New Claude Code projects in TypeScript or JavaScript start with `network.mode: r
 
 ## What you must set on GitHub
 
-`zforge setup` adds a rule that requires a pull request, blocks force pushes and dismisses old approvals. It does not require your CI checks. It asks for code-owner review only when a team of two or more owns zforge's files. If only one person can write, it requires no approval.
+If no rule requires a pull request yet, and your GitHub plan offers rules, `zforge setup` adds one. It requires a pull request, blocks force pushes and dismisses old approvals. It does not require your CI checks. It asks for code-owner review only when a team of two or more owns zforge's files. If only one person can write, it requires no approval.
 
 `zforge check` does not report missing required checks or people who may bypass the rule. Check those yourself.
 

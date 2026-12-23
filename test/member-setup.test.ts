@@ -1252,7 +1252,7 @@ describe('zforge setup, the final review', () => {
     const r = await setup(s, ['--deploy', 'node d.mjs', '--deploy-approval', 'label', '--deploy-secret', 'DEPLOY_TOKEN'], { say: ['', '', '', 'y'] });
     expect(r.code, r.err).toBe(1);
     expect(r.out).toContain('Not allowed: environment staging, for its secrets');
-    expect(r.out).toContain('deploy.secrets can only be repository secrets there (docs/guides/deploy.md, "Approve a deploy")');
+    expect(r.out).toContain('deploy.secrets can only be repository secrets there (https://github.com/iAveshh/zenith-forge/blob/main/docs/guides/deploy.md#approve-a-deploy)');
     expect(r.out).toContain('gh secret set DEPLOY_TOKEN --repo o/r');
     expect(r.secrets).toEqual(['ANTHROPIC_API_KEY --repo o/r']);
     expect(s.state()['labels']).toContain('zforge:deploy-approved');

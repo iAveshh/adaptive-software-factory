@@ -83,8 +83,10 @@ Each change has a folder, `zforge-evidence/<change-id>/`, on its branch. After t
 | `spec.md`, `plan.md`, `pr.md` | what was asked, how, and the description |
 | `review.md`, `security.md` | the agent's own reviews |
 | `test-result.json`, `test-output.txt`, `baseline.json` | the tests zforge ran |
-| `meta.json`, `checkpoints.json`, `cost.json`, `deploy.json` | tier, checks by a second model, cost, deploy |
+| `meta.json`, `checkpoints.json`, `cost.json`, `deploy.json` | tier, checkpoints, cost, deploy |
 | `ai-review*.json` | the AI reviewer's findings and answers |
+
+A checkpoint is a check the agent records before it moves on. It asks the advisor (a second model) or a reviewer agent.
 
 These are records, not proof against a dishonest agent. See [security](security.md).
 

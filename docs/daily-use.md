@@ -26,7 +26,7 @@ zforge opens a pull request and comments when it waits for you.
 | Plan approval (medium and high risk) | add `zforge:plan-approved` |
 | High risk | a reviewer named in `zforge.yaml` approves the pull request, then someone comments `/zforge` |
 | Deploy, if you set one up | approve the run in Actions, or add `zforge:deploy-approved`, as your setup says |
-| Merge | Read the diff. If GitHub asks for a review, approve the pull request. Then merge. After a deploy, approve once more. |
+| Merge | Read the diff. If GitHub asks for a review, approve the pull request. If the change was deployed, approve after the deploy: the deploy adds a commit that can dismiss an earlier approval. Then merge. |
 
 A reviewer's approval counts only for the code it was given on. After new code, the reviewer approves again.
 
@@ -55,7 +55,7 @@ Details that matter:
 - `/zforge fix` needs verified code. The text after it is optional if you left review comments.
 - Do not edit a `/zforge revise`, `/zforge fix` or `/decide` comment. Write a new one.
 - Each `revise`, `fix` or `update` runs once. If its run fails, comment it again.
-- For a change built on a member's computer (label `zforge:local`), that member runs `node .zforge/zforge.mjs run <id>` after your comment.
+- For a change built on a member's computer (label `zforge:local`), that member runs `zforge run <id>` after your comment.
 
 ## When the AI reviewer asks for a decision
 
@@ -80,6 +80,16 @@ Each part is one change and one pull request. The agent reads the parent and the
 First comes a block of facts that zforge measures itself: the issue it closes, size, tests, risk tier and evidence. The agent cannot write it. A change over 400 changed lines gets a warning to split it.
 
 Then comes the agent's text: **Why**, **What changed**, **How verified**, **Risk and rollback**, and **Out of scope**. "How verified" has one line per acceptance criterion. Those lines are the agent's claims, so check them.
+
+## Change a setting
+
+1. Run `zforge settings` to see your settings.
+2. Run `zforge settings set <name> <value>`. It opens a pull request with `zforge.yaml`.
+3. Read the old and new values, then merge the pull request.
+
+The pull request can start with `This can lower a protection`. zforge leaves that line out only for settings it knows cannot weaken anything. So you may see it for a harmless change too.
+
+To move to a newer zforge version, run `zforge update`. After you merge it, run `zforge update --open-changes` for open changes. See [update zforge](guides/updating.md).
 
 ## Stop or retry a change
 

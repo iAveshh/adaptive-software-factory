@@ -50,7 +50,7 @@ The workflow does not start the agent while the secret is empty.
 
 ### Extra settings for some choices
 
-- `openrouter-key` needs `model`. With Claude Code it must start with `anthropic/`, and there is no advisor built into the agent.
+- `openrouter-key` needs `model`. With Claude Code it must start with `anthropic/`, and there is no built-in advisor (a second model the agent may ask).
 - Copilot needs `version`, the exact CLI version you tested. See [Use GitHub Copilot](copilot.md).
 - `openai-compatible` needs all of these:
 
@@ -78,10 +78,12 @@ Merge the pull request it opens. With Claude Code each run reads the model just 
 
 A more specific setting wins: `agents[0].model`, `localModel`, `aiReview.model` and `aiReview.levels.*.model`. Remove it if `model` should apply.
 
-With Sonnet 5.6:
+The advisor has its own setting, `advisor.model`. According to Anthropic's documentation, an advisor must rank at or above the main model. If Claude Code cannot use it, the run goes on without an advisor.
 
-- As the main model, `advisor.model` must be Sonnet 5.6, Opus 5 or later, or Fable 5 or later. Else Claude Code goes on without an advisor.
-- On a Claude Enterprise plan, an admin must turn Sonnet 5.6 on.
+With Sonnet 5.6 as the main model:
+
+- If the advisor does not run, check that `advisor.model` is Sonnet 5.6, Opus 5 or later, or Fable 5 or later.
+- If the model is refused, check that your Claude plan allows it. On an Enterprise plan, ask your admin whether Sonnet 5.6 is turned on.
 
 ## Change the sign-in
 

@@ -54,14 +54,14 @@ The review stops and posts one comment when it makes no progress:
 - the reviewer's output was incomplete, or the app could not be started
 - the reviewer could not check an acceptance criterion
 
-For a criterion it could not check, check it yourself and add the override label below. Or make the criterion checkable and comment `/zforge`, so the reviewer runs again.
-
 Then do one of these:
 
 1. Push a fix.
 2. Comment `/zforge`, so the builder or reviewer tries once more. If the app failed to start, fix the cause first.
 3. Close a finding with `/dismiss`.
 4. Add the label `zforge:ai-review-override`. You need write access. It accepts the review for the current code only. A new push needs it again.
+
+For a criterion the reviewer could not check, check it yourself and add the override label. Or make the criterion checkable. That means changing the spec, which cancels its approval: add `zforge:spec-approved` again.
 
 ## Settings worth changing
 

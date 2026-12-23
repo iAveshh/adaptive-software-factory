@@ -1,6 +1,7 @@
 // What the parts of `zforge setup` share: its flags, what it was started with and what it has written so far.
 import { parseArgs } from 'node:util';
 import type { FullRunner, OnTerminal } from '../../cli/runner.js';
+import { DOCS } from '../../docs-url.js';
 import type { InstallOptions } from '../../install/install.js';
 import { SETUP_BRANCH as BRANCH } from '../check.js';
 import type { Project } from '../project.js';
@@ -31,7 +32,7 @@ export const KEY_PAGE = 'https://console.anthropic.com/settings/keys';
 /** GitHub's limit for an environment. */
 export const MAX_REVIEWERS = 6;
 export const LOGIN = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
-export const DOCS = 'https://github.com/iAveshh/zenith-forge/blob/main/docs';
+export { DOCS };
 /** Plans that are known to have no required reviewers for a private repository. Any other plan is not guessed at. */
 export const PLANS_WITHOUT_REVIEWERS = ['free', 'pro', 'team'];
 

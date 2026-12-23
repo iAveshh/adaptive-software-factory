@@ -47,14 +47,14 @@
 
 ## Tasks
 
-- [ ] **1. Picture.** `docs/images/architecture-light.svg`, `architecture-dark.svg`, drawn by `scripts/draw-architecture.mjs`; icon and font licences noted in `docs/third-party.md`.
-- [ ] **2. First pages.** `README.md`, `docs/get-started.md`, `docs/daily-use.md`, `docs/how-it-works.md`, `docs/security.md`, `docs/troubleshooting.md`.
-- [ ] **3. Guides A.** `docs/guides/`: `set-up-by-hand.md`, `sign-in.md`, `copilot.md`, `deploy.md`, `updating.md`, `assistant.md`.
-- [ ] **4. Guides B.** `docs/guides/`: `ai-review.md`, `your-ci.md`, `services.md`, `network.md`, `jira.md`, `local-runs.md`.
-- [ ] **5. Maintainer and reference pages.** `docs/maintainers.md` (new), `docs/status.md`, `docs/handoff.md`, `docs/cli.md`, `docs/workflow.md`, `docs/status-app.md`, the master plan's reminder section.
-- [ ] **6. The seam.** `docs/onboarding.md` as an index; messages and comments in `src/` and `core/` that name a moved section; the tests that read the old places; a test that every link in `README.md`, `docs/*.md` and `docs/guides/*.md` resolves. A test keeps what it proves and only changes where it looks.
-- [ ] **7. Check.** An Opus agent that wrote none of it checks every page against the code; findings are fixed and checked again.
-- [ ] **8. Newcomer test.** A fresh agent sets up an empty project from the README and `docs/get-started.md` alone, as far as it can without a real GitHub repository, and lists every place it got stuck.
+- [x] **1. Picture.** `docs/images/architecture-light.svg`, `architecture-dark.svg`, drawn by `scripts/draw-architecture.mjs`; icon and font licences noted in `docs/third-party.md`.
+- [x] **2. First pages.** `README.md`, `docs/get-started.md`, `docs/daily-use.md`, `docs/how-it-works.md`, `docs/security.md`, `docs/troubleshooting.md`.
+- [x] **3. Guides A.** `docs/guides/`: `set-up-by-hand.md`, `sign-in.md`, `copilot.md`, `deploy.md`, `updating.md`, `assistant.md`.
+- [x] **4. Guides B.** `docs/guides/`: `ai-review.md`, `your-ci.md`, `services.md`, `network.md`, `jira.md`, `local-runs.md`.
+- [x] **5. Maintainer and reference pages.** `docs/maintainers.md` (new), `docs/status.md`, `docs/handoff.md`, `docs/cli.md`, `docs/workflow.md`, `docs/status-app.md`, the master plan's reminder section.
+- [x] **6. The seam.** `docs/onboarding.md` as an index; messages and comments in `src/` and `core/` that name a moved section; the tests that read the old places; a test that every link in `README.md`, `docs/*.md` and `docs/guides/*.md` resolves. A test keeps what it proves and only changes where it looks.
+- [x] **7. Check.** An Opus agent that wrote none of it checks every page against the code; findings are fixed and checked again.
+- [x] **8. Newcomer test.** A fresh agent sets up an empty project from the README and `docs/get-started.md` alone, as far as it can without a real GitHub repository, and lists every place it got stuck.
 - [ ] **9. Full tests**, long pipeline tests included; then the pull request.
 
 ## Review focus

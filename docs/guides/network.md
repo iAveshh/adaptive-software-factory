@@ -18,8 +18,16 @@ A new install with a TypeScript or JavaScript project writes `mode: report`. Oth
 
 ## Turn it on
 
-1. Run `zforge settings set network.mode report`. It opens a pull request with `zforge.yaml` and the new workflow.
-2. Merge the pull request.
+1. Turn on `report`. What you do depends on your project:
+   - TypeScript or JavaScript: a new install already has `report`. Go to step 3.
+   - TypeScript or JavaScript with the limit off: run `zforge settings set network.mode report`.
+   - Any other language: name your package registry in the same command. For Python:
+
+     ```bash
+     zforge settings set network.mode report network.deps '["pypi.org","files.pythonhosted.org"]'
+     ```
+
+2. Merge the pull request that the command opened.
 3. Run a change, then read the `Network:` line in its pull request description.
 4. Refuse unlisted hosts, and name the hosts your tests need:
 

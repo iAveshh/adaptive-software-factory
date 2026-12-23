@@ -395,7 +395,7 @@ jobs:
     const g = read(wf('ci.yml', 'on: push\njobs:\n  a:\n    services:\n      db: { image: "pgvector/pgvector:pg16" }\n      c: { image: "ghcr.io/x/valkey@sha256:aa" }\n      m: { image: mongo }\n'));
     const s = by(githubSuggestions(g, mk(), []), 'environments')!;
     expect(s.yaml).toBeUndefined();
-    expect(s.why).toContain('docs/guides/services.md');
+    expect(s.why).toContain('https://github.com/iAveshh/zenith-forge/blob/main/docs/guides/services.md');
     expect(s.why).toMatch(/valkey.*mongo|mongo.*valkey/);
     expect(by(githubSuggestions(g, mk({ environments: {} }), []), 'environments')).toBeUndefined();
     expect(githubSuggestions(read(wf('ci.yml', 'on: push\njobs:\n  a: { container: "node:22" }\n')), mk(), [])).toEqual([]);

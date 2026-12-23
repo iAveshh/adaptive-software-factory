@@ -38,7 +38,7 @@ gh attestation verify zenith-forge-2.0.0.tgz --repo iAveshh/zenith-forge --signe
 npm install -g ./zenith-forge-2.0.0.tgz
 ```
 
-If you cannot install globally, clone the zenith-forge repository and run `npm ci` and `npm run bundle` in it. Then write `node <zforge folder>/dist/zforge.mjs` for `zforge install`. For `setup`, `check`, `settings set` and `update`, use `dist/zforge-member.mjs` instead.
+If you cannot install globally, clone the zenith-forge repository and run `npm ci` and `npm run bundle` in it. Then write `node <zforge folder>/dist/zforge-member.mjs` wherever this page says `zforge`.
 
 ## Put zforge into your project
 
@@ -52,7 +52,7 @@ If you cannot install globally, clone the zenith-forge repository and run `npm c
    The harness is the agent program. For Copilot, read [Use GitHub Copilot](copilot.md) first. `--owner` can be `@user` or `@org/team`. You should see a list of files marked `written`, some warnings, and `next:` lines that name the secret to set.
 3. Open `zforge.yaml` and resolve each `# TODO`:
    - `stack.testCommand`, and `buildCommand` and `installCommand` if you need them. Each must be one plain command, without `; | & $ < > ( ) * ,` or backticks. Together, test and build must cover all your required CI checks, including lint and format. Anything the install command writes must be committed or in `.gitignore`.
-   - `deploy.command`. To have no deploy, remove the deploy gate:
+   - `deploy.command`: the command that deploys. A new file holds a placeholder that fails, and medium and high risk include a deploy. To have no deploy, add this block at the top level of `zforge.yaml`. The placeholder command can then stay.
 
      ```yaml
      gates:
@@ -63,8 +63,9 @@ If you cannot install globally, clone the zenith-forge repository and run `npm c
    - `reviewers`: the GitHub logins that approve high-risk changes.
    - `tiers.rules`: replace the example path with your risky folders.
 4. Run `zforge install --target .` again. The commands, the deploy environment and `deploy.secrets` are written into the workflow. You should see `written .github/workflows/zforge.yml` if you changed one of them. `validate-config` does not notice when you skip this step.
-5. Check the file: `node .zforge/zforge.mjs validate-config`. You should see `ok`.
-6. Commit, push, open a pull request and merge it. zforge reads its settings only from the default branch.
+5. Check the file: `node .zforge/zforge.mjs validate-config`. You should see `ok`. `ok` does not cover the deploy command.
+6. Run `node .zforge/zforge.mjs settings`. Under `Needs your attention`, fix every `invalid:` line, such as `invalid: deploy.command`.
+7. Commit, push, open a pull request and merge it. zforge reads its settings only from the default branch.
 
 All settings are listed in [Settings](../settings.md).
 

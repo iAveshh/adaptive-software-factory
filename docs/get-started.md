@@ -11,7 +11,7 @@ zenith-forge is early. Earlier versions ran whole tickets on real GitHub; versio
 - A GitHub repository with GitHub Actions and at least one commit on its default branch.
 - Write access to it. Admin access too, or an admin who runs one command for you.
 - [Node 22](https://nodejs.org) or later, git and the [GitHub CLI](https://cli.github.com).
-- An Anthropic API key or a Claude subscription.
+- An Anthropic API key or a Claude subscription. Agent runs cost money or use: see [what it costs](../README.md#what-it-costs).
 - Claude Code on your computer, only for a subscription token (answer `2` below) or for runs on your own computer (answer `3`).
 
 A private repository on a free, Pro or Team plan may not offer two protections. One is a rule that protects the main branch. The other is required reviewers for a deploy. Read [security](security.md) before you accept that.
@@ -41,13 +41,14 @@ zforge setup
 
 | zforge asks | A good answer |
 |---|---|
-| `Use these commands? [Y/n]` (install, tests, build it found) | Enter, if they are right |
-| `Command that runs all its tests:` (none found) | your test command, such as `npm test` |
-| `Command that installs its dependencies first (press Enter for none):` | your install command, such as `npm ci`, or Enter |
-| `Type 1, 2 or 3 [1]:` who runs the agents | `1` for an API key, `2` for one person's subscription, `3` for each member's own computer |
+| `Use these commands? [Y/n]` (it found your commands) | Enter, if they are right. `n` to type your own |
+| After `n`: `Command that runs all the tests [npm test]:`, `Command that installs dependencies first [npm ci] (- for none):`, `Command that builds the project` | Enter keeps the command in brackets. `-` means none (not for tests) |
+| If none was found: `Command that runs all its tests:`, `Command that installs its dependencies first (press Enter for none):` | your commands, such as `npm test` and `npm ci`. Enter means no install command |
+| `Type 1, 2 or 3 [1]:` (who runs the agents) | `1` for an API key, `2` for one person's subscription, `3` for each member's own computer |
 | `Type the command that deploys, or press Enter for no:` | Enter, for a first try |
-| `Have a person approve every change in them? [Y/n]` (risky folders) | Enter |
-| `Their logins [you]:` who approves | your GitHub login, or a teammate's |
+| `Use the label? [y/N]` (a deploy, on a plan without required reviewers) | read [deploy](guides/deploy.md) first. Enter stops the setup |
+| `Have a person approve every change in them? [Y/n]` (risky folders) | Enter. After `n`, type the folders, or Enter for none |
+| `Who approves changes in those folders and deploys?` then `Their logins [you]:` | your GitHub login or a teammate's. These people also approve deploys |
 | `Their GitHub login (press Enter for nobody):` (answer `3` with risky folders) | someone else's login: you cannot approve your own pull request |
 
 For answer `2`, run `claude setup-token` in another terminal first. You paste that token later.
@@ -64,9 +65,10 @@ A test command must be one plain command, without `;`, `|`, `&`, `$` or redirect
 
 1. Open the pull request. Read `zforge.yaml`. The other new files belong to zforge.
 2. Merge it. If your branch already requires an approval, ask someone else: you cannot approve your own pull request.
-3. Run `zforge setup` again. It lists what is still missing, such as the branch rule. If it asks `Go ahead? [y/N]`, type `y`.
-4. You see `zforge is set up` and the address for your first ticket.
-5. Run `zforge check`. Each line should say `ok`. Fix every `missing` line that is not marked optional. `unknown` means your login or plan could not read it.
+3. Run `git pull` in your clone.
+4. Run `zforge setup` again. It lists what is still missing, such as the branch rule. If it asks `Go ahead? [y/N]`, type `y`.
+5. You see `zforge is set up` and the address for your first ticket.
+6. Run `zforge check`. Each line should say `ok`. Fix every `missing` line that is not marked optional. Read each `warning` and run its fix if it applies to you. `unknown` means your login or plan could not read it.
 
 ## Your first ticket
 
@@ -85,7 +87,7 @@ Acceptance criteria:
 
 3. Add the label `zforge` and submit. A workflow run starts in the Actions tab.
 
-   **Answer `3` only:** run `git pull` first. No agent runs on GitHub, so run `zforge run --issue <number>` again after each approval. Run it too whenever zforge comments that a stage is ready for a local run. See [local runs](guides/local-runs.md).
+   **Answer `3` only:** no agent runs on GitHub. Run `zforge run --issue <number>` again after each approval. Run it too whenever zforge comments that a stage is ready for a local run. See [local runs](guides/local-runs.md).
 4. Wait for a pull request from zforge. An agent step takes minutes, and one agent run stops after 20 minutes at most.
 5. Read `spec.md` in `zforge-evidence/issue-<number>/` on that pull request.
 6. Add the label `zforge:spec-approved` to the **pull request**, not the issue. A review approval does not count.
@@ -93,7 +95,7 @@ Acceptance criteria:
 8. Wait. The agent builds and verifies, and zforge runs your tests itself.
 9. With Claude Code, an AI reviewer then comments on the pull request. It loops with the builder until it posts `AI review: approved`. If it asks for a decision, see [daily use](daily-use.md).
 10. Wait for `Change verified`, or `High-risk change verified`. A high-risk change or a deploy asks you for one more step, and the comment says which.
-11. Read the diff. If GitHub asks for a review, approve the pull request. Then merge. After a deploy, approve once more. The merge closes the issue.
+11. Read the diff. If GitHub asks for a review, approve the pull request. If the change was deployed, approve after the deploy: the deploy adds a commit that can dismiss an earlier approval. Then merge. The merge closes the issue.
 
 ## If your own checks do not start
 

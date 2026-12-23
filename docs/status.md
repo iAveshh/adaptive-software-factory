@@ -27,7 +27,7 @@ The agents are Claude Code and Copilot. Cursor stays deferred. OpenCode support 
 | Trusted format | `stack.formatCommand` formatted a change's files |
 | Jira | tickets started by dispatch and reported on, with a CI agent and in a local run (`acceptance/jira.md`) |
 | Status app | cards in the Claude Code tab of the desktop app (`acceptance/status-app.md`) |
-| Releases | 1.3.0 and 1.4.0 published and checked (checksum, install, `zforge check`), also on Windows |
+| Releases | 1.3.0, 1.4.0 and 2.0.0 published and checked, also on Windows |
 | `zforge` commands | `settings set` and part of `update` on the trial repository (FU1 to FU4), `check` on Windows (FC4) |
 | Assistant | rows FA2 to FA6 passed with a real model and the licence, on Linux and Windows (`acceptance/assistant.md`) |
 | Scheduled health job | GitHub started it once, late, and it passed |

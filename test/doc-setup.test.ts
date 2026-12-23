@@ -24,6 +24,47 @@ function follows(path: string, id: string | undefined, from = path): void {
   if (id !== undefined) expect(anchors(path), `${from}: ${path}#${id}`).toContain(id);
 }
 
+/** Every address a page links to: [a](x), [r]: x, and src, srcset and href in HTML. Code in a line is left out. */
+function targets(text: string): string[] {
+  const t = text.replace(/`[^`\n]*`/g, '``');
+  const all = (re: RegExp): string[] => [...t.matchAll(re)].map((m) => m[1]!);
+  return [
+    ...all(/\]\(([^)\s]+)\)/g),
+    ...all(/^ {0,3}\[(?!\^)[^\]]+\]:[ \t]+<?([^\s>]+)/gm),
+    ...all(/\b(?:src|href)="([^"]*)"/g),
+    ...all(/\bsrcset="([^"]*)"/g).flatMap((set) => set.split(',').map((one) => one.trim().split(/\s+/)[0]!)),
+  ];
+}
+
+/** Follows each link of a page that stays in the repository. */
+function page(path: string, text: string): void {
+  for (const link of targets(text)) {
+    if (/^[a-z]+:/.test(link)) continue;
+    const [file, id] = link.split('#') as [string, string | undefined];
+    follows(file === '' ? path : join(dirname(path), file), id, path);
+  }
+}
+
+/**
+ * What a message or a written file of zforge names: `docs/<page>.md`, or the web address `${DOCS}/<page>.md`, each with
+ * its anchor or with a heading in quotes after it. A `docs/guides/` or `${DOCS}/` path without `.md` is an error. Lines
+ * that are only a code comment are left out. Returns how many.
+ */
+function named(source: string, text: string): number {
+  const code = text.replace(/^\s*(\/\/|\/\*|\*).*$/gm, '');
+  for (const [whole, file] of code.matchAll(/(?:\$\{DOCS\}\/|(?<![\w./-])docs\/guides\/)([\w./-]*)/g)) {
+    expect(file!.replace(/\.+$/, ''), `${source}: ${whole}`).toMatch(/\.md$/);
+  }
+  let found = 0;
+  for (const [, file, id, heading] of code.matchAll(/(?:\$\{DOCS\}\/|(?<![\w./-])docs\/)([\w./-]+?\.md)(?:#([\w-]+))?(?:, "([^"]+)")?/g)) {
+    const path = join('docs', file!);
+    found++;
+    follows(path, id, source);
+    if (heading !== undefined) follows(path, anchor(heading), source);
+  }
+  return found;
+}
+
 const markdownIn = (dir: string): string[] => readdirSync(dir).filter((f) => f.endsWith('.md')).map((f) => join(dir, f));
 const PAGES = ['README.md', ...markdownIn('docs'), ...markdownIn('docs/guides')];
 const SOURCES = readdirSync('src', { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts')).map((f) => join('src', f));
@@ -36,39 +77,35 @@ describe('zforge setup: the documents', () => {
     for (const flag of flags) expect(section, flag).toMatch(new RegExp(`${flag}(?![a-z-])`));
   });
 
-  it('every page that setup and the assistant name is there', () => {
-    const parts = readdirSync('src/member/setup').filter((f) => f.endsWith('.ts')).map((f) => join('src/member/setup', f));
-    const source = ['src/member/setup.ts', 'src/member/assistant.ts', ...parts].map(read).join('\n');
-    const links = [...source.matchAll(/\$\{DOCS\}\/([\w.-]+)(?:#([\w-]+))?/g)];
-    expect(links.length).toBeGreaterThan(0);
-    for (const [, file, id] of links) follows(join('docs', file!), id);
-    // "point 5" of what you need is the one about the project's own CI.
+  it('"point 5" of what you need is the one about the project\'s own CI', () => {
     const prerequisites = /^## What you need\n([\s\S]*?)^## /m.exec(read('docs/guides/set-up-by-hand.md'))![1]!;
     expect(prerequisites).toMatch(/^5\. \*\*Your own CI/m);
   });
 
-  it.each(PAGES)('every link of %s into the repository leads somewhere', (path) => {
-    for (const [, link] of prose(path).matchAll(/\]\(([^)\s]+)\)/g)) {
-      if (/^[a-z]+:/.test(link!)) continue;
-      const [file, id] = link!.split('#') as [string, string | undefined];
-      follows(file === '' ? path : join(dirname(path), file), id, path);
-    }
+  it.each(PAGES)('every link of %s into the repository leads somewhere', (path) => page(path, prose(path)));
+
+  it.each([
+    ['a link', '[a](no-such.md)'],
+    ['a reference link', '[r]: no-such.md'],
+    ['the src of a picture', '<img src="docs/no-such.svg" alt="">'],
+    ['the srcset of a picture', '<picture><source srcset="docs/images/architecture-dark.svg 1x, docs/no-such.svg 2x"></picture>'],
+    ['an href', '<a href="no-such.md">a</a>'],
+  ])('a broken page address is seen: %s', (_, text) => {
+    expect(() => page('README.md', text)).toThrow(/no-such/);
   });
 
-  // What a message or a written file of zforge names: `docs/<page>.md`, or the web address `${DOCS}/<page>.md`,
-  // each with its anchor or with a heading in quotes after it. Lines that are only a code comment are left out.
   it('every page and heading that a string in the source names is there', () => {
     let found = 0;
-    for (const source of SOURCES) {
-      const code = read(source).replace(/^\s*(\/\/|\/\*|\*).*$/gm, '');
-      for (const [, file, id, heading] of code.matchAll(/(?:\$\{DOCS\}\/|(?<![\w./-])docs\/)([\w./-]+?\.md)(?:#([\w-]+))?(?:, "([^"]+)")?/g)) {
-        const path = join('docs', file!);
-        found++;
-        follows(path, id, source);
-        if (heading !== undefined) follows(path, anchor(heading), source);
-      }
-    }
+    for (const source of SOURCES) found += named(source, read(source));
     expect(found).toBeGreaterThan(10);
+  });
+
+  it.each([
+    "'see docs/guides/deploy, \"Approve a deploy\"'",
+    '`see ${DOCS}/guides/no-such`',
+    '`(${DOCS}/guides/deploy#approve-a-deploy).`',
+  ])('a page named without .md in the source is seen: %s', (code) => {
+    expect(() => named('src/x.ts', code)).toThrow(/\.md/);
   });
 
   it('the first page of the README takes a newcomer from nothing to the first ticket', () => {

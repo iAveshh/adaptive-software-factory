@@ -12,12 +12,12 @@ const section = (text: string, heading: string): string => {
 const services = readFileSync('docs/guides/services.md', 'utf8');
 
 describe('outside services: recipes and runbook', () => {
-  const guide = services;
+  const introduction = services.slice(0, services.indexOf('\n## '));
   it('has the two recipes and says what the agent may not do', () => {
-    expect(guide).toContain('\n## Testcontainers\n');
-    expect(guide).toContain('\n## Services in your own CI\n');
-    expect(guide).toContain('stack.testCommand');
-    expect(guide).toMatch(/no secret|no credential/);
+    expect(section(services, '## Testcontainers')).toContain('@testcontainers/postgresql');
+    expect(section(services, '## Services in your own CI')).toContain('services:');
+    expect(introduction).toContain('stack.testCommand');
+    expect(introduction).toMatch(/no secret|no credential/);
   });
   it('the runbook has the Testcontainers row for the trial repository, with its result', () => {
     const book = readFileSync('acceptance/cloud-local.md', 'utf8');

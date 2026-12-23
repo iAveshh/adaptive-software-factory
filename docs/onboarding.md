@@ -4,6 +4,14 @@ The setup guide is now several short pages; this page sends old links to the rig
 
 New here? Start with [Get started](get-started.md). What is proven and what is not: [status](status.md).
 
+## With one command
+
+[Get started](get-started.md).
+
+## Ask the assistant
+
+[The assistant](guides/assistant.md).
+
 ## Prerequisites
 
 [What you need](guides/set-up-by-hand.md#what-you-need). Point 5 there is "Your own CI".
@@ -15,6 +23,18 @@ New here? Start with [Get started](get-started.md). What is proven and what is n
 ## Action pins
 
 [Action pins](guides/set-up-by-hand.md#action-pins).
+
+## When your agent files are links
+
+[Links in your agent files](guides/set-up-by-hand.md#links-in-your-agent-files).
+
+## What the install reads in your `.github` folder
+
+[Suggestions from your `.github` folder](guides/set-up-by-hand.md#suggestions-from-your-github-folder).
+
+## Check the project
+
+[Check the project](guides/set-up-by-hand.md#check-the-project).
 
 ## Sign-in options
 
@@ -56,6 +76,10 @@ New here? Start with [Get started](get-started.md). What is proven and what is n
 
 [Stand-ins under `environments`](guides/services.md#stand-ins-under-environments).
 
+### Needs and profiles
+
+[Services](guides/services.md).
+
 ## Your CI in the loop
 
 [Make your own CI part of the gate](guides/your-ci.md).
@@ -64,9 +88,37 @@ New here? Start with [Get started](get-started.md). What is proven and what is n
 
 [Review changes with AI](guides/ai-review.md).
 
+## The known-bug set
+
+[The known-bug set](maintainers.md), for maintainers of zenith-forge.
+
 ## Network limits
 
 [Limit what agent-written code can reach](guides/network.md).
+
+## The documentation standard
+
+[Write a good ticket and read the pull request](daily-use.md).
+
+## First run
+
+[Your first ticket](get-started.md#your-first-ticket).
+
+## Commands on the pull request
+
+[Commands on the pull request](daily-use.md#commands-on-the-pull-request).
+
+## Features in several pull requests
+
+[Big features in several pull requests](daily-use.md#big-features-in-several-pull-requests).
+
+## Proving the install
+
+[Proving the install](maintainers.md), for maintainers of zenith-forge.
+
+## When the guard fails
+
+[The guard failed](troubleshooting.md#the-guard-failed).
 
 ## Local runs
 

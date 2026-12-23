@@ -43,7 +43,7 @@ Limits:
 
 - The `gate` job queues the event before this check, so such a label still takes a place in the change's queue (the run then stops at once).
 - A custom organisation role based on write is refused, as it already is for approvals (`permission()` prefers `role_name`).
-- A login that the login pattern (`LOGIN_RE` in `src/github/ticket.ts`) refuses cannot start a run with the label, even with write access: for example an Enterprise Managed User login, which has `_`. People commands (`/zforge`), decision answers and the requester already have the same limit; approval labels do not use the pattern.
+- A login that the login pattern (`LOGIN_RE` in `src/github/ticket.ts`) refuses cannot start a run with the label, even with write access: for example an Enterprise Managed User login, which has `_`. People commands (`/zforge`), decision answers and the requester have the same limit, and so do approvals: the lookup of a person's access refuses such a login (`permission` in `src/github/client.ts`).
 
 ## Ticket snapshot and requester
 
