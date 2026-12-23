@@ -28,11 +28,13 @@ beforeAll(() => {
 }, 120_000);
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
-function git(dir: string, ...args: string[]): string {
-  const r = spawnSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t.invalid', '-c', 'core.autocrlf=false', ...args], { encoding: 'utf8', maxBuffer: 1 << 26 });
+/** git under the repository's own settings for core.autocrlf. */
+function gitAsSet(dir: string, ...args: string[]): string {
+  const r = spawnSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t.invalid', ...args], { encoding: 'utf8', maxBuffer: 1 << 26 });
   if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
   return r.stdout;
 }
+const git = (dir: string, ...args: string[]): string => gitAsSet(dir, '-c', 'core.autocrlf=false', ...args);
 const sha256 = (s: string | Buffer): string => createHash('sha256').update(s).digest('hex');
 const read = (dir: string, rel: string): string => readFileSync(join(dir, rel), 'utf8');
 const write = (dir: string, rel: string, text: string): void => {
@@ -62,7 +64,8 @@ const move = (dir: string, zforge: string = program): { status: number | null; o
   const r = spawnSync(process.execPath, [SCRIPT, dir, '--zforge', zforge], { encoding: 'utf8', maxBuffer: 1 << 26 });
   return { status: r.status, out: `${r.stdout}${r.stderr}` };
 };
-const status = (dir: string): string => git(dir, 'status', '--porcelain', '--untracked-files=all');
+// As the script's own status reads it: under another core.autocrlf the answer for a CRLF file hangs on the index's timestamps.
+const status = (dir: string): string => gitAsSet(dir, 'status', '--porcelain', '--untracked-files=all');
 
 /** Stops, says `say`, and leaves the tree as it was. */
 function stops(dir: string, say: RegExp): void {
