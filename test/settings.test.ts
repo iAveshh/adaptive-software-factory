@@ -164,7 +164,6 @@ describe('reinstall', () => {
   const tickets = (extra: Obj = {}) => jira({ tickets: true, site: 'acme.atlassian.net', email: 'bot@acme.test', ...extra });
   const env = (o: Obj): void => { o['environments'] = { resources: { db: { local: { pack: 'container@1', port: 5432 } } } }; };
   const needs = (o: Obj): void => { o['environments'] = { profile: 'local-only', profileSha256: 'a'.repeat(64), needs: { db: { type: 'postgres' } } }; };
-  const clientCi = (o: Obj): void => { o['clientCi'] = { checks: [{ workflow: 'pr.yml', job: 'test' }] }; };
   const e2e = (o: Obj): void => { o['aiReview'].e2e = { start: 'npm start', ready: 'http://localhost:3000' }; };
 
   type Change = (o: Obj) => void;
@@ -232,9 +231,6 @@ describe('reinstall', () => {
     ['network.deps', (o) => { o.network.deps = ['pypi.org']; }],
     ['network.tests', (o) => { o.network.tests = ['example.com']; }],
     ['network.deploy', (o) => { o.network.deploy = ['example.com']; }],
-    ['clientCi.checks[].workflow', (o) => { o.clientCi.checks[0].workflow = 'ci.yml'; }, clientCi],
-    ['clientCi.checks[].job', (o) => { o.clientCi.checks[0].job = 'lint'; }, clientCi],
-    ['clientCi.reenter', (o) => { o.clientCi.reenter = true; }, clientCi],
     ['jira.projectKey', (o) => { o.jira.projectKey = 'XYZ'; }, jira()],
     ['jira.tickets', (o) => { Object.assign(o.jira, { tickets: true, site: 'acme.atlassian.net' }); }, jira()],
     ['jira.site', (o) => { o.jira.site = 'other.atlassian.net'; }, tickets()],

@@ -2,6 +2,15 @@
 
 Each release has a section here. Read "Needs your attention" before you update a project.
 
+## Unreleased
+
+- With `ci.enabled`, a required check that is `skipped` no longer passes when another job of the same workflow run failed, was cancelled or timed out. Before, a failed job made the jobs that `need` it read as green.
+- `validate-config` warns, with `ci.enabled`, when a workflow of yours that names `pull_request` uses secrets, `secrets: inherit`, `id-token: write` or a self-hosted runner.
+
+### Needs your attention
+
+- The `clientCi` setting and `factory client-ci read` were removed. They never changed a run. If `factory.yaml` has `clientCi`, delete it before you update, and use `ci.enabled` and `ci.requiredChecks`: the new version refuses the file.
+
 ## 1.3.0 (2026-12-22)
 
 - `factory setup` sets the factory up in a project: a few questions, one pull request, and the GitHub labels, secret, environment and settings it needs. It asks before it changes GitHub, only adds, and you run it again after the merge to finish.

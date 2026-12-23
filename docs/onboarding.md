@@ -437,15 +437,20 @@ ci:
 - **Set `requiredChecks`.** The default is the branch's required status checks, but the job token often cannot read them (classic branch protection needs admin rights). A list that cannot be read is never treated as green: the change stops at `await-ci` and the comment says so. A name can be `{ name: build, app: 15368 }` to accept only a check run from that GitHub App. `requiredChecks` and `waitMinutes` are read from `factory.yaml` on the default branch when a job runs, so changing them needs no new install; turning `ci.enabled` on needs one (the workflow gets two read permissions: `checks: read` and `statuses: read` on the run and deploy jobs).
 - **How your CI gets started.** The factory pushes with the job token, and GitHub starts no workflow for such a push (it records a run that waits for approval and expires). Today a person starts it: push an empty commit to the `factory/*` branch, or close and reopen the pull request, or use your CI system's own GitHub app. Checks on a person's empty commit count (it carries the same verified code), and a green run on it clears an earlier failure. A commit with the factory's marker (claim, evidence, fix, format) never clears a failed check, even though its push may start your CI too. The marker is a `Factory-*` line in the message or a subject that starts `factory: ` or `format: `, so a commit of yours with such a subject or line (amended or cherry-picked) is treated the same way and does not clear a failure; use another subject for your empty commit. A commit without the marker clears it, also one the builder agent pushed itself. The factory's run waits up to `waitMinutes` for checks that are already running, then stops at `await-ci` with a comment that tells you what is missing.
 - **Treat `factory/*` branches like pull requests from a fork** in your own CI: the code on them was written by an agent. Run their jobs with no secrets, `persist-credentials: false` on the checkout, and a read-only token (`permissions: contents: read`). A check that deploys, or that holds a credential, must not run for them.
+- **A skipped check.** It passes, as on GitHub, unless another job of the same workflow run failed, was cancelled or timed out: then it counts as failed, also when it was skipped for another reason (`if: false`), because a job whose `needs` failed is skipped too.
 - **What the builder sees on a failure.** With a CI agent, one failed required check starts a fix round (at most two): the builder gets a file `factory-work/ci-results.md` with the names, conclusions and annotations of the failed checks (never raw logs), fixes, and the change is verified and checked again. A round that changes no code is not repeated: the change stops at `await-ci` (a builder run that failed after its evidence was saved counts too). A local run (`factory:local`) does not run the round by itself: it stops at `await-ci` and a person comments `/factory fix`; the local `factory run` that answers it gets the same `ci-results.md` when a check failed.
 - **What a person does at `await-ci`.** Read the comment (cases `not-started`, `running`, `failed`, `unreadable`, and the fix round that is left). Start your CI (empty commit) for `not-started`; wait and comment `/factory` for `running`; comment `/factory fix` for `failed` (this also gives the builder the failed checks); fix `ci.requiredChecks` for `unreadable`. A green re-read posts nothing. If a required check turns red before the deploy, the deploy job refuses and posts the same comment. Re-running a failed check in your CI does NOT clear it: the factory counts the worst of all runs of a name on one commit, so push a commit (an empty commit is enough) or use `/factory fix`.
 - **Service containers and image pulls.** If you also use `environments`, service containers start before any step: an image that cannot be pulled fails the job before it can comment (runbook row E1-5).
 - **Outside services in your CI.** If `environments` has local resources and `ci.enabled` is on, your own CI must provide the same services (Recipe 2), or tests that need them fail there; `validate-config` warns. A CI fix round does not fix that by skipping or mocking tests: the builder is told to say so in its output instead, and a person adds the service to the CI workflow.
 - **Prerequisite 5.** After a deploy the factory's evidence commit moves the tip, so your branch protection's required checks need one more run before the merge.
 
+`validate-config` also warns when a workflow of yours that names `pull_request` (also `pull_request_target`, `pull_request_review`, `pull_request_review_comment`), that runs on `create`, that runs on `issue_comment` or `workflow_run` and appears to take the pull request's or the triggering run's code or artifacts, or that a push to `factory/*` starts (the empty commit above), uses a secret other than `GITHUB_TOKEN` (also `secrets['X']`, `toJSON(secrets)`, `secrets: inherit`), has `id-token: write` or runs on a self-hosted runner: once a person starts your CI, agent-written code runs there with that access. The warning is a text search: it cannot tell where a secret is defined (repository, environment or organisation level) or what a reusable workflow from another repository uses. A push workflow is left out only when its filter clearly excludes `factory/*` (a `branches` list that cannot match it, or tags only); a filter that cannot be judged simply (also a `paths` filter) is warned about with "if its push filter admits factory/*". A workflow that only has `workflow_call` is not scanned, also when one of your workflows calls it.
+
+The `clientCi` key of earlier builds was removed. A `factory.yaml` that still has it is refused: delete it and use `ci.enabled` and `ci.requiredChecks`.
+
 See "Client CI (ci.enabled)" in `docs/workflow.md` for the exact rules.
 
-`ci` (this section) is the one the workflow uses today; `clientCi` (further down) is not wired into the workflow yet. Do not name a job of the factory's own workflow (`gate`, `run`, `deploy`, ...) in `ci.requiredChecks`: `validate-config` refuses it.
+Do not name a job of the factory's own workflow (`gate`, `run`, `deploy`, ...) in `ci.requiredChecks`: `validate-config` refuses it.
 
 ## AI review (on by default with Claude Code; switch off with `aiReview.enabled: false`)
 
@@ -638,24 +643,6 @@ network:
 - `factory net selfcheck` blocks only on a refusal-type error or no route (a timeout is not a block and fails the check), and also tries IPv6. The host it asks the proxy to refuse must be refused by the list in force, so for report mode the trusted step runs it against a proxy that reads a list file in `enforce` mode.
 - The proxy decides on the host in the request line (`CONNECT` target or absolute URL), never the `Host` header. Domain fronting (a listed host that is only a front for another site on the same address) and Host-header folding by an upstream are a known limit of a host-name list, as the design says.
 - Known and unbuilt: the proxy waits at most 15 seconds for each read of the request head, not for the head as a whole (a client that sends one byte at a time can hold a connection open), and there is no cap on the number of connections.
-
-## The client's CI (`clientCi`, Claude Code only, not yet in the workflow)
-
-`ci` ("Your CI in the loop", above) is the one the workflow uses today; `clientCi` is not wired yet.
-
-Design: `docs/superpowers/specs/2026-12-20-client-ci-in-the-loop-design.md`. The config is read and checked now, and `factory client-ci read` exists; the workflow does not use either yet, so setting `clientCi` changes nothing at run time today.
-
-```yaml
-clientCi:
-  checks:                          # 1 to 20 jobs of your own workflows that must pass
-    - { workflow: pr.yml, job: test }
-  reenter: false                   # true adds the workflow_run trigger (later)
-```
-
-- A check is a workflow file under `.github/workflows/` and a job name (exact, 100 characters at most, no control character).
-- `validate-config` refuses `factory.yml` and every job name of the factory's own workflow (`gate`, `run`, `deploy`, `restart`, `jira-report`, `jira-report-deploy`, `health`, `client-ci`), and refuses `clientCi` when the CI agent or a local harness is not `claude-code`.
-- It warns when a named workflow file uses a secret other than `GITHUB_TOKEN`. Once a person approves the client's CI, agent-written code runs there with those secrets. It also warns, each as its own line, for `secrets['X']`, `toJSON(secrets)`, `secrets: inherit`, `id-token: write` and a self-hosted runner. The warning is a text search: it cannot tell where a secret is defined (repository, environment or organisation level), or what a reusable workflow from another repository uses. With `--remote` it also warns about a name with no result on the default branch's tip (run `git fetch` first).
-- Adding or changing `clientCi` changes the commands fingerprint, so re-run the install.
 
 ## The documentation standard
 

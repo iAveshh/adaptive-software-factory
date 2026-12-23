@@ -501,13 +501,12 @@ function jiraReportJob(config: FactoryConfig, after: 'run' | 'deploy'): Record<s
 }
 
 /**
- * Every job key the render can produce. `clientCi.checks` may not name one of these (a job of any workflow with the same
- * name would otherwise count as the client's check). `client-ci` is the read job of a later task. A test renders the
- * widest config and checks each key is here.
+ * Every job key the render can produce. `ci.requiredChecks` may not name one of these (a job of any workflow with the same
+ * name would otherwise count as the client's check). A test renders the widest config and checks each key is here.
  */
-export const FACTORY_JOB_NAMES: readonly string[] = ['gate', 'run', 'deploy', 'restart', 'jira-report', 'jira-report-deploy', 'health', 'client-ci'];
+export const FACTORY_JOB_NAMES: readonly string[] = ['gate', 'run', 'deploy', 'restart', 'jira-report', 'jira-report-deploy', 'health'];
 
-/** The factory's own workflow file names (a client check may not read them). */
+/** The factory's own workflow file names (never counted as the client's). */
 export const FACTORY_WORKFLOW_FILES: readonly string[] = ['factory.yml', 'factory.yaml'];
 
 /** Render .github/workflows/factory.yml. Throws if the adapter cannot run headless. */
