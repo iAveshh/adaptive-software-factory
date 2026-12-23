@@ -9,6 +9,7 @@ import { factoryConfigSchema } from '../src/config/schema.js';
 import { getAdapter } from '../src/harness/index.js';
 import { renderWorkflow } from '../src/ci/workflow.js';
 import { useWorkflowExecBundle, FACTORY_YAML, OK_CLAUDE, logOf, root, scenario, sh } from './helpers/workflow-exec.js';
+import { snapshotOf } from '../src/github/ticket.js';
 import type { Obj } from './helpers/workflow-exec.js';
 
 useWorkflowExecBundle();
@@ -180,5 +181,41 @@ describe('jira.tickets: a delivered ticket is not run again', () => {
     expect(p.run('run')).toBe(0);
     expect(readFileSync(p.env['GITHUB_ENV']!, 'utf8')).toContain('FACTORY_SKIP=1');
     expect(readFileSync(join(p.dir, 'resolve.out'), 'utf8')).toContain('already had a pull request');
+  });
+});
+
+describe('jira.projectKey: a ticket without a Jira id stops before the agent', { timeout: 120_000 }, () => {
+  const KAN = (fresh: string): string => `${fresh}\njira:\n  projectKey: KAN\n`;
+  const wfKan = parse(renderWorkflow(factoryConfigSchema.parse({ ...(parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj), jira: { projectKey: 'KAN' } }), getAdapter('claude-code'))) as Obj;
+  const ran = (name: string, body: string, env: NodeJS.ProcessEnv = {}, title = 'Add a thing', yaml = KAN): { rc: number; log: string } => {
+    const s = scenario(name, 'real', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', env, { yaml, wf: wfKan });
+    const snap = snapshotOf({ number: 1, title, body, author: 'amy', labels: [], assignees: [], updatedAt: '2026-01-05T00:00:00Z', state: 'open', isPr: false });
+    writeFileSync(join(s.rt, 'ticket-snapshot.json'), JSON.stringify(snap));
+    return { rc: s.run('run', { FACTORY_TICKET_SIG: snap.sig }), log: logOf(s) };
+  };
+  const STOP = 'Factory stopped: this project needs a Jira id on every ticket, and this one has none. Add KAN-<number> to the text of the issue, then';
+
+  it('no pull request yet: one comment on the issue, which names the label as the way to start again; no agent, no ticket text', () => {
+    const r = ran('jiraid-issue', 'SECRET-WORDS and ABC-7, not this project.');
+    expect(r.rc).not.toBe(0);
+    expect(r.log).toContain(`gh issue comment 1 --body <!-- factory:stopped -->\n${STOP} remove the label factory from the issue and add it again. The agent was not run.`);
+    expect(r.log).not.toContain('AGENT');
+    expect(r.log).not.toContain('SECRET-WORDS');
+    expect(r.log).not.toContain('pr create');
+    expect(r.log).not.toContain('did not advance');
+  });
+
+  it('with a pull request: the comment is on it and names /factory', () => {
+    const r = ran('jiraid-pr', 'No id here.', { STUB_PR: '42' });
+    expect(r.rc).not.toBe(0);
+    expect(r.log).toContain(`gh pr comment 42 --body ${STOP} comment /factory on this pull request. The agent was not run.`);
+    expect(r.log).not.toContain('AGENT');
+  });
+
+  it('an id in the title or the text, or no jira.projectKey: the agent runs', () => {
+    for (const r of [ran('jiraid-title', 'x', {}, 'KAN-5: add a thing'), ran('jiraid-body', 'Fixes KAN-5.'), ran('jiraid-off', 'x', {}, 'Add a thing', (y) => y)]) {
+      expect(r.log).toContain('AGENT');
+      expect(r.log).not.toContain('needs a Jira id');
+    }
   });
 });

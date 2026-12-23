@@ -3251,7 +3251,7 @@ if [ "\${GITHUB_EVENT_NAME:-}" = workflow_dispatch ]${jiraStart ? ' && [ -z "${F
 fi
 `;
 
-export function runHarnessScript(command: string, head = '', credential: string | null = null, projectCommands: string[] = [], mode: LoopMode = 'agent', format = false, ai: AiReviewRender | null = null, envNames: readonly string[] = [], ci = false, net = false): string {
+export function runHarnessScript(command: string, head = '', credential: string | null = null, projectCommands: string[] = [], mode: LoopMode = 'agent', format = false, ai: AiReviewRender | null = null, envNames: readonly string[] = [], ci = false, net = false, jiraId = false): string {
   if (credential !== null && !ENV_NAME.test(credential)) throw new Error(`invalid credential env name ${JSON.stringify(credential)}`);
   if (mode === 'local' && credential !== null) throw new Error('the local-mode loop holds no credential');
   return `${prelude(command, head, projectCommands, format, ai, true, true, envNames, ci, net)}
@@ -3757,7 +3757,12 @@ ${ci ? '  if [ "$STAGE" = verify ]; then VERIFY_RAN=1; fi\n' : ''}  # The spec i
     FAILED=1
     break
   fi
-  # C3/N1: after an update merge in this job, stack.installCommand runs again before a build or verify (no command: at once).
+${jiraId ? `  # jira.projectKey: a spec needs the ticket's Jira id, so a ticket without one gets no first agent run.
+  if [ "$STAGE" = draft-spec ] && [ -n "$ISSUE" ] && [ -z "$SPEC_AT" ]; then
+    NOID="$(tcli ticket jira-id --change "$ID" --from "$RUNNER_TEMP/ticket-snapshot.json" --sig "$FACTORY_TICKET_SIG" --pr="$PR" --config "$FACTORY_CONFIG")"
+    if [ -n "$NOID" ]; then comment "$NOID"; FAILED=1; break; fi
+  fi
+` : ''}  # C3/N1: after an update merge in this job, stack.installCommand runs again before a build or verify (no command: at once).
   if [ -n "$DEPS_STALE" ] && { [ "$STAGE" = build ] || [ "$STAGE" = verify ]; }; then
     if trusted_tests install; then DEPS_STALE=""; else echo "::warning::stack.installCommand failed after merging $DEFAULT_BRANCH; no verification is recorded in this job"; fi
     # The install could have rewritten the trusted copy.

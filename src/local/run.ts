@@ -58,6 +58,7 @@ import { removeRunFolder } from './remove-run-folder.js';
 import { appendReviewLog, installDeps, COMMAND_OUT, E2E_DIR, REVIEW_LOG_ENV, runCheck, startApp, stopApp } from '../review/e2e.js';
 import { isJiraChange, issueNumberOf } from '../change-id.js';
 import { jiraClient, JiraError, type JiraClient, type JiraClientOptions } from '../jira/client.js';
+import { hasJiraId } from '../evidence/document.js';
 import { jiraNumber, readJiraTicket } from '../jira/ticket.js';
 import { jiraRelationsClient } from '../jira/relations.js';
 
@@ -716,11 +717,14 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     // Item 5, as CI's ticket step: the relations, feature.md and the stop of a blocked ticket or a feature's parent.
     let feature: FeatureContext | null = null;
     let parentUnread = false;
+    // The ticket's title and description, for the Jira id check below.
+    let ticketWords = '';
     if (issueNumber !== null) {
       try {
         const t = await readTicket(d.gh, issueNumber, (m) => err(`warning: ${m}`));
         ticketText = ticketFile(t.parts);
         snapshot = t.snapshot;
+        ticketWords = `${t.snapshot.title}\n${t.snapshot.body}`;
         parentUnread = t.parentUnread;
         feature = await featureContext(d.gh, {
           n: issueNumber, parent: t.parent, repo: o.repo, defaultBranch, parentUnread: t.parentUnread,
@@ -729,6 +733,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         if (feature !== null && !feature.relations.read && typeof d.gh.issueRelations === 'function') err('warning: the sub-issues and dependencies of the ticket could not be read; the facts say so');
       } catch {
         const t = await d.gh.issueText(issueNumber);
+        ticketWords = `${t.title}\n${t.body}`;
         ticketText = ticketFile({ issue: { number: issueNumber, title: t.title, body: t.body, author: t.author, labels: [], assignees: [], updatedAt: '', state: 'open', isPr: false }, comments: [], commentsLeft: 0, refs: [] });
         err('warning: the ticket could not be read with its labels, comments and references; it has its title and description only, and no snapshot is taken');
       }
@@ -885,6 +890,11 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     }
     const pending = await pendingLocalRun(wt, start, baseSha, id);
     if (pending !== null && pending === stage) throw new Stop(`${WAITING[pending]} ${id}.`, 0, true);
+    // As CI: with jira.projectKey, a ticket without an id of that project gets no first spec run.
+    const key = config.jira?.projectKey;
+    if (key !== undefined && issueNumber !== null && stage === 'draft-spec' && command === null && !hasJiraId(ticketWords, key)) {
+      throw new Stop(`this project needs a Jira id on every ticket, and issue #${issueNumber} has none: add ${key}-<number> to the text of the issue, then run again; nothing was run`);
+    }
     // The reviewer's allowance (read tools, writes under factory-work/ only, no git) exists only for these harnesses.
     const reviewing = stage === 'ai-review';
     if (reviewing && !(REVIEWER_HARNESSES as readonly string[]).includes(adapter.id)) {

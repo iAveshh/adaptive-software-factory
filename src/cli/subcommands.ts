@@ -41,7 +41,7 @@ export const SUBCOMMANDS = [
   'review integrity',
   'ticket build',
   'ticket snapshot',
-  'ticket changed',
+  'ticket changed', 'ticket jira-id',
   'ticket guard',
   'ticket starter',
   'gate',

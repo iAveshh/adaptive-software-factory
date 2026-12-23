@@ -126,7 +126,15 @@ export function specTitle(text: string): { title: string; jiraId: string | null 
   return { title, jiraId: JIRA_ANY.exec(title)?.[1] ?? null };
 }
 
-/** Problems with a spec or pr.md (empty when it is well-formed). */
+/** A Jira id of project `key` as the spec title must carry it: between spaces, commas or brackets. */
+const jiraIdRe = (key: string): RegExp => new RegExp(`(?:^|[\\s(,])(${key}-[1-9][0-9]*)(?=$|[\\s),])`, 'g');
+
+/**
+ * True when free text (a ticket's title and description) holds a Jira id of project `key`: the rule of the spec title,
+ * after everything that is not part of an id (".", ":", "/", "*", ...) is read as a space.
+ */
+export const hasJiraId = (text: string, key: string): boolean => jiraIdRe(key).test(text.replace(/[^A-Za-z0-9_-]+/g, ' '));
+
 /**
  * The checker's Jira options for a change: the project key, and for a Jira change (its id is a Jira key of the project)
  * that exact id, which the spec title must then carry (only with jira.tickets on: `tickets`).
@@ -136,16 +144,16 @@ export function docOpts(jiraKey: string | undefined, changeId: string, tickets =
   return tickets && isJiraChange(changeId, jiraKey) ? { jiraKey, jiraId: changeId } : { jiraKey };
 }
 
+/** Problems with a spec or pr.md (empty when it is well-formed). */
 export function checkDocument(kind: DocKind, text: string, opts: { jiraKey?: string; jiraId?: string } = {}): string[] {
   const required = kind === 'spec' ? SPEC_HEADINGS : PR_HEADINGS;
   const { title, sections } = parse(text);
   const problems: string[] = [];
   if (title === null) problems.push('missing title line');
   else if (kind === 'spec' && opts.jiraKey !== undefined) {
-    const id = new RegExp(`(?:^|[\\s(,])${opts.jiraKey}-[1-9][0-9]*(?=$|[\\s),])`);
-    if (!id.test(title)) problems.push(`spec title needs a Jira id like ${opts.jiraKey}-123`);
+    const ids = [...title.matchAll(jiraIdRe(opts.jiraKey))].map((m) => m[1]);
+    if (ids.length === 0) problems.push(`spec title needs a Jira id like ${opts.jiraKey}-123`);
     else if (opts.jiraId !== undefined) {
-      const ids = [...title.matchAll(new RegExp(`(?:^|[\\s(,])(${opts.jiraKey}-[1-9][0-9]*)(?=$|[\\s),])`, 'g'))].map((m) => m[1]);
       if (ids.some((x) => x !== opts.jiraId)) problems.push(`spec title must carry the Jira id of this change, ${opts.jiraId}, and no other`);
     }
   }
