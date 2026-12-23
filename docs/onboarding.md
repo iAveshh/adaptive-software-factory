@@ -10,7 +10,7 @@ factory setup          # questions, the GitHub settings, one pull request
 factory setup          # what is still missing, such as the branch rule
 ```
 
-`factory setup` asks for the project's commands, who runs the agents, the deploy command, the risky folders and the reviewers. It lists the GitHub changes and asks before it makes them, and it only adds: a label, environment, rule or secret that is there is left as it is. A secret's value goes from your terminal to `gh`; the factory never sees it. A login that is not an admin gets the list for an admin, who runs `factory setup` after the merge. All its flags: [`docs/cli.md`](cli.md#factory-setup-the-members-program-only). No release of the `factory` command exists yet: see [From this repository](#from-this-repository) and run `node <factory folder>/dist/factory-member.mjs setup`, after `npm run bundle`.
+`factory setup` asks for the project's commands, who runs the agents, the deploy command, the risky folders and the reviewers. It lists the GitHub changes and asks before it makes them, and it only adds: a label, environment, rule or secret that is there is left as it is. A secret's value goes from your terminal to `gh`; the factory never sees it. A login that is not an admin gets the list for an admin, who runs `factory setup` after the merge. All its flags: [`docs/cli.md`](cli.md#factory-setup-the-members-program-only). How to get the `factory` command: [From a release](#from-a-release).
 
 The rest of this page is the way by hand, and what `factory setup` does not ask about (another sign-in, Copilot, Jira, your CI, outside services).
 
@@ -887,6 +887,7 @@ For a maintainer of the factory.
 1. In one pull request: set the new version in `package.json`, `package-lock.json` and `src/version.ts`, and add `## <version> (<date>)` to `CHANGELOG.md` with a "### Needs your attention" part. Every `reviewedAt` in `third-party.json` and `core/action-pins.json` must be at most 90 days old. `node scripts/release-check.mjs v<version>` lists what is missing.
 2. After the merge, start the `ci` workflow by hand on `main` (it then runs all tests) and wait until it is green.
 3. Tag that commit `v<version>` and push the tag. The `release` workflow checks the same things, tests, packs, attests the file and publishes the release. It never overwrites a release.
+4. When the release is there, put its version into the install line of the README and into `PUBLISHED` in `test/doc-setup.test.ts`.
 
 A tag runs the release workflow of its own commit, so only the repository's settings stop a person who may push tags. So a tag rule for `v*` (only repository admins create, move or delete) and immutable releases are on since 2026-12-23. Do not tag while one of them is off.
 
@@ -900,7 +901,7 @@ With the `factory` command ([From a release](#from-a-release)), in your clone:
 factory update
 ```
 
-It moves the project to the newest release with one pull request, after it has shown what is new and what needs your attention. It asks before it downloads a release. While there is no release, it uses your own version when that is newer than the project's. Without the installed package, run `node <factory folder>/dist/factory-member.mjs update` from a checkout of the factory (`npm run bundle` there first). This command is not the comment `/factory update`, which only merges the default branch into one change. Before you merge, let factory runs that are going finish, and approve or cancel deploys that wait for an approval. After the merge:
+It moves the project to the newest release with one pull request, after it has shown what is new and what needs your attention. It asks before it downloads a release. Without the installed package, run `node <factory folder>/dist/factory-member.mjs update` from a checkout of the factory (`npm run bundle` there first). This command is not the comment `/factory update`, which only merges the default branch into one change. Before you merge, let factory runs that are going finish, and approve or cancel deploys that wait for an approval. After the merge:
 
 ```
 factory update --open-changes

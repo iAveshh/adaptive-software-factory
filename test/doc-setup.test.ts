@@ -52,11 +52,11 @@ describe('factory setup: the documents', () => {
   it('newcomer 3, 12 and 13: the way that works today comes first and whole, and the words are explained', () => {
     const first = read('README.md').split(/^## Status$/m)[0]!;
     const at = (part: string): number => first.indexOf(part);
-    // One line installs a release: a real address, not a pattern to fill in.
+    // One line installs a release that exists: change this version when a new one is published, not before.
+    const PUBLISHED = '1.3.0';
     const install = /^npm install -g https:\/\/github\.com\/iAveshh\/adaptive-software-factory\/releases\/download\/v(\d+\.\d+\.\d+)\/factory-(\d+\.\d+\.\d+)\.tgz$/m.exec(first);
     expect(install).not.toBeNull();
-    expect(install![1]).toBe(install![2]);
-    expect(read('CHANGELOG.md')).toContain(`\n## ${install![1]} (`);
+    expect([install![1], install![2]]).toEqual([PUBLISHED, PUBLISHED]);
     expect(at(install![0])).toBeLessThan(at('npm run bundle'));
     expect(at(install![0])).toBeLessThan(at('\nfactory setup\n'));
     expect(first).not.toContain('asks once');
