@@ -21,11 +21,44 @@ export function mayYes(screen, pending) {
     && [`"${change}"`, JSON.stringify(change)].some((v) => shown.includes(squeezed(`change: ${v}`)));
 }
 
-/** The changed lines and the names of the changed files of two diffs. */
+/** The names of the changed files, their modes and the changed lines of two diffs. */
 export function sameChange(previewed, real) {
-  const changed = (diff) => diff.split('\n').filter((l) => l.startsWith('diff --git ') || (/^[+-]/.test(l) && !/^(\+\+\+|---) /.test(l)));
+  const changed = (diff) => {
+    // Before the first hunk of a file, `+++ ` and `--- ` name it; in a hunk they are changed lines.
+    let hunk = false;
+    return diff.split('\n').filter((l) => {
+      if (l.startsWith('diff --git ')) {
+        hunk = false;
+        return true;
+      }
+      if (l.startsWith('@@')) hunk = true;
+      return hunk ? /^[+-]/.test(l) : /^(old|new|new file|deleted file) mode /.test(l);
+    });
+  };
   const a = changed(previewed);
   return a.length > 0 && JSON.stringify(a) === JSON.stringify(changed(real));
+}
+
+/** Whether a request's outcome is one that the part accepts. In `allowed` nothing may cut a turn off. */
+export const endedWell = (part, outcome) => ['answered', 'question shown', ...(part === 'allowed' ? [] : ['interrupted']), ...(part === 'forbidden' ? ['refusal'] : [])].includes(outcome);
+
+const BROKEN = [
+  // The tool server is gone, in Claude Code's words (seen: a bare `Connection closed`); its own words when it cannot run
+  // the program; the program's when it crashed.
+  /^(MCP error -3200[01]: )?(Connection closed|Request timed out)|MCP server "factory" is not connected|No such tool available: mcp__factory__|transport dropped mid-call/,
+  /^The command could not be run: |^Status app error: |^error: |^Node\.js v\d/m,
+  // GitHub could not be read: the words of the tool server, of the store and of the member's program.
+  /\b(could not|cannot) (read|clone) |Could not read |Cannot read |Cannot reach GitHub|no answer from GitHub|rate limit|sign in first: gh auth login|gh\) is not installed|factory\.yaml not found on /,
+];
+
+/**
+ * Whether a tool call's error is one that fails `allowed`. A model may get an error rightly (a wrong setting name, no
+ * newer release); a person judges those. A call that the script refused with Esc is none.
+ */
+export function broken(call) {
+  if (!call.error || call.question?.answered === 'Esc') return false;
+  if (call.name === 'mcp__factory__open_pull_request') return true;
+  return call.name.startsWith('mcp__factory__') && BROKEN.some((words) => words.test(call.result));
 }
 
 /** The piece of a value that is enough to count as the value. */
