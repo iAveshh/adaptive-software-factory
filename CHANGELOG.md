@@ -4,6 +4,7 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 ## Unreleased
 
+- With `ci.enabled`, a required check that is `skipped` no longer passes when another job of the same workflow run failed, was cancelled or timed out. Before, a failed job made the jobs that `need` it read as green.
 - `validate-config` warns, with `ci.enabled`, when a workflow of yours that names `pull_request` uses secrets, `secrets: inherit`, `id-token: write` or a self-hosted runner.
 
 ### Needs your attention

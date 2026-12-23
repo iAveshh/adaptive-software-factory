@@ -100,6 +100,34 @@ describe('ciReport', () => {
   it('allows two fix rounds', () => expect(CI_FIX_ROUNDS).toBe(2));
 });
 
+describe('a skipped check beside a failure (R2)', () => {
+  const run = (id: number, name: string, conclusion: string | null, suite: number) =>
+    fromCheckRun({ id, name, status: conclusion === null ? 'in_progress' : 'completed', conclusion, completed_at: '2026-12-20T10:00:00Z', app: { id: 15368 }, check_suite: { id: suite } });
+  const read = (required: string[], ...reports: CheckReport[]) => ciReport(required, [{ sha: 's', reports }]);
+  it.each(['failure', 'cancelled', 'timed_out'])('is not green when a run of its check suite ended %s', (c) => {
+    const rep = read(['after'], run(1, 'build', c, 7), run(2, 'after', 'skipped', 7));
+    expect(rep.state).toBe('failed');
+    // the check run id is the failed one's, so its annotations reach the builder
+    expect(rep.checks[0]).toMatchObject({ result: 'fail', conclusion: 'skipped after a failure', checkRunId: 1 });
+  });
+  it('stays green with nothing failed beside it (path filter, if: false)', () => {
+    expect(read(['off'], run(1, 'build', 'success', 7), run(2, 'off', 'skipped', 7), run(3, 'slow', null, 7)).state).toBe('green');
+  });
+  it('a failure in another check suite (another workflow, the factory\'s own) does not count', () => {
+    expect(read(['off'], run(1, 'run', 'failure', 8), run(2, 'off', 'skipped', 7)).state).toBe('green');
+  });
+  it('a later success beside the failed run does not clear it (worst result counts)', () => {
+    expect(read(['after'], run(1, 'build', 'failure', 7), run(3, 'build', 'success', 7), run(2, 'after', 'skipped', 7)).state).toBe('failed');
+  });
+  it('a required check that ran and passed beside a failure stays green', () => {
+    expect(read(['lint'], run(1, 'build', 'failure', 7), run(2, 'lint', 'success', 7)).state).toBe('green');
+  });
+  it('without a check suite id nothing is guessed', () => {
+    const bare = (id: number, name: string, conclusion: string) => fromCheckRun({ id, name, status: 'completed', conclusion });
+    expect(read(['off'], bare(1, 'build', 'failure'), bare(2, 'off', 'skipped')).state).toBe('green');
+  });
+});
+
 describe('fromCheckRun and fromStatus', () => {
   const run = (status: string, conclusion: string | null) => fromCheckRun({ id: 5, name: 'n', status, conclusion, completed_at: '2026-12-20T10:00:00Z', app: { id: 42 } } as never);
   it.each([

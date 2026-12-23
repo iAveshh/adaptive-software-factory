@@ -8,6 +8,8 @@ export interface CheckReport {
   /** The app (integration id) that made a check run. Absent for a commit status. */
   appId?: number;
   source?: 'check-run' | 'status';
+  /** The check suite of a check run: for GitHub Actions, its workflow run. */
+  suiteId?: number;
 }
 export type CiState = 'green' | 'pending' | 'missing' | 'failed' | 'unknown';
 export interface CiCheck { name: string; result: CheckResult | 'missing'; conclusion: string; commit?: string; checkRunId?: number }
@@ -18,9 +20,9 @@ export const CI_FIX_ROUNDS = 2;
 
 const PASS_CONCLUSIONS = new Set(['success', 'neutral', 'skipped']);
 
-export function fromCheckRun(r: { id: number; name: string; status: string; conclusion: string | null; started_at?: string | null; completed_at?: string | null; app?: { id?: number } | null }): CheckReport {
+export function fromCheckRun(r: { id: number; name: string; status: string; conclusion: string | null; started_at?: string | null; completed_at?: string | null; app?: { id?: number } | null; check_suite?: { id?: number } | null }): CheckReport {
   const at = r.completed_at ?? r.started_at ?? '';
-  const base = { name: r.name, at, checkRunId: r.id, source: 'check-run' as const, ...(typeof r.app?.id === 'number' ? { appId: r.app.id } : {}) };
+  const base = { name: r.name, at, checkRunId: r.id, source: 'check-run' as const, ...(typeof r.app?.id === 'number' ? { appId: r.app.id } : {}), ...(typeof r.check_suite?.id === 'number' ? { suiteId: r.check_suite.id } : {}) };
   if (r.status !== 'completed') return { ...base, result: 'pending', conclusion: r.status };
   const conclusion = r.conclusion ?? 'unknown';
   return { ...base, result: PASS_CONCLUSIONS.has(conclusion) ? 'pass' : 'fail', conclusion };
@@ -29,6 +31,21 @@ export function fromCheckRun(r: { id: number; name: string; status: string; conc
 export function fromStatus(s: { context: string; state: string; updated_at?: string }): CheckReport {
   const result: CheckResult = s.state === 'success' ? 'pass' : s.state === 'pending' ? 'pending' : 'fail';
   return { name: s.context, result, conclusion: s.state, at: s.updated_at ?? '', source: 'status' };
+}
+
+const BROKE = new Set(['failure', 'cancelled', 'timed_out']);
+
+/**
+ * GitHub ends a job `skipped` when a job it `needs` failed, so beside a failed, cancelled or timed-out run of the same check
+ * suite a skip is a failure (the API does not say why a job was skipped). It takes the failed run's id, for its annotations.
+ */
+function failSkips(reports: readonly CheckReport[]): CheckReport[] {
+  const broken = new Map(reports.filter((r) => r.suiteId !== undefined && BROKE.has(r.conclusion)).map((r) => [r.suiteId, r.checkRunId]));
+  return reports.map((r) => {
+    if (r.conclusion !== 'skipped' || !broken.has(r.suiteId)) return r;
+    const id = broken.get(r.suiteId);
+    return { ...r, result: 'fail', conclusion: 'skipped after a failure', ...(id !== undefined ? { checkRunId: id } : {}) };
+  });
 }
 
 const RANK: Record<CheckResult, number> = { fail: 2, pending: 1, pass: 0 };
@@ -74,12 +91,13 @@ export interface CiCommitReports extends CiCommit { reports: readonly CheckRepor
  */
 export function ciReport(required: readonly RequiredCheck[] | null, commits: readonly CiCommitReports[], now: Date = new Date()): CiReport {
   if (required === null || required.length === 0) return { state: 'unknown', checks: [] };
+  const read = commits.map((c) => ({ ...c, reports: failSkips(c.reports) }));
   const checks: CiCheck[] = required.map((req) => {
     const name = typeof req === 'string' ? req : req.name;
     const app = typeof req === 'string' ? undefined : req.app;
     const make = (c: CiCommitReports, w: CheckReport): CiCheck => ({ name, result: w.result, conclusion: w.conclusion, commit: c.sha, ...(w.checkRunId !== undefined ? { checkRunId: w.checkRunId } : {}) });
     let weak: CiCheck | undefined;
-    for (const c of commits) {
+    for (const c of read) {
       const w = worstOnCommit(c.reports.filter((r) => r.name === name), app, now);
       if (w === undefined) continue;
       if (c.factory === true && w.result !== 'fail') {
