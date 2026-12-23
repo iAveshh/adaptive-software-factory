@@ -100,6 +100,77 @@ describe('ciReport', () => {
   it('allows two fix rounds', () => expect(CI_FIX_ROUNDS).toBe(2));
 });
 
+describe('a skipped check beside a failure (R2)', () => {
+  const run = (id: number, name: string, conclusion: string | null, suite: number) =>
+    fromCheckRun({ id, name, status: conclusion === null ? 'in_progress' : 'completed', conclusion, completed_at: '2026-12-20T10:00:00Z', app: { id: 15368 }, check_suite: { id: suite } });
+  const read = (required: string[], ...reports: CheckReport[]) => ciReport(required, [{ sha: 's', reports }]);
+  it.each(['failure', 'cancelled', 'timed_out', 'action_required', 'stale', 'startup_failure'])('is not green when a run of its check suite ended %s', (c) => {
+    const rep = read(['after'], run(1, 'build', c, 7), run(2, 'after', 'skipped', 7));
+    expect(rep.state).toBe('failed');
+    // the check run id is the failed one's, so its annotations reach the builder
+    expect(rep.checks[0]).toMatchObject({ result: 'fail', conclusion: 'skipped after a failure', checkRunId: 1 });
+  });
+  it('stays green with nothing failed beside it (path filter, if: false)', () => {
+    expect(read(['off'], run(1, 'build', 'success', 7), run(2, 'off', 'skipped', 7)).state).toBe('green');
+  });
+  it('is pending while a run of its check suite is pending, and another suite does not count', () => {
+    expect(read(['after'], run(1, 'build', null, 7), run(2, 'after', 'skipped', 7)).state).toBe('pending');
+    expect(read(['after'], run(1, 'build', null, 8), run(2, 'after', 'skipped', 7)).state).toBe('green');
+    expect(read(['after'], run(1, 'build', null, 7), run(3, 'lint', 'failure', 7), run(2, 'after', 'skipped', 7)).state).toBe('failed');
+  });
+  it('never clears an older failure of the same check, also on a newer commit', () => {
+    const at = (sha: string, factory: boolean, ...reports: CheckReport[]) => ({ sha, factory, reports });
+    const skip = run(2, 'a', 'skipped', 9);
+    const old = at('A', false, run(1, 'a', 'failure', 7));
+    for (const factory of [false, true]) {
+      const rep = ciReport(['a'], [at('B', factory, skip), old]);
+      expect(rep.state).toBe('failed');
+      expect(rep.checks[0]?.commit).toBe('A');
+    }
+    // a real success on the newer commit clears it, also beside a skip of the same name
+    expect(ciReport(['a'], [at('B', false, skip, run(3, 'a', 'success', 10)), old]).state).toBe('green');
+    expect(ciReport(['a'], [at('B', false, run(3, 'a', 'success', 10), skip), old]).state).toBe('green');
+    // with no older failure a skip is still a pass, but an older pending run is waited for
+    expect(ciReport(['a'], [at('B', false, skip)]).state).toBe('green');
+    expect(ciReport(['a'], [at('B', false, skip), at('A', true, run(1, 'a', null, 7))]).state).toBe('pending');
+  });
+  it('a clean skip on a newer non-factory commit clears a failure that only came from a skip', () => {
+    const at = (sha: string, factory: boolean, ...reports: CheckReport[]) => ({ sha, factory, reports });
+    const A = at('A', false, run(1, 'build', 'cancelled', 7), run(2, 'x', 'skipped', 7));
+    const clean = [run(3, 'build', 'success', 8), run(4, 'x', 'skipped', 8)];
+    const rep = ciReport(['build', 'x'], [at('B', false, ...clean), A]);
+    expect(rep.state).toBe('green');
+    expect(rep.checks[1]).toMatchObject({ result: 'pass', commit: 'B' });
+    // the factory's own commit does not clear it, also when the factory's skip is the newest
+    expect(ciReport(['x'], [at('B', true, ...clean), A]).state).toBe('failed');
+    expect(ciReport(['x'], [at('C', true, run(6, 'x', 'skipped', 9)), at('B', false, ...clean), A]).state).toBe('green');
+  });
+  it('a clean skip never clears a real failure of the same check, also behind or beside a derived one', () => {
+    const at = (sha: string, ...reports: CheckReport[]) => ({ sha, reports });
+    const B = at('B', run(4, 'x', 'skipped', 8));
+    const derived = [run(1, 'build', 'cancelled', 7), run(2, 'x', 'skipped', 7)];
+    const real = run(5, 'x', 'failure', 6);
+    for (const commits of [[B, at('A', real)], [B, at('A', ...derived), at('0', real)], [B, at('A', ...derived, real)]]) {
+      const rep = ciReport(['x'], commits);
+      expect(rep.state).toBe('failed');
+      expect(rep.checks[0]).toMatchObject({ conclusion: 'failure', checkRunId: 5 });
+    }
+  });
+  it('a failure in another check suite (another workflow, the factory\'s own) does not count', () => {
+    expect(read(['off'], run(1, 'run', 'failure', 8), run(2, 'off', 'skipped', 7)).state).toBe('green');
+  });
+  it('a later success beside the failed run does not clear it (worst result counts)', () => {
+    expect(read(['after'], run(1, 'build', 'failure', 7), run(3, 'build', 'success', 7), run(2, 'after', 'skipped', 7)).state).toBe('failed');
+  });
+  it('a required check that ran and passed beside a failure stays green', () => {
+    expect(read(['lint'], run(1, 'build', 'failure', 7), run(2, 'lint', 'success', 7)).state).toBe('green');
+  });
+  it('without a check suite id nothing is guessed', () => {
+    const bare = (id: number, name: string, conclusion: string) => fromCheckRun({ id, name, status: 'completed', conclusion });
+    expect(read(['off'], bare(1, 'build', 'failure'), bare(2, 'off', 'skipped')).state).toBe('green');
+  });
+});
+
 describe('fromCheckRun and fromStatus', () => {
   const run = (status: string, conclusion: string | null) => fromCheckRun({ id: 5, name: 'n', status, conclusion, completed_at: '2026-12-20T10:00:00Z', app: { id: 42 } } as never);
   it.each([

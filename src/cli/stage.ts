@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { parse as parseYaml } from 'yaml';
 import { classifyRisk, raiseOnly } from '../risk/tier.js';
 import { humanReviewerRequired, nextStage, requiredGates, type Approval, type RunFacts } from '../gates/gates.js';
 import { filledFromModel, reviewerHarnesses, type FactoryConfig } from '../config/schema.js';
@@ -7,7 +8,6 @@ import { approvalsFromEvents, authorisedApprovals, GhCliClient } from '../github
 import { compareVersions, REVIEWER_HARNESSES, reviewerCanLimitHttp } from '../harness/index.js';
 import { hasLocalResources } from '../env/schema.js';
 import { hasDefaultRegistry } from '../net/hosts.js';
-import { missingOnDefaultWarnings } from '../client-ci/read.js';
 import { FACTORY_JOB_NAMES, FACTORY_WORKFLOW_FILES } from '../ci/workflow.js';
 import { spawnRunner } from './runner.js';
 import { githubRunWarnings, readGithubFiles } from '../install/github-files.js';
@@ -31,7 +31,7 @@ export function configProblems(cfg: FactoryConfig): string[] {
 
 /** Everything validate-config checks beyond the schema; `now` and `pin` are injectable so tests never depend on the wall clock or the factory's pin. */
 export function validateConfigProblems(cfg: FactoryConfig, now: Date = new Date(), pin: string = CLAUDE_CODE_VERSION): string[] {
-  return [...checkRegistry(cfg.thirdParty, now).problems.map((p) => `thirdParty: ${p}`), ...configProblems(cfg), ...stackProblems(cfg), ...aiReviewProblems(cfg), ...modelProblems(cfg, pin), ...environmentsProblems(cfg), ...networkProblems(cfg), ...clientCiProblems(cfg), ...ciProblems(cfg)];
+  return [...checkRegistry(cfg.thirdParty, now).problems.map((p) => `thirdParty: ${p}`), ...configProblems(cfg), ...stackProblems(cfg), ...aiReviewProblems(cfg), ...modelProblems(cfg, pin), ...environmentsProblems(cfg), ...networkProblems(cfg), ...ciProblems(cfg)];
 }
 
 /**
@@ -119,50 +119,96 @@ export function ciProblems(cfg: FactoryConfig): string[] {
   return out;
 }
 
-/** clientCi checks beyond the schema: Claude Code only for now, and never the factory's own workflow or job names. */
-export function clientCiProblems(cfg: FactoryConfig): string[] {
-  const c = cfg.clientCi;
-  if (c === undefined) return [];
-  const out: string[] = [];
-  if (reviewerHarnesses(cfg).some((h) => h !== 'claude-code')) {
-    out.push('clientCi works with Claude Code only for now; remove clientCi or use claude-code');
+/** Whether one GitHub branch pattern admits a `factory/<id>` branch; 'maybe' when a simple look cannot tell. */
+function admitsFactory(pattern: string): 'yes' | 'no' | 'maybe' {
+  if (['**', 'factory/**', 'factory/*'].includes(pattern)) return 'yes';
+  // `?` and `+` apply to the character before them, so it is not part of the fixed prefix.
+  const prefix = pattern.split(/[*[]|.[?+]/)[0]!;
+  if (!prefix.startsWith('factory/') && !'factory/'.startsWith(prefix)) return 'no';
+  // Without a `/` or `**` a pattern cannot match the slash in `factory/<id>`.
+  return pattern.includes('/') || pattern.includes('**') ? 'maybe' : 'no';
+}
+
+/** Whether a push to a `factory/*` branch starts the workflow. */
+function pushAdmitsFactory(text: string): 'yes' | 'no' | 'maybe' {
+  let on: unknown;
+  try {
+    on = (parseYaml(text) as { on?: unknown } | null)?.on;
+  } catch {
+    return /^[^#\n]*\bpush\b/m.test(text) ? 'maybe' : 'no';
   }
-  c.checks.forEach((k, i) => {
-    if (FACTORY_WORKFLOW_FILES.includes(k.workflow)) out.push(`clientCi.checks[${i}].workflow: ${JSON.stringify(k.workflow)} is the factory's own workflow; name one of the client's files`);
-    if (FACTORY_JOB_NAMES.includes(k.job)) out.push(`clientCi.checks[${i}].job: ${JSON.stringify(k.job)} is a job name of the factory's own workflow; a check must not share it`);
-  });
-  return out;
+  if (typeof on === 'string') return on === 'push' ? 'yes' : 'no';
+  if (Array.isArray(on)) return on.includes('push') ? 'yes' : 'no';
+  if (typeof on !== 'object' || on === null || !('push' in on)) return 'no';
+  const f = ((on as { push: unknown }).push ?? {}) as Record<string, unknown>;
+  const list = (v: unknown): string[] => (Array.isArray(v) ? v : [v]).map(String);
+  let branch: 'yes' | 'no' | 'maybe' = 'yes';
+  if (f['branches'] !== undefined) {
+    const all = list(f['branches']);
+    const found = all.filter((p) => !p.startsWith('!')).map(admitsFactory);
+    const negated = all.some((p) => p.startsWith('!'));
+    if (found.every((x) => x === 'no')) branch = 'no';
+    else branch = !negated && found.includes('yes') ? 'yes' : 'maybe';
+  } else if (f['branches-ignore'] !== undefined) {
+    const found = list(f['branches-ignore']).map(admitsFactory);
+    if (found.includes('yes')) branch = 'no';
+    else if (found.includes('maybe')) branch = 'maybe';
+  } else if (f['tags'] !== undefined || f['tags-ignore'] !== undefined) {
+    return 'no';
+  }
+  // The documented empty commit changes no file: a path filter is not judged here.
+  if (branch !== 'no' && (f['paths'] !== undefined || f['paths-ignore'] !== undefined)) return 'maybe';
+  return branch;
+}
+
+/** A sign that a workflow fetches or takes over the code of a pull request or of the run that started it. */
+const TAKES_HEAD = /gh\s+pr\s+checkout|refs\/pull\/|\bpull\/\$\{\{|head\.(sha|ref)\b|head_(sha|ref|branch|commit)\b|^[^#\n]*\bref\s*:.*\$\{\{|download-artifact/m;
+
+/**
+ * Whether an event other than `pull_request*` and `push` can run the factory branch's code. `create` runs the workflow on
+ * the ref just created (a factory branch, or a tag or branch a person makes from one). `issue_comment` and `workflow_run`
+ * run on the default branch, so only when the text takes the head's code (or, for the latter, its artifacts).
+ */
+function otherEventRunsFactoryCode(text: string): boolean {
+  let on: unknown;
+  try {
+    on = (parseYaml(text) as { on?: unknown } | null)?.on;
+  } catch {
+    on = [...text.matchAll(/^[^#\n]*\b(create|issue_comment|workflow_run)\b/gm)].map((m) => m[1]!);
+  }
+  const events = typeof on === 'string' ? [on] : Array.isArray(on) ? on : Object.keys((on ?? {}) as object);
+  return events.includes('create') || ((events.includes('issue_comment') || events.includes('workflow_run')) && TAKES_HEAD.test(text));
 }
 
 /**
- * Warnings (never errors), each its own sentence naming the file: a named workflow file uses a secret other than
- * GITHUB_TOKEN (`secrets.X`, `secrets['X']`, `toJSON(secrets)`), `secrets: inherit`, `id-token: write`, or a
- * self-hosted runner. The client's CI runs agent-written code once a person approves it, with whatever that CI can
- * reach. A text search cannot tell where a secret is defined (repository, environment or organisation level), nor what
- * a reusable workflow from another repository uses. `read` gets a file name under .github/workflows and answers its
- * text or null.
+ * Warnings (never errors) when `ci.enabled`, each its own sentence naming the file: a workflow of the client's (not the
+ * factory's own) whose text names `pull_request` (also `_target`, `_review`, `_review_comment`), that another event can start
+ * on the factory branch's code (see above), or that a push to `factory/*` may start, uses a secret other than GITHUB_TOKEN (`secrets.X`, `secrets['X']`,
+ * `toJSON(secrets)`), `secrets: inherit`, `id-token: write`, or a self-hosted runner. The client's CI runs agent-written
+ * code once a person starts it, with whatever that CI can reach. A text search cannot tell where a secret is defined
+ * (repository, environment or organisation level), nor what a reusable workflow from another repository uses.
  */
-export function clientCiSecretWarnings(cfg: FactoryConfig, read: (workflow: string) => string | null): string[] {
-  const c = cfg.clientCi;
-  if (c === undefined) return [];
+export function ciSecretWarnings(cfg: FactoryConfig, workflows: readonly { name: string; text: string }[]): string[] {
+  if (!cfg.ci.enabled) return [];
   const out: string[] = [];
   const limit = 'A text search cannot tell where a secret is defined (repository, environment or organisation level), or what a reusable workflow from another repository uses.';
-  const runs = 'once a person approves the client\'s CI, agent-written code runs there with it';
-  for (const w of [...new Set(c.checks.map((k) => k.workflow))]) {
-    const text = read(w);
-    if (text === null) continue;
+  for (const { name: w, text } of workflows) {
+    if (FACTORY_WORKFLOW_FILES.includes(w)) continue;
+    const push = /^[^#\n]*\bpull_request(_target|_review|_review_comment)?\b/m.test(text) || otherEventRunsFactoryCode(text) ? 'yes' : pushAdmitsFactory(text);
+    if (push === 'no') continue;
+    const runs = `once a person starts the client's CI, agent-written code runs there with it${push === 'maybe' ? ' (if its push filter admits factory/*)' : ''}`;
     const found = [
       ...[...text.matchAll(/secrets\.([A-Za-z_][A-Za-z0-9_]*)/g)].map((m) => m[1]!),
       ...[...text.matchAll(/secrets\[\s*(['"])([^'"\]]+)\1\s*\]/g)].map((m) => m[2]!),
     ];
     const names = [...new Set(found)].filter((n) => n !== 'GITHUB_TOKEN');
     if (names.length > 0) {
-      out.push(`clientCi: ${w} uses secrets (${names.slice(0, 5).join(', ')}${names.length > 5 ? ', ...' : ''}); ${runs} with them. ${limit}`);
+      out.push(`ci.enabled: ${w} uses secrets (${names.slice(0, 5).join(', ')}${names.length > 5 ? ', ...' : ''}); ${runs} with them. ${limit}`);
     }
-    if (/toJSON\(\s*secrets\s*\)/i.test(text)) out.push(`clientCi: ${w} passes all secrets on with toJSON(secrets); ${runs} with every secret it can reach. ${limit}`);
-    if (/^[^#\n]*\bsecrets\s*:\s*inherit\b/m.test(text)) out.push(`clientCi: ${w} has \`secrets: inherit\`, which hands every secret to a called workflow; ${runs} with them. ${limit}`);
-    if (/^[^#\n]*\bid-token\s*:\s*write\b/m.test(text)) out.push(`clientCi: ${w} has \`id-token: write\` (cloud access with no stored secret); ${runs} with that access.`);
-    if (/^[^#\n]*\bruns-on\s*:.*self-hosted/m.test(text) || /^[^#\n]*\bruns-on\s*:\s*\n(?:\s*-.*\n)*?\s*-\s*self-hosted/m.test(text)) out.push(`clientCi: ${w} runs on a self-hosted runner; ${runs} on a machine of the client's, with whatever it can reach.`);
+    if (/toJSON\(\s*secrets\s*\)/i.test(text)) out.push(`ci.enabled: ${w} passes all secrets on with toJSON(secrets); ${runs} with every secret it can reach. ${limit}`);
+    if (/^[^#\n]*\bsecrets\s*:\s*inherit\b/m.test(text)) out.push(`ci.enabled: ${w} has \`secrets: inherit\`, which hands every secret to a called workflow; ${runs} with them. ${limit}`);
+    if (/^[^#\n]*\bid-token\s*:\s*write\b/m.test(text)) out.push(`ci.enabled: ${w} has \`id-token: write\` (cloud access with no stored secret); ${runs} with that access.`);
+    if (/^[^#\n]*\bruns-on\s*:.*self-hosted/m.test(text) || /^[^#\n]*\bruns-on\s*:\s*\n(?:\s*-.*\n)*?\s*-\s*self-hosted/m.test(text)) out.push(`ci.enabled: ${w} runs on a self-hosted runner; ${runs} on a machine of the client's, with whatever it can reach.`);
   }
   return out;
 }
@@ -282,10 +328,11 @@ export async function validateConfig(argv: string[]): Promise<number> {
   const cfg = config(v);
   const problems = validateConfigProblems(cfg);
   if (problems.length > 0) throw new Blocked('invalid config', problems);
-  // clientCi: a named workflow file that holds secrets (warning only; the file is read from the checked-out default branch).
-  for (const w of clientCiSecretWarnings(cfg, readWorkflowFile)) process.stderr.write(`warning: ${w}\n`);
+  const workflows = readWorkflowFiles();
+  for (const w of ciSecretWarnings(cfg, workflows)) process.stderr.write(`warning: ${w}
+`);
   for (const w of ciEnvironmentWarnings(cfg)) process.stderr.write(`warning: ${w}\n`);
-  for (const w of ciWorkflowPermissionWarnings(cfg, readWorkflowFiles())) process.stderr.write(`warning: ${w}\n`);
+  for (const w of ciWorkflowPermissionWarnings(cfg, workflows)) process.stderr.write(`warning: ${w}\n`);
   for (const w of tierLevelWarnings(cfg)) process.stderr.write(`warning: ${w}\n`);
   for (const w of modelWarnings(cfg)) process.stderr.write(`warning: ${w}\n`);
   for (const w of githubRunWarnings(readGithubFiles('.'), cfg)) process.stderr.write(`warning: ${w}\n`);
@@ -299,16 +346,6 @@ export async function validateConfig(argv: string[]): Promise<number> {
       w = `could not check the protection of ${branch}: ${(e as Error).message}`;
     }
     if (w !== null) process.stderr.write(`warning: ${w}\n`);
-    if (cfg.clientCi !== undefined) {
-      try {
-        const tip = (await spawnRunner('git', ['rev-parse', '--verify', '-q', `refs/remotes/origin/${branch}^{commit}`])).stdout.trim();
-        if (!/^[0-9a-f]{40,64}$/.test(tip)) throw new Error(`could not read origin/${branch}; run git fetch first`);
-        const repo = typeof v['repo'] === 'string' ? v['repo'] : (process.env['GITHUB_REPOSITORY'] ?? '');
-        for (const m of await missingOnDefaultWarnings({ checks: cfg.clientCi.checks, defaultTip: tip, repo, gh: ghClient(v) })) process.stderr.write(`warning: ${m}\n`);
-      } catch (e) {
-        process.stderr.write(`warning: could not check the clientCi names against ${branch}: ${(e as Error).message.split('\n')[0]!.slice(0, 200)}\n`);
-      }
-    }
   }
   // --reviewers: print the configured reviewer logins (comma-separated) for the trusted workflow.
   // --deploy-approval: print deploy.approval, so the workflow's comments name the right human step.

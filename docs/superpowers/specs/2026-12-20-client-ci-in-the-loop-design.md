@@ -1,5 +1,7 @@
 # The client's CI inside the loop: design (2026-12-20)
 
+**Superseded** by `docs/superpowers/plans/2026-12-23-client-ci-one-mechanism.md` (built on a branch, pending the owner's decision): `clientCi` is removed and `ci.enabled` stays. Kept as history.
+
 Status: draft for the owner, revised on 2026-12-20 after an independent review by Fable 5.2. It is still a draft: not approved, not planned, not built. Nothing in it was tried on GitHub; every GitHub behaviour below is marked "seen" (with the file that records it) or "docs only".
 
 Source: Batch B, item B1 of `docs/superpowers/plans/2026-12-20-quality-must-haves.md` (Q3). Read against the code at commit 4115e86 (Batch A branch) and updated for f0859fb on the same branch, which turns `aiReview.enabled` on by default where the harness can run the reviewer (`aiReviewDefault`, `src/config/schema.ts:61`). So for a Claude Code client the AI review normally runs before the client's CI is asked for. Decisions marked **Call** are the designer's, for the absent owner.
