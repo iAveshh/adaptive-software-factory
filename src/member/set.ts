@@ -9,33 +9,19 @@ import type { FullRunner } from '../cli/runner.js';
 import { cut, plain, shellArg, shownProblem, shownWritten } from '../cli/settings.js';
 import { modelWarnings } from '../cli/stage.js';
 import { factoryConfigSchema, REVIEWER_HARNESSES, type FactoryConfig, type Harness, type Tier } from '../config/schema.js';
-import { compareVersions, getAdapter } from '../harness/index.js';
+import { getAdapter } from '../harness/index.js';
 import { localRunModel, runModel } from '../review/level.js';
 import type { Setting } from '../settings/catalog.js';
 import { SETTINGS } from '../settings/catalog.js';
 import { catalogEntry, EditError, getSetting, listOfStrings, readValue, segmentsOf, setSetting, unsetSetting, type Segment } from '../settings/edit.js';
 import { FACTORY_VERSION } from '../version.js';
-import { FIRST_WITH_COMMANDS, ownCli, ownCliHash } from './check.js';
+import { ownCli, ownCliHash } from './check.js';
 import { checkExpected, checkPreviewOptions, previewDigest, previewLine, treeOf } from './preview.js';
 import { findProject, ProjectError, validRepo, WrongUse, type Project } from './project.js';
 import { cloneDefault, needWorkflowScope, openPull, propose } from './propose.js';
 import { runRelease } from './release.js';
 import { checkReplace, code, diffOf, fenced, installedFactory, judge, openChanges, render, say, shownLines, yamlOf } from './rewrite.js';
 
-/**
- * Release 1.1.0 has no command of its own, so yours changes its factory.yaml: only these settings (a change of them
- * needs no file written again), and only models its Claude Code knows.
- */
-export const V1_1_0 = {
-  claudeCode: '2.1.354',
-  settings: `pullRequest.titleStyle client codeHost.kind codeHost.defaultBranch model agents[].model localModel stack.testRetries
-    stack.baselineTests tiers.default tiers.rules[].tier tiers.rules[].paths tiers.rules[].labels gates.low gates.medium
-    gates.high reviewers deploy.adapter deploy.command deploy.approval deploy.timeoutSeconds aiReview.depth aiReview.level
-    aiReview.model aiReview.levels.low.model aiReview.levels.balanced.model aiReview.levels.max.model aiReview.secondLook.level
-    aiReview.e2e.ready aiReview.e2e.readyTimeoutSeconds aiReview.rules[].paths aiReview.rules[].check ci.requiredChecks
-    ci.waitMinutes jira.site jira.cloudId jira.people.<name> jira.blocksLinkType branchUpdate.auto telemetry.optIn
-    thirdParty[].name thirdParty[].version thirdParty[].license thirdParty[].reviewedAt thirdParty[].source`.split(/\s+/),
-};
 const MAX_TITLE = 200;
 /** A value on the terminal and in the pull request: whole, unless it is huge. */
 const MAX_SHOWN = 4000;
@@ -209,16 +195,13 @@ function apply(text: string, changes: Change[]): string {
 }
 
 /**
- * Who does the change: yours (`own`), yours on factory.yaml alone (`1.1.0`), or the release of the project's version,
- * which has this command too. Throws when none may.
+ * Who does the change: yours (`own`), or the release of the project's version. Throws when none may.
  */
-function doer(repo: string, manifest: { factoryVersion: string; cliSha256: string }, own: string | null): 'own' | '1.1.0' | { release: string } {
+function doer(repo: string, manifest: { factoryVersion: string; cliSha256: string }, own: string | null): 'own' | { release: string } {
   // The same file, whatever its number.
   if (manifest.cliSha256 === own) return 'own';
   const v = manifest.factoryVersion;
-  const first = compareVersions(v, FIRST_WITH_COMMANDS) >= 0;
-  if (first && v !== FACTORY_VERSION) return { release: v };
-  if (!first && v === '1.1.0') return '1.1.0';
+  if (v !== FACTORY_VERSION) return { release: v };
   throw new ProjectError(`${repo} has another build of factory ${v} than yours: run \`factory update\` first`);
 }
 
@@ -334,22 +317,16 @@ async function plan(p: Project, a: Args, unset: boolean, d: Deps, now: Date): Pr
   if (typeof by === 'object') return by;
   checkReplace(a.replace);
   const changes = changesOf(a.words, unset);
-  const old = by === '1.1.0';
   // First the edit: it says best what is wrong with a file it cannot read.
   const text = apply(yaml, changes);
   const before = yamlOf(yaml);
   const after = yamlOf(text);
   if (isDeepStrictEqual(before, after)) return { changes, render: false, text: undefined, before, after, warnings: [], reach: [] };
-  const pin = old ? V1_1_0.claudeCode : undefined;
-  const had = judge(yaml, now, pin);
-  const next = judge(text, now, pin);
+  const had = judge(yaml, now);
+  const next = judge(text, now);
   const added = next.problems.filter((x) => !had.problems.includes(x));
   if (added.length > 0) throw new ProjectError(notValid(changes, before, after, added));
   const render = changes.some((c) => needsRender(c.entry, [before, after]));
-  if (old) {
-    const no = changes.filter((c) => !V1_1_0.settings.includes(c.entry.path));
-    if (render || no.length > 0) throw new ProjectError(`${p.repo} has factory ${manifest.factoryVersion}, and this change needs more than factory.yaml: run \`factory update\` first`);
-  }
   if (!render && a.replace.length > 0) throw new WrongUse('--replace has no use here: this change does not write the workflow again');
   const reach = changes.some((c) => MODEL_SETTINGS.includes(c.entry.path)) ? alsoReached(had.cfg, next.cfg) : [];
   return { changes, render, text, before, after, warnings: next.cfg === undefined ? [] : modelWarnings(next.cfg), reach };

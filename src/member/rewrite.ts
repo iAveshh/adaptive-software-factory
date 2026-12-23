@@ -59,10 +59,10 @@ export function yamlOf(text: string): unknown {
 }
 
 /** The config, when the schema takes it, and what validate-config says against it. */
-export function judge(text: string, now: Date, pin: string | undefined): { cfg?: FactoryConfig; problems: string[] } {
+export function judge(text: string, now: Date): { cfg?: FactoryConfig; problems: string[] } {
   try {
     const cfg = parseConfig(text, 'factory.yaml');
-    return { cfg, problems: validateConfigProblems(cfg, now, pin) };
+    return { cfg, problems: validateConfigProblems(cfg, now) };
   } catch (e) {
     if (!(e instanceof ConfigError)) throw e;
     return { problems: e.message.split('\n').slice(1).map((l) => l.replace(/^\s*-\s*/, '')) };

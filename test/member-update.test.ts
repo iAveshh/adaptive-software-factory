@@ -941,28 +941,30 @@ writeFileSync(process.env.RECORD, JSON.stringify({ argv: process.argv.slice(2), 
     expect(git(s.origin, 'rev-parse', `${BRANCH}^`)).toBe(git(s.origin, 'rev-parse', 'main'));
   });
 
-  const newer = manifest((m) => (m['factoryVersion'] = '1.10.0'));
+  const newer = manifest((m) => (m['factoryVersion'] = '2.10.0'));
 
   it('a project that is newer than the target is refused; --allow-older goes back', async () => {
     const s = scene(older('1.1.0'), newer);
-    refused(s, await update(s, ['--version', FACTORY_VERSION]), 1, new RegExp(`o/r has factory 1\\.10\\.0, which is newer than ${FACTORY_VERSION}, so nothing was changed: add --allow-older`));
+    refused(s, await update(s, ['--version', FACTORY_VERSION]), 1, new RegExp(`o/r has factory 2\\.10\\.0, which is newer than ${FACTORY_VERSION}, so nothing was changed: add --allow-older`));
     const r = await update(s, ['--version', FACTORY_VERSION, '--allow-older']);
     expect(r.code, r.err).toBe(0);
-    expect(r.out).toContain(`o/r: factory 1.10.0 -> ${FACTORY_VERSION} (an older version)\n`);
+    expect(r.out).toContain(`o/r: factory 2.10.0 -> ${FACTORY_VERSION} (an older version)\n`);
     expect(s.posted().body).toContain(`**This goes back to an older version of the factory.**`);
   });
 
   it('without --version, a project that is newer than the newest release: says which is which', async () => {
     const s = scene(older('1.1.0'), newer);
     s.mode({ list: listed(FACTORY_VERSION) });
-    refused(s, await update(s), 1, new RegExp(`the newest release is ${FACTORY_VERSION}, and o/r already has the newer 1\\.10\\.0, so nothing was changed: add --allow-older to go back to ${FACTORY_VERSION}`));
+    refused(s, await update(s), 1, new RegExp(`the newest release is ${FACTORY_VERSION}, and o/r already has the newer 2\\.10\\.0, so nothing was changed: add --allow-older to go back to ${FACTORY_VERSION}`));
   });
 
-  it('never goes below the first version that has update', async () => {
-    const s = scene(older('1.2.0'), newer);
-    refused(s, await update(s, ['--version', '1.1.0', '--allow-older']), 1, /factory 1\.1\.0 has no `factory update`: the oldest you can update to is 1\.2\.0/);
+  it('never goes below 2.0.0, the oldest release there is', async () => {
+    const s = scene(older('1.1.0'));
+    refused(s, await update(s, ['--version', '1.4.0']), 1, /there is no factory 1\.4\.0: the oldest you can update to is 2\.0\.0\n$/);
+    expect(s.calls()).not.toContain('release download');
     s.mode({ list: listed('1.1.0') });
-    refused(s, await update(s), 1, /the newest release is 1\.1\.0, which has no `factory update`/);
+    refused(s, await update(s), 1, new RegExp(`the newest release is 1\\.1\\.0, and the oldest you can update to is 2\\.0\\.0: to use yours, run \`factory update --version ${FACTORY_VERSION}\``));
+    expect(s.calls()).not.toContain('release download');
   });
 
   it.each(['1.2', 'v1.2.0', 'latest'])('refuses --version %s', async (v) => {

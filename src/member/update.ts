@@ -13,7 +13,7 @@ import { shippedEntries } from '../install/install.js';
 import { EditError, setSetting } from '../settings/edit.js';
 import { FACTORY_VERSION } from '../version.js';
 import { askTerminal } from './ask.js';
-import { FIRST_WITH_COMMANDS, WORKFLOW } from './check.js';
+import { OLDEST, WORKFLOW } from './check.js';
 import { checkExpected, checkPreviewOptions, previewDigest, previewLine, treeOf } from './preview.js';
 import { findProject, ProjectError, validRepo, WrongUse, type Project } from './project.js';
 import { cloneDefault, needWorkflowScope, openPull, propose, type Clone } from './propose.js';
@@ -98,9 +98,9 @@ async function newest(from: string, run: FullRunner): Promise<string> {
 
 async function targetVersion(given: string | undefined, from: string, run: FullRunner): Promise<string> {
   const target = given ?? await newest(from, run);
-  if (compareVersions(target, FIRST_WITH_COMMANDS) >= 0) return target;
-  if (given !== undefined) throw new ProjectError(`factory ${target} has no \`factory update\`: the oldest you can update to is ${FIRST_WITH_COMMANDS}`);
-  throw new ProjectError(`the newest release is ${target}, which has no \`factory update\`: to use yours, run \`factory update --version ${FACTORY_VERSION}\``);
+  if (compareVersions(target, OLDEST) >= 0) return target;
+  if (given !== undefined) throw new ProjectError(`there is no factory ${target}: the oldest you can update to is ${OLDEST}`);
+  throw new ProjectError(`the newest release is ${target}, and the oldest you can update to is ${OLDEST}: to use yours, run \`factory update --version ${FACTORY_VERSION}\``);
 }
 
 const openAlready = (pull: { number: number; url: string }, version: string): void => {
@@ -173,7 +173,7 @@ function refreshDependencies(c: Clone, shipped: ThirdPartyEntry[], wrote: unknow
 function checkConfig(p: Project, c: Clone, now: Date): void {
   const { text } = configFile(c);
   yamlOf(text);
-  const { cfg, problems } = judge(text, now, undefined);
+  const { cfg, problems } = judge(text, now);
   const named = cfg?.codeHost.defaultBranch;
   if (named !== undefined && named !== p.defaultBranch) problems.push(`codeHost.defaultBranch is ${named}, but the default branch on GitHub is ${p.defaultBranch}`);
   if (problems.length === 0) return;

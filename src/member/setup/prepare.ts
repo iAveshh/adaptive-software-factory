@@ -35,7 +35,7 @@ export function installInto(x: Context, clone: Clone, owner: string, answers: An
   const file = join(clone.dir, 'factory.yaml');
   if (!lstatSync(file).isFile()) throw new ProjectError('factory.yaml is a link, which is not followed');
   const yaml = readFileSync(file, 'utf8');
-  const { cfg, problems } = judge(yaml, new Date(), undefined);
+  const { cfg, problems } = judge(yaml, new Date());
   if (cfg === undefined || problems.length > 0) throw new ProjectError(`the set-up would not work, so nothing was changed: ${problems.map(shownProblem).join('; ')}`);
   return { clone, cfg, yaml, installed };
 }

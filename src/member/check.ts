@@ -27,8 +27,8 @@ export const MANIFEST = '.factory/MANIFEST.json';
 export const CLI_PATH = '.factory/factory.mjs';
 export const WORKFLOW = '.github/workflows/factory.yml';
 export const RELEASES = 'https://github.com/iAveshh/adaptive-software-factory/releases/download';
-/** The first release with `settings set` and `update`. */
-export const FIRST_WITH_COMMANDS = '1.2.0';
+/** The first release of this line: `update` goes to none below it. */
+export const OLDEST = '2.0.0';
 /** The branch of the pull request of `factory setup`. */
 export const SETUP_BRANCH = 'factory-setup/install';
 /** For a project whose install record cannot be read, which `factory update` refuses. */
@@ -211,12 +211,8 @@ function fileLines(p: Project, i: Installed, cfg: FactoryConfig | undefined, own
 /** Whether `factory settings set <name>` works for this project: as `set.ts` decides who does the change. */
 function settable(name: string, m: Manifest | undefined, own: string | null): boolean {
   if (catalogEntry(name) === undefined || m === undefined) return false;
-  const v = m.factoryVersion;
-  if (m.cliSha256 === own) return true;
-  // A release that has the command does it itself; for 1.1.0 yours changes factory.yaml alone.
-  if (compareVersions(v, FIRST_WITH_COMMANDS) >= 0) return v !== FACTORY_VERSION;
-  // Only settings that need no re-install are asked about for 1.1.0.
-  return v === '1.1.0';
+  // The release of another version does it itself.
+  return m.cliSha256 === own || m.factoryVersion !== FACTORY_VERSION;
 }
 
 /**

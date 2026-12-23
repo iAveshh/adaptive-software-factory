@@ -198,7 +198,7 @@ async function again(x: Context): Promise<number> {
   const ignored = PROJECT_FLAGS.filter((f) => x.flags[f] !== undefined).map((f) => `--${f}`);
   if (ignored.length > 0) say(`Ignored, because the factory's files are on ${plain(p.defaultBranch)} already: ${ignored.join(', ')}. To change a setting: factory settings set <setting> <value>.\n`);
   if (await trustedFile(p, WORKFLOW, x.run) === undefined) throw new ProjectError(`${p.repo} has factory.yaml but no ${WORKFLOW} on ${p.defaultBranch}: run factory check`);
-  const { cfg, problems } = judge(yaml, new Date(), undefined);
+  const { cfg, problems } = judge(yaml, new Date());
   const broken = cfg === undefined || problems.length > 0 || cfg.codeHost.defaultBranch !== p.defaultBranch;
   if (broken) {
     const wrong = (await inspect(p, x.run, new Date(), ownCliHash(x.deps.cli ?? ownCli()))).lines.filter((l) => l.group === 'Settings' && l.mark !== 'ok');

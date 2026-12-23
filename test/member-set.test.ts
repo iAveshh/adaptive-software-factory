@@ -11,7 +11,6 @@ import { installFactory } from '../src/install/install.js';
 import { memberMain } from '../src/member/main.js';
 import { previewDigest, type Preview } from '../src/member/preview.js';
 import { SETTINGS } from '../src/settings/catalog.js';
-import { V1_1_0 } from '../src/member/set.js';
 import { FACTORY_VERSION } from '../src/version.js';
 import { freshRegistry } from './helpers/fresh-fixture.js';
 
@@ -902,29 +901,8 @@ describe('factory settings set in a project of another factory', () => {
     expect((await factory(s, ['set', 'model', 'claude-sonnet-5-6'])).code).toBe(0);
   });
 
-  it('for 1.1.0 changes factory.yaml only', async () => {
-    const s = scene(as('1.1.0'));
-    refused(s, await factory(s, ['set', 'stack.testCommand', 'pnpm test']), 1, /o\/r has factory 1\.1\.0, and this change needs more than factory\.yaml: run `factory update` first/);
-    refused(s, await factory(s, ['set', 'advisor.enabled', 'false']), 1, /run `factory update` first/);
-    const r = await factory(s, ['set', 'model', 'claude-sonnet-5-6']);
-    expect(r.code, r.err).toBe(0);
-    expect(changed(s)).toEqual(['factory.yaml']);
-  });
-
-  it('for 1.1.0 takes only models that the Claude Code of 1.1.0 knows', async () => {
-    expect(V1_1_0.claudeCode).toBe('2.1.354');
-    const pin = V1_1_0.claudeCode;
-    V1_1_0.claudeCode = '2.1.300';
-    try {
-      const s = scene(as('1.1.0'));
-      refused(s, await factory(s, ['set', 'model', 'claude-sonnet-5-6']), 1, /needs Claude Code 2\.1\.354 or later, and CI installs 2\.1\.300/);
-    } finally {
-      V1_1_0.claudeCode = pin;
-    }
-  });
-
-  it.each(['1.0.0', '1.0.9'])('asks for an update first below 1.1.0 (%s)', async (v) => {
-    const s = scene(as(v));
+  it('asks for an update when another build has the number of yours', async () => {
+    const s = scene(as(FACTORY_VERSION));
     refused(s, await factory(s, ['set', 'model', 'claude-sonnet-5-6']), 1, /another build of factory .*run `factory update` first/);
   });
 

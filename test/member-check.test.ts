@@ -367,10 +367,9 @@ describe('factory check: settings', () => {
   it('names `settings set` where that command works for the project', async () => {
     const command = 'factory settings set codeHost.defaultBranch main';
     expect(await branchFix(OWN)).toBe(command);
-    // Release 1.1.0 has no command of its own, and yours changes its factory.yaml; a later release does it itself.
-    expect(await branchFix(sha256('another'), '1.1.0')).toBe(command);
+    // A release of another version does it itself; another build of yours cannot.
     expect(await branchFix(sha256('another'), '99.0.0')).toBe(command);
-    expect(await branchFix(sha256('another'), '1.0.0')).toBe('set codeHost.defaultBranch to main in factory.yaml on main');
+    expect(await branchFix(sha256('another'))).toBe('set codeHost.defaultBranch to main in factory.yaml on main');
   });
 
   it.each([
