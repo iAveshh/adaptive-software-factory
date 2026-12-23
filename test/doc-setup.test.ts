@@ -52,12 +52,13 @@ describe('factory setup: the documents', () => {
   it('newcomer 3, 12 and 13: the way that works today comes first and whole, and the words are explained', () => {
     const first = read('README.md').split(/^## Status$/m)[0]!;
     const at = (part: string): number => first.indexOf(part);
-    const lines = ['git clone https://github.com/iAveshh/adaptive-software-factory', 'cd adaptive-software-factory', 'npm ci', 'npm run bundle', 'npm install -g .'];
-    for (const line of lines) expect(first, line).toContain(`\n${line}\n`);
-    expect(at(lines[0]!)).toBeGreaterThan(0);
-    expect(at(lines[0]!)).toBeLessThan(at('releases/download'));
-    // The release way is one line.
-    expect(first).not.toMatch(/^npm install -g https/m);
+    // One line installs a release: a real address, not a pattern to fill in.
+    const install = /^npm install -g https:\/\/github\.com\/iAveshh\/adaptive-software-factory\/releases\/download\/v(\d+\.\d+\.\d+)\/factory-(\d+\.\d+\.\d+)\.tgz$/m.exec(first);
+    expect(install).not.toBeNull();
+    expect(install![1]).toBe(install![2]);
+    expect(read('CHANGELOG.md')).toContain(`\n## ${install![1]} (`);
+    expect(at(install![0])).toBeLessThan(at('npm run bundle'));
+    expect(at(install![0])).toBeLessThan(at('\nfactory setup\n'));
     expect(first).not.toContain('asks once');
     expect(first).toContain('the spec (what will be built), the plan (how)');
   });

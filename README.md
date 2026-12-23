@@ -10,17 +10,15 @@ You need:
 - [Node 22](https://nodejs.org) or later, git, and the [GitHub CLI](https://cli.github.com), signed in: `gh auth login`, then `gh auth refresh -s workflow`;
 - an Anthropic API key or a Claude subscription, to pay for the agent.
 
-**1. Install the factory** on your computer, once. No release exists yet, so build it from this repository:
+**1. Install the factory** on your computer, once:
 
 ```bash
-git clone https://github.com/iAveshh/adaptive-software-factory
-cd adaptive-software-factory
-npm ci
-npm run bundle
-npm install -g .
+npm install -g https://github.com/iAveshh/adaptive-software-factory/releases/download/v1.3.0/factory-1.3.0.tgz
 ```
 
-This gives the `factory` command. It runs from that folder, so keep the folder. If your computer does not allow a global install, leave out the last line and write `node <factory folder>/dist/factory-member.mjs` where this page says `factory`. Once there is a release, `npm install -g https://github.com/iAveshh/adaptive-software-factory/releases/download/v<version>/factory-<version>.tgz` does the same without a copy of the repository.
+This gives the `factory` command. The [releases page](https://github.com/iAveshh/adaptive-software-factory/releases) shows the newest version. How to check the download first: [`docs/onboarding.md`](docs/onboarding.md#from-a-release). This page describes the `main` branch, which can be ahead of the newest release: `CHANGELOG.md` says what each version has.
+
+If your computer does not allow a global install, clone this repository, run `npm ci` and `npm run bundle` in it, and write `node <factory folder>/dist/factory-member.mjs` where this page says `factory`.
 
 **2. Set up your project.** In a clone of it:
 
@@ -42,7 +40,7 @@ factory settings                       # the settings; change one: factory setti
 factory update                         # move to a newer factory version, with a pull request
 ```
 
-**Or just type `factory` and ask.** In a clone of your project, the assistant answers in plain words, for example:
+**Or just type `factory` and ask** (from version 1.4.0, not released yet). In a clone of your project, the assistant answers in plain words, for example:
 
 - "what is missing?"
 - "why is change 31 stuck?"
@@ -127,7 +125,7 @@ The same result as `factory setup`, step by step.
 
 ### 1. Get the factory
 
-The way in is the release package, which needs no copy of this repository. It is available from the first release; **none exists yet**:
+The way in is the release package, which needs no copy of this repository. The first release is 1.3.0:
 
 ```bash
 npm install -g https://github.com/iAveshh/adaptive-software-factory/releases/download/v<version>/factory-<version>.tgz
@@ -137,9 +135,7 @@ It gives the `factory` command: write `factory` where the steps below write `nod
 
 After the merge of a `factory update`, run `factory update --open-changes` to bring the open changes up to date.
 
-If you have the 1.1.0 package: it has no `settings set` and no `update`. Run `npm install -g` with the address of 1.2.0 or later once.
-
-Until the first release, build it in a checkout of this repository:
+To use what is on `main` before its release, build it in a checkout of this repository:
 
 ```bash
 npm ci

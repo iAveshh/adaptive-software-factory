@@ -16,11 +16,11 @@ The rest of this page is the way by hand, and what `factory setup` does not ask 
 
 Consultant-side procedure. `factory install` runs against a checkout of the client repo; the generated workflow never calls it.
 
-The way in is the release package, which gives the `factory` command ([From a release](#from-a-release)). It is available from the first release, and none exists yet. Until then, run it from a checkout of this repository ([From this repository](#from-this-repository)).
+The way in is the release package, which gives the `factory` command ([From a release](#from-a-release)). The first release is 1.3.0. To use what is on `main` before its release, run it from a checkout of this repository ([From this repository](#from-this-repository)).
 
 ## Ask the assistant
 
-Type `factory` without a command, in a terminal, in a clone of your project. The project must have the factory, `gh` must be signed in, and you need Claude Code 2.1.248 or later, signed in. It starts your own Claude Code, so it runs as you and your sign-in pays for it.
+From version 1.4.0, which is not released yet: type `factory` without a command, in a terminal, in a clone of your project. The project must have the factory, `gh` must be signed in, and you need Claude Code 2.1.248 or later, signed in. It starts your own Claude Code, so it runs as you and your sign-in pays for it.
 
 Ask in your own words, for example:
 
@@ -156,7 +156,7 @@ The approval counts only when it was given after the current code was verified. 
 
 ### From a release
 
-Each version has a release on this repository with one package file, so you need no copy of the repository. It needs Node 22 or later. Install it once per computer; the command is then `factory`, which takes the arguments shown below for `node dist/factory.mjs`. Releases start with 1.1.0; none exists yet. The other way round does not hold: `node dist/factory.mjs` has no `check`, `settings set` or `update`: without the installed package, run them as `node <factory folder>/dist/factory-member.mjs <command>` in your project.
+Each version has a release on this repository with one package file, so you need no copy of the repository. It needs Node 22 or later. Install it once per computer; the command is then `factory`, which takes the arguments shown below for `node dist/factory.mjs`. The first release is 1.3.0 (2026-12-23). The other way round does not hold: `node dist/factory.mjs` has no `check`, `settings set` or `update`: without the installed package, run them as `node <factory folder>/dist/factory-member.mjs <command>` in your project.
 
 `factory --help` lists the commands. Two of them differ from `node dist/factory.mjs`: `factory settings` reads the `factory.yaml` at the top of your checkout (with `--remote` it takes the repository from `origin`, unless you give `--repo`; with `--config <file>` it does not, so give `--repo`), and `factory run` does not start the factory of your checkout. It reads `.factory/factory.mjs` from the project's default branch with your `gh`, and runs that. It stops when `codeHost.defaultBranch` in your checkout's `factory.yaml` is not the project's default branch on GitHub, or when a tag or local branch has the name `origin/<default branch>`. The factory it starts still runs the project's own commands on the change's code (install, tests, formatter), by design. In a clone of a fork `factory run` needs `--repo <owner>/<name>` with the fork's name, because a fork's default branch is not the project's trusted code.
 
@@ -888,7 +888,7 @@ For a maintainer of the factory.
 2. After the merge, start the `ci` workflow by hand on `main` (it then runs all tests) and wait until it is green.
 3. Tag that commit `v<version>` and push the tag. The `release` workflow checks the same things, tests, packs, attests the file and publishes the release. It never overwrites a release.
 
-A tag runs the release workflow of its own commit, so only the repository's settings stop a person who may push tags. Before the first release, set a tag rule for `v*` (only the owner creates, moves or deletes) and turn on immutable releases.
+A tag runs the release workflow of its own commit, so only the repository's settings stop a person who may push tags. So a tag rule for `v*` (only repository admins create, move or delete) and immutable releases are on since 2026-12-23. Do not tag while one of them is off.
 
 When a release run fails: if only the green `ci` run on `main` was missing, get it green, then re-run the failed release run. Otherwise, correct the cause on `main` and release under a new version.
 
@@ -907,8 +907,6 @@ factory update --open-changes
 ```
 
 It lists the open `factory/*` pull requests whose workflow or factory files are behind the default branch, asks once, and has GitHub merge the default branch into each with your login. Each update starts a run. A change that was already verified runs its tests and verification again, and the AI review when it is on (more agent runs). A change that is run locally needs its member's own `factory run` for that. Its review and deploy approvals must be given again; spec and plan approvals stay. A branch that conflicts, or moved meanwhile, is named and left as it is. A change that is already deployed is left out: merge it, because a change deploys once. A change that edited `.github/workflows` or `.factory` itself is named: revert those edits on its branch and comment `/factory`. A pull request into another branch is left alone. It refuses while an update's own pull request is open. Both need the `workflow` permission (`gh auth refresh -s workflow`).
-
-Release 1.1.0 has no `update`: with that package, run `npm install -g` with the address of 1.2.0 or later once.
 
 `CHANGELOG.md` lists what each version changed and what needs your attention.
 
