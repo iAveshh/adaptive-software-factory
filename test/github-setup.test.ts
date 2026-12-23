@@ -416,6 +416,24 @@ describe('factory setup on GitHub: failures', () => {
     }
   });
 
+  const secretsEnvironment = async (status: number) => {
+    const h = hub({}, [[/^PUT environments/, { status, message: 'No' }]]);
+    const l = await look(P, config({ approval: 'label', secrets: ['DEPLOY_TOKEN'] }), h.run, { rule: false });
+    return make(l.changes, h.run, h.terminal);
+  };
+
+  it.each([403, 404, 422])('a refused environment for secrets gives the repository secret and stops nothing (%i)', async (status) => {
+    const done = await secretsEnvironment(status);
+    expect(done.failed).toBeUndefined();
+    expect(done.refused.map((r) => r.why)).toEqual([expect.stringContaining('gh secret set DEPLOY_TOKEN --repo o/r')]);
+  });
+
+  it('another failure of an environment for secrets gives no repository secret', async () => {
+    const done = await secretsEnvironment(502);
+    expect(done.refused).toEqual([]);
+    expect(done.failed!.why).toBe('GitHub said: No (502)');
+  });
+
   describe('when GitHub does not take the reviewers', () => {
     const refused = { status: 422, message: 'Failed to create the environment protection rule. Please check the billing plan.' };
 

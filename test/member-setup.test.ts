@@ -515,6 +515,24 @@ describe('factory setup, run again', () => {
     expect(s.branches().sort()).toEqual([BRANCH, 'main']);
   });
 
+  it('a deploy environment that nobody is named to approve is not finished', async () => {
+    const s = scene();
+    await setup(s, [], { say: ['', '', 'node d.mjs', 'alice', 'y'] });
+    s.merge();
+    git(s.work, 'fetch', '-q', s.origin, 'main');
+    git(s.work, 'reset', '-q', '--hard', 'FETCH_HEAD');
+    const yaml = join(s.work, 'factory.yaml');
+    writeFileSync(yaml, readFileSync(yaml, 'utf8').replace(/^reviewers:.*(\n +- .*)*/m, 'reviewers: []'));
+    git(s.work, 'commit', '-qam', 'x');
+    git(s.work, 'push', '-q', s.origin, 'HEAD:main');
+    s.set({ environments: {} });
+    const r = await setup(s, [], { say: ['y'] });
+    expect(r.out).toContain('factory.yaml names none in reviewers');
+    expect(r.out).toContain('Not finished: name reviewers in factory.yaml as above, then run `factory setup` again.');
+    expect(r.out).not.toContain('The factory is set up');
+    expect(r.code).toBe(1);
+  });
+
   it('a login that is not an admin gets the list, and nothing is changed', async () => {
     const s = scene();
     await setup(s, [], { say: ENTER });

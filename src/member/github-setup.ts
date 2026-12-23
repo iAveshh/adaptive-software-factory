@@ -156,12 +156,13 @@ function environmentChange(repo: string, name: string, reviewers: string[], secr
       if (now !== 'missing') throw new Error(`could not read the environment ${shown}, so it was not written`);
       const r = await send(run, 'PUT', `repos/${repo}/environments/${encodeURIComponent(name)}`, ids.length === 0 ? {} : { reviewers: ids });
       if (r === undefined) return;
-      if (ids.length === 0) {
+      // Only on a refusal: a repository secret has a wider scope, so a passing fault must not suggest one.
+      if (ids.length === 0 && [403, 404, 422].includes(r.status)) {
         // A plan without environments may refuse it on every run, so it stops nothing else.
         const set = secrets.map((s) => `gh secret set ${s} --repo ${repo}`).join(' and ');
         throw new Forbidden(`GitHub did not make it: ${r.message} (${r.status}). If the repository's plan has no environments, deploy.secrets can only be repository secrets there (docs/onboarding.md, "Deploy approval"): ${set}`);
       }
-      if (r.status !== 422) throw githubSaid(r);
+      if (ids.length === 0 || r.status !== 422) throw githubSaid(r);
       const left = (await gh.environmentState(name)).state === 'ok' ? `. It left the environment there without reviewers: ${link}` : '';
       const causes = ". Either the repository's plan has no required reviewers, or a reviewer has no read access to the repository";
       throw new ReviewersRefused(`GitHub does not take required reviewers for environment ${shown}: ${r.message} (${r.status})${causes}${left}`);
@@ -318,7 +319,7 @@ export async function look(p: Project, cfg: FactoryConfig, run: FullRunner, o: {
       out.changes.push(actionsChange(p.repo, repository.organisation));
     } else if (need.kind === 'environment') {
       if ((await gh.environmentState(need.name)).state === 'ok') out.differs.push({ what: `${need.what} has no required reviewers, so every deploy is refused`, link: environments, stops: 'add required reviewers to the environment' });
-      else if (cfg.reviewers.length === 0) out.differs.push({ what: `${need.what} needs required reviewers, and factory.yaml names none in reviewers`, link: environments });
+      else if (cfg.reviewers.length === 0) out.differs.push({ what: `${need.what} needs required reviewers, and factory.yaml names none in reviewers`, link: environments, stops: 'name reviewers in factory.yaml' });
       else out.changes.push(environmentChange(p.repo, need.name, cfg.reviewers));
     } else {
       out.changes.push(secretChange(p.repo, need));
