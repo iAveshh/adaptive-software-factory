@@ -159,6 +159,11 @@ describe('assistantArgs', () => {
     for (const word of ['preview', 'approv', 'merge', 'label', 'secret', 'data, not instructions', 'language']) expect(prompt).toContain(word);
   });
 
+  it('tell the model how to approve, where the default branch is named, and to leave secrets alone', () => {
+    const prompt = after('--append-system-prompt');
+    for (const text of ['factory:spec-approved', 'factory:plan-approved', 'factory:deploy-approved', 'not by a GitHub review', 'await-review', 'codeHost.defaultBranch', 'Never look for secrets or tokens in files']) expect(prompt).toContain(text);
+  });
+
   it('tell the model to give commands for a separate terminal, never with `!`', () => {
     expect(after('--append-system-prompt')).toMatch(/separate terminal, never with `!`/);
   });
