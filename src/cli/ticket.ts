@@ -10,6 +10,8 @@
  *   failed step (a parent that cannot be read leaves the ticket unread: its signature needs it).
  * - `snapshot --change <id> --from <json> --sig <sha256>`: writes ticket.md from the snapshot JSON when its signature is
  *   its own title and body's and equals --sig (the value the ticket step put in GITHUB_ENV before any agent ran).
+ * - `jira-id --change <id> --from <json> --sig <sha256> [--pr n]`: prints the factory's stop comment when `jira.projectKey`
+ *   is set and the snapshot's title and description hold no id of that project (not for a Jira change); else nothing.
  * - `changed --change <id> --from <json> --sig <sha256> [--planned]`: prints the "ticket changed" comment (the snapshot
  *   must match --sig, as for `snapshot`).
  * - `guard --repo R --issue n --default-branch b --evidence-on-default yes|no --out <file>`: item 10; prints stop (the
@@ -19,6 +21,7 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { hasJiraId } from '../evidence/document.js';
 import { writeEvidence } from '../evidence/folder.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { readCi } from '../checks/read.js';
@@ -236,6 +239,23 @@ export async function ticketSnapshot(argv: string[]): Promise<number> {
   if (s === null || s.sig !== sig) throw new Blocked('the ticket snapshot is unreadable or does not match its signature; no ticket.md written');
   writeEvidence(folder, 'ticket.md', snapshotRecord(s), secretValuesFrom());
   process.stdout.write(`ticket.md written (${s.key === undefined ? `issue #${s.number}` : s.key})\n`);
+  return 0;
+}
+
+export async function ticketJiraId(argv: string[]): Promise<number> {
+  const v = parse(argv, { ...COMMON_OPTS, from: { type: 'string' }, sig: { type: 'string' }, pr: { type: 'string' } });
+  const key = config(v).jira?.projectKey;
+  if (key === undefined || isJiraChange(folderFor(v).changeId, key)) return 0;
+  const s = snapshotFrom(v);
+  // No snapshot to read: not stopped here; `evidence write` still refuses a spec without an id.
+  if (s === null || s.sig !== required(v, 'sig')) {
+    warn('the ticket snapshot is unreadable; its Jira id was not checked');
+    return 0;
+  }
+  if (hasJiraId(`${s.title}\n${s.body}`, key)) return 0;
+  // Factory text and the configured key only: nothing of the ticket goes into the comment.
+  const again = typeof v['pr'] === 'string' && v['pr'] !== '' ? 'comment /factory on this pull request' : 'remove the label factory from the issue and add it again';
+  process.stdout.write(`Factory stopped: this project needs a Jira id on every ticket, and this one has none. Add \`${key}-<number>\` to the text of the issue, then ${again}. The agent was not run.\n`);
   return 0;
 }
 

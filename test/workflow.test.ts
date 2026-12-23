@@ -2173,9 +2173,13 @@ describe('jira.tickets', () => {
     expect(jiraOnly['jobs']['gate'].if).not.toContain('pull_request_review_comment');
   });
 
-  it('projectKey alone adds nothing: the render is the plain one', () => {
-    expect(renderWorkflow(mk({ jira: { projectKey: 'ABC' } }), adapter)).toBe(renderWorkflow(config, adapter));
-    expect(renderWorkflow(mk({ jira: { ...JIRA.jira, tickets: false } }), adapter)).toBe(renderWorkflow(config, adapter));
+  it('projectKey alone adds only the Jira id check before the first spec run', () => {
+    const check = /(\n +# jira\.projectKey:[^\n]*)?\n +if \[ "\$STAGE" = draft-spec \] && \[ -n "\$ISSUE" \] && \[ -z "\$SPEC_AT" \]; then\n[^\n]*ticket jira-id[^\n]*\n[^\n]*NOID[^\n]*\n +fi/;
+    for (const jira of [{ projectKey: 'ABC' }, { ...JIRA.jira, tickets: false }]) {
+      const w = renderWorkflow(mk({ jira }), adapter);
+      expect(w).toMatch(check);
+      expect(w.replace(check, '')).toBe(renderWorkflow(config, adapter));
+    }
   });
 
   it('only a dispatched key of the configured project may create the branch', () => {

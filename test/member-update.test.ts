@@ -9,7 +9,7 @@ import { fullRunner, type FullRunner } from '../src/cli/runner.js';
 import { installFactory } from '../src/install/install.js';
 import { memberMain } from '../src/member/main.js';
 import type { Preview } from '../src/member/preview.js';
-import { signIn } from '../src/member/propose.js';
+import { needWorkflowScope, signIn, WORKFLOW_ADVICE } from '../src/member/propose.js';
 import { whatIsNew } from '../src/member/update.js';
 import { FACTORY_VERSION } from '../src/version.js';
 import { freshRegistry } from './helpers/fresh-fixture.js';
@@ -1117,5 +1117,17 @@ describe('factory update --preview and --expect', () => {
       expect(r.asked).toEqual([]);
     }
     expect(s.calls()).not.toContain('release download');
+  });
+});
+
+describe('needWorkflowScope', () => {
+  const answering = (header: string) => async () => ({ stdout: `HTTP/2.0 200 OK\r\n${header}Date: now\r\n\r\n{}`, stderr: '', exitCode: 0 });
+
+  it('lets the push tell when the list of scopes is empty or not there', async () => {
+    for (const header of ['X-Oauth-Scopes: \r\n', 'X-Oauth-Scopes:\r\n', '']) await expect(needWorkflowScope(answering(header))).resolves.toBeUndefined();
+  });
+
+  it('refuses a list of scopes without workflow', async () => {
+    await expect(needWorkflowScope(answering('X-Oauth-Scopes: repo, read:org\r\n'))).rejects.toThrow(WORKFLOW_ADVICE);
   });
 });

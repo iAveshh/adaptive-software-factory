@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { checkDocument, criteriaCount, docOpts, missingCriteria, specTitle, SPEC_HEADINGS, PR_HEADINGS } from '../src/evidence/document.js';
+import { checkDocument, hasJiraId, criteriaCount, docOpts, missingCriteria, specTitle, SPEC_HEADINGS, PR_HEADINGS } from '../src/evidence/document.js';
 import { GOOD_PR, GOOD_SPEC } from './helpers/docs.js';
 
 const build = (title: string, headings: readonly string[], bodies: Record<string, string> = {}): string =>
@@ -155,5 +155,26 @@ describe('acceptance criteria and their lines in pr.md (docStandard 2)', () => {
   });
   it('prose criteria ask for nothing', () => {
     expect(missingCriteria(GOOD_SPEC, GOOD_PR)).toEqual([]);
+  });
+});
+
+describe('hasJiraId (the ticket text, before an agent runs)', () => {
+  it('finds an id of the project as free text writes it', () => {
+    for (const t of ['KAN-5', 'KAN-5: add', 'Fixes KAN-5.', '(KAN-12)', '**KAN-5**', 'https://x.atlassian.net/browse/KAN-5', '### Jira ticket\n\nKAN-5']) expect(hasJiraId(t, 'KAN'), t).toBe(true);
+  });
+  it('is lenient about underscores, a branch name and lower case, which the agent can read an id from', () => {
+    for (const t of ['_KAN-5_', '__KAN-5__', 'KAN-5-add-login', 'feature/KAN-5-login', 'kan-5']) expect(hasJiraId(t, 'KAN'), t).toBe(true);
+  });
+  it('an id inside an HTML comment (an issue template) does not count', () => {
+    for (const t of ['<!-- e.g. KAN-123 -->', '### Jira ticket\n<!--\ne.g. KAN-123\n-->\nnone']) expect(hasJiraId(t, 'KAN'), t).toBe(false);
+    expect(hasJiraId('<!-- e.g. KAN-123 -->\nKAN-5\n<!-- end -->', 'KAN')).toBe(true);
+  });
+  it('the spec title stays strict', () => {
+    for (const id of ['_ABC-5_', '__ABC-5__', 'ABC-5-add-login', 'feature/ABC-5-login', 'abc-5']) {
+      expect(checkDocument('spec', goodSpec.replace(/^# .*$/m, `# Add a thing ${id}`), { jiraKey: 'ABC' }), id).toContain('spec title needs a Jira id like ABC-123');
+    }
+  });
+  it('not another project, a placeholder, a part of a word or a number with a leading zero', () => {
+    for (const t of ['', 'ABC-5', 'KAN-<number>', 'KAN-', 'KAN-0', 'KAN-05', 'XKAN-5', 'KAN-5x', 'the KAN board, 5']) expect(hasJiraId(t, 'KAN'), t).toBe(false);
   });
 });

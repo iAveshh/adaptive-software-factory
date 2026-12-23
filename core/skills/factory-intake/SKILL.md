@@ -70,7 +70,7 @@ A ticket made from the factory's form arrives as `### <label>` sections; `_No re
 
 ## Jira ticket id
 
-Read `factory.yaml` (it is the default-branch copy) for `jira.projectKey`. If it is set, the spec title line must contain a Jira id `<KEY>-<number>` (for example `ABC-123`) taken from the ticket's "Jira ticket" field or text, and `evidence write` refuses a spec without one. If the ticket has no valid id, do not invent one: write the problem as the output of the run, comment on the issue asking for it, and end the run. In a local run, do not comment (no gh); state the missing id in your final output instead. If `jira` is not set, the title has no id.
+Read `factory.yaml` (it is the default-branch copy) for `jira.projectKey`. If it is set, the spec title line must contain a Jira id `<KEY>-<number>` (for example `ABC-123`) taken from the ticket's "Jira ticket" field or text, and `evidence write` refuses a spec without one. The factory checks for an id before this run and stops a ticket without one. If you still find no valid id, do not invent one: state the missing id in your final output and end the run (do not comment). If `jira` is not set, the title has no id.
 
 ## Rules
 

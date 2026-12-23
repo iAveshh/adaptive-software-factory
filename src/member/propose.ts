@@ -59,9 +59,10 @@ export async function cloneDefault(p: Project, run: FullRunner, host: string = G
 /** Fails with one plain line when the login is known not to have the `workflow` permission. */
 export async function needWorkflowScope(run: FullRunner): Promise<void> {
   const { stdout, exitCode } = await run('gh', ['api', '-i', 'user']);
-  // Only the classic tokens say what they may; for any other kind the push tells.
+  // Only the classic tokens list what they may. A GitHub App user token sends the header with nothing in it, which says
+  // nothing either, like no header: for those the push tells.
   const scopes = exitCode === 0 ? /^x-oauth-scopes:(.*)$/im.exec(stdout.split(/\r?\n\r?\n/)[0]!)?.[1] : undefined;
-  if (scopes !== undefined && !scopes.split(',').some((s) => s.trim() === 'workflow')) throw new ProjectError(WORKFLOW_ADVICE);
+  if (scopes?.trim() && !scopes.split(',').some((s) => s.trim() === 'workflow')) throw new ProjectError(WORKFLOW_ADVICE);
 }
 
 /** The open pull request of this branch, if there is one. */

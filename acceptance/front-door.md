@@ -1,11 +1,11 @@
 # Front door: rows on real GitHub
 
-Batch 1 (the foundation), plan `docs/superpowers/plans/2026-12-21-front-door-foundation.md`. **None of these rows has been run yet.** They run on the trial repository after factory PR 28 is merged; the owner said cost is no concern (2026-12-21).
+Batch 1 (the foundation), plan `docs/superpowers/plans/2026-12-21-front-door-foundation.md`. They run on the trial repository; the owner said cost is no concern (2026-12-21).
 
 | Row | What | Passes when | Seen |
 |---|---|---|---|
 | FD1 | Re-install the trial with only `--target` | owner and pins unchanged, the pull request holds only the new version | not run |
-| FD2 | A change after its spec, then `agents[0].model` changed by one line on the default branch, no re-install | the next run uses the new model, and `cost.json` names both | not run |
+| FD2 | A change after its spec, then `agents[0].model` changed by one line on the default branch, no re-install | the next run uses the new model, and `cost.json` names both | passed 2026-12-23 with the licence: spec on Sonnet 5.6, then trial PR 145 (one line), plan, build and review on Opus 5.6; `cost.json` names both (trial PR 144). Not run with the API key |
 | FD3 | A ticket to merge with the API key | done, each run in `cost.json` has a stage and a model | not run |
 | FD4 | The same with the licence, in CI (`claude-licence`) and in a local run | done, the local run keeps the CI entries | not run |
 | FD5 | `auth` changed without a re-install | the run stops before the agent and says to re-install | not run |
@@ -22,14 +22,14 @@ Batch 2 (releases and `factory check`), plan `docs/superpowers/plans/2026-12-22-
 | FC4 | On Windows (the owner's computer) | install and check work in PowerShell | not run |
 | FC5 | The release check with a tag that does not match the version (in a scratch repository, because the tag rule keeps tags) | no release appears, and the log shows the version message, not another stop | not run |
 
-Batch 3 (`factory update` and `factory settings set`), plan `docs/superpowers/plans/2026-12-22-front-door-update-and-set.md`, Task 5. **None of these rows has been run yet.**
+Batch 3 (`factory update` and `factory settings set`), plan `docs/superpowers/plans/2026-12-22-front-door-update-and-set.md`, Task 5.
 
 | Row | What | Passes when | Seen |
 |---|---|---|---|
-| FU1 | `settings set model <other>` and merge | the next CI run uses it (`cost.json`), no other file changed | not run |
-| FU2 | `settings set` of a setting that is in the workflow | one pull request with the workflow; a run after the merge is not stopped | not run |
-| FU3 | a 1.1.0 project updated with the 1.2.0 package, then to 1.2.1 with the 1.2.0 package | one pull request each, the second after download and attestation; a run after each merge works | not run |
-| FU4 | `update --open-changes` with one open change | the branch is updated by the member's login, its run starts and is verified again | not run |
+| FU1 | `settings set model <other>` and merge | the next CI run uses it (`cost.json`), no other file changed | passed 2026-12-23 with `agents[0].model`, which is the setting that counts there (trial PR 145) |
+| FU2 | `settings set` of a setting that is in the workflow | one pull request with the workflow; a run after the merge is not stopped | passed 2026-12-23: `agents[0].auth` changed `factory.yaml`, the workflow and the manifest in one pull request (trial PR 142); the next run accepted the new workflow (run 51256713831) |
+| FU3 | a 1.1.0 project updated with the 1.2.0 package, then to 1.2.1 with the 1.2.0 package | one pull request each, the second after download and attestation; a run after each merge works | in part, 2026-12-23: 1.3.0 to 1.4.0 with a 1.4.0 test build (trial PR 146, four files); the runs after it work. The download with its attestation needs a first release |
+| FU4 | `update --open-changes` with one open change | the branch is updated by the member's login, its run starts and is verified again | in part, 2026-12-23: the branch of trial PR 144 was updated by the member's login while it waited for its plan approval, and its run was green (51272862166); two deployed changes were left out. A verified change was updated through the same GitHub call, not by the command, because the workflow files had not changed |
 | FU5 | a login without the `workflow` permission | stops before anything is pushed, with the right advice | not run |
 | FU6 | FU2 and FU3 on Windows (the owner's computer) | the same | not run |
 
@@ -53,3 +53,14 @@ Not a pass of any row: nothing was pushed or changed, and Claude's limited login
 - `settings set --dry-run`: `model` changes one line of `factory.yaml` and warns that `agents[0].model` and `localModel` win; `agents[0].auth` changes `factory.yaml`, the workflow and the manifest together.
 - `update --dry-run` with the 1.3.0 package: only `factory.mjs` and the manifest change.
 - `setup --dry-run` (1.3.0): finds the installed factory, proposes no change, and lists 5 things it could not read.
+
+## Real runs on the trial repository, 2026-12-23
+
+The owner allowed them with the Claude licence, on the trial repository only. The API key rows wait for credit. One ticket (trial issue 143, a checksum endpoint) went from start to merge (trial PR 144, 5.75 USD in `cost.json`) while the model and the factory version of its project were changed. The five trial pull requests were merged with the owner's admin login and without an approving review; the required `test` check was green on each.
+
+Two faults were seen, and both are repaired (factory PR 47):
+
+- A login that GitHub lists no permissions for was refused by `settings set`, though it can push workflow files. So row FU5 is not proven by that stop.
+- With Jira on, a ticket without a Jira id cost an agent run, and the stop did not say why. The repaired check was seen on real GitHub (trial issue 148, run 51278346088): it stopped before the agent, named the id and said how to start again.
+
+Also seen: a verified change waits for the project's own CI, which GitHub does not start for the factory's pushes. A person has to push to the branch or reopen the pull request, as the comment there says.

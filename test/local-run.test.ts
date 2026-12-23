@@ -2175,3 +2175,28 @@ describe('the texts of the stages a local run cannot run', () => {
     }
   });
 });
+
+describe('factory run: jira.projectKey and a ticket without a Jira id', () => {
+  const KAN = (y: string): string => `${y}jira:\n  projectKey: KAN\n`;
+
+  it('stops with one line before any label or agent, without the ticket text', async () => {
+    const s = scenario('jiraid-none', 'true', { yaml: KAN });
+    const gh = fakeGh({ body: 'SECRET-WORDS' });
+    const r = await run(s, {}, gh);
+    expect(r.code).toBe(1);
+    expect(r.err).toBe('this project needs a Jira id on every ticket, and issue #1 has none: add KAN-<number> to the text of the issue, then run again; nothing was run\n');
+    expect(s.ran()).toBe(false);
+    expect(gh.calls.filter((c) => c.startsWith('addLabel'))).toEqual([]);
+  }, 60_000);
+
+  it('an id in the ticket text lets the agent run, also when only the title and description could be read', async () => {
+    const s = scenario('jiraid-some', 'true', { yaml: KAN });
+    await run(s, {}, fakeGh({ body: 'For KAN-5.' }));
+    expect(s.ran()).toBe(true);
+    const u = scenario('jiraid-fallback', 'true', { yaml: KAN });
+    const gh = fakeGh({ ticketFails: true });
+    gh.issueText = async () => ({ title: 'KAN-6 add a thing', body: 'x', author: 'alice' });
+    await run(u, {}, gh);
+    expect(u.ran()).toBe(true);
+  }, 120_000);
+});
