@@ -436,13 +436,14 @@ export async function changeSettings(argv: string[], unset: boolean, d: Deps, no
     const shownNames = pl.changes.map(safeName);
     const id = createHash('sha256').update(JSON.stringify([p.sha, pl.changes.map((c) => [c.name, c.typed ?? null])])).digest('hex').slice(0, 8);
     const branch = `factory-settings/${slug(names)}-${id}`;
-    if (!a.dryRun) {
+    // A preview too: with the pull request open there is nothing to ask the member for.
+    if (!a.dryRun || a.preview) {
       const pull = await openPull(p, branch, d.run);
       if (pull !== undefined) {
         say(`Pull request #${pull.number} is already open for this change: ${pull.url}`);
         return 0;
       }
-      if (pl.render) await needWorkflowScope(d.run);
+      if (pl.render && !a.dryRun) await needWorkflowScope(d.run);
     }
     const c = await cloneDefault(p, d.run, d.host);
     try {

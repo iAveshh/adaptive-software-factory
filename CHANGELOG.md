@@ -10,7 +10,7 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 ### Needs your attention
 
-- A project on an older version keeps working. `factory update` moves it to 1.4.0 with a pull request. The assistant previews a change only when the project has your version.
+- A project on an older version keeps working. `factory update` moves it to 1.4.0 with a pull request. The assistant previews a settings change only when the project has your version.
 - If you have an older package: it has no assistant. Install 1.4.0 once, `npm install -g https://github.com/iAveshh/adaptive-software-factory/releases/download/v1.4.0/factory-1.4.0.tgz`.
 - The assistant can read the files of your project, except common secret files. A key in an ordinary source file can be read.
 - Go on with a conversation by running `factory` again: `claude --resume` opens it without the assistant's limits. "Yes" to Claude Code's trust question also holds for plain `claude` in that folder.

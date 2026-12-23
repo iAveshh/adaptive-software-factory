@@ -28,7 +28,7 @@ Ask in your own words, for example:
 - "why is change 31 stuck?"
 - "use Sonnet 5.6 for reviews"
 
-**It can** run `factory check`, show the settings and the open changes, preview a settings change or an update, and open the pull request of a preview. It opens one only after a question that names the change. Read that line before you say yes: `LOWERS A PROTECTION:` at its start means what it says. A person merges the pull request.
+**It can** run `factory check`, show the settings and the open changes, preview a settings change or an update, and open the pull request of a preview. It opens one only after a question that names the change. Read that line before you say yes. `CAN LOWER A PROTECTION:` at its start marks every change with a setting that is not known to be harmless, also one that makes a protection stronger. A person merges the pull request.
 
 **It cannot** approve, merge, comment, set a label, enter a secret or change a GitHub setting. It has no shell, no `gh`, no file writing and no web access. It does not run `setup`, `update --open-changes` or `run`; it tells you the command.
 
@@ -37,6 +37,9 @@ Ask in your own words, for example:
 - To go on with a longer conversation, run `factory` again. Do not use `claude --resume`, which Claude Code prints when it ends: it opens the conversation without the assistant's limits.
 - Claude Code asks whether you trust the folder. "Yes" also holds for plain `claude` in that folder.
 - Your own Claude Code settings are not loaded. `factory --model <model>` picks the model; without it, Claude Code's default is used.
+- So a sign-in helper (`apiKeyHelper`) in your own settings is not used: Claude Code then says "Not logged in". The commands still work.
+- "Don't ask again" on the question writes a rule to `.claude/settings.local.json` in the project, and the assistant still asks the next time.
+- On Windows, an install of Claude Code that has only `claude.cmd` is refused: use Claude Code's own installer.
 - On Windows, a preview that is stopped because it takes too long can leave a temporary clone in your temporary folder.
 - Without Claude Code, the commands work the same.
 

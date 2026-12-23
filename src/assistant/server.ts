@@ -99,7 +99,7 @@ function changeLine(p: Preview): string {
   };
   const changes = p.changes.map((c) => `${shown(c.name)}: ${shown(c.old)} -> ${shown(c.new)}`).join('; ');
   const also = p.reach.length > 0 ? ` (also changes the model of ${p.reach.map(shown).join(' and ')})` : '';
-  return `${p.lowers.length > 0 ? 'LOWERS A PROTECTION: ' : ''}${p.repo}: ${changes}${also}${cut ? ' (a value is cut here: read the preview)' : ''}`;
+  return `${p.lowers.length > 0 ? 'CAN LOWER A PROTECTION: ' : ''}${p.repo}: ${changes}${also}${cut ? ' (a value is cut here: read the preview)' : ''}`;
 }
 
 /** A preview that can still be opened: the command without its mode, and the words after `--`. */

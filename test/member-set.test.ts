@@ -93,6 +93,9 @@ interface Scene {
 }
 
 /** The template, changed by `edit`, as the default branch of the stand-in GitHub, and a member's checkout of it. */
+/** A version newer than this one, so that a new version never breaks these tests. */
+const NEWER = `${FACTORY_VERSION.split('.')[0]}.${Number(FACTORY_VERSION.split('.')[1]) + 1}.0`;
+
 function scene(edit: (dir: string) => void = () => {}, branch = 'main'): Scene {
   const dir = mkdtempSync(join(root, 's-'));
   const work = join(dir, 'work');
@@ -926,8 +929,8 @@ describe('factory settings set in a project of another factory', () => {
   });
 
   it('gets the release of a newer project', async () => {
-    const s = scene(as('1.5.0'));
-    refused(s, await factory(s, ['set', 'model', 'claude-sonnet-5-6']), 1, /^getting factory 1\.5\.0: .*\n.*\n$/);
+    const s = scene(as(NEWER));
+    refused(s, await factory(s, ['set', 'model', 'claude-sonnet-5-6']), 1, new RegExp(`^getting factory ${NEWER.replaceAll('.', '\\.')}: .*\\n.*\\n$`));
     expect(s.calls()).toContain('attestation verify --help');
   });
 
@@ -1136,6 +1139,16 @@ describe('factory settings set --preview and --expect', () => {
     expect(r).toMatchObject({ code: 0, out: 'Pull request #12 is already open for this change: https://github.com/o/r/pull/12\n' });
   });
 
+  it('--preview with the pull request open already says so and prints no preview; --dry-run does not ask', async () => {
+    const s = scene();
+    s.mode({ pulls: [{ number: 12, html_url: 'https://github.com/o/r/pull/12' }] });
+    const r = await factory(s, ['set', 'model', 'claude-sonnet-5-6', '--preview']);
+    expect(r).toMatchObject({ code: 0, out: 'Pull request #12 is already open for this change: https://github.com/o/r/pull/12\n', err: '' });
+    const dry = await factory(s, ['set', 'model', 'claude-sonnet-5-6', '--dry-run']);
+    expect(dry.out).toMatch(/--dry-run: nothing was pushed, and no pull request was opened\n$/);
+    expect(s.branches()).toEqual(['main']);
+  });
+
   it('with nothing to change there is no preview line', async () => {
     const s = scene((d) => append('factory.yaml', 'model: claude-sonnet-5-6\n')(d));
     const r = await factory(s, ['set', 'model', 'claude-sonnet-5-6', '--preview']);
@@ -1156,11 +1169,11 @@ describe('factory settings set --preview and --expect', () => {
 
   it.each(['', '1'])('a project that another release serves stops before any download (FACTORY_HANDED_OVER=%j)', async (handed) => {
     const path = (d: string): string => join(d, MANIFEST);
-    const s = scene((d) => writeFileSync(path(d), JSON.stringify({ ...JSON.parse(readFileSync(path(d), 'utf8')), factoryVersion: '1.9.0', cliSha256: 'f'.repeat(64) })));
+    const s = scene((d) => writeFileSync(path(d), JSON.stringify({ ...JSON.parse(readFileSync(path(d), 'utf8')), factoryVersion: NEWER, cliSha256: 'f'.repeat(64) })));
     process.env['FACTORY_HANDED_OVER'] = handed;
     for (const option of [['--preview'], ['--expect', 'a'.repeat(64)]]) {
       const r = await factory(s, ['set', 'model', 'claude-sonnet-5-6', ...option]);
-      refused(s, r, 1, new RegExp(`^this project has factory 1\\.9\\.0, yours is ${FACTORY_VERSION.replaceAll('.', '\\.')}: run factory update first\\n$`));
+      refused(s, r, 1, new RegExp(`^this project has factory ${NEWER.replaceAll('.', '\\.')}, yours is ${FACTORY_VERSION.replaceAll('.', '\\.')}: run factory update first\\n$`));
     }
     expect(s.calls()).not.toMatch(/release|attestation/);
   });

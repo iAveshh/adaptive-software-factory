@@ -1081,6 +1081,16 @@ describe('factory update --preview and --expect', () => {
     expect(s.branches()).toEqual(['main']);
   });
 
+  it('--preview with the pull request open already says so and prints no preview; --dry-run does not ask', async () => {
+    const s = scene(older('1.1.0'));
+    s.mode({ pulls: [{ number: 9, html_url: 'https://github.com/o/r/pull/9' }] });
+    const r = await update(s, ['--preview']);
+    expect(r).toMatchObject({ code: 0, out: `Pull request #9 is already open for factory ${FACTORY_VERSION}: https://github.com/o/r/pull/9\nMerge it, or close it and delete its branch to start again.\n` });
+    const dry = await update(s, ['--dry-run']);
+    expect(dry.out).toContain('--dry-run: nothing was pushed, and no pull request was opened\n');
+    expect(s.branches()).toEqual(['main']);
+  });
+
   it('with nothing to update there is no preview line', async () => {
     const r = await update(scene(), ['--preview']);
     expect(r.code, r.err).toBe(0);

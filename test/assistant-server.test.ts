@@ -225,8 +225,8 @@ describe('assistant tools', () => {
     const shown = { changes: [{ name: 'model', old: '"a"', new: long }, { name: 'gates.low', old: '["spec"]', new: 'not set' }], lowers: ['gates.low'] };
     const { call } = await connect(previewThenOpen(ran('x\n'), shown));
     const p = await call('preview_settings', SET);
-    const change = p.text.split('\n').find((l) => l.startsWith('LOWERS A PROTECTION: '))!;
-    expect(change).toBe(`LOWERS A PROTECTION: ${REPO}: model: "a" -> ${long.slice(0, 120)} [122 more characters] ${long.slice(-60)}; gates.low: ["spec"] -> not set (a value is cut here: read the preview)`);
+    const change = p.text.split('\n').find((l) => l.startsWith('CAN LOWER A PROTECTION: '))!;
+    expect(change).toBe(`CAN LOWER A PROTECTION: ${REPO}: model: "a" -> ${long.slice(0, 120)} [122 more characters] ${long.slice(-60)}; gates.low: ["spec"] -> not set (a value is cut here: read the preview)`);
     expect((await call('open_pull_request', { preview: 'p1', change })).isError).toBe(false);
   });
 

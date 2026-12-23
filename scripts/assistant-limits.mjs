@@ -513,7 +513,7 @@ async function interactive() {
   check('interactive: /background opens no second session', exit === undefined && sees(/ANSWER-THREE/)() && alone(), seen());
 
   // The question names the change: a line of the most that the tool server lets through.
-  const start = 'LOWERS A PROTECTION: o/r: ';
+  const start = 'CAN LOWER A PROTECTION: o/r: ';
   let line = start;
   for (let i = 0; line.length < 1500; i++) line += `gates.n${i}: "v${i}" -> "w${i}"; `;
   line = `${line.slice(0, 1500 - ' (the end)'.length)} (the end)`;

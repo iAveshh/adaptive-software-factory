@@ -357,13 +357,14 @@ export async function update(argv: string[], cwd: string, run: FullRunner, deps:
     }
     // Before any download: a program that shows previews could not answer the question below.
     if (target !== FACTORY_VERSION && (o.preview || o.expect !== undefined)) throw new ProjectError(`factory ${target} does this update: run \`factory update\` yourself`);
-    if (!o.dryRun) {
+    // A preview too: with the pull request open there is nothing to ask the member for.
+    if (!o.dryRun || o.preview) {
       const pull = await openPull(p, `factory-update/${target}`, run);
       if (pull !== undefined) {
         openAlready(pull, target);
         return 0;
       }
-      await needWorkflowScope(run);
+      if (!o.dryRun) await needWorkflowScope(run);
     }
     if (target !== FACTORY_VERSION) {
       announce(p.repo, from, target, await notesBetween(from, target, run));
