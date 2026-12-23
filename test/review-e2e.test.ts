@@ -37,10 +37,10 @@ describe('startApp', () => {
   it('the app under review gets the local-resource variables the list names, and no token', async () => {
     const fetchImpl: FetchFn = async () => { throw new Error('refused'); };
     const out = join(dir, 'app-env.txt');
-    const env = { ...process.env, FACTORY_ENV_NAMES: 'FACTORY_DB_URL', FACTORY_DB_URL: 'postgres://x', GH_TOKEN: 'ghs_tok' };
+    const env = { ...process.env, ZFORGE_ENV_NAMES: 'ZFORGE_DB_URL', ZFORGE_DB_URL: 'postgres://x', GH_TOKEN: 'ghs_tok' };
     await startApp({ cmd: `env > ${out}; exit 1`, ready: 'http://127.0.0.1:9/', timeoutMs: 2000, cwd: dir, env, fetchImpl, pollMs: 20 });
     const seen = readFileSync(out, 'utf8');
-    expect(seen).toContain('FACTORY_DB_URL=postgres://x');
+    expect(seen).toContain('ZFORGE_DB_URL=postgres://x');
     expect(seen).not.toContain('GH_TOKEN');
   });
 
@@ -132,7 +132,7 @@ describe('installDeps', () => {
     expect(existsSync(join(dir, 'installed'))).toBe(true);
   });
   it('a failure is one high finding with the scrubbed output; a timeout fails too', async () => {
-    const f = await installDeps({ cmd: 'echo token=SEEDED-SECRET-VALUE; factory-missing-tool', cwd: dir, env: { ...process.env, MY_SECRET: 'SEEDED-SECRET-VALUE' } });
+    const f = await installDeps({ cmd: 'echo token=SEEDED-SECRET-VALUE; zforge-missing-tool', cwd: dir, env: { ...process.env, MY_SECRET: 'SEEDED-SECRET-VALUE' } });
     expect(f).toMatchObject({ id: 'e2e-install-failed', severity: 'high', title: 'The dependency install failed', status: 'open' });
     expect(f!.body).toContain('not found');
     expect(f!.body).not.toContain('SEEDED-SECRET-VALUE');
@@ -215,14 +215,14 @@ console.log(r.exitCode, r.output);`;
   });
 });
 
-describe('factory review e2e (CLI)', () => {
+describe('zforge review e2e (CLI)', () => {
   const CLI = join(process.cwd(), 'src/cli.ts');
-  const FIXTURE = join(process.cwd(), 'test/fixtures/factory.valid.yaml');
+  const FIXTURE = join(process.cwd(), 'test/fixtures/zforge.valid.yaml');
   const cli = (args: string[]) => {
     const r = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), CLI, 'review', 'e2e', ...args], { cwd: dir, encoding: 'utf8', env: { ...process.env, CI: '' } });
     return { code: r.status, out: r.stdout, err: r.stderr };
   };
-  const yaml = (e2e: string) => writeFileSync(join(dir, 'factory.yaml'), `${withoutAiOff(readFileSync(FIXTURE, 'utf8'))}aiReview:\n  enabled: true\n  e2e:\n${e2e}`);
+  const yaml = (e2e: string) => writeFileSync(join(dir, 'zforge.yaml'), `${withoutAiOff(readFileSync(FIXTURE, 'utf8'))}aiReview:\n  enabled: true\n  e2e:\n${e2e}`);
 
   it('start: an app that is not ready in time leaves the one high finding and no pid (exit 0)', () => {
     yaml('    start: "sleep 30"\n    ready: "http://127.0.0.1:1/"\n    readyTimeoutSeconds: 1\n');
@@ -234,11 +234,11 @@ describe('factory review e2e (CLI)', () => {
     expect(lines[lines.length - 1]).toBe('app-started=no');
     const line = lines.find((l) => l.startsWith('start-finding='))!;
     expect(JSON.parse(line.slice('start-finding='.length))).toMatchObject([{ severity: 'high' }]);
-    const f = JSON.parse(readFileSync(join(dir, 'factory-work/review/e2e-start-findings.json'), 'utf8')) as { severity: string; title: string }[];
+    const f = JSON.parse(readFileSync(join(dir, 'zforge-work/review/e2e-start-findings.json'), 'utf8')) as { severity: string; title: string }[];
     expect(f).toHaveLength(1);
     expect(f[0]).toMatchObject({ severity: 'high' });
     expect(f[0]!.title).toContain('the app did not start');
-    expect(existsSync(join(dir, 'factory-work/e2e/app.pid'))).toBe(false);
+    expect(existsSync(join(dir, 'zforge-work/e2e/app.pid'))).toBe(false);
   }, 30_000);
 
   it('stop: without a pid file there is nothing to stop; with one the process group is killed and the file removed', async () => {
@@ -248,14 +248,14 @@ describe('factory review e2e (CLI)', () => {
     expect(none.out).toContain('no app to stop');
     const child = spawn('sleep', ['60'], { detached: true, stdio: 'ignore' });
     child.unref();
-    mkdirSync(join(dir, 'factory-work/e2e'), { recursive: true });
-    writeFileSync(join(dir, 'factory-work/e2e/app.pid'), `${child.pid}\n`);
+    mkdirSync(join(dir, 'zforge-work/e2e'), { recursive: true });
+    writeFileSync(join(dir, 'zforge-work/e2e/app.pid'), `${child.pid}\n`);
     const r = cli(['stop']);
     expect(r.code, r.err).toBe(0);
     expect(r.out).toContain('app stopped');
     await waitFor(() => !alive(child.pid!));
     expect(alive(child.pid!)).toBe(false);
-    expect(existsSync(join(dir, 'factory-work/e2e/app.pid'))).toBe(false);
+    expect(existsSync(join(dir, 'zforge-work/e2e/app.pid'))).toBe(false);
   }, 30_000);
 
   it('command: the output and exit code go to command.txt; a failing command is data (exit 0)', () => {
@@ -263,7 +263,7 @@ describe('factory review e2e (CLI)', () => {
     const r = cli(['command']);
     expect(r.code, r.err).toBe(0);
     expect(r.out).toContain('e2e command exited 3');
-    const txt = readFileSync(join(dir, 'factory-work/e2e/command.txt'), 'utf8');
+    const txt = readFileSync(join(dir, 'zforge-work/e2e/command.txt'), 'utf8');
     expect(txt).toContain('$ echo checked; exit 3');
     expect(txt).toContain('checked');
     expect(txt).toContain('[exit 3]');
@@ -272,7 +272,7 @@ describe('factory review e2e (CLI)', () => {
   it('refuses a ready URL that is not local, and runs nothing without aiReview.e2e', () => {
     yaml('    start: "sleep 30"\n    ready: "http://example.com/"\n');
     expect(cli(['start']).code).toBe(2);
-    writeFileSync(join(dir, 'factory.yaml'), readFileSync(FIXTURE, 'utf8'));
+    writeFileSync(join(dir, 'zforge.yaml'), readFileSync(FIXTURE, 'utf8'));
     expect(cli(['command']).code).toBe(2);
   }, 30_000);
 });

@@ -34,7 +34,7 @@ describe('jira client', () => {
   it('reads an issue with its parent, links, people and status', async () => {
     const { c } = mk({ 'GET /issue/ABC-2': { status: 200, body: jiraIssueBody({ key: 'ABC-2', parent: 'ABC-1', assignee: 'acc-1', reporter: 'acc-2', links: [{ type: 'Blocks', key: 'ABC-3', category: 'done' }], description: { type: 'doc', content: [] } }) } });
     const i = await c.issue('ABC-2');
-    expect(i).toMatchObject({ key: 'ABC-2', projectKey: 'ABC', parent: { key: 'ABC-1' }, labels: ['factory'], statusCategory: 'new', assignee: { accountId: 'acc-1' }, reporter: { accountId: 'acc-2' } });
+    expect(i).toMatchObject({ key: 'ABC-2', projectKey: 'ABC', parent: { key: 'ABC-1' }, labels: ['zforge'], statusCategory: 'new', assignee: { accountId: 'acc-1' }, reporter: { accountId: 'acc-2' } });
     expect(i.inward).toEqual([{ type: 'Blocks', key: 'ABC-3', statusCategory: 'done' }]);
   });
 
@@ -50,8 +50,8 @@ describe('jira client', () => {
   });
 
   it('tries three times on 5xx and lost connections, then says unreachable', async () => {
-    const ok = mk({ 'GET /myself': [{ status: 502 }, { throws: 'socket hang up' }, { status: 200, body: { accountId: 'me', displayName: 'Factory' } }] });
-    expect(await ok.c.myself()).toEqual({ accountId: 'me', displayName: 'Factory' });
+    const ok = mk({ 'GET /myself': [{ status: 502 }, { throws: 'socket hang up' }, { status: 200, body: { accountId: 'me', displayName: 'Zforge' } }] });
+    expect(await ok.c.myself()).toEqual({ accountId: 'me', displayName: 'Zforge' });
     expect(ok.calls).toHaveLength(3);
     const bad = mk({ 'GET /myself': { status: 503 } });
     const e = await err(bad.c.myself());
@@ -110,8 +110,8 @@ describe('jira client', () => {
     });
     expect(await r.c.comments('ABC-1')).toEqual([{ id: '10', author: { accountId: 'acc-1', displayName: 'A' }, body: { type: 'doc' }, created: 't' }]);
     expect(await r.c.children('ABC-1')).toEqual([{ key: 'ABC-2', summary: 'part', statusCategory: 'done' }]);
-    await r.c.addComment('ABC-1', 'Factory: started.\n\nRun: https://x.example');
-    expect(r.calls[2]!.body).toEqual({ body: textToAdf('Factory: started.\n\nRun: https://x.example') });
+    await r.c.addComment('ABC-1', 'Zforge: started.\n\nRun: https://x.example');
+    expect(r.calls[2]!.body).toEqual({ body: textToAdf('Zforge: started.\n\nRun: https://x.example') });
     await r.c.addRemoteLink('ABC-1', 'https://github.com/o/r/pull/3', 'PR 3');
     expect(r.calls[3]!.body).toEqual({ globalId: 'https://github.com/o/r/pull/3', object: { url: 'https://github.com/o/r/pull/3', title: 'PR 3' } });
     expect((await err(r.c.addRemoteLink('ABC-1', 'javascript:alert(1)', 'x'))).kind).toBe('bad-key');

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'yaml';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { installFactory } from '../src/install/install.js';
+import { installZforge } from '../src/install/install.js';
 import { SETTINGS } from '../src/settings/catalog.js';
 import { catalogEntry, getSetting, readValue, segmentsOf, setSetting, unsetSetting } from '../src/settings/edit.js';
 import { freshRegistry } from './helpers/fresh-fixture.js';
@@ -60,9 +60,9 @@ describe('setSetting', () => {
   it('every setting with an example can be set in the file the installer writes', () => {
     const root = mkdtempSync(join(tmpdir(), 'edit-'));
     try {
-      writeFileSync(join(root, 'factory.mjs'), 'x');
-      installFactory({ target: root, harness: 'claude-code', client: 'c', cliPath: join(root, 'factory.mjs'), registryPath: freshRegistry(root) });
-      const file = readFileSync(join(root, 'factory.yaml'), 'utf8');
+      writeFileSync(join(root, 'zforge.mjs'), 'x');
+      installZforge({ target: root, harness: 'claude-code', client: 'c', cliPath: join(root, 'zforge.mjs'), registryPath: freshRegistry(root) });
+      const file = readFileSync(join(root, 'zforge.yaml'), 'utf8');
       let tried = 0;
       for (const s of SETTINGS) {
         if (s.example === undefined || s.path.includes('<input>')) continue;

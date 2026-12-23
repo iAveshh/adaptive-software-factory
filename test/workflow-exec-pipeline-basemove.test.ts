@@ -3,11 +3,11 @@ import { EV, ISSUE, LABELED, localPush, pipeline, sh, toLocalBuild, usePipelineB
 
 usePipelineBundle();
 
-describe('default branch moved ahead of the factory branch', { timeout: 600_000 }, () => {
+describe('default branch moved ahead of zforge branch', { timeout: 600_000 }, () => {
   // Seen on a real trial run: BASE_SHA (the default branch tip) was not an ancestor of the pushed tip (no merge of
-  // the default branch had happened), so it was missing from the fresh repo that holds only factory/<id>;
+  // the default branch had happened), so it was missing from the fresh repo that holds only zforge/<id>;
   // branch_has_code's three-dot diff failed and a build that pushed code was not counted as built.
-  it('a build that pushed code is counted when the default branch got a commit after factory/<id> was created', () => {
+  it('a build that pushed code is counted when the default branch got a commit after zforge/<id> was created', () => {
     const p = pipeline('basemove');
     toLocalBuild(p);
     sh(p.dir, `git clone -q "${p.origin}" mover && cd mover && git config user.email h@h && git config user.name human && echo moved > moved.txt && git add moved.txt && git commit -qm "main moved" && git push -q origin main`);
@@ -22,7 +22,7 @@ describe('default branch moved ahead of the factory branch', { timeout: 600_000 
   // The CI path (a regression guard, not a fault reproducer: it also passes without the base_full line in branch_has_code,
   // because the CI job's earlier steps - path_time, local_pushed, verified_trailer - already fetch BASE_SHA into the same
   // fresh repo). The same scenario as above in the workflow job.
-  it('a CI build job counts a build that pushed code when the default branch moved after factory/<id> was created', () => {
+  it('a CI build job counts a build that pushed code when the default branch moved after zforge/<id> was created', () => {
     const p = pipeline('basemove-ci');
     expect(p.job('run', ISSUE).out).toContain('stage await-spec-approval');
     p.approve('spec');

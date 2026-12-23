@@ -1,8 +1,8 @@
 /**
- * `factory update ...` (trusted, workflow only; a local run calls the same functions in src/git/branch-update.ts). Item 8:
+ * `zforge update ...` (trusted, workflow only; a local run calls the same functions in src/git/branch-update.ts). Item 8:
  * - `plan --git-dir <fresh repo> --tip <sha> --base <sha> --change <id> --stage <stage> --default-branch <b>
  *   --protected-file <file> --repo R [--pr n] [--command <comment id>]`: measures the remote tip against the default
- *   branch tip in the workflow's fresh repository and, when an update is due (a person's /factory update; or protected
+ *   branch tip in the workflow's fresh repository and, when an update is due (a person's /zforge update; or protected
  *   paths that differ; or a stage that drafts the plan, builds or verifies while the branch is behind), merges. Prints one
  *   line: `none`, `uptodate`, `merged <commit> <reason> <behind>` (the merge commit is in the fresh repository, not
  *   pushed: the shell pushes it with a lease), `conflicts`, `refused` (`refused posted` when the reason was posted by this call) or `failed`. The conflict, refusal and command
@@ -82,7 +82,7 @@ export async function updatePlan(argv: string[]): Promise<number> {
     if (!/^[1-9][0-9]{0,18}$/.test(v['command'])) throw new UsageError('--command must be a comment id');
     cmd = Number(v['command']);
   }
-  const git = bareGit(gitDir, { name: 'factory-bot', email: 'factory-bot@users.noreply.github.com' });
+  const git = bareGit(gitDir, { name: 'zforge-bot', email: 'zforge-bot@users.noreply.github.com' });
   const say = (line: string): number => {
     process.stdout.write(`${line}\n`);
     return 0;
@@ -91,7 +91,7 @@ export async function updatePlan(argv: string[]): Promise<number> {
   try {
     f = await measure(git, tip, base, protectedPaths);
   } catch (e) {
-    warn(`factory/${id} could not be measured against ${defaultBranch}: ${(e as Error).message}`);
+    warn(`zforge/${id} could not be measured against ${defaultBranch}: ${(e as Error).message}`);
     if (cmd !== null) await once(gh, pr, failedUpdateComment({ changeId: id, defaultBranch, id: cmd }));
     return say('failed');
   }

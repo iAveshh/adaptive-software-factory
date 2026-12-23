@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { parse as parseYaml } from 'yaml';
 import { ConfigError, parseConfig } from '../config/load.js';
-import { agentSecretName, hasCiAgent, JIRA_EMAIL_SECRET, JIRA_SECRET, type FactoryConfig, type Gate } from '../config/schema.js';
+import { agentSecretName, hasCiAgent, JIRA_EMAIL_SECRET, JIRA_SECRET, type ZforgeConfig, type Gate } from '../config/schema.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import type { GhCliClient } from '../github/client.js';
 import { SETTING_GROUPS, SETTINGS, settingsMarkdown, type Setting } from '../settings/catalog.js';
@@ -44,16 +44,16 @@ const PASSWORDS: [RegExp, string][] = [
 /** A password written inside a command is not printed. */
 const masked = (s: string): string => PASSWORDS.reduce((out, [re, to]) => out.replace(re, to), s);
 
-/** A problem of factory.yaml as printed: no control characters, no password written inside it. */
+/** A problem of zforge.yaml as printed: no control characters, no password written inside it. */
 export const shownProblem = (s: string): string => scrubSecrets(masked(plain(s)));
-const scaffoldDeploy = (cfg: FactoryConfig): boolean => /TODO: set the deploy command/.test(cfg.deploy.command);
+const scaffoldDeploy = (cfg: ZforgeConfig): boolean => /TODO: set the deploy command/.test(cfg.deploy.command);
 /** The scaffold's command is still there and a gate deploys; without a deploy nothing runs it. */
-export const deployPlaceholder = (cfg: FactoryConfig): boolean =>
+export const deployPlaceholder = (cfg: ZforgeConfig): boolean =>
   scaffoldDeploy(cfg) && Object.values(cfg.gates).some((g) => g.includes('deploy'));
 
 export const cut = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 3)}...` : s);
 
-/** A value of factory.yaml as one line of JSON, at most MAX_VALUE characters. */
+/** A value of zforge.yaml as one line of JSON, at most MAX_VALUE characters. */
 export function shown(v: unknown): string {
   return cut(scrubSecrets(JSON.stringify(clean(v, (s) => masked(plain(s)), plain)) ?? 'null'), MAX_VALUE);
 }
@@ -133,14 +133,14 @@ function settingLines(raw: unknown, all: boolean): string[] {
   });
 }
 
-// ---------- what the config needs outside factory.yaml ----------
+// ---------- what the config needs outside zforge.yaml ----------
 
 type Status = 'ok' | 'missing' | 'could not check (needs admin access)';
 const UNCHECKED: Status = 'could not check (needs admin access)';
 
 export interface Need {
   kind: 'secret' | 'label' | 'environment' | 'actions';
-  /** The secret's, label's or environment's name, as factory.yaml has it; '' for the Actions switch. */
+  /** The secret's, label's or environment's name, as zforge.yaml has it; '' for the Actions switch. */
   name: string;
   /** A secret of this environment. */
   environment?: string;
@@ -173,7 +173,7 @@ async function findSecret(gh: GhCliClient, organisation: boolean, name: string, 
 }
 
 /** `organisation`: the repository's owner is one (only the remote checks use it). */
-export function needs(cfg: FactoryConfig, repo: string, organisation: boolean): Need[] {
+export function needs(cfg: ZforgeConfig, repo: string, organisation: boolean): Need[] {
   const out: Need[] = [];
   const environment = plain(cfg.deploy.environment);
   const inGates = (gate: Gate): boolean => Object.values(cfg.gates).some((g) => g.includes(gate));
@@ -200,7 +200,7 @@ export function needs(cfg: FactoryConfig, repo: string, organisation: boolean): 
         if (s !== 'other-case') return { status: state(s) };
         const at = `https://github.com/${repo}/labels`;
         // Creating it would fail: GitHub takes it for the one that is there.
-        return { status: 'missing', note: ` (there is one in another case, which the factory does not accept: rename it at ${at})`, how: `rename it to ${name} at ${at}` };
+        return { status: 'missing', note: ` (there is one in another case, which zforge does not accept: rename it at ${at})`, how: `rename it to ${name} at ${at}` };
       },
     });
   };
@@ -213,12 +213,12 @@ export function needs(cfg: FactoryConfig, repo: string, organisation: boolean): 
   }
   for (const name of cfg.deploy.secrets) secret(name, environment);
 
-  label('factory');
-  if (inGates('spec')) label('factory:spec-approved');
-  if (inGates('plan')) label('factory:plan-approved');
-  if (cfg.deploy.approval === 'label' && inGates('deploy')) label('factory:deploy-approved');
-  if (cfg.localHarnesses.length > 0) label('factory:local');
-  if (cfg.aiReview.enabled) label('factory:ai-review-override', true);
+  label('zforge');
+  if (inGates('spec')) label('zforge:spec-approved');
+  if (inGates('plan')) label('zforge:plan-approved');
+  if (cfg.deploy.approval === 'label' && inGates('deploy')) label('zforge:deploy-approved');
+  if (cfg.localHarnesses.length > 0) label('zforge:local');
+  if (cfg.aiReview.enabled) label('zforge:ai-review-override', true);
 
   if (inGates('deploy')) {
     const reviewed = cfg.deploy.approval === 'environment';
@@ -270,7 +270,7 @@ async function needLines(list: Need[], gh: GhCliClient | undefined): Promise<{ l
 }
 
 /**
- * `factory settings [--config p] [--all] [--markdown] [--remote --repo o/r]`: the settings of this factory.yaml by
+ * `zforge settings [--config p] [--all] [--markdown] [--remote --repo o/r]`: the settings of this zforge.yaml by
  * group, then what needs attention. Reads only. Exit 1 when something required is missing or invalid.
  */
 export async function settingsCmd(argv: string[]): Promise<number> {
@@ -283,7 +283,7 @@ export async function settingsCmd(argv: string[]): Promise<number> {
   if (given !== undefined && !/^[\w.-]+\/[\w.-]+$/.test(given)) throw new UsageError('--repo must be owner/name');
   const gh = v['remote'] === true ? ghClient(v) : undefined;
 
-  const path = typeof v['config'] === 'string' ? v['config'] : './factory.yaml';
+  const path = typeof v['config'] === 'string' ? v['config'] : './zforge.yaml';
   let text: string;
   try {
     text = readFileSync(path, 'utf8');
@@ -296,7 +296,7 @@ export async function settingsCmd(argv: string[]): Promise<number> {
   } catch {
     parseConfig(text, path); // throws the usual "Invalid YAML" message
   }
-  let cfg: FactoryConfig | undefined;
+  let cfg: ZforgeConfig | undefined;
   let problems: string[];
   try {
     cfg = parseConfig(text, path);
@@ -313,7 +313,7 @@ export async function settingsCmd(argv: string[]): Promise<number> {
   const out = [...lines, 'Needs your attention', ...problems.map((p) => `  invalid: ${shownProblem(p)}`)];
   let failed = problems.length > 0;
   if (cfg === undefined) {
-    out.push('  Fix these first: the secrets, labels and repository settings are listed once factory.yaml is valid.');
+    out.push('  Fix these first: the secrets, labels and repository settings are listed once zforge.yaml is valid.');
   } else {
     const repository = gh === undefined ? undefined : await gh.repository();
     const list = needs(cfg, given ?? '<owner>/<repo>', repository?.organisation === true);
@@ -324,11 +324,11 @@ export async function settingsCmd(argv: string[]): Promise<number> {
     } else {
       const r = await needLines(list, gh);
       failed ||= r.failed;
-      // `factory settings` of the member's program, which has `factory check` to look.
-      const member = gh === undefined && process.env['FACTORY_HANDED_MEMBER'] === '1';
-      if (member && r.lines.length > 0) out.push('  Not checked here, so these may be in place already; `factory check` looks on GitHub:');
+      // `zforge settings` of the member's program, which has `zforge check` to look.
+      const member = gh === undefined && process.env['ZFORGE_HANDED_MEMBER'] === '1';
+      if (member && r.lines.length > 0) out.push('  Not checked here, so these may be in place already; `zforge check` looks on GitHub:');
       out.push(...r.lines);
-      if (gh === undefined && !member) out.push('  To check these on GitHub: node .factory/factory.mjs settings --remote --repo ' + (given ?? '<owner>/<repo>'));
+      if (gh === undefined && !member) out.push('  To check these on GitHub: node .zforge/zforge.mjs settings --remote --repo ' + (given ?? '<owner>/<repo>'));
     }
   }
   process.stdout.write(`${out.join('\n')}\n`);

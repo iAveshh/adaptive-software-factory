@@ -6,7 +6,7 @@ const SHA = 'c'.repeat(40);
 
 /** An in-memory pull request: posting a review creates one thread per inline comment. */
 export class FakePr implements ReviewClient {
-  /** What the factory posted on this pull request (ai-review-posted.json). */
+  /** What zforge posted on this pull request (ai-review-posted.json). */
   log = new PostedLog();
   reviewsPosted: ReviewSubmission[] = [];
   /** `at` is the review's submitted_at, when a test sets one. */

@@ -6,7 +6,7 @@ const e = (criterion: number, verdict: Verdict = 'met', evidence = 'src/a.ts:12 
 const none = { findings: [] as Finding[], bodyOnly: [] as Finding[], dropped: 0 };
 const high = (criterion: number, over: Partial<Finding> = {}): Finding => ({ id: `h${criterion}`, severity: 'high', file: 'src/a.ts', criterion, title: `AC${criterion} fails`, body: 'b', status: 'open', ...over });
 const UNVERIFIED: Finding = { id: 'criteria-unverified', severity: 'high', file: 'PR description', title: 'Acceptance criteria without a verdict', status: 'open',
-  body: 'The spec lists 3 acceptance criteria. The reviewer gave no usable verdict for criteria 1, 2, 3: each needs one entry in the criteria list of findings.json with the verdict met or not-met and its evidence. The next review round clears this when every criterion has a verdict. A person can add the label factory:ai-review-override to accept the review without them.' };
+  body: 'The spec lists 3 acceptance criteria. The reviewer gave no usable verdict for criteria 1, 2, 3: each needs one entry in the criteria list of findings.json with the verdict met or not-met and its evidence. The next review round clears this when every criterion has a verdict. A person can add the label zforge:ai-review-override to accept the review without them.' };
 
 describe('parseCriteria', () => {
   it('reads the criteria list of an object; a bare array or a missing list has none', () => {
@@ -23,7 +23,7 @@ describe('parseCriteria', () => {
       .toEqual([{ criterion: 2, verdict: 'met', evidence: '' }, { criterion: 3, verdict: 'met', evidence: '' }]);
   });
   it('cleans the evidence like other agent text, on one line, capped at 600 (Review Focus 3)', () => {
-    const [c] = parseCriteria({ criteria: [e(1, 'met', `@alice <!-- factory:finding h1 --> closes #3\nghp_abcdefghijklmnopqrstuvwxyz ${'y'.repeat(900)}`)] }, []);
+    const [c] = parseCriteria({ criteria: [e(1, 'met', `@alice <!-- zforge:finding h1 --> closes #3\nghp_abcdefghijklmnopqrstuvwxyz ${'y'.repeat(900)}`)] }, []);
     expect(c!.evidence).toHaveLength(600);
     expect(c!.evidence).not.toMatch(/@alice/);
     expect(c!.evidence).not.toContain('<!--');
@@ -68,7 +68,7 @@ describe('applyCriteriaFindings', () => {
     const one = applyCriteriaFindings(none, { n: 3, entries: [e(1), e(2, 'unverified', 'needs the payment\nsandbox @bob'), e(3)], previous: [], round: [] });
     const body = one.validated.bodyOnly[0]!.body;
     expect(one.validated.bodyOnly[0]!.title).toBe('Acceptance criteria without a verdict');
-    expect(body).toBe('The spec lists 3 acceptance criteria. A criterion the reviewer could not check keeps the change from green until a person decides: a person checks it and adds the label factory:ai-review-override to accept the review, or makes it checkable and comments /factory to run the reviewer again. '
+    expect(body).toBe('The spec lists 3 acceptance criteria. A criterion the reviewer could not check keeps the change from green until a person decides: a person checks it and adds the label zforge:ai-review-override to accept the review, or makes it checkable and comments /zforge to run the reviewer again. '
       + 'The reviewer could not check criterion 2:\n\n- Criterion 2: needs the payment sandbox @\u200bbob');
     expect(body).not.toContain('no usable verdict');
     const mixed = applyCriteriaFindings(none, { n: 4, entries: [e(1, 'unverified', 'needs a sandbox'), e(2, 'unverified', ''), e(3, 'met'), e(3, 'not-met'), e(4, 'unverified', 'no device')], previous: [], round: [] });
@@ -81,8 +81,8 @@ describe('applyCriteriaFindings', () => {
     const entries = [1, 2, 3, 4, 5, 6].map((n) => e(n, 'unverified', `${n}${'r'.repeat(599)}`));
     const body = applyCriteriaFindings(none, { n: 6, entries, previous: [], round: [] }).validated.bodyOnly[0]!.body;
     expect(body.length).toBeLessThanOrEqual(2000);
-    expect(body).toContain('a person checks it and adds the label factory:ai-review-override to accept the review, or makes it checkable and comments /factory to run the reviewer again.');
-    expect(body.indexOf('factory:ai-review-override')).toBeLessThan(body.indexOf('- Criterion 1:'));
+    expect(body).toContain('a person checks it and adds the label zforge:ai-review-override to accept the review, or makes it checkable and comments /zforge to run the reviewer again.');
+    expect(body.indexOf('zforge:ai-review-override')).toBeLessThan(body.indexOf('- Criterion 1:'));
     for (const n of [1, 2, 3, 4, 5, 6]) expect(body).toContain(`- Criterion ${n}: ${n}${'r'.repeat(199)}\n`.trimEnd());
     expect(body).not.toContain('r'.repeat(200));
   });

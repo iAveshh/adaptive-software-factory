@@ -60,7 +60,7 @@ export function ciResultsText(report: CiReport, annotations: ReadonlyMap<string,
 /**
  * Writes `<out>/ci-results.md` (mode 0600) for a report: the annotations of the failed checks (at most 10, a failed read of
  * one is skipped: the names and conclusions are still listed) and the text of `ciResultsText`, secret values scrubbed.
- * Shared by `factory ci results` (the workflow) and the local run's /factory fix.
+ * Shared by `zforge ci results` (the workflow) and the local run's /zforge fix.
  */
 export async function writeCiResults(gh: Pick<ChecksClient, 'annotations'>, report: CiReport, out: string, secrets: readonly string[]): Promise<void> {
   const annotations = new Map<string, readonly Annotation[]>();

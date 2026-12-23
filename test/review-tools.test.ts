@@ -11,7 +11,7 @@ function install(browser: string): { rc: number | null; out: string; tries: numb
   const dir = mkdtempSync(join(tmpdir(), 'rt-'));
   try {
     mkdirSync(join(dir, 'bin'));
-    const bin = join(dir, 'factory-tools', 'node_modules', '.bin');
+    const bin = join(dir, 'zforge-tools', 'node_modules', '.bin');
     writeFileSync(join(dir, 'bin', 'npm'), `#!/bin/bash\nmkdir -p '${bin}'\nprintf '#!/bin/bash\\necho "$*" >> "${dir}/tries"\\n%s\\n' '${browser}' > '${bin}/playwright'\nchmod +x '${bin}/playwright'\n`, { mode: 0o755 });
     // sudo and node are stubs: each records or forwards to the stub playwright.
     writeFileSync(join(dir, 'bin', 'sudo'), `#!/bin/bash\n[ "$1" = -n ] && shift\necho "sudo $*" >> '${dir}/tries'\nexec "$@"\n`, { mode: 0o755 });
@@ -20,7 +20,7 @@ function install(browser: string): { rc: number | null; out: string; tries: numb
     const r = spawnSync('bash', ['-c', script], { env: { PATH: `${join(dir, 'bin')}:/usr/bin:/bin`, RUNNER_TEMP: dir }, encoding: 'utf8', timeout: 60_000 });
     const calls = existsSync(join(dir, 'tries')) ? readFileSync(join(dir, 'tries'), 'utf8').split('\n').filter(Boolean) : [];
     const tries = calls.filter((c) => c.startsWith('sudo ')).length;
-    return { rc: r.status, out: r.stdout + r.stderr, calls, tries, tools: existsSync(join(dir, 'factory-tools')) };
+    return { rc: r.status, out: r.stdout + r.stderr, calls, tries, tools: existsSync(join(dir, 'zforge-tools')) };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

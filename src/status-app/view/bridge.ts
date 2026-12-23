@@ -35,7 +35,7 @@ export function initialFrom(r: ToolResult): Initial {
     const cursor = typeof sc['cursor'] === 'number' ? sc['cursor'] : null;
     return { screen: sc['screen'], data: sc, cursor };
   }
-  return { screen: 'error', data: textOf(r) || 'The factory server gave no answer.', cursor: null };
+  return { screen: 'error', data: textOf(r) || 'zforge server gave no answer.', cursor: null };
 }
 
 const preferred = (): Theme =>
@@ -43,7 +43,7 @@ const preferred = (): Theme =>
 
 /** The real bridge: the ext-apps `App` over postMessage to the host. */
 export function createAppBridge(): Bridge {
-  const app = new App({ name: 'factory-status', version: '1.0.0' }, {});
+  const app = new App({ name: 'zforge-status', version: '1.0.0' }, {});
   const themeCbs: ((t: Theme) => void)[] = [];
   let theme: Theme = preferred();
   let resolveInitial: (i: Initial) => void = () => undefined;
@@ -73,9 +73,9 @@ export function createAppBridge(): Bridge {
     initial: () => initial,
     async poll(cursor) {
       await connected;
-      const r = (await app.callServerTool({ name: 'factory_poll', arguments: { cursor } })) as ToolResult;
+      const r = (await app.callServerTool({ name: 'zforge_poll', arguments: { cursor } })) as ToolResult;
       const sc = r.structuredContent;
-      if (r.isError || sc === undefined || typeof sc['cursor'] !== 'number') throw new Error(textOf(r) || 'factory_poll gave no result');
+      if (r.isError || sc === undefined || typeof sc['cursor'] !== 'number') throw new Error(textOf(r) || 'zforge_poll gave no result');
       return sc as unknown as PollResult;
     },
     async openLink(url) {

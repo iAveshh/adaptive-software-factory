@@ -322,7 +322,7 @@ describe('startProxy', () => {
   });
 });
 
-describe('factory net proxy (CLI)', () => {
+describe('zforge net proxy (CLI)', () => {
   it('refuses a missing or a bad option', async () => {
     expect(await main(['net', 'proxy', '--port', '0'])).toBe(2);
     expect(await main(['net', 'proxy', '--port', 'x', '--list', 'a', '--log', 'b'])).toBe(2);

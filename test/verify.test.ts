@@ -15,7 +15,7 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 function fill(tier: Tier, opts: { skip?: string[]; deploy?: boolean } = {}): EvidenceFolder {
-  const f = createEvidenceFolder(dir, 'c1', { factoryVersion: '1', harness: 'claude-code', tier });
+  const f = createEvidenceFolder(dir, 'c1', { zforgeVersion: '1', harness: 'claude-code', tier });
   const files = ['spec.md', 'plan.md', 'test-output.txt', 'review.md', ...(tier === 'low' ? [] : ['security.md'])];
   for (const n of files) if (!opts.skip?.includes(n)) writeEvidence(f, n, 'content');
   writeEvidence(f, 'cost.json', JSON.stringify({ costUsd: 1.5 }));
@@ -101,7 +101,7 @@ describe('verifyEvidence', () => {
     expect(verifyEvidence(f, 'low', []).missing).toEqual(['checkpoint:pre-design']);
   });
   it('reports sorted, once each', () => {
-    const f = createEvidenceFolder(dir, 'c2', { factoryVersion: '1', harness: 'claude-code', tier: 'high' });
+    const f = createEvidenceFolder(dir, 'c2', { zforgeVersion: '1', harness: 'claude-code', tier: 'high' });
     const r = verifyEvidence(f, 'high', ['deploy']);
     expect(r.missing).toEqual([...new Set(r.missing)].sort());
     expect(r.missing).toContain('security.md');
@@ -153,7 +153,7 @@ describe('fix round 1', () => {
 
 describe('meta gates', () => {
   function fillGates(metaGates: Gate[], tier: Tier = 'low'): EvidenceFolder {
-    const f = createEvidenceFolder(dir, 'cg', { factoryVersion: '1', harness: 'claude-code', tier, gates: metaGates });
+    const f = createEvidenceFolder(dir, 'cg', { zforgeVersion: '1', harness: 'claude-code', tier, gates: metaGates });
     for (const n of ['spec.md', 'plan.md', 'test-output.txt', 'review.md']) writeEvidence(f, n, 'content');
     writeEvidence(f, 'cost.json', JSON.stringify({ costUsd: 1 }));
     writeEvidence(f, 'test-result.json', JSON.stringify({ exitCode: 0 }));

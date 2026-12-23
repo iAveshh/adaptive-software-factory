@@ -1,4 +1,4 @@
-// The documents of `factory setup`: every flag is listed, and every link that setup prints or a first reader follows
+// The documents of `zforge setup`: every flag is listed, and every link that setup prints or a first reader follows
 // leads somewhere.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -15,9 +15,9 @@ function follows(path: string, id: string | undefined): void {
   if (id !== undefined) expect(anchors(path), `${path}#${id}`).toContain(id);
 }
 
-describe('factory setup: the documents', () => {
+describe('zforge setup: the documents', () => {
   it('docs/cli.md lists every flag of setup', () => {
-    const section = /^## `factory setup`[^\n]*\n([\s\S]*?)^## /m.exec(read('docs/cli.md'))?.[1] ?? '';
+    const section = /^## `zforge setup`[^\n]*\n([\s\S]*?)^## /m.exec(read('docs/cli.md'))?.[1] ?? '';
     const flags = SETUP_USAGE.match(/--[a-z-]+/g)!;
     expect(flags.length).toBeGreaterThan(15);
     for (const flag of flags) expect(section, flag).toMatch(new RegExp(`${flag}(?![a-z-])`));
@@ -44,7 +44,7 @@ describe('factory setup: the documents', () => {
 
   it('the first page of the README takes a newcomer from nothing to the first ticket', () => {
     const first = read('README.md').split(/^## Status$/m)[0]!;
-    for (const part of ['Node 22', 'gh auth login', 'API key', 'subscription', 'factory setup', 'merge', 'dist/factory-member.mjs', 'factory check', 'factory settings', 'factory update']) {
+    for (const part of ['Node 22', 'gh auth login', 'API key', 'subscription', 'zforge setup', 'merge', 'dist/zforge-member.mjs', 'zforge check', 'zforge settings', 'zforge update']) {
       expect(first, part).toContain(part);
     }
   });
@@ -54,11 +54,11 @@ describe('factory setup: the documents', () => {
     const at = (part: string): number => first.indexOf(part);
     // One line installs a release that exists: change this version when a new one is published, not before.
     const PUBLISHED = '1.4.0';
-    const install = /^npm install -g https:\/\/github\.com\/iAveshh\/adaptive-software-factory\/releases\/download\/v(\d+\.\d+\.\d+)\/factory-(\d+\.\d+\.\d+)\.tgz$/m.exec(first);
+    const install = /^npm install -g https:\/\/github\.com\/iAveshh\/zenith-forge\/releases\/download\/v(\d+\.\d+\.\d+)\/zenith-forge-(\d+\.\d+\.\d+)\.tgz$/m.exec(first);
     expect(install).not.toBeNull();
     expect([install![1], install![2]]).toEqual([PUBLISHED, PUBLISHED]);
     expect(at(install![0])).toBeLessThan(at('npm run bundle'));
-    expect(at(install![0])).toBeLessThan(at('\nfactory setup\n'));
+    expect(at(install![0])).toBeLessThan(at('\nzforge setup\n'));
     expect(first).not.toContain('asks once');
     expect(first).toContain('the spec (what will be built), the plan (how)');
   });

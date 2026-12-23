@@ -4,7 +4,7 @@ import { renderWorkflow } from '../src/ci/workflow.js';
 import { modelProblems, modelWarnings, validateConfigProblems } from '../src/cli/stage.js';
 import { compareVersions } from '../src/harness/index.js';
 import { modelNeeds } from '../src/harness/model-needs.js';
-import { factoryConfigSchema, type FactoryConfig } from '../src/config/schema.js';
+import { zforgeConfigSchema, type ZforgeConfig } from '../src/config/schema.js';
 import { CLAUDE_CODE_VERSION, claudeCodeAdapter } from '../src/harness/claude-code.js';
 import { copilotAdapter } from '../src/harness/copilot.js';
 
@@ -15,7 +15,7 @@ const base: Obj = {
   codeHost: { kind: 'github', defaultBranch: 'main' },
   deploy: { adapter: 'command', command: './deploy.sh', environment: 'staging' },
 };
-const parse = (o: Obj): FactoryConfig => factoryConfigSchema.parse({ ...base, ...o });
+const parse = (o: Obj): ZforgeConfig => zforgeConfigSchema.parse({ ...base, ...o });
 const cc = { harness: 'claude-code', auth: 'anthropic-key' };
 const copilot = { harness: 'copilot', auth: 'copilot-licence', version: '1.2.3' };
 const M = 'claude-sonnet-5-6';
@@ -98,7 +98,7 @@ describe('modelWarnings: an OpenRouter id in local runs', () => {
 
 describe('modelWarnings: two local harnesses, one id', () => {
   const two = ['claude-code', 'copilot'];
-  const want = `model: ${M} goes to both claude-code and copilot in local runs, so both get the same model id; if one does not know it, pass \`factory run --model\` for that one`;
+  const want = `model: ${M} goes to both claude-code and copilot in local runs, so both get the same model id; if one does not know it, pass \`zforge run --model\` for that one`;
 
   it('warns with no CI agent, and with a CI agent that has its own model', () => {
     expect(modelWarnings(parse({ model: M, agents: [], localHarnesses: two }))).toEqual([want]);
@@ -130,7 +130,7 @@ describe('modelProblems: the CI agent\'s Claude Code', () => {
   it('refuses the agent\'s model, naming the setting, the model, both versions and what to change', () => {
     const [p, ...rest] = modelProblems(parse({ agents: [{ ...cc, model: M }] }), OLD);
     expect(rest).toEqual([]);
-    for (const part of ['agents[0].model', M, '2.1.354', OLD, 'factory install']) expect(p).toContain(part);
+    for (const part of ['agents[0].model', M, '2.1.354', OLD, 'zforge install']) expect(p).toContain(part);
     expect(modelProblems(parse({ model: M, agents: [cc] }), OLD)).toEqual([expect.stringMatching(/^model: /)]);
     expect(modelProblems(parse({ model: M, harness: 'claude-code' }), OLD)).toEqual([expect.stringMatching(/^model: /)]);
   });
@@ -160,7 +160,7 @@ describe('modelProblems: the CI agent\'s Claude Code', () => {
     expect(modelProblems(parse({ model: M, agents: [], localHarnesses: ['claude-code'] }), OLD)).toEqual([]);
   });
 
-  it('is part of validate-config, and the factory\'s own pin passes it', () => {
+  it('is part of validate-config, and zforge\'s own pin passes it', () => {
     expect(validateConfigProblems(parse({ model: M, agents: [cc] }), new Date(), OLD)).toEqual(modelProblems(parse({ model: M, agents: [cc] }), OLD));
     expect(validateConfigProblems(parse({ model: M, agents: [cc] }), new Date(), OLD)).toEqual([expect.stringMatching(/^model: .*2\.1\.354/)]);
     expect(validateConfigProblems(parse({ model: M, agents: [cc] }))).toEqual([]);

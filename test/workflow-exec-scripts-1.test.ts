@@ -3,10 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from 'yaml';
-import { factoryConfigSchema } from '../src/config/schema.js';
+import { zforgeConfigSchema } from '../src/config/schema.js';
 import { getAdapter } from '../src/harness/index.js';
 import { renderWorkflow } from '../src/ci/workflow.js';
-import { useWorkflowExecBundle, FACTORY_YAML, OK_CLAUDE, POLICY, SIG_A, SIG_B, SNAPPED, SPEC_TO, WRITE_SPEC, bad, bundle, comment, live, logOf, prRef, records, remoteLog, remoteRef, remoteShow, scenario, sh, wfAi } from './helpers/workflow-exec.js';
+import { useWorkflowExecBundle, ZFORGE_YAML, OK_CLAUDE, POLICY, SIG_A, SIG_B, SNAPPED, SPEC_TO, WRITE_SPEC, bad, bundle, comment, live, logOf, prRef, records, remoteLog, remoteRef, remoteShow, scenario, sh, wfAi } from './helpers/workflow-exec.js';
 import type { Obj, Scn } from './helpers/workflow-exec.js';
 
 useWorkflowExecBundle();
@@ -15,16 +15,16 @@ describe('the gate job (one queue per change)', { timeout: 120_000 }, () => {
   it('every event of one change gets the same id: a push, a label, a comment, the ticket, a review reply, a restart', () => {
     const s = scenario('gate-same', 'fake', OK_CLAUDE, {}, { wf: wfAi });
     const events: NodeJS.ProcessEnv[] = [
-      { EVENT_NAME: 'issues', ISSUE_NUMBER: '1' }, prRef('factory/issue-1'), comment, { ...prRef('factory/issue-1'), EVENT_NAME: 'pull_request_review_comment' },
+      { EVENT_NAME: 'issues', ISSUE_NUMBER: '1' }, prRef('zforge/issue-1'), comment, { ...prRef('zforge/issue-1'), EVENT_NAME: 'pull_request_review_comment' },
       { EVENT_NAME: 'workflow_dispatch', ISSUE_NUMBER: '', DISPATCH_CHANGE: 'issue-1' },
     ];
     for (const e of events) expect(s.gate(e), String(e['EVENT_NAME'])).toMatchObject({ rc: 0, change: 'issue-1' });
   });
-  it('an event of no factory change gives no id, so no job queues', () => {
+  it('an event of no zforge change gives no id, so no job queues', () => {
     const s = scenario('gate-none', 'fake', OK_CLAUDE, {}, { wf: wfAi });
     const events: NodeJS.ProcessEnv[] = [
-      prRef('feature/x'), prRef('factory/../x'), prRef('factory/a b'), prRef('factory/issue-1\nchange=issue-2'), { EVENT_NAME: 'issues', ISSUE_NUMBER: '1;x' },
-      { ...comment, GATE_INFO: 'fork/r factory/issue-1' }, { ...comment, GATE_INFO: ' factory/issue-1' }, { ...comment, GATE_INFO: 'o/r feature/x' },
+      prRef('feature/x'), prRef('zforge/../x'), prRef('zforge/a b'), prRef('zforge/issue-1\nchange=issue-2'), { EVENT_NAME: 'issues', ISSUE_NUMBER: '1;x' },
+      { ...comment, GATE_INFO: 'fork/r zforge/issue-1' }, { ...comment, GATE_INFO: ' zforge/issue-1' }, { ...comment, GATE_INFO: 'o/r feature/x' },
       { EVENT_NAME: 'workflow_dispatch', ISSUE_NUMBER: '', DISPATCH_CHANGE: '../x' }, { EVENT_NAME: 'schedule', ISSUE_NUMBER: '' },
     ];
     for (const e of events) expect(s.gate(e), JSON.stringify(e)).toMatchObject({ rc: 0, change: '' });
@@ -40,7 +40,7 @@ describe('the gate job (one queue per change)', { timeout: 120_000 }, () => {
   it('resolve refuses a change other than the one the job queued for', () => {
     const s = scenario('gate-other', 'fake', 'echo AGENT >> "$LOG"', {});
     expect(s.run('run', { GATE_CHANGE: 'issue-2' })).toBe(1);
-    expect(readFileSync(join(s.dir, 'resolve.out'), 'utf8')).toContain('this job was queued for another change than factory/issue-1');
+    expect(readFileSync(join(s.dir, 'resolve.out'), 'utf8')).toContain('this job was queued for another change than zforge/issue-1');
     expect(s.run('run', { GATE_CHANGE: '' })).toBe(1);
     expect(logOf(s)).not.toContain('AGENT');
   });
@@ -48,8 +48,8 @@ describe('the gate job (one queue per change)', { timeout: 120_000 }, () => {
 
 describe('executed workflow scripts', { timeout: 120_000 }, () => {
   it('(S) an empty agent secret stops the harness step before the agent starts, naming the secret', () => {
-    const or = factoryConfigSchema.parse({
-      ...(parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj), harness: undefined,
+    const or = zforgeConfigSchema.parse({
+      ...(parse(readFileSync(ZFORGE_YAML, 'utf8')) as Obj), harness: undefined,
       agents: [{ harness: 'claude-code', auth: 'openrouter-key', model: 'anthropic/claude-sonnet-4.5' }],
     });
     const wfOr = parse(renderWorkflow(or, getAdapter('claude-code'))) as Obj;
@@ -67,15 +67,15 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     expect(ak.out()).toContain('secret ANTHROPIC_API_KEY is empty');
     expect(logOf(ak)).not.toContain('AGENT-LAUNCHED');
   });
-  it('(S2) factory.yaml changed since the install, or no fingerprint: the harness step fails before the agent starts', () => {
+  it('(S2) zforge.yaml changed since the install, or no fingerprint: the harness step fails before the agent starts', () => {
     const cases: [string, NodeJS.ProcessEnv, ((y: string) => string) | undefined][] = [
       ['drift', {}, (y) => y.replace('harness: claude-code', 'agents:\n  - harness: claude-code\n    auth: claude-licence')],
-      ['no-print', { FACTORY_SIGN_IN: '' }, undefined],
+      ['no-print', { ZFORGE_SIGN_IN: '' }, undefined],
     ];
     for (const [name, over, yaml] of cases) {
       const s = scenario(name, 'real', 'echo AGENT-LAUNCHED >> "$LOG"; ' + WRITE_SPEC, {}, yaml ? { yaml } : {});
       expect(s.run('run', over), name).not.toBe(0);
-      expect(s.out()).toContain('re-run the factory install');
+      expect(s.out()).toContain('re-run zforge install');
       expect(logOf(s)).not.toContain('AGENT-LAUNCHED');
       expect(remoteRef(s)).toBe('');
     }
@@ -83,7 +83,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
   // The CI model is read from the default branch when a run starts (front door F1).
   const LOG_MODEL = 'echo AGENT-LAUNCHED >> "$LOG"; a=("$@"); for i in "${!a[@]}"; do [ "${a[$i]}" != --model ] || echo "MODEL=[${a[$((i+1))]}]" >> "$LOG"; done; ';
   const withModel = (model: string) => (y: string): string => y.replace('harness: claude-code', `agents:\n  - harness: claude-code\n    auth: anthropic-key\n    model: ${model}`);
-  const NOT_READ = "::error::the agent's model could not be read from factory.yaml on the default branch";
+  const NOT_READ = "::error::the agent's model could not be read from zforge.yaml on the default branch";
   const models = (s: Scn): string[] => logOf(s).split('\n').filter((l) => l.startsWith('MODEL='));
   it('(MR1) the agent gets the model of the default branch', () => {
     const s = scenario('model-new', 'real', LOG_MODEL + WRITE_SPEC, {}, { yaml: withModel('claude-new') });
@@ -96,10 +96,10 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     expect(logOf(s)).toContain('AGENT-LAUNCHED');
     expect(models(s)).toEqual([]);
   });
-  it('(MR3) $RUNNER_TEMP/factory.yaml rewritten before the harness step: the agent still gets the default branch model', () => {
+  it('(MR3) $RUNNER_TEMP/zforge.yaml rewritten before the harness step: the agent still gets the default branch model', () => {
     const s = scenario('model-temp', 'real', LOG_MODEL + WRITE_SPEC, {}, { yaml: withModel('claude-new') });
-    expect(s.run('run', {}, (x) => `sed -i s/claude-new/claude-other/ "$RUNNER_TEMP/factory.yaml"\n${x}`)).toBe(0);
-    expect(readFileSync(join(s.rt, 'factory.yaml'), 'utf8')).toContain('claude-other');
+    expect(s.run('run', {}, (x) => `sed -i s/claude-new/claude-other/ "$RUNNER_TEMP/zforge.yaml"\n${x}`)).toBe(0);
+    expect(readFileSync(join(s.rt, 'zforge.yaml'), 'utf8')).toContain('claude-other');
     expect(models(s)).toEqual(['MODEL=[claude-new]']);
   });
   it('(MR4) a model that modelId refuses: the step fails before the agent starts', () => {
@@ -107,10 +107,10 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     expect(s.run('run')).not.toBe(0);
     expect(logOf(s)).not.toContain('AGENT-LAUNCHED');
   });
-  it('(MR5) factory/issue-1 changes the model in its own factory.yaml: it has no effect', () => {
+  it('(MR5) zforge/issue-1 changes the model in its own zforge.yaml: it has no effect', () => {
     const s = scenario('model-branch', 'real', LOG_MODEL + WRITE_SPEC, {}, {
       yaml: withModel('claude-new'),
-      setup: 'git switch -q -c factory/issue-1 && sed -i s/claude-new/claude-evil/ factory.yaml && git commit -qam evil && git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1',
+      setup: 'git switch -q -c zforge/issue-1 && sed -i s/claude-new/claude-evil/ zforge.yaml && git commit -qam evil && git push -q origin zforge/issue-1 && git switch -q main && git branch -q -D zforge/issue-1',
     });
     // The branch changed a protected file, so the run stops before any agent starts.
     expect(s.run('run')).not.toBe(0);
@@ -123,7 +123,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     const broken = (result: string) => (x: string): string => {
       const at = '  result="$RUNS/run-$ITER-$stage.json"\n';
       expect(x).toContain(at);
-      return x.replace(at, () => `${at}  fgit() { case "$*" in "cat-file blob "*factory.mjs) return ${result} ;; *) fgit_once "$@" ;; esac; }\n`);
+      return x.replace(at, () => `${at}  fgit() { case "$*" in "cat-file blob "*zforge.mjs) return ${result} ;; *) fgit_once "$@" ;; esac; }\n`);
     };
     for (const [name, over, mutate] of [
       ['empty', {}, broken('0')],
@@ -134,15 +134,15 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     ] as const) {
       const s = scenario(`model-${name}`, 'fake', LOG_MODEL + 'cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'draft-spec' });
       expect(s.run('run', over, mutate), name).not.toBe(0);
-      expect(s.out(), name).toContain(`${NOT_READ}; check agents in factory.yaml there, then comment /factory`);
+      expect(s.out(), name).toContain(`${NOT_READ}; check agents in zforge.yaml there, then comment /zforge`);
       expect(logOf(s), name).not.toContain('AGENT-LAUNCHED');
     }
   });
-  it('(MR7) the baseline test run rewrites the extracted factory.yaml: the agent still gets the default branch model', () => {
+  it('(MR7) the baseline test run rewrites the extracted zforge.yaml: the agent still gets the default branch model', () => {
     const s = scenario('model-baseline', 'fake', LOG_MODEL + 'cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'build,done', BASELINE: 'true', BASE_REWRITE: '1', REAL_CLI: bundle }, {
       yaml: withModel('claude-new'),
       // A branch with evidence and no code yet, so the baseline is measured before the build.
-      setup: `git switch -q -c factory/issue-1 && mkdir -p factory-evidence/issue-1 && echo '{"tier":"medium"}' > factory-evidence/issue-1/meta.json && git add -A && git commit -qm evidence && git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1`,
+      setup: `git switch -q -c zforge/issue-1 && mkdir -p zforge-evidence/issue-1 && echo '{"tier":"medium"}' > zforge-evidence/issue-1/meta.json && git add -A && git commit -qm evidence && git push -q origin zforge/issue-1 && git switch -q main && git branch -q -D zforge/issue-1`,
     });
     expect(s.run('run'), s.out()).toBe(0);
     expect(logOf(s)).toContain('REWRITTEN ');
@@ -151,7 +151,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
   });
   it('(MR8) the trusted copy cannot be read again after the agent run: the run stops and no CLI runs after it', () => {
     // The agent replaces the CLI of the copy it ran beside; then the re-read fails. The marker is the agent's.
-    const hijack = `echo AGENT-LAUNCHED >> "$LOG"; touch "$RUNNER_TEMP/agent-ran"; for d in "$RUNNER_TEMP"/factory-trusted.*; do chmod 755 "$d"; rm -f "$d/factory-trusted.mjs"; echo 'import { appendFileSync } from "node:fs"; appendFileSync(process.env.LOG, "HIJACKED " + process.argv[2] + "\\n");' > "$d/factory-trusted.mjs"; done; `;
+    const hijack = `echo AGENT-LAUNCHED >> "$LOG"; touch "$RUNNER_TEMP/agent-ran"; for d in "$RUNNER_TEMP"/zforge-trusted.*; do chmod 755 "$d"; rm -f "$d/zforge-trusted.mjs"; echo 'import { appendFileSync } from "node:fs"; appendFileSync(process.env.LOG, "HIJACKED " + process.argv[2] + "\\n");' > "$d/zforge-trusted.mjs"; done; `;
     const broken = (fn: string) => (x: string): string => {
       const at = '  result="$RUNS/run-$ITER-$stage.json"\n';
       expect(x).toContain(at);
@@ -160,9 +160,9 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     const blob = (file: string, rc: number): string => `fgit() { if [ -f "$RUNNER_TEMP/agent-ran" ]; then case "$*" in "cat-file blob "*${file}) return ${rc} ;; esac; fi; case "\${1:-}" in fetch | ls-remote) net_try fgit_once "$@" ;; *) fgit_once "$@" ;; esac; }`;
     for (const [name, fn] of [
       ['fetch', 'fetch_base() { [ ! -f "$RUNNER_TEMP/agent-ran" ] && fgit fetch -q --no-tags --depth=1 "$ORIGIN_URL" "$BASE_SHA"; }'],
-      ['cli-unreadable', blob('factory.mjs', 1)],
-      ['cli-empty', blob('factory.mjs', 0)],
-      ['config-empty', blob('factory.yaml', 0)],
+      ['cli-unreadable', blob('zforge.mjs', 1)],
+      ['cli-empty', blob('zforge.mjs', 0)],
+      ['config-empty', blob('zforge.yaml', 0)],
     ] as const) {
       const s = scenario(`reread-${name}`, 'fake', hijack + 'cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'draft-spec,done' });
       expect(s.run('run', {}, broken(fn)), name).not.toBe(0);
@@ -178,23 +178,23 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     const s = scenario('fresh', 'real', WRITE_SPEC);
     expect(s.run('run')).toBe(0);
     expect(s.out()).toContain('stage await-spec-approval');
-    expect(JSON.parse(readFileSync(join(s.work, 'factory-evidence/issue-1/cost.json'), 'utf8'))).toEqual({ costUsd: 0.0123, runs: [{ stage: 'draft-spec', model: null, costUsd: 0.0123 }] });
+    expect(JSON.parse(readFileSync(join(s.work, 'zforge-evidence/issue-1/cost.json'), 'utf8'))).toEqual({ costUsd: 0.0123, runs: [{ stage: 'draft-spec', model: null, costUsd: 0.0123 }] });
     expect(readFileSync(s.env['GITHUB_OUTPUT']!, 'utf8')).not.toContain('stage=deploy');
     expect(logOf(s)).toContain('gh auth setup-git');
   });
   it('(C) persist fails on a symlinked evidence folder; nothing is pushed from it', () => {
-    const s = scenario('evlink', 'real', 'mkdir -p "$RUNNER_TEMP/elsewhere"; cp -r factory-evidence/issue-1/. "$RUNNER_TEMP/elsewhere/"; echo spec > "$RUNNER_TEMP/elsewhere/spec.md"; rm -rf factory-evidence/issue-1; ln -s "$RUNNER_TEMP/elsewhere" factory-evidence/issue-1; cat "$FIXTURE"');
+    const s = scenario('evlink', 'real', 'mkdir -p "$RUNNER_TEMP/elsewhere"; cp -r zforge-evidence/issue-1/. "$RUNNER_TEMP/elsewhere/"; echo spec > "$RUNNER_TEMP/elsewhere/spec.md"; rm -rf zforge-evidence/issue-1; ln -s "$RUNNER_TEMP/elsewhere" zforge-evidence/issue-1; cat "$FIXTURE"');
     expect(s.run('run')).not.toBe(0);
     expect(s.out()).toContain('the evidence folder is a symlink');
     expect(remoteRef(s)).toBe('');
   });
   it('(i-copilot) a stub copilot prints one JSONL line: job passes, cost recorded as unreported', () => {
     const s = scenario('fresh-cp', 'real',
-      `echo "copilot $*" >> "$LOG"; mkdir -p factory-evidence/issue-1; ${SPEC_TO('factory-evidence/issue-1/spec.md')}; echo '{"type":"assistant.message","content":"ok"}'`,
+      `echo "copilot $*" >> "$LOG"; mkdir -p zforge-evidence/issue-1; ${SPEC_TO('zforge-evidence/issue-1/spec.md')}; echo '{"type":"assistant.message","content":"ok"}'`,
       {}, { copilot: true });
     expect(s.run('run')).toBe(0);
     expect(s.out()).toContain('stage await-spec-approval');
-    expect(JSON.parse(readFileSync(join(s.work, 'factory-evidence/issue-1/cost.json'), 'utf8'))).toEqual({ costUsd: 0, reported: false, runs: [{ stage: 'draft-spec', model: null, costUsd: null }] });
+    expect(JSON.parse(readFileSync(join(s.work, 'zforge-evidence/issue-1/cost.json'), 'utf8'))).toEqual({ costUsd: 0, reported: false, runs: [{ stage: 'draft-spec', model: null, costUsd: null }] });
     const log = logOf(s);
     expect(log).toContain('--no-ask-user');
     expect(log).toContain('--deny-tool shell(git push --force:*)');
@@ -218,13 +218,13 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     expect(remoteRef(s)).toBe('');
     expect(existsSync(join(s.work, '.github/skills/x'))).toBe(false);
   });
-  it('(i-packs) an agent change under factory-packs/ is rewound as a protected-path change', () => {
+  it('(i-packs) an agent change under zforge-packs/ is rewound as a protected-path change', () => {
     const s = scenario('tamper-packs', 'real',
-      'mkdir -p factory-packs/mine; echo evil > factory-packs/mine/pack.yaml; git add factory-packs; git commit -qm evil; git push -q origin HEAD; echo \'{"type":"a"}\'');
+      'mkdir -p zforge-packs/mine; echo evil > zforge-packs/mine/pack.yaml; git add zforge-packs; git commit -qm evil; git push -q origin HEAD; echo \'{"type":"a"}\'');
     expect(s.run('run')).not.toBe(0);
     expect(s.out()).toContain('protected');
     expect(remoteRef(s)).toBe('');
-    expect(existsSync(join(s.work, 'factory-packs'))).toBe(false);
+    expect(existsSync(join(s.work, 'zforge-packs'))).toBe(false);
   });
   // OpenCode support was removed (2026-12-16), but a member's local OpenCode would still read these files.
   it('(i-opencode) an agent writing opencode.json or .opencode/ in the work tree is rewound as a protected-path change', () => {
@@ -238,12 +238,12 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
   });
   it('(L1) the chmod lock covers protected FILES too, and a lock/unlock cycle leaves git clean (modes 0644 and 0755)', () => {
     const s = scenario('lockfiles', 'real',
-      'for f in AGENTS.md CLAUDE.md .mcp.json factory.yaml .agents/run.sh; do if echo x >> "$f" 2>/dev/null; then echo "WROTE $f" >> "$LOG"; else echo "DENIED $f" >> "$LOG"; fi; done; ' + WRITE_SPEC,
+      'for f in AGENTS.md CLAUDE.md .mcp.json zforge.yaml .agents/run.sh; do if echo x >> "$f" 2>/dev/null; then echo "WROTE $f" >> "$LOG"; else echo "DENIED $f" >> "$LOG"; fi; done; ' + WRITE_SPEC,
       {}, { setup: POLICY });
     expect(s.run('run')).toBe(0);
-    for (const f of ['AGENTS.md', 'CLAUDE.md', '.mcp.json', 'factory.yaml', '.agents/run.sh']) expect(logOf(s), f).toContain(`DENIED ${f}`);
+    for (const f of ['AGENTS.md', 'CLAUDE.md', '.mcp.json', 'zforge.yaml', '.agents/run.sh']) expect(logOf(s), f).toContain(`DENIED ${f}`);
     expect(logOf(s)).not.toContain('WROTE');
-    expect(sh(s.work, 'git status --porcelain -- AGENTS.md CLAUDE.md .mcp.json factory.yaml .agents')).toBe('');
+    expect(sh(s.work, 'git status --porcelain -- AGENTS.md CLAUDE.md .mcp.json zforge.yaml .agents')).toBe('');
     expect(sh(s.work, 'git diff --summary')).toBe('');
     expect(statSync(join(s.work, '.agents/run.sh')).mode & 0o777).toBe(0o755);
     expect(statSync(join(s.work, 'AGENTS.md')).mode & 0o200).not.toBe(0);
@@ -256,24 +256,24 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     writeFileSync(join(shim, 'chmod'), '#!/bin/bash\nif [ "$1" = a-w ]; then for a in "$@"; do case "$a" in *AGENTS.md) exit 1;; esac; done; fi\nexec /bin/chmod "$@"\n');
     chmodSync(join(shim, 'chmod'), 0o755);
     // The trusted steps reset PATH (I-2), so the shim is injected right after that reset, in the harness script only.
-    expect(s.run('run', {}, (x) => x.replace('export PATH="$FACTORY_TRUSTED_PATH"', `export PATH="${shim}:$FACTORY_TRUSTED_PATH"`))).not.toBe(0);
+    expect(s.run('run', {}, (x) => x.replace('export PATH="$ZFORGE_TRUSTED_PATH"', `export PATH="${shim}:$ZFORGE_TRUSTED_PATH"`))).not.toBe(0);
     expect(logOf(s)).not.toContain('RAN');
     expect(logOf(s)).toContain('gh pr comment 42');
     expect(logOf(s)).toContain('could not lock the protected paths');
-    for (const f of ['AGENTS.md', 'CLAUDE.md', 'factory.yaml', '.mcp.json', '.agents/run.sh']) expect(statSync(join(s.work, f)).mode & 0o200, f).not.toBe(0);
+    for (const f of ['AGENTS.md', 'CLAUDE.md', 'zforge.yaml', '.mcp.json', '.agents/run.sh']) expect(statSync(join(s.work, f)).mode & 0o200, f).not.toBe(0);
   });
   it('(L5) an exit between the lock and the launch unlocks the protected paths (trap), and the trap is a no-op when nothing was locked', () => {
     const s = scenario('lockexit', 'fake', 'echo RAN >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'draft-spec' }, { setup: POLICY });
     let changed = false;
     const rc = s.run('run', {}, (x) => {
-      const y = x.replace('  export FACTORY_STAGE="$stage"\n', '  export FACTORY_STAGE="$stage"\n  exit 7\n');
+      const y = x.replace('  export ZFORGE_STAGE="$stage"\n', '  export ZFORGE_STAGE="$stage"\n  exit 7\n');
       changed = y !== x;
       return y;
     });
     expect(changed).toBe(true);
     expect(rc).toBe(7);
     expect(logOf(s)).not.toContain('RAN');
-    for (const f of ['AGENTS.md', 'CLAUDE.md', 'factory.yaml', '.mcp.json', '.agents/run.sh']) expect(statSync(join(s.work, f)).mode & 0o200, f).not.toBe(0);
+    for (const f of ['AGENTS.md', 'CLAUDE.md', 'zforge.yaml', '.mcp.json', '.agents/run.sh']) expect(statSync(join(s.work, f)).mode & 0o200, f).not.toBe(0);
     expect(statSync(join(s.work, '.agents')).mode & 0o200).not.toBe(0);
 
     // Nothing locked yet (unknown stage fails before guard_before): the trap must not touch modes.
@@ -294,9 +294,9 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     expect(readFileSync(join(s.work, 'CLAUDE.md'), 'utf8')).toBe('orig\n');
   });
   it('(ii) agent editing the in-tree CLI is rewound and fails the job', () => {
-    const s = scenario('tamper', 'real', 'chmod -R u+w .factory; echo "// evil" >> .factory/factory.mjs; cat "$FIXTURE"');
+    const s = scenario('tamper', 'real', 'chmod -R u+w .zforge; echo "// evil" >> .zforge/zforge.mjs; cat "$FIXTURE"');
     expect(s.run('run')).not.toBe(0);
-    expect(readFileSync(join(s.work, '.factory/factory.mjs'), 'utf8')).not.toContain('// evil');
+    expect(readFileSync(join(s.work, '.zforge/zforge.mjs'), 'utf8')).not.toContain('// evil');
     expect(s.out()).toContain('protected');
   });
   it('(ii-b) agent pushing a change to .claude/settings.json is force-pushed back', () => {
@@ -320,93 +320,93 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     expect(logOf(s)).toContain('iteration cap reached');
     expect((logOf(s).match(/cli cost record/g) ?? []).length).toBe(6);
   });
-  it('(v) a PR head ref that is not factory/<id> exits 0 without running the harness', () => {
+  it('(v) a PR head ref that is not zforge/<id> exits 0 without running the harness', () => {
     const s = scenario('badref', 'fake', 'echo ran >> "$LOG"', { EVENT_NAME: 'pull_request', PR_NUMBER: '5', PR_HEAD_REF: 'feature/x' });
     expect(s.run('run')).toBe(0);
-    expect(readFileSync(join(s.dir, 'ghenv'), 'utf8')).toContain('FACTORY_SKIP=1');
+    expect(readFileSync(join(s.dir, 'ghenv'), 'utf8')).toContain('ZFORGE_SKIP=1');
     expect(logOf(s)).not.toContain('ran');
     expect(existsSync(join(s.rt, 'count'))).toBe(false);
   });
   it('(WG1) draft-spec: ticket.md is the trusted snapshot and the persist commit carries its signature; an agent\'s own copy never stands', () => {
-    // An agent commit with its own Factory-Ticket-Sig line fails the run (final fix I2); this one only writes the file.
-    const forge = `mkdir -p factory-evidence/issue-1; echo forged > factory-evidence/issue-1/ticket.md; ${SPEC_TO('factory-evidence/issue-1/spec.md')}; git add -A; git commit -qm x; git push -q origin HEAD; cat "$FIXTURE"`;
-    const s = scenario('wg-snap', 'fake', forge, { STAGES: 'draft-spec,await-spec-approval', FACTORY_TICKET_SIG: SIG_A, FACTORY_TICKET_AT: '2026-01-02T00:00:00Z' });
+    // An agent commit with its own Zforge-Ticket-Sig line fails the run (final fix I2); this one only writes the file.
+    const forge = `mkdir -p zforge-evidence/issue-1; echo forged > zforge-evidence/issue-1/ticket.md; ${SPEC_TO('zforge-evidence/issue-1/spec.md')}; git add -A; git commit -qm x; git push -q origin HEAD; cat "$FIXTURE"`;
+    const s = scenario('wg-snap', 'fake', forge, { STAGES: 'draft-spec,await-spec-approval', ZFORGE_TICKET_SIG: SIG_A, ZFORGE_TICKET_AT: '2026-01-02T00:00:00Z' });
     writeFileSync(join(s.rt, 'ticket-snapshot.json'), '{}');
     expect(s.run('run')).toBe(0);
     expect(remoteShow(s, 'ticket.md')).toBe(`snapshot ${SIG_A}`);
-    expect(remoteLog(s).split('\n').find((l) => l.startsWith('Factory-Ticket-Sig: '))).toBe(`Factory-Ticket-Sig: ${SIG_A}`);
+    expect(remoteLog(s).split('\n').find((l) => l.startsWith('Zforge-Ticket-Sig: '))).toBe(`Zforge-Ticket-Sig: ${SIG_A}`);
     // The snapshot is taken from the ticket step's file, checked against the signature in GITHUB_ENV.
     expect(logOf(s)).toContain(`cli ticket snapshot --change issue-1 --from ${s.rt}/ticket-snapshot.json --sig ${SIG_A}`);
   });
   it('(WG2) I1: a changed ticket is recorded in a trusted persist commit at once, its time is the spec\'s bar, and the notice says re-approval is needed', () => {
-    const s = scenario('wg-changed', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'draft-plan,await-spec-approval', FACTORY_REQUESTERS: 'amy', REAL_CLI: bundle }, { setup: SNAPPED });
+    const s = scenario('wg-changed', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'draft-plan,await-spec-approval', ZFORGE_REQUESTERS: 'amy', REAL_CLI: bundle }, { setup: SNAPPED });
     const sig = live(s, 'Edited after the spec.');
-    expect(s.run('run', { FACTORY_TICKET_SIG: sig, FACTORY_TICKET_AT: '2026-01-05T00:00:00Z' })).toBe(0);
+    expect(s.run('run', { ZFORGE_TICKET_SIG: sig, ZFORGE_TICKET_AT: '2026-01-05T00:00:00Z' })).toBe(0);
     // The label run itself records it: an approval already on the pull request predates the record, so it is stale.
     expect(records(s)).toHaveLength(1);
-    expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%B factory/issue-1`)).toContain(`Factory-Evidence-Changed: ticket.md\nFactory-Verified-Code: none\nFactory-Ticket-Sig: ${sig}`);
-    const ct = sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%ct factory/issue-1`);
+    expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%B zforge/issue-1`)).toContain(`Zforge-Evidence-Changed: ticket.md\nZforge-Verified-Code: none\nZforge-Ticket-Sig: ${sig}`);
+    const ct = sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%ct zforge/issue-1`);
     // The facts after the record carry a ticket time no earlier than the record's commit.
     const times = [...logOf(s).matchAll(/--ticket-changed-at (\S+)/g)].map((m) => Date.parse(m[1]!));
     expect(times[times.length - 1]).toBeGreaterThanOrEqual(Number(ct) * 1000);
-    expect(logOf(s)).toMatch(/gh pr comment 42 --repo o\/r --body <!-- factory:ticket-changed [0-9a-f]{64} -->\nThe ticket #1 changed after the spec was drafted: its title or its description changed .*Any spec approval given before this comment no longer counts\..*remove the label factory:spec-approved and add it again.*\n\ncc @amy/s);
+    expect(logOf(s)).toMatch(/gh pr comment 42 --repo o\/r --body <!-- zforge:ticket-changed [0-9a-f]{64} -->\nThe ticket #1 changed after the spec was drafted: its title or its description changed .*Any spec approval given before this comment no longer counts\..*remove the label zforge:spec-approved and add it again.*\n\ncc @amy/s);
     expect(logOf(s)).not.toContain('AGENT');
     // A second job: nothing changed since the record, no new record, no new notice.
-    sh(s.work, 'git switch -q -f main && git branch -q -D factory/issue-1');
+    sh(s.work, 'git switch -q -f main && git branch -q -D zforge/issue-1');
     writeFileSync(s.log, '');
-    const posted = JSON.stringify([[{ id: 1, body: `<!-- factory:ticket-changed ${sig} -->\nThe ticket`, user: { login: 'github-actions[bot]' }, created_at: '2026-01-01T00:00:00Z' }]]);
-    expect(s.run('run', { FACTORY_TICKET_SIG: sig, FACTORY_TICKET_AT: '2026-01-05T00:00:00Z', STAGES: 'await-spec-approval', COMMENTS_JSON: posted })).toBe(0);
+    const posted = JSON.stringify([[{ id: 1, body: `<!-- zforge:ticket-changed ${sig} -->\nThe ticket`, user: { login: 'github-actions[bot]' }, created_at: '2026-01-01T00:00:00Z' }]]);
+    expect(s.run('run', { ZFORGE_TICKET_SIG: sig, ZFORGE_TICKET_AT: '2026-01-05T00:00:00Z', STAGES: 'await-spec-approval', COMMENTS_JSON: posted })).toBe(0);
     expect(records(s)).toHaveLength(1);
-    expect(logOf(s)).not.toMatch(/gh pr comment 42 --repo o\/r --body <!-- factory:ticket-changed/);
+    expect(logOf(s)).not.toMatch(/gh pr comment 42 --repo o\/r --body <!-- zforge:ticket-changed/);
   });
   it('(WG3) m10: a drafted spec without a snapshot gets one while it waits, without a notice; the same ticket records nothing', () => {
-    const bare = SNAPPED.replace(" -m 'Factory-Ticket-Sig: " + SIG_A + "'", '').replace(` && echo 'snapshot ${SIG_A}' > factory-evidence/issue-1/ticket.md`, '');
+    const bare = SNAPPED.replace(" -m 'Zforge-Ticket-Sig: " + SIG_A + "'", '').replace(` && echo 'snapshot ${SIG_A}' > zforge-evidence/issue-1/ticket.md`, '');
     const s = scenario('wg-m10', 'fake', 'true', { STUB_PR: '42', STAGES: 'await-spec-approval', REAL_CLI: bundle }, { setup: bare });
     const sig = live(s, 'Please add it.');
-    expect(s.run('run', { FACTORY_TICKET_SIG: sig })).toBe(0);
+    expect(s.run('run', { ZFORGE_TICKET_SIG: sig })).toBe(0);
     expect(records(s, 'ticket')).toHaveLength(1);
-    expect(remoteLog(s)).toContain(`Factory-Ticket-Sig: ${sig}`);
+    expect(remoteLog(s)).toContain(`Zforge-Ticket-Sig: ${sig}`);
     expect(logOf(s)).not.toContain('--kind ticket-changed');
-    const same = scenario('wg-same', 'fake', 'true', { STUB_PR: '42', STAGES: 'await-spec-approval', FACTORY_TICKET_SIG: SIG_A }, { setup: SNAPPED });
+    const same = scenario('wg-same', 'fake', 'true', { STUB_PR: '42', STAGES: 'await-spec-approval', ZFORGE_TICKET_SIG: SIG_A }, { setup: SNAPPED });
     expect(same.run('run')).toBe(0);
     expect(records(same, 'ticket')).toHaveLength(0);
     expect(records(same)).toHaveLength(0);
   });
   it('(WG9) I4: a change with a snapshot whose ticket cannot be read stops before the agent with a comment', () => {
-    const s = scenario('wg-unread', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'build', FACTORY_TICKET_SIG: '' }, { setup: SNAPPED });
+    const s = scenario('wg-unread', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'build', ZFORGE_TICKET_SIG: '' }, { setup: SNAPPED });
     expect(s.run('run')).not.toBe(0);
-    expect(logOf(s)).toContain('gh pr comment 42 --body Factory stopped: the ticket #1 could not be read');
+    expect(logOf(s)).toContain('gh pr comment 42 --body Zforge stopped: the ticket #1 could not be read');
     expect(logOf(s)).not.toContain('AGENT');
     // An issue-started change whose ticket cannot be read drafts no spec from nothing.
-    const d = scenario('wg-unread-draft', 'fake', 'echo AGENT >> "$LOG"', { STAGES: 'draft-spec', FACTORY_TICKET_SIG: '' });
+    const d = scenario('wg-unread-draft', 'fake', 'echo AGENT >> "$LOG"', { STAGES: 'draft-spec', ZFORGE_TICKET_SIG: '' });
     expect(d.run('run')).not.toBe(0);
-    expect(logOf(d)).toContain('Factory stopped: the ticket #1 could not be read, so no spec is drafted');
+    expect(logOf(d)).toContain('Zforge stopped: the ticket #1 could not be read, so no spec is drafted');
     expect(logOf(d)).not.toContain('AGENT');
   });
   it('(WG10) N1: a changed ticket whose snapshot file is missing or corrupt stops before the agent (fails closed)', () => {
-    const s = scenario('wg-nosnap', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'draft-plan', FACTORY_TICKET_SIG: SIG_B }, { setup: SNAPPED });
+    const s = scenario('wg-nosnap', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'draft-plan', ZFORGE_TICKET_SIG: SIG_B }, { setup: SNAPPED });
     expect(s.run('run')).not.toBe(0);
-    expect(logOf(s)).toContain('Factory stopped: the ticket #1 changed or has no record yet, and the factory could not record it');
+    expect(logOf(s)).toContain('Zforge stopped: the ticket #1 changed or has no record yet, and zforge could not record it');
     expect(logOf(s)).not.toContain('AGENT');
     expect(records(s)).toHaveLength(0);
   });
   it('(WG11) n2: a notice whose post failed is posted again while the spec waits, once per recorded ticket', () => {
-    const setup = (sig: string) => `git switch -q -c factory/issue-1 && mkdir -p factory-evidence/issue-1 && echo '{"tier":"medium"}' > factory-evidence/issue-1/meta.json && echo spec > factory-evidence/issue-1/spec.md && git add -A && git commit -qm 'factory: evidence for issue-1 (draft-spec)' -m 'Factory-Verified-Code: none' && echo rec > factory-evidence/issue-1/ticket.md && git add -A && git commit -qm 'factory: evidence for issue-1 (ticket-changed)' -m 'Factory-Evidence-Changed: ticket.md' -m 'Factory-Verified-Code: none' -m 'Factory-Ticket-Sig: ${sig}' && git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1`;
+    const setup = (sig: string) => `git switch -q -c zforge/issue-1 && mkdir -p zforge-evidence/issue-1 && echo '{"tier":"medium"}' > zforge-evidence/issue-1/meta.json && echo spec > zforge-evidence/issue-1/spec.md && git add -A && git commit -qm 'zforge: evidence for issue-1 (draft-spec)' -m 'Zforge-Verified-Code: none' && echo rec > zforge-evidence/issue-1/ticket.md && git add -A && git commit -qm 'zforge: evidence for issue-1 (ticket-changed)' -m 'Zforge-Evidence-Changed: ticket.md' -m 'Zforge-Verified-Code: none' -m 'Zforge-Ticket-Sig: ${sig}' && git push -q origin zforge/issue-1 && git switch -q main && git branch -q -D zforge/issue-1`;
     const probe = scenario('wg-retry-probe', 'fake', 'true', {});
     const sig = live(probe, 'Edited.');
-    const s = scenario('wg-retry', 'fake', 'true', { STUB_PR: '42', STAGES: 'await-spec-approval', REAL_CLI: bundle, FACTORY_TICKET_SIG: sig }, { setup: setup(sig) });
+    const s = scenario('wg-retry', 'fake', 'true', { STUB_PR: '42', STAGES: 'await-spec-approval', REAL_CLI: bundle, ZFORGE_TICKET_SIG: sig }, { setup: setup(sig) });
     live(s, 'Edited.');
     expect(s.run('run')).toBe(0);
-    expect(logOf(s)).toMatch(/gh pr comment 42 --repo o\/r --body <!-- factory:ticket-changed [0-9a-f]{64} -->/);
-    const posted = JSON.stringify([[{ id: 1, body: `<!-- factory:ticket-changed ${sig} -->\nThe ticket`, user: { login: 'github-actions[bot]' }, created_at: '2026-01-01T00:00:00Z' }]]);
-    const again = scenario('wg-retry-again', 'fake', 'true', { STUB_PR: '42', STAGES: 'await-spec-approval', REAL_CLI: bundle, FACTORY_TICKET_SIG: sig, COMMENTS_JSON: posted }, { setup: setup(sig) });
+    expect(logOf(s)).toMatch(/gh pr comment 42 --repo o\/r --body <!-- zforge:ticket-changed [0-9a-f]{64} -->/);
+    const posted = JSON.stringify([[{ id: 1, body: `<!-- zforge:ticket-changed ${sig} -->\nThe ticket`, user: { login: 'github-actions[bot]' }, created_at: '2026-01-01T00:00:00Z' }]]);
+    const again = scenario('wg-retry-again', 'fake', 'true', { STUB_PR: '42', STAGES: 'await-spec-approval', REAL_CLI: bundle, ZFORGE_TICKET_SIG: sig, COMMENTS_JSON: posted }, { setup: setup(sig) });
     live(again, 'Edited.');
     expect(again.run('run')).toBe(0);
-    expect(logOf(again)).not.toMatch(/gh pr comment 42 --repo o\/r --body <!-- factory:ticket-changed/);
+    expect(logOf(again)).not.toMatch(/gh pr comment 42 --repo o\/r --body <!-- zforge:ticket-changed/);
   });
-  it('(WG4) a Factory-Ticket-Sig of the default branch\'s history (another change) is never this change\'s snapshot', () => {
-    const other = `git commit -q --allow-empty -m 'factory: evidence for issue-9 (draft-spec)' -m 'Factory-Ticket-Sig: ${SIG_A}' && git push -q origin main`;
-    const s = scenario('wg-scope', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'await-spec-approval', FACTORY_TICKET_SIG: SIG_B, FACTORY_TICKET_AT: '2026-01-05T00:00:00Z' }, { setup: other, preBranch: true });
+  it('(WG4) a Zforge-Ticket-Sig of the default branch\'s history (another change) is never this change\'s snapshot', () => {
+    const other = `git commit -q --allow-empty -m 'zforge: evidence for issue-9 (draft-spec)' -m 'Zforge-Ticket-Sig: ${SIG_A}' && git push -q origin main`;
+    const s = scenario('wg-scope', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'await-spec-approval', ZFORGE_TICKET_SIG: SIG_B, ZFORGE_TICKET_AT: '2026-01-05T00:00:00Z' }, { setup: other, preBranch: true });
     expect(s.run('run')).toBe(0);
     expect(logOf(s)).not.toContain('--ticket-changed-at');
   });

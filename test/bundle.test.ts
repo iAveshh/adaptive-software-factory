@@ -6,7 +6,7 @@ import { buildAssistant, buildCli, buildMember } from '../scripts/bundle.mjs';
 import { freshFixture } from './helpers/fresh-fixture.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-const FIXTURE = resolve('test/fixtures/factory.valid.yaml');
+const FIXTURE = resolve('test/fixtures/zforge.valid.yaml');
 let tmp: string;
 let out: string;
 let elsewhere: string;
@@ -19,9 +19,9 @@ function node(args: string[], cwd: string, env: Record<string, string | undefine
 }
 
 beforeAll(() => {
-  tmp = mkdtempSync(join(tmpdir(), 'factory-bundle-'));
-  elsewhere = mkdtempSync(join(tmpdir(), 'factory-elsewhere-'));
-  out = join(tmp, 'factory.mjs');
+  tmp = mkdtempSync(join(tmpdir(), 'zforge-bundle-'));
+  elsewhere = mkdtempSync(join(tmpdir(), 'zforge-elsewhere-'));
+  out = join(tmp, 'zforge.mjs');
   const r = spawnSync(process.execPath, ['scripts/bundle.mjs', out], { encoding: 'utf8' });
   if (r.status !== 0) throw new Error(`bundle failed: ${r.stderr}`);
 }, 120_000);
@@ -34,12 +34,12 @@ describe('single-file bundle', () => {
   it('has a shebang and package.json declares the bin and script', () => {
     expect(readFileSync(out, 'utf8').startsWith('#!/usr/bin/env node\n')).toBe(true);
     const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
-    expect(pkg.bin).toEqual({ factory: 'dist/factory-member.mjs' });
-    expect(pkg.files).toEqual(expect.arrayContaining(['dist/factory.mjs', 'dist/factory-member.mjs', 'dist/factory-assistant.mjs']));
+    expect(pkg.bin).toEqual({ zforge: 'dist/zforge-member.mjs' });
+    expect(pkg.files).toEqual(expect.arrayContaining(['dist/zforge.mjs', 'dist/zforge-member.mjs', 'dist/zforge-assistant.mjs']));
     expect(pkg.scripts.bundle).toContain('bundle');
   });
 
-  it('builds the same bytes each time, the factory, the member\'s program and the tool server', async () => {
+  it('builds the same bytes each time, zforge, the member\'s program and the tool server', async () => {
     const at = (name: string): string => join(tmp, name);
     await Promise.all([buildCli(at('a.mjs')), buildCli(at('b.mjs')), buildMember(at('m1.mjs')), buildMember(at('m2.mjs')), buildAssistant(at('s1.mjs')), buildAssistant(at('s2.mjs'))]);
     expect(readFileSync(at('s1.mjs')).equals(readFileSync(at('s2.mjs')))).toBe(true);
@@ -49,7 +49,7 @@ describe('single-file bundle', () => {
   }, 120_000);
 
   it('the built tool server lists its seven tools over stdio, and runs no gh of the folder it starts in', async () => {
-    const server = join(tmp, 'factory-assistant.mjs');
+    const server = join(tmp, 'zforge-assistant.mjs');
     await buildAssistant(server);
     const work = join(tmp, 'planted');
     const bin = join(tmp, 'gh-bin');
@@ -71,7 +71,7 @@ describe('single-file bundle', () => {
     const env: NodeJS.ProcessEnv = { ...process.env, PATH: `.:${bin}:${process.env['PATH']}` };
     delete env['GH_TOKEN'];
     delete env['GITHUB_TOKEN'];
-    const r = spawnSync(process.execPath, [server, '--repo', 'o/r', '--program', join(tmp, 'factory-member.mjs')], {
+    const r = spawnSync(process.execPath, [server, '--repo', 'o/r', '--program', join(tmp, 'zforge-member.mjs')], {
       cwd: work, env, encoding: 'utf8', timeout: 30_000,
       input: messages.map((m) => `${JSON.stringify({ jsonrpc: '2.0', ...m })}\n`).join(''),
     });
@@ -91,8 +91,8 @@ describe('single-file bundle', () => {
     expect(r.out.trim()).toBe('high');
   });
 
-  it('hook stop with FACTORY_CHANGE_ID unset exits 0', () => {
-    expect(node(['hook', 'stop'], process.cwd(), { FACTORY_CHANGE_ID: undefined }).code).toBe(0);
+  it('hook stop with ZFORGE_CHANGE_ID unset exits 0', () => {
+    expect(node(['hook', 'stop'], process.cwd(), { ZFORGE_CHANGE_ID: undefined }).code).toBe(0);
   });
 
   it('is self-contained: runs from another cwd without NODE_PATH or node_modules', () => {

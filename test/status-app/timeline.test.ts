@@ -14,13 +14,13 @@ let n = 0;
 const commit = (at: string, ...changed: string[]): EvidenceCommit => ({
   sha: String(++n).padStart(40, '0'),
   at: T(at),
-  subject: 'factory: evidence for issue-1',
+  subject: 'zforge: evidence for issue-1',
   changed,
   verifiedCode: null,
   verifiedTrailer: true,
   localRun: false,
 });
-/** A local run's evidence commit (a `Factory-Local-Run:` line, no verified trailer). */
+/** A local run's evidence commit (a `Zforge-Local-Run:` line, no verified trailer). */
 const localCommit = (at: string, ...changed: string[]): EvidenceCommit => ({ ...commit(at, ...changed), verifiedTrailer: false, localRun: true });
 const run = (from: string, to: string, over: Partial<RawRun> = {}): RawRun => ({
   id: ++n,
@@ -95,7 +95,7 @@ describe('buildTimeline', () => {
       input({
         commits: [commit('10:05', 'spec.md')],
         runs: [run('10:00', '10:05')],
-        labelEvents: [labeled('factory:spec-approved', '10:30', 'sam')],
+        labelEvents: [labeled('zforge:spec-approved', '10:30', 'sam')],
         stage: 'draft-plan',
       }),
     );
@@ -107,7 +107,7 @@ describe('buildTimeline', () => {
     const r = buildTimeline(
       input({
         commits: [commit('10:05', 'spec.md'), commit('10:40', 'plan.md')],
-        labelEvents: [labeled('factory:spec-approved', '10:30')],
+        labelEvents: [labeled('zforge:spec-approved', '10:30')],
         stage: 'await-plan-approval',
         status: 'waiting',
         waitingSince: T('10:40'),
@@ -137,7 +137,7 @@ describe('buildTimeline', () => {
     const r = buildTimeline(
       input({
         commits: [commit('10:05', 'spec.md'), commit('10:40', 'plan.md')],
-        labelEvents: [labeled('factory:spec-approved', '10:30'), labeled('factory:plan-approved', '10:50')],
+        labelEvents: [labeled('zforge:spec-approved', '10:30'), labeled('zforge:plan-approved', '10:50')],
         runs: [run('10:00', '10:05'), run('10:35', '10:40'), run('09:00', '09:10', { conclusion: 'failure' })],
         stage: 'build',
         local: true,
@@ -162,7 +162,7 @@ describe('buildTimeline', () => {
     const r = buildTimeline(
       input({
         commits: [verified],
-        comments: [{ body: '<!-- factory:await-review -->', created_at: T('10:00'), user: { login: 'github-actions[bot]' } }],
+        comments: [{ body: '<!-- zforge:await-review -->', created_at: T('10:00'), user: { login: 'github-actions[bot]' } }],
         reviews: [{ user: { login: 'kim' }, state: 'APPROVED', submitted_at: T('10:20'), commit_id: verified.sha }],
         stage: 'deploy',
       }),
@@ -182,7 +182,7 @@ describe('buildTimeline', () => {
   });
 
   it('a review by someone who is not a configured reviewer, or overridden by changes requested, names no approver', () => {
-    const marker = [{ body: '<!-- factory:await-review -->', created_at: T('10:00'), user: { login: 'github-actions[bot]' } }];
+    const marker = [{ body: '<!-- zforge:await-review -->', created_at: T('10:00'), user: { login: 'github-actions[bot]' } }];
     const stranger = buildTimeline(input({ comments: marker, reviews: [{ user: { login: 'pat' }, state: 'APPROVED', submitted_at: T('10:20') }], stage: 'deploy' }));
     expect(row(stranger, 'verify')).toMatchObject({ approvedBy: null, wait: [] });
     const blocked = buildTimeline(
@@ -201,7 +201,7 @@ describe('buildTimeline', () => {
   it('an approval label later removed names no approver', () => {
     const r = buildTimeline(
       input({
-        labelEvents: [labeled('factory:spec-approved', '10:30'), { label: 'factory:spec-approved', actor: 'lee', action: 'unlabeled', createdAt: T('10:35') }],
+        labelEvents: [labeled('zforge:spec-approved', '10:30'), { label: 'zforge:spec-approved', actor: 'lee', action: 'unlabeled', createdAt: T('10:35') }],
         stage: 'draft-plan',
       }),
     );
@@ -210,7 +210,7 @@ describe('buildTimeline', () => {
 
   it('an approver is named only once the gate is past', () => {
     const r = buildTimeline(
-      input({ commits: [commit('10:05', 'spec.md')], labelEvents: [labeled('factory:spec-approved', '10:30')], stage: 'draft-spec' }),
+      input({ commits: [commit('10:05', 'spec.md')], labelEvents: [labeled('zforge:spec-approved', '10:30')], stage: 'draft-spec' }),
     );
     expect(row(r, 'spec').approvedBy).toBeNull();
   });
@@ -320,7 +320,7 @@ describe('buildTimeline', () => {
 });
 
 describe('the client CI in the timeline', () => {
-  it('await-ci has a marker (the factory comment the wait starts at) and belongs to the verify row', () => {
-    expect(MARKERS['await-ci']).toBe('<!-- factory:await-ci');
+  it('await-ci has a marker (zforge comment the wait starts at) and belongs to the verify row', () => {
+    expect(MARKERS['await-ci']).toBe('<!-- zforge:await-ci');
   });
 });

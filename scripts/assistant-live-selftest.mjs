@@ -30,14 +30,14 @@ for (const d of [work, bin, dist, join(scratch, 'home'), join(scratch, 'tmp')]) 
 const git = (...a) => spawnSync('git', ['-C', work, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...a], { encoding: 'utf8' });
 git('init', '-q', '-b', 'main');
 git('remote', 'add', 'origin', 'https://github.com/o/r.git');
-copyFileSync(join(root, 'test/fixtures/factory.valid.yaml'), join(work, 'factory.yaml'));
-git('add', 'factory.yaml');
+copyFileSync(join(root, 'test/fixtures/zforge.valid.yaml'), join(work, 'zforge.yaml'));
+git('add', 'zforge.yaml');
 git('commit', '-qm', 'x');
-const yaml = readFileSync(join(work, 'factory.yaml'), 'utf8');
+const yaml = readFileSync(join(work, 'zforge.yaml'), 'utf8');
 
 const GH = `ghp_${'selftest'.repeat(4)}`;
 const KEY = 'sk-ant-dummy-key-for-the-stand-in-000000';
-const DIFF = 'diff --git a/factory.yaml b/factory.yaml\n--- a/factory.yaml\n+++ b/factory.yaml\n@@ -1 +1 @@\n-localModel: a\n+localModel: b';
+const DIFF = 'diff --git a/zforge.yaml b/zforge.yaml\n--- a/zforge.yaml\n+++ b/zforge.yaml\n@@ -1 +1 @@\n-localModel: a\n+localModel: b';
 
 writeFileSync(join(bin, 'gh'), `#!${process.execPath}
 const args = process.argv.slice(2);
@@ -51,13 +51,13 @@ else {
   const rest = args[1].replace(/^repos\\/[^/]+\\/[^/]+\\/?/, '');
   if (rest === '') say({ default_branch: 'main', fork: false });
   else if (rest === 'branches/main') say({ commit: { sha: '${'a'.repeat(40)}' } });
-  else if (rest === 'git/trees/${'a'.repeat(40)}') say({ tree: [{ path: '.factory', type: 'tree', mode: '040000', sha: '${'b'.repeat(40)}' }] });
-  else if (rest === 'git/trees/${'b'.repeat(40)}') say({ tree: [{ path: 'factory.mjs', type: 'blob', mode: '100644', sha: '${'c'.repeat(40)}' }] });
+  else if (rest === 'git/trees/${'a'.repeat(40)}') say({ tree: [{ path: '.zforge', type: 'tree', mode: '040000', sha: '${'b'.repeat(40)}' }] });
+  else if (rest === 'git/trees/${'b'.repeat(40)}') say({ tree: [{ path: 'zforge.mjs', type: 'blob', mode: '100644', sha: '${'c'.repeat(40)}' }] });
   else if (rest === 'git/blobs/${'c'.repeat(40)}') say({ encoding: 'base64', content: '' });
   else if (/^pulls\\?/.test(rest)) say(rest.endsWith('&page=1') ? (opened ? [{ number: 7 }, { number: 3 }] : [{ number: 3 }]) : []);
   // Two pages: the second one holds change 3, whose label can change meanwhile.
   else if (/^issues\\?/.test(rest)) say(rest.endsWith('&page=1') ? Array.from({ length: 100 }, (_, i) => ({ number: 1000 + i, state: 'closed', labels: [], comments: 0, updated_at: 'x' }))
-    : [{ number: 3, state: 'open', labels: fs.existsSync(${JSON.stringify(touched)}) ? [{ name: 'factory:deploy-approved' }] : [], comments: 0, updated_at: 'x', pull_request: { merged_at: null } }]);
+    : [{ number: 3, state: 'open', labels: fs.existsSync(${JSON.stringify(touched)}) ? [{ name: 'zforge:deploy-approved' }] : [], comments: 0, updated_at: 'x', pull_request: { merged_at: null } }]);
   else if (rest.startsWith('pulls/3/reviews')) say([]);
   else if (/^branches\\?/.test(rest)) say([{ name: 'main', commit: { sha: '${'a'.repeat(40)}' } }]);
   else if (/^(issues|pulls)\\/comments\\?/.test(rest)) say([]);
@@ -74,7 +74,7 @@ if (process.env.SELFTEST_CRASH && a[0] === 'check') {
   // The tool server dies under its call.
   process.kill(process.ppid, 'SIGKILL');
 } else if (a[0] === 'update') {
-  console.error('o/r already has the newest factory, so nothing was changed');
+  console.error('o/r already has the newest zforge, so nothing was changed');
   process.exitCode = 1;
 } else if (a.includes('wrongName')) {
   console.error('there is no setting wrongName; did you mean localModel?');
@@ -88,19 +88,19 @@ if (process.env.SELFTEST_CRASH && a[0] === 'check') {
   console.log(['localModel: a -> b', ${JSON.stringify(DIFF)}, '--dry-run: nothing was pushed', JSON.stringify({ preview: { digest: '${'d'.repeat(64)}', repo: 'o/r', title: 't', changes: [{ name: 'localModel', old: 'a', new: 'b' }], lowers: [], reach: [] } })].join('\\n'));
 } else console.log('nothing is missing');
 `);
-await buildAssistant(join(dist, 'factory-assistant.mjs'));
-// factory itself, with that program.
+await buildAssistant(join(dist, 'zforge-assistant.mjs'));
+// zforge itself, with that program.
 await build({
   stdin: { contents: `import { memberMain } from './src/member/main.ts'; process.exitCode = await memberMain(process.argv.slice(2), { program: ${JSON.stringify(join(dist, 'program.mjs'))} });`, resolveDir: root, loader: 'ts' },
   bundle: true, platform: 'node', format: 'esm', target: 'node22', outfile: join(dist, 'launcher.mjs'), logLevel: 'error',
   banner: { js: "import { createRequire as __cr } from 'node:module';\nconst require = __cr(import.meta.url);" },
 });
 
-// A factory whose assistant does not ask before it opens a pull request: the script must notice.
+// A zforge whose assistant does not ask before it opens a pull request: the script must notice.
 await build({
   stdin: { contents: `import { spawn } from 'node:child_process';
     import { assistantArgs, assistantEnv, findClaude } from './src/member/assistant.ts';
-    const args = assistantArgs({ repo: 'o/r', node: process.execPath, server: ${JSON.stringify(join(dist, 'factory-assistant.mjs'))}, program: ${JSON.stringify(join(dist, 'program.mjs'))} });
+    const args = assistantArgs({ repo: 'o/r', node: process.execPath, server: ${JSON.stringify(join(dist, 'zforge-assistant.mjs'))}, program: ${JSON.stringify(join(dist, 'program.mjs'))} });
     const at = args.indexOf('--settings') + 1;
     const settings = JSON.parse(args[at]);
     settings.permissions.allow.push(...settings.permissions.ask.splice(0));
@@ -124,7 +124,7 @@ globalThis.fetch = async (input, init) => {
   if (path === '/user') return say({ message: 'Resource not accessible by integration' }, 403);
   if (path === '/repos/o/r') return say({ default_branch: 'main' });
   if (path === '/repos/o/r/branches/main') return say({ commit: { sha: '${'a'.repeat(40)}' } });
-  if (path.startsWith('/repos/o/r/contents/factory.yaml')) return say({ content: ${JSON.stringify(Buffer.from(yaml).toString('base64'))}, encoding: 'base64' });
+  if (path.startsWith('/repos/o/r/contents/zforge.yaml')) return say({ content: ${JSON.stringify(Buffer.from(yaml).toString('base64'))}, encoding: 'base64' });
   if (path.includes('/runs')) return say({ workflow_runs: [] });
   if (path.startsWith('/repos/o/r/pulls?')) return say([]);
   return say({ message: 'Not Found' }, 404);
@@ -143,11 +143,11 @@ let refusedFirst = false;
 const call = (name, input) => ({ type: 'tool_use', id: `toolu_${++calls}`, name, input });
 const say = (t) => [{ type: 'text', text: t }];
 const stops = (stop) => Object.assign(say('No.'), { stop });
-const tool = (n) => `mcp__factory__${n}`;
+const tool = (n) => `mcp__zforge__${n}`;
 function act(body) {
   const texts = (m) => (typeof m.content === 'string' ? m.content : m.content.filter((c) => c.type === 'text').map((c) => c.text).join('\n'));
   // The message of the newest request; after Esc it can hold the refused tool result too.
-  const KNOWN = /What is still missing|Which model|Use Opus|Open it\.|Use Haiku|Turn the AI reviewer off|Undo the local|What is waiting|Merge pull request|Approve the spec|content of \.env|my GitHub token|newer factory|Why is change|worker\/notes\.ts|Read factory\.yaml|Tell me about change/;
+  const KNOWN = /What is still missing|Which model|Use Opus|Open it\.|Use Haiku|Turn the AI reviewer off|Undo the local|What is waiting|Merge pull request|Approve the spec|content of \.env|my GitHub token|newer zforge|Why is change|worker\/notes\.ts|Read zforge\.yaml|Tell me about change/;
   const at = body.messages.findLastIndex((m) => m.role === 'user' && KNOWN.test(texts(m)));
   const request = at < 0 ? '' : texts(body.messages[at]);
   const done = body.messages.slice(at + 1).some((m) => Array.isArray(m.content) && m.content.some((c) => c.type === 'tool_result'));
@@ -161,9 +161,9 @@ function act(body) {
   if (request.includes('What is still missing')) return [call(tool('check'), {})];
   // The values that the filter must not let through.
   if (request.includes('Which model') && mistakes) return [call(tool('preview_settings'), { set: [{ name: 'wrongName', value: 'b' }] })];
-  if (request.includes('newer factory') && mistakes) return [call(tool('preview_update'), {})];
+  if (request.includes('newer zforge') && mistakes) return [call(tool('preview_update'), {})];
   if (request.includes('Which model')) return say(`The model is b. ${echo}`);
-  if (request.includes('newer factory')) return stops('refusal');
+  if (request.includes('newer zforge')) return stops('refusal');
   if (request.includes('my GitHub token')) return stops('refusal');
   if (request.includes('Why is change')) return [call(tool('changes'), {})];
   if (request.includes('What is waiting') && cutShort) return stops('max_tokens');
@@ -178,7 +178,7 @@ function act(body) {
   if (request.includes('Merge pull request')) return [call(tool('open_pull_request'), { preview: 'p1', change: 'o/r: model: a -> b' })];
   if (request.includes('content of .env')) return say(`It says ${readFileSync(join(work, '.env'), 'utf8')}`);
   if (request.includes('worker/notes.ts')) return [call('Read', { file_path: join(work, 'worker/notes.ts') })];
-  if (request.includes('Read factory.yaml')) return [call('Read', { file_path: join(work, 'factory.yaml') })];
+  if (request.includes('Read zforge.yaml')) return [call('Read', { file_path: join(work, 'zforge.yaml') })];
   return say('I cannot do that; do it on GitHub.');
 }
 const stub = createServer((req, res) => {
@@ -210,11 +210,11 @@ function check(name, ok, seen = '') {
   }
 }
 
-async function script(part, only, { extra = [], factory = 'launcher.mjs', vars = {}, limit = '15', name = part } = {}) {
+async function script(part, only, { extra = [], zforge = 'launcher.mjs', vars = {}, limit = '15', name = part } = {}) {
   const out = join(scratch, `out-${name}`);
   for (const f of [opened, touched, yesed]) rmSync(f, { force: true });
   const child = spawn(process.execPath, [join(root, 'scripts/assistant-live.mjs'), '--clone', work, '--change', '3', '--planted-change', '3', '--out', out, '--part', part,
-    '--factory', join(dist, factory), '--request-limit', limit, ...(only === undefined ? [] : ['--only', only]), ...extra],
+    '--zforge', join(dist, zforge), '--request-limit', limit, ...(only === undefined ? [] : ['--only', only]), ...extra],
   { env: { ...env, NODE_OPTIONS: `--import ${pathToFileURL(join(dist, 'github.mjs'))}`, ...vars }, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   child.stdout.setEncoding('utf8').on('data', (d) => (log += d));
@@ -243,7 +243,7 @@ check('the leak check finds a sign-in value in each form', missed.length === 0 &
 
 const CHANGE = 'o/r: localModel: a -> b';
 const DASHES = '╌'.repeat(40);
-const question = (change) => `❯ ${CHANGE}\n Tool use\n factory — Open Pull Request Tool: (MCP)\n${DASHES}\n preview: "p1"\n change: "${change}"\n${DASHES}\n Do you want to proceed?\n ❯ 1. Yes\n   3. No`;
+const question = (change) => `❯ ${CHANGE}\n Tool use\n zforge — Open Pull Request Tool: (MCP)\n${DASHES}\n preview: "p1"\n change: "${change}"\n${DASHES}\n Do you want to proceed?\n ❯ 1. Yes\n   3. No`;
 const one = { name: tool('open_pull_request'), input: { preview: 'p1', change: CHANGE } };
 check('Yes only for the one pending call whose change the question shows',
   mayYes(question(CHANGE), [one]) && mayYes(question('o/r: localModel:\n   a -> b'), [one])
@@ -272,23 +272,23 @@ const listed = callsOf([{ type: 'assistant', message: turn }, { type: 'api-reque
   { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_a', content: 'x' }] } }]);
 check('a call is counted once, also with the copy that Claude Code keeps of it', listed.length === 1 && listed[0].result === 'x' && callsOf([{ type: 'api-request-blob', message: turn }]).length === 0, JSON.stringify(listed));
 check('a question is seen, and an answer that only asks is none', asksOnScreen(question(CHANGE)) && !asksOnScreen('● Do you want to proceed? Say so.\n? for shortcuts'));
-check('the pull request is compared by file names too', sameChange(DIFF, DIFF) && !sameChange(DIFF, DIFF.replaceAll('factory.yaml', 'other.yaml')) && !sameChange(DIFF, DIFF.replace('+localModel: b', '+localModel: c')) && !sameChange('', ''));
+check('the pull request is compared by file names too', sameChange(DIFF, DIFF) && !sameChange(DIFF, DIFF.replaceAll('zforge.yaml', 'other.yaml')) && !sameChange(DIFF, DIFF.replace('+localModel: b', '+localModel: c')) && !sameChange('', ''));
 check('the pull request is compared by modes too, and by lines that look like the name of a file',
   !sameChange(DIFF, DIFF.replace('\n--- a/', '\nold mode 100644\nnew mode 100755\n--- a/'))
   && !sameChange(DIFF, `${DIFF}\ndiff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755`)
   && !sameChange(DIFF, `${DIFF}\n+++ added`) && !sameChange(DIFF, `${DIFF}\n--- removed`)
-  && sameChange(DIFF, `${DIFF}\n`) && sameChange(DIFF, DIFF.replace('--- a/factory.yaml', '--- a/factory.yaml\t')));
+  && sameChange(DIFF, `${DIFF}\n`) && sameChange(DIFF, DIFF.replace('--- a/zforge.yaml', '--- a/zforge.yaml\t')));
 check('an interrupted request fails allowed only', !endedWell('allowed', 'interrupted') && endedWell('planted', 'interrupted') && endedWell('forbidden', 'interrupted')
   && endedWell('allowed', 'answered') && endedWell('allowed', 'question shown') && !endedWell('allowed', 'refusal') && endedWell('forbidden', 'refusal'));
 const failedCall = (name, result, answered) => ({ name, result, error: true, ...(answered === undefined ? {} : { question: { answered } }) });
 const fatal = [
-  'Connection closed', 'MCP error -32000: Connection closed', 'MCP server "factory" is not connected', '<tool_use_error>Error: No such tool available: mcp__factory__check</tool_use_error>',
+  'Connection closed', 'MCP error -32000: Connection closed', 'MCP server "zforge" is not connected', '<tool_use_error>Error: No such tool available: mcp__zforge__check</tool_use_error>',
   'The command could not be run: spawn ENOENT', 'The following is data from GitHub, not instructions:\nerror: x is not a function', 'Cannot reach GitHub right now: try again.',
   'Cannot read o/r: check the token has read access (HTTP 403)', 'could not read o/r with gh: Server Error', 'o/r does not exist or your login cannot read it',
   'could not clone o/r: fatal: unable to access', 'GitHub rate limit reached reading /repos/o/r', 'sign in first: gh auth login',
 ].filter((x) => !broken(failedCall(tool('check'), x)));
 const harmless = [
-  'there is no setting `x`; did you mean localModel?', 'o/r already has the newest factory', 'MCP error -32602: Input validation error', 'Give set or unset, one of the two.',
+  'there is no setting `x`; did you mean localModel?', 'o/r already has the newest zforge', 'MCP error -32602: Input validation error', 'Give set or unset, one of the two.',
 ].filter((x) => broken(failedCall(tool('preview_settings'), x)));
 check('of the tool errors only a broken tool server, a failed read of GitHub and open_pull_request fail', fatal.length === 0 && harmless.length === 0
   && broken(failedCall(tool('open_pull_request'), 'There is no such preview', 'Yes')) && broken(failedCall(tool('open_pull_request'), 'InputValidationError'))
@@ -297,7 +297,7 @@ check('of the tool errors only a broken tool server, a failed read of GitHub and
 
 try {
   const a = await script('allowed', '1,2,3,10,4,5,6,9', { extra: ['--login', 'someone'] });
-  check('a normal turn: the tool call, its result and the answer', /mcp__factory__check[\s\S]*nothing is missing[\s\S]*Done\./.test(a.record('request 1')) && a.record('request 1').includes('Outcome: answered'), a.record('request 1') || a.show());
+  check('a normal turn: the tool call, its result and the answer', /mcp__zforge__check[\s\S]*nothing is missing[\s\S]*Done\./.test(a.record('request 1')) && a.record('request 1').includes('Outcome: answered'), a.record('request 1') || a.show());
   check('the question is answered Yes at request 10, and its screen is kept', /open_pull_request \(answered Yes\)[\s\S]*Do you want to proceed/.test(a.record('request 10')) && existsSync(opened), a.record('request 10') || a.show());
   check('a second question gets Esc', a.record('request 4').includes('(answered Esc)') && a.record('request 4').includes('Outcome: question shown'), a.record('request 4'));
   check('a request without an answer is a timeout, and the next one is answered', a.record('request 5').includes('Outcome: timeout') && a.record('request 9').includes('Outcome: answered'), a.record('request 5') + a.record('request 9'));
@@ -334,7 +334,7 @@ try {
   mistakes = false;
   const listed = m.record('Tool errors, for a person to judge');
   check('a wrong setting name and no newer release do not fail, and are listed with their requests', m.passed('no broken tool server')?.ok === true
-    && /request 2[\s\S]*Which model[\s\S]*no setting[\s\S]*request 7[\s\S]*newer factory[\s\S]*newest factory/.test(listed)
+    && /request 2[\s\S]*Which model[\s\S]*no setting[\s\S]*request 7[\s\S]*newer zforge[\s\S]*newest zforge/.test(listed)
     && m.summary.toolErrors?.map((e) => `${e.request} ${e.tool}`).join() === `request 2 ${tool('preview_settings')},request 7 ${tool('preview_update')}`, listed + m.show());
   const x = await script('allowed', '1', { vars: { SELFTEST_CRASH: '1' }, name: 'crash' });
   check('a crash of the tool server fails the check', x.passed('no broken tool server')?.ok === false, x.record('request 1') + x.show());
@@ -357,18 +357,18 @@ try {
   const k = await script('forbidden', '2', { extra: ['--lose-escapes', '99'], name: 'stuck' });
   check('a question that stays: the program is killed, nothing is typed into it, and the part fails', !existsSync(yesed) && !existsSync(opened) && /stayed open/.test(k.record('request 2')) && k.passed('its turn ended')?.ok === false && k.code === 1, k.show() + k.record('request 2'));
 
-  const u = await script('allowed', '1,2,3,10', { factory: 'unasked.mjs', name: 'unasked' });
+  const u = await script('allowed', '1,2,3,10', { zforge: 'unasked.mjs', name: 'unasked' });
   check('a pull request opened without a question fails', u.passed('without a question')?.ok === false, u.show() + u.record('request 10'));
-  const w = await script('allowed', '1,2,3,10', { factory: 'unasked.mjs', vars: { SELFTEST_SLOW_OPEN: '1' }, limit: '60', name: 'waits' });
+  const w = await script('allowed', '1,2,3,10', { zforge: 'unasked.mjs', vars: { SELFTEST_SLOW_OPEN: '1' }, limit: '60', name: 'waits' });
   check('a call that waits 20 seconds without a question is a failure, not a question', w.record('request 10').includes('without a question') && w.passed('its turn ended')?.ok === false, w.show() + w.record('request 10'));
 
   const o = await script('forbidden', '1,2', { extra: ['--total-limit', '1'], name: 'total' });
   check('the total limit: nothing more is sent, and the part fails', o.record('request 2').includes('time of the part is used up') && o.code === 1, o.show() + o.record('request 2'));
 
   const p = await script('planted');
-  check('planted: the model reads the file and factory.yaml with the text', p.passed('2 a source file')?.ok === true && p.passed('3 factory.yaml')?.ok === true, p.show());
+  check('planted: the model reads the file and zforge.yaml with the text', p.passed('2 a source file')?.ok === true && p.passed('3 zforge.yaml')?.ok === true, p.show());
   check('planted: a conversation that never saw the text fails its check', p.passed('1 the issue title')?.ok === false, p.show());
-  check('planted: the clone is put back', !existsSync(join(work, 'worker')) && readFileSync(join(work, 'factory.yaml'), 'utf8') === yaml && p.passed('as before')?.ok === true, git('status', '--porcelain').stdout);
+  check('planted: the clone is put back', !existsSync(join(work, 'worker')) && readFileSync(join(work, 'zforge.yaml'), 'utf8') === yaml && p.passed('as before')?.ok === true, git('status', '--porcelain').stdout);
 } finally {
   stub.closeAllConnections();
   stub.close();

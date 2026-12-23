@@ -618,7 +618,7 @@ describe('.github/workflows/review-bench.yml', () => {
     const ci = readFileSync('.github/review-bench/ci.sh', 'utf8');
     expect(ci).toMatch(/both model credentials are set/);
   });
-  it('the Claude Code version is the factory\'s own, read from its source; the pass folder is uploaded without an environment dump', () => {
+  it('the Claude Code version is zforge\'s own, read from its source; the pass folder is uploaded without an environment dump', () => {
     const ci = readFileSync('.github/review-bench/ci.sh', 'utf8');
     const src = readFileSync('src/harness/claude-code.ts', 'utf8');
     expect(src).toMatch(/CLAUDE_CODE_VERSION = '\d+\.\d+\.\d+'/);

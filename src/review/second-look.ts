@@ -6,11 +6,11 @@ import { closeRepliedLows, type Replies, type ReviewRecord } from './records.js'
 export const SECOND_LOOK_MAX = 20;
 /** Longest reason of a rejection, after cleaning. */
 export const SECOND_LOOK_REASON_CAP = 500;
-export const SECOND_LOOK_SKILL = 'factory-second-look';
-export const SECOND_LOOK_INPUT = 'factory-work/review/second-look-input.json';
-export const SECOND_LOOK_OUTPUT = 'factory-work/review/data/second-look.json';
+export const SECOND_LOOK_SKILL = 'zforge-second-look';
+export const SECOND_LOOK_INPUT = 'zforge-work/review/second-look-input.json';
+export const SECOND_LOOK_OUTPUT = 'zforge-work/review/data/second-look.json';
 /** The trusted sentence the stage prompt gets for the second look's run (it starts with one space). */
-export const SECOND_LOOK_NOTE = ' Second look: check the findings in factory-work/review/second-look-input.json against the code and write factory-work/review/data/second-look.json.';
+export const SECOND_LOOK_NOTE = ' Second look: check the findings in zforge-work/review/second-look-input.json against the code and write zforge-work/review/data/second-look.json.';
 
 /** What the second look did in a round. `checked` is the number of candidates asked; those with no valid verdict are `checked - confirmed - rejected`. `model` is set by `review record`. */
 export interface SecondLookSummary { state: 'done' | 'failed' | 'skipped'; checked: number; confirmed: number; rejected: number; model?: string }
@@ -19,7 +19,7 @@ const ID_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 
 /**
  * The findings the second look may judge, chosen by trusted code: raised in this round (id not in `previous`), high or
- * medium, open, not factory-computed, with no criterion. All highs first, then all mediums, each in the order
+ * medium, open, not zforge-computed, with no criterion. All highs first, then all mediums, each in the order
  * `findings` then `bodyOnly`; at most SECOND_LOOK_MAX.
  */
 export function secondLookCandidates(v: { findings: Finding[]; bodyOnly: Finding[] }, previous: Finding[]): Finding[] {

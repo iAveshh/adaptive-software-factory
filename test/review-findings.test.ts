@@ -303,7 +303,7 @@ describe('validateFindings lenient parsing (G1)', () => {
     expect('evidence' in validateFindings([raw({ evidence: 5 })], ctx).findings[0]!).toBe(false);
     expect('evidence' in validateFindings([raw({ evidence: '  ' })], ctx).findings[0]!).toBe(false);
   });
-  it('puts aside an entry with an id the factory computes, without counting it; copies no outcome field (Review Focus 1)', () => {
+  it('puts aside an entry with an id zforge computes, without counting it; copies no outcome field (Review Focus 1)', () => {
     const out = validateFindings([raw({ id: 'findings-dropped' }), raw({ id: 'criteria-unverified' }), raw({ id: 'criteria-unmet' }),
       raw({ raisedRound: 1, closedRound: 2, closedBy: 'fix', outside: true })], ctx);
     expect(out.dropped).toBe(0);
@@ -314,7 +314,7 @@ describe('validateFindings lenient parsing (G1)', () => {
 
 describe('applyDroppedFinding', () => {
   const none = { findings: [] as Finding[], bodyOnly: [] as Finding[], dropped: 0 };
-  const BODY = (n: string, was: string): string => `${n} from the reviewer could not be read (an invalid id or severity, an empty title, a repeated id, or more than 50 findings) and ${was} left out, so this round is not green. The next review round clears this when every finding can be read. A person can add the label factory:ai-review-override to accept the review as it is.`;
+  const BODY = (n: string, was: string): string => `${n} from the reviewer could not be read (an invalid id or severity, an empty title, a repeated id, or more than 50 findings) and ${was} left out, so this round is not green. The next review round clears this when every finding can be read. A person can add the label zforge:ai-review-override to accept the review as it is.`;
   const was: Finding = { id: 'findings-dropped', severity: 'high', file: 'PR description', title: 'Findings from the reviewer could not be read', body: 'old', status: 'open' };
   it('adds one open high on the PR description while entries were dropped', () => {
     const out = applyDroppedFinding(none, { dropped: 3, previous: [] });
@@ -433,7 +433,7 @@ describe('carried findings are held to their record (G4, G2)', () => {
 });
 
 describe('invisible and direction characters in agent text (audit 2 PO6)', () => {
-  // Every bidi control and zero-width or invisible character the factory removes.
+  // Every bidi control and zero-width or invisible character zforge removes.
   const INVISIBLE = ['\u202a', '\u202b', '\u202c', '\u202d', '\u202e', '\u2066', '\u2067', '\u2068', '\u2069', '\u200e', '\u200f', '\u061c', '\u200b', '\u200c', '\u200d', '\u2060', '\ufeff'];
   const dirty = (s: string): string => INVISIBLE.map((c, i) => `${s[i % s.length]}${c}`).join('') + s;
   const none = (s: string | undefined): boolean => s !== undefined && !INVISIBLE.some((c) => s.includes(c));
@@ -450,13 +450,13 @@ describe('invisible and direction characters in agent text (audit 2 PO6)', () =>
   });
 
   it('a defanged mention, issue link or closing keyword stays defanged after cleaning twice (record time, then post time)', () => {
-    for (const t of ['ping @alice', 'see #5 and owner/repo#6 and GH-7', 'fixes #8', 'closes https://example.com/x', 'Factory facts (measured by the factory)']) {
+    for (const t of ['ping @alice', 'see #5 and owner/repo#6 and GH-7', 'fixes #8', 'closes https://example.com/x', 'Zforge facts (measured by zforge)']) {
       const once = clean(t, 2000, []);
       const twice = clean(once, 2000, []);
       expect(twice).toBe(once);
       expect(twice).not.toBe(t);
     }
-    // A zero-width space the agent put after @ itself does not survive as the defang: the factory defangs again.
+    // A zero-width space the agent put after @ itself does not survive as the defang: zforge defangs again.
     expect(clean('@\u200balice', 200, [])).toBe(clean('@alice', 200, []));
   });
 
@@ -562,7 +562,7 @@ describe('more invisible characters and every white space run (review 5 finding 
   });
 });
 
-describe('a suggestion the factory changed is never a committable block (review 5 finding 2)', () => {
+describe('a suggestion zforge changed is never a committable block (review 5 finding 2)', () => {
   const sug = (s: string) => validateFindings([raw({ suggestion: s })], ctx, ).findings[0]!;
   it('marks a suggestion changed by stripping, a run cut, a secret or the cap as text; the record keeps the cleaned text', () => {
     const cases = [

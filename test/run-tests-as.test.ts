@@ -22,7 +22,7 @@ beforeEach(() => {
   bin = join(dir, 'bin');
   rt = join(dir, 'rt');
   log = join(dir, 'sudo.log');
-  for (const d of [bin, rt, join(rt, 'home-factory-code')]) mkdirSync(d, { recursive: true });
+  for (const d of [bin, rt, join(rt, 'home-zforge-code')]) mkdirSync(d, { recursive: true });
   writeFileSync(log, '');
   // One line per argument, so a space inside an argument cannot be mistaken for two.
   writeFileSync(join(bin, 'sudo'), `#!/bin/bash\nfor a in "$@"; do printf '%s\\n' "ARG:$a" >> "${log}"; done\nprintf 'END\\n' >> "${log}"\nwhile [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n`);
@@ -38,7 +38,7 @@ const run = (args: string[], env: Record<string, string> = {}) => {
   return { code: r.status, out: r.stdout, err: r.stderr };
 };
 const setStack = (test: string, extra = ''): void => {
-  const p = join(dir, 'factory.yaml');
+  const p = join(dir, 'zforge.yaml');
   writeFileSync(p, readFileSync(p, 'utf8').replace('testCommand: npm test', `testCommand: ${test}`).replace(/  buildCommand: .*\n/, '').replace(/(  testCommand: .*\n)/, `$1${extra}`));
 };
 
@@ -48,13 +48,13 @@ describe('runOne with an account', () => {
     const oldPath = process.env['PATH'];
     process.env['PATH'] = `${bin}:${oldPath}`;
     try {
-      const home = join(rt, 'home-factory-code');
-      const as = { account: 'factory-code', proxy: 'http://127.0.0.1:8899' };
+      const home = join(rt, 'home-zforge-code');
+      const as = { account: 'zforge-code', proxy: 'http://127.0.0.1:8899' };
       const r = await runOne('echo "seen=${CANARY_SECRET:-none} ci=$CI home=$HOME"', childEnv(home, as), [CANARY], 10_000, as);
       expect(r.exitCode).toBe(0);
       expect(r.output).toContain(`seen=none ci=1 home=${home}`);
       const a = sudoArgs();
-      expect(a.slice(0, 5)).toEqual(['-n', '-u', 'factory-code', '--', 'env']);
+      expect(a.slice(0, 5)).toEqual(['-n', '-u', 'zforge-code', '--', 'env']);
       expect(a[5]).toBe('-i');
       expect(a.slice(-3)).toEqual(['/bin/sh', '-c', 'echo "seen=${CANARY_SECRET:-none} ci=$CI home=$HOME"']);
       // The environment on the command line is exactly the minimal keys (a test pins them: they are visible to every account).
@@ -75,8 +75,8 @@ describe('runOne with an account', () => {
     const oldPath = process.env['PATH'];
     process.env['PATH'] = `${bin}:${oldPath}`;
     try {
-      const home = join(rt, 'home-factory-code');
-      const as = { account: 'factory-code' };
+      const home = join(rt, 'home-zforge-code');
+      const as = { account: 'zforge-code' };
       const r = await runOne('echo "path=$PATH"', { ...childEnv(home, as), PATH: `${planted}:${oldPath}` }, [], 10_000, as);
       expect(existsSync(join(dir, 'planted-ran'))).toBe(false);
       expect(r.output).toContain(`path=${planted}:`);
@@ -92,25 +92,25 @@ describe('runOne with an account', () => {
     const oldPath = process.env['PATH'];
     process.env['PATH'] = `${bin}:${oldPath}`;
     try {
-      const as = { account: 'factory-code', proxy: undefined };
-      const r = await runOne('sleep 30', childEnv(join(rt, 'home-factory-code'), as), [], 300, as);
+      const as = { account: 'zforge-code', proxy: undefined };
+      const r = await runOne('sleep 30', childEnv(join(rt, 'home-zforge-code'), as), [], 300, as);
       expect(r.timedOut).toBe(true);
       expect(r.output).toContain('timed out');
       expect(r.output).not.toContain('spawn failed');
       const calls = readFileSync(log, 'utf8').split('END\n').filter((c) => c !== '').map((c) => c.split('\n').filter((l) => l !== '').map((l) => l.slice(4)));
-      expect(calls.some((a) => a.join(' ') === '-n pkill -KILL -u factory-code')).toBe(true);
+      expect(calls.some((a) => a.join(' ') === '-n pkill -KILL -u zforge-code')).toBe(true);
     } finally {
       process.env['PATH'] = oldPath;
     }
   });
   it('a kill that fails with EPERM after the timeout is not reported as a failed spawn', async () => {
     // An `error` event on the child after the timeout (what a refused kill raises) must not turn the result into "spawn failed".
-    const as = { account: 'factory-code', proxy: undefined };
+    const as = { account: 'zforge-code', proxy: undefined };
     const oldPath = process.env['PATH'];
     writeFileSync(join(bin, 'sudo'), `#!/bin/bash\nif [ "$3" = pkill ] || [ "$4" = pkill ]; then exit 0; fi\nexec sleep 30\n`);
     process.env['PATH'] = `${bin}:${oldPath}`;
     try {
-      const r = await runOne('sleep 30', childEnv(join(rt, 'home-factory-code'), as), [], 300, as);
+      const r = await runOne('sleep 30', childEnv(join(rt, 'home-zforge-code'), as), [], 300, as);
       expect(r.output).not.toContain('spawn failed');
       expect(r.output).toContain('timed out');
     } finally {
@@ -135,39 +135,39 @@ describe('run-tests --as', () => {
     writeFileSync(join(dir, 't.js'), "console.log('home=' + process.env.HOME + ' proxy=' + process.env.HTTPS_PROXY + ' leak=' + (process.env.LEAK_TOKEN || 'none'))");
     setStack('node t.js');
     run(['evidence', 'init', '--change', 'a1', '--tier', 'low']);
-    const r = run(['run-tests', '--change', 'a1', '--as', 'factory-code', '--proxy', 'http://127.0.0.1:8899'], { LEAK_TOKEN: CANARY, GH_TOKEN: CANARY });
+    const r = run(['run-tests', '--change', 'a1', '--as', 'zforge-code', '--proxy', 'http://127.0.0.1:8899'], { LEAK_TOKEN: CANARY, GH_TOKEN: CANARY });
     expect(r.code, r.err).toBe(0);
     const a = sudoArgs();
-    expect(a.slice(0, 5)).toEqual(['-n', '-u', 'factory-code', '--', 'env']);
+    expect(a.slice(0, 5)).toEqual(['-n', '-u', 'zforge-code', '--', 'env']);
     expect(a.join('\n')).not.toContain(CANARY);
-    const out = readFileSync(join(dir, 'factory-evidence/a1/test-output.txt'), 'utf8');
-    expect(out).toContain(`home=${join(rt, 'home-factory-code')} proxy=http://127.0.0.1:8899 leak=none`);
+    const out = readFileSync(join(dir, 'zforge-evidence/a1/test-output.txt'), 'utf8');
+    expect(out).toContain(`home=${join(rt, 'home-zforge-code')} proxy=http://127.0.0.1:8899 leak=none`);
     // The CLI itself kept writing its records as the runner's user (here: the same files as without the flag).
-    expect(JSON.parse(readFileSync(join(dir, 'factory-evidence/a1/test-result.json'), 'utf8'))).toMatchObject({ exitCode: 0 });
+    expect(JSON.parse(readFileSync(join(dir, 'zforge-evidence/a1/test-result.json'), 'utf8'))).toMatchObject({ exitCode: 0 });
     // The account's home is the one set-up made: it is not removed.
-    expect(existsSync(join(rt, 'home-factory-code'))).toBe(true);
+    expect(existsSync(join(rt, 'home-zforge-code'))).toBe(true);
   });
-  it('the local resources\' variables listed in FACTORY_ENV_NAMES reach the account\'s command too, and nothing else does', () => {
-    writeFileSync(join(dir, 'e.js'), "console.log('db=' + process.env.FACTORY_DB_URL + ' leak=' + (process.env.LEAK_TOKEN || 'none'))");
+  it('the local resources\' variables listed in ZFORGE_ENV_NAMES reach the account\'s command too, and nothing else does', () => {
+    writeFileSync(join(dir, 'e.js'), "console.log('db=' + process.env.ZFORGE_DB_URL + ' leak=' + (process.env.LEAK_TOKEN || 'none'))");
     setStack('node e.js');
     run(['evidence', 'init', '--change', 'a5', '--tier', 'low']);
-    const r = run(['run-tests', '--change', 'a5', '--as', 'factory-code'], { FACTORY_ENV_NAMES: 'FACTORY_DB_URL', FACTORY_DB_URL: 'postgres://localhost/x', LEAK_TOKEN: CANARY });
+    const r = run(['run-tests', '--change', 'a5', '--as', 'zforge-code'], { ZFORGE_ENV_NAMES: 'ZFORGE_DB_URL', ZFORGE_DB_URL: 'postgres://localhost/x', LEAK_TOKEN: CANARY });
     expect(r.code, r.err).toBe(0);
-    expect(readFileSync(join(dir, 'factory-evidence/a5/test-output.txt'), 'utf8')).toContain('db=postgres://localhost/x leak=none');
-    expect(sudoArgs()).toContain('FACTORY_DB_URL=postgres://localhost/x');
+    expect(readFileSync(join(dir, 'zforge-evidence/a5/test-output.txt'), 'utf8')).toContain('db=postgres://localhost/x leak=none');
+    expect(sudoArgs()).toContain('ZFORGE_DB_URL=postgres://localhost/x');
   });
   it('--install runs the install command the same way; the build command too', () => {
     writeFileSync(join(dir, 'i.js'), "console.log('installed as ' + process.env.HOME)");
     setStack('node t.js', '  installCommand: node i.js\n');
-    const r = run(['run-tests', '--change', 'a2', '--install', '--as', 'factory-code']);
+    const r = run(['run-tests', '--change', 'a2', '--install', '--as', 'zforge-code']);
     expect(r.code, r.err).toBe(0);
-    expect(r.out).toContain(`install: installed as ${join(rt, 'home-factory-code')}`);
-    expect(sudoArgs().slice(0, 4)).toEqual(['-n', '-u', 'factory-code', '--']);
+    expect(r.out).toContain(`install: installed as ${join(rt, 'home-zforge-code')}`);
+    expect(sudoArgs().slice(0, 4)).toEqual(['-n', '-u', 'zforge-code', '--']);
   });
   it('a failing command still fails, and the flag is optional (without it sudo is never called)', () => {
     setStack('node -e "process.exit(3)"');
     run(['evidence', 'init', '--change', 'a3', '--tier', 'low']);
-    expect(run(['run-tests', '--change', 'a3', '--as', 'factory-code']).code).toBe(1);
+    expect(run(['run-tests', '--change', 'a3', '--as', 'zforge-code']).code).toBe(1);
     expect(sudoArgs().length).toBeGreaterThan(0);
     writeFileSync(log, '');
     expect(run(['run-tests', '--change', 'a3']).code).toBe(1);
@@ -176,13 +176,13 @@ describe('run-tests --as', () => {
   it('refuses a bad account, a bad proxy, and an account with no home from set-up', () => {
     setStack('echo ok');
     run(['evidence', 'init', '--change', 'a4', '--tier', 'low']);
-    for (const bad of [['--as', 'root; id'], ['--as', ''], ['--as', 'Factory-Code'], ['--as', 'factory-code', '--proxy', 'http://evil.example:8899'], ['--as', 'factory-code', '--proxy', 'socks5://127.0.0.1:1']]) {
+    for (const bad of [['--as', 'root; id'], ['--as', ''], ['--as', 'Zforge-Code'], ['--as', 'zforge-code', '--proxy', 'http://evil.example:8899'], ['--as', 'zforge-code', '--proxy', 'socks5://127.0.0.1:1']]) {
       expect(run(['run-tests', '--change', 'a4', ...bad]).code, bad.join(' ')).toBe(2);
     }
     expect(run(['run-tests', '--change', 'a4', '--proxy', 'http://127.0.0.1:8899']).code).toBe(2);
     // No RUNNER_TEMP home for the account: fail closed, nothing runs.
-    rmSync(join(rt, 'home-factory-code'), { recursive: true });
-    const nr = run(['run-tests', '--change', 'a4', '--as', 'factory-code']); expect(nr.code, nr.err + nr.out).toBe(2);
+    rmSync(join(rt, 'home-zforge-code'), { recursive: true });
+    const nr = run(['run-tests', '--change', 'a4', '--as', 'zforge-code']); expect(nr.code, nr.err + nr.out).toBe(2);
     expect(readFileSync(log, 'utf8')).toBe('');
   });
 });
@@ -193,12 +193,12 @@ describe('run-format --as', () => {
     writeFileSync(join(dir, 'w/tree'), '');
     writeFileSync(join(dir, 'w/changed'), '');
     writeFileSync(join(dir, 'w/protected'), '');
-    const p = join(dir, 'factory.yaml');
+    const p = join(dir, 'zforge.yaml');
     writeFileSync(p, readFileSync(p, 'utf8').replace(/(  testCommand: .*\n)/, "$1  formatCommand: node -e \"console.log('fmt home=' + process.env.HOME)\"\n"));
-    const r = run(['run-format', '--tree-file', 'w/tree', '--changed-file', 'w/changed', '--protected-file', 'w/protected', '--keep-out', 'w/keep', '--message-out', 'w/msg', '--as', 'factory-code', '--proxy', 'http://127.0.0.1:8899']);
+    const r = run(['run-format', '--tree-file', 'w/tree', '--changed-file', 'w/changed', '--protected-file', 'w/protected', '--keep-out', 'w/keep', '--message-out', 'w/msg', '--as', 'zforge-code', '--proxy', 'http://127.0.0.1:8899']);
     expect(r.code, r.err).toBe(0);
-    expect(r.out).toContain(`format: fmt home=${join(rt, 'home-factory-code')}`);
-    expect(sudoArgs().slice(0, 5)).toEqual(['-n', '-u', 'factory-code', '--', 'env']);
+    expect(r.out).toContain(`format: fmt home=${join(rt, 'home-zforge-code')}`);
+    expect(sudoArgs().slice(0, 5)).toEqual(['-n', '-u', 'zforge-code', '--', 'env']);
     expect(existsSync(join(dir, 'w/keep'))).toBe(true);
   });
 });

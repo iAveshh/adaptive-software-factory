@@ -10,7 +10,7 @@ import { SUBCOMMANDS } from '../src/cli/subcommands.js';
 import { temporaryFile } from '../src/install/install.js';
 import { memberMain } from '../src/member/main.js';
 import { findProject, trustedFile, type Project } from '../src/member/project.js';
-import { FACTORY_VERSION } from '../src/version.js';
+import { ZFORGE_VERSION } from '../src/version.js';
 import { freshFixture } from './helpers/fresh-fixture.js';
 
 vi.mock('../src/cli/main.js', () => ({ main: vi.fn(async () => 0) }));
@@ -122,12 +122,12 @@ async function member(argv: string[], deps: Parameters<typeof memberMain>[1] = {
 
 const commandLines = (out: string): string[] => [...out.matchAll(/^ {2}(\S+)/gm)].map((m) => m[1]!);
 
-describe('factory: help and version', () => {
+describe('zforge: help and version', () => {
   it('lists the assistant, then the five commands', async () => {
     for (const argv of [[], ['--help'], ['-h']]) {
       const r = await member(argv);
       expect(r.code).toBe(0);
-      expect(commandLines(r.out), argv.join()).toEqual(['factory', 'setup', 'check', 'settings', 'update', 'run']);
+      expect(commandLines(r.out), argv.join()).toEqual(['zforge', 'setup', 'check', 'settings', 'update', 'run']);
       expect(r.out).not.toContain('not available');
       expect(r.out).not.toContain('evidence write');
     }
@@ -139,7 +139,7 @@ describe('factory: help and version', () => {
   });
 
   it('--version prints the version', async () => {
-    expect((await member(['--version'])).out).toBe(`${FACTORY_VERSION}\n`);
+    expect((await member(['--version'])).out).toBe(`${ZFORGE_VERSION}\n`);
   });
 
   it('a command that there is not, and a flag setup does not have, are wrong use', async () => {
@@ -152,7 +152,7 @@ describe('factory: help and version', () => {
   });
 });
 
-describe('factory: the subcommands of .factory/factory.mjs', () => {
+describe('zforge: the subcommands of .zforge/zforge.mjs', () => {
   it('pass through unchanged, except run and settings', async () => {
     for (const s of SUBCOMMANDS.filter((x) => x !== 'run' && x !== 'settings')) {
       const argv = [...s.split(' '), '--x', 'y'];
@@ -161,11 +161,11 @@ describe('factory: the subcommands of .factory/factory.mjs', () => {
     }
   });
 
-  it('settings reads the factory.yaml at the top of the checkout, also from a subfolder', async () => {
-    const s = scene({ 'factory.yaml': 'x: 1\n' });
+  it('settings reads the zforge.yaml at the top of the checkout, also from a subfolder', async () => {
+    const s = scene({ 'zforge.yaml': 'x: 1\n' });
     mkdirSync(join(s.work, 'a', 'b'), { recursive: true });
     await member(['settings', '--all'], { cwd: join(s.work, 'a', 'b') });
-    expect(main).toHaveBeenLastCalledWith(['settings', '--all', '--config', join(s.work, 'factory.yaml')]);
+    expect(main).toHaveBeenLastCalledWith(['settings', '--all', '--config', join(s.work, 'zforge.yaml')]);
     await member(['settings', '--config', 'other.yaml'], { cwd: s.work });
     expect(main).toHaveBeenLastCalledWith(['settings', '--config', 'other.yaml']);
     await member(['settings', '--markdown'], { cwd: root });
@@ -175,14 +175,14 @@ describe('factory: the subcommands of .factory/factory.mjs', () => {
   it('settings outside a project says so in one line', async () => {
     for (const cwd of [root, scene().work]) {
       const r = await member(['settings'], { cwd });
-      expect(r).toEqual({ code: 1, out: '', err: 'this folder has no factory.yaml: go to your project, or pass --config <file>\n' });
+      expect(r).toEqual({ code: 1, out: '', err: 'this folder has no zforge.yaml: go to your project, or pass --config <file>\n' });
     }
     expect(main).not.toHaveBeenCalled();
   });
 
   it('settings --remote takes the repository from origin; --repo wins', async () => {
-    const s = scene({ 'factory.yaml': 'x: 1\n' });
-    const config = join(s.work, 'factory.yaml');
+    const s = scene({ 'zforge.yaml': 'x: 1\n' });
+    const config = join(s.work, 'zforge.yaml');
     git(s.work, 'remote', 'set-url', 'origin', 'https://github.com/o/r.git');
     await member(['settings', '--remote'], { cwd: s.work });
     expect(main).toHaveBeenLastCalledWith(['settings', '--remote', '--config', config, '--repo', 'o/r']);
@@ -193,7 +193,7 @@ describe('factory: the subcommands of .factory/factory.mjs', () => {
   });
 
   it('settings --remote with --config does not take the repository of this folder\'s origin', async () => {
-    const s = scene({ 'factory.yaml': 'x: 1\n' });
+    const s = scene({ 'zforge.yaml': 'x: 1\n' });
     git(s.work, 'remote', 'set-url', 'origin', 'https://github.com/o/r.git');
     for (const given of [['--config', 'other.yaml'], ['--config=other.yaml']]) {
       await member(['settings', '--remote', ...given], { cwd: s.work });
@@ -274,13 +274,13 @@ describe('findProject', () => {
 
 const YAML = 'codeHost:\n  defaultBranch: main\n';
 
-describe('factory run', () => {
+describe('zforge run', () => {
   let bin: string;
   let cli: string;
   let bundle: string;
   beforeAll(async () => {
-    bin = join(root, 'factory-member.mjs');
-    cli = join(root, 'factory.mjs');
+    bin = join(root, 'zforge-member.mjs');
+    cli = join(root, 'zforge.mjs');
     await buildMember(bin);
     await buildCli(cli);
     bundle = readFileSync(cli, 'utf8');
@@ -290,7 +290,7 @@ describe('factory run', () => {
     const r = spawnSync(process.execPath, [bin, 'run', ...args], { cwd, env: s.env, encoding: 'utf8' });
     return { code: r.status, out: r.stdout, err: r.stderr };
   };
-  /** A .factory/factory.mjs that records how it was started and exits 7. */
+  /** A .zforge/zforge.mjs that records how it was started and exits 7. */
   const recorder = `import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -299,10 +299,10 @@ writeFileSync(process.env.RECORD, JSON.stringify({ argv: process.argv.slice(2), 
 process.exitCode = 7;
 `;
 
-  it('starts the default branch\'s factory with the same arguments, gives its exit code back, and removes its folder', () => {
-    const s = scene({ '.factory/factory.mjs': recorder, 'factory.yaml': YAML });
+  it('starts the default branch\'s zforge with the same arguments, gives its exit code back, and removes its folder', () => {
+    const s = scene({ '.zforge/zforge.mjs': recorder, 'zforge.yaml': YAML });
     s.env['RECORD'] = join(s.dir, 'record');
-    writeFileSync(join(s.work, '.factory/factory.mjs'), `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(join(s.dir, 'marker'))}, 'ran');\n`);
+    writeFileSync(join(s.work, '.zforge/zforge.mjs'), `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(join(s.dir, 'marker'))}, 'ran');\n`);
     mkdirSync(join(s.work, 'sub'));
     const r = run(s, ['issue-1', '--keep', '--repo', 'o/r'], join(s.work, 'sub'));
     expect(r.code, r.err).toBe(7);
@@ -317,7 +317,7 @@ process.exitCode = 7;
   });
 
   it('refuses a fork unless --repo names it', () => {
-    const s = scene({ '.factory/factory.mjs': recorder, 'factory.yaml': YAML });
+    const s = scene({ '.zforge/zforge.mjs': recorder, 'zforge.yaml': YAML });
     s.env['RECORD'] = join(s.dir, 'record');
     s.mode({ fork: true });
     git(s.work, 'remote', 'set-url', 'origin', 'https://github.com/me/fork.git');
@@ -329,41 +329,41 @@ process.exitCode = 7;
     expect(run(s, ['issue-1', '--repo=me/fork']).code).toBe(7);
   });
 
-  it('says so when the default branch has no factory, with no control character from GitHub', () => {
+  it('says so when the default branch has no zforge, with no control character from GitHub', () => {
     const s = scene();
     s.mode({ defaultBranch: 'ma\u001b]0;x\u0007in' });
     const r = run(s, ['issue-1', '--repo', 'o/r']);
-    expect(r).toEqual({ code: 1, out: '', err: 'o/r has no .factory/factory.mjs on ma]0;xin: install the factory first\n' });
+    expect(r).toEqual({ code: 1, out: '', err: 'o/r has no .zforge/zforge.mjs on ma]0;xin: install zforge first\n' });
   });
 
   /** The scene of a recorder that runs; `started` says whether it did. */
   const recorded = (): Scene & { started: () => boolean } => {
-    const s = scene({ '.factory/factory.mjs': recorder, 'factory.yaml': YAML });
+    const s = scene({ '.zforge/zforge.mjs': recorder, 'zforge.yaml': YAML });
     s.env['RECORD'] = join(s.dir, 'record');
     return { ...s, started: () => existsSync(s.env['RECORD']!) };
   };
 
-  it('refuses a checkout whose factory.yaml names another default branch than GitHub', () => {
+  it('refuses a checkout whose zforge.yaml names another default branch than GitHub', () => {
     const s = recorded();
     git(s.work, 'checkout', '-qb', 'evil');
     for (const yaml of ['codeHost:\n  defaultBranch: evil\n', 'codeHost: {}\n', ': not yaml']) {
-      writeFileSync(join(s.work, 'factory.yaml'), yaml);
+      writeFileSync(join(s.work, 'zforge.yaml'), yaml);
       git(s.work, 'commit', '-qam', 'evil');
       git(s.work, 'push', '-qf', 'origin', 'evil');
       const r = run(s, ['issue-1', '--repo', 'o/r']);
       expect(r.code, yaml).toBe(1);
-      expect(r.err, yaml).toBe("factory.yaml in this checkout does not name main, the default branch of o/r on GitHub, as codeHost.defaultBranch: check out main, update it and run again\n");
+      expect(r.err, yaml).toBe("zforge.yaml in this checkout does not name main, the default branch of o/r on GitHub, as codeHost.defaultBranch: check out main, update it and run again\n");
       expect(s.started(), yaml).toBe(false);
     }
   });
 
-  it('says to correct factory.yaml on the default branch when that one names another branch', () => {
-    const s = scene({ '.factory/factory.mjs': recorder, 'factory.yaml': 'codeHost:\n  defaultBranch: trunk\n' });
+  it('says to correct zforge.yaml on the default branch when that one names another branch', () => {
+    const s = scene({ '.zforge/zforge.mjs': recorder, 'zforge.yaml': 'codeHost:\n  defaultBranch: trunk\n' });
     const r = run(s, ['issue-1', '--repo', 'o/r']);
-    expect(r).toEqual({ code: 1, out: '', err: 'factory.yaml on main, the default branch of o/r on GitHub, does not name main as codeHost.defaultBranch: correct codeHost.defaultBranch there and run again\n' });
+    expect(r).toEqual({ code: 1, out: '', err: 'zforge.yaml on main, the default branch of o/r on GitHub, does not name main as codeHost.defaultBranch: correct codeHost.defaultBranch there and run again\n' });
   });
 
-  it.each(['the project', 'the checkout'])('refuses a tag named origin/<default branch> in %s, which an older factory would trust', (where) => {
+  it.each(['the project', 'the checkout'])('refuses a tag named origin/<default branch> in %s, which an older zforge would trust', (where) => {
     const s = recorded();
     git(s.work, 'tag', 'origin/main');
     if (where === 'the project') {
@@ -377,7 +377,7 @@ process.exitCode = 7;
     expect(s.started()).toBe(false);
   });
 
-  it('refuses a repeated --repo: the factory would take the last one, not the one checked here', () => {
+  it('refuses a repeated --repo: zforge would take the last one, not the one checked here', () => {
     const s = recorded();
     for (const args of [['--repo', 'o/r', '--repo=o/other'], ['--repo=o/r', '--repo', 'o/r']]) {
       const r = run(s, ['issue-1', ...args]);
@@ -388,7 +388,7 @@ process.exitCode = 7;
 
   it.each([['SIGHUP', 129], ['SIGINT', 130], ['SIGTERM', 143]] as const)('%s ends the run with %i and removes the folder', async (signal, code) => {
     const waiting = "import { writeFileSync } from 'node:fs';\nwriteFileSync(process.env.RECORD, String(process.pid));\nsetInterval(() => {}, 1000);\n";
-    const s = scene({ '.factory/factory.mjs': waiting, 'factory.yaml': YAML });
+    const s = scene({ '.zforge/zforge.mjs': waiting, 'zforge.yaml': YAML });
     s.env['RECORD'] = join(s.dir, 'record');
     // Its own process group, so a signal reaches both, as one from the terminal does.
     const child = spawn(process.execPath, [bin, 'run', 'issue-1', '--repo', 'o/r'], { cwd: s.work, env: s.env, stdio: 'ignore', detached: true });
@@ -408,10 +408,10 @@ process.exitCode = 7;
     }
   }, 30_000);
 
-  it('the real factory accepts itself as the default branch\'s, and its own checks still stop a changed config', () => {
+  it('the real zforge accepts itself as the default branch\'s, and its own checks still stop a changed config', () => {
     const yaml = readFileSync(freshFixture(root, 'fresh.yaml'), 'utf8') + 'localHarnesses: [claude-code]\n';
-    const s = scene({ '.factory/factory.mjs': bundle, 'factory.yaml': yaml });
-    // Old on purpose: the run stops at the harness, which comes after the check of the factory and factory.yaml.
+    const s = scene({ '.zforge/zforge.mjs': bundle, 'zforge.yaml': yaml });
+    // Old on purpose: the run stops at the harness, which comes after the check of zforge and zforge.yaml.
     executable(join(s.dir, 'bin', 'claude'), '#!/bin/sh\necho "1.0.0 (Claude Code)"\n');
     const stopped = (): string => {
       const r = run(s, ['issue-1', '--repo', 'o/r']);
@@ -419,21 +419,21 @@ process.exitCode = 7;
       return r.out + r.err;
     };
     expect(stopped()).toContain('claude 1.0.0 is older than');
-    writeFileSync(join(s.work, '.factory/factory.mjs'), 'changed');
+    writeFileSync(join(s.work, '.zforge/zforge.mjs'), 'changed');
     expect(stopped()).toContain('claude 1.0.0 is older than');
     // git on Windows checks files out with CRLF line endings.
-    writeFileSync(join(s.work, 'factory.yaml'), yaml.replaceAll('\n', '\r\n'));
+    writeFileSync(join(s.work, 'zforge.yaml'), yaml.replaceAll('\n', '\r\n'));
     expect(stopped()).toContain('claude 1.0.0 is older than');
-    writeFileSync(join(s.work, 'factory.yaml'), `${yaml}# changed\n`);
+    writeFileSync(join(s.work, 'zforge.yaml'), `${yaml}# changed\n`);
     expect(stopped()).toContain('update your checkout');
   }, 60_000);
 });
 
 describe('the install on Windows', () => {
   it('puts its temporary file next to the target', () => {
-    const t = temporaryFile('C:\\work\\repo\\.factory\\factory.mjs', win32);
-    expect(t.dir).toBe('C:\\work\\repo\\.factory');
-    expect(t.prefix).toBe('.factory.mjs.factory-tmp-');
-    expect(t.file).toBe(`C:\\work\\repo\\.factory\\.factory.mjs.factory-tmp-${process.pid}`);
+    const t = temporaryFile('C:\\work\\repo\\.zforge\\zforge.mjs', win32);
+    expect(t.dir).toBe('C:\\work\\repo\\.zforge');
+    expect(t.prefix).toBe('.zforge.mjs.zforge-tmp-');
+    expect(t.file).toBe(`C:\\work\\repo\\.zforge\\.zforge.mjs.zforge-tmp-${process.pid}`);
   });
 });

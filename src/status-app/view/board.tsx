@@ -310,8 +310,8 @@ export function Board(p: BoardProps) {
   const ai = p.list.some((v) => v.aiReview === true);
   const head = (
     <header class="hd" data-board-head="">
-      <b class="hd-t" title={p.repo ?? 'Factory'}>
-        {p.repo ?? 'Factory'}
+      <b class="hd-t" title={p.repo ?? 'Zforge'}>
+        {p.repo ?? 'Zforge'}
       </b>
       <Pill id="working" tone="b" n={count('b')} label="working" />
       <Pill id="waiting" tone="y" n={count('y')} label="waiting on people" />
@@ -325,7 +325,7 @@ export function Board(p: BoardProps) {
     return (
       <>
         {head}
-        <Empty title="No factory changes yet" body="The board fills in when the factory opens its first pull request." />
+        <Empty title="No zforge changes yet" body="The board fills in when zforge opens its first pull request." />
       </>
     );
   }

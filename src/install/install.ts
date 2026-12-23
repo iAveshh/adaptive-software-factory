@@ -17,22 +17,22 @@ import { detectStack, TEST_COMMAND_UNSET, type DetectedStack } from './detect.js
 import { loadProfile, type Profile } from '../env/profile.js';
 import { NAME_RE } from '../env/names.js';
 import { imageEntryKey, resolveEnvironments, type ResolvedEnv } from '../env/resolve.js';
-import { factoryConfigSchema, hasCiAgent, JIRA_EMAIL_SECRET, JIRA_SECRET, OPENCODE_REMOVED, REVIEWER_HARNESSES, reviewerHarnesses, type AuthKind, type FactoryConfig, type Harness, type ThirdPartyEntry } from '../config/schema.js';
+import { zforgeConfigSchema, hasCiAgent, JIRA_EMAIL_SECRET, JIRA_SECRET, OPENCODE_REMOVED, REVIEWER_HARNESSES, reviewerHarnesses, type AuthKind, type ZforgeConfig, type Harness, type ThirdPartyEntry } from '../config/schema.js';
 import { getAdapter, loadCoreBundle } from '../harness/index.js';
 import { checkRegistry, loadRegistry } from '../third-party/registry.js';
-import { FACTORY_VERSION } from '../version.js';
+import { ZFORGE_VERSION } from '../version.js';
 import { jiraTemplate, TICKET_SECTIONS } from '../ticket-sections.js';
 import { BEGIN_HASH, choosePins, END_HASH, OWNER_RE, remembered } from './remembered.js';
 
 /** Registry entries the install ships into a client repo (looked up by name in third-party.json). */
 /**
- * Registry entries an install ships (bundled in `.factory/factory.mjs`). superpowers is NOT shipped: the skills only
+ * Registry entries an install ships (bundled in `.zforge/zforge.mjs`). superpowers is NOT shipped: the skills only
  * reference it "where available" and fall back to inline steps (it stays in third-party.json as a reviewed reference).
  */
 export const SHIPPED_ENTRIES = ['zod', 'yaml', 'picomatch'] as const;
 
-/** The registry's entries for the components an install ships; a first install writes them into factory.yaml. */
-export function shippedEntries(registryPath: string = join(factoryRoot(), 'third-party.json'), registry: ThirdPartyEntry[] = loadRegistry(registryPath)): ThirdPartyEntry[] {
+/** The registry's entries for the components an install ships; a first install writes them into zforge.yaml. */
+export function shippedEntries(registryPath: string = join(zforgeRoot(), 'third-party.json'), registry: ThirdPartyEntry[] = loadRegistry(registryPath)): ThirdPartyEntry[] {
   return SHIPPED_ENTRIES.map((name) => {
     const e = registry.find((r) => r.name === name);
     if (!e) throw new Error(`registry ${registryPath} has no entry for shipped component "${name}"`);
@@ -40,17 +40,17 @@ export function shippedEntries(registryPath: string = join(factoryRoot(), 'third
   });
 }
 
-export const BEGIN_MD = '<!-- BEGIN adaptive-factory -->';
-export const END_MD = '<!-- END adaptive-factory -->';
+export const BEGIN_MD = '<!-- BEGIN zforge -->';
+export const END_MD = '<!-- END zforge -->';
 export { BEGIN_HASH, END_HASH };
 
 export const PROTECTED_OWNED_PATHS = [
-  '/.factory/', '/factory-packs/', '/.claude/', '/.github/workflows/', '/.github/actions/', '/.github/CODEOWNERS',
-  '/factory.yaml', '/CODEOWNERS', '/docs/CODEOWNERS',
+  '/.zforge/', '/zforge-packs/', '/.claude/', '/.github/workflows/', '/.github/actions/', '/.github/CODEOWNERS',
+  '/zforge.yaml', '/CODEOWNERS', '/docs/CODEOWNERS',
   // Workspace-writable customisation a Copilot (or other) run loads: skills, agents, hooks, instructions, MCP.
   '/.github/skills/', '/.github/agents/', '/.github/hooks/', '/.github/copilot/', '/.github/copilot-instructions.md',
   '/.github/instructions/', '/.github/mcp.json', '/.mcp.json', '/.agents/',
-  // OpenCode's project config, skills and agents. The factory no longer supports OpenCode (2026-12-16), but a member
+  // OpenCode's project config, skills and agents. zforge no longer supports OpenCode (2026-12-16), but a member
   // may still have it installed locally, and it would load these files, so they stay protected.
   '/.opencode/', '/opencode.json', '/opencode.jsonc',
   // The agent's own instruction files are policy.
@@ -77,12 +77,12 @@ const UNPINNED_VERSION = '0.0.0';
 
 export interface InstallOptions {
   target: string;
-  /** Needed for a first install; later factory.yaml (with `agents: []`, the manifest) says it. */
+  /** Needed for a first install; later zforge.yaml (with `agents: []`, the manifest) says it. */
   harness?: Harness;
   /** How the agent signs in; defaults to the harness's own licence or key (DEFAULT_AUTH). */
   auth?: AuthKind;
   model?: string;
-  /** Needed for a first install; later factory.yaml says it. */
+  /** Needed for a first install; later zforge.yaml says it. */
   client?: string;
   coreDir?: string;
   cliPath?: string;
@@ -95,13 +95,13 @@ export interface InstallOptions {
   registryPath?: string;
   /** `owner/repo@tag` -> 40-hex commit SHA for the workflow's actions (see renderWorkflow); 'shipped' drops the team's own. */
   pins?: Record<string, string> | 'shipped';
-  /** What a person answered, for a first factory.yaml; refused when factory.yaml exists. */
+  /** What a person answered, for a first zforge.yaml; refused when zforge.yaml exists. */
   answers?: {
     /** Instead of the detected commands. */
     stack?: { testCommand: string; installCommand?: string; buildCommand?: string };
     /** Who runs the agents, and with what sign-in; `local` is the members' own computers, with no CI agent. */
     runs: 'key' | 'licence' | 'local';
-    /** null: the factory does not deploy. */
+    /** null: zforge does not deploy. */
     deploy: { command: string; environment: string; approval: 'environment' | 'label'; secrets: string[] } | null;
     reviewers: string[];
     highRisk: string[];
@@ -117,7 +117,7 @@ export interface InstallResult {
   warnings: string[];
   /** What the person does next (the secret to set); printed by the CLI. */
   next: string[];
-  /** Settings the project's own files suggest; printed by the CLI, never written into factory.yaml. */
+  /** Settings the project's own files suggest; printed by the CLI, never written into zforge.yaml. */
   suggestions: Suggestion[];
 }
 
@@ -125,13 +125,13 @@ export interface InstallResult {
 export const DEFAULT_AUTH: Record<Harness, AuthKind> = { 'claude-code': 'anthropic-key', copilot: 'copilot-licence', cursor: 'anthropic-key' };
 const LICENCE_WARNING = "one person's licence pays for every run on this repository";
 
-/** The factory repo root, found from this module (src/install/ under tsx, dist/ in the bundle). */
-function factoryRoot(): string {
+/** zforge repo root, found from this module (src/install/ under tsx, dist/ in the bundle). */
+function zforgeRoot(): string {
   const here = dirname(fileURLToPath(import.meta.url));
   for (const c of [resolve(here, '..', '..'), resolve(here, '..')]) {
     if (existsSync(join(c, 'core', 'AGENTS.md')) && existsSync(join(c, 'third-party.json'))) return c;
   }
-  throw new Error('cannot locate the factory repo root (core/ and third-party.json); pass --core, --registry and --cli');
+  throw new Error('cannot locate zforge repo root (core/ and third-party.json); pass --core, --registry and --cli');
 }
 
 const sha256 = (b: Buffer | string): string => createHash('sha256').update(b).digest('hex');
@@ -147,17 +147,17 @@ interface Op {
 }
 
 interface Manifest {
-  factoryVersion: string;
+  zforgeVersion: string;
   harness: string;
   cliSha256: string;
   files: Record<string, string>;
-  /** The ref after `@` of each PINNED_ACTIONS action in the factory.yml that `files` has the hash of. */
+  /** The ref after `@` of each PINNED_ACTIONS action in the zforge.yml that `files` has the hash of. */
   workflowActions?: Record<string, string>;
   /** The CODEOWNERS owner; absent when none was ever given. */
   owner?: string;
   /** The team's own action pins (never the shipped ones). */
   pins: Record<string, string>;
-  /** The pins the last written factory.yml was rendered with: a SHA in the file that differs was changed by the team. */
+  /** The pins the last written zforge.yml was rendered with: a SHA in the file that differs was changed by the team. */
   writtenPins?: Record<string, string>;
   thirdParty: ThirdPartyEntry[];
 }
@@ -270,7 +270,7 @@ function readExisting(abs: string, rel: string): Buffer | undefined {
 /** Where atomicWrite puts its temporary file: next to the target. `p` is the platform's path functions. */
 export function temporaryFile(abs: string, p: Pick<typeof path, 'basename' | 'dirname' | 'join'> = path): { dir: string; prefix: string; file: string } {
   const dir = p.dirname(abs);
-  const prefix = `.${p.basename(abs)}.factory-tmp-`;
+  const prefix = `.${p.basename(abs)}.zforge-tmp-`;
   return { dir, prefix, file: p.join(dir, `${prefix}${process.pid}`) };
 }
 
@@ -320,7 +320,7 @@ function findBlock(lines: string[], begin: string, end: string, label: string): 
   const es = lines.flatMap((l, i) => (l.trim() === end ? [i] : []));
   if (bs.length === 0 && es.length === 0) return undefined;
   if (bs.length !== 1 || es.length !== 1 || es[0]! < bs[0]!) {
-    throw new Error(`${label}: malformed adaptive-factory managed block (need exactly one BEGIN followed by one END marker); fix it by hand`);
+    throw new Error(`${label}: malformed zforge managed block (need exactly one BEGIN followed by one END marker); fix it by hand`);
   }
   return [bs[0]!, es[0]!];
 }
@@ -404,7 +404,7 @@ const sameMatcher = (a: unknown, b: unknown): boolean => (a ?? null) === (b ?? n
  * Merges our settings into the client's. Keeps every existing key (see mergeValue). `hooks`: each of our hook entries
  * is added unless the exact (event, matcher, command, if) tuple already exists; the same command under a different
  * matcher or `if` does not count (the guard would not fire as intended) and is reported in `warnings`.
- * `advisorModel` is the factory's when ours has one (factory.yaml sets advisor.model); a replaced value is in `warnings`.
+ * `advisorModel` is zforge's when ours has one (zforge.yaml sets advisor.model); a replaced value is in `warnings`.
  */
 export function mergeSettings(existing: Record<string, unknown>, ours: Record<string, unknown>, warnings: string[] = []): Record<string, unknown> {
   const out: Record<string, unknown> = structuredClone(existing);
@@ -436,7 +436,7 @@ export function mergeSettings(existing: Record<string, unknown>, ours: Record<st
       }
       out['hooks'] = hooks;
     } else if (k === 'advisorModel') {
-      if (k in out && out[k] !== v) warnings.push(`.claude/settings.json: advisorModel changed from ${JSON.stringify(out[k])} to ${JSON.stringify(v)} (advisor.model in factory.yaml)`);
+      if (k in out && out[k] !== v) warnings.push(`.claude/settings.json: advisorModel changed from ${JSON.stringify(out[k])} to ${JSON.stringify(v)} (advisor.model in zforge.yaml)`);
       out[k] = v;
     } else if (!(k in out)) {
       out[k] = structuredClone(v);
@@ -499,7 +499,7 @@ function onlyManagedBlock(text: string): boolean {
   return at[0] >= 0 && at[1] > at[0] && lines.every((l, i) => l === '' || (i >= at[0] && i <= at[1]));
 }
 
-/** The one owner of the text's factory block; undefined when there is none or the block cannot be read. */
+/** The one owner of the text's zforge block; undefined when there is none or the block cannot be read. */
 function ownerOfBlock(text: string | undefined): string | undefined {
   try {
     return remembered(undefined, text).owner;
@@ -515,22 +515,22 @@ function codeownersWarnings(root: string, used: string, usedText: string | undef
   // Without `used`, GitHub reads the first later file: only its rules come back into force.
   const hidden = blockOnly && hasOwnRules(codeownersText(root, later[0] ?? '') ?? '') ? later[0] : undefined;
   return later.map((p) => (p === hidden
-    ? `${used}: holds only the factory's block, so the project's rules in ${p} are not in force since an earlier install; to repair, delete ${used} and re-run the install with --owner`
+    ? `${used}: holds only zforge's block, so the project's rules in ${p} are not in force since an earlier install; to repair, delete ${used} and re-run the install with --owner`
     : `${p}: ignored by GitHub, which reads only ${used} (the first CODEOWNERS of .github/, the root and docs/)`));
 }
 
 const linkedCodeownersWarning = (link: string, folder: boolean, owner: string): string =>
-  `${link} is a symlink: no factory rules were added to CODEOWNERS (the install does not write through a link); replace the ${folder ? 'linked folder with a real folder' : 'link with a regular file'} and re-run the install with --owner, or add these protected paths by hand with the owner ${owner}: ${PROTECTED_OWNED_PATHS.join(' ')}`;
+  `${link} is a symlink: no zforge rules were added to CODEOWNERS (the install does not write through a link); replace the ${folder ? 'linked folder with a real folder' : 'link with a regular file'} and re-run the install with --owner, or add these protected paths by hand with the owner ${owner}: ${PROTECTED_OWNED_PATHS.join(' ')}`;
 
 // ---------- workflow action refs ----------
 
 const actionRef = (ref: string): [string, string] => [ref.slice(0, ref.indexOf('@')), ref.slice(ref.indexOf('@') + 1)];
 const SHA_RE = /^[0-9a-f]{40}$/;
-/** A `uses:` line of one of the factory's actions: up to the `@`, the action, its ref, an optional comment, CR. */
+/** A `uses:` line of one of zforge's actions: up to the `@`, the action, its ref, an optional comment, CR. */
 // Built on use: an import cycle reaches this module before PINNED_ACTIONS exists.
 const usesRe = (): RegExp => new RegExp(`^([ \\t]*(?:- )?uses:[ \\t]+(${Object.keys(PINNED_ACTIONS).join('|')})@)([^\\s#]+)([ \\t]+#[^\\r\\n]*)?(\\r?)$`, 'gm');
 
-/** The ref of each of the factory's actions as renderWorkflow writes it with these pins. */
+/** The ref of each of zforge's actions as renderWorkflow writes it with these pins. */
 function renderedRefs(pins: Record<string, string>): Record<string, string> {
   return Object.fromEntries(Object.values(PINNED_ACTIONS).map((ref) => {
     const [name, tag] = actionRef(ref);
@@ -538,7 +538,7 @@ function renderedRefs(pins: Record<string, string>): Record<string, string> {
   }));
 }
 
-/** What the factory.yml of the last install may have had as refs. The hash decides which of these is right. */
+/** What the zforge.yml of the last install may have had as refs. The hash decides which of these is right. */
 function previousRefs(recorded: unknown, pins: Record<string, string>): Record<string, string>[] {
   const tags = renderedRefs({});
   // A manifest without the field: the tags, or the pins of this run (the same pins file as last time).
@@ -548,8 +548,8 @@ function previousRefs(recorded: unknown, pins: Record<string, string>): Record<s
 }
 
 /**
- * True when factory.yml is as the last install left it, or differs only in the refs (and trailing comments) of the
- * factory's own actions (a version bump, for example by Dependabot).
+ * True when zforge.yml is as the last install left it, or differs only in the refs (and trailing comments) of the
+ * zforge's own actions (a version bump, for example by Dependabot).
  */
 export function onlyRefsDiffer(existing: string, prevHash: string, recorded: unknown, pins: Record<string, string>): boolean {
   if (sha256(existing) === prevHash) return true;
@@ -558,7 +558,7 @@ export function onlyRefsDiffer(existing: string, prevHash: string, recorded: unk
 }
 
 /**
- * The pins an existing factory.yml holds: `owner/repo@tag` to the commit SHA, for each of the factory's actions that
+ * The pins an existing zforge.yml holds: `owner/repo@tag` to the commit SHA, for each of zforge's actions that
  * every `uses:` of it in the file pins to one and the same SHA and that `pins` does not cover.
  */
 export function keptShaPins(existing: string, pins: Record<string, string> = {}): Record<string, string> {
@@ -570,19 +570,19 @@ export function keptShaPins(existing: string, pins: Record<string, string> = {})
   }));
 }
 
-/** What a rewrite of factory.yml takes away from the factory's `uses:` lines: other refs, and comments. */
+/** What a rewrite of zforge.yml takes away from zforge's `uses:` lines: other refs, and comments. */
 function usesWarnings(path: string, existing: string, workflow: string, rendered: Record<string, string>): string[] {
   // A step the new file no longer has (a removed tool) was not replaced, and its comment goes with the step.
   const uses = [...existing.matchAll(usesRe())].filter((m) => workflow.includes(`uses: ${m[2]}@`));
   const replaced = uses.filter((m) => m[3] !== rendered[m[2]!]).map((m) => `${m[2]}@${m[3]} was replaced by ${m[2]}@${rendered[m[2]!]}`);
   const dropped = uses.filter((m) => m[3] === rendered[m[2]!] && m[4] !== undefined).map((m) => `the comment on ${m[2]}@${m[3]} was dropped`);
   const out: string[] = [];
-  if (replaced.length > 0) out.push(`${path}: ${[...new Set(replaced)].join(', ')} (a ref changed outside the factory, for example by Dependabot; the installer's refs win, --pins chooses them)`);
-  if (dropped.length > 0) out.push(`${path}: ${[...new Set(dropped)].join(', ')} (the factory writes this file without comments)`);
+  if (replaced.length > 0) out.push(`${path}: ${[...new Set(replaced)].join(', ')} (a ref changed outside zforge, for example by Dependabot; the installer's refs win, --pins chooses them)`);
+  if (dropped.length > 0) out.push(`${path}: ${[...new Set(dropped)].join(', ')} (zforge writes this file without comments)`);
   return out;
 }
 
-/** The factory's actions that this factory.yml still names by something other than a commit SHA. */
+/** zforge's actions that this zforge.yml still names by something other than a commit SHA. */
 function actionsOnTags(workflow: string): string[] {
   return [...new Set([...workflow.matchAll(usesRe())].filter((m) => !SHA_RE.test(m[3]!)).map((m) => `${m[2]}@${m[3]}`))];
 }
@@ -599,16 +599,16 @@ function shippedPins(coreDir: string): Record<string, string> {
 
 // ---------- scaffold ----------
 
-/** A file name of the project as text: no control character, so it cannot start a new line of factory.yaml. */
+/** A file name of the project as text: no control character, so it cannot start a new line of zforge.yaml. */
 const oneLine = (s: string): string => s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '');
 
-/** What the installer says about the stack commands it wrote into a new factory.yaml. */
+/** What the installer says about the stack commands it wrote into a new zforge.yaml. */
 function stackWarnings(found: DetectedStack | null): string[] {
-  if (found === null) return ['factory.yaml: could not tell the project type; set stack.testCommand (and stack.installCommand if dependencies must be installed); validate-config fails until you do'];
+  if (found === null) return ['zforge.yaml: could not tell the project type; set stack.testCommand (and stack.installCommand if dependencies must be installed); validate-config fails until you do'];
   const also = found.also.length > 0 ? ` (also seen: ${oneLine(found.also.join(', '))})` : '';
   const warning = found.warning === undefined ? undefined : oneLine(found.warning);
-  if (found.testCommand === TEST_COMMAND_UNSET) return [`factory.yaml: ${warning}${also}; set stack.testCommand; validate-config fails until you do`];
-  return [`factory.yaml: stack commands were guessed from ${oneLine(found.from)}${also}; check them`, ...(warning === undefined ? [] : [`factory.yaml: ${warning}`])];
+  if (found.testCommand === TEST_COMMAND_UNSET) return [`zforge.yaml: ${warning}${also}; set stack.testCommand; validate-config fails until you do`];
+  return [`zforge.yaml: stack commands were guessed from ${oneLine(found.from)}${also}; check them`, ...(warning === undefined ? [] : [`zforge.yaml: ${warning}`])];
 }
 
 /** git's own answer about one path; false also when it cannot answer (not a repository, no git). */
@@ -653,7 +653,7 @@ const MAX_ANSWER = 4000;
 /** It goes into the workflow's `environment:`, quoted, where GitHub reads `${{` as an expression. */
 export const validEnvironment = (name: string): boolean => name.trim() !== '' && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(name) && !name.includes('${{');
 
-/** An answer goes into factory.yaml as one string on one line; anything else is refused. */
+/** An answer goes into zforge.yaml as one string on one line; anything else is refused. */
 function checkAnswers(answers: Answers): void {
   const { stack, deploy, reviewers, highRisk } = answers;
   const values: [string, string | undefined][] = [
@@ -665,12 +665,12 @@ function checkAnswers(answers: Answers): void {
   ];
   for (const [name, value] of values) {
     // Longer than any command, name or path: the check that refuses it later names no field.
-    if (value !== undefined && value.length > MAX_ANSWER) throw new Error(`cannot write factory.yaml: ${name} must be at most ${MAX_ANSWER} characters`);
+    if (value !== undefined && value.length > MAX_ANSWER) throw new Error(`cannot write zforge.yaml: ${name} must be at most ${MAX_ANSWER} characters`);
     if (value !== undefined && (value.trim() === '' || /[\u0000-\u001f\u007f-\u009f\u2028\u2029\ufeff]|\p{Cs}/u.test(value))) {
-      throw new Error(`cannot write factory.yaml: ${name} must be one line of text, not empty and with no control character`);
+      throw new Error(`cannot write zforge.yaml: ${name} must be one line of text, not empty and with no control character`);
     }
   }
-  if (deploy !== null && !validEnvironment(deploy.environment)) throw new Error('cannot write factory.yaml: deploy.environment takes a name of one line, without ${{');
+  if (deploy !== null && !validEnvironment(deploy.environment)) throw new Error('cannot write zforge.yaml: deploy.environment takes a name of one line, without ${{');
 }
 
 /** The `stack:` block: the answered or detected commands, or a placeholder that validate-config refuses. */
@@ -684,13 +684,13 @@ function stackBlock(found: DetectedStack | null, answered?: Answers['stack']): s
   return `stack:
   language: ${found?.language ?? 'other'}   # the project's primary language
   testCommand: ${unset ? `${TEST_COMMAND_UNSET}  # TODO: the command that runs the full test suite` : `${value(commands.testCommand)}${note}`}
-  # formatCommand: <your command>   # optional: the factory formats the agent's changes with it
+  # formatCommand: <your command>   # optional: zforge formats the agent's changes with it
 ${commands?.buildCommand === undefined ? `  # buildCommand: <your command>   # ${answered === undefined ? 'TODO: ' : ''}optional build command\n` : optional('buildCommand', commands.buildCommand)}  # Dependency install, run by the workflow's trusted deps step with NO secrets (install scripts run repo code).
 ${optional('installCommand', commands?.installCommand)}${tools === '' ? '' : `  tools:\n${tools}`}`;
 }
 
-/** The factory deploys nothing: the schema still wants a command and an environment, and no gate reaches them. */
-const NO_DEPLOY = `# The factory does not deploy this project: no gate below lists deploy, so nothing here runs.
+/** zforge deploys nothing: the schema still wants a command and an environment, and no gate reaches them. */
+const NO_DEPLOY = `# zforge does not deploy this project: no gate below lists deploy, so nothing here runs.
 deploy:
   adapter: command
   command: 'echo "TODO: set the deploy command" && exit 1'
@@ -703,7 +703,7 @@ gates:
 
 const APPROVALS = {
   environment: "The GitHub environment of the deploy job; its required reviewers approve each deploy.",
-  label: 'The GitHub environment of the deploy job; a person approves each deploy with the label factory:deploy-approved (weaker).',
+  label: 'The GitHub environment of the deploy job; a person approves each deploy with the label zforge:deploy-approved (weaker).',
 };
 
 /** The `deploy:` block: the answer, or a placeholder that fails. */
@@ -762,16 +762,16 @@ function scaffold(client: string, harness: Harness, auth: AuthKind, model: strin
   const tp = stringifyYaml(entries.map((e) => ({ name: e.name, version: e.version, license: e.license, reviewedAt: e.reviewedAt, source: e.source })), { lineWidth: 0 })
     .trimEnd().split('\n').map((l) => `  ${l}`).join('\n');
   const agents = answers?.runs === 'local'
-    ? `# No CI agent: members run the agent stages on their own computers (factory run).
+    ? `# No CI agent: members run the agent stages on their own computers (zforge run).
 agents: []
 localHarnesses: [${harness}]`
     : `# The agent and how it signs in (docs/onboarding.md). The workflow refuses to start while its secret is empty.
 agents:
   - harness: ${harness}
     auth: ${auth}${harness === 'copilot' ? `
-    # TODO: pin the Copilot CLI version you tested (exact semver). validate-config fails until you do; then re-run \`factory install\` to refresh the workflow.
+    # TODO: pin the Copilot CLI version you tested (exact semver). validate-config fails until you do; then re-run \`zforge install\` to refresh the workflow.
     version: "TODO-pin-the-version"` : ''}`;
-  return `# factory.yaml: ${answers === undefined ? 'generated by `factory install`. Resolve every TODO before the first run.' : 'written from your answers (`factory setup`).'}
+  return `# zforge.yaml: ${answers === undefined ? 'generated by `zforge install`. Resolve every TODO before the first run.' : 'written from your answers (`zforge setup`).'}
 # This file is protected: the workflow always reads it from the default branch, never from a PR.
 client: ${q(client)}
 ${agents}
@@ -786,7 +786,7 @@ ${(REVIEWER_HARNESSES as readonly Harness[]).includes(harness)
     : `# The AI reviewer (docs/workflow.md, "AI review") needs ${REVIEWER_HARNESSES.join(' or ')}; ${harness} cannot run it, so it is off.`}
 aiReview:
   enabled: ${(REVIEWER_HARNESSES as readonly Harness[]).includes(harness)}
-${harness === 'claude-code' && !hasDefaultRegistry({ stack: { language: stack?.language ?? 'other' } as FactoryConfig['stack'] }) ? `# Network limits (docs/onboarding.md, "Network limits"): not switched on, this stack has no default package registry. To use it add a network section with mode: report and your registry under network.deps.
+${harness === 'claude-code' && !hasDefaultRegistry({ stack: { language: stack?.language ?? 'other' } as ZforgeConfig['stack'] }) ? `# Network limits (docs/onboarding.md, "Network limits"): not switched on, this stack has no default package registry. To use it add a network section with mode: report and your registry under network.deps.
 ` : harness === 'claude-code' ? `# Network limits (docs/onboarding.md, "Network limits"): report logs the calls the limit would refuse and refuses no host, but the agent, install, tests, build and format already run as separate accounts without sudo or Docker (Docker-based tests can fail); enforce refuses; off is no limit. Claude Code only.
 network:
   mode: report
@@ -795,7 +795,7 @@ network:
 # Optional Jira: uncomment to require a Jira ticket id on every ticket, spec and pull request.
 # jira:
 #   projectKey: ABC
-# Registry entries this install ships (from the factory's third-party.json).
+# Registry entries this install ships (from zforge's third-party.json).
 thirdParty:
 ${tp}
 `;
@@ -839,10 +839,10 @@ function usesPrettier(root: string): boolean {
 
 // ---------- ticket form ----------
 
-const FORM_PATH = '.github/ISSUE_TEMPLATE/factory-change.yml';
-const JIRA_TEMPLATE_PATH = '.factory/jira-ticket-template.md';
+const FORM_PATH = '.github/ISSUE_TEMPLATE/zforge-change.yml';
+const JIRA_TEMPLATE_PATH = '.zforge/jira-ticket-template.md';
 
-/** The GitHub ticket form. No `labels:` key (a person adds `factory` to start the run); the Jira field only with `jira` configured. */
+/** The GitHub ticket form. No `labels:` key (a person adds `zforge` to start the run); the Jira field only with `jira` configured. */
 function ticketForm(jiraKey: string | undefined): string {
   const field = (label: string, description: string, required: boolean): Record<string, unknown> => ({
     type: 'textarea', attributes: { label, description }, validations: { required },
@@ -856,9 +856,9 @@ function ticketForm(jiraKey: string | undefined): string {
     });
   }
   body.push(...TICKET_SECTIONS.map((x) => field(x.name, x.description, x.required)));
-  return '# Managed by `factory install`. Add the label `factory` after creating the ticket to start the run.\n' + stringifyYaml({
-    name: 'Factory change',
-    description: 'A change for the software factory to build',
+  return '# Managed by `zforge install`. Add the label `zforge` after creating the ticket to start the run.\n' + stringifyYaml({
+    name: 'Zforge change',
+    description: 'A change for the software zforge to build',
     title: 'Add ...',
     body,
   }, { lineWidth: 0 });
@@ -866,7 +866,7 @@ function ticketForm(jiraKey: string | undefined): string {
 
 // ---------- main ----------
 
-export function installFactory(opts: InstallOptions): InstallResult {
+export function installZforge(opts: InstallOptions): InstallResult {
   const now = opts.now ?? new Date();
   const result: InstallResult = { written: [], unchanged: [], skipped: [], warnings: [], next: [], suggestions: [] };
   const found = opts.defaultBranch ?? detectDefaultBranch(opts.target);
@@ -899,25 +899,25 @@ export function installFactory(opts: InstallOptions): InstallResult {
     result.warnings.push('target is not a git work tree; run git init (or point --target at a checkout) before committing');
   }
 
-  // The last install's manifest and factory.yaml come first: they hold the answers a re-install does not give.
+  // The last install's manifest and zforge.yaml come first: they hold the answers a re-install does not give.
   let prev: Partial<Manifest> = {};
-  const manAbs = safePath(root, '.factory/MANIFEST.json');
-  const manExisting = readExisting(manAbs, '.factory/MANIFEST.json');
+  const manAbs = safePath(root, '.zforge/MANIFEST.json');
+  const manExisting = readExisting(manAbs, '.zforge/MANIFEST.json');
   if (manExisting) {
     try {
       const p: unknown = JSON.parse(manExisting.toString('utf8'));
       if (isObj(p)) prev = p as Partial<Manifest>;
     } catch {
-      result.warnings.push('.factory/MANIFEST.json is unreadable; local-edit detection is off for this run');
+      result.warnings.push('.zforge/MANIFEST.json is unreadable; local-edit detection is off for this run');
     }
   }
   const prevFiles = isObj(prev.files) ? (prev.files as Record<string, string>) : {};
 
-  const cfgAbs = safePath(root, 'factory.yaml');
-  const cfgExisting = readExisting(cfgAbs, 'factory.yaml');
+  const cfgAbs = safePath(root, 'zforge.yaml');
+  const cfgExisting = readExisting(cfgAbs, 'zforge.yaml');
   const answers = opts.answers;
   if (answers !== undefined) {
-    if (cfgExisting !== undefined) throw new Error('factory.yaml exists already: answers are for a first install only; change it with `factory settings set`');
+    if (cfgExisting !== undefined) throw new Error('zforge.yaml exists already: answers are for a first install only; change it with `zforge settings set`');
     if (opts.auth !== undefined) throw new Error('--auth and the answers both say how the agent signs in: give one');
     checkAnswers(answers);
   }
@@ -939,91 +939,91 @@ export function installFactory(opts: InstallOptions): InstallResult {
   const last = remembered(prev, codeownersText(root, coPath), opts.owner, coPath);
   const owner = last.owner;
 
-  const registryPath = opts.registryPath ?? join(factoryRoot(), 'third-party.json');
+  const registryPath = opts.registryPath ?? join(zforgeRoot(), 'third-party.json');
   const registry = loadRegistry(registryPath);
   const check = checkRegistry(registry, now);
   if (!check.ok) throw new Error(`third-party registry check failed, refusing to install:\n${check.problems.map((p) => `  - ${p}`).join('\n')}`);
   const shipped = shippedEntries(registryPath, registry);
 
-  const cliPath = opts.cliPath ?? join(factoryRoot(), 'dist', 'factory.mjs');
-  if (!existsSync(cliPath)) throw new Error(`factory CLI bundle not found at ${cliPath}: run \`npm run bundle\` first`);
+  const cliPath = opts.cliPath ?? join(zforgeRoot(), 'dist', 'zforge.mjs');
+  if (!existsSync(cliPath)) throw new Error(`zforge CLI bundle not found at ${cliPath}: run \`npm run bundle\` first`);
   const cli = readFileSync(cliPath);
 
-  const coreDir = opts.coreDir ?? join(factoryRoot(), 'core');
+  const coreDir = opts.coreDir ?? join(zforgeRoot(), 'core');
   const core = loadCoreBundle(coreDir);
 
-  // 2. factory.yaml
+  // 2. zforge.yaml
   const ops: Op[] = [];
-  let config: FactoryConfig;
+  let config: ZforgeConfig;
   if (cfgExisting === undefined) {
     // `local` writes no agents entry, so its auth is not used.
     const auth = answers?.runs === 'licence' ? (harness === 'copilot' ? 'copilot-licence' : 'claude-licence')
       : answers?.runs === 'key' ? 'anthropic-key' : opts.auth ?? DEFAULT_AUTH[harness];
     if (auth === 'openai-compatible') {
-      throw new Error('auth openai-compatible needs baseUrl, secret and model: write the agents entry in factory.yaml by hand (docs/onboarding.md), then re-run the install');
+      throw new Error('auth openai-compatible needs baseUrl, secret and model: write the agents entry in zforge.yaml by hand (docs/onboarding.md), then re-run the install');
     }
     const stack = detectStack(root);
     const text = scaffold(client, harness, auth, opts.model, branch, shipped, stack, answers);
     // Answered commands are not guesses: only what the install command leaves behind still matters.
     result.warnings.push(...(answers?.stack === undefined ? stackWarnings(stack) : []), ...installLeftovers(root, (answers?.stack ?? stack)?.installCommand));
     if (answers !== undefined && answers.highRisk.length > 0 && answers.reviewers.length === 0) {
-      result.warnings.push('factory.yaml: no high-risk rule was written, only a comment: a high-risk change needs a reviewer');
+      result.warnings.push('zforge.yaml: no high-risk rule was written, only a comment: a high-risk change needs a reviewer');
     }
     if (answers?.deploy?.approval === 'environment' && answers.reviewers.length === 0) {
-      result.warnings.push('factory.yaml: deploy.approval is environment and reviewers is empty, so nobody can approve a deploy: name a reviewer');
+      result.warnings.push('zforge.yaml: deploy.approval is environment and reviewers is empty, so nobody can approve a deploy: name a reviewer');
     }
-    if (found === undefined) result.warnings.push("factory.yaml: could not find the default branch, wrote 'main'; check codeHost.defaultBranch or re-run with --default-branch");
+    if (found === undefined) result.warnings.push("zforge.yaml: could not find the default branch, wrote 'main'; check codeHost.defaultBranch or re-run with --default-branch");
     const parsed = parseYaml(text) as { agents: Record<string, unknown>[] } & Record<string, unknown>;
     if (harness === 'copilot' && parsed.agents.length > 0) {
       parsed.agents[0]!['version'] = UNPINNED_VERSION;
-      result.warnings.push('factory.yaml: agents[0].version is a placeholder; validate-config fails until you pin the Copilot CLI version you tested, then re-run the install (the generated workflow installs @github/copilot@0.0.0 until then and fails)');
+      result.warnings.push('zforge.yaml: agents[0].version is a placeholder; validate-config fails until you pin the Copilot CLI version you tested, then re-run the install (the generated workflow installs @github/copilot@0.0.0 until then and fails)');
     }
-    const checked = factoryConfigSchema.safeParse(parsed);
+    const checked = zforgeConfigSchema.safeParse(parsed);
     if (!checked.success) {
-      if (answers !== undefined) throw new Error(`cannot write factory.yaml: ${checked.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
-      throw new Error(`cannot scaffold factory.yaml for --auth ${auth}:\n${checked.error.issues.map((i) => `  - ${i.path.join('.')}: ${i.message}`).join('\n')}`);
+      if (answers !== undefined) throw new Error(`cannot write zforge.yaml: ${checked.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
+      throw new Error(`cannot scaffold zforge.yaml for --auth ${auth}:\n${checked.error.issues.map((i) => `  - ${i.path.join('.')}: ${i.message}`).join('\n')}`);
     }
     config = checked.data;
-    for (const p of configProblems(config)) result.warnings.push(`factory.yaml: ${p}; validate-config fails until you add them`);
-    ops.push({ path: 'factory.yaml', content: Buffer.from(text), managed: false });
+    for (const p of configProblems(config)) result.warnings.push(`zforge.yaml: ${p}; validate-config fails until you add them`);
+    ops.push({ path: 'zforge.yaml', content: Buffer.from(text), managed: false });
   } else {
     config = existingConfig!;
     if (!hasCiAgent(config)) {
       // A local-only team: any harness it lists for local runs may install.
       if (!config.localHarnesses.includes(harness as (typeof config.localHarnesses)[number])) {
-        throw new Error(`existing factory.yaml has no CI agent and localHarnesses does not list ${harness} (it lists ${config.localHarnesses.join(', ')})`);
+        throw new Error(`existing zforge.yaml has no CI agent and localHarnesses does not list ${harness} (it lists ${config.localHarnesses.join(', ')})`);
       }
     } else if (config.harness !== harness) {
-      throw new Error(`existing factory.yaml has harness ${config.harness} but --harness is ${harness}`);
+      throw new Error(`existing zforge.yaml has harness ${config.harness} but --harness is ${harness}`);
     }
     if (opts.client !== undefined && opts.client !== config.client) {
-      throw new Error(`existing factory.yaml has client ${config.client} but --client is ${opts.client}; edit factory.yaml instead`);
+      throw new Error(`existing zforge.yaml has client ${config.client} but --client is ${opts.client}; edit zforge.yaml instead`);
     }
     // The file is never modified: a sign-in given on the command line must match it.
     if (!hasCiAgent(config)) {
       if (opts.auth !== undefined || opts.model !== undefined) {
-        throw new Error(`existing factory.yaml has no CI agent (agents: []) but --${opts.auth !== undefined ? 'auth' : 'model'} is given; edit factory.yaml instead`);
+        throw new Error(`existing zforge.yaml has no CI agent (agents: []) but --${opts.auth !== undefined ? 'auth' : 'model'} is given; edit zforge.yaml instead`);
       }
     } else {
       const entry = config.agents[0]!;
       if (opts.auth !== undefined && opts.auth !== entry.auth) {
-        throw new Error(`existing factory.yaml has auth ${entry.auth} but --auth is ${opts.auth}; edit factory.yaml instead`);
+        throw new Error(`existing zforge.yaml has auth ${entry.auth} but --auth is ${opts.auth}; edit zforge.yaml instead`);
       }
       if (opts.model !== undefined && opts.model !== entry.model) {
-        throw new Error(`existing factory.yaml has model ${entry.model ?? '(none)'} but --model is ${opts.model}; edit factory.yaml instead`);
+        throw new Error(`existing zforge.yaml has model ${entry.model ?? '(none)'} but --model is ${opts.model}; edit zforge.yaml instead`);
       }
     }
-    ops.push({ path: 'factory.yaml', content: cfgExisting, managed: false }); // never modified; reported as unchanged
+    ops.push({ path: 'zforge.yaml', content: cfgExisting, managed: false }); // never modified; reported as unchanged
     // aiReview.enabled absent: the default (aiReviewDefault) decides, and it changed on 2026-12-19; say what it is now.
     const raw = parseYaml(cfgExisting.toString('utf8')) as { aiReview?: { enabled?: unknown } } | null;
     if (raw?.aiReview?.enabled === undefined) {
       const ci = hasCiAgent(config) ? config.harness : undefined;
       const can = (h: Harness): boolean => (REVIEWER_HARNESSES as readonly Harness[]).includes(h);
       if (config.aiReview.enabled) {
-        result.warnings.push(`factory.yaml: the AI reviewer is now on by default for ${reviewerHarnesses(config).join(', ')} (aiReview.enabled is not set); it adds agent runs for every change, a workflow_dispatch trigger and the restart job; set aiReview.enabled: false in factory.yaml to keep it off`);
+        result.warnings.push(`zforge.yaml: the AI reviewer is now on by default for ${reviewerHarnesses(config).join(', ')} (aiReview.enabled is not set); it adds agent runs for every change, a workflow_dispatch trigger and the restart job; set aiReview.enabled: false in zforge.yaml to keep it off`);
       } else if (ci !== undefined && can(ci)) {
         const blockers = reviewerHarnesses(config).filter((h) => !can(h));
-        result.warnings.push(`factory.yaml: the AI reviewer is off by default although the CI agent (${ci}) could run it: ${blockers.join(', ')} in localHarnesses cannot (aiReview.enabled is not set); a change in the middle of an AI review goes on without it; set aiReview.enabled in factory.yaml to choose`);
+        result.warnings.push(`zforge.yaml: the AI reviewer is off by default although the CI agent (${ci}) could run it: ${blockers.join(', ')} in localHarnesses cannot (aiReview.enabled is not set); a change in the middle of an AI review goes on without it; set aiReview.enabled in zforge.yaml to choose`);
       }
     }
   }
@@ -1032,21 +1032,21 @@ export function installFactory(opts: InstallOptions): InstallResult {
   // them, and they may hold the client's own changes); they stay protected, so the agent cannot change them either.
   const leftover = ['opencode.json', 'opencode.jsonc', '.opencode/'].filter((p) => existsSync(join(root, p)));
   if (leftover.length > 0) {
-    result.warnings.push(`${leftover.join(', ')}: ${OPENCODE_REMOVED}. The factory no longer installs, updates or uses them; delete them in a reviewed commit (they stay protected, so the agent cannot)`);
+    result.warnings.push(`${leftover.join(', ')}: ${OPENCODE_REMOVED}. zforge no longer installs, updates or uses them; delete them in a reviewed commit (they stay protected, so the agent cannot)`);
   }
 
-  // The model settings, as validate-config reads them: people edit factory.yaml, install and commit. Warnings only here.
-  for (const p of modelProblems(config)) result.warnings.push(`factory.yaml: ${p}; validate-config fails until you do`);
-  for (const w of modelWarnings(config)) result.warnings.push(`factory.yaml: ${w}`);
-  if (config.localHarnesses.length > 0) result.next.push('create the label for local runs: gh label create factory:local --repo <owner>/<repo>');
+  // The model settings, as validate-config reads them: people edit zforge.yaml, install and commit. Warnings only here.
+  for (const p of modelProblems(config)) result.warnings.push(`zforge.yaml: ${p}; validate-config fails until you do`);
+  for (const w of modelWarnings(config)) result.warnings.push(`zforge.yaml: ${w}`);
+  if (config.localHarnesses.length > 0) result.next.push('create the label for local runs: gh label create zforge:local --repo <owner>/<repo>');
 
   // sign-in: who pays, and the one secret to set
   if (!hasCiAgent(config)) {
-    result.next.push(`no secret to set: no CI agent (agents: []), so members run the agent stages locally with node .factory/factory.mjs run <id> (localHarnesses: ${config.localHarnesses.join(', ')})`);
+    result.next.push(`no secret to set: no CI agent (agents: []), so members run the agent stages locally with node .zforge/zforge.mjs run <id> (localHarnesses: ${config.localHarnesses.join(', ')})`);
   } else {
     const entry = config.agents[0]!;
     if (entry.auth === 'claude-licence' || entry.auth === 'copilot-licence') {
-      result.warnings.push(`factory.yaml: auth ${entry.auth}: ${LICENCE_WARNING}; use a dedicated account's token`);
+      result.warnings.push(`zforge.yaml: auth ${entry.auth}: ${LICENCE_WARNING}; use a dedicated account's token`);
     }
     const secretName = adapter.ciAuth(entry).secretName;
     result.next.push(secretName === null
@@ -1056,13 +1056,13 @@ export function installFactory(opts: InstallOptions): InstallResult {
 
   if (config.jira?.tickets === true) {
     const k = config.jira.projectKey;
-    result.next.push(`set the repository secret ${JIRA_SECRET} (an API token of the factory's own Jira account, one for the whole team, not a developer's own${config.jira.email === undefined ? '' : `, ${config.jira.email}`}): gh secret set ${JIRA_SECRET} --repo <owner>/<repo>`);
-    if (config.jira.email === undefined) result.next.push(`set the repository secret ${JIRA_EMAIL_SECRET} (that account's e-mail; jira.email is not in factory.yaml): gh secret set ${JIRA_EMAIL_SECRET} --repo <owner>/<repo>`);
-    result.next.push(`Jira tickets: write descriptions as in ${JIRA_TEMPLATE_PATH}, add the label factory, then start a run: gh workflow run factory.yml -f change=${k}-123`);
+    result.next.push(`set the repository secret ${JIRA_SECRET} (an API token of zforge's own Jira account, one for the whole team, not a developer's own${config.jira.email === undefined ? '' : `, ${config.jira.email}`}): gh secret set ${JIRA_SECRET} --repo <owner>/<repo>`);
+    if (config.jira.email === undefined) result.next.push(`set the repository secret ${JIRA_EMAIL_SECRET} (that account's e-mail; jira.email is not in zforge.yaml): gh secret set ${JIRA_EMAIL_SECRET} --repo <owner>/<repo>`);
+    result.next.push(`Jira tickets: write descriptions as in ${JIRA_TEMPLATE_PATH}, add the label zforge, then start a run: gh workflow run zforge.yml -f change=${k}-123`);
   }
 
-  // Item 7: the factory relies on GitHub dismissing approvals given before a later push; checked with the person's gh.
-  result.next.push('check that the default branch dismisses stale pull request approvals (warns only): node .factory/factory.mjs validate-config --remote --repo <owner>/<repo>');
+  // Item 7: zforge relies on GitHub dismissing approvals given before a later push; checked with the person's gh.
+  result.next.push('check that the default branch dismisses stale pull request approvals (warns only): node .zforge/zforge.mjs validate-config --remote --repo <owner>/<repo>');
 
   // The project's own .github files, read before anything is written (the first issue form is the install's own).
   const github = readGithubFiles(root);
@@ -1139,12 +1139,12 @@ export function installFactory(opts: InstallOptions): InstallResult {
   if (usesPrettier(root)) {
     const ignorePath = '.prettierignore';
     const existing = readExisting(safePath(root, ignorePath), ignorePath);
-    const entries = ['.factory/', 'factory-evidence/', 'factory.yaml', ...new Set(installFiles.map((f) => f.path).filter((x) => x !== 'CLAUDE.md'))];
+    const entries = ['.zforge/', 'zforge-evidence/', 'zforge.yaml', ...new Set(installFiles.map((f) => f.path).filter((x) => x !== 'CLAUDE.md'))];
     const content = applyBlock(existing?.toString('utf8'), BEGIN_HASH, END_HASH, entries, ignorePath);
     ops.push({ path: ignorePath, content: Buffer.from(content), managed: false });
   }
   if (ESLINT_CONFIGS.some((f) => existsSync(join(root, f)))) {
-    result.warnings.push("ESLint is configured: add '.factory/**' to its ignores (the installer does not edit your lint config), or your lint check fails on the factory bundle");
+    result.warnings.push("ESLint is configured: add '.zforge/**' to its ignores (the installer does not edit your lint config), or your lint check fails on zforge bundle");
   }
 
   // 3b. ticket form (a managed file: a client's own file of this name is kept, with the local-edit warning)
@@ -1170,7 +1170,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
         const dir = join(packsDir, id);
         if (!statSync(dir).isDirectory()) continue;
         for (const f of readdirSync(dir).sort()) {
-          const rel = `.factory/packs/${id}/${f}`;
+          const rel = `.zforge/packs/${id}/${f}`;
           safePath(root, rel);
           ops.push({ path: rel, content: readFileSync(join(dir, f)), managed: true, prevHash: prevFiles[rel] });
           managedPaths.push(rel);
@@ -1181,25 +1181,25 @@ export function installFactory(opts: InstallOptions): InstallResult {
     let profileShipped = false;
     if (config.environments.profile !== undefined) {
       const name = config.environments.profile;
-      const file = join(root, 'factory-packs', 'profiles', `${name}.yaml`);
-      if (!existsSync(file)) throw new Error(`environments:\n  - factory-packs/profiles/${name}.yaml is missing: run factory profile add ${name} --target <dir>, commit the file, then re-run the install`);
+      const file = join(root, 'zforge-packs', 'profiles', `${name}.yaml`);
+      if (!existsSync(file)) throw new Error(`environments:\n  - zforge-packs/profiles/${name}.yaml is missing: run zforge profile add ${name} --target <dir>, commit the file, then re-run the install`);
       try {
         profile = loadProfile(file, config.environments.profileSha256!);
       } catch (e) {
         throw new Error(`environments:\n  - ${(e as Error).message}`);
       }
-      if (profile.name !== name) throw new Error(`environments:\n  - factory-packs/profiles/${name}.yaml has name ${profile.name}, expected ${name}`);
-      if (owner === undefined) result.warnings.push("factory-packs/ holds the profile that decides what every project's needs become: add a CODEOWNERS rule naming the factory owner for /factory-packs/ and /factory.yaml and require code-owner review");
+      if (profile.name !== name) throw new Error(`environments:\n  - zforge-packs/profiles/${name}.yaml has name ${profile.name}, expected ${name}`);
+      if (owner === undefined) result.warnings.push("zforge-packs/ holds the profile that decides what every project's needs become: add a CODEOWNERS rule naming zforge owner for /zforge-packs/ and /zforge.yaml and require code-owner review");
     }
     if (Object.keys(config.environments.resources).length > 0 || Object.keys(config.environments.needs).length > 0) {
       try {
         if (profile !== null) {
-          // A shipped profile (bytes equal to core/profiles/<name>.yaml) has its images reviewed in the factory's
+          // A shipped profile (bytes equal to core/profiles/<name>.yaml) has its images reviewed in zforge's
           // third-party.json; an edited or client-written one needs the client's own thirdParty entries.
           const shippedFile = join(coreDir, 'profiles', `${profile.name}.yaml`);
           profileShipped = existsSync(shippedFile) && sha256Of(readFileSync(shippedFile)) === config.environments.profileSha256;
         }
-        resolvedEnv = resolveEnvironments(config.environments, { catalogDir: packsDir, clientDir: join(root, 'factory-packs') }, profile);
+        resolvedEnv = resolveEnvironments(config.environments, { catalogDir: packsDir, clientDir: join(root, 'zforge-packs') }, profile);
       } catch (e) {
         throw new Error(`environments:\n${(e as Error).message.split('\n').map((l) => `  - ${l}`).join('\n')}`);
       }
@@ -1212,20 +1212,20 @@ export function installFactory(opts: InstallOptions): InstallResult {
         const own = config.thirdParty.find((e) => e.name === key.name && e.version === key.version);
         const entry = own ?? (profileImages.has(image) ? undefined : registry.find((e) => e.name === key.name && e.version === key.version));
         if (entry === undefined) {
-          throw new Error(`image ${image}: add a reviewed thirdParty entry {name: ${key.name}, version: ${key.version}, license, reviewedAt, source} to factory.yaml (docs/third-party.md)`);
+          throw new Error(`image ${image}: add a reviewed thirdParty entry {name: ${key.name}, version: ${key.version}, license, reviewedAt, source} to zforge.yaml (docs/third-party.md)`);
         }
         const fresh = checkRegistry([entry], now);
         if (!fresh.ok) throw new Error(`image ${image}:\n${fresh.problems.map((p) => `  - ${p}`).join('\n')}`);
         if (own === undefined && !shipped.some((e) => e.name === entry.name && e.version === entry.version) && !extraShipped.includes(entry)) extraShipped.push(entry);
       }
-      result.next.push('local resources changed: commit .github/workflows/factory.yml with factory.yaml (the run stops while they differ)');
-      const clientPack = Object.values(config.environments.resources).some((r) => existsSync(join(root, 'factory-packs', String(r.local.pack).split('@')[0]!, 'pack.yaml')));
-      if (clientPack && owner === undefined) result.warnings.push('a client pack is in use: add a CODEOWNERS rule for /factory-packs/ (re-run the install with --owner) so a change to it needs review');
+      result.next.push('local resources changed: commit .github/workflows/zforge.yml with zforge.yaml (the run stops while they differ)');
+      const clientPack = Object.values(config.environments.resources).some((r) => existsSync(join(root, 'zforge-packs', String(r.local.pack).split('@')[0]!, 'pack.yaml')));
+      if (clientPack && owner === undefined) result.warnings.push('a client pack is in use: add a CODEOWNERS rule for /zforge-packs/ (re-run the install with --owner) so a change to it needs review');
     }
   }
 
   // 4. workflow
-  const wfPath = '.github/workflows/factory.yml';
+  const wfPath = '.github/workflows/zforge.yml';
   // The files the install manages, as git has them: a CRLF checkout is no local edit of the team's.
   const autocrlf = gitConvertsCrlf(root);
   const asGit = (b: Buffer | undefined): Buffer | undefined => (autocrlf && b !== undefined && isCrlf(b.toString('utf8')) ? Buffer.from(toLf(b.toString('utf8'))) : b);
@@ -1236,7 +1236,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
   const shippedShas = shippedPins(coreDir);
   const wfUnedited = wfExisting !== undefined && wfPrev !== undefined && onlyRefsDiffer(wfExisting, wfPrev, prev.workflowActions, given === 'shipped' ? shippedShas : given ?? {});
   // The SHAs in the workflow an earlier install wrote (or, with an unreadable manifest, may have written). A SHA is never
-  // turned back into a tag, edited file or not; a factory.yml the factory never wrote gives no pins.
+  // turned back into a tag, edited file or not; a zforge.yml zforge never wrote gives no pins.
   const oursBefore = manExisting !== undefined && (wfPrev !== undefined || !isObj(prev.files));
   const inFile = wfExisting !== undefined && oursBefore ? keptShaPins(wfExisting) : {};
   const { pins, own } = choosePins({
@@ -1250,7 +1250,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
   managedPaths.push(wfPath);
 
   // 5. CLI bundle
-  ops.push({ path: '.factory/factory.mjs', content: cli, mode: 0o755, managed: true, prevHash: prev.cliSha256 });
+  ops.push({ path: '.zforge/zforge.mjs', content: cli, mode: 0o755, managed: true, prevHash: prev.cliSha256 });
   // 5b. The trusted steps' shared prelude: the workflow loads it from the default branch by its sha256 (PRELUDE_LOADER).
   ops.push({ path: PRELUDE_PATH, content: Buffer.from(PRELUDE_CORE), mode: 0o644, managed: true, prevHash: prevFiles[PRELUDE_PATH] });
   managedPaths.push(PRELUDE_PATH);
@@ -1258,7 +1258,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
   // 6. CODEOWNERS
   if (owner !== undefined) {
     const link = codeownersAt(root, coPath)?.link;
-    // A link in .github/ is refused by safePath, as for every other file the factory writes there.
+    // A link in .github/ is refused by safePath, as for every other file zforge writes there.
     if (link !== undefined && coPath !== CODEOWNERS_PATHS[0]) result.warnings.push(linkedCodeownersWarning(link, link !== coPath, owner));
     else {
       const existing = readExisting(safePath(root, coPath), coPath);
@@ -1269,11 +1269,11 @@ export function installFactory(opts: InstallOptions): InstallResult {
       ops.push({ path: coPath, content: Buffer.from(placed.text), managed: false });
     }
   } else {
-    result.warnings.push('no --owner given: no CODEOWNERS written, protected paths (.factory, .claude, workflows, factory.yaml, harness customisation dirs) rely on the workflow guard alone; add CODEOWNERS and require code-owner review');
+    result.warnings.push('no --owner given: no CODEOWNERS written, protected paths (.zforge, .claude, workflows, zforge.yaml, harness customisation dirs) rely on the workflow guard alone; add CODEOWNERS and require code-owner review');
     // Named, never adopted: GitHub no longer reads that block, so its owner may be out of date.
     for (const p of CODEOWNERS_PATHS.filter((c) => c !== coPath)) {
       const old = ownerOfBlock(codeownersText(root, p));
-      if (old !== undefined) result.warnings.push(`${p}: holds a factory block that names ${old}, but GitHub reads only ${coPath}, so it is not in force and its owner was not taken; re-run the install with --owner ${old} if that is still right`);
+      if (old !== undefined) result.warnings.push(`${p}: holds a zforge block that names ${old}, but GitHub reads only ${coPath}, so it is not in force and its owner was not taken; re-run the install with --owner ${old} if that is still right`);
     }
   }
 
@@ -1282,7 +1282,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
   const files: Record<string, string> = {};
   let cliHash = sha256(cli);
   const wfRefs = renderedRefs(pins);
-  // The recorded refs belong to the recorded hash of factory.yml: a kept file keeps both.
+  // The recorded refs belong to the recorded hash of zforge.yml: a kept file keeps both.
   // Only the actions this workflow uses: the tool actions are there only with stack.tools.
   let workflowActions: unknown = Object.fromEntries(Object.entries(wfRefs).filter(([name]) => wfText.includes(`uses: ${name}@`)));
   for (const op of ops) {
@@ -1305,22 +1305,22 @@ export function installFactory(opts: InstallOptions): InstallResult {
     if (op.managed) {
       const kept = action === 'skip' ? op.prevHash : newHash;
       if (op.path === wfPath && action === 'skip') workflowActions = prev.workflowActions;
-      if (op.path === '.factory/factory.mjs') {
+      if (op.path === '.zforge/zforge.mjs') {
         if (kept !== undefined) cliHash = kept;
       } else if (kept !== undefined) files[op.path] = kept;
     }
     decided.push({ op, action, abs });
   }
-  // The workflow loads .factory/prelude.sh only by the sha256 rendered into it: one of the pair kept with local edits while
+  // The workflow loads .zforge/prelude.sh only by the sha256 rendered into it: one of the pair kept with local edits while
   // the other is not leaves a pair that never matches, and every trusted step would stop.
   const keptPair = decided.filter((d) => d.action === 'skip' && (d.op.path === wfPath || d.op.path === PRELUDE_PATH)).map((d) => d.op.path);
   if (keptPair.length === 1) {
-    result.warnings.push(`${keptPair[0]} was left as is (local edits) but ${keptPair[0] === wfPath ? PRELUDE_PATH : wfPath} was not: the workflow runs ${PRELUDE_PATH} only when it has the hash the workflow was rendered with, so every factory run would stop; re-run with --force`);
+    result.warnings.push(`${keptPair[0]} was left as is (local edits) but ${keptPair[0] === wfPath ? PRELUDE_PATH : wfPath} was not: the workflow runs ${PRELUDE_PATH} only when it has the hash the workflow was rendered with, so every zforge run would stop; re-run with --force`);
   }
   const wfKept = decided.some((d) => d.op.path === wfPath && d.action === 'skip');
   // A kept file was not rendered now. The SHAs it holds are recorded as seen, so none counts as changed a second time.
   const writtenPins = wfKept ? { ...last.writtenPins, ...inFile } : pins;
-  const manifest: Manifest = { factoryVersion: FACTORY_VERSION, harness, cliSha256: cliHash, files,
+  const manifest: Manifest = { zforgeVersion: ZFORGE_VERSION, harness, cliSha256: cliHash, files,
     ...(isObj(workflowActions) ? { workflowActions: workflowActions as Record<string, string> } : {}),
     ...(owner === undefined ? {} : { owner }),
     pins: own,
@@ -1328,7 +1328,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
     thirdParty: [...shipped, ...extraShipped],
   };
   const manifestOp: Op = {
-    path: '.factory/MANIFEST.json', managed: false,
+    path: '.zforge/MANIFEST.json', managed: false,
     content: Buffer.from(JSON.stringify(sortKeys(manifest), null, 2) + '\n'),
   };
   const mExisting = readExisting(manAbs, manifestOp.path);
@@ -1338,7 +1338,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
   const uses = (ref: string): boolean => [wfText, wfKept ? wfExisting! : ''].some((t) => t.includes(`uses: ${actionRef(ref)[0]}@`));
   for (const [ref, sha] of Object.entries(own)) {
     if (!(Object.values(PINNED_ACTIONS) as string[]).includes(ref)) {
-      result.warnings.push(`.factory/MANIFEST.json: your pin of ${ref} (${sha}) is for a ref this release does not use; it is kept there, and --pins shipped drops it`);
+      result.warnings.push(`.zforge/MANIFEST.json: your pin of ${ref} (${sha}) is for a ref this release does not use; it is kept there, and --pins shipped drops it`);
     } else if (uses(ref) && (given === undefined || given === 'shipped' || given[ref] === undefined)) {
       const name = actionRef(ref)[0];
       if (!wfKept) result.warnings.push(`${wfPath}: the pinned version of ${name} (${sha}) was kept; --pins shipped takes the reviewed ones (--pins <file.json> sets others)`);
@@ -1372,8 +1372,8 @@ export function installFactory(opts: InstallOptions): InstallResult {
       result.skipped.push(d.op.path);
     }
   }
-  result.next.push('see every setting and what is still missing: node .factory/factory.mjs settings --remote --repo <owner>/<repo>');
-  result.next.push('commit these files, merge them to the default branch, then run `factory check`');
+  result.next.push('see every setting and what is still missing: node .zforge/zforge.mjs settings --remote --repo <owner>/<repo>');
+  result.next.push('commit these files, merge them to the default branch, then run `zforge check`');
   return result;
 }
 
@@ -1381,14 +1381,14 @@ const sha256Of = (b: Buffer): string => createHash('sha256').update(b).digest('h
 
 export interface AddProfileResult { path: string; sha256: string; written: boolean }
 
-/** Copies <coreDir>/profiles/<name>.yaml to <target>/factory-packs/profiles/<name>.yaml. An existing file with other bytes is kept unless force. */
+/** Copies <coreDir>/profiles/<name>.yaml to <target>/zforge-packs/profiles/<name>.yaml. An existing file with other bytes is kept unless force. */
 export function addProfile(o: { target: string; name: string; coreDir?: string; force?: boolean }): AddProfileResult {
   if (!NAME_RE.test(o.name)) throw new Error(`profile name ${JSON.stringify(o.name)} must match ^[a-z][a-z0-9-]{0,30}$`);
-  const src = join(o.coreDir ?? join(factoryRoot(), 'core'), 'profiles', `${o.name}.yaml`);
+  const src = join(o.coreDir ?? join(zforgeRoot(), 'core'), 'profiles', `${o.name}.yaml`);
   if (!existsSync(src)) throw new Error(`no shipped profile ${o.name}`);
   const bytes = readFileSync(src);
-  const dest = safePath(realpathSync(o.target), `factory-packs/profiles/${o.name}.yaml`);
-  const existing = readExisting(dest, `factory-packs/profiles/${o.name}.yaml`);
+  const dest = safePath(realpathSync(o.target), `zforge-packs/profiles/${o.name}.yaml`);
+  const existing = readExisting(dest, `zforge-packs/profiles/${o.name}.yaml`);
   if (existing !== undefined && !o.force) return { path: dest, sha256: sha256Of(existing), written: false };
   if (existing !== undefined && existing.equals(bytes)) return { path: dest, sha256: sha256Of(bytes), written: false };
   mkdirSync(dirname(dest), { recursive: true });

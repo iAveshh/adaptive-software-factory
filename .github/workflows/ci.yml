@@ -1,4 +1,4 @@
-# The factory's own CI (not the workflow the factory installs in a client repository).
+# zforge's own CI (not the workflow zforge installs in a client repository).
 # The main suite runs on every pull request push. The pipeline tests (test/workflow-exec-pipeline-*.test.ts, about
 # 90 CPU-minutes) run only when workflow code changes, when the pull request has the full-tests label, when started by
 # hand, and once a week, to save Actions minutes (owner's choice, 2026-12-19). "Workflow code" is everything the
@@ -91,7 +91,7 @@ jobs:
       - run: npm run check:third-party
 
   windows:
-    # A member's computer can run Windows: pack, install the package globally, and install the factory with it.
+    # A member's computer can run Windows: pack, install the package globally, and install zforge with it.
     needs: changes
     if: needs.changes.outputs.windows == 'true'
     runs-on: windows-latest
@@ -116,16 +116,16 @@ jobs:
           npm pack --pack-destination "$RUNNER_TEMP/pack"
           cd "$RUNNER_TEMP/pack"
           npm install -g ./*.tgz
-      - name: factory --version and factory install, through npm's factory.cmd
+      - name: zforge --version and zforge install, through npm's zforge.cmd
         run: |
-          factory.cmd --version
+          zforge.cmd --version
           git init -q "$RUNNER_TEMP/client"
-          factory.cmd install --target "$RUNNER_TEMP/client" --harness claude-code --client acme --owner @acme/leads
-          cmp "$RUNNER_TEMP/client/.factory/factory.mjs" "$(npm root -g)/adaptive-software-factory/dist/factory.mjs"
-          second="$(factory.cmd install --target "$RUNNER_TEMP/client")"
+          zforge.cmd install --target "$RUNNER_TEMP/client" --harness claude-code --client acme --owner @acme/leads
+          cmp "$RUNNER_TEMP/client/.zforge/zforge.mjs" "$(npm root -g)/zenith-forge/dist/zforge.mjs"
+          second="$(zforge.cmd install --target "$RUNNER_TEMP/client")"
           printf '%s\n' "$second"
           if grep -q '^skipped ' <<< "$second"; then echo "a second install skipped a file" >&2; exit 1; fi
-      - name: editing factory.yaml
+      - name: editing zforge.yaml
         run: npx vitest run test/settings-edit.test.ts test/risk.test.ts
       - name: a git.exe and a gh.exe inside the repository never run
         run: |
@@ -144,11 +144,11 @@ jobs:
           rm "$marker"
           # Real git finds the repository and real gh, with no token, asks for a sign-in.
           status=0
-          said="$(GH_TOKEN= GITHUB_TOKEN= factory.cmd run issue-1 2>&1)" || status=$?
+          said="$(GH_TOKEN= GITHUB_TOKEN= zforge.cmd run issue-1 2>&1)" || status=$?
           printf '%s\n' "$said"
           test "$status" = 1
           grep -q 'sign in first' <<< "$said"
-          factory.cmd install --target . --harness claude-code --client acme --owner @acme/leads
+          zforge.cmd install --target . --harness claude-code --client acme --owner @acme/leads
           test ! -e "$marker"
 
   test:

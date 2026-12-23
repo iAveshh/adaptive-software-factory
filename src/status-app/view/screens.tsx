@@ -257,7 +257,7 @@ export function ChangeCard(p: { v: ChangeView; mine?: boolean; gone?: boolean })
           Diff
         </button>
         {repo !== null ? (
-          <button type="button" class="btn" data-action="evidence" onClick={go(`https://github.com/${repo}/tree/${pathOf(v.branch)}/factory-evidence/${pathOf(v.id)}`)}>
+          <button type="button" class="btn" data-action="evidence" onClick={go(`https://github.com/${repo}/tree/${pathOf(v.branch)}/zforge-evidence/${pathOf(v.id)}`)}>
             Evidence
           </button>
         ) : null}

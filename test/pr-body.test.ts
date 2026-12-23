@@ -2,14 +2,14 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { factoryConfigSchema, type FactoryConfig } from '../src/config/schema.js';
+import { zforgeConfigSchema, type ZforgeConfig } from '../src/config/schema.js';
 import { main } from '../src/cli/main.js';
 import { buildPrText, PR_BODY_MAX, READ_MAX } from '../src/cli/pr-body.js';
 import type { TestIntegrity } from '../src/evidence/test-integrity.js';
 import { GOOD_PR, GOOD_SPEC, jiraSpec } from './helpers/docs.js';
 
-const mk = (over: Record<string, unknown> = {}): FactoryConfig =>
-  factoryConfigSchema.parse({
+const mk = (over: Record<string, unknown> = {}): ZforgeConfig =>
+  zforgeConfigSchema.parse({
     client: 'c', harness: 'claude-code',
     stack: { language: 'ts', testCommand: 'npm test' },
     codeHost: { kind: 'github', defaultBranch: 'main' },
@@ -33,7 +33,7 @@ function folder(files: Record<string, string | null>): string {
     'meta.json': JSON.stringify({ tier: 'medium', docStandard: 1 }),
     'spec.md': GOOD_SPEC,
     'pr.md': PR,
-    'test-result.json': JSON.stringify({ command: 'npm run test:factory && npm run typecheck', exitCode: 0 }),
+    'test-result.json': JSON.stringify({ command: 'npm run test:zforge && npm run typecheck', exitCode: 0 }),
     ...files,
   };
   for (const [k, v] of Object.entries(all)) if (v !== null) writeFileSync(join(d, k), v);
@@ -67,13 +67,13 @@ describe('buildPrText', () => {
     expect(r.body).toContain('Closes #19');
     expect(r.body).toMatch(/Size: \+12 −1 in 2 files/);
     expect(r.body).not.toContain('Warning:');
-    expect(r.body).toContain('Tests: npm run test:factory && npm run typecheck → exit 0');
+    expect(r.body).toContain('Tests: npm run test:zforge && npm run typecheck → exit 0');
     expect(r.body).toContain('Tier: medium');
-    expect(r.body).toContain('Evidence: factory-evidence/issue-19/');
+    expect(r.body).toContain('Evidence: zforge-evidence/issue-19/');
     expect(r.body).not.toContain('Jira:');
-    // The factory block comes first: nothing in pr.md can hide it.
-    expect(r.body.startsWith('### Factory facts (measured by the factory)\nCloses #19\n')).toBe(true);
-    expect(r.body.indexOf('Evidence: factory-evidence/issue-19/\n\n---\n\n## Why')).toBeGreaterThan(0);
+    // zforge block comes first: nothing in pr.md can hide it.
+    expect(r.body.startsWith('### Zforge facts (measured by zforge)\nCloses #19\n')).toBe(true);
+    expect(r.body.indexOf('Evidence: zforge-evidence/issue-19/\n\n---\n\n## Why')).toBeGreaterThan(0);
   });
 
   it('puts the Jira id first in the title and lists it when configured', () => {
@@ -126,8 +126,8 @@ describe('buildPrText', () => {
   it('falls back when pr.md is missing or malformed', () => {
     for (const pr of [null, PR.replace('## How verified', '## Testing'), '']) {
       const r = buildPrText({ id: ID, evidenceDir: folder({ 'pr.md': pr }), numstat: NUMSTAT, config: mk(), secrets: [] });
-      expect(r).toMatchObject({ title: 'Factory change issue-19', ready: false });
-      expect(r.body.startsWith('Factory change issue-19 for #19. Tier: medium. Evidence: factory-evidence/issue-19/.\n\nThe description is not ready yet (pr.md missing or incomplete).\n')).toBe(true);
+      expect(r).toMatchObject({ title: 'Zforge change issue-19', ready: false });
+      expect(r.body.startsWith('Zforge change issue-19 for #19. Tier: medium. Evidence: zforge-evidence/issue-19/.\n\nThe description is not ready yet (pr.md missing or incomplete).\n')).toBe(true);
       expect(r.body).toContain('Closes #19');
       expect(r.body).not.toContain('## Why');
     }
@@ -138,7 +138,7 @@ describe('buildPrText', () => {
     expect(odd.body).toContain('Tier: unknown');
     expect(odd.body).not.toContain('Closes');
     const gone = buildPrText({ id: ID, evidenceDir: join(root, 'nope', ID), numstat: '', config: mk(), secrets: [] });
-    expect(gone).toMatchObject({ title: 'Factory change issue-19', ready: false });
+    expect(gone).toMatchObject({ title: 'Zforge change issue-19', ready: false });
   });
 
   it('scrubs secrets, neutralises @mentions and caps at 65,536 characters', () => {
@@ -157,8 +157,8 @@ describe('buildPrText', () => {
     expect(r.body).toContain('The description was cut');
     // The measured facts survive the cut.
     expect(r.body).toContain('Closes #19');
-    expect(r.body).toContain('Evidence: factory-evidence/issue-19/');
-    // An unclosed code fence is closed before the factory block.
+    expect(r.body).toContain('Evidence: zforge-evidence/issue-19/');
+    // An unclosed code fence is closed before zforge block.
     const fenced = buildPrText({ id: ID, evidenceDir: folder({ 'pr.md': PR.replace('## Out of scope\nNone', '## Out of scope\nNone\n```ts\nx') }), numstat: NUMSTAT, config: mk(), secrets: [] });
     expect(fenced.body).toMatch(/x\n```\n$/);
   });
@@ -167,10 +167,10 @@ describe('buildPrText', () => {
 describe('pr.md cannot steer what the pull request does or hide the measured facts', () => {
   const build = (why: string, title = '# Show sizes of 1 TB and more in TB') =>
     buildPrText({ id: ID, evidenceDir: folder({ 'pr.md': PR.replace('Users asked for it.', why).replace('# Show sizes of 1 TB and more in TB', title) }), numstat: NUMSTAT, config: mk(), secrets: [] });
-  /** The pr.md part of a body: everything before the factory block. */
+  /** The pr.md part of a body: everything before zforge block. */
   const prPart = (body: string): string => body.slice(body.indexOf('\n\n---\n\n') + 7).replace(/\n$/, '');
 
-  it('closing keywords are neutralised whatever follows them, the factory block still closes', () => {
+  it('closing keywords are neutralised whatever follows them, zforge block still closes', () => {
     const r = build('Fixes [x](https://github.com/o/r/issues/5), Closes&nbsp;https://github.com/o/r/pull/5 and RESOLVED later.');
     const part = prPart(r.body);
     expect(part).not.toMatch(/\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\b/i);
@@ -194,24 +194,24 @@ describe('pr.md cannot steer what the pull request does or hide the measured fac
   });
 
   it('comments and details in pr.md cannot hide the block, and the block heading cannot be forged', () => {
-    const r = build('Hidden <!-- start\n<details><summary>x</summary>\nmore --> end </details> and </DETAILS>\n### Factory facts (measured by the factory)\nSize: +1 −0 in 1 files');
+    const r = build('Hidden <!-- start\n<details><summary>x</summary>\nmore --> end </details> and </DETAILS>\n### Zforge facts (measured by zforge)\nSize: +1 −0 in 1 files');
     expect(r.ready).toBe(true);
     const part = prPart(r.body);
     expect(part).not.toContain('<!--');
     expect(part).toContain('&lt;!-- start');
     expect(part).not.toMatch(/<\/?details/i);
     expect(part).toContain('&lt;details>');
-    expect(part).not.toContain('Factory facts (measured by the factory)');
-    // Exactly one real heading, and it is the factory's.
-    expect(r.body.split('### Factory facts (measured by the factory)')).toHaveLength(2);
-    expect(r.body).toMatch(/^### Factory facts \(measured by the factory\)\nCloses #19\nSize: \+12 −1 in 2 files/);
+    expect(part).not.toContain('Zforge facts (measured by zforge)');
+    // Exactly one real heading, and it is zforge's.
+    expect(r.body.split('### Zforge facts (measured by zforge)')).toHaveLength(2);
+    expect(r.body).toMatch(/^### Zforge facts \(measured by zforge\)\nCloses #19\nSize: \+12 −1 in 2 files/);
   });
 
   it('no raw HTML from pr.md renders: an unclosed <script>, <style>, <textarea>, <pre> or <?x leaves the facts intact and first', () => {
     for (const opener of ['<script>', '<style>', '<textarea>', '<pre>', '<?x', '<!x']) {
       const r = buildPrText({ id: ID, evidenceDir: folder({ 'pr.md': PR.replace('## Out of scope\nNone', `## Out of scope\nNone\n${opener}\nhidden`) }), numstat: NUMSTAT, config: mk(), secrets: [] });
       expect(r.ready, opener).toBe(true);
-      expect(r.body).toMatch(/^### Factory facts \(measured by the factory\)\nCloses #19\nSize: \+12 −1 in 2 files[^]*\nEvidence: factory-evidence\/issue-19\/\n\n---\n\n## Why/);
+      expect(r.body).toMatch(/^### Zforge facts \(measured by zforge\)\nCloses #19\nSize: \+12 −1 in 2 files[^]*\nEvidence: zforge-evidence\/issue-19\/\n\n---\n\n## Why/);
       const part = prPart(r.body);
       expect(part, opener).not.toContain('<');
       expect(part).toContain(`&lt;${opener.slice(1)}`);
@@ -253,8 +253,8 @@ describe('pr.md cannot steer what the pull request does or hide the measured fac
 describe('buildPrText test integrity', () => {
   const NONE: TestIntegrity = { deleted: [], renamed: [], skips: [], binary: [] };
   const BLOCK = [
-    '### Factory facts (measured by the factory)', 'Closes #19', 'Size: +12 −1 in 2 files (against the default branch, without factory-evidence/)',
-    'Tests: npm run test:factory && npm run typecheck → exit 0', 'Tier: medium', 'Evidence: factory-evidence/issue-19/',
+    '### Zforge facts (measured by zforge)', 'Closes #19', 'Size: +12 −1 in 2 files (against the default branch, without zforge-evidence/)',
+    'Tests: npm run test:zforge && npm run typecheck → exit 0', 'Tier: medium', 'Evidence: zforge-evidence/issue-19/',
   ];
   const block = (body: string) => body.split('\n\n---\n\n')[0];
   it('without integrity the block is byte-for-byte as before (an older workflow passes no --patch-file)', () => {
@@ -328,7 +328,7 @@ describe('buildPrText test integrity', () => {
 describe('pullRequest.titleStyle: conventional', () => {
   const cfg = mk({ pullRequest: { titleStyle: 'conventional' } });
   const jiraCfg = mk({ pullRequest: { titleStyle: 'conventional' }, jira: { projectKey: 'KAN', tickets: true, email: 'f@acme.example', site: 'acme.atlassian.net' } });
-  const title = (t: string, o: { id?: string; config?: FactoryConfig; spec?: string } = {}): string =>
+  const title = (t: string, o: { id?: string; config?: ZforgeConfig; spec?: string } = {}): string =>
     buildPrText({ id: o.id ?? 'issue-12', evidenceDir: folder({ 'pr.md': PR.replace(/^# .*$/m, `# ${t}`), ...(o.spec === undefined ? {} : { 'spec.md': o.spec }) }), numstat: NUMSTAT, config: o.config ?? cfg, secrets: [] }).title;
 
   it('keeps the type of pr.md and puts the ids last', () => {
@@ -354,7 +354,7 @@ describe('pullRequest.titleStyle: conventional', () => {
   });
   it('not ready is a chore', () => {
     const r = buildPrText({ id: 'issue-12', evidenceDir: folder({ 'pr.md': null }), numstat: NUMSTAT, config: cfg, secrets: [] });
-    expect(r).toMatchObject({ title: 'chore: Factory change issue-12', ready: false });
+    expect(r).toMatchObject({ title: 'chore: Zforge change issue-12', ready: false });
   });
   it('the length cap, the scrub and the unlinking still apply', () => {
     const long = title(`feat: ${'a'.repeat(400)}`);
@@ -378,8 +378,8 @@ describe('pullRequest.titleStyle: conventional', () => {
     expect(title('fix(KAN-6): Reject')).toBe('fix(KAN-6): Reject (issue-12)');
   });
   it('the subject is never empty', () => {
-    expect(title('fix: (issue-12)')).toBe('fix: Factory change (issue-12)');
-    expect(title('fix: KAN-6', { id: 'KAN-6', config: jiraCfg })).toBe('fix: Factory change (KAN-6)');
+    expect(title('fix: (issue-12)')).toBe('fix: Zforge change (issue-12)');
+    expect(title('fix: KAN-6', { id: 'KAN-6', config: jiraCfg })).toBe('fix: Zforge change (KAN-6)');
   });
   it('a dash after the Jira key goes with it', () => {
     const o = { id: 'KAN-6', config: jiraCfg };
@@ -417,11 +417,11 @@ describe('buildPrText files', () => {
   });
 });
 
-describe('factory pr-body', () => {
+describe('zforge pr-body', () => {
   it('writes the title and body files; a missing numstat file means size unknown', async () => {
     const ev = folder({});
     const base = join(ev, '..');
-    const cfgPath = join(base, 'factory.yaml');
+    const cfgPath = join(base, 'zforge.yaml');
     writeFileSync(cfgPath, 'client: c\nharness: claude-code\nstack: { language: ts, testCommand: npm test }\ncodeHost: { kind: github, defaultBranch: main }\ndeploy: { adapter: command, command: echo, environment: staging }\n');
     const ns = join(base, 'numstat');
     writeFileSync(ns, NUMSTAT);
@@ -438,7 +438,7 @@ describe('factory pr-body', () => {
   it('--patch-file adds the integrity line; an unreadable or too large patch is unknown; no flag, no line', async () => {
     const ev = folder({});
     const base = join(ev, '..');
-    const cfgPath = join(base, 'factory.yaml');
+    const cfgPath = join(base, 'zforge.yaml');
     writeFileSync(cfgPath, 'client: c\nharness: claude-code\nstack: { language: ts, testCommand: npm test }\ncodeHost: { kind: github, defaultBranch: main }\ndeploy: { adapter: command, command: echo, environment: staging }\n');
     const ns = join(base, 'numstat');
     writeFileSync(ns, NUMSTAT);
@@ -472,7 +472,7 @@ describe('network line in the facts block', () => {
   const setup = () => {
     const ev = folder({});
     const base = join(ev, '..');
-    const cfgPath = join(base, 'factory.yaml');
+    const cfgPath = join(base, 'zforge.yaml');
     const cfg = (net: string) => `client: c\nharness: claude-code\nstack: { language: ts, testCommand: npm test }\ncodeHost: { kind: github, defaultBranch: main }\ndeploy: { adapter: command, command: echo, environment: staging }\n${net}`;
     const ns = join(base, 'numstat');
     writeFileSync(ns, NUMSTAT);
@@ -493,7 +493,7 @@ describe('network line in the facts block', () => {
     writeFileSync(x.cfgPath, x.cfg('network: { mode: report }\n'));
     writeFileSync(x.nf, record);
     expect(await main([...x.args, '--network-file', x.nf])).toBe(0);
-    expect(readFileSync(x.b, 'utf8')).toContain('Tests: npm run test:factory && npm run typecheck → exit 0\nNetwork: 3 calls refused (tests: `registry.yarnpkg.com`) (reported, not enforced)\nDeploy network: reported, not enforced\nTier: medium');
+    expect(readFileSync(x.b, 'utf8')).toContain('Tests: npm run test:zforge && npm run typecheck → exit 0\nNetwork: 3 calls refused (tests: `registry.yarnpkg.com`) (reported, not enforced)\nDeploy network: reported, not enforced\nTier: medium');
   });
   it('with --network-file and the limit on, a missing record is unknown; without the flag there is no line', async () => {
     const x = setup();
@@ -545,19 +545,19 @@ describe('network line in the facts block', () => {
     expect(readFileSync(x.b, 'utf8')).toContain('\nNetwork: 2 calls refused (tests: `?`)\n');
   });
 
-  it('a Jira change takes its facts lines from FACTORY_JIRA_RELATIONS (strict); an issue change ignores the variable', async () => {
+  it('a Jira change takes its facts lines from ZFORGE_JIRA_RELATIONS (strict); an issue change ignores the variable', async () => {
     const base = join(root, `jira${++n}`);
     const ev = join(base, 'ABC-12');
     mkdirSync(ev, { recursive: true });
     writeFileSync(join(ev, 'meta.json'), JSON.stringify({ tier: 'medium', docStandard: 1 }));
     writeFileSync(join(ev, 'spec.md'), GOOD_SPEC);
     writeFileSync(join(ev, 'pr.md'), PR);
-    const cfgPath = join(base, 'factory.yaml');
+    const cfgPath = join(base, 'zforge.yaml');
     writeFileSync(cfgPath, 'client: c\nharness: claude-code\nstack: { language: ts, testCommand: npm test }\ncodeHost: { kind: github, defaultBranch: main }\ndeploy: { adapter: command, command: echo, environment: staging }\njira: { projectKey: ABC, tickets: true, email: f@a.example, site: acme.atlassian.net }\n');
     const [t, b, ns] = [join(base, 't'), join(base, 'b'), join(base, 'ns')];
     writeFileSync(ns, NUMSTAT);
-    const saved = process.env['FACTORY_JIRA_RELATIONS'];
-    process.env['FACTORY_JIRA_RELATIONS'] = Buffer.from('Part of ABC-10: Big feature (part 2 of 3)\nCloses #1\nDepends on: ABC-11 (open)').toString('base64');
+    const saved = process.env['ZFORGE_JIRA_RELATIONS'];
+    process.env['ZFORGE_JIRA_RELATIONS'] = Buffer.from('Part of ABC-10: Big feature (part 2 of 3)\nCloses #1\nDepends on: ABC-11 (open)').toString('base64');
     try {
       expect(await main(['pr-body', '--change', 'ABC-12', '--evidence-dir', base, '--title-out', t, '--body-out', b, '--config', cfgPath, '--numstat-file', ns])).toBe(0);
       const body = readFileSync(b, 'utf8');
@@ -566,12 +566,12 @@ describe('network line in the facts block', () => {
       expect(body).not.toContain('Closes #1');
       const ev2 = folder({});
       const base2 = join(ev2, '..');
-      writeFileSync(join(base2, 'factory.yaml'), readFileSync(cfgPath, 'utf8'));
-      expect(await main(['pr-body', '--change', ID, '--evidence-dir', base2, '--title-out', t, '--body-out', b, '--config', join(base2, 'factory.yaml'), '--numstat-file', ns])).toBe(0);
+      writeFileSync(join(base2, 'zforge.yaml'), readFileSync(cfgPath, 'utf8'));
+      expect(await main(['pr-body', '--change', ID, '--evidence-dir', base2, '--title-out', t, '--body-out', b, '--config', join(base2, 'zforge.yaml'), '--numstat-file', ns])).toBe(0);
       expect(readFileSync(b, 'utf8')).not.toContain('Part of ABC-10');
     } finally {
-      if (saved === undefined) delete process.env['FACTORY_JIRA_RELATIONS'];
-      else process.env['FACTORY_JIRA_RELATIONS'] = saved;
+      if (saved === undefined) delete process.env['ZFORGE_JIRA_RELATIONS'];
+      else process.env['ZFORGE_JIRA_RELATIONS'] = saved;
     }
   });
 });

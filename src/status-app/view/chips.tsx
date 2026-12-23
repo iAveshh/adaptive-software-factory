@@ -62,7 +62,7 @@ export function Chips(p: ChipsProps) {
         p.waitingOnly ? (
           <Empty title="Nothing is waiting on a person" body="Changes that need an approval or a review show up here." />
         ) : (
-          <Empty title="No open factory changes" body="Changes appear here when the factory opens a pull request." />
+          <Empty title="No open zforge changes" body="Changes appear here when zforge opens a pull request." />
         )
       ) : null}
       <button type="button" class="link" data-action="board" onClick={p.onBoard}>

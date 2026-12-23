@@ -7,10 +7,10 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { renderWorkflow } from '../src/ci/workflow.js';
-import { factoryConfigSchema } from '../src/config/schema.js';
+import { zforgeConfigSchema } from '../src/config/schema.js';
 import { getAdapter } from '../src/harness/index.js';
 import { PRELUDE_CORE } from '../src/ci/script.js';
-import { BEHIND, FACTORY_YAML, bundle, scenario, useWorkflowExecBundle } from './helpers/workflow-exec.js';
+import { BEHIND, ZFORGE_YAML, bundle, scenario, useWorkflowExecBundle } from './helpers/workflow-exec.js';
 import type { Obj } from './helpers/workflow-exec.js';
 
 /** The shell function `name` of the prelude, as rendered. */
@@ -25,10 +25,10 @@ describe('tcli runs only the copy extract_trusted made', () => {
   const run = (tamper: string, before = ''): { rc: number; stdout: string; stderr: string } => {
     const dir = mkdtempSync(join(tmpdir(), 'tcli-'));
     try {
-      mkdirSync(join(dir, 'src/.factory'), { recursive: true });
+      mkdirSync(join(dir, 'src/.zforge'), { recursive: true });
       mkdirSync(join(dir, 'rt'));
-      writeFileSync(join(dir, 'src/.factory/factory.mjs'), "console.log('ran ' + process.argv.slice(2).join(' '));\n");
-      writeFileSync(join(dir, 'src/factory.yaml'), 'client: c\n');
+      writeFileSync(join(dir, 'src/.zforge/zforge.mjs'), "console.log('ran ' + process.argv.slice(2).join(' '));\n");
+      writeFileSync(join(dir, 'src/zforge.yaml'), 'client: c\n');
       const script = `set -euo pipefail
 TDIR="" TSUM="" BASE_SHA=base GITDIR="$PWD/git" WORKTREE="$PWD"
 fresh_repo() { :; }
@@ -51,18 +51,18 @@ exit "$rc"
       rmSync(dir, { recursive: true, force: true });
     }
   };
-  const REFUSED = '::error::the trusted copy of the factory CLI or its config changed after it was made; the command was not run';
-  const PLANT = 'rm -f "$d/factory-trusted.mjs"; echo "console.log(\'planted\')" > "$d/factory-trusted.mjs"';
+  const REFUSED = '::error::the trusted copy of zforge CLI or its config changed after it was made; the command was not run';
+  const PLANT = 'rm -f "$d/zforge-trusted.mjs"; echo "console.log(\'planted\')" > "$d/zforge-trusted.mjs"';
 
   it('an unchanged copy runs', () => {
     expect(run(':')).toEqual({ rc: 0, stdout: 'ran hello', stderr: '' });
   });
   it.each([
     ['the CLI was changed', PLANT],
-    ['the config was changed', 'rm -f "$d/factory.yaml"; echo "client: x" > "$d/factory.yaml"'],
-    ['the CLI is missing', 'rm -f "$d/factory-trusted.mjs"'],
-    ['the config is missing', 'rm -f "$d/factory.yaml"'],
-    ['the folder is now a link to another one', `mkdir other; cp "$d/factory.yaml" other/; ${PLANT.replaceAll('$d', 'other')}; mv "$d" was; ln -s "$PWD/other" "$d"`],
+    ['the config was changed', 'rm -f "$d/zforge.yaml"; echo "client: x" > "$d/zforge.yaml"'],
+    ['the CLI is missing', 'rm -f "$d/zforge-trusted.mjs"'],
+    ['the config is missing', 'rm -f "$d/zforge.yaml"'],
+    ['the folder is now a link to another one', `mkdir other; cp "$d/zforge.yaml" other/; ${PLANT.replaceAll('$d', 'other')}; mv "$d" was; ln -s "$PWD/other" "$d"`],
     ['no sum is held', 'TSUM=""'],
   ])('%s: refused with return 1 and nothing on stdout', (_name, tamper) => {
     const r = run(tamper);
@@ -74,7 +74,7 @@ exit "$rc"
     expect(r).toMatchObject({ rc: 1, stdout: '' });
     expect(r.stderr).toContain(REFUSED);
   });
-  it.each(['factory.mjs', 'factory.yaml'])('%s cannot be read from git: extract_trusted fails and nothing runs', (file) => {
+  it.each(['zforge.mjs', 'zforge.yaml'])('%s cannot be read from git: extract_trusted fails and nothing runs', (file) => {
     const r = run(':', `fgit() { case "$3" in *${file}) cat "src/\${3#*:}"; return 1 ;; esac; cat "src/\${3#*:}"; }`);
     expect(r).toMatchObject({ rc: 1, stdout: '' });
     expect(r.stderr).toContain('extract failed');
@@ -92,15 +92,15 @@ describe('the loop takes a new copy after the repository\'s tests and install ra
   const unreadable = (x: string): string => {
     const at = 'for i in 1 ';
     expect(x).toContain(at);
-    return x.replace(at, () => `fgit() { if grep -q '^REWRITTEN ' "$LOG"; then case "$*" in "cat-file blob "*factory.mjs) return 1 ;; esac; fi; case "\${1:-}" in fetch | ls-remote) net_try fgit_once "$@" ;; *) fgit_once "$@" ;; esac; }\n${at}`);
+    return x.replace(at, () => `fgit() { if grep -q '^REWRITTEN ' "$LOG"; then case "$*" in "cat-file blob "*zforge.mjs) return 1 ;; esac; fi; case "\${1:-}" in fetch | ls-remote) net_try fgit_once "$@" ;; *) fgit_once "$@" ;; esac; }\n${at}`);
   };
   const BASELINE_CALL = '  if [ "$STAGE" = build ] && [ "$BASELINE_ON" = true ] && ! baseline; then\n    FAILED=1\n    break\n  fi\n';
   const AGENT = 'echo AGENT-LAUNCHED >> "$LOG"; cat "$FIXTURE"';
   const logOf = (file: string): string => readFileSync(file, 'utf8');
   const baseline = (name: string) => scenario(name, 'fake', AGENT, { STUB_PR: '42', STAGES: 'build,done', BASELINE: 'true', BASE_REWRITE: '1' }, {
-    setup: `git switch -q -c factory/issue-1 && mkdir -p factory-evidence/issue-1 && echo '{"tier":"medium"}' > factory-evidence/issue-1/meta.json && git add -A && git commit -qm evidence && git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1`,
+    setup: `git switch -q -c zforge/issue-1 && mkdir -p zforge-evidence/issue-1 && echo '{"tier":"medium"}' > zforge-evidence/issue-1/meta.json && git add -A && git commit -qm evidence && git push -q origin zforge/issue-1 && git switch -q main && git branch -q -D zforge/issue-1`,
   });
-  const install = (name: string) => scenario(name, 'fake', AGENT, { STUB_PR: '42', STAGES: 'verify,verify,await-review', REAL_CLI: bundle, FACTORY_TICKET_SIG: '', INSTALL_REWRITE: '1' }, { setup: BEHIND({ main: 'echo lib > lib.txt' }) });
+  const install = (name: string) => scenario(name, 'fake', AGENT, { STUB_PR: '42', STAGES: 'verify,verify,await-review', REAL_CLI: bundle, ZFORGE_TICKET_SIG: '', INSTALL_REWRITE: '1' }, { setup: BEHIND({ main: 'echo lib > lib.txt' }) });
 
   it('the baseline test run rewrites the copy: the planted CLI never runs, before the build agent or after', () => {
     const s = baseline('tc-baseline');
@@ -115,7 +115,7 @@ describe('the loop takes a new copy after the repository\'s tests and install ra
     const s = baseline('tc-baseline-unreadable');
     expect(s.run('run', {}, unreadable)).not.toBe(0);
     const log = logOf(s.log);
-    expect(log).toContain('Factory stopped: after the baseline tests the trusted copy of the factory CLI could not be made again');
+    expect(log).toContain('Zforge stopped: after the baseline tests the trusted copy of zforge CLI could not be made again');
     expect(log).not.toContain('AGENT-LAUNCHED');
     expect(log).not.toContain('HIJACKED');
   });
@@ -149,8 +149,8 @@ describe('the loop takes a new copy after the repository\'s tests and install ra
     return y.replace('testCommand: npm test\n', 'testCommand: npm test\n  formatCommand: node fmt.js\n');
   };
   const formatConfig = (): Obj => {
-    const c = parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj;
-    return factoryConfigSchema.parse({ ...c, stack: { ...c['stack'], formatCommand: 'node fmt.js' }, aiReview: { enabled: false } });
+    const c = parse(readFileSync(ZFORGE_YAML, 'utf8')) as Obj;
+    return zforgeConfigSchema.parse({ ...c, stack: { ...c['stack'], formatCommand: 'node fmt.js' }, aiReview: { enabled: false } });
   };
   const format = (name: string) => scenario(name, 'fake', AGENT, { STUB_PR: '42', STAGES: 'verify,await-review', FORMAT_REWRITE: '1' }, {
     preBranch: true, yaml: (y) => withFormat(y), wf: parse(renderWorkflow(formatConfig() as never, getAdapter('claude-code'))) as Obj,
@@ -171,9 +171,9 @@ describe('the loop takes a new copy after the repository\'s tests and install ra
     expect(log).toContain('REWRITTEN ');
     expect(log).not.toContain('cli run-tests');
     expect(s.out()).toContain('::warning::tests failed or produced no result');
-    const messages = spawnSync('git', [`--git-dir=${s.origin}`, 'log', '--format=%B', 'factory/issue-1'], { encoding: 'utf8' }).stdout;
-    expect(messages).toContain('factory: evidence for issue-1 (verify)');
-    expect(messages).not.toMatch(/^Factory-Verified-Code: [0-9a-f]{64}$/m);
+    const messages = spawnSync('git', [`--git-dir=${s.origin}`, 'log', '--format=%B', 'zforge/issue-1'], { encoding: 'utf8' }).stdout;
+    expect(messages).toContain('zforge: evidence for issue-1 (verify)');
+    expect(messages).not.toMatch(/^Zforge-Verified-Code: [0-9a-f]{64}$/m);
   });
   it('a local run\'s trusted tests also get a new copy after the format step', () => {
     const script = renderWorkflow(formatConfig() as never, getAdapter('claude-code'), { inlinePrelude: true } as never);

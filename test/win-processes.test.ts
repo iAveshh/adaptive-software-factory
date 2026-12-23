@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { killTree, makeWinTools, parseNetstat, parseSnapshot, stopWindowsApp, winTools, type WinProcess, type WinTools } from '../src/stack/win-processes.js';
 
-const RUN = 'C:\\Users\\Ann Lee\\AppData\\Local\\Temp\\factory-run-issue-1-abc';
+const RUN = 'C:\\Users\\Ann Lee\\AppData\\Local\\Temp\\zforge-run-issue-1-abc';
 const READY = 'http://localhost:8787/health';
 const START = 1_000_000;
 
@@ -65,15 +65,15 @@ describe('stopWindowsApp', () => {
   it.each([
     ['backslashes', `node ${RUN}\\a.js`],
     ['forward slashes', `node ${RUN.replace(/\\/g, '/')}/a.js`],
-    ['the msys form', 'node "/c/Users/Ann Lee/AppData/Local/Temp/factory-run-issue-1-abc/a.js"'],
+    ['the msys form', 'node "/c/Users/Ann Lee/AppData/Local/Temp/zforge-run-issue-1-abc/a.js"'],
     ['another case', `node ${RUN.toUpperCase()}`],
     ['the folder alone, quoted', `code "${RUN}"`],
     ['doubled backslashes', `node -e x ${RUN.replace(/\\/g, '\\\\')}\\\\a.js`],
-    ['a /tmp path', 'bash /tmp/factory-run-issue-1-abc/run.sh'],
-    ['a /c path to another prefix', 'node /c/Temp/factory-run-issue-1-abc/a.js'],
-    ['an 8.3 prefix', 'node C:\\Users\\ANNLEE~1\\AppData\\Local\\Temp\\factory-run-issue-1-abc\\a.js'],
-    ['a file URL', 'node --import file:///C:/Users/Ann%20Lee/AppData/Local/Temp/factory-run-issue-1-abc/x.mjs'],
-    ['a URL with a query', 'node x file:///C:/T/factory-run-issue-1-abc?v=1'],
+    ['a /tmp path', 'bash /tmp/zforge-run-issue-1-abc/run.sh'],
+    ['a /c path to another prefix', 'node /c/Temp/zforge-run-issue-1-abc/a.js'],
+    ['an 8.3 prefix', 'node C:\\Users\\ANNLEE~1\\AppData\\Local\\Temp\\zforge-run-issue-1-abc\\a.js'],
+    ['a file URL', 'node --import file:///C:/Users/Ann%20Lee/AppData/Local/Temp/zforge-run-issue-1-abc/x.mjs'],
+    ['a URL with a query', 'node x file:///C:/T/zforge-run-issue-1-abc?v=1'],
   ])('matches the run folder written with %s', (_what, line) => {
     const f = fake([proc(200, 999, line)]);
     expect(stopWindowsApp(100, ctx, f.tools)).toBeNull();
@@ -106,7 +106,7 @@ describe('stopWindowsApp', () => {
     expect(f.killed).toEqual([]);
   });
 
-  const OTHER = 'C:\\Temp\\factory-run-issue-2-zzz';
+  const OTHER = 'C:\\Temp\\zforge-run-issue-2-zzz';
   it.each([
     ['its command line', [proc(201, 999, `node ${OTHER}\\a.js`)]],
     ['its executable path', [proc(201, 999, 'workerd', START + 10, 'node.exe', `${OTHER}\\workerd.exe`)]],
@@ -117,7 +117,7 @@ describe('stopWindowsApp', () => {
     expect(f.killed).toEqual([]);
     expect(w).toContain('8787');
     expect(w).toContain('node.exe 201');
-    expect(w).not.toContain('factory-run-issue-2');
+    expect(w).not.toContain('zforge-run-issue-2');
   });
 
   it('warns when the port cannot be checked, after the folder rule has run', () => {
@@ -145,7 +145,7 @@ describe('stopWindowsApp', () => {
     const f = fake([
       proc(300, 1, `explorer ${RUN}`, START + 1),
       proc(400, 300, `bash ${RUN}`, START + 2),
-      proc(500, 400, `node factory.mjs ${RUN}`, START + 3),
+      proc(500, 400, `node zforge.mjs ${RUN}`, START + 3),
       proc(600, 1, 'terminal', START - 5),
       proc(601, 600, `node ${RUN}\\a.js`),
     ], { listeners: [500] });
@@ -154,7 +154,7 @@ describe('stopWindowsApp', () => {
   });
 
   it('does not take a later process that reuses a dead ancestor pid for an ancestor', () => {
-    const f = fake([proc(500, 400, 'node factory', START - 100), proc(400, 300, 'bash', START - 200), proc(300, 1, `node ${RUN}\\a.js`, START + 5)]);
+    const f = fake([proc(500, 400, 'node zforge', START - 100), proc(400, 300, 'bash', START - 200), proc(300, 1, `node ${RUN}\\a.js`, START + 5)]);
     expect(stopWindowsApp(100, ctx, f.tools)).toBeNull();
     expect(f.killed).toContain(300);
   });

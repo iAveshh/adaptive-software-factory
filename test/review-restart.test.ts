@@ -33,12 +33,12 @@ describe('shouldRestart', () => {
     expect(shouldRestart({ ...base, aiReviewEnabled: false })).toBe(false);
     expect(shouldRestart({ ...base, aiReviewEnabled: false, outOfTime: true })).toBe(false);
   });
-  it('dispatches factory.yml on the change branch with the change input', () => {
-    expect(dispatchArgs('issue-7', 'main')).toEqual(['workflow', 'run', 'factory.yml', '-f', 'change=issue-7', '--ref', 'main']);
+  it('dispatches zforge.yml on the change branch with the change input', () => {
+    expect(dispatchArgs('issue-7', 'main')).toEqual(['workflow', 'run', 'zforge.yml', '-f', 'change=issue-7', '--ref', 'main']);
   });
 });
 
-describe('factory review restart', () => {
+describe('zforge review restart', () => {
   let dir: string;
   let cfg: string;
   const ID = 'issue-7';
@@ -50,7 +50,7 @@ describe('factory review restart', () => {
   };
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'review-restart-'));
-    cfg = join(dir, 'factory.yaml');
+    cfg = join(dir, 'zforge.yaml');
     writeFileSync(cfg, yaml(true));
     vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
@@ -65,10 +65,10 @@ describe('factory review restart', () => {
     const run = async (a: string[]) => { calls.push(a); return { stdout: '', exitCode: 0 }; };
     expect(await reviewRestart(args(), run)).toBe(0);
     // From codeHost.defaultBranch, never the change branch.
-    expect(calls).toEqual([['workflow', 'run', 'factory.yml', '-f', `change=${ID}`, '--ref', 'main']]);
+    expect(calls).toEqual([['workflow', 'run', 'zforge.yml', '-f', `change=${ID}`, '--ref', 'main']]);
     calls.length = 0;
     expect(await reviewRestart([...args(), '--ref', 'trunk'], run)).toBe(0);
-    expect(calls).toEqual([['workflow', 'run', 'factory.yml', '-f', `change=${ID}`, '--ref', 'trunk']]);
+    expect(calls).toEqual([['workflow', 'run', 'zforge.yml', '-f', `change=${ID}`, '--ref', 'trunk']]);
     for (const over of <Record<string, string>[]>[{ outcome: 'failure' }, { outcome: 'cancelled' }, { stage: 'await-decision' }, { 'iterations-used': '2' }]) {
       calls.length = 0;
       expect(await reviewRestart(args(over), run), JSON.stringify(over)).toBe(0);
@@ -90,7 +90,7 @@ describe('factory review restart', () => {
   });
 
   it('--count adds one restart to ai-review.json, and does nothing without a record', async () => {
-    const ev = join(dir, 'factory-evidence');
+    const ev = join(dir, 'zforge-evidence');
     const common = ['--change', ID, '--evidence-dir', ev, '--config', cfg];
     expect(await main(['evidence', 'init', ...common, '--tier', 'low'])).toBe(0);
     expect(await main(['review', 'restart', ...common, '--count'])).toBe(0);

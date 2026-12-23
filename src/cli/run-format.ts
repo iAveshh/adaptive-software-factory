@@ -46,11 +46,11 @@ export function isProtected(path: string, list: readonly string[]): boolean {
   return list.some((p) => (p.endsWith('*') ? !path.includes('/') && path.startsWith(p.slice(0, -1)) : path === p || path.startsWith(`${p}/`)));
 }
 
-const RESERVED = ['factory-evidence', 'factory-work'];
+const RESERVED = ['zforge-evidence', 'zforge-work'];
 
 /**
- * The formatter's changes the factory keeps (fail closed: anything ambiguous is dropped). A path is kept only when it
- * is in the change's changed set, outside factory-evidence/, factory-work/ and every protected path, a regular file
+ * The formatter's changes zforge keeps (fail closed: anything ambiguous is dropped). A path is kept only when it
+ * is in the change's changed set, outside zforge-evidence/, zforge-work/ and every protected path, a regular file
  * (mode 100644 or 100755) on the tip, still a regular file in the work tree with no symlink on the way and the same
  * exec bit, and its content differs from the tip's. New files never qualify (they are not on the tip), nor do
  * deletions, symlinks, submodules or mode changes. `dropped` names the candidates the formatter changed in a way that
@@ -135,7 +135,7 @@ export async function runFormatCmd(argv: string[]): Promise<number> {
     protected: parseZList(readFileSync(protectedFile!, 'utf8')),
   };
   const secrets = [...removed, ...secretValuesFrom(), ...cfg.deploy.secrets.map((n) => process.env[n] ?? '')];
-  const h = homeFor(as, 'factory-format-');
+  const h = homeFor(as, 'zforge-format-');
   let r: Awaited<ReturnType<typeof runOne>>;
   try {
     r = await runOne(command, childEnv(h.home, as), secrets, timeoutMs, as);

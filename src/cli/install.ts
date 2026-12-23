@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { OPENCODE_REMOVED, type AuthKind, type Harness } from '../config/schema.js';
-import { installFactory } from '../install/install.js';
+import { installZforge } from '../install/install.js';
 import { UsageError, parse, required } from './context.js';
 
 const AUTH_KINDS = ['anthropic-key', 'claude-licence', 'openrouter-key', 'copilot-licence', 'copilot-org', 'openai-compatible'] as const satisfies readonly AuthKind[];
@@ -35,7 +35,7 @@ export async function installCmd(argv: string[]): Promise<number> {
     }
     pins = j as Record<string, string>;
   }
-  const r = installFactory({
+  const r = installZforge({
     target: required(v, 'target'),
     ...(harness === undefined ? {} : { harness: harness as Harness }), ...(str('client') === undefined ? {} : { client: str('client')! }),
     ...(auth === undefined ? {} : { auth: auth as AuthKind }), ...(str('model') === undefined ? {} : { model: str('model')! }),

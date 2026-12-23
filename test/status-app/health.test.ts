@@ -28,7 +28,7 @@ const view = (o: Partial<ChangeView> & { pr: number }): ChangeView => ({
   costUsd: null,
   deployed: null,
   tier: 'medium',
-  branch: `factory/issue-${o.pr}`,
+  branch: `zforge/issue-${o.pr}`,
   updatedAt: ago(0),
   timeline: [],
   current: { kind: 'waiting', since: null },
@@ -186,9 +186,9 @@ describe('computeHealth: extra agent runs', () => {
 
 describe('extraRunsOf', () => {
   const ID = 'issue-9';
-  const V = 'Factory-Verified-Code: none';
-  const L = 'Factory-Local-Run: claude-code 2.1.0';
-  const ev = (stage: string, files = 'cost.json', trailer = V, id = ID) => `factory: evidence for ${id} (${stage})\n\n${files === '' ? '' : `Factory-Evidence-Changed: ${files}\n`}${trailer}`;
+  const V = 'Zforge-Verified-Code: none';
+  const L = 'Zforge-Local-Run: claude-code 2.1.0';
+  const ev = (stage: string, files = 'cost.json', trailer = V, id = ID) => `zforge: evidence for ${id} (${stage})\n\n${files === '' ? '' : `Zforge-Evidence-Changed: ${files}\n`}${trailer}`;
   const count = (...messages: string[]) =>
     extraRunsOf(parseCommits(messages.map((message, i) => ({ sha: String(i), commit: { message, committer: { date: new Date(now + i * 60_000).toISOString() } } }))), ID);
   const once = [ev('draft-spec'), ev('draft-plan'), 'feat: x', ev('build'), ev('verify')];
@@ -200,10 +200,10 @@ describe('extraRunsOf', () => {
   it('each repeat of a stage counts, and every fix run (AI or asked for by a person) from the first', () => {
     expect(count(ev('draft-spec'), ...once, ev('verify'))).toBe(2);
     expect(count(...once, ev('ai-review'), 'fix: y', ev('ai-fix'), ev('verify'), ev('ai-review'))).toBe(3);
-    expect(count(...once, `factory: command for ${ID}\n\nFactory-Command-Handled: fix 7`, 'fix: z', ev('ai-fix'))).toBe(1);
+    expect(count(...once, `zforge: command for ${ID}\n\nZforge-Command-Handled: fix 7`, 'fix: z', ev('ai-fix'))).toBe(1);
   });
-  it('the factory\'s own records are no agent runs: ticket, baseline, decisions, updates, the deploy step', () => {
-    const own = [ev('ticket'), ev('ticket-changed'), ev('ticket-changed'), ev('baseline'), ev('await-decision'), ev('await-decision'), `factory: stamp for ${ID}`, `factory: update factory/${ID} from main\n\n${V}`];
+  it('zforge\'s own records are no agent runs: ticket, baseline, decisions, updates, the deploy step', () => {
+    const own = [ev('ticket'), ev('ticket-changed'), ev('ticket-changed'), ev('baseline'), ev('await-decision'), ev('await-decision'), `zforge: stamp for ${ID}`, `zforge: update zforge/${ID} from main\n\n${V}`];
     expect(count(...once, ...own)).toBe(0);
     expect(count(...once, ev('deploy', 'checkpoints.json cost.json'), ev('deploy', 'deploy.json test-output.txt'))).toBe(0);
     expect(count(...once, ev('deploy', 'checkpoints.json cost.json'), ev('deploy', 'test-output.txt'), ev('deploy', 'cost.json'), ev('deploy', 'deploy.json'))).toBe(1);
@@ -273,8 +273,8 @@ describe('readClosed (recorded trial repository)', () => {
     if (p === '/pulls/16/reviews') return rec('pulls_16_reviews');
     if (p === '/issues/16/comments') return rec('issues_16_comments');
     if (p === '/issues/15') return rec('issues_15');
-    if (p.startsWith('/actions/workflows/factory.yml/runs?branch=factory%2Fissue-15')) return rec('actions_workflows_factory.yml_runs_branch_factory_2Fissue-15_per_page_20');
-    if (p === '/contents/factory-evidence/issue-15/cost.json?ref=' + pr16.head.sha) return rec('contents_factory-evidence_issue-15_cost.json_ref_f3393a6293cc67c2c58a8e7aad2002d95b61428a');
+    if (p.startsWith('/actions/workflows/zforge.yml/runs?branch=zforge%2Fissue-15')) return rec('actions_workflows_zforge.yml_runs_branch_zforge_2Fissue-15_per_page_20');
+    if (p === '/contents/zforge-evidence/issue-15/cost.json?ref=' + pr16.head.sha) return rec('contents_zforge-evidence_issue-15_cost.json_ref_f3393a6293cc67c2c58a8e7aad2002d95b61428a');
     throw new GithubReadError(404, `404 ${p}`);
   };
   const client: ReadClient = {
@@ -300,7 +300,7 @@ describe('readClosed (recorded trial repository)', () => {
 
   it('a cost.json that says the cost was not reported reads as no cost and counts as missing', async () => {
     const unreported = { type: 'file', encoding: 'base64', content: Buffer.from('{"costUsd":0,"reported":false}').toString('base64') };
-    const { changes: got } = await readClosed(withOver((p) => (p.startsWith('/contents/factory-evidence/issue-15/cost.json') ? unreported : undefined)), REPO, '2026-12-01T00:00:00Z');
+    const { changes: got } = await readClosed(withOver((p) => (p.startsWith('/contents/zforge-evidence/issue-15/cost.json') ? unreported : undefined)), REPO, '2026-12-01T00:00:00Z');
     expect(got[0].costUsd).toBeNull();
     const h = computeHealth(got.map((c) => ({ ...c, mergedAt: ago(D) })), [], now);
     expect(h).toMatchObject({ costTotal: 0, costMissing: 1, costPerChange: null });
@@ -310,12 +310,12 @@ describe('readClosed (recorded trial repository)', () => {
     const record = { round: 3, codeSig: 'c', at: '2026-12-14T21:40:00Z', depth: 'balanced', restarts: 0, findings: [], bodyOnly: [], e2e: { passed: 0, failed: 0 }, green: true, history: [] };
     const asked: string[] = [];
     const over = withOver((p) => {
-      if (!p.startsWith('/contents/factory-evidence/issue-15/ai-review.json')) return undefined;
+      if (!p.startsWith('/contents/zforge-evidence/issue-15/ai-review.json')) return undefined;
       asked.push(p);
       return { type: 'file', encoding: 'base64', content: Buffer.from(JSON.stringify(record)).toString('base64') };
     });
     expect((await readClosed(over, REPO, '2026-12-01T00:00:00Z', { aiReview: true })).changes[0].reviewRounds).toBe(3);
-    expect(asked).toEqual([`/contents/factory-evidence/issue-15/ai-review.json?ref=${pr16.head.sha}`]);
+    expect(asked).toEqual([`/contents/zforge-evidence/issue-15/ai-review.json?ref=${pr16.head.sha}`]);
     expect('reviewRounds' in (await readClosed(over, REPO, '2026-12-01T00:00:00Z')).changes[0]!).toBe(false);
     expect(asked).toHaveLength(1);
   });
@@ -403,7 +403,7 @@ describe('readClosed (recorded trial repository)', () => {
     const local = {
       sha: 'd'.repeat(40),
       commit: {
-        message: 'factory: evidence for issue-15 (verify)\n\nFactory-Evidence-Changed: review.md\nFactory-Local-Run: claude-code 2.1.0',
+        message: 'zforge: evidence for issue-15 (verify)\n\nZforge-Evidence-Changed: review.md\nZforge-Local-Run: claude-code 2.1.0',
         committer: { date: '2026-12-14T21:32:30Z' },
       },
     };

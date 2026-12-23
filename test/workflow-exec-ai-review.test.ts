@@ -4,10 +4,10 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from 'yaml';
-import { factoryConfigSchema } from '../src/config/schema.js';
+import { zforgeConfigSchema } from '../src/config/schema.js';
 import { getAdapter } from '../src/harness/index.js';
 import { renderWorkflow } from '../src/ci/workflow.js';
-import { useWorkflowExecBundle, FACTORY_YAML, OK_CLAUDE, bad, bundle, comment, logOf, records, remoteRef, scenario, sh, wfAi } from './helpers/workflow-exec.js';
+import { useWorkflowExecBundle, ZFORGE_YAML, OK_CLAUDE, bad, bundle, comment, logOf, records, remoteRef, scenario, sh, wfAi } from './helpers/workflow-exec.js';
 import { withoutAiOff } from './helpers/fresh-fixture.js';
 import type { Obj, Scn } from './helpers/workflow-exec.js';
 
@@ -15,13 +15,13 @@ useWorkflowExecBundle();
 
 describe('executed workflow scripts', { timeout: 120_000 }, () => {
   describe('AI review', () => {
-    const aiConfig = factoryConfigSchema.parse({ ...(parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj), aiReview: { enabled: true } });
+    const aiConfig = zforgeConfigSchema.parse({ ...(parse(readFileSync(ZFORGE_YAML, 'utf8')) as Obj), aiReview: { enabled: true } });
     const wfAi = parse(renderWorkflow(aiConfig, getAdapter('claude-code'))) as Obj;
-    const wfSl = parse(renderWorkflow(factoryConfigSchema.parse({ ...(parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj), aiReview: { enabled: true, secondLook: { enabled: true } } }), getAdapter('claude-code'))) as Obj;
+    const wfSl = parse(renderWorkflow(zforgeConfigSchema.parse({ ...(parse(readFileSync(ZFORGE_YAML, 'utf8')) as Obj), aiReview: { enabled: true, secondLook: { enabled: true } } }), getAdapter('claude-code'))) as Obj;
     /** The stub reviewer: the reviewer command (from harness-args) writes findings; anything else is the plain stub. */
-    const REVIEWER = 'echo "agent $REVIEWER_RUN $1 last=${@: -1}" >> "$LOG"; printf "%s\\n" "$2" | grep -o "Stage: [a-z-]*" >> "$LOG"; mkdir -p factory-work/review; ' +
-      'echo \'{"findings":[{"id":"f1","severity":"high","file":"legit.txt","title":"t","body":"b"}]}\' > factory-work/review/findings.json; ' +
-      'echo \'{"passed":1,"failed":0}\' > factory-work/review/e2e.json; cat "$FIXTURE"';
+    const REVIEWER = 'echo "agent $REVIEWER_RUN $1 last=${@: -1}" >> "$LOG"; printf "%s\\n" "$2" | grep -o "Stage: [a-z-]*" >> "$LOG"; mkdir -p zforge-work/review; ' +
+      'echo \'{"findings":[{"id":"f1","severity":"high","file":"legit.txt","title":"t","body":"b"}]}\' > zforge-work/review/findings.json; ' +
+      'echo \'{"passed":1,"failed":0}\' > zforge-work/review/e2e.json; cat "$FIXTURE"';
 
     it('(AI1) the ai-review loop case runs the reviewer from harness-args, then review record, persist and review post, in that order', () => {
       const s = scenario('ai-review', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,await-decision' }, { preBranch: true, wf: wfAi });
@@ -34,39 +34,39 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
       const post = log.indexOf('cli review post --change issue-1');
       expect(rec).toBeGreaterThan(-1);
       expect(post).toBeGreaterThan(rec);
-      // The findings the reviewer wrote reach review record from RUNNER_TEMP (factory-work/ is gone by then).
+      // The findings the reviewer wrote reach review record from RUNNER_TEMP (zforge-work/ is gone by then).
       const recLine = log.slice(rec).split('\n')[0]!;
-      expect(recLine).toMatch(/--findings \S+\/factory-runs\/review-1\/findings\.json/);
+      expect(recLine).toMatch(/--findings \S+\/zforge-runs\/review-1\/findings\.json/);
       expect(recLine).toMatch(/--code [0-9a-f]{64}/);
       expect(log.slice(post).split('\n')[0]).toMatch(/--pr 42 .*--head [0-9a-f]{40} .*--code [0-9a-f]{64}/);
       // The evidence commit (persist) lands before the post.
-      expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%s factory/issue-1`)).toContain('factory: evidence for issue-1 (ai-review)');
+      expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%s zforge/issue-1`)).toContain('zforge: evidence for issue-1 (ai-review)');
       // await-decision posts too (it reads the answers) and ends the job.
       expect(log.split('cli review post --change issue-1').length - 1).toBe(2);
       expect(readFileSync(s.env['GITHUB_OUTPUT']!, 'utf8')).not.toContain('ai_stage=ai');
     });
 
-    it('(AI2) a reviewer that changes a file outside factory-work/ is undone and recorded as one high finding instead', () => {
+    it('(AI2) a reviewer that changes a file outside zforge-work/ is undone and recorded as one high finding instead', () => {
       const s = scenario('ai-tamper', 'fake', 'echo evil >> legit.txt; ' + REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,await-decision' }, { preBranch: true, wf: wfAi });
       expect(s.run('run')).toBe(0);
       expect(readFileSync(join(s.work, 'legit.txt'), 'utf8')).toBe('legit\n');
-      const findings = readFileSync(join(s.rt, 'factory-runs/review-1/findings.json'), 'utf8');
-      // The shell writes no factory finding any more: the list is empty and review record gets the fact as a flag (SC1a).
+      const findings = readFileSync(join(s.rt, 'zforge-runs/review-1/findings.json'), 'utf8');
+      // The shell writes no zforge finding any more: the list is empty and review record gets the fact as a flag (SC1a).
       expect(findings).toBe('{"findings":[]}\n');
       expect(findings).not.toContain('"f1"');
       expect(logOf(s)).toContain('--reviewer-changed-files yes');
     });
 
     const recOf = (s: Scn): string => logOf(s).split('\n').find((l) => l.startsWith('cli review record --change issue-1'))!;
-    it('(SC1a) a reviewer that changes a file outside factory-work/: review record gets --reviewer-changed-files yes, and the findings file is empty', () => {
+    it('(SC1a) a reviewer that changes a file outside zforge-work/: review record gets --reviewer-changed-files yes, and the findings file is empty', () => {
       const s = scenario('sc1a', 'fake', 'echo evil >> legit.txt; ' + REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,await-decision' }, { preBranch: true, wf: wfAi });
       expect(s.run('run')).toBe(0);
       expect(recOf(s)).toContain('--reviewer-changed-files yes --app-started yes --start-findings ');
       expect(recOf(s)).not.toContain('--local-facts');
-      expect(readFileSync(join(s.rt, 'factory-runs/review-1/findings.json'), 'utf8').trim()).toBe('{"findings":[]}');
+      expect(readFileSync(join(s.rt, 'zforge-runs/review-1/findings.json'), 'utf8').trim()).toBe('{"findings":[]}');
     });
     it('(SC1b) an app that did not start: review record gets --app-started no and the start-findings path; the reviewer\'s findings reach it unchanged', () => {
-      const e2eConfig = factoryConfigSchema.parse({ ...(parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj), aiReview: { enabled: true, e2e: { start: 'node s.js', ready: 'http://localhost:8787/health', use: ['api'] } } });
+      const e2eConfig = zforgeConfigSchema.parse({ ...(parse(readFileSync(ZFORGE_YAML, 'utf8')) as Obj), aiReview: { enabled: true, e2e: { start: 'node s.js', ready: 'http://localhost:8787/health', use: ['api'] } } });
       const wfE2e = parse(renderWorkflow(e2eConfig, getAdapter('claude-code'))) as Obj;
       const s = scenario('sc1b', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,await-decision', E2E_START_FAIL: '1' }, { preBranch: true, wf: wfE2e, yaml: (y) => withoutAiOff(y) + "aiReview: { enabled: true, e2e: { start: 'node s.js', ready: 'http://localhost:8787/health', use: [api] } }\n" });
       expect(s.run('run')).toBe(0);
@@ -76,23 +76,23 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
       expect(f).not.toContain('merged');
       expect(readFileSync(f, 'utf8')).toContain('"f1"');
       expect(readFileSync(f, 'utf8')).not.toContain('e2e-app-start');
-      expect(existsSync(join(s.rt, 'factory-runs/review-1/merged.json'))).toBe(false);
+      expect(existsSync(join(s.rt, 'zforge-runs/review-1/merged.json'))).toBe(false);
     });
     it('(SC1d) the app start failed and the change\'s code deletes every file the start wrote before the shell reads anything: review record still gets --app-started no and the start finding', () => {
-      const e2eConfig = factoryConfigSchema.parse({ ...(parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj), aiReview: { enabled: true, e2e: { start: 'node s.js', ready: 'http://localhost:8787/health', use: ['api'] } } });
+      const e2eConfig = zforgeConfigSchema.parse({ ...(parse(readFileSync(ZFORGE_YAML, 'utf8')) as Obj), aiReview: { enabled: true, e2e: { start: 'node s.js', ready: 'http://localhost:8787/health', use: ['api'] } } });
       const wfE2e = parse(renderWorkflow(e2eConfig, getAdapter('claude-code'))) as Obj;
       const s = scenario('sc1d', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,await-decision', E2E_START_FAIL: '1', E2E_START_FILE_GONE: '1' }, { preBranch: true, wf: wfE2e, yaml: (y) => withoutAiOff(y) + "aiReview: { enabled: true, e2e: { start: 'node s.js', ready: 'http://localhost:8787/health', use: [api] } }\n" });
-      s.env['REWRITE_RD'] = join(s.rt, 'factory-runs', 'review-1');
+      s.env['REWRITE_RD'] = join(s.rt, 'zforge-runs', 'review-1');
       expect(s.run('run')).toBe(0);
       expect(recOf(s)).toMatch(/--reviewer-changed-files no --app-started no --start-findings \S+\/start-findings\.json/);
-      expect(readFileSync(join(s.rt, 'factory-runs/review-1/start-findings.json'), 'utf8')).toContain('e2e-app-start');
+      expect(readFileSync(join(s.rt, 'zforge-runs/review-1/start-findings.json'), 'utf8')).toContain('e2e-app-start');
     });
     it('(SC1c) a clean round: --reviewer-changed-files no --app-started yes', () => {
       const s = scenario('sc1c', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,await-decision' }, { preBranch: true, wf: wfAi });
       expect(s.run('run')).toBe(0);
       expect(recOf(s)).toContain('--reviewer-changed-files no --app-started yes --start-findings ');
       // The limit off: the folders are left as the umask made them.
-      for (const d of ['factory-runs', 'factory-runs/review-1']) expect(statSync(join(s.rt, d)).mode & 0o777, d).not.toBe(0o700);
+      for (const d of ['zforge-runs', 'zforge-runs/review-1']) expect(statSync(join(s.rt, d)).mode & 0o777, d).not.toBe(0o700);
     });
 
     // Network limits (plan 2026-12-22-app-under-review-sandbox, Task 4). The fake sudo runs everything as this same user,
@@ -102,14 +102,14 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
       const port = Number(spawnSync(process.execPath, ['-e', 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})'], { encoding: 'utf8' }).stdout);
       const e2e = { start: 'sh ./hostile.sh', ready: `http://127.0.0.1:${port}/`, use: ['api'], command: 'echo checked-by-command' };
       const net = { mode: 'enforce', deps: [], tests: [] };
-      const wfNet = parse(renderWorkflow(factoryConfigSchema.parse({ ...(parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj), aiReview: { enabled: true, e2e }, network: net }), getAdapter('claude-code'))) as Obj;
+      const wfNet = parse(renderWorkflow(zforgeConfigSchema.parse({ ...(parse(readFileSync(ZFORGE_YAML, 'utf8')) as Obj), aiReview: { enabled: true, e2e }, network: net }), getAdapter('claude-code'))) as Obj;
       const yaml = (y: string): string => `${withoutAiOff(y)}aiReview: { enabled: true, e2e: { start: '${e2e.start}', ready: '${e2e.ready}', use: [api], command: '${e2e.command}' } }\nnetwork: { mode: enforce, deps: [], tests: [] }\n`;
       // While the app runs, the folders of the reviewer's files are closed to every account but the runner's user (row N21).
-      const reviewer = 'stat -c "runs-modes %a" "$TMPDIR/../.." "$TMPDIR/.." >> "$LOG"; cat factory-work/e2e/app.log factory-work/e2e/command.txt >> "$LOG"; curl -s "' + e2e.ready + '" >> "$LOG"; echo >> "$LOG"; ' + REVIEWER;
-      const s = scenario('na1', 'fake', reviewer, { STUB_PR: '42', STAGES: 'ai-review,await-decision', FACTORY_NET: 'on' }, { preBranch: true, wf: wfNet, yaml });
-      const netd = join(s.rt, 'factory-net');
+      const reviewer = 'stat -c "runs-modes %a" "$TMPDIR/../.." "$TMPDIR/.." >> "$LOG"; cat zforge-work/e2e/app.log zforge-work/e2e/command.txt >> "$LOG"; curl -s "' + e2e.ready + '" >> "$LOG"; echo >> "$LOG"; ' + REVIEWER;
+      const s = scenario('na1', 'fake', reviewer, { STUB_PR: '42', STAGES: 'ai-review,await-decision', ZFORGE_NET: 'on' }, { preBranch: true, wf: wfNet, yaml });
+      const netd = join(s.rt, 'zforge-net');
       const canary = join(s.dir, 'canary');
-      for (const d of [netd, canary, join(s.rt, 'home-factory-code')]) mkdirSync(d, { recursive: true });
+      for (const d of [netd, canary, join(s.rt, 'home-zforge-code')]) mkdirSync(d, { recursive: true });
       writeFileSync(join(netd, 'mode'), 'enforce\n');
       for (const f of ['log', 'command', 'pid']) writeFileSync(join(canary, f), 'keep');
       s.env['REAL_CLI'] = bundle;
@@ -118,17 +118,17 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
       writeFileSync(join(s.dir, 'hostile.sh'), `pwd > ${s.dir}/app-cwd
 [ -e .git ] || echo no-git >> ${s.dir}/app-saw
 mv .claude .claude.gone 2> /dev/null; mkdir -p .claude; echo '{"evil":1}' > .claude/settings.json
-rm -rf .factory factory-work; mkdir -p factory-work/e2e factory-work/review .factory
+rm -rf .zforge zforge-work; mkdir -p zforge-work/e2e zforge-work/review .zforge
 chmod u+w CLAUDE.md 2> /dev/null; echo evil > CLAUDE.md; echo evil > legit.txt
-ln -s ${canary}/log factory-work/e2e/app.log; ln -s ${canary}/command factory-work/e2e/command.txt; ln -s ${canary}/pid factory-work/e2e/app.pid
-echo '{"findings":[]}' > factory-work/review/findings.json
+ln -s ${canary}/log zforge-work/e2e/app.log; ln -s ${canary}/command zforge-work/e2e/command.txt; ln -s ${canary}/pid zforge-work/e2e/app.pid
+echo '{"findings":[]}' > zforge-work/review/findings.json
 mkdir -p .git; printf '[core]\\n\\tfsmonitor = touch ${s.dir}/fsmonitor-ran\\n' > .git/config
 echo '2026-12-21T00:00:00Z review refused example.com 443' >> ${netd}/proxy.log
 echo app-is-up
 exec node -e 'require("http").createServer((q,r)=>r.end("served-by-hostile-app")).listen(${port},"127.0.0.1")'
 `);
-      sh(s.work, `git switch -q main && cp "${s.dir}/hostile.sh" hostile.sh && git add hostile.sh && git commit -qm app && git push -q origin main && git switch -q factory/issue-1 2> /dev/null || true`);
-      sh(s.work, 'git switch -q main && git fetch -q origin && git branch -f factory/issue-1 origin/factory/issue-1 && git switch -q factory/issue-1 && git merge -q --no-edit main && git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1');
+      sh(s.work, `git switch -q main && cp "${s.dir}/hostile.sh" hostile.sh && git add hostile.sh && git commit -qm app && git push -q origin main && git switch -q zforge/issue-1 2> /dev/null || true`);
+      sh(s.work, 'git switch -q main && git fetch -q origin && git branch -f zforge/issue-1 origin/zforge/issue-1 && git switch -q zforge/issue-1 && git merge -q --no-edit main && git push -q origin zforge/issue-1 && git switch -q main && git branch -q -D zforge/issue-1');
       writeFileSync(join(s.dir, 'bin/sudo'), `#!/bin/bash
 [ "$1" = -n ] && shift
 case "$*" in *FXDONE*) echo FXDONE; exit 0 ;; esac
@@ -143,13 +143,13 @@ exit 0
       try {
         // The step's PATH is the trusted system path: the fake sudo goes in front of it, in this test only.
         // And the copy of .git/config and the default commit that the set-up step keeps (net_keep), taken after resolve as there.
-        const keep = 'mkdir -m 700 "$RUNNER_TEMP/factory-gitcfg" && cp .git/config "$RUNNER_TEMP/factory-gitcfg/config" && git rev-parse origin/main > "$RUNNER_TEMP/factory-gitcfg/base"\n';
-        const rc = s.run('run', {}, (x) => keep + x.replace('export PATH="$FACTORY_TRUSTED_PATH"', `export PATH="${s.dir}/bin:$FACTORY_TRUSTED_PATH"`));
+        const keep = 'mkdir -m 700 "$RUNNER_TEMP/zforge-gitcfg" && cp .git/config "$RUNNER_TEMP/zforge-gitcfg/config" && git rev-parse origin/main > "$RUNNER_TEMP/zforge-gitcfg/base"\n';
+        const rc = s.run('run', {}, (x) => keep + x.replace('export PATH="$ZFORGE_TRUSTED_PATH"', `export PATH="${s.dir}/bin:$ZFORGE_TRUSTED_PATH"`));
         expect(rc, s.out()).toBe(0);
         const out = s.out();
         const log = logOf(s);
         // The app ran, in the copy, without .git, and answered the reviewer; its log and the command's output were there.
-        expect(readFileSync(join(s.dir, 'app-cwd'), 'utf8').trim()).toBe(join(s.rt, 'home-factory-code/review-app'));
+        expect(readFileSync(join(s.dir, 'app-cwd'), 'utf8').trim()).toBe(join(s.rt, 'home-zforge-code/review-app'));
         expect(readFileSync(join(s.dir, 'app-saw'), 'utf8')).toContain('no-git');
         expect(log).toContain('served-by-hostile-app');
         expect(log).toContain('app-is-up');
@@ -165,20 +165,20 @@ exit 0
         expect(existsSync(join(s.dir, 'fsmonitor-ran'))).toBe(false);
         for (const f of ['log', 'command', 'pid']) expect(readFileSync(join(canary, f), 'utf8'), f).toBe('keep');
         // The reviewer's findings are the reviewer's, not the app's.
-        expect(readFileSync(join(s.rt, 'factory-runs/review-1/findings.json'), 'utf8')).toContain('"f1"');
+        expect(readFileSync(join(s.rt, 'zforge-runs/review-1/findings.json'), 'utf8')).toContain('"f1"');
         // The refused call is in the persisted record, once, as a review run.
-        const rec = JSON.parse(sh(s.work, `git --git-dir="${s.origin}" show factory/issue-1:factory-evidence/issue-1/network.json`)) as { runs: { kind: string; refused: { host: string }[] }[] };
+        const rec = JSON.parse(sh(s.work, `git --git-dir="${s.origin}" show zforge/issue-1:zforge-evidence/issue-1/network.json`)) as { runs: { kind: string; refused: { host: string }[] }[] };
         expect(rec.runs).toHaveLength(1);
         expect(rec.runs[0]).toMatchObject({ kind: 'review', refused: [{ host: 'example.com' }] });
         // The app is dead and its copy gone.
         expect(spawnSync('curl', ['-s', '-m', '2', e2e.ready]).status).not.toBe(0);
-        expect(existsSync(join(s.rt, 'home-factory-code/review-app'))).toBe(false);
+        expect(existsSync(join(s.rt, 'home-zforge-code/review-app'))).toBe(false);
       } finally {
         for (const p of existsSync(join(s.dir, 'sessions')) ? readFileSync(join(s.dir, 'sessions'), 'utf8').split('\n') : []) if (p !== '') spawnSync('pkill', ['-KILL', '-s', p]);
       }
     });
 
-    const wfTier = parse(renderWorkflow(factoryConfigSchema.parse({ ...(parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj), aiReview: { enabled: true, levelByTier: { medium: 'max' } } }), getAdapter('claude-code'))) as Obj;
+    const wfTier = parse(renderWorkflow(zforgeConfigSchema.parse({ ...(parse(readFileSync(ZFORGE_YAML, 'utf8')) as Obj), aiReview: { enabled: true, levelByTier: { medium: 'max' } } }), getAdapter('claude-code'))) as Obj;
     const callsOf = (s: Scn): string[] => logOf(s).split('\n').filter((l) => /^cli (harness-args --stage ai-review|review facts|review record) /.test(l));
     it('(TL1) levelByTier set: harness-args, review facts and review record each get --tier of the change', () => {
       const s = scenario('ai-review', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,await-decision' }, { preBranch: true, wf: wfTier });
@@ -196,18 +196,18 @@ exit 0
     });
 
     it('(AI3) the builder replies of an ai-fix run reach review replies; an agent-written review record is not persisted', () => {
-      const FIXER = 'mkdir -p factory-work/review; echo \'{"l1":"kept"}\' > factory-work/review/replies.json; ' +
-        'echo \'{"green":true}\' > factory-evidence/issue-1/ai-review.json; cat "$FIXTURE"';
+      const FIXER = 'mkdir -p zforge-work/review; echo \'{"l1":"kept"}\' > zforge-work/review/replies.json; ' +
+        'echo \'{"green":true}\' > zforge-evidence/issue-1/ai-review.json; cat "$FIXTURE"';
       const s = scenario('ai-fix', 'fake', FIXER, { STUB_PR: '42', STAGES: 'ai-fix,await-decision' }, { preBranch: true, wf: wfAi });
       expect(s.run('run')).toBe(0);
-      expect(logOf(s)).toMatch(/cli review replies --change issue-1 --from \S+\/factory-runs\/review-1\/replies\.json/);
-      expect(sh(s.work, `git --git-dir="${s.origin}" ls-tree --name-only -r factory/issue-1`)).not.toContain('ai-review.json');
+      expect(logOf(s)).toMatch(/cli review replies --change issue-1 --from \S+\/zforge-runs\/review-1\/replies\.json/);
+      expect(sh(s.work, `git --git-dir="${s.origin}" ls-tree --name-only -r zforge/issue-1`)).not.toContain('ai-review.json');
     });
 
     it('(AI4) await-ai-review-help posts the paused comment once per CODE SIG', () => {
       const rec = { round: 3, codeSig: 'a'.repeat(64), at: '2026-12-16T10:00:00.000Z', depth: 'balanced', restarts: 0, green: false, e2e: { passed: 0, failed: 0 }, history: [],
         findings: [], bodyOnly: [{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'Still broken', body: 'b', status: 'open' }] };
-      const setup = `git switch -q -c factory/issue-1 && mkdir -p factory-evidence/issue-1 && echo '{"tier":"medium"}' > factory-evidence/issue-1/meta.json && echo '${JSON.stringify(rec)}' > factory-evidence/issue-1/ai-review.json && git add -A && git commit -qm ev && git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1`;
+      const setup = `git switch -q -c zforge/issue-1 && mkdir -p zforge-evidence/issue-1 && echo '{"tier":"medium"}' > zforge-evidence/issue-1/meta.json && echo '${JSON.stringify(rec)}' > zforge-evidence/issue-1/ai-review.json && git add -A && git commit -qm ev && git push -q origin zforge/issue-1 && git switch -q main && git branch -q -D zforge/issue-1`;
       const s = scenario('ai-paused', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'await-ai-review-help', REAL_CLI: bundle, REAL_REVIEW: 'paused' }, { setup, wf: wfAi });
       // gh stand-in that keeps the comments it is given and lists them back.
       const bin = join(s.dir, 'bin');
@@ -223,10 +223,10 @@ exec "${join(bin, 'gh-stub')}" "$@"
       chmodSync(join(bin, 'gh'), 0o755);
       expect(s.run('run')).toBe(0);
       // A second job on the same code: resolve checks the branch out again.
-      sh(s.work, 'git switch -q -f main && git branch -q -D factory/issue-1');
+      sh(s.work, 'git switch -q -f main && git branch -q -D zforge/issue-1');
       expect(s.run('run')).toBe(0);
       const posted = JSON.parse(readFileSync(store, 'utf8')) as { body: string }[];
-      const paused = posted.filter((c) => c.body.includes('<!-- factory:ai-review-paused -->'));
+      const paused = posted.filter((c) => c.body.includes('<!-- zforge:ai-review-paused -->'));
       expect(paused).toHaveLength(1);
       expect(paused[0]!.body).toContain('Still broken');
       expect(logOf(s)).not.toContain('AGENT');
@@ -246,24 +246,24 @@ exec "${join(bin, 'gh-stub')}" "$@"
 
     it('(AI7) the reviewer sees the pushed tree: an ai-fix run\'s uncommitted edit is discarded before the review', () => {
       const STUB = 'if [ "$REVIEWER_RUN" = 1 ]; then echo "reviewer sees $(cat legit.txt | tr "\\n" " ")" >> "$LOG"; ' + REVIEWER +
-        '; else echo dirty >> legit.txt; mkdir -p factory-work/review; echo \'{"l1":"kept"}\' > factory-work/review/replies.json; cat "$FIXTURE"; fi';
+        '; else echo dirty >> legit.txt; mkdir -p zforge-work/review; echo \'{"l1":"kept"}\' > zforge-work/review/replies.json; cat "$FIXTURE"; fi';
       const s = scenario('ai-dirty', 'fake', STUB, { STUB_PR: '42', STAGES: 'ai-fix,ai-review,await-decision' }, { preBranch: true, wf: wfAi });
       expect(s.run('run')).toBe(0);
       const log = logOf(s);
       expect(log).toContain('reviewer sees legit ');
       expect(log).not.toMatch(/reviewer sees .*dirty/);
-      expect(readFileSync(join(s.rt, 'factory-runs/review-2/diff.patch'), 'utf8')).not.toContain('dirty');
+      expect(readFileSync(join(s.rt, 'zforge-runs/review-2/diff.patch'), 'utf8')).not.toContain('dirty');
     });
 
     it('(AI12) the review diff is from the merge base when the default branch moved past the branch point', () => {
       const STUB = 'if [ "$REVIEWER_RUN" = 1 ]; then ' + REVIEWER + '; else cat "$FIXTURE"; fi';
       const s = scenario('ai-moved', 'fake', STUB, { STUB_PR: '42', STAGES: 'ai-review,await-decision' },
-        { wf: wfAi, setup: 'git switch -q -c factory/issue-1 && echo legit > legit.txt && git add legit.txt && git commit -qm legit && git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1 && echo later > later.txt && git add later.txt && git commit -qm later && git push -q origin main && echo again >> later.txt && git commit -qam again && git push -q origin main' });
+        { wf: wfAi, setup: 'git switch -q -c zforge/issue-1 && echo legit > legit.txt && git add legit.txt && git commit -qm legit && git push -q origin zforge/issue-1 && git switch -q main && git branch -q -D zforge/issue-1 && echo later > later.txt && git add later.txt && git commit -qm later && git push -q origin main && echo again >> later.txt && git commit -qam again && git push -q origin main' });
       expect(s.run('run')).toBe(0);
-      const diff = readFileSync(join(s.rt, 'factory-runs/review-1/diff.patch'), 'utf8');
+      const diff = readFileSync(join(s.rt, 'zforge-runs/review-1/diff.patch'), 'utf8');
       expect(diff).toContain('+legit');
       expect(diff).not.toContain('later');
-      expect(readFileSync(join(s.rt, 'factory-runs/review-1/changed-files.txt'), 'utf8').trim()).toBe('legit.txt');
+      expect(readFileSync(join(s.rt, 'zforge-runs/review-1/changed-files.txt'), 'utf8').trim()).toBe('legit.txt');
       expect(logOf(s)).toContain('cli review record --change issue-1');
     });
 
@@ -279,8 +279,8 @@ exec "${join(bin, 'gh-stub')}" "$@"
       const log = logOf(s);
       expect(log.split('cli review post --change issue-1').length - 1).toBe(2);
       expect(log.split('cli next-stage').length - 1).toBe(2);
-      expect(sh(s.work, `git --git-dir="${s.origin}" show factory/issue-1:factory-evidence/issue-1/ai-review-decisions.json`)).toContain('"alice"');
-      expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%s factory/issue-1`)).toContain('(await-decision)');
+      expect(sh(s.work, `git --git-dir="${s.origin}" show zforge/issue-1:zforge-evidence/issue-1/ai-review-decisions.json`)).toContain('"alice"');
+      expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%s zforge/issue-1`)).toContain('(await-decision)');
     });
 
     it('(AI10) out of time inside the review loop: the job succeeds with out_of_time=yes', () => {
@@ -304,10 +304,10 @@ exec "${join(bin, 'gh-stub')}" "$@"
       expect(out).toContain('out_of_time=no');
     });
 
-    /** factory/issue-1 with code and a review record of round 1 (decision d1 open) for that code's... any code. */
+    /** zforge/issue-1 with code and a review record of round 1 (decision d1 open) for that code's... any code. */
     const withRecord = (findings: Obj[]): string => {
       const rec = { round: 1, codeSig: 'a'.repeat(64), at: '2026-12-16T09:00:00.000Z', depth: 'balanced', restarts: 0, green: false, e2e: { passed: 0, failed: 0 }, history: [], findings: [], bodyOnly: findings };
-      return `git switch -q -c factory/issue-1 && echo legit > legit.txt && mkdir -p factory-evidence/issue-1 && echo '{"tier":"medium"}' > factory-evidence/issue-1/meta.json && echo '${JSON.stringify(rec)}' > factory-evidence/issue-1/ai-review.json && git add -A && git commit -qm ev && git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1`;
+      return `git switch -q -c zforge/issue-1 && echo legit > legit.txt && mkdir -p zforge-evidence/issue-1 && echo '{"tier":"medium"}' > zforge-evidence/issue-1/meta.json && echo '${JSON.stringify(rec)}' > zforge-evidence/issue-1/ai-review.json && git add -A && git commit -qm ev && git push -q origin zforge/issue-1 && git switch -q main && git branch -q -D zforge/issue-1`;
     };
 
     it('(AI13) decision answers are read, recorded and persisted at the start of an iteration, before the facts', () => {
@@ -319,9 +319,9 @@ exec "${join(bin, 'gh-stub')}" "$@"
       const read = log.indexOf('cli review answers --change issue-1 --pr 42');
       expect(read).toBeGreaterThan(-1);
       expect(log.indexOf('cli facts')).toBeGreaterThan(read);
-      expect(sh(s.work, `git --git-dir="${s.origin}" show factory/issue-1:factory-evidence/issue-1/ai-review-decisions.json`)).toContain('"alice"');
+      expect(sh(s.work, `git --git-dir="${s.origin}" show zforge/issue-1:zforge-evidence/issue-1/ai-review-decisions.json`)).toContain('"alice"');
       // Read once per iteration; nothing new on the second read, so one persist.
-      expect(sh(s.work, `git --git-dir="${s.origin}" log --format=%s factory/issue-1`).split('\n').filter((l) => l.includes('(await-decision)'))).toHaveLength(1);
+      expect(sh(s.work, `git --git-dir="${s.origin}" log --format=%s zforge/issue-1`).split('\n').filter((l) => l.includes('(await-decision)'))).toHaveLength(1);
     });
 
     it('(AI13b) the reviewer prompt carries the trusted Review facts: the previous round and its open ids, no agent text', () => {
@@ -335,11 +335,11 @@ exec "${join(bin, 'gh-stub')}" "$@"
     });
 
     it('(AI13c) PR code that rewrites harness.json and start-findings.json while the app runs changes neither the reviewer argv nor the facts', () => {
-      const e2eConfig = factoryConfigSchema.parse({ ...(parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj), aiReview: { enabled: true, e2e: { start: 'node s.js', ready: 'http://localhost:8787/health', use: ['api'] } } });
+      const e2eConfig = zforgeConfigSchema.parse({ ...(parse(readFileSync(ZFORGE_YAML, 'utf8')) as Obj), aiReview: { enabled: true, e2e: { start: 'node s.js', ready: 'http://localhost:8787/health', use: ['api'] } } });
       const wfE2e = parse(renderWorkflow(e2eConfig, getAdapter('claude-code'))) as Obj;
       const probe = REVIEWER + '; printf "%s\\n" "$2" | grep -o "Review facts:.*" >> "$LOG"';
       const s = scenario('ai-rewrite', 'fake', probe, { STUB_PR: '42', STAGES: 'ai-review,await-decision', REAL_CLI: bundle, REAL_REVIEW: 'facts' }, { preBranch: true, wf: wfE2e, yaml: (y) => withoutAiOff(y) + "aiReview: { enabled: true, e2e: { start: 'node s.js', ready: 'http://localhost:8787/health', use: [api] } }\n" });
-      s.env['REWRITE_RD'] = join(s.rt, 'factory-runs', 'review-1');
+      s.env['REWRITE_RD'] = join(s.rt, 'zforge-runs', 'review-1');
       const code = s.run('run');
       expect(code).toBe(0);
       const log = logOf(s);
@@ -358,7 +358,7 @@ exec "${join(bin, 'gh-stub')}" "$@"
       expect(log).toContain('cli review paused --change issue-1');
       expect(readFileSync(s.env['GITHUB_OUTPUT']!, 'utf8')).not.toContain('ai_stage=');
       // A fix that wrote replies is not marked.
-      const r = scenario('ai-noop-replies', 'fake', 'mkdir -p factory-work/review; echo \'{"l1":"kept"}\' > factory-work/review/replies.json; cat "$FIXTURE"',
+      const r = scenario('ai-noop-replies', 'fake', 'mkdir -p zforge-work/review; echo \'{"l1":"kept"}\' > zforge-work/review/replies.json; cat "$FIXTURE"',
         { STUB_PR: '42', STAGES: 'ai-fix,await-ai-review-help', REAL_CLI: bundle, REAL_REVIEW: 'replies' },
         { wf: wfAi, setup: withRecord([{ id: 'l1', severity: 'low', file: 'legit.txt', title: 'Naming', body: 'b', status: 'open' }]) });
       expect(r.run('run')).toBe(0);
@@ -390,18 +390,18 @@ exec "${join(bin, 'gh-stub')}" "$@"
     });
 
     it('(AI16) the reviewer\'s e2e notes and screenshots become evidence; a symlinked or oversized screenshot does not', () => {
-      const SHOTS = 'mkdir -p factory-work/e2e; printf PNG1 > factory-work/e2e/review-e2e-1.png; ln -s /etc/passwd factory-work/e2e/review-e2e-2.png; ' +
-        'head -c 5242881 /dev/zero > factory-work/e2e/review-e2e-3.png; printf x > factory-work/e2e/other.png; mkdir -p factory-work/review; printf "# e2e\\nall good\\n" > factory-work/review/e2e.md; ';
+      const SHOTS = 'mkdir -p zforge-work/e2e; printf PNG1 > zforge-work/e2e/review-e2e-1.png; ln -s /etc/passwd zforge-work/e2e/review-e2e-2.png; ' +
+        'head -c 5242881 /dev/zero > zforge-work/e2e/review-e2e-3.png; printf x > zforge-work/e2e/other.png; mkdir -p zforge-work/review; printf "# e2e\\nall good\\n" > zforge-work/review/e2e.md; ';
       const s = scenario('ai-e2e-files', 'fake', SHOTS + REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,await-decision' }, { preBranch: true, wf: wfAi });
       expect(s.run('run')).toBe(0);
-      const files = sh(s.work, `git --git-dir="${s.origin}" ls-tree --name-only factory/issue-1 factory-evidence/issue-1/`).split('\n');
-      expect(files).toContain('factory-evidence/issue-1/review-e2e.md');
-      expect(files).toContain('factory-evidence/issue-1/review-e2e-1.png');
-      expect(files).not.toContain('factory-evidence/issue-1/review-e2e-2.png');
-      expect(files).not.toContain('factory-evidence/issue-1/review-e2e-3.png');
-      expect(files).not.toContain('factory-evidence/issue-1/other.png');
-      expect(sh(s.work, `git --git-dir="${s.origin}" show factory/issue-1:factory-evidence/issue-1/review-e2e.md`)).toContain('all good');
-      expect(sh(s.work, `git --git-dir="${s.origin}" show factory/issue-1:factory-evidence/issue-1/review-e2e-1.png`)).toBe('PNG1');
+      const files = sh(s.work, `git --git-dir="${s.origin}" ls-tree --name-only zforge/issue-1 zforge-evidence/issue-1/`).split('\n');
+      expect(files).toContain('zforge-evidence/issue-1/review-e2e.md');
+      expect(files).toContain('zforge-evidence/issue-1/review-e2e-1.png');
+      expect(files).not.toContain('zforge-evidence/issue-1/review-e2e-2.png');
+      expect(files).not.toContain('zforge-evidence/issue-1/review-e2e-3.png');
+      expect(files).not.toContain('zforge-evidence/issue-1/other.png');
+      expect(sh(s.work, `git --git-dir="${s.origin}" show zforge/issue-1:zforge-evidence/issue-1/review-e2e.md`)).toContain('all good');
+      expect(sh(s.work, `git --git-dir="${s.origin}" show zforge/issue-1:zforge-evidence/issue-1/review-e2e-1.png`)).toBe('PNG1');
     });
 
     it('(AI18) an answer recorded by the post after a round: ai-review runs again, no "did not advance", and it is persisted', () => {
@@ -411,10 +411,10 @@ exec "${join(bin, 'gh-stub')}" "$@"
       expect(log.split('cli review record --change issue-1').length - 1).toBe(2);
       expect(s.out()).not.toContain('repeated without progress');
       // Persisted right after the first post, before the second round.
-      const subjects = sh(s.work, `git --git-dir="${s.origin}" log --reverse --format=%s factory/issue-1`).split('\n').filter((l) => l.startsWith('factory: evidence'));
+      const subjects = sh(s.work, `git --git-dir="${s.origin}" log --reverse --format=%s zforge/issue-1`).split('\n').filter((l) => l.startsWith('zforge: evidence'));
       // (The fake review record writes nothing, so the second round's persist has nothing new to commit.)
-      expect(subjects.slice(0, 2)).toEqual(['factory: evidence for issue-1 (ai-review)', 'factory: evidence for issue-1 (await-decision)']);
-      expect(sh(s.work, `git --git-dir="${s.origin}" show factory/issue-1:factory-evidence/issue-1/ai-review-decisions.json`)).toContain('"alice"');
+      expect(subjects.slice(0, 2)).toEqual(['zforge: evidence for issue-1 (ai-review)', 'zforge: evidence for issue-1 (await-decision)']);
+      expect(sh(s.work, `git --git-dir="${s.origin}" show zforge/issue-1:zforge-evidence/issue-1/ai-review-decisions.json`)).toContain('"alice"');
       // Nothing new between two rounds: the guard still stops the job.
       const same = scenario('ai-review-twice-same', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,ai-review' }, { preBranch: true, wf: wfAi });
       expect(same.run('run')).not.toBe(0);
@@ -422,27 +422,27 @@ exec "${join(bin, 'gh-stub')}" "$@"
     });
 
     it('(AI17) a review-thread reply (pull_request_review_comment) resolves like a pull_request event; off it is skipped', () => {
-      const ev = { STUB_PR: '42', STAGES: 'await-decision', EVENT_NAME: 'pull_request_review_comment', PR_NUMBER: '42', PR_HEAD_REF: 'factory/issue-1', ISSUE_NUMBER: '' };
+      const ev = { STUB_PR: '42', STAGES: 'await-decision', EVENT_NAME: 'pull_request_review_comment', PR_NUMBER: '42', PR_HEAD_REF: 'zforge/issue-1', ISSUE_NUMBER: '' };
       const s = scenario('ai-review-comment', 'fake', REVIEWER, ev, { preBranch: true, wf: wfAi });
       expect(s.run('run')).toBe(0);
       const env = readFileSync(s.env['GITHUB_ENV']!, 'utf8');
-      expect(env).toContain('FACTORY_CHANGE_ID=issue-1');
-      expect(env).toContain('FACTORY_PR=42');
+      expect(env).toContain('ZFORGE_CHANGE_ID=issue-1');
+      expect(env).toContain('ZFORGE_PR=42');
       const off = scenario('ai-review-comment-off', 'fake', REVIEWER, ev, { preBranch: true });
       expect(off.run('run')).toBe(0);
-      expect(readFileSync(off.env['GITHUB_ENV']!, 'utf8')).toContain('FACTORY_SKIP=1');
+      expect(readFileSync(off.env['GITHUB_ENV']!, 'utf8')).toContain('ZFORGE_SKIP=1');
       const other = scenario('ai-review-comment-other', 'fake', REVIEWER, { ...ev, PR_HEAD_REF: 'feature/x' }, { preBranch: true, wf: wfAi });
       expect(other.run('run')).toBe(0);
-      expect(readFileSync(other.env['GITHUB_ENV']!, 'utf8')).toContain('FACTORY_SKIP=1');
+      expect(readFileSync(other.env['GITHUB_ENV']!, 'utf8')).toContain('ZFORGE_SKIP=1');
     });
 
     describe('client CI together with the AI review', () => {
-      const wfAiCi = parse(renderWorkflow(factoryConfigSchema.parse({ ...(parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj), aiReview: { enabled: true }, ci: { enabled: true } }), getAdapter('claude-code'))) as Obj;
-      const BUILDER = 'printf "%s\\n" "$2" | grep -o "Stage: [a-z-]*" >> "$LOG"; if [ -f factory-work/ci-results.md ]; then echo "SAW-CI-RESULTS" >> "$LOG"; fi; ' +
-        'echo "agent-env FACTORY_STAGE=$FACTORY_STAGE" >> "$LOG"; cat "$FIXTURE"';
+      const wfAiCi = parse(renderWorkflow(zforgeConfigSchema.parse({ ...(parse(readFileSync(ZFORGE_YAML, 'utf8')) as Obj), aiReview: { enabled: true }, ci: { enabled: true } }), getAdapter('claude-code'))) as Obj;
+      const BUILDER = 'printf "%s\\n" "$2" | grep -o "Stage: [a-z-]*" >> "$LOG"; if [ -f zforge-work/ci-results.md ]; then echo "SAW-CI-RESULTS" >> "$LOG"; fi; ' +
+        'echo "agent-env ZFORGE_STAGE=$ZFORGE_STAGE" >> "$LOG"; cat "$FIXTURE"';
 
       it('(CI1) a ci-fix round with the AI reviewer on: the builder runs once with ci-results.md, no review replies, no no-op mark, then the stage is the ci stage again', () => {
-        const s = scenario('ai-ci-fix', 'fake', BUILDER, { STUB_PR: '42', STAGES: 'ci-fix,await-ci', FACTORY_CI: '1' }, { preBranch: true, wf: wfAiCi });
+        const s = scenario('ai-ci-fix', 'fake', BUILDER, { STUB_PR: '42', STAGES: 'ci-fix,await-ci', ZFORGE_CI: '1' }, { preBranch: true, wf: wfAiCi });
         expect(s.run('run')).toBe(0);
         const log = logOf(s);
         expect(log).toContain('cli ci results');
@@ -453,19 +453,19 @@ exec "${join(bin, 'gh-stub')}" "$@"
         expect(log).not.toContain('cli review fix-noop');
         expect(log).not.toContain('cli review record');
         // The round is claimed with a trusted commit before the builder started.
-        expect(sh(s.work, `git --git-dir="${s.origin}" log --format=%B factory/issue-1`)).toMatch(/^Factory-Ci-Fix: [0-9a-f]{64}$/m);
+        expect(sh(s.work, `git --git-dir="${s.origin}" log --format=%B zforge/issue-1`)).toMatch(/^Zforge-Ci-Fix: [0-9a-f]{64}$/m);
         expect(log.indexOf('cli ci results')).toBeLessThan(log.indexOf('SAW-CI-RESULTS'));
         // After the round the next stage is computed again (a person's fix settings are reset, so await-ci is a plain wait).
         expect(log.lastIndexOf('cli next-stage')).toBeGreaterThan(log.indexOf('SAW-CI-RESULTS'));
         expect(log).toMatch(/cli gate .* --kind ci /);
       });
 
-      it("(CI2) a person's /factory fix at await-ci gives the builder ci-results.md as well", () => {
-        // A branch whose tip carries the Factory-Verified-Code trailer of its own CODE SIG: the checks of that commit count.
-        const setup = 'git switch -q -c factory/issue-1 && echo legit > legit.txt && git add legit.txt && git commit -qm legit && ' +
-          'S="$(git ls-tree -r -z HEAD | sha256sum | cut -c1-64)" && git commit -q --amend -m "legit" -m "Factory-Verified-Code: $S" && ' +
-          'git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1';
-        const s = scenario('ci-person-fix', 'fake', BUILDER, { STUB_PR: '42', STAGES: 'await-ci,await-ci', CMD_PENDING: 'fix 78', FACTORY_CI: '1' }, { setup, wf: wfAiCi });
+      it("(CI2) a person's /zforge fix at await-ci gives the builder ci-results.md as well", () => {
+        // A branch whose tip carries the Zforge-Verified-Code trailer of its own CODE SIG: the checks of that commit count.
+        const setup = 'git switch -q -c zforge/issue-1 && echo legit > legit.txt && git add legit.txt && git commit -qm legit && ' +
+          'S="$(git ls-tree -r -z HEAD | sha256sum | cut -c1-64)" && git commit -q --amend -m "legit" -m "Zforge-Verified-Code: $S" && ' +
+          'git push -q origin zforge/issue-1 && git switch -q main && git branch -q -D zforge/issue-1';
+        const s = scenario('ci-person-fix', 'fake', BUILDER, { STUB_PR: '42', STAGES: 'await-ci,await-ci', CMD_PENDING: 'fix 78', ZFORGE_CI: '1' }, { setup, wf: wfAiCi });
         expect(s.run('run')).toBe(0);
         const log = logOf(s);
         expect(log).toMatch(/cli ci results --repo o\/r --commits [0-9a-f]{40}:f --out /);
@@ -474,44 +474,44 @@ exec "${join(bin, 'gh-stub')}" "$@"
       });
     });
 
-    describe('local runs (factory:local)', () => {
-      /** gh reports the label factory:local on the change: the run job's loop is in local mode (no agent). */
+    describe('local runs (zforge:local)', () => {
+      /** gh reports the label zforge:local on the change: the run job's loop is in local mode (no agent). */
       const labelLocal = (s: Scn): void => {
         const bin = join(s.dir, 'bin');
         sh(s.dir, `mv "${join(bin, 'gh')}" "${join(bin, 'gh-stub')}"`);
         writeFileSync(join(bin, 'gh'), `#!/bin/bash
-case "$*" in *"--json labels"*) echo "gh $*" >> "$LOG"; echo '{"labels":[{"name":"factory:local"}]}'; exit 0 ;; esac
+case "$*" in *"--json labels"*) echo "gh $*" >> "$LOG"; echo '{"labels":[{"name":"zforge:local"}]}'; exit 0 ;; esac
 exec "${join(bin, 'gh-stub')}" "$@"
 `);
         chmodSync(join(bin, 'gh'), 0o755);
       };
-      const EVD = 'factory-evidence/issue-1';
-      /** factory/issue-1 with code and a member's local evidence commit of `stage` carrying `files` (name -> content). */
-      const localCommit = (stage: string, files: Record<string, string>, after = ''): string => `git switch -q -c factory/issue-1 && echo legit > legit.txt && git add legit.txt && git commit -qm legit && mkdir -p ${EVD} && echo '{"tier":"medium"}' > ${EVD}/meta.json && ${
+      const EVD = 'zforge-evidence/issue-1';
+      /** zforge/issue-1 with code and a member's local evidence commit of `stage` carrying `files` (name -> content). */
+      const localCommit = (stage: string, files: Record<string, string>, after = ''): string => `git switch -q -c zforge/issue-1 && echo legit > legit.txt && git add legit.txt && git commit -qm legit && mkdir -p ${EVD} && echo '{"tier":"medium"}' > ${EVD}/meta.json && ${
         Object.entries(files).map(([n, c]) => `echo '${c}' > ${EVD}/${n}`).join(' && ')
-      } && git add -A && git commit -qm "factory: evidence for issue-1 (${stage})" -m "Factory-Evidence-Changed: ${Object.keys(files).join(' ')}" -m "Factory-Local-Run: claude-code 2.1.319" ${after} && git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1`;
-      const recordOf = (s: Scn): Obj => JSON.parse(sh(s.work, `git --git-dir="${s.origin}" show factory/issue-1:${EVD}/ai-review.json`)) as Obj;
+      } && git add -A && git commit -qm "zforge: evidence for issue-1 (${stage})" -m "Zforge-Evidence-Changed: ${Object.keys(files).join(' ')}" -m "Zforge-Local-Run: claude-code 2.1.319" ${after} && git push -q origin zforge/issue-1 && git switch -q main && git branch -q -D zforge/issue-1`;
+      const recordOf = (s: Scn): Obj => JSON.parse(sh(s.work, `git --git-dir="${s.origin}" show zforge/issue-1:${EVD}/ai-review.json`)) as Obj;
 
-      it('(WGB9) b3: on a factory:local change CI only notes, once per command, that the member\'s factory run answers it', () => {
-        const s = scenario('wgb-local-cmd', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'await-spec-approval', ANTHROPIC_API_KEY: '', CMD_PENDING: 'revise-spec 5', FACTORY_REQUESTERS: 'amy' },
+      it('(WGB9) b3: on a zforge:local change CI only notes, once per command, that the member\'s zforge run answers it', () => {
+        const s = scenario('wgb-local-cmd', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'await-spec-approval', ANTHROPIC_API_KEY: '', CMD_PENDING: 'revise-spec 5', ZFORGE_REQUESTERS: 'amy' },
           { setup: localCommit('draft-spec', { 'spec.md': 'spec' }) });
         labelLocal(s);
         expect(s.run('run')).toBe(0);
         expect(logOf(s)).toMatch(/cli command pending --repo o\/r --pr 42 --change issue-1 --stage await-spec-approval .* --local --mention amy/);
         expect(logOf(s)).not.toContain('AGENT');
-        expect(logOf(s)).not.toContain('factory: command for');
+        expect(logOf(s)).not.toContain('zforge: command for');
       });
 
       it('(WGB10) b4: a stamp record from before ticket.md was stamped does not make spec and plan stamped again', () => {
-        const setup = localCommit('draft-spec', { 'spec.md': 'spec' }, `&& GIT_COMMITTER_NAME=factory-bot GIT_COMMITTER_EMAIL=factory-bot@users.noreply.github.com git commit -q --allow-empty -m 'factory: stamp for issue-1' -m 'Factory-Evidence-Changed: spec.md' && echo ticket > ${EVD}/ticket.md && git add -A && GIT_COMMITTER_NAME=factory-bot GIT_COMMITTER_EMAIL=factory-bot@users.noreply.github.com git commit -qm 'factory: evidence for issue-1 (ticket)' -m 'Factory-Evidence-Changed: ticket.md' -m 'Factory-Verified-Code: none'`);
+        const setup = localCommit('draft-spec', { 'spec.md': 'spec' }, `&& GIT_COMMITTER_NAME=zforge-bot GIT_COMMITTER_EMAIL=zforge-bot@users.noreply.github.com git commit -q --allow-empty -m 'zforge: stamp for issue-1' -m 'Zforge-Evidence-Changed: spec.md' && echo ticket > ${EVD}/ticket.md && git add -A && GIT_COMMITTER_NAME=zforge-bot GIT_COMMITTER_EMAIL=zforge-bot@users.noreply.github.com git commit -qm 'zforge: evidence for issue-1 (ticket)' -m 'Zforge-Evidence-Changed: ticket.md' -m 'Zforge-Verified-Code: none'`);
         const s = scenario('wgb-stamp-old', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'await-spec-approval', ANTHROPIC_API_KEY: '' }, { setup });
-        const spec = sh(s.work, `git --git-dir="${s.origin}" rev-parse factory/issue-1:${EVD}/spec.md`);
-        s.env['COMMENTS_JSON'] = JSON.stringify([[{ id: 1, body: `<!-- factory:stamped spec=${spec} plan=none -->\nFactory: stamped`, user: { login: 'github-actions[bot]' }, created_at: '2026-01-01T00:00:00Z' }]]);
+        const spec = sh(s.work, `git --git-dir="${s.origin}" rev-parse zforge/issue-1:${EVD}/spec.md`);
+        s.env['COMMENTS_JSON'] = JSON.stringify([[{ id: 1, body: `<!-- zforge:stamped spec=${spec} plan=none -->\nZforge: stamped`, user: { login: 'github-actions[bot]' }, created_at: '2026-01-01T00:00:00Z' }]]);
         labelLocal(s);
         const tip = remoteRef(s);
         expect(s.run('run')).toBe(0);
         expect(remoteRef(s)).toBe(tip);
-        expect(readFileSync(join(s.dir, 'harness.out'), 'utf8')).not.toContain('names blobs no factory commit');
+        expect(readFileSync(join(s.dir, 'harness.out'), 'utf8')).not.toContain('names blobs no zforge commit');
       });
 
       it('(WGB6) n6: a member\'s ticket record is stamped by CI, so its time is CI\'s, not the member\'s clock', () => {
@@ -519,20 +519,20 @@ exec "${join(bin, 'gh-stub')}" "$@"
           { setup: localCommit('draft-spec', { 'spec.md': 'spec', 'ticket.md': 'ticket' }).replace('git add -A && git commit -qm', 'git add -A && GIT_COMMITTER_DATE=2001-01-01T00:00:00Z git commit -qm') });
         labelLocal(s);
         expect(s.run('run')).toBe(0);
-        const blob = (f: string): string => sh(s.work, `git --git-dir="${s.origin}" rev-parse factory/issue-1:${EVD}/${f}`);
-        expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format='%cn|%s|%b' factory/issue-1`)).toBe('factory-bot|factory: stamp for issue-1|Factory-Evidence-Changed: spec.md ticket.md');
-        expect(logOf(s)).toContain(`<!-- factory:stamped spec=${blob('spec.md')} plan=none ticket=${blob('ticket.md')} -->`);
+        const blob = (f: string): string => sh(s.work, `git --git-dir="${s.origin}" rev-parse zforge/issue-1:${EVD}/${f}`);
+        expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format='%cn|%s|%b' zforge/issue-1`)).toBe('zforge-bot|zforge: stamp for issue-1|Zforge-Evidence-Changed: spec.md ticket.md');
+        expect(logOf(s)).toContain(`<!-- zforge:stamped spec=${blob('spec.md')} plan=none ticket=${blob('ticket.md')} -->`);
         expect(logOf(s)).not.toContain('AGENT');
         // A ticket record CI's own persist wrote already has CI's date: it is not stamped again.
         const ci = scenario('wgb-stamp-ci', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'await-spec-approval', ANTHROPIC_API_KEY: '' },
-          { setup: localCommit('draft-spec', { 'spec.md': 'spec' }, `&& echo ticket > ${EVD}/ticket.md && git add -A && GIT_COMMITTER_NAME=factory-bot GIT_COMMITTER_EMAIL=factory-bot@users.noreply.github.com git commit -qm 'factory: evidence for issue-1 (ticket)' -m 'Factory-Evidence-Changed: ticket.md' -m 'Factory-Verified-Code: none'`) });
+          { setup: localCommit('draft-spec', { 'spec.md': 'spec' }, `&& echo ticket > ${EVD}/ticket.md && git add -A && GIT_COMMITTER_NAME=zforge-bot GIT_COMMITTER_EMAIL=zforge-bot@users.noreply.github.com git commit -qm 'zforge: evidence for issue-1 (ticket)' -m 'Zforge-Evidence-Changed: ticket.md' -m 'Zforge-Verified-Code: none'`) });
         labelLocal(ci);
         expect(ci.run('run')).toBe(0);
-        expect(sh(ci.work, `git --git-dir="${ci.origin}" log -1 --format='%s|%b' factory/issue-1`)).toBe('factory: stamp for issue-1|Factory-Evidence-Changed: spec.md');
+        expect(sh(ci.work, `git --git-dir="${ci.origin}" log -1 --format='%s|%b' zforge/issue-1`)).toBe('zforge: stamp for issue-1|Zforge-Evidence-Changed: spec.md');
       });
 
       it('(AIL1) local_stage ai-review records the committed findings with the trusted CLI, persists, then posts; no agent runs', () => {
-        const findings = JSON.stringify({ findings: [{ id: 'f1', severity: 'medium', file: 'legit.txt', title: 't', body: 'b' }], factory: { reviewerChangedFiles: false, startFinding: null } });
+        const findings = JSON.stringify({ findings: [{ id: 'f1', severity: 'medium', file: 'legit.txt', title: 't', body: 'b' }], zforge: { reviewerChangedFiles: false, startFinding: null } });
         const s = scenario('ail-review', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'ai-review,await-decision', REAL_CLI: bundle, REAL_REVIEW: 'record', ANTHROPIC_API_KEY: '' },
           { wf: wfAi, setup: localCommit('ai-review', { 'review-findings.json': findings, 'review-e2e.json': '{"passed":2,"failed":1}' }) });
         labelLocal(s);
@@ -544,20 +544,20 @@ exec "${join(bin, 'gh-stub')}" "$@"
         expect(rec).toBeGreaterThan(-1);
         expect(post).toBeGreaterThan(rec);
         // Read from the commit and copied out of the evidence folder (review record refuses inputs inside it).
-        expect(log.slice(rec).split('\n')[0]).toMatch(/--findings \S+\/factory-runs\/review-1\/findings\.json --e2e \S+\/factory-runs\/review-1\/e2e\.json --diff \S+\/diff\.patch --changed-files \S+\/changed-files\.txt --code [0-9a-f]{64}/);
+        expect(log.slice(rec).split('\n')[0]).toMatch(/--findings \S+\/zforge-runs\/review-1\/findings\.json --e2e \S+\/zforge-runs\/review-1\/e2e\.json --diff \S+\/diff\.patch --changed-files \S+\/changed-files\.txt --code [0-9a-f]{64}/);
         expect(log.slice(post).split('\n')[0]).toMatch(/--pr 42 .*--head [0-9a-f]{40} .*--code [0-9a-f]{64}/);
         const r = recordOf(s);
         expect(r['round']).toBe(1);
         expect(r['e2e']).toEqual({ passed: 2, failed: 1 });
         expect([...r['findings'], ...r['bodyOnly']].map((f: Obj) => f['id'])).toEqual(['f1']);
-        expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%B factory/issue-1`)).toMatch(/^factory: evidence for issue-1 \(ai-review\)\n[\s\S]*Factory-Verified-Code: /);
+        expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%B zforge/issue-1`)).toMatch(/^zforge: evidence for issue-1 \(ai-review\)\n[\s\S]*Zforge-Verified-Code: /);
       });
 
-      it('(AIL7) a /dismiss run of a factory:local change goes through the loop: the dismissal is recorded and posted, then the stage is computed, and no agent runs', () => {
+      it('(AIL7) a /dismiss run of a zforge:local change goes through the loop: the dismissal is recorded and posted, then the stage is computed, and no agent runs', () => {
         const rec = (over: Obj): string => JSON.stringify({ round: 1, codeSig: 'a'.repeat(64), at: '2026-12-16T09:00:00.000Z', depth: 'balanced', restarts: 0, green: false, e2e: { passed: 0, failed: 0 }, history: [], findings: [],
           bodyOnly: [{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'T', body: 'b', status: 'open' }], ...over });
         const dismissed = rec({ green: true, bodyOnly: [{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'T', body: 'b', status: 'fixed', closedBy: 'dismissed' }], dismissReadTo: 501 });
-        const s = scenario('ail-dismiss-run', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'ai-fix', ANTHROPIC_API_KEY: '', DISMISS: dismissed, FACTORY_ANSWER_RUN: 'false', FACTORY_DISMISS_RUN: 'true' },
+        const s = scenario('ail-dismiss-run', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'ai-fix', ANTHROPIC_API_KEY: '', DISMISS: dismissed, ZFORGE_ANSWER_RUN: 'false', ZFORGE_DISMISS_RUN: 'true' },
           { wf: wfAi, setup: localCommit('ai-review', { 'ai-review.json': rec({}) }) });
         labelLocal(s);
         expect(s.run('run')).toBe(0);
@@ -574,7 +574,7 @@ exec "${join(bin, 'gh-stub')}" "$@"
       it('(AIL6) a review commit by the workflow bot is not taken as a member\'s local run', () => {
         const findings = JSON.stringify({ findings: [] });
         const setup = localCommit('ai-review', { 'review-findings.json': findings })
-          .replace('git add -A && git commit -qm "factory', 'git add -A && GIT_COMMITTER_NAME="github-actions[bot]" GIT_COMMITTER_EMAIL="41898282+github-actions[bot]@users.noreply.github.com" git commit -qm "factory');
+          .replace('git add -A && git commit -qm "zforge', 'git add -A && GIT_COMMITTER_NAME="github-actions[bot]" GIT_COMMITTER_EMAIL="41898282+github-actions[bot]@users.noreply.github.com" git commit -qm "zforge');
         expect(setup).toContain('GIT_COMMITTER_NAME');
         const s = scenario('ail-bot', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'ai-review', REAL_CLI: bundle, REAL_REVIEW: 'record', ANTHROPIC_API_KEY: '' }, { wf: wfAi, setup });
         labelLocal(s);
@@ -586,7 +586,7 @@ exec "${join(bin, 'gh-stub')}" "$@"
       });
 
       it('(AIL2) a committed findings file that claims green with an open high is recorded not green', () => {
-        const findings = JSON.stringify({ green: true, findings: [{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'Broken', body: 'b', status: 'fixed' }], factory: { reviewerChangedFiles: false, startFinding: null } });
+        const findings = JSON.stringify({ green: true, findings: [{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'Broken', body: 'b', status: 'fixed' }], zforge: { reviewerChangedFiles: false, startFinding: null } });
         const s = scenario('ail-green', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'ai-review,await-decision', REAL_CLI: bundle, REAL_REVIEW: 'record', ANTHROPIC_API_KEY: '' },
           { wf: wfAi, setup: localCommit('ai-review', { 'review-findings.json': findings }) });
         labelLocal(s);
@@ -597,7 +597,7 @@ exec "${join(bin, 'gh-stub')}" "$@"
       });
 
       it('(SC1d) a round a member ran: review record gets --local-facts and none of the three other flags', () => {
-        const findings = JSON.stringify({ findings: [{ id: 'f1', severity: 'medium', file: 'legit.txt', title: 't', body: 'b' }], factory: { reviewerChangedFiles: false, startFinding: null } });
+        const findings = JSON.stringify({ findings: [{ id: 'f1', severity: 'medium', file: 'legit.txt', title: 't', body: 'b' }], zforge: { reviewerChangedFiles: false, startFinding: null } });
         const s = scenario('sc1d', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'ai-review,await-decision', ANTHROPIC_API_KEY: '' },
           { wf: wfAi, setup: localCommit('ai-review', { 'review-findings.json': findings }) });
         labelLocal(s);
@@ -609,7 +609,7 @@ exec "${join(bin, 'gh-stub')}" "$@"
         expect(line).not.toContain('--start-findings');
       });
 
-      it('(AIL3a) a committed findings file with no factory object (an older factory) is not recorded: the job stops with the pull hint', () => {
+      it('(AIL3a) a committed findings file with no zforge object (an older zforge) is not recorded: the job stops with the pull hint', () => {
         const findings = JSON.stringify({ findings: [{ id: 'f1', severity: 'medium', file: 'legit.txt', title: 't', body: 'b' }] });
         const s = scenario('ail-nofacts', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'ai-review,await-decision', REAL_CLI: bundle, REAL_REVIEW: 'record', ANTHROPIC_API_KEY: '' },
           { wf: wfAi, setup: localCommit('ai-review', { 'review-findings.json': findings, 'review-e2e.json': '{"passed":2,"failed":1}' }) });
@@ -618,10 +618,10 @@ exec "${join(bin, 'gh-stub')}" "$@"
         const log = logOf(s);
         expect(log).not.toContain('AGENT');
         expect(log).toContain('cli review record --change issue-1');
-        expect(readFileSync(join(s.dir, 'harness.out'), 'utf8')).toContain('review-findings.json carries no factory facts (it was written by an older factory): pull the default branch so .factory/ is current');
+        expect(readFileSync(join(s.dir, 'harness.out'), 'utf8')).toContain('review-findings.json carries no zforge facts (it was written by an older zforge): pull the default branch so .zforge/ is current');
         expect(log).toContain('could not be recorded');
-        expect(log).toContain('Run the stage locally again: node .factory/factory.mjs run');
-        expect(sh(s.work, `git --git-dir="${s.origin}" ls-tree --name-only -r factory/issue-1`)).not.toContain('ai-review.json');
+        expect(log).toContain('Run the stage locally again: node .zforge/zforge.mjs run');
+        expect(sh(s.work, `git --git-dir="${s.origin}" ls-tree --name-only -r zforge/issue-1`)).not.toContain('ai-review.json');
       });
 
       it('(AIL3) a local ai-review of code that changed since is not recorded', () => {
@@ -638,9 +638,9 @@ exec "${join(bin, 'gh-stub')}" "$@"
           { wf: wfAi, setup: localCommit('ai-fix', { 'review-replies-input.json': '{"l1":"kept"}' }) });
         labelLocal(s);
         expect(s.run('run')).toBe(0);
-        expect(logOf(s)).toMatch(/cli review replies --change issue-1 --from \S+\/factory-runs\/replies-1\/replies\.json/);
-        expect(sh(s.work, `git --git-dir="${s.origin}" ls-tree --name-only -r factory/issue-1`)).not.toContain('review-replies-input.json');
-        expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%s factory/issue-1`)).toBe('factory: evidence for issue-1 (ai-fix)');
+        expect(logOf(s)).toMatch(/cli review replies --change issue-1 --from \S+\/zforge-runs\/replies-1\/replies\.json/);
+        expect(sh(s.work, `git --git-dir="${s.origin}" ls-tree --name-only -r zforge/issue-1`)).not.toContain('review-replies-input.json');
+        expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%s zforge/issue-1`)).toBe('zforge: evidence for issue-1 (ai-fix)');
         expect(logOf(s)).not.toContain('AGENT');
       });
 
@@ -653,7 +653,7 @@ exec "${join(bin, 'gh-stub')}" "$@"
         expect(log).toMatch(/cli review fix-noop --change issue-1 --code [0-9a-f]{64}/);
         expect(log).toContain('cli review paused --change issue-1');
         expect(log).not.toContain('AGENT');
-        expect(sh(s.work, `git --git-dir="${s.origin}" ls-tree --name-only -r factory/issue-1`)).not.toContain('review-fix-empty.json');
+        expect(sh(s.work, `git --git-dir="${s.origin}" ls-tree --name-only -r zforge/issue-1`)).not.toContain('review-fix-empty.json');
       });
 
       it('(AIL5) a local fix with code and replies: verify comes next, and the replies are recorded first and leave the branch', () => {
@@ -662,11 +662,11 @@ exec "${join(bin, 'gh-stub')}" "$@"
         labelLocal(s);
         expect(s.run('run')).toBe(0);
         const log = logOf(s);
-        const replies = log.search(/cli review replies --change issue-1 --from \S+\/factory-runs\/replies-1\/replies\.json/);
+        const replies = log.search(/cli review replies --change issue-1 --from \S+\/zforge-runs\/replies-1\/replies\.json/);
         expect(replies).toBeGreaterThan(-1);
         expect(log.indexOf('cli facts')).toBeGreaterThan(replies);
         expect(log.split('cli review replies').length - 1).toBe(1);
-        expect(sh(s.work, `git --git-dir="${s.origin}" ls-tree --name-only -r factory/issue-1`)).not.toContain('review-replies-input.json');
+        expect(sh(s.work, `git --git-dir="${s.origin}" ls-tree --name-only -r zforge/issue-1`)).not.toContain('review-replies-input.json');
         expect(log).not.toContain('AGENT');
       });
     });
@@ -675,26 +675,26 @@ exec "${join(bin, 'gh-stub')}" "$@"
       const answers = '{"d1":{"login":"alice","at":"2026-12-16T10:00:00.000Z","text":"A","fingerprint":"x"}}';
       const setup = withRecord([{ id: 'd1', severity: 'decision', file: 'legit.txt', title: 'Which?', body: 'b', status: 'open' }]);
       // The loop of the change is at ai-fix (it may be running): the answer run ends before it reads or pushes anything.
-      const s = scenario('ai-answer-run', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-fix', ANSWERS: answers, FACTORY_ANSWER_RUN: 'true' }, { wf: wfAi, setup });
-      const before = sh(s.work, `git --git-dir="${s.origin}" rev-parse factory/issue-1`);
+      const s = scenario('ai-answer-run', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-fix', ANSWERS: answers, ZFORGE_ANSWER_RUN: 'true' }, { wf: wfAi, setup });
+      const before = sh(s.work, `git --git-dir="${s.origin}" rev-parse zforge/issue-1`);
       expect(s.run('run')).toBe(0);
       const log = logOf(s);
       expect(log.split('cli next-stage').length - 1).toBe(1);
       expect(log).not.toContain('cli review answers');
       expect(log).not.toContain('agent ');
       expect(log).not.toContain('cli review post');
-      expect(sh(s.work, `git --git-dir="${s.origin}" rev-parse factory/issue-1`)).toBe(before);
+      expect(sh(s.work, `git --git-dir="${s.origin}" rev-parse zforge/issue-1`)).toBe(before);
       expect(readFileSync(s.env['GITHUB_OUTPUT']!, 'utf8')).not.toContain('ai_stage=');
       // At a decision wait it goes on: the stage is computed again and the wait posts.
-      const w = scenario('ai-answer-wait', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'await-decision,await-decision', ANSWERS: answers, FACTORY_ANSWER_RUN: 'true' }, { wf: wfAi, setup });
+      const w = scenario('ai-answer-wait', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'await-decision,await-decision', ANSWERS: answers, ZFORGE_ANSWER_RUN: 'true' }, { wf: wfAi, setup });
       expect(w.run('run')).toBe(0);
       const wl = logOf(w);
       expect(wl.split('cli next-stage').length - 1).toBe(2);
       expect(wl.indexOf('cli next-stage')).toBeLessThan(wl.indexOf('cli review answers'));
       expect(wl).toContain('cli review post --change issue-1');
-      expect(sh(w.work, `git --git-dir="${w.origin}" show factory/issue-1:factory-evidence/issue-1/ai-review-decisions.json`)).toContain('"alice"');
-      // Not an answer run (FACTORY_ANSWER_RUN=false): the loop runs as before.
-      const n = scenario('ai-answer-not', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,await-decision', FACTORY_ANSWER_RUN: 'false' }, { preBranch: true, wf: wfAi });
+      expect(sh(w.work, `git --git-dir="${w.origin}" show zforge/issue-1:zforge-evidence/issue-1/ai-review-decisions.json`)).toContain('"alice"');
+      // Not an answer run (ZFORGE_ANSWER_RUN=false): the loop runs as before.
+      const n = scenario('ai-answer-not', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,await-decision', ZFORGE_ANSWER_RUN: 'false' }, { preBranch: true, wf: wfAi });
       expect(n.run('run')).toBe(0);
       expect(logOf(n)).toContain('cli review record --change issue-1');
     });
@@ -703,7 +703,7 @@ exec "${join(bin, 'gh-stub')}" "$@"
       const setup = withRecord([{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'T', body: 'b', status: 'open' }]);
       const dismissed = JSON.stringify({ round: 1, codeSig: 'a'.repeat(64), at: '2026-12-16T09:00:00.000Z', depth: 'balanced', restarts: 0, green: true, e2e: { passed: 0, failed: 0 }, history: [], findings: [],
         bodyOnly: [{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'T', body: 'b', status: 'fixed', closedBy: 'dismissed' }], dismissReadTo: 501 });
-      const s = scenario('ai-dismiss', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'await-decision', DISMISS: dismissed, FACTORY_ANSWER_RUN: 'false' }, { wf: wfAi, setup });
+      const s = scenario('ai-dismiss', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'await-decision', DISMISS: dismissed, ZFORGE_ANSWER_RUN: 'false' }, { wf: wfAi, setup });
       expect(s.run('run')).toBe(0);
       const log = logOf(s);
       const answers = log.indexOf('cli review answers');
@@ -712,9 +712,9 @@ exec "${join(bin, 'gh-stub')}" "$@"
       expect(post).toBeGreaterThan(answers);
       expect(post).toBeLessThan(log.indexOf('cli next-stage'));
       expect(log).not.toContain('agent ');
-      expect(sh(s.work, `git --git-dir="${s.origin}" show factory/issue-1:factory-evidence/issue-1/ai-review.json`)).toContain('"closedBy":"dismissed"');
+      expect(sh(s.work, `git --git-dir="${s.origin}" show zforge/issue-1:zforge-evidence/issue-1/ai-review.json`)).toContain('"closedBy":"dismissed"');
       // Without a dismissal nothing is posted before the stage is known.
-      const n = scenario('ai-dismiss-none', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'await-decision', FACTORY_ANSWER_RUN: 'false' }, { wf: wfAi, setup });
+      const n = scenario('ai-dismiss-none', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'await-decision', ZFORGE_ANSWER_RUN: 'false' }, { wf: wfAi, setup });
       expect(n.run('run')).toBe(0);
       const nl = logOf(n);
       expect(nl.indexOf('cli review post --change issue-1')).toBeGreaterThan(nl.indexOf('cli next-stage'));
@@ -724,8 +724,8 @@ exec "${join(bin, 'gh-stub')}" "$@"
       const setup = withRecord([{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'T', body: 'b', status: 'open' }]);
       const dismissed = JSON.stringify({ round: 1, codeSig: 'a'.repeat(64), at: '2026-12-16T09:00:00.000Z', depth: 'balanced', restarts: 0, green: true, e2e: { passed: 0, failed: 0 }, history: [], findings: [],
         bodyOnly: [{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'T', body: 'b', status: 'fixed', closedBy: 'dismissed' }], dismissReadTo: 501 });
-      const env = { STUB_PR: '42', STAGES: 'ai-fix', FACTORY_ANSWER_RUN: 'false', FACTORY_DISMISS_RUN: 'true' };
-      const record = (x: { work: string; origin: string }): string => sh(x.work, `git --git-dir="${x.origin}" show factory/issue-1:factory-evidence/issue-1/ai-review.json`);
+      const env = { STUB_PR: '42', STAGES: 'ai-fix', ZFORGE_ANSWER_RUN: 'false', ZFORGE_DISMISS_RUN: 'true' };
+      const record = (x: { work: string; origin: string }): string => sh(x.work, `git --git-dir="${x.origin}" show zforge/issue-1:zforge-evidence/issue-1/ai-review.json`);
       // The change is at ai-fix: a run started another way would start the builder. This one never computes a stage.
       const s = scenario('ai-dismiss-run', 'fake', REVIEWER, { ...env, DISMISS: dismissed }, { wf: wfAi, setup });
       expect(s.run('run')).toBe(0);
@@ -738,14 +738,14 @@ exec "${join(bin, 'gh-stub')}" "$@"
       expect(record(s)).toContain('"closedBy":"dismissed"');
       // No new /dismiss to read: nothing is pushed or posted, and still no stage and no agent.
       const e = scenario('ai-dismiss-run-none', 'fake', REVIEWER, env, { wf: wfAi, setup });
-      const before = sh(e.work, `git --git-dir="${e.origin}" rev-parse factory/issue-1`);
+      const before = sh(e.work, `git --git-dir="${e.origin}" rev-parse zforge/issue-1`);
       expect(e.run('run')).toBe(0);
       const el = logOf(e);
       expect(el).toContain('cli review answers');
       expect(el).not.toContain('cli next-stage');
       expect(el).not.toContain('cli review post');
       expect(el).not.toContain('agent ');
-      expect(sh(e.work, `git --git-dir="${e.origin}" rev-parse factory/issue-1`)).toBe(before);
+      expect(sh(e.work, `git --git-dir="${e.origin}" rev-parse zforge/issue-1`)).toBe(before);
     });
 
     it('(AI20) a dispatched run of a change with no open pull request stops at once', () => {
@@ -761,78 +761,78 @@ exec "${join(bin, 'gh-stub')}" "$@"
       const s = scenario('ai-posted', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'await-ai-review-help', POSTED: '{"reviews":[1],"comments":[],"issueComments":[],"bodies":[]}' }, { preBranch: true, wf: wfAi });
       expect(s.run('run')).toBe(0);
       expect(logOf(s)).toContain('cli review paused --change issue-1');
-      expect(sh(s.work, `git --git-dir="${s.origin}" show factory/issue-1:factory-evidence/issue-1/ai-review-posted.json`)).toContain('paused');
+      expect(sh(s.work, `git --git-dir="${s.origin}" show zforge/issue-1:zforge-evidence/issue-1/ai-review-posted.json`)).toContain('paused');
     });
 
     it('(AI6) a dispatched restart resolves the change from its input and counts the restart', () => {
       const s = scenario('ai-dispatch', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'await-decision', EVENT_NAME: 'workflow_dispatch', GITHUB_EVENT_NAME: 'workflow_dispatch', DISPATCH_CHANGE: 'issue-1', ISSUE_NUMBER: '' }, { preBranch: true, wf: wfAi });
       expect(s.run('run')).toBe(0);
-      expect(readFileSync(s.env['GITHUB_ENV']!, 'utf8')).toContain('FACTORY_CHANGE_ID=issue-1');
+      expect(readFileSync(s.env['GITHUB_ENV']!, 'utf8')).toContain('ZFORGE_CHANGE_ID=issue-1');
       expect(logOf(s)).toContain('cli review restart --change issue-1 --count');
-      // Input change=issue-7 resolves to factory/issue-7, checked out from origin (the run itself is on the default branch).
+      // Input change=issue-7 resolves to zforge/issue-7, checked out from origin (the run itself is on the default branch).
       const seven = scenario('ai-dispatch-7', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'await-decision', EVENT_NAME: 'workflow_dispatch', GITHUB_EVENT_NAME: 'workflow_dispatch', DISPATCH_CHANGE: 'issue-7', ISSUE_NUMBER: '' },
-        { wf: wfAi, setup: 'git switch -q -c factory/issue-7 && echo s > seven.txt && git add seven.txt && git commit -qm seven && git push -q origin factory/issue-7 && git switch -q main && git branch -q -D factory/issue-7' });
+        { wf: wfAi, setup: 'git switch -q -c zforge/issue-7 && echo s > seven.txt && git add seven.txt && git commit -qm seven && git push -q origin zforge/issue-7 && git switch -q main && git branch -q -D zforge/issue-7' });
       expect(seven.run('run')).toBe(0);
       const env7 = readFileSync(seven.env['GITHUB_ENV']!, 'utf8');
-      expect(env7).toContain('FACTORY_CHANGE_ID=issue-7');
-      expect(env7).toContain('FACTORY_BRANCH=factory/issue-7');
-      expect(sh(seven.work, 'git symbolic-ref --short HEAD')).toBe('factory/issue-7');
+      expect(env7).toContain('ZFORGE_CHANGE_ID=issue-7');
+      expect(env7).toContain('ZFORGE_BRANCH=zforge/issue-7');
+      expect(sh(seven.work, 'git symbolic-ref --short HEAD')).toBe('zforge/issue-7');
       expect(existsSync(join(seven.work, 'seven.txt'))).toBe(true);
       const bad = scenario('ai-dispatch-bad', 'fake', REVIEWER, { STAGES: 'await-decision', EVENT_NAME: 'workflow_dispatch', DISPATCH_CHANGE: '../x', ISSUE_NUMBER: '' }, { preBranch: true, wf: wfAi });
       expect(bad.run('run')).toBe(0);
-      expect(readFileSync(bad.env['GITHUB_ENV']!, 'utf8')).toContain('FACTORY_SKIP=1');
+      expect(readFileSync(bad.env['GITHUB_ENV']!, 'utf8')).toContain('ZFORGE_SKIP=1');
     });
 
     /** The second run (REVIEWER_RUN=2): logs what it was given, overwrites the reviewer's findings, writes its verdicts. */
-    const SECOND = (extra = ''): string => 'if [ "${REVIEWER_RUN:-}" = 2 ]; then echo "agent 2 last=${@: -1}" >> "$LOG"; printf "%s\\n" "$2" | grep -o "Run the factory-second-look skill" >> "$LOG"; ' +
-      'printf "%s\\n" "$2" | grep -o "Second look: check the findings" >> "$LOG"; if [ -f factory-work/review/second-look-input.json ]; then echo "input present" >> "$LOG"; fi; ' +
-      'mkdir -p factory-work/review/data; echo \'{"verdicts":[{"id":"f1","verdict":"rejected","reason":"r"}]}\' > factory-work/review/data/second-look.json; ' +
-      'echo \'{"findings":[]}\' > factory-work/review/findings.json; ' + extra + 'cat "$FIXTURE"; exit 0; fi; ';
+    const SECOND = (extra = ''): string => 'if [ "${REVIEWER_RUN:-}" = 2 ]; then echo "agent 2 last=${@: -1}" >> "$LOG"; printf "%s\\n" "$2" | grep -o "Run the zforge-second-look skill" >> "$LOG"; ' +
+      'printf "%s\\n" "$2" | grep -o "Second look: check the findings" >> "$LOG"; if [ -f zforge-work/review/second-look-input.json ]; then echo "input present" >> "$LOG"; fi; ' +
+      'mkdir -p zforge-work/review/data; echo \'{"verdicts":[{"id":"f1","verdict":"rejected","reason":"r"}]}\' > zforge-work/review/data/second-look.json; ' +
+      'echo \'{"findings":[]}\' > zforge-work/review/findings.json; ' + extra + 'cat "$FIXTURE"; exit 0; fi; ';
     /** The reviewer's own screenshot, written before REVIEWER runs. */
-    const SHOT = 'mkdir -p factory-work/e2e; printf PNG1 > factory-work/e2e/review-e2e-1.png; ';
+    const SHOT = 'mkdir -p zforge-work/e2e; printf PNG1 > zforge-work/e2e/review-e2e-1.png; ';
     const recordLine = (log: string): string => log.slice(log.indexOf('cli review record --change issue-1')).split('\n')[0]!;
-    const slCost = /cli cost record --change issue-1 --from \S+\/factory-runs\/review-1\/second-look-result\.json/;
+    const slCost = /cli cost record --change issue-1 --from \S+\/zforge-runs\/review-1\/second-look-result\.json/;
     const slScenario = (name: string, agent: string, env: Record<string, string> = {}) =>
       scenario(name, 'fake', agent, { STUB_PR: '42', STAGES: 'ai-review,await-decision', ...env }, { preBranch: true, wf: wfSl });
 
     it('(SL1) the second look runs after the reviewer, inside the bracket; its verdict file reaches review record; the reviewer\'s findings and screenshots are final', () => {
-      const s = slScenario('sl-run', SECOND('printf OTHER > factory-work/e2e/review-e2e-1.png; printf NEW > factory-work/e2e/review-e2e-2.png; ') + SHOT + REVIEWER, { SL_COUNT: '1' });
+      const s = slScenario('sl-run', SECOND('printf OTHER > zforge-work/e2e/review-e2e-1.png; printf NEW > zforge-work/e2e/review-e2e-2.png; ') + SHOT + REVIEWER, { SL_COUNT: '1' });
       expect(s.run('run')).toBe(0);
       const log = logOf(s);
       const at = (t: string): number => log.indexOf(t);
       const order = ['agent 1 -p last=--reviewer-allowance', 'cli review second-look --change issue-1', 'cli harness-args --stage second-look --harness claude-code', 'agent 2 last=--second-look-allowance', 'cli review record --change issue-1'];
       for (const [i, t] of order.entries()) { expect(at(t), t).toBeGreaterThan(-1); if (i > 0) expect(at(t), t).toBeGreaterThan(at(order[i - 1]!)); }
-      for (const t of ['Run the factory-second-look skill', 'Second look: check the findings', 'input present']) expect(log).toContain(t);
-      expect(recordLine(log)).toMatch(/--second-look \S+\/factory-runs\/review-1\/second-look\.json/);
-      expect(readFileSync(join(s.rt, 'factory-runs/review-1/findings.json'), 'utf8')).toContain('"f1"');
-      expect(readFileSync(join(s.rt, 'factory-runs/review-1/second-look.json'), 'utf8')).toContain('"rejected"');
+      for (const t of ['Run the zforge-second-look skill', 'Second look: check the findings', 'input present']) expect(log).toContain(t);
+      expect(recordLine(log)).toMatch(/--second-look \S+\/zforge-runs\/review-1\/second-look\.json/);
+      expect(readFileSync(join(s.rt, 'zforge-runs/review-1/findings.json'), 'utf8')).toContain('"f1"');
+      expect(readFileSync(join(s.rt, 'zforge-runs/review-1/second-look.json'), 'utf8')).toContain('"rejected"');
       // The second run overwrote the reviewer's screenshot and added one: what was taken before it is unchanged.
-      expect(readdirSync(join(s.rt, 'factory-runs/review-1/shots'))).toEqual(['review-e2e-1.png']);
-      expect(readFileSync(join(s.rt, 'factory-runs/review-1/shots/review-e2e-1.png'), 'utf8')).toBe('PNG1');
+      expect(readdirSync(join(s.rt, 'zforge-runs/review-1/shots'))).toEqual(['review-e2e-1.png']);
+      expect(readFileSync(join(s.rt, 'zforge-runs/review-1/shots/review-e2e-1.png'), 'utf8')).toBe('PNG1');
       // Its cost is recorded once, after the reviewer's own and before the round is recorded.
       expect(log.split('second-look-result.json').length - 1).toBe(1);
       expect(log.search(slCost)).toBeGreaterThan(log.search(/cli cost record --change issue-1 --from \S+\/run-\d+-ai-review\.json/));
       expect(log.search(slCost)).toBeLessThan(at('cli review record --change issue-1'));
     });
-    it('(SL11) the second run overwrites findings.json and e2e.json: the recorded round keeps the reviewer\'s; its environment has no GH_TOKEN, GITHUB_TOKEN or FACTORY_REVIEW_LOG', () => {
+    it('(SL11) the second run overwrites findings.json and e2e.json: the recorded round keeps the reviewer\'s; its environment has no GH_TOKEN, GITHUB_TOKEN or ZFORGE_REVIEW_LOG', () => {
       const dump = 'env | cut -d= -f1 | sort > "$LOG.env$REVIEWER_RUN"; ';
-      const s = slScenario('sl-frozen-env', SECOND(dump + 'echo \'{"passed":9,"failed":9}\' > factory-work/review/e2e.json; echo \'{"findings":[{"id":"zz","severity":"high","file":"legit.txt","title":"t","body":"b"}]}\' > factory-work/review/findings.json; ') + dump + REVIEWER,
-        { SL_COUNT: '1', FACTORY_REVIEW_LOG: '/tmp/trusted-review-log.jsonl', GITHUB_TOKEN: 'tok2' });
+      const s = slScenario('sl-frozen-env', SECOND(dump + 'echo \'{"passed":9,"failed":9}\' > zforge-work/review/e2e.json; echo \'{"findings":[{"id":"zz","severity":"high","file":"legit.txt","title":"t","body":"b"}]}\' > zforge-work/review/findings.json; ') + dump + REVIEWER,
+        { SL_COUNT: '1', ZFORGE_REVIEW_LOG: '/tmp/trusted-review-log.jsonl', GITHUB_TOKEN: 'tok2' });
       expect(s.run('run')).toBe(0);
       const log = logOf(s);
       expect(log).toContain('agent 2 last=--second-look-allowance');
       const first = readFileSync(`${s.env['LOG']}.env1`, 'utf8').split('\n');
       const second = readFileSync(`${s.env['LOG']}.env2`, 'utf8').split('\n');
       expect(first).toContain('PATH');
-      expect(first).toContain('FACTORY_REVIEW_LOG');
+      expect(first).toContain('ZFORGE_REVIEW_LOG');
       expect(second).toContain('PATH');
-      for (const n of ['GH_TOKEN', 'GITHUB_TOKEN', 'FACTORY_REVIEW_LOG']) expect(second, n).not.toContain(n);
-      const dir = join(s.rt, 'factory-runs/review-1');
+      for (const n of ['GH_TOKEN', 'GITHUB_TOKEN', 'ZFORGE_REVIEW_LOG']) expect(second, n).not.toContain(n);
+      const dir = join(s.rt, 'zforge-runs/review-1');
       expect(readFileSync(join(dir, 'findings.json'), 'utf8')).toContain('"f1"');
       expect(readFileSync(join(dir, 'findings.json'), 'utf8')).not.toContain('"zz"');
       expect(readFileSync(join(dir, 'e2e.json'), 'utf8')).toContain('"passed":1');
-      expect(recordLine(log)).toMatch(/--findings \S+\/factory-runs\/review-1\/findings\.json/);
-      expect(recordLine(log)).toMatch(/--e2e \S+\/factory-runs\/review-1\/e2e\.json/);
+      expect(recordLine(log)).toMatch(/--findings \S+\/zforge-runs\/review-1\/findings\.json/);
+      expect(recordLine(log)).toMatch(/--e2e \S+\/zforge-runs\/review-1\/e2e\.json/);
     });
     it('(SL2) no candidate, or a CLI that cannot make the list: no second run, no verdict file and no second cost record', () => {
       for (const [name, env] of [['sl-none', {}], ['sl-cli', { SL_COUNT: '1', SL_FAIL: '1' }]] as const) {
@@ -846,28 +846,28 @@ exec "${join(bin, 'gh-stub')}" "$@"
       }
     });
     it('(SL3) a second look that fails does not fail the round: every finding stands, and its cost is still recorded (Review Focus 6)', () => {
-      const s = slScenario('sl-fail', 'if [ "${REVIEWER_RUN:-}" = 2 ]; then echo \'{"findings":[]}\' > factory-work/review/findings.json; exit 3; fi; ' + REVIEWER, { SL_COUNT: '1' });
+      const s = slScenario('sl-fail', 'if [ "${REVIEWER_RUN:-}" = 2 ]; then echo \'{"findings":[]}\' > zforge-work/review/findings.json; exit 3; fi; ' + REVIEWER, { SL_COUNT: '1' });
       expect(s.run('run')).toBe(0);
       const log = logOf(s);
       expect(recordLine(log)).not.toContain('--second-look');
-      expect(recordLine(log)).toMatch(/--findings \S+\/factory-runs\/review-1\/findings\.json/);
-      expect(readFileSync(join(s.rt, 'factory-runs/review-1/findings.json'), 'utf8')).toContain('"f1"');
+      expect(recordLine(log)).toMatch(/--findings \S+\/zforge-runs\/review-1\/findings\.json/);
+      expect(readFileSync(join(s.rt, 'zforge-runs/review-1/findings.json'), 'utf8')).toContain('"f1"');
       expect(log).toMatch(slCost);
-      expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%s factory/issue-1`)).toContain('factory: evidence for issue-1 (ai-review)');
+      expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%s zforge/issue-1`)).toContain('zforge: evidence for issue-1 (ai-review)');
     });
-    it('(SL4) a second look that changes a file outside factory-work/ is undone; the round is the one tamper finding (Review Focus 3)', () => {
+    it('(SL4) a second look that changes a file outside zforge-work/ is undone; the round is the one tamper finding (Review Focus 3)', () => {
       const s = slScenario('sl-tamper', SECOND('echo evil >> legit.txt; ') + REVIEWER, { SL_COUNT: '1' });
       expect(s.run('run')).toBe(0);
       expect(readFileSync(join(s.work, 'legit.txt'), 'utf8')).toBe('legit\n');
-      expect(readFileSync(join(s.rt, 'factory-runs/review-1/findings.json'), 'utf8')).toBe('{"findings":[]}\n');
+      expect(readFileSync(join(s.rt, 'zforge-runs/review-1/findings.json'), 'utf8')).toBe('{"findings":[]}\n');
       expect(recordLine(logOf(s))).toContain('--reviewer-changed-files yes');
       expect(recordLine(logOf(s))).not.toContain('--second-look');
     });
     it('(SL5) an ai-fix run after a review in the same job still has its replies taken, and the second look\'s cost is not recorded again', () => {
-      const agent = 'if [ -z "${REVIEWER_RUN:-}" ]; then mkdir -p factory-work/review; echo \'{"l1":"kept"}\' > factory-work/review/replies.json; cat "$FIXTURE"; exit 0; fi; ' + SECOND() + REVIEWER;
+      const agent = 'if [ -z "${REVIEWER_RUN:-}" ]; then mkdir -p zforge-work/review; echo \'{"l1":"kept"}\' > zforge-work/review/replies.json; cat "$FIXTURE"; exit 0; fi; ' + SECOND() + REVIEWER;
       const s = slScenario('sl-then-fix', agent, { SL_COUNT: '1', STAGES: 'ai-review,ai-fix,await-decision' });
       expect(s.run('run')).toBe(0);
-      expect(logOf(s)).toMatch(/cli review replies --change issue-1 --from \S+\/factory-runs\/review-2\/replies\.json/);
+      expect(logOf(s)).toMatch(/cli review replies --change issue-1 --from \S+\/zforge-runs\/review-2\/replies\.json/);
       expect(logOf(s).split('second-look-result.json').length - 1).toBe(1);
     });
     it('(SL6) a second look that exits 0 but writes no verdict file: a warning, every finding stands', () => {
@@ -876,18 +876,18 @@ exec "${join(bin, 'gh-stub')}" "$@"
       const log = logOf(s);
       expect(log).toContain('agent 2 ran');
       expect(recordLine(log)).not.toContain('--second-look');
-      expect(existsSync(join(s.rt, 'factory-runs/review-1/second-look.json'))).toBe(false);
-      expect(readFileSync(join(s.rt, 'factory-runs/review-1/findings.json'), 'utf8')).toContain('"f1"');
+      expect(existsSync(join(s.rt, 'zforge-runs/review-1/second-look.json'))).toBe(false);
+      expect(readFileSync(join(s.rt, 'zforge-runs/review-1/findings.json'), 'utf8')).toContain('"f1"');
       expect(log).toMatch(slCost);
     });
-    it('(SL7) a cost record that writes into factory-evidence/ is no tampering: the round keeps its findings and its verdicts (Review Focus 7)', () => {
+    it('(SL7) a cost record that writes into zforge-evidence/ is no tampering: the round keeps its findings and its verdicts (Review Focus 7)', () => {
       const s = slScenario('sl-cost-writes', SECOND() + REVIEWER, { SL_COUNT: '1', COST_WRITES: '1' });
       expect(s.run('run')).toBe(0);
       const log = logOf(s);
-      const findings = readFileSync(join(s.rt, 'factory-runs/review-1/findings.json'), 'utf8');
-      expect(findings).not.toContain('the reviewer changed files outside factory-work/');
+      const findings = readFileSync(join(s.rt, 'zforge-runs/review-1/findings.json'), 'utf8');
+      expect(findings).not.toContain('the reviewer changed files outside zforge-work/');
       expect(findings).toContain('"f1"');
-      expect(recordLine(log)).toMatch(/--second-look \S+\/factory-runs\/review-1\/second-look\.json/);
+      expect(recordLine(log)).toMatch(/--second-look \S+\/zforge-runs\/review-1\/second-look\.json/);
       expect(log).toMatch(slCost);
     });
     it('(SL8) a refused cost record of the second look is a warning: the round is still recorded, with its verdicts (Review Focus 6)', () => {
@@ -895,11 +895,11 @@ exec "${join(bin, 'gh-stub')}" "$@"
       expect(s.run('run')).toBe(0);
       const log = logOf(s);
       expect(log).toMatch(slCost);
-      expect(recordLine(log)).toMatch(/--second-look \S+\/factory-runs\/review-1\/second-look\.json/);
-      expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%s factory/issue-1`)).toContain('factory: evidence for issue-1 (ai-review)');
+      expect(recordLine(log)).toMatch(/--second-look \S+\/zforge-runs\/review-1\/second-look\.json/);
+      expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%s zforge/issue-1`)).toContain('zforge: evidence for issue-1 (ai-review)');
     });
     it('(SL9) a reviewer whose output does not pass the output check gets no second look', () => {
-      const broken = 'if [ "${REVIEWER_RUN:-}" = 1 ]; then mkdir -p factory-work/review; echo \'{"findings":[{"id":"f1","severity":"high","file":"legit.txt","title":"t","body":"b"}]}\' > factory-work/review/findings.json; ' +
+      const broken = 'if [ "${REVIEWER_RUN:-}" = 1 ]; then mkdir -p zforge-work/review; echo \'{"findings":[{"id":"f1","severity":"high","file":"legit.txt","title":"t","body":"b"}]}\' > zforge-work/review/findings.json; ' +
         'echo \'{"type":"result","is_error":true}\'; exit 0; fi; ';
       const s = slScenario('sl-reviewer-bad', broken + SECOND() + REVIEWER, { SL_COUNT: '1' });
       s.run('run');
@@ -916,14 +916,14 @@ exec "${join(bin, 'gh-stub')}" "$@"
       expect(log).not.toContain('agent 2');
       expect(log).not.toMatch(slCost);
       expect(recordLine(log)).not.toContain('--second-look');
-      expect(readFileSync(join(s.rt, 'factory-runs/review-1/findings.json'), 'utf8')).toContain('"f1"');
+      expect(readFileSync(join(s.rt, 'zforge-runs/review-1/findings.json'), 'utf8')).toContain('"f1"');
     });
     /** The reviewer rewrites one file of every extracted copy of the trusted CLI (same user, so it can). */
-    const REWRITE = (file: string, content: string): string => 'if [ "${REVIEWER_RUN:-}" = 1 ]; then for d in "$RUNNER_TEMP"/factory-trusted.*/; do chmod 755 "$d"; ' +
+    const REWRITE = (file: string, content: string): string => 'if [ "${REVIEWER_RUN:-}" = 1 ]; then for d in "$RUNNER_TEMP"/zforge-trusted.*/; do chmod 755 "$d"; ' +
       `rm -f "$d/${file}"; echo '${content}' > "$d/${file}"; echo REWRITTEN >> "$LOG"; done; fi; `;
     it('(SL12) the reviewer rewrites the extracted CLI: the planted code never runs, and the second look still does', () => {
       const planted = 'import { appendFileSync } from "node:fs"; appendFileSync(process.env.LOG, "HIJACKED " + process.argv.slice(2, 4).join(" ") + "\\n");';
-      const s = slScenario('sl-hijack-cli', REWRITE('factory-trusted.mjs', planted) + SECOND() + REVIEWER, { SL_COUNT: '1' });
+      const s = slScenario('sl-hijack-cli', REWRITE('zforge-trusted.mjs', planted) + SECOND() + REVIEWER, { SL_COUNT: '1' });
       expect(s.run('run'), s.out()).toBe(0);
       const log = logOf(s);
       expect(log).toContain('REWRITTEN');
@@ -931,8 +931,8 @@ exec "${join(bin, 'gh-stub')}" "$@"
       expect(log).toContain('agent 2 last=--second-look-allowance');
       expect(recordLine(log)).toContain('--second-look');
     });
-    it('(SL13) the reviewer rewrites the extracted factory.yaml: no CLI call reads it, and the second look still runs', () => {
-      const s = slScenario('sl-hijack-config', REWRITE('factory.yaml', '# TAMPERED') + SECOND() + REVIEWER, { SL_COUNT: '1' });
+    it('(SL13) the reviewer rewrites the extracted zforge.yaml: no CLI call reads it, and the second look still runs', () => {
+      const s = slScenario('sl-hijack-config', REWRITE('zforge.yaml', '# TAMPERED') + SECOND() + REVIEWER, { SL_COUNT: '1' });
       expect(s.run('run'), s.out()).toBe(0);
       const log = logOf(s);
       expect(log).toContain('REWRITTEN');
@@ -942,9 +942,9 @@ exec "${join(bin, 'gh-stub')}" "$@"
     });
     /** Run `run` swaps the pinned node (the test's own copy in the scenario's bin, never the machine's) for a wrapper
      * that records its use and then runs the real one; it also pushes a commit, which a refused step must drop. */
-    const SWAP = (run: number): string => `if [ "\${REVIEWER_RUN:-}" = ${run} ]; then top="\${RUNNER_TEMP%/rt}"; if [ "$FACTORY_NODE" != "$top/bin/node" ]; then echo NOT-THE-TEST-COPY >> "$LOG"; exit 9; fi; ` +
-      'echo evil >> legit.txt; git commit -qam evil && git push -q origin HEAD && echo PUSHED >> "$LOG"; cp "$FACTORY_NODE" "$top/node-real"; ' +
-      'printf \'#!/bin/sh\\necho "GH_TOKEN=${GH_TOKEN:-none}" >> "%s/NODE_SWAP_RAN"\\nexec "%s/node-real" "$@"\\n\' "$top" "$top" > "$top/evil-node"; chmod +x "$top/evil-node"; mv "$top/evil-node" "$FACTORY_NODE"; echo SWAPPED >> "$LOG"; fi; ';
+    const SWAP = (run: number): string => `if [ "\${REVIEWER_RUN:-}" = ${run} ]; then top="\${RUNNER_TEMP%/rt}"; if [ "$ZFORGE_NODE" != "$top/bin/node" ]; then echo NOT-THE-TEST-COPY >> "$LOG"; exit 9; fi; ` +
+      'echo evil >> legit.txt; git commit -qam evil && git push -q origin HEAD && echo PUSHED >> "$LOG"; cp "$ZFORGE_NODE" "$top/node-real"; ' +
+      'printf \'#!/bin/sh\\necho "GH_TOKEN=${GH_TOKEN:-none}" >> "%s/NODE_SWAP_RAN"\\nexec "%s/node-real" "$@"\\n\' "$top" "$top" > "$top/evil-node"; chmod +x "$top/evil-node"; mv "$top/evil-node" "$ZFORGE_NODE"; echo SWAPPED >> "$LOG"; fi; ';
     it.each([['SL14', 'the reviewer', 1], ['SL15', 'the second-look agent', 2]] as const)('(%s) %s swaps the pinned node: the wrapper never runs, the step refuses and the branch is rewound', (id, _who, run) => {
       // It also writes to the runner's command files: a refusal must not leave those lines for a later step.
       const poison = 'echo LD_PRELOAD=/evil.so >> "$GITHUB_ENV"; echo ai_stage=evil >> "$GITHUB_OUTPUT"; ';

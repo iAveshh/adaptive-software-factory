@@ -1,5 +1,5 @@
 /*
- * Factory status view: "Dense" — dark first, compact, numbers first.
+ * Zforge status view: "Dense" — dark first, compact, numbers first.
  * Host CSS variables (MCP Apps `--color-*`, `--font-*`) win when present; otherwise our own palette.
  * Status colours are always ours: green done, amber waiting on people (or a local run), blue agent working,
  * purple the AI reviewer working, orange a decision waiting on a person, red failed, grey not needed.

@@ -1,16 +1,16 @@
 /**
- * `factory ticket ...` (trusted, workflow only; a local run calls the same functions in src/github/ticket.ts):
+ * `zforge ticket ...` (trusted, workflow only; a local run calls the same functions in src/github/ticket.ts):
  * - `build --repo R --change <id> [--pr n] --out <file> [--snapshot-out <file>] [--env-out <file>] [--feature-out <file>
  *   --default-ref <commit> --default-branch <name>]`: the agent's ticket file (item 3), and for an issue its snapshot as
- *   JSON (with the parent of this repository, M8) and the lines FACTORY_TICKET_SIG, FACTORY_TICKET_AT and
- *   FACTORY_REQUESTERS for GITHUB_ENV (items 1 and 2). Item 5: factory-work/feature.md (the merged parts' evidence read
+ *   JSON (with the parent of this repository, M8) and the lines ZFORGE_TICKET_SIG, ZFORGE_TICKET_AT and
+ *   ZFORGE_REQUESTERS for GITHUB_ENV (items 1 and 2). Item 5: zforge-work/feature.md (the merged parts' evidence read
  *   from the default branch commit --default-ref), and for a blocked ticket or one with open parts the line
- *   FACTORY_TICKET_STOP=blocked|parts with its comment posted on the issue (once). The out file holds the header and a
+ *   ZFORGE_TICKET_STOP=blocked|parts with its comment posted on the issue (once). The out file holds the header and a
  *   fallback before any read, so a failed read never leaves the agent without one; reads that fail are warnings, never a
  *   failed step (a parent that cannot be read leaves the ticket unread: its signature needs it).
  * - `snapshot --change <id> --from <json> --sig <sha256>`: writes ticket.md from the snapshot JSON when its signature is
  *   its own title and body's and equals --sig (the value the ticket step put in GITHUB_ENV before any agent ran).
- * - `jira-id --change <id> --from <json> --sig <sha256> [--pr n]`: prints the factory's stop comment when `jira.projectKey`
+ * - `jira-id --change <id> --from <json> --sig <sha256> [--pr n]`: prints zforge's stop comment when `jira.projectKey`
  *   is set and the snapshot's title and description hold no id of that project (not for a Jira change); else nothing.
  * - `changed --change <id> --from <json> --sig <sha256> [--planned]`: prints the "ticket changed" comment (the snapshot
  *   must match --sig, as for `snapshot`).
@@ -84,11 +84,11 @@ export async function ticketBuild(argv: string[]): Promise<number> {
     try {
       const t = await readTicket(gh, n, warn);
       parts = t.parts;
-      const env: string[] = [`FACTORY_TICKET_SIG=${t.snapshot.sig}`, `FACTORY_TICKET_AT=${isoSeconds(t.snapshot.updatedAt)}`];
+      const env: string[] = [`ZFORGE_TICKET_SIG=${t.snapshot.sig}`, `ZFORGE_TICKET_AT=${isoSeconds(t.snapshot.updatedAt)}`];
       // C1: the parent could not be read (not signed); the loop stops only when the change's snapshot was signed with one.
-      if (t.parentUnread) env.push('FACTORY_TICKET_PARENT=unread');
+      if (t.parentUnread) env.push('ZFORGE_TICKET_PARENT=unread');
       try {
-        env.push(`FACTORY_REQUESTERS=${(await requesters(gh, t.parts.issue!)).join(' ')}`);
+        env.push(`ZFORGE_REQUESTERS=${(await requesters(gh, t.parts.issue!)).join(' ')}`);
       } catch {
         warn('the requester of the ticket could not be read; nobody is mentioned or assigned');
       }
@@ -98,7 +98,7 @@ export async function ticketBuild(argv: string[]): Promise<number> {
         const f = await featureContext(gh, { n, parent: t.parent, repo, defaultBranch, blob, parentUnread: t.parentUnread }).catch(() => null);
         // c5: a re-label of a still-blocked ticket is answered again (the marker names the label event).
         if (f !== null && f.stop?.kind === 'blocked') {
-          const added = await gh.labelEvents(n).then((ev) => ev.filter((e) => e.action === 'labeled' && e.label === 'factory').pop(), () => undefined);
+          const added = await gh.labelEvents(n).then((ev) => ev.filter((e) => e.action === 'labeled' && e.label === 'zforge').pop(), () => undefined);
           const key = added?.id !== undefined ? String(added.id) : added?.createdAt?.replace(/[^0-9TZ:.-]/g, '');
           f.stop.text = blockedStop(f.relations, key) ?? f.stop.text;
         }
@@ -106,7 +106,7 @@ export async function ticketBuild(argv: string[]): Promise<number> {
         else if (!f.relations.read) warn(`the sub-issues and dependencies of issue #${n} could not be read; the facts say so`);
         if (f !== null && f.feature !== null) writeFileSync(v['feature-out'], f.feature, { mode: 0o600 });
         if (f !== null && f.stop !== null) {
-          env.push(`FACTORY_TICKET_STOP=${f.stop.kind}`);
+          env.push(`ZFORGE_TICKET_STOP=${f.stop.kind}`);
           await postOnce({ issueComments: (x) => gh.issueComments(x), comment: async (x, b) => void (await gh.postComment(x, b)) }, n, f.stop.text)
             .catch(() => warn(`the ${f.stop!.kind} comment could not be posted on issue #${n}`));
         }
@@ -129,7 +129,7 @@ export async function ticketBuild(argv: string[]): Promise<number> {
   if (cfgJira !== null && isJiraChange(id, jiraKey)) {
     // A Jira ticket that cannot be read starts nothing: no agent runs on a change whose ticket is unknown.
     const stopLines = (reason: 'unmarked' | 'token' | 'unread'): void => {
-      if (typeof v['env-out'] === 'string') writeFileSync(v['env-out'], `FACTORY_TICKET_STOP=ticket\nFACTORY_JIRA_REASON=${reason}\n`, { mode: 0o600 });
+      if (typeof v['env-out'] === 'string') writeFileSync(v['env-out'], `ZFORGE_TICKET_STOP=ticket\nZFORGE_JIRA_REASON=${reason}\n`, { mode: 0o600 });
     };
     const unread = (why: string, reason: 'token' | 'unread' = 'unread'): void => {
       warn(`ticket ${id} could not be read: ${why}; the agent is not run`);
@@ -153,7 +153,7 @@ export async function ticketBuild(argv: string[]): Promise<number> {
           const starter = named !== null && (await isPerson(named).catch(() => false)) ? named : null;
           if (starter !== null) t.snapshot.startedBy = starter;
           const people = [...(starter === null ? [] : [starter]), ...t.requesters.filter((r) => r.toLowerCase() !== starter?.toLowerCase())].slice(0, PEOPLE_MAX);
-          const env: string[] = [`FACTORY_TICKET_SIG=${t.snapshot.sig}`, `FACTORY_TICKET_AT=${isoSeconds(t.snapshot.updatedAt)}`, `FACTORY_REQUESTERS=${people.join(' ')}`];
+          const env: string[] = [`ZFORGE_TICKET_SIG=${t.snapshot.sig}`, `ZFORGE_TICKET_AT=${isoSeconds(t.snapshot.updatedAt)}`, `ZFORGE_REQUESTERS=${people.join(' ')}`];
           const startedRun = typeof v['started-run'] === 'string' && /^[0-9]{1,20}$/.test(v['started-run']) ? v['started-run'] : undefined;
           let relStop = false;
           if (t.stop === null && typeof v['feature-out'] === 'string' && t.issue !== null) {
@@ -168,23 +168,23 @@ export async function ticketBuild(argv: string[]): Promise<number> {
             else if (rc.childrenUnread) warn(`the child tickets of ${id} could not be read; the facts say so and no parts stop is made`);
             const lines = f === null ? ['Relations: not read (the child tickets and links could not be read from Jira)']
               : [...relationLines(f.relations), ...(rc.childrenUnread ? ['Relations: not read (the child tickets could not be read from Jira; the blockers were)'] : [])];
-            if (lines.length > 0) env.push(`FACTORY_JIRA_RELATIONS=${encodeFacts(lines)}`);
+            if (lines.length > 0) env.push(`ZFORGE_JIRA_RELATIONS=${encodeFacts(lines)}`);
             if (f?.feature != null) writeFileSync(v['feature-out'], f.feature, { mode: 0o600 });
             if (f?.stop != null) {
               relStop = true;
-              env.push('FACTORY_TICKET_STOP=ticket', `FACTORY_JIRA_REASON=${f.stop.kind}`);
+              env.push('ZFORGE_TICKET_STOP=ticket', `ZFORGE_JIRA_REASON=${f.stop.kind}`);
               await postJiraOnce(jira, id, f.stop.text).catch(() => warn(`the ${f.stop!.kind} comment could not be posted on ${id}`));
               process.stderr.write(`::notice::${f.stop.text.split('\n')[0]}\n`);
             }
           }
           if (t.stop !== null) {
-            env.push('FACTORY_TICKET_STOP=ticket', 'FACTORY_JIRA_REASON=sections');
+            env.push('ZFORGE_TICKET_STOP=ticket', 'ZFORGE_JIRA_REASON=sections');
             await postJiraOnce(jira, id, t.stop.text).catch(() => warn(`the stop comment could not be posted on ${id}`));
             process.stderr.write(`::notice::${t.stop.text}\n`);
           } else if (startedRun !== undefined && !relStop) {
-            // A Jira start (resolve set FACTORY_JIRA_START): said once per run on the ticket, by this step that holds the token.
+            // A Jira start (resolve set ZFORGE_JIRA_START): said once per run on the ticket, by this step that holds the token.
             const runUrl = `${serverUrl(process.env)}/${repo}/actions/runs/${v['started-run']}`;
-            await postJiraOnce(jira, id, `Factory started work on ${id} (run ${v['started-run']}).\n\nThe spec, plan and pull request follow on GitHub; notices come here.\nRun: ${runUrl}`)
+            await postJiraOnce(jira, id, `Zforge started work on ${id} (run ${v['started-run']}).\n\nThe spec, plan and pull request follow on GitHub; notices come here.\nRun: ${runUrl}`)
               .catch(() => warn(`the start notice could not be posted on ${id}`));
           }
           if (typeof v['snapshot-out'] === 'string') writeFileSync(v['snapshot-out'], JSON.stringify(t.snapshot), { mode: 0o600 });
@@ -197,7 +197,7 @@ export async function ticketBuild(argv: string[]): Promise<number> {
     }
   }
   // A change without an issue (or whose issue cannot be read): the pull request's title and author only, never its body
-  // (the factory builds the body from agent-written pr.md).
+  // (zforge builds the body from agent-written pr.md).
   if (parts === null && pr !== null) {
     try {
       const p = await gh.issueInfo(pr);
@@ -212,10 +212,10 @@ export async function ticketBuild(argv: string[]): Promise<number> {
   return 0;
 }
 
-/** A merged change's evidence file from the default branch commit `ref` (factory-evidence/<id>/<name>), or null. */
+/** A merged change's evidence file from the default branch commit `ref` (zforge-evidence/<id>/<name>), or null. */
 async function evidenceBlob(ref: string | null, id: string, name: string): Promise<string | null> {
   if (ref === null) return null;
-  const r = await spawnRunner('git', ['cat-file', 'blob', `${ref}:factory-evidence/${id}/${name}`]);
+  const r = await spawnRunner('git', ['cat-file', 'blob', `${ref}:zforge-evidence/${id}/${name}`]);
   return r.exitCode === 0 ? r.stdout.slice(0, 1 << 20) : null;
 }
 
@@ -253,9 +253,9 @@ export async function ticketJiraId(argv: string[]): Promise<number> {
     return 0;
   }
   if (hasJiraId(`${s.title}\n${s.body}`, key)) return 0;
-  // Factory text and the configured key only: nothing of the ticket goes into the comment.
-  const again = typeof v['pr'] === 'string' && v['pr'] !== '' ? 'comment /factory on this pull request' : 'remove the label factory from the issue and add it again';
-  process.stdout.write(`Factory stopped: this project needs a Jira id on every ticket, and this one has none. Add \`${key}-<number>\` to the text of the issue, then ${again}. The agent was not run.\n`);
+  // Zforge text and the configured key only: nothing of the ticket goes into the comment.
+  const again = typeof v['pr'] === 'string' && v['pr'] !== '' ? 'comment /zforge on this pull request' : 'remove the label zforge from the issue and add it again';
+  process.stdout.write(`Zforge stopped: this project needs a Jira id on every ticket, and this one has none. Add \`${key}-<number>\` to the text of the issue, then ${again}. The agent was not run.\n`);
   return 0;
 }
 
@@ -285,9 +285,9 @@ export async function ticketGuard(argv: string[]): Promise<number> {
   if (!/^[A-Za-z0-9._/-]{1,200}$/.test(defaultBranch)) throw new UsageError('invalid --default-branch');
   let prs: Awaited<ReturnType<GhCliClient['pullsByHead']>> = [];
   try {
-    prs = await client(repo).pullsByHead(`factory/issue-${n}`);
+    prs = await client(repo).pullsByHead(`zforge/issue-${n}`);
   } catch {
-    warn(`the pull requests of factory/issue-${n} could not be read; the re-label check uses the default branch only`);
+    warn(`the pull requests of zforge/issue-${n} could not be read; the re-label check uses the default branch only`);
   }
   const stop = deliveredStop({ issue: n, repo, defaultBranch, evidenceOnDefault: ev === 'yes', prs });
   if (stop === null) {
@@ -316,7 +316,7 @@ export async function ticketStarter(argv: string[]): Promise<number> {
 }
 
 /**
- * `factory gate --kind <kind> --repo R --pr n [--requesters "a b"] [--at t] [--tier t] [--code c] [--stage s]
+ * `zforge gate --kind <kind> --repo R --pr n [--requesters "a b"] [--at t] [--tier t] [--code c] [--stage s]
  * [--facts json] [--id id] [--config f] [--from json --sig s --record file [--planned]] [--doc file]`: posts the gate comment (see
  * src/github/gate.ts) unless it is already there. Best effort: any failure is a warning and exit 0, like the shell's
  * comments were.
@@ -344,7 +344,7 @@ export async function gateCmd(argv: string[]): Promise<number> {
     // The checks are read again here, so the comment says what is true now; green on this read posts nothing.
     const cfg = config(v);
     const commits = (str('commits') ?? '').split(',').map((x) => x.trim()).filter(Boolean);
-    const refs = commits.map((x) => ({ sha: x.slice(0, 40), ...(x.endsWith(':f') ? { factory: true } : {}) }));
+    const refs = commits.map((x) => ({ sha: x.slice(0, 40), ...(x.endsWith(':f') ? { zforge: true } : {}) }));
     const rounds = Number(str('rounds') ?? '0');
     if (!Number.isInteger(rounds) || rounds < 0 || rounds > 99) throw new UsageError('--rounds must be a whole number from 0 to 99');
     if (commits.length > 50 || commits.some((x) => !/^[0-9a-f]{40}(:f)?$/.test(x))) throw new UsageError('--commits must be up to 50 comma-separated 40-hex commit SHAs');

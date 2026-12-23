@@ -17,14 +17,14 @@ export async function deployGateCmd(argv: string[]): Promise<number> {
   if (v['environment'] !== name) {
     const m =
       `the deploy job does not run in the configured environment "${name}" (it runs in ` +
-      `${JSON.stringify(v['environment'] ?? '')}); re-run the factory install and commit the workflow`;
+      `${JSON.stringify(v['environment'] ?? '')}); re-run zforge install and commit the workflow`;
     throw new Blocked(m, [m]);
   }
   if (cfg.deploy.approval === 'label') {
     process.stdout.write('ok: the deploy is approved by label\n');
     return 0;
   }
-  const wayOut = 'add required reviewers to it, or set deploy.approval: label in factory.yaml';
+  const wayOut = 'add required reviewers to it, or set deploy.approval: label in zforge.yaml';
   let gated: boolean;
   try {
     gated = await ghClient(v).environmentHasReviewers(name);

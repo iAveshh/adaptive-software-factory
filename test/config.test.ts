@@ -5,10 +5,10 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse, stringify } from 'yaml';
 import { loadConfig, ConfigError } from '../src/config/load.js';
-import { factoryConfigSchema, hasCiAgent, LOCAL_HARNESS_IDS } from '../src/config/schema.js';
+import { zforgeConfigSchema, hasCiAgent, LOCAL_HARNESS_IDS } from '../src/config/schema.js';
 import { IMPLEMENTED_HARNESSES } from '../src/harness/index.js';
 
-const FIXTURE = fileURLToPath(new URL('./fixtures/factory.valid.yaml', import.meta.url));
+const FIXTURE = fileURLToPath(new URL('./fixtures/zforge.valid.yaml', import.meta.url));
 
 type Obj = Record<string, unknown>;
 const sub = (o: Obj, k: string): Obj => o[k] as Obj;
@@ -17,7 +17,7 @@ const first = (o: Obj, k: string): Obj => (o[k] as Obj[])[0]!;
 function writeVariant(mutate: (o: Obj) => void): string {
   const obj = parse(readFileSync(FIXTURE, 'utf8')) as Obj;
   mutate(obj);
-  const p = join(mkdtempSync(join(tmpdir(), 'cfg-')), 'factory.yaml');
+  const p = join(mkdtempSync(join(tmpdir(), 'cfg-')), 'zforge.yaml');
   writeFileSync(p, stringify(obj));
   return p;
 }
@@ -103,7 +103,7 @@ const base = {
   codeHost: { kind: 'github', defaultBranch: 'main' },
   deploy: { adapter: 'command', command: 'echo', environment: 'staging' },
 };
-const parseCfg = (o: Obj) => factoryConfigSchema.safeParse({ ...base, ...o });
+const parseCfg = (o: Obj) => zforgeConfigSchema.safeParse({ ...base, ...o });
 const errors = (o: Obj): string => {
   const r = parseCfg(o);
   return r.success ? '' : r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('\n');
@@ -118,17 +118,17 @@ describe('agents and sign-in options', () => {
     [{ harness: 'copilot', harnessVersion: '1.2.3' }, { harness: 'copilot', auth: 'copilot-licence', version: '1.2.3' }],
     [{ harness: 'cursor' }, { harness: 'cursor', auth: 'anthropic-key' }],
   ])('normalises the legacy keys %j', (input, entry) => {
-    const c = factoryConfigSchema.parse({ ...base, ...input });
+    const c = zforgeConfigSchema.parse({ ...base, ...input });
     expect(c.agents).toStrictEqual([entry]);
     expect(c.harness).toBe(entry.harness);
     expect(c.harnessVersion).toBe((input as Obj).harnessVersion);
   });
 
   it('populates harness and harnessVersion from agents[0]', () => {
-    const c = factoryConfigSchema.parse({ ...base, ...agent({ harness: 'claude-code', auth: 'claude-licence' }) });
+    const c = zforgeConfigSchema.parse({ ...base, ...agent({ harness: 'claude-code', auth: 'claude-licence' }) });
     expect(c.harness).toBe('claude-code');
     expect(c.harnessVersion).toBeUndefined();
-    const d = factoryConfigSchema.parse({ ...base, ...agent({ harness: 'copilot', auth: 'copilot-org', version: '1.2.3' }) });
+    const d = zforgeConfigSchema.parse({ ...base, ...agent({ harness: 'copilot', auth: 'copilot-org', version: '1.2.3' }) });
     expect(d.harness).toBe('copilot');
     expect(d.harnessVersion).toBe('1.2.3');
   });
@@ -244,7 +244,7 @@ describe('OpenCode support was removed (2026-12-16)', () => {
 });
 
 describe('localHarnesses, and agents may be empty', () => {
-  const parse = (o: Obj) => factoryConfigSchema.parse({ ...base, ...o });
+  const parse = (o: Obj) => zforgeConfigSchema.parse({ ...base, ...o });
   it('accepts agents: [] with localHarnesses', () => {
     const c = parse({ agents: [], localHarnesses: ['claude-code'] });
     expect(c.harness).toBe('claude-code');
@@ -295,7 +295,7 @@ describe('jira config', () => {
   });
 
   const jira = (j: Obj) => () => loadConfig(writeVariant((o) => { o.jira = j; }));
-  const tickets = { projectKey: 'ABC', tickets: true, email: 'factory@acme.example', site: 'acme.atlassian.net' };
+  const tickets = { projectKey: 'ABC', tickets: true, email: 'zforge@acme.example', site: 'acme.atlassian.net' };
 
   it('accepts Jira tickets on a site or a cloud id, with people and a link type', () => {
     expect(jira(tickets)().jira).toEqual(tickets);
@@ -351,7 +351,7 @@ describe('aiReview config', () => {
   describe('the default when aiReview.enabled is absent', () => {
     const cc = { harness: 'claude-code', auth: 'anthropic-key' };
     const cp = { harness: 'copilot', auth: 'copilot-licence', version: '1.2.3' };
-    const enabled = (o: Obj): boolean => factoryConfigSchema.parse({ ...base, ...o }).aiReview.enabled;
+    const enabled = (o: Obj): boolean => zforgeConfigSchema.parse({ ...base, ...o }).aiReview.enabled;
     it.each([
       ['a claude-code CI agent', { agents: [cc] }, true],
       ['the legacy harness: claude-code', { harness: 'claude-code' }, true],
@@ -377,7 +377,7 @@ describe('aiReview config', () => {
       const { validateConfigProblems } = await import('../src/cli/stage.js');
       expect(enabled({ agents: [cc], aiReview: { enabled: false } })).toBe(false);
       expect(enabled({ agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } })).toBe(false);
-      const on = factoryConfigSchema.parse({ ...base, agents: [cp], aiReview: { enabled: true } });
+      const on = zforgeConfigSchema.parse({ ...base, agents: [cp], aiReview: { enabled: true } });
       expect(on.aiReview.enabled).toBe(true);
       expect(validateConfigProblems(on).join()).toMatch(/aiReview.enabled: .*; copilot cannot/);
     });
@@ -385,7 +385,7 @@ describe('aiReview config', () => {
     it('a copilot config without the key passes validate-config', async () => {
       const { validateConfigProblems } = await import('../src/cli/stage.js');
       for (const o of [{ agents: [cp] }, { harness: 'copilot', harnessVersion: '1.2.3' }, { agents: [], localHarnesses: ['copilot'] }, { agents: [cc], localHarnesses: ['copilot'] }]) {
-        expect(validateConfigProblems(factoryConfigSchema.parse({ ...base, ...o })), JSON.stringify(o)).toEqual([]);
+        expect(validateConfigProblems(zforgeConfigSchema.parse({ ...base, ...o })), JSON.stringify(o)).toEqual([]);
       }
     });
   });
@@ -434,7 +434,7 @@ describe('aiReview config', () => {
   });
 
   it('a config without environments parses to an object without that key', () => {
-    const parsed = factoryConfigSchema.parse(parse(readFileSync(FIXTURE, 'utf8')));
+    const parsed = zforgeConfigSchema.parse(parse(readFileSync(FIXTURE, 'utf8')));
     expect('environments' in parsed).toBe(false);
   });
 });
@@ -490,7 +490,7 @@ describe('stack.tools', () => {
   const parseTools = (tools: unknown) => {
     const o = parse(readFileSync(FIXTURE, 'utf8')) as Obj;
     sub(o, 'stack')['tools'] = tools;
-    return factoryConfigSchema.safeParse(o);
+    return zforgeConfigSchema.safeParse(o);
   };
   const messages = (tools: unknown): string[] => {
     const r = parseTools(tools);
@@ -501,7 +501,7 @@ describe('stack.tools', () => {
     const tools = { node: '22.x', python: '3.12', java: '21', go: '1.24.2', dotnet: '9.0.x' };
     const r = parseTools(tools);
     expect(r.success && r.data.stack.tools).toEqual(tools);
-    const plain = factoryConfigSchema.parse(parse(readFileSync(FIXTURE, 'utf8')));
+    const plain = zforgeConfigSchema.parse(parse(readFileSync(FIXTURE, 'utf8')));
     expect('tools' in plain.stack).toBe(false);
   });
   it('refuses a version written without quotes (YAML reads 3.10 as the number 3.1)', () => {
@@ -514,8 +514,8 @@ describe('stack.tools', () => {
       expect(messages({ python: v }).join(), JSON.stringify(v)).toContain('must be a version such as "3.12"');
     }
   });
-  it('refuses a node older than the factory needs', () => {
-    expect(messages({ node: '20' })).toEqual(["stack.tools.node: the factory's own tools need Node 22 or later"]);
+  it('refuses a node older than zforge needs', () => {
+    expect(messages({ node: '20' })).toEqual(["stack.tools.node: zforge's own tools need Node 22 or later"]);
     expect(messages({ node: '18.x' }).join()).toContain('Node 22 or later');
     expect(messages({ node: '22' })).toEqual([]);
     expect(messages({ node: '24.1.0' })).toEqual([]);

@@ -87,19 +87,19 @@ function worstOnCommit(reports: readonly CheckReport[], app: number | undefined,
   return cands.reduce<CheckReport | undefined>((w, r) => worse(r, w), undefined);
 }
 
-/** A commit of the change's code. `factory`: the factory made it (a `Factory-*` trailer in its message). */
-export interface CiCommit { sha: string; factory?: boolean | undefined }
+/** A commit of the change's code. `zforge`: zforge made it (a `Zforge-*` trailer in its message). */
+export interface CiCommit { sha: string; zforge?: boolean | undefined }
 
-/** A commit and its reports. `factory`: the factory made the commit (a `Factory-*` trailer in its message). */
+/** A commit and its reports. `zforge`: zforge made the commit (a `Zforge-*` trailer in its message). */
 export interface CiCommitReports extends CiCommit { reports: readonly CheckReport[] }
 
 /**
  * `commits` newest first (all with the same code). Per required name the newest commit that has a report for it decides,
- * with one rule: a failure is cleared only by a later report on a commit without the factory's marker. In local mode the
- * factory's own claim and evidence commits are pushed with the member's credentials and start the client's CI, so their
+ * with one rule: a failure is cleared only by a later report on a commit without zforge's marker. In local mode the
+ * zforge's own claim and evidence commits are pushed with the member's credentials and start the client's CI, so their
  * green run says nothing new about the code. A commit without the marker (a person's, also an empty one) clears a failure
  * as before. The marker is read from the commit message, so a commit the builder agent pushes itself, with no trailer, counts
- * as ordinary. A factory commit's own failure counts, and its pass or pending report counts only when no older commit has a report.
+ * as ordinary. A zforge commit's own failure counts, and its pass or pending report counts only when no older commit has a report.
  * A skip (nothing ran) never clears an older failure of the check itself, on any commit: it counts only when no older commit
  * has a report. The one exception: a failure that only came from a skip ('skipped after a failure') is cleared by a clean
  * skip (nothing failed or running in its suite) on a newer commit without the marker.
@@ -119,11 +119,11 @@ export function ciReport(required: readonly RequiredCheck[] | null, commits: rea
       if (w === undefined) continue;
       if (w.conclusion === 'skipped') {
         skip ??= make(c, w);
-        cleanSkip ||= c.factory !== true;
+        cleanSkip ||= c.zforge !== true;
         continue;
       }
       if (w.conclusion === SKIPPED_AFTER_FAILURE && cleanSkip) continue;
-      if (c.factory === true && w.result !== 'fail') {
+      if (c.zforge === true && w.result !== 'fail') {
         weak ??= make(c, w);
         continue;
       }

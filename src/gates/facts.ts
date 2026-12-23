@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import type { FactoryConfig, Tier } from '../config/schema.js';
+import type { ZforgeConfig, Tier } from '../config/schema.js';
 import { checkDocument, docOpts } from '../evidence/document.js';
 import { folderDocStandard, type EvidenceFolder } from '../evidence/folder.js';
 import { verifyEvidence } from '../evidence/verify.js';
@@ -44,8 +44,8 @@ export interface FactsInput {
   folder: EvidenceFolder;
   /** The effective tier (already raised over meta.json's). */
   tier: Tier;
-  config: FactoryConfig;
-  /** Trusted: the newest Factory-Verified-Code trailer equals the CODE SIG of the tip. */
+  config: ZforgeConfig;
+  /** Trusted: the newest Zforge-Verified-Code trailer equals the CODE SIG of the tip. */
   codeVerified: boolean;
   specUpdatedAt?: string | undefined;
   planUpdatedAt?: string | undefined;
@@ -56,14 +56,14 @@ export interface FactsInput {
   review?: { gh: GithubClient; pr: number; currentCommits: ReadonlySet<string>; reviews?: Review[] | undefined } | undefined;
   /** Trusted: the CODE SIG of the tip (the AI review records must be bound to it). */
   code?: string | undefined;
-  /** Trusted: the live ticket differs from the snapshot taken at the spec (Factory-Ticket-Sig); the issue's updatedAt. */
+  /** Trusted: the live ticket differs from the snapshot taken at the spec (Zforge-Ticket-Sig); the issue's updatedAt. */
   ticketChangedAt?: string | undefined;
   /** The client's CI: the commits whose CODE SIG is the verified one (newest first), the fix rounds spent, and whether the wait ran. */
   ci?: { gh: ChecksClient; commits: readonly (string | CiCommit)[]; rounds: number; waited: boolean } | undefined;
 }
 
 /** The CI fact: absent with ci off; `unknown` (never green) without input, without a commit or when a read fails. */
-export async function ciFacts(config: FactoryConfig, input: FactsInput['ci']): Promise<CiFacts | undefined> {
+export async function ciFacts(config: ZforgeConfig, input: FactsInput['ci']): Promise<CiFacts | undefined> {
   if (!config.ci.enabled) return undefined;
   if (input === undefined || input.commits.length === 0) return { enabled: true, state: 'unknown', fixRounds: input?.rounds ?? 0, waited: input?.waited ?? false };
   const report = await readCi(input.gh, config, input.commits);
@@ -81,7 +81,7 @@ function jsonRecord(path: string): Record<string, unknown> | null {
 }
 
 /** The label a person adds to go on without the AI reviewer's green. */
-export const AI_REVIEW_OVERRIDE = 'factory:ai-review-override';
+export const AI_REVIEW_OVERRIDE = 'zforge:ai-review-override';
 
 const ms = (s: string | undefined): number => (s === undefined ? NaN : Date.parse(s));
 
@@ -99,7 +99,7 @@ async function overrideAdded(events: LabelEvent[], rec: ReviewRecord, isPerson: 
   return isPerson(last.actor);
 }
 
-/** The time of the newest `/factory` comment by a person with write access, or undefined. */
+/** The time of the newest `/zforge` comment by a person with write access, or undefined. */
 async function latestResume(comments: { login: string; at: string }[], isPerson: (login: string) => Promise<boolean>): Promise<string | undefined> {
   const newestFirst = comments.filter((c) => !Number.isNaN(ms(c.at))).sort((a, b) => ms(b.at) - ms(a.at));
   for (const c of newestFirst) if (await isPerson(c.login)) return c.at;
@@ -114,12 +114,12 @@ function aiReviewFacts(root: string, rec: ReviewRecord | null, code: string | un
 
 /**
  * The AI reviewer's facts from the latest record and its replies and decision answers, bound to the tip's CODE SIG
- * (`code`); labels and comments (override, resume) are left false for the caller. `resumeAt`: the newest `/factory` of
+ * (`code`); labels and comments (override, resume) are left false for the caller. `resumeAt`: the newest `/zforge` of
  * a person with write access; the no-progress pause ignores the rounds before it (a resumed review starts afresh).
  * After a dismissal `greenAt` is the later of the record's time, the newest `dismissed.at` and the `at` of the reply
  * of every low closed by a reply; the pause leaves the fingerprints of dismissed findings and of lows closed by a reply
  * out of the history (not rewritten), except one a still open finding also has.
- * `resumeBefore`: the newest such `/factory` not after the record; the rounds before it are already answered.
+ * `resumeBefore`: the newest such `/zforge` not after the record; the rounds before it are already answered.
  */
 export function aiReviewFactsOf(rec: ReviewRecord | null, replies: Replies, decisions: Decisions, code: string | undefined, resumeAt?: string, resumeBefore?: string): AiReviewFacts {
   const reviewedCode = rec !== null && code !== undefined && rec.codeSig === code;
@@ -158,8 +158,8 @@ export function aiReviewFactsOf(rec: ReviewRecord | null, replies: Replies, deci
   const stuck = (hs: typeof rec.history): boolean =>
     noProgress(dismissed.size === 0 ? hs : hs.map((h) => ({ ...h, open: h.open.filter((x) => !dismissed.has(x)), serious: h.serious.filter((x) => !dismissed.has(x)) })));
   out.paused = !rec.green && stuck(rounds);
-  // A /factory newer than the record empties the window above, so the pause it answers is read from the rounds since
-  // the last /factory before the record.
+  // A /zforge newer than the record empties the window above, so the pause it answers is read from the rounds since
+  // the last /zforge before the record.
   const unanswered = (): typeof rec.history => rec.history.filter((h) => resumeBefore === undefined || ms(h.at) > ms(resumeBefore));
   if (reviewedCode && !rec.green && startBlocked(rec) && (out.fixNoop || out.paused || (since > ms(rec.at) && stuck(unanswered())))) out.rerunReviewOnResume = true;
   return out;
@@ -179,7 +179,7 @@ export async function deriveFacts(o: FactsInput): Promise<RunFacts> {
     specDrafted: specDrafted(o.folder, jiraKey, o.config.jira?.tickets === true),
     planDrafted: nonBlank(p('plan.md')),
     built: nonBlank(p('test-output.txt')),
-    // codeVerified (workflow, trusted): the newest Factory-Verified-Code trailer on the remote branch equals the
+    // codeVerified (workflow, trusted): the newest Zforge-Verified-Code trailer on the remote branch equals the
     // CODE SIG of its tip, i.e. this exact code passed a trusted verify-stage test run. Evidence files alone never
     // suffice: without the flag, verified is false (fail closed).
     verified: verifyEvidence(o.folder, o.tier, requiredGates(o.config, o.tier), { exclude: ['deploy.json'], jiraKey, jiraTickets: o.config.jira?.tickets === true }).complete && o.codeVerified,
@@ -200,9 +200,9 @@ export async function deriveFacts(o: FactsInput): Promise<RunFacts> {
     const r = o.review;
     if (r !== undefined && rec !== null) {
       const isPerson = approverCheck((l) => r.gh.permission(l));
-      const comments = await r.gh.factoryComments(r.pr);
+      const comments = await r.gh.zforgeComments(r.pr);
       const resumeAt = await latestResume(comments, isPerson);
-      // Needed only when a newer /factory asks about a record with a start finding.
+      // Needed only when a newer /zforge asks about a record with a start finding.
       const resumeBefore = ms(resumeAt) > ms(rec.at) && startBlocked(rec) ? await latestResume(comments.filter((c) => ms(c.at) <= ms(rec.at)), isPerson) : undefined;
       ai = aiReviewFacts(o.folder.root, rec, o.code, resumeAt, resumeBefore);
       ai.overridden = ai.reviewedCode && (await overrideAdded(await r.gh.labelEvents(r.pr), rec, isPerson));

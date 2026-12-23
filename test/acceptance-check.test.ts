@@ -15,7 +15,7 @@ let cfgPath: string;
 const cfg = () => loadConfig(cfgPath);
 
 beforeAll(() => {
-  tmp = mkdtempSync(join(tmpdir(), 'factory-accept-'));
+  tmp = mkdtempSync(join(tmpdir(), 'zforge-accept-'));
   cfgPath = freshFixture(tmp);
 });
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
@@ -29,7 +29,7 @@ function complete(tier: Tier): string {
   const dir = join(tmp, `ev-${n++}`);
   mkdirSync(dir, { recursive: true });
   const w = (f: string, c: string) => writeFileSync(join(dir, f), c);
-  w('meta.json', JSON.stringify({ factoryVersion: '1', harness: 'claude-code', tier, gates: GATES[tier] }));
+  w('meta.json', JSON.stringify({ zforgeVersion: '1', harness: 'claude-code', tier, gates: GATES[tier] }));
   for (const f of ['spec.md', 'plan.md', 'test-output.txt', 'review.md']) w(f, 'content');
   w('cost.json', '{"costUsd":0.5}');
   w('test-result.json', '{"command":"npm test","exitCode":0,"durationMs":1,"at":"2026-12-09T00:00:00Z"}');
@@ -182,8 +182,8 @@ describe('checkAcceptance', () => {
 // ---------- end-to-end through the real bundle ----------
 let bundle: string;
 function cli(cwd: string, args: string[], input = '') {
-  // FACTORY_DEPLOY_ALLOWED: this test plays the deploy job's trusted step.
-  const r = spawnSync(process.execPath, [bundle, ...args], { cwd, encoding: 'utf8', input, env: { ...process.env, FACTORY_DEPLOY_ALLOWED: '1' } });
+  // ZFORGE_DEPLOY_ALLOWED: this test plays the deploy job's trusted step.
+  const r = spawnSync(process.execPath, [bundle, ...args], { cwd, encoding: 'utf8', input, env: { ...process.env, ZFORGE_DEPLOY_ALLOWED: '1' } });
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
 function accept(cwd: string, change: string) {
@@ -194,7 +194,7 @@ function accept(cwd: string, change: string) {
 describe('acceptance-check end to end (real CLI)', () => {
   let proj: string;
   beforeAll(() => {
-    bundle = join(tmp, 'factory.mjs');
+    bundle = join(tmp, 'zforge.mjs');
     const r = spawnSync(process.execPath, ['scripts/bundle.mjs', bundle], { encoding: 'utf8' });
     if (r.status !== 0) throw new Error(`bundle failed: ${r.stderr}`);
   }, 120_000);
@@ -203,15 +203,15 @@ describe('acceptance-check end to end (real CLI)', () => {
     proj = mkdtempSync(join(tmp, 'proj-'));
     freshFixture(proj);
     // deploy command: touch a marker file
-    const y = readFileSync(join(proj, 'factory.yaml'), 'utf8').replace('./scripts/deploy.sh', 'touch deployed.marker');
-    writeFileSync(join(proj, 'factory.yaml'), y);
+    const y = readFileSync(join(proj, 'zforge.yaml'), 'utf8').replace('./scripts/deploy.sh', 'touch deployed.marker');
+    writeFileSync(join(proj, 'zforge.yaml'), y);
     copyFileSync(resolve('test/fixtures/claude-run.json'), join(proj, 'run.json'));
     const ok = (a: string[], input = '') => { const r = cli(proj, a, input); expect(r.code, r.err + r.out).toBe(0); };
     ok(['evidence', 'init', '--change', id, '--tier', tier]);
     const wr = (name: string, c: string) => ok(['evidence', 'write', '--change', id, '--name', name], c);
     wr('spec.md', GOOD_SPEC); wr('pr.md', GOOD_PR); wr('test-output.txt', 'all pass'); wr('review.md', 'reviewed');
     // test-result.json is reserved (written only by the trusted run-tests): written directly here.
-    writeFileSync(join(proj, 'factory-evidence', id, 'test-result.json'), '{"command":"npm test","exitCode":0,"durationMs":1,"at":"2026-12-09T00:00:00Z"}');
+    writeFileSync(join(proj, 'zforge-evidence', id, 'test-result.json'), '{"command":"npm test","exitCode":0,"durationMs":1,"at":"2026-12-09T00:00:00Z"}');
     ok(['checkpoint', 'record', '--change', id, '--id', 'pre-design', '--source', 'advisor', '--summary', 'fine']);
     if (tier === 'medium') {
       wr('plan.md', '# plan'); wr('security.md', 'scan performed\n- no findings');
@@ -229,7 +229,7 @@ describe('acceptance-check end to end (real CLI)', () => {
 
   it('complete medium change passes, then each mutation fails', () => {
     const p = build('m1', 'medium');
-    const ev = (f: string) => join(p, 'factory-evidence', 'm1', f);
+    const ev = (f: string) => join(p, 'zforge-evidence', 'm1', f);
     expect(existsSync(join(p, 'deployed.marker'))).toBe(true);
     const good = accept(p, 'm1');
     expect(good.out, good.err).toContain('ACCEPTANCE: PASS');

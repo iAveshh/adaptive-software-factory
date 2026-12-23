@@ -182,7 +182,7 @@ case "${1:-}" in
     check_tools_path
     close_world_writable
     set_ptrace_scope
-    # The Claude Code CLI at the version the factory pins (src/harness/claude-code.ts, the same package as its ciSetup).
+    # The Claude Code CLI at the version zforge pins (src/harness/claude-code.ts, the same package as its ciSetup).
     version="$(grep -oE "CLAUDE_CODE_VERSION = '[0-9]+\.[0-9]+\.[0-9]+'" src/harness/claude-code.ts | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' || true)"
     [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 'could not read CLAUDE_CODE_VERSION from src/harness/claude-code.ts'
     install_node

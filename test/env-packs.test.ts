@@ -27,7 +27,7 @@ const write = (dir: string, files: Record<string, string>): void => {
     writeFileSync(join(dir, name), text);
   }
 };
-/** A client folder holding factory-packs/<id>/pack.yaml. */
+/** A client folder holding zforge-packs/<id>/pack.yaml. */
 const client = (id: string, yaml: string): { src: { catalogDir: string; clientDir: string }; dir: string } => {
   const root = tmp();
   write(root, { [`${id}/pack.yaml`]: yaml });
@@ -97,7 +97,7 @@ describe('packs', () => {
     expect(ls.inputs['services']).toMatchObject({ type: 'list', env: 'SERVICES' });
     const gcp = loadPack('core/packs/gcp-emulators');
     expect(gcp.units.map((u) => [u.name, u.start, u.when, u.ports])).toEqual([['pubsub', 'step', 'pubsub', [8085]], ['firestore', 'step', 'firestore', [8086]]]);
-    expect(gcp.units[0]!.command).toEqual(['gcloud', 'beta', 'emulators', 'pubsub', 'start', '--host-port=0.0.0.0:8085', '--project=factory-local']);
+    expect(gcp.units[0]!.command).toEqual(['gcloud', 'beta', 'emulators', 'pubsub', 'start', '--host-port=0.0.0.0:8085', '--project=zforge-local']);
   });
   it('the localstack README says, first, that it is the last free Community release', () => {
     const md = readFileSync('core/packs/localstack/README.md', 'utf8');

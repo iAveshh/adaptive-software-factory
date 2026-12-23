@@ -1,4 +1,4 @@
-// The GitHub changes of `factory setup`: listing them, the one question, and making them.
+// The GitHub changes of `zforge setup`: listing them, the one question, and making them.
 import type { OnTerminal } from '../../cli/runner.js';
 import { plain } from '../../cli/settings.js';
 import { make, type Change, type Look, type Made } from '../github-setup.js';
@@ -20,17 +20,17 @@ function showLeft(found: Look): void {
   }
 }
 
-/** Half a line on why, for a person who does not know the factory. */
+/** Half a line on why, for a person who does not know zforge. */
 function why(change: Change): string {
   const labels: Record<string, string> = {
-    'label factory': 'put it on an issue to start the factory',
-    'label factory:spec-approved': 'you add it to approve the spec: the written description of what will be built',
-    'label factory:plan-approved': 'you add it to approve the plan: how it will be built',
-    'label factory:deploy-approved': 'you add it to approve a deploy',
-    'label factory:local': "marks work built on a member's computer",
-    'label factory:ai-review-override': 'you add it to accept a change although the AI reviewer, a second agent, still objects',
+    'label zforge': 'put it on an issue to start zforge',
+    'label zforge:spec-approved': 'you add it to approve the spec: the written description of what will be built',
+    'label zforge:plan-approved': 'you add it to approve the plan: how it will be built',
+    'label zforge:deploy-approved': 'you add it to approve a deploy',
+    'label zforge:local': "marks work built on a member's computer",
+    'label zforge:ai-review-override': 'you add it to accept a change although the AI reviewer, a second agent, still objects',
   };
-  if (change.kind === 'actions') return '  (the factory opens its pull requests this way)';
+  if (change.kind === 'actions') return '  (zforge opens its pull requests this way)';
   if (change.kind === 'environment') return "  (GitHub holds the deploy's approval and secrets there)";
   return change.kind === 'label' && labels[change.what] !== undefined ? `  (${labels[change.what]!})` : '';
 }
@@ -57,7 +57,7 @@ export async function goAhead(x: Context, found: Look, forAdmin: string, pull: b
   say(`\nI will change these GitHub settings with your login. I only add:\n${listed(found.changes)}`);
   if (dry) return 'no';
   if (x.flags['yes-github'] === true) return 'make';
-  const question = pull ? "Make these changes and open the pull request with the factory's files? [y/N] " : 'Go ahead? [y/N] ';
+  const question = pull ? "Make these changes and open the pull request with zforge's files? [y/N] " : 'Go ahead? [y/N] ';
   const answer = await ask(x, question, '--yes-github to accept the GitHub changes listed above');
   return /^y(es)?$/i.test(answer) ? 'make' : 'no';
 }
@@ -82,7 +82,7 @@ export async function apply(x: Context, all: Change[]): Promise<Done> {
   }));
   const first = await make(changes.filter((c) => c.kind !== 'secret'), x.run, x.terminal);
   const done: Done = { ...nothingDone(), made: first.made, left: first.left, refused: first.refused, ...(first.failed === undefined ? {} : { failed: first.failed }) };
-  if (first.made.length > 0) say(`\nDone: ${first.made.map((c) => (c.kind === 'rule' ? `rule "factory: protect ${plain(x.p.defaultBranch)}"` : c.what)).join(', ')}.`);
+  if (first.made.length > 0) say(`\nDone: ${first.made.map((c) => (c.kind === 'rule' ? `rule "zforge: protect ${plain(x.p.defaultBranch)}"` : c.what)).join(', ')}.`);
   for (const note of first.notes) say(note);
   for (const r of first.refused) say(`\nNot allowed: ${r.change.what}\n  ${r.why}`);
   // gh cannot set a secret in an environment that was not made; the refusal says what to do.

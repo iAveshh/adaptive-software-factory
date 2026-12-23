@@ -1,4 +1,4 @@
-import type { FactoryConfig } from '../config/schema.js';
+import type { ZforgeConfig } from '../config/schema.js';
 
 /** Characters that make a stack command more than a plain command line; refused at render time. */
 const SHELL_META = /[;|&$`<>()*,\n\r]/;
@@ -8,7 +8,7 @@ const SHELL_META = /[;|&$`<>()*,\n\r]/;
  * plain command line: shell metacharacters are refused with a clear error, because an allow rule built from them
  * could admit arbitrary commands.
  */
-export function stackCommandPrefixes(config: FactoryConfig): string[] {
+export function stackCommandPrefixes(config: ZforgeConfig): string[] {
   const named: [string, string | undefined][] = [
     ['stack.testCommand', config.stack.testCommand],
     ['stack.buildCommand', config.stack.buildCommand],

@@ -1,6 +1,6 @@
 /**
- * `factory run <change-id>`: the next agent stage of one change on the member's own machine, with their own signed-in
- * harness CLI, in a throwaway worktree. The trusted parts stay here: the factory checkout must equal the default
+ * `zforge run <change-id>`: the next agent stage of one change on the member's own machine, with their own signed-in
+ * harness CLI, in a throwaway worktree. The trusted parts stay here: zforge checkout must equal the default
  * branch, the stage is computed from trusted facts (src/local/trusted-facts.ts), the agent may not push (its harness
  * denies it, and the remote branch is re-read before the push), protected paths are checked, and only this command
  * commits the evidence and pushes, as the member.
@@ -12,7 +12,7 @@ import { tmpdir as osTmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { ConfigError, parseConfig } from '../config/load.js';
-import { OPENCODE_REMOVED, type FactoryConfig, type Harness, type Tier } from '../config/schema.js';
+import { OPENCODE_REMOVED, type ZforgeConfig, type Harness, type Tier } from '../config/schema.js';
 import { stackCommandPrefixes } from '../ci/prefixes.js';
 import { requiredGates, type Stage } from '../gates/gates.js';
 import { WORKFLOW_BOT, type ChecksClient, type CommandRunner, type LocalGithubClient } from '../github/client.js';
@@ -74,7 +74,7 @@ export interface RunOptions {
   repo: string;
   /** A directory inside the member's checkout. */
   cwd: string;
-  /** The running factory CLI file: it must be the default branch's .factory/factory.mjs. */
+  /** The running zforge CLI file: it must be the default branch's .zforge/zforge.mjs. */
   selfPath: string;
   /** The member's environment (default process.env). GH_TOKEN and GITHUB_TOKEN never reach the harness. */
   env?: NodeJS.ProcessEnv;
@@ -107,37 +107,37 @@ export interface RunDeps {
 }
 
 export const SKILLS: Partial<Record<Stage, string>> = {
-  'draft-spec': 'factory-intake', 'draft-plan': 'factory-plan', build: 'factory-build', verify: 'factory-verify', 'ai-review': 'factory-review', 'ai-fix': 'factory-build',
+  'draft-spec': 'zforge-intake', 'draft-plan': 'zforge-plan', build: 'zforge-build', verify: 'zforge-verify', 'ai-review': 'zforge-review', 'ai-fix': 'zforge-build',
 };
 /**
  * The names of the local resources' variables, for the agent's prompt (as the workflow's prompt has them). Resolved from
  * the installed packs in the worktree; names only, never values. A config that does not resolve gives no note: the CI run
  * (and the install) refuse it with the reasons.
  */
-function localEnvNames(config: FactoryConfig, dir: string): string[] {
+function localEnvNames(config: ZforgeConfig, dir: string): string[] {
   const env = config.environments;
   if (!hasLocalResources(env) || env === undefined) return [];
   try {
-    const profile = env.profile === undefined ? null : loadProfile(join(dir, 'factory-packs', 'profiles', `${env.profile}.yaml`), env.profileSha256 ?? '');
-    return Object.keys(resolveEnvironments(env, { catalogDir: join(dir, '.factory', 'packs'), clientDir: join(dir, 'factory-packs') }, profile).vars).sort();
+    const profile = env.profile === undefined ? null : loadProfile(join(dir, 'zforge-packs', 'profiles', `${env.profile}.yaml`), env.profileSha256 ?? '');
+    return Object.keys(resolveEnvironments(env, { catalogDir: join(dir, '.zforge', 'packs'), clientDir: join(dir, 'zforge-packs') }, profile).vars).sort();
   } catch {
     return [];
   }
 }
 
 /** What a local AI review may never change (read-only for the reviewer run, as the workflow's guard_before). */
-const REVIEW_READ_ONLY = ['.factory', 'factory.yaml'];
+const REVIEW_READ_ONLY = ['.zforge', 'zforge.yaml'];
 
-const CI_WAIT = "It waits for your own CI's required checks. CI reads them: push an empty commit or comment /factory on the pull request when they have finished.";
-/** What each waiting stage waits on, as `factory run` prints it. */
+const CI_WAIT = "It waits for your own CI's required checks. CI reads them: push an empty commit or comment /zforge on the pull request when they have finished.";
+/** What each waiting stage waits on, as `zforge run` prints it. */
 export const WAITS_ON: Readonly<Record<string, string>> = {
-  'await-spec-approval': 'It waits for a person with write access to add the label factory:spec-approved.',
-  'await-plan-approval': 'It waits for a person with write access to add the label factory:plan-approved.',
-  'await-review': 'It waits for a configured reviewer to approve the pull request; then comment /factory.',
-  'await-deploy-approval': 'It waits for the deploy approval (a person with write access adds the label factory:deploy-approved).',
-  'await-decision': 'It waits for answers to the AI reviewer\'s decision questions on the pull request: a person with write access writes /decide <id> <answer> as a new comment; then comment /factory.',
-  'await-ai-review-help': 'The AI review is paused (no progress, or the reviewer\'s output was incomplete): a person with write access comments /factory to resume it, closes one finding with /dismiss <id> <reason>, or adds the label factory:ai-review-override.',
-  // The client's CI (ci.enabled). The CI fix round never reaches a local run: a failure waits here, and /factory fix runs the round.
+  'await-spec-approval': 'It waits for a person with write access to add the label zforge:spec-approved.',
+  'await-plan-approval': 'It waits for a person with write access to add the label zforge:plan-approved.',
+  'await-review': 'It waits for a configured reviewer to approve the pull request; then comment /zforge.',
+  'await-deploy-approval': 'It waits for the deploy approval (a person with write access adds the label zforge:deploy-approved).',
+  'await-decision': 'It waits for answers to the AI reviewer\'s decision questions on the pull request: a person with write access writes /decide <id> <answer> as a new comment; then comment /zforge.',
+  'await-ai-review-help': 'The AI review is paused (no progress, or the reviewer\'s output was incomplete): a person with write access comments /zforge to resume it, closes one finding with /dismiss <id> <reason>, or adds the label zforge:ai-review-override.',
+  // The client's CI (ci.enabled). The CI fix round never reaches a local run: a failure waits here, and /zforge fix runs the round.
   ci: CI_WAIT,
   'await-ci': CI_WAIT,
   deploy: 'It waits for CI to deploy it after the deploy approval.',
@@ -290,14 +290,14 @@ export function streamHandler(
  * The pull request's title and body (buildPrText) from the evidence and the code of the committed `tip` (as CI reads
  * the remote tip; never the worktree files), read with `git` (the hardened runner once the agent has run).
  */
-async function prText(git: Git, worktree: string, baseSha: string, tip: string, id: string, config: FactoryConfig, env: NodeJS.ProcessEnv, more: { relations?: string[]; runGit?: RunGit } = {}): Promise<{ title: string; body: string }> {
-  const numstat = await git(['diff', '--numstat', `${baseSha}...${tip}`, '--', '.', ':(exclude)factory-evidence']).catch(() => null);
+async function prText(git: Git, worktree: string, baseSha: string, tip: string, id: string, config: ZforgeConfig, env: NodeJS.ProcessEnv, more: { relations?: string[]; runGit?: RunGit } = {}): Promise<{ title: string; body: string }> {
+  const numstat = await git(['diff', '--numstat', `${baseSha}...${tip}`, '--', '.', ':(exclude)zforge-evidence']).catch(() => null);
   // The test-integrity line, as CI's pr-body. The member's git config applies here: no external diff, no textconv, and
   // the usual a/ b/ prefixes. --text, as in CI, so a binary-looking test file shows its lines. A patch as large as CI's
   // read limit is unknown, as in CI.
-  const patch = await git(['diff', '-M', '-U0', '--text', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', `${baseSha}...${tip}`, '--', '.', ':(exclude)factory-evidence']).catch(() => null);
+  const patch = await git(['diff', '-M', '-U0', '--text', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', `${baseSha}...${tip}`, '--', '.', ':(exclude)zforge-evidence']).catch(() => null);
   const files: Partial<Record<(typeof PR_SOURCES)[number], string | null>> = {};
-  for (const n of PR_SOURCES) files[n] = await git(['cat-file', 'blob', `${tip}:factory-evidence/${id}/${n}`]).catch(() => null);
+  for (const n of PR_SOURCES) files[n] = await git(['cat-file', 'blob', `${tip}:zforge-evidence/${id}/${n}`]).catch(() => null);
   // Item 8, as CI's pr-body: the base measured on the committed tip.
   let line: string | undefined;
   if (more.runGit !== undefined) {
@@ -305,13 +305,13 @@ async function prText(git: Git, worktree: string, baseSha: string, tip: string, 
     line = baseLine(/^[0-9a-f]{40}$/.test(t) ? await measure(more.runGit, t, baseSha, PROTECTED_PATHS).catch(() => null) : null, config.codeHost.defaultBranch);
   }
   return buildPrText({
-    id, evidenceDir: join(worktree, 'factory-evidence', id), numstat, config, secrets: secretValuesFrom(env), files,
+    id, evidenceDir: join(worktree, 'zforge-evidence', id), numstat, config, secrets: secretValuesFrom(env), files,
     integrity: testIntegrity(patch !== null && Buffer.byteLength(patch) < READ_MAX ? patch : null),
     ...(more.relations === undefined ? {} : { relations: more.relations }), ...(line === undefined ? {} : { baseLine: line }),
   });
 }
 
-/** A factory comment on an issue (REST, so it works on an issue as on a pull request), once per marker. */
+/** A zforge comment on an issue (REST, so it works on an issue as on a pull request), once per marker. */
 async function issueNotice(gh: RunDeps['gh'], n: number, text: string): Promise<void> {
   const post = gh.postComment;
   if (typeof post !== 'function') return;
@@ -319,7 +319,7 @@ async function issueNotice(gh: RunDeps['gh'], n: number, text: string): Promise<
 }
 
 /**
- * Item 8, as CI's branch_update: the default branch merged into factory/<id> before the agent (a pending /factory update,
+ * Item 8, as CI's branch_update: the default branch merged into zforge/<id> before the agent (a pending /zforge update,
  * or automatically: protected paths that differ, or a stage that drafts the plan, builds or verifies while behind), with
  * the same functions; the member pushes the merge as a fast-forward. Resolves to the merge commit, or null when nothing
  * was merged; conflicts and refusals stop the run (one comment each, as CI).
@@ -348,7 +348,7 @@ async function localUpdate(o: {
     f = await measure(o.rg, o.start, o.baseSha, PROTECTED_PATHS);
   } catch (e) {
     if (!(await mergeTreeAvailable(o.rg))) {
-      throw new Stop(`Git 2.38 or later is needed: factory run measures ${o.branch} against ${o.defaultBranch} with git merge-tree --write-tree (A10). Update Git and run again.`);
+      throw new Stop(`Git 2.38 or later is needed: zforge run measures ${o.branch} against ${o.defaultBranch} with git merge-tree --write-tree (A10). Update Git and run again.`);
     }
     if (o.command !== null) await say(failedUpdateComment({ changeId: o.id, defaultBranch: o.defaultBranch, id: o.command }));
     await answered();
@@ -358,7 +358,7 @@ async function localUpdate(o: {
   const reason = updateReason(f, o.stage, o.command !== null, o.auto);
   if (reason === null && !o.auto && f.protectedDiffer && f.behind > 0) {
     await say(autoOffComment({ changeId: o.id, defaultBranch: o.defaultBranch, tip: o.start, base: o.baseSha, pr: o.pr }));
-    throw new Stop(`the protected files on ${o.branch} differ from ${o.defaultBranch} and automatic updates are off (branchUpdate.auto: false); nothing was run. Comment /factory update on #${o.pr} and run again.`);
+    throw new Stop(`the protected files on ${o.branch} differ from ${o.defaultBranch} and automatic updates are off (branchUpdate.auto: false); nothing was run. Comment /zforge update on #${o.pr} and run again.`);
   }
   if (reason === null) {
     if (o.command !== null) await say(upToDateComment({ changeId: o.id, defaultBranch: o.defaultBranch, id: o.command }));
@@ -389,7 +389,7 @@ async function localUpdate(o: {
   return c;
 }
 
-/** Opens the change's pull request with `text` and labels it factory:local; resolves to its number. */
+/** Opens the change's pull request with `text` and labels it zforge:local; resolves to its number. */
 async function openPr(gh: LocalGithubClient, branch: string, base: string, id: string, text: { title: string; body: string }, repo: string): Promise<number> {
   let n: number;
   try {
@@ -398,19 +398,19 @@ async function openPr(gh: LocalGithubClient, branch: string, base: string, id: s
     throw new Stop(`the pull request of ${id} could not be opened: ${firstLine(e)}`);
   }
   try {
-    await gh.addLabel(n, 'factory:local');
+    await gh.addLabel(n, 'zforge:local');
   } catch (e) {
-    throw new Stop(`could not add the label factory:local to #${n}: ${firstLine(e)}. Create it once with: gh label create factory:local --repo ${repo}`);
+    throw new Stop(`could not add the label zforge:local to #${n}: ${firstLine(e)}. Create it once with: gh label create zforge:local --repo ${repo}`);
   }
   return n;
 }
 
 /**
- * The member's Playwright package for a local reviewer's browser checks (FACTORY_PLAYWRIGHT_DIR), when it exists outside
+ * The member's Playwright package for a local reviewer's browser checks (ZFORGE_PLAYWRIGHT_DIR), when it exists outside
  * every directory in `repos` (the repository's own Playwright is the branch's, which the reviewer must not run); else null.
  */
 function playwrightOutside(env: NodeJS.ProcessEnv, repos: string[]): string | null {
-  const dir = env['FACTORY_PLAYWRIGHT_DIR'];
+  const dir = env['ZFORGE_PLAYWRIGHT_DIR'];
   if (dir === undefined || dir === '') return null;
   let real: string;
   try {
@@ -459,9 +459,9 @@ async function remoteTip(git: Git, branch: string): Promise<string | null> {
  */
 async function onTopOfBaseline(gitWith: (extra: NodeJS.ProcessEnv) => Git, tmp: string, branch: string, id: string, from: string, to: string): Promise<boolean> {
   const git = gitWith({});
-  const record = `factory-evidence/${id}/baseline.json`;
+  const record = `zforge-evidence/${id}/baseline.json`;
   const lines = async (args: string[]): Promise<string[]> => (await git(args)).split('\n').filter(Boolean);
-  const dir = mkdtempSync(join(tmp, 'factory-idx-'));
+  const dir = mkdtempSync(join(tmp, 'zforge-idx-'));
   try {
     await git(['fetch', '--quiet', '--no-tags', '--no-recurse-submodules', 'origin', `refs/heads/${branch}`]);
     if ((await git(['rev-parse', 'FETCH_HEAD'])).trim() !== to) return false;
@@ -471,7 +471,7 @@ async function onTopOfBaseline(gitWith: (extra: NodeJS.ProcessEnv) => Git, tmp: 
     for (const c of theirs) {
       const [parents, subject] = (await git(['log', '-1', '--format=%P%n%s', c])).split('\n');
       const files = (await git(['diff-tree', '--no-commit-id', '--name-only', '-r', '--no-renames', '-z', c])).split('\0').filter(Boolean);
-      if (parents !== parent || subject !== `factory: evidence for ${id} (baseline)` || files.length !== 1 || files[0] !== record) return false;
+      if (parents !== parent || subject !== `zforge: evidence for ${id} (baseline)` || files.length !== 1 || files[0] !== record) return false;
       parent = c;
     }
     if (theirs.length === 0 || parent !== to) return false;
@@ -505,10 +505,10 @@ async function onTopOfBaseline(gitWith: (extra: NodeJS.ProcessEnv) => Git, tmp: 
 }
 
 /** What comes after a pushed stage: its human gate, or another run. */
-export function nextStep(stage: Stage, config: FactoryConfig, tier: Tier): string {
+export function nextStep(stage: Stage, config: ZforgeConfig, tier: Tier): string {
   const gates = requiredGates(config, tier);
-  if (stage === 'draft-spec' && gates.includes('spec')) return 'spec approval (a person with write access adds the label factory:spec-approved)';
-  if (stage === 'draft-plan' && gates.includes('plan')) return 'plan approval (a person with write access adds the label factory:plan-approved)';
+  if (stage === 'draft-spec' && gates.includes('spec')) return 'spec approval (a person with write access adds the label zforge:spec-approved)';
+  if (stage === 'draft-plan' && gates.includes('plan')) return 'plan approval (a person with write access adds the label zforge:plan-approved)';
   if (stage === 'verify' && config.aiReview.enabled) return 'the AI review (run again; it runs the reviewer)';
   if (stage === 'ai-review' || stage === 'ai-fix') return 'CI records and posts the review; run again when it asks';
   if (stage === 'verify' && tier === 'high') return 'the review (a configured reviewer approves the pull request)';
@@ -516,7 +516,7 @@ export function nextStep(stage: Stage, config: FactoryConfig, tier: Tier): strin
   return 'run again';
 }
 
-/** The stages a member runs locally and CI then checks (local_stage), and what `factory run` says while CI has one to check. */
+/** The stages a member runs locally and CI then checks (local_stage), and what `zforge run` says while CI has one to check. */
 type LocalStage = 'build' | 'verify' | 'ai-review' | 'ai-fix';
 const WAITING: Record<LocalStage, string> = {
   build: 'Waiting for CI to test', verify: 'Waiting for CI to verify', 'ai-review': 'Waiting for CI to record and post the AI review of',
@@ -525,8 +525,8 @@ const WAITING: Record<LocalStage, string> = {
 
 /**
  * The local run CI has yet to check, mirroring the workflow's local_pushed and local_stage: the newest evidence commit
- * on `start` (subject "factory: evidence for ", topological order) when it is a local run's commit (a Factory-Local-Run
- * line, no Factory-Verified-Code line: every CI persist commit carries one) of build, verify, ai-review or ai-fix that
+ * on `start` (subject "zforge: evidence for ", topological order) when it is a local run's commit (a Zforge-Local-Run
+ * line, no Zforge-Verified-Code line: every CI persist commit carries one) of build, verify, ai-review or ai-fix that
  * CI would accept. CI accepts a local build only when the branch has code since the default branch (branch_has_code),
  * and a local verify or ai-review only when the tip's CODE SIG is that commit's; otherwise it posts "ready for a local
  * run" and persists nothing, so waiting would never end. A local ai-fix is pending only when CI's handling of it
@@ -535,25 +535,25 @@ const WAITING: Record<LocalStage, string> = {
  * computes: CI accepts no local commit of another stage either.
  */
 export async function pendingLocalRun(git: Git, start: string, baseSha: string, changeId: string): Promise<LocalStage | null> {
-  const PREFIX = 'factory: evidence for ';
+  const PREFIX = 'zforge: evidence for ';
   // The ticket's records ("(ticket...)") are no stage: they must not hide a member's run (N2, as local_pushed).
   const line = (await git(['log', '--topo-order', '--format=%H %s', start, '--not', baseSha])).split('\n').find((l) => l.slice(41).startsWith(PREFIX) && !l.slice(41).startsWith(`${PREFIX}${changeId} (ticket`));
   if (line === undefined) return null;
   const commit = line.slice(0, 40);
   const body = await git(['log', '-1', '--format=%B', commit]);
-  if (!/^Factory-Local-Run: /m.test(body) || /^Factory-Verified-Code/m.test(body)) return null;
-  const m = /^factory: evidence for (\S+) \((build|verify|ai-review|ai-fix)\)$/.exec(line.slice(41));
+  if (!/^Zforge-Local-Run: /m.test(body) || /^Zforge-Verified-Code/m.test(body)) return null;
+  const m = /^zforge: evidence for (\S+) \((build|verify|ai-review|ai-fix)\)$/.exec(line.slice(41));
   if (m === null || m[1] !== changeId) return null;
   const stage = m[2] as LocalStage;
   // As local_stage: a review or fix commit made by the workflow bot is never a member's local run.
   if ((stage === 'ai-review' || stage === 'ai-fix') && (await git(['log', '-1', '--format=%an%n%ae%n%cn%n%ce', commit])).includes(WORKFLOW_BOT)) return null;
   if (stage === 'ai-fix') {
-    for (const n of [REPLIES_INPUT, FIX_EMPTY]) if ((await git(['ls-tree', '--name-only', commit, '--', `factory-evidence/${changeId}/${n}`])).trim() !== '') return 'ai-fix';
+    for (const n of [REPLIES_INPUT, FIX_EMPTY]) if ((await git(['ls-tree', '--name-only', commit, '--', `zforge-evidence/${changeId}/${n}`])).trim() !== '') return 'ai-fix';
     return (await verifiedAt(git, commit, changeId, baseSha)).verified ? null : 'ai-fix';
   }
   if (stage === 'build') {
     // As branch_has_code: anything that cannot be compared counts as no code.
-    const code = await git(['diff', '--name-only', `${baseSha}...${start}`, '--', '.', ':(exclude)factory-evidence']).catch(() => '');
+    const code = await git(['diff', '--name-only', `${baseSha}...${start}`, '--', '.', ':(exclude)zforge-evidence']).catch(() => '');
     return code.trim() !== '' ? 'build' : null;
   }
   try {
@@ -570,7 +570,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
   const err = d.err ?? ((l: string) => process.stderr.write(l + '\n'));
   const now = d.now ?? (() => new Date());
   const id = o.changeId;
-  const branch = `factory/${id}`;
+  const branch = `zforge/${id}`;
   let worktree: string | null = null;
   let keepWorktree = false;
   let progress: ReturnType<typeof createProgressWriter> | null = null;
@@ -578,7 +578,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
   let snap: GitSnapshot | null = null;
   let unlock: (() => void) | null = null;
   let runTmp = '';
-  // B1: a /factory command this run claimed, and whether it was answered (a claimed command that fails says so once).
+  // B1: a /zforge command this run claimed, and whether it was answered (a claimed command that fails says so once).
   let claim: { pr: number; kind: CommandNoteKind; id: number } | null = null;
   let claimDone = false;
   try {
@@ -586,16 +586,16 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     git = gitIn(top);
     const g = git;
 
-    // 1. The default branch, from the factory.yaml that step 2 proves equal to the default branch's.
+    // 1. The default branch, from the zforge.yaml that step 2 proves equal to the default branch's.
     await g(['fetch', '--quiet', 'origin']);
     let defaultBranch: unknown;
     try {
-      defaultBranch = (parseYaml(readFileSync(join(top, 'factory.yaml'), 'utf8')) as { codeHost?: { defaultBranch?: unknown } } | null)?.codeHost?.defaultBranch;
+      defaultBranch = (parseYaml(readFileSync(join(top, 'zforge.yaml'), 'utf8')) as { codeHost?: { defaultBranch?: unknown } } | null)?.codeHost?.defaultBranch;
     } catch {
       defaultBranch = undefined;
     }
     if (typeof defaultBranch !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(defaultBranch) || defaultBranch.includes('..')) {
-      throw new Stop('factory.yaml in this checkout names no valid codeHost.defaultBranch');
+      throw new Stop('zforge.yaml in this checkout names no valid codeHost.defaultBranch');
     }
     // The checkout does not choose what is trusted: a pushed branch could name itself.
     let real: string;
@@ -605,7 +605,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       throw new Stop(`could not read the default branch of ${o.repo} from GitHub (${firstLine(e)}); nothing was run`);
     }
     if (real !== defaultBranch) {
-      throw new Stop(`factory.yaml in this checkout names ${defaultBranch} as codeHost.defaultBranch, but the default branch of ${o.repo} on GitHub is ${cleanLine(real)}: check out ${cleanLine(real)}, update it and run again`);
+      throw new Stop(`zforge.yaml in this checkout names ${defaultBranch} as codeHost.defaultBranch, but the default branch of ${o.repo} on GitHub is ${cleanLine(real)}: check out ${cleanLine(real)}, update it and run again`);
     }
     const base = `origin/${defaultBranch}`;
     let baseSha: string;
@@ -617,27 +617,27 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     }
 
     // 2. Trusted CLI and config: byte-equal to the default branch's.
-    const outdated = new Stop(`update your checkout: the factory on ${defaultBranch} changed`);
+    const outdated = new Stop(`update your checkout: zforge on ${defaultBranch} changed`);
     const blob = async (rev: string): Promise<string> => (await g(['rev-parse', '--verify', '-q', rev])).trim();
     let same: boolean;
     try {
       const [cliBase, cliHere, yamlBase, yamlHere] = [
-        await blob(`${baseSha}:.factory/factory.mjs`),
+        await blob(`${baseSha}:.zforge/zforge.mjs`),
         (await g(['hash-object', '--no-filters', '--', o.selfPath])).trim(),
-        await blob(`${baseSha}:factory.yaml`),
-        (await g(['hash-object', '--no-filters', '--', join(top, 'factory.yaml')])).trim(),
+        await blob(`${baseSha}:zforge.yaml`),
+        (await g(['hash-object', '--no-filters', '--', join(top, 'zforge.yaml')])).trim(),
       ];
-      // git on Windows checks factory.yaml out with CRLF line endings; the run reads the default branch's text anyway.
+      // git on Windows checks zforge.yaml out with CRLF line endings; the run reads the default branch's text anyway.
       same = cliBase === cliHere && (yamlBase === yamlHere
-        || readFileSync(join(top, 'factory.yaml'), 'utf8').replace(/\r\n/g, '\n') === await g(['show', `${baseSha}:factory.yaml`]));
+        || readFileSync(join(top, 'zforge.yaml'), 'utf8').replace(/\r\n/g, '\n') === await g(['show', `${baseSha}:zforge.yaml`]));
     } catch {
       same = false;
     }
     if (!same) throw outdated;
-    const yamlText = await g(['show', `${baseSha}:factory.yaml`]);
-    let config: FactoryConfig;
+    const yamlText = await g(['show', `${baseSha}:zforge.yaml`]);
+    let config: ZforgeConfig;
     try {
-      config = parseConfig(yamlText, `factory.yaml on ${defaultBranch}`);
+      config = parseConfig(yamlText, `zforge.yaml on ${defaultBranch}`);
     } catch (e) {
       // The error is printed on one line: keep every issue (one that names OpenCode says it was removed). Each line is
       // cleaned (zod echoes an unknown key, which may hold control characters) and kept to cleanLine's length.
@@ -647,7 +647,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
 
     // 3. The harness: listed for local runs, and new enough.
     const harnessId = o.harness ?? config.localHarnesses[0];
-    if (harnessId === undefined) throw new Stop('factory.yaml lists no localHarnesses');
+    if (harnessId === undefined) throw new Stop('zforge.yaml lists no localHarnesses');
     if (harnessId === 'opencode') throw new Stop(OPENCODE_REMOVED);
     if (!(config.localHarnesses as readonly string[]).includes(harnessId)) throw new Stop(`${harnessId} is not in localHarnesses`);
     const adapter = getAdapter(harnessId as Harness);
@@ -672,7 +672,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     // 4a. A re-labelled ticket (item 10, as the workflow's resolve): delivered, or its pull request closed, and none open.
     const ticketNo = issueNumberOf(id);
     if (ticketNo !== null) {
-      const evidenceOnDefault = (await g(['ls-tree', '-d', '--name-only', baseSha, '--', `factory-evidence/${id}`]).catch(() => '')).trim() !== '';
+      const evidenceOnDefault = (await g(['ls-tree', '-d', '--name-only', baseSha, '--', `zforge-evidence/${id}`]).catch(() => '')).trim() !== '';
       let prs: Awaited<ReturnType<typeof d.gh.pullsByHead>> = [];
       try {
         prs = await d.gh.pullsByHead(branch);
@@ -680,14 +680,14 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         err(`warning: the pull requests of ${branch} could not be read; the re-label check uses ${defaultBranch} only`);
       }
       const stop = deliveredStop({ issue: ticketNo, repo: o.repo, defaultBranch, evidenceOnDefault, prs });
-      if (stop !== null) throw new Stop(stop.replace(/^<!-- factory:stopped -->\n/, '').replace('the agent was not run', 'nothing was run'));
+      if (stop !== null) throw new Stop(stop.replace(/^<!-- zforge:stopped -->\n/, '').replace('the agent was not run', 'nothing was run'));
     }
 
-    // 4. The branch: from the remote factory/<id> when it exists, else from the default branch.
+    // 4. The branch: from the remote zforge/<id> when it exists, else from the default branch.
     let startRemote = await remoteTip(g, branch);
     if (startRemote !== null) await g(['fetch', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`]);
     let start = startRemote ?? baseSha;
-    // A local factory branch is reset to START: refuse when that would drop commits of the member's.
+    // A local zforge branch is reset to START: refuse when that would drop commits of the member's.
     let localTip = '';
     try {
       localTip = (await g(['rev-parse', '--verify', '-q', `refs/heads/${branch}`])).trim();
@@ -700,7 +700,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     }
     const tmp = (d.tmpdir ?? osTmpdir)();
     runTmp = tmp;
-    const path = join(tmp, `factory-run-${id}-${now().getTime().toString(36)}${randomBytes(4).toString('hex')}`);
+    const path = join(tmp, `zforge-run-${id}-${now().getTime().toString(36)}${randomBytes(4).toString('hex')}`);
     try {
       await g(['worktree', 'add', '--quiet', '-B', branch, path, start]);
     } catch (e) {
@@ -728,7 +728,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         parentUnread = t.parentUnread;
         feature = await featureContext(d.gh, {
           n: issueNumber, parent: t.parent, repo: o.repo, defaultBranch, parentUnread: t.parentUnread,
-          blob: (m, name) => g(['cat-file', 'blob', `${baseSha}:factory-evidence/issue-${m}/${name}`]),
+          blob: (m, name) => g(['cat-file', 'blob', `${baseSha}:zforge-evidence/issue-${m}/${name}`]),
         }).catch(() => null);
         if (feature !== null && !feature.relations.read && typeof d.gh.issueRelations === 'function') err('warning: the sub-issues and dependencies of the ticket could not be read; the facts say so');
       } catch {
@@ -757,7 +757,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
           const rc = jiraRelationsClient(jira, gh, t.issue, t.parentKey, config);
           feature = await featureContext(rc, {
             n: jiraNumber(id), parent: t.parent, repo: o.repo, defaultBranch, project: jiraCfg.projectKey, prOpen: (await d.gh.prForBranch(branch).catch(() => null)) !== null,
-            blob: (m, name) => g(['cat-file', 'blob', `${baseSha}:factory-evidence/${jiraCfg.projectKey}-${m}/${name}`]),
+            blob: (m, name) => g(['cat-file', 'blob', `${baseSha}:zforge-evidence/${jiraCfg.projectKey}-${m}/${name}`]),
           }).catch(() => null);
           if (feature?.stop) throw new Stop(feature.stop.text.replace(/\n\n/g, ' ').replace('The agent was not run.', 'Nothing was run.'));
           if (rc.childrenUnread) err(`warning: the child tickets of ${id} could not be read; no parts check was made`);
@@ -769,14 +769,14 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     }
     if (issueNumber !== null && feature?.stop) {
       await issueNotice(d.gh, issueNumber, feature.stop.text).catch((e: unknown) => err(`warning: the comment could not be posted on #${issueNumber}: ${firstLine(e)}`));
-      throw new Stop(feature.stop.text.replace(/^<!-- factory:[^\n]* -->\n/, '').replace('The agent was not run.', 'Nothing was run.'));
+      throw new Stop(feature.stop.text.replace(/^<!-- zforge:[^\n]* -->\n/, '').replace('The agent was not run.', 'Nothing was run.'));
     }
     const relations = issueNumber === null ? (feature === null ? undefined : relationLines(feature.relations)) : feature === null ? relationLines({ self: issueNumber, read: false, parent: null, parts: [], blockers: [], openOwnParts: 0 }) : relationLines(feature.relations);
     // Item 8: git that measures and merges in the worktree, before the agent (the member's own configuration).
     const rg = spawnGit(env, path);
     let pr = await d.gh.prForBranch(branch);
     // A pushed spec always has its pull request (an earlier run may have pushed it and then failed to open one).
-    if (pr === null && startRemote !== null && (await wt(['ls-tree', '--name-only', start, '--', `factory-evidence/${id}/spec.md`])).trim() !== '') {
+    if (pr === null && startRemote !== null && (await wt(['ls-tree', '--name-only', start, '--', `zforge-evidence/${id}/spec.md`])).trim() !== '') {
       pr = await openPr(d.gh, branch, defaultBranch, id, await prText(wt, path, baseSha, start, id, config, env, { relations, runGit: rg }), o.repo);
     }
     // The ticket against its snapshot on this change (item 1), as CI's loop does before any agent.
@@ -786,12 +786,12 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     }
     // C1, as CI: a snapshot signed with a parent that cannot be read now cannot be compared.
     if (snapshot !== null && snapSig !== null && snapSig !== snapshot.sig && parentUnread
-      && recordHasParent(await wt(['cat-file', 'blob', `${start}:factory-evidence/${id}/ticket.md`]).catch(() => null))) {
-      throw new Stop(parentUnreadStop(snapshot.number).replace('The agent was not run. Comment /factory to try again.', 'Nothing was run. Run again later.'));
+      && recordHasParent(await wt(['cat-file', 'blob', `${start}:zforge-evidence/${id}/ticket.md`]).catch(() => null))) {
+      throw new Stop(parentUnreadStop(snapshot.number).replace('The agent was not run. Comment /zforge to try again.', 'Nothing was run. Run again later.'));
     }
     if (snapshot !== null && snapSig !== null && snapSig !== snapshot.sig) {
       // I1: record the changed ticket now (its commit's date is the bar a spec approval must pass), say so, and stop.
-      const rel = `factory-evidence/${id}/ticket.md`;
+      const rel = `zforge-evidence/${id}/ticket.md`;
       let old: string | null = null;
       try {
         old = readFileSync(join(path, rel), 'utf8');
@@ -800,43 +800,43 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       }
       writeFileSync(join(path, rel), snapshotRecord(snapshot));
       await wt(['add', '--', rel]);
-      await wt(['-c', 'core.hooksPath=/dev/null', 'commit', '-q', '--no-verify', '-m', `factory: evidence for ${id} (ticket-changed)`, '-m',
-        `Factory-Evidence-Changed: ticket.md\nFactory-Ticket-Sig: ${snapshot.sig}\nFactory-Local-Run: factory run`]);
+      await wt(['-c', 'core.hooksPath=/dev/null', 'commit', '-q', '--no-verify', '-m', `zforge: evidence for ${id} (ticket-changed)`, '-m',
+        `Zforge-Evidence-Changed: ticket.md\nZforge-Ticket-Sig: ${snapshot.sig}\nZforge-Local-Run: zforge run`]);
       try {
         await wt(['push', '--quiet', '--no-verify', 'origin', `refs/heads/${branch}:refs/heads/${branch}`]);
       } catch (e) {
         throw new Stop(`the ticket changed, and its record could not be pushed: ${firstLine(e)}`);
       }
-      const planned = (await wt(['ls-tree', '--name-only', start, '--', `factory-evidence/${id}/plan.md`])).trim() !== '';
+      const planned = (await wt(['ls-tree', '--name-only', start, '--', `zforge-evidence/${id}/plan.md`])).trim() !== '';
       const text = changedComment(snapshot, changeSummary(old?.startsWith(TICKET_HEADER) ? old : null, snapshot), planned);
       if (pr !== null) await d.gh.comment(pr, text).catch((e: unknown) => err(`warning: the notice could not be posted: ${firstLine(e)}`));
-      throw new Stop(`The ticket ${ticketName(snapshot)} changed after the spec was drafted; the factory recorded it. A person with write access approves the spec again (remove factory:spec-approved and add it again), then run again.`, 0, true);
+      throw new Stop(`The ticket ${ticketName(snapshot)} changed after the spec was drafted; zforge recorded it. A person with write access approves the spec again (remove zforge:spec-approved and add it again), then run again.`, 0, true);
     }
     let st!: Awaited<ReturnType<typeof localStage>>;
     let stage!: Stage;
     let command: { kind: CommandNoteKind; id: number; result: PendingResult } | null = null;
-    // Item 8: at most one automatic update per run; a /factory update merges too, and the stage is computed again after.
+    // Item 8: at most one automatic update per run; a /zforge update merges too, and the stage is computed again after.
     let updated = false;
-    // I2, as CI's claim: an answer without an agent run (a refusal, a /factory update without a merge) is recorded by a
-    // commit with only its Factory-Command-Handled line, pushed as a fast-forward of the tip read.
+    // I2, as CI's claim: an answer without an agent run (a refusal, a /zforge update without a merge) is recorded by a
+    // commit with only its Zforge-Command-Handled line, pushed as a fast-forward of the tip read.
     const claimLine = async (line: string): Promise<void> => {
-      await wt(['-c', 'core.hooksPath=/dev/null', 'commit', '-q', '--no-verify', '--allow-empty', '-m', `factory: command for ${id}`, '-m', `Factory-Command-Handled: ${line}`]);
+      await wt(['-c', 'core.hooksPath=/dev/null', 'commit', '-q', '--no-verify', '--allow-empty', '-m', `zforge: command for ${id}`, '-m', `Zforge-Command-Handled: ${line}`]);
       try {
         await wt(['-c', 'core.hooksPath=/dev/null', 'push', '--quiet', '--no-verify', 'origin', `refs/heads/${branch}:refs/heads/${branch}`]);
       } catch (e) {
-        throw new Stop(`the answer to a /factory command could not be recorded on ${branch} (${firstLine(e)}); nothing was run. Run again.`);
+        throw new Stop(`the answer to a /zforge command could not be recorded on ${branch} (${firstLine(e)}); nothing was run. Run again.`);
       }
       start = (await wt(['rev-parse', 'HEAD'])).trim();
       startRemote = start;
     };
     for (let pass = 0; pass < 5; pass++) {
       try {
-        st = await localStage({ git: wt, gh: d.gh, tip: start, base: baseSha, changeId: id, pr, config, evidenceDir: join(path, 'factory-evidence') });
+        st = await localStage({ git: wt, gh: d.gh, tip: start, base: baseSha, changeId: id, pr, config, evidenceDir: join(path, 'zforge-evidence') });
       } catch (e) {
         throw new Stop(`cannot compute the stage of ${id}: ${firstLine(e)}`);
       }
-      // Items 4 and 6, as CI's loop (cmd_pending): a person's pending /factory revise or /factory fix runs in place of the
-      // stage, with its input file and the prompt's note; the evidence commit records it (Factory-Command-Handled).
+      // Items 4 and 6, as CI's loop (cmd_pending): a person's pending /zforge revise or /zforge fix runs in place of the
+      // stage, with its input file and the prompt's note; the evidence commit records it (Zforge-Command-Handled).
       stage = st.stage;
       command = null;
       let update: number | null = null;
@@ -847,7 +847,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
           try {
             r = await pendingCommand(d.gh, { pr, issue: issueNumber, changeId: id, stage: st.stage, facts: st.facts, log });
           } catch (e) {
-            err(`warning: the factory commands on #${pr} could not be read: ${firstLine(e)}`);
+            err(`warning: zforge commands on #${pr} could not be read: ${firstLine(e)}`);
           }
         }
         if (/^refused [1-9][0-9]{0,18}$/.test(r.line)) {
@@ -864,7 +864,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       }
       // Item 8, as CI's branch_update (before any agent; a pull request is where its answers go).
       if (pr !== null && pass < 2 && (update !== null || !updated)) {
-        if (update !== null) out(`Answering /factory update (comment ${update}) on #${pr}.`);
+        if (update !== null) out(`Answering /zforge update (comment ${update}) on #${pr}.`);
         const merged = await localUpdate({
           gh: d.gh, rg, wt, pr, id, branch, defaultBranch, baseSha, start, stage: st.stage, command: update, verified: st.facts.verified === true, out, err, auto: config.branchUpdate.auto, claim: claimLine,
         });
@@ -878,14 +878,14 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       }
       break;
     }
-    if (command !== null) out(`Answering /factory ${command.kind === 'fix' ? 'fix' : 'revise'} (comment ${command.id}) on #${pr}: stage ${stage}.`);
+    if (command !== null) out(`Answering /zforge ${command.kind === 'fix' ? 'fix' : 'revise'} (comment ${command.id}) on #${pr}: stage ${stage}.`);
     const humanFix = command?.kind === 'fix';
     const skill = SKILLS[stage];
     if (skill === undefined) throw new Stop(`Nothing to run: ${id} is at ${stage}. ${WAITS_ON[stage] ?? ''}`.trim(), 0, true);
     // CI's local_stage accepts only a local commit of the stage it computes itself (the same as stage).
     // A member's replies CI has not recorded yet: they change the facts (and so the stage), and CI consumes them in its
     // next run whatever stage it computes.
-    if ((await wt(['ls-tree', '--name-only', start, '--', `factory-evidence/${id}/${REPLIES_INPUT}`])).trim() !== '') {
+    if ((await wt(['ls-tree', '--name-only', start, '--', `zforge-evidence/${id}/${REPLIES_INPUT}`])).trim() !== '') {
       throw new Stop(`Waiting for CI to record the replies of ${id}.`, 0, true);
     }
     const pending = await pendingLocalRun(wt, start, baseSha, id);
@@ -895,7 +895,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     if (key !== undefined && issueNumber !== null && stage === 'draft-spec' && command === null && !hasJiraId(ticketWords, key)) {
       throw new Stop(`this project needs a Jira id on every ticket, and issue #${issueNumber} has none: add ${key}-<number> to the text of the issue, then run again; nothing was run`);
     }
-    // The reviewer's allowance (read tools, writes under factory-work/ only, no git) exists only for these harnesses.
+    // The reviewer's allowance (read tools, writes under zforge-work/ only, no git) exists only for these harnesses.
     const reviewing = stage === 'ai-review';
     if (reviewing && !(REVIEWER_HARNESSES as readonly string[]).includes(adapter.id)) {
       throw new Stop(`the AI review runs locally only with ${REVIEWER_HARNESSES.join(', ')}: ${adapter.id} has no reviewer allowance (use --harness ${REVIEWER_HARNESSES[0]})`);
@@ -903,8 +903,8 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     // The reviewer's model as CI orders it: the level's model (else aiReview.model), then localModel, then the agent entry's.
     const model = o.model ?? localRunModel(config, adapter.id, stage, st.tier);
     const secondModel = o.model ?? localRunModel(config, adapter.id, reviewing ? 'second-look' : stage, st.tier);
-    // A Claude Code that does not know a model runs it anyway, at a higher cost: stop before the factory:local label, the
-    // /factory revise or fix claim and any model spend. Earlier steps (a branch update, the answer to a refused command)
+    // A Claude Code that does not know a model runs it anyway, at a higher cost: stop before the zforge:local label, the
+    // /zforge revise or fix claim and any model spend. Earlier steps (a branch update, the answer to a refused command)
     // may already have pushed or posted.
     if (adapter.id === 'claude-code') {
       for (const m of [model, ...(reviewing && config.aiReview.secondLook?.enabled === true ? [secondModel] : [])]) {
@@ -917,21 +917,21 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     for (const n of [issueNumber, pr]) {
       if (n === null) continue;
       try {
-        await d.gh.addLabel(n, 'factory:local');
+        await d.gh.addLabel(n, 'zforge:local');
       } catch (e) {
-        throw new Stop(`could not add the label factory:local to #${n}: ${firstLine(e)}. Create it once with: gh label create factory:local --repo ${o.repo}`);
+        throw new Stop(`could not add the label zforge:local to #${n}: ${firstLine(e)}. Create it once with: gh label create zforge:local --repo ${o.repo}`);
       }
     }
 
     // B1, as CI's cmd_claim: the command is claimed before the agent starts, by a commit with only its
-    // Factory-Command-Handled line pushed as a fast-forward of the tip read; a push that is refused (another run
+    // Zforge-Command-Handled line pushed as a fast-forward of the tip read; a push that is refused (another run
     // claimed it, or the branch moved) runs nothing. The agent works on top of the claim.
     if (command !== null && pr !== null) {
-      await wt(['-c', 'core.hooksPath=/dev/null', 'commit', '-q', '--no-verify', '--allow-empty', '-m', `factory: command for ${id}`, '-m', `Factory-Command-Handled: ${command.kind} ${command.id}`]);
+      await wt(['-c', 'core.hooksPath=/dev/null', 'commit', '-q', '--no-verify', '--allow-empty', '-m', `zforge: command for ${id}`, '-m', `Zforge-Command-Handled: ${command.kind} ${command.id}`]);
       try {
         await wt(['-c', 'core.hooksPath=/dev/null', 'push', '--quiet', '--no-verify', 'origin', `refs/heads/${branch}:refs/heads/${branch}`]);
       } catch (e) {
-        throw new Stop(`the /factory command (comment ${command.id}) could not be claimed: another run may have answered it, or ${branch} moved (${firstLine(e)}); nothing was run. Run again.`);
+        throw new Stop(`the /zforge command (comment ${command.id}) could not be claimed: another run may have answered it, or ${branch} moved (${firstLine(e)}); nothing was run. Run again.`);
       }
       start = (await wt(['rev-parse', 'HEAD'])).trim();
       startRemote = start;
@@ -945,18 +945,18 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       try {
         dropCheckpoint(evidence.folder, 'pre-deploy');
       } catch (e) {
-        throw new Stop(`factory-evidence/${id}/checkpoints.json cannot be read (${firstLine(e)}); restore it from an earlier commit of ${branch}, or delete it, and run again`);
+        throw new Stop(`zforge-evidence/${id}/checkpoints.json cannot be read (${firstLine(e)}); restore it from an earlier commit of ${branch}, or delete it, and run again`);
       }
     }
     await writeWorkFiles(wt, path, baseSha, ticketText);
     // Item 5: a part of a feature gets the feature's context, as CI's work_open.
-    if (feature?.feature) writeFileSync(join(path, 'factory-work', 'feature.md'), feature.feature);
-    if (command?.result.feedback !== undefined) writeFileSync(join(path, 'factory-work', 'feedback.md'), command.result.feedback);
+    if (feature?.feature) writeFileSync(join(path, 'zforge-work', 'feature.md'), feature.feature);
+    if (command?.result.feedback !== undefined) writeFileSync(join(path, 'zforge-work', 'feedback.md'), command.result.feedback);
     if (command?.result.findings !== undefined) {
-      mkdirSync(join(path, 'factory-work', 'review'), { recursive: true });
-      writeFileSync(join(path, 'factory-work', 'review', 'human-findings.json'), command.result.findings);
+      mkdirSync(join(path, 'zforge-work', 'review'), { recursive: true });
+      writeFileSync(join(path, 'zforge-work', 'review', 'human-findings.json'), command.result.findings);
     }
-    // A person's /factory fix on verified code with the client's CI on: the failed checks of that code as ci-results.md, as CI's
+    // A person's /zforge fix on verified code with the client's CI on: the failed checks of that code as ci-results.md, as CI's
     // cmd_pending writes it at await-ci. Trusted part, before the agent runs; a read that fails runs without the file.
     // Wider than CI (which writes it only at stage await-ci): a local run deletes facts.ci, so its stage is never await-ci.
     let ciResults = false;
@@ -968,24 +968,24 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         const commits = await ciCommits(wt, start, baseSha, id);
         const report = commits.length === 0 ? null : await readCi(checks, config, commits, err);
         if (report?.state === 'failed') {
-          await writeCiResults(checks, report, join(path, 'factory-work'), secretValuesFrom(env));
+          await writeCiResults(checks, report, join(path, 'zforge-work'), secretValuesFrom(env));
           ciResults = true;
         } else if (report?.state === 'unknown') {
-          err('warning: the CI checks could not be read; /factory fix runs without ci-results.md');
+          err('warning: the CI checks could not be read; /zforge fix runs without ci-results.md');
         }
       } catch (e) {
-        err(`warning: the CI results could not be written (${firstLine(e)}); /factory fix runs without ci-results.md`);
+        err(`warning: the CI results could not be written (${firstLine(e)}); /zforge fix runs without ci-results.md`);
       }
     }
     // The reviewer's inputs as CI writes them; an earlier round's outputs (and an ai-fix's replies input) are gone.
     if (reviewing || (stage === 'ai-fix' && !humanFix)) clearReviewOutputs(evidence.folder);
-    // The review diff, kept in memory for the test-integrity counts: the reviewer's copy in factory-work/ is not read back.
+    // The review diff, kept in memory for the test-integrity counts: the reviewer's copy in zforge-work/ is not read back.
     let reviewPatch: string | null = null;
     let changedText = '';
     if (reviewing) {
       try {
         reviewPatch = await writeReviewInputs(wt, path, baseSha);
-        changedText = readFileSync(join(path, 'factory-work', 'changed-files.txt'), 'utf8');
+        changedText = readFileSync(join(path, 'zforge-work', 'changed-files.txt'), 'utf8');
       } catch (e) {
         throw new Stop(`cannot write the AI reviewer's inputs: ${firstLine(e)}`);
       }
@@ -994,7 +994,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     // Browser checks need a Playwright the reviewer cannot change: the member's own, outside the repository.
     const playwright = reviewing ? playwrightOutside(env, [top, path]) : null;
     if (reviewing && e2e?.use.includes('browser') === true && playwright === null) {
-      out('Browser checks are skipped: set FACTORY_PLAYWRIGHT_DIR to a Playwright package installed outside the repository (docs/onboarding.md, "Local runs").');
+      out('Browser checks are skipped: set ZFORGE_PLAYWRIGHT_DIR to a Playwright package installed outside the repository (docs/onboarding.md, "Local runs").');
     }
 
     // 8. The protected paths before the run.
@@ -1030,7 +1030,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     const hrg: RunGit = ((r: RunGit): RunGit => (args) => r([...hardArgs, ...args]))(spawnGit(snap.env, path));
     git = ((r: Git): Git => (args) => r([...hardArgs, ...args]))(gitIn(top, snap.baseEnv));
     const reviewLog = `${path}.review-log.jsonl`;
-    const harnessEnv: NodeJS.ProcessEnv = { ...env, ...h.env, FACTORY_CHANGE_ID: id, FACTORY_STAGE: stage };
+    const harnessEnv: NodeJS.ProcessEnv = { ...env, ...h.env, ZFORGE_CHANGE_ID: id, ZFORGE_STAGE: stage };
     // The member's Jira credentials never reach the agent either.
     for (const k of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN', 'JIRA_API_TOKEN', 'JIRA_EMAIL']) delete harnessEnv[k];
     if (reviewing) {
@@ -1038,8 +1038,8 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       // and the e2e command below append to it, and it is committed as review-e2e-log.jsonl for CI to read.
       writeFileSync(reviewLog, '');
       harnessEnv[REVIEW_LOG_ENV] = reviewLog;
-      delete harnessEnv['FACTORY_PLAYWRIGHT_DIR'];
-      if (playwright !== null) harnessEnv['FACTORY_PLAYWRIGHT_DIR'] = playwright;
+      delete harnessEnv['ZFORGE_PLAYWRIGHT_DIR'];
+      if (playwright !== null) harnessEnv['ZFORGE_PLAYWRIGHT_DIR'] = playwright;
     }
     // The dependencies the app needs (CI's trusted deps step): stack.installCommand, minimal environment, no tokens, a
     // timeout. A failure is one high finding (the app is then not started) and its output goes to the app log.
@@ -1049,7 +1049,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       installFinding = await (d.installDeps ?? installDeps)({ cmd: config.stack.installCommand, cwd: path, env });
       if (installFinding !== null) out('The install failed; that is recorded as a high finding and the app is not started.');
     }
-    // The work tree outside factory-work/ before the reviewer (and the app, which is the branch's code) runs.
+    // The work tree outside zforge-work/ before the reviewer (and the app, which is the branch's code) runs.
     const withIndex = (idx: string): Git => ((r: Git): Git => (args) => r([...hardArgs, ...args]))(gitIn(path, { ...snap!.env, GIT_INDEX_FILE: idx }));
     const treeBefore = reviewing ? await treeOutsideWork(withIndex, tmp) : null;
     out(`Running ${stage} for ${id} with ${cli} ${version.found} in ${path}`);
@@ -1107,7 +1107,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         }
       }
       if (reviewing) {
-        // The reviewer's run prompt also carries the factory-computed facts (the same text as CI's `review facts`): whether
+        // The reviewer's run prompt also carries the zforge-computed facts (the same text as CI's `review facts`): whether
         // the app is up, and the ids of the previous round's open findings.
         const facts = reviewFactsText({
           e2e, appStarted: startFinding === null, previous: readReviewRecord(evidence.folder.root), spec: readSpecText(evidence.folder.root),
@@ -1125,7 +1125,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         }
         const snapshot = snapshotReviewOutputs(path);
         try {
-          const raw = snapshot.get('factory-work/review/findings.json');
+          const raw = snapshot.get('zforge-work/review/findings.json');
           let parsed: unknown = null;
           try {
             parsed = raw === undefined ? null : JSON.parse(raw.toString('utf8'));
@@ -1138,13 +1138,13 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
           });
           if (candidates.length > 0) {
             writeFileSync(join(path, SECOND_LOOK_INPUT), secondLookInput(candidates));
-            rmSync(join(path, 'factory-work', 'review', 'data'), { recursive: true, force: true });
+            rmSync(join(path, 'zforge-work', 'review', 'data'), { recursive: true, force: true });
             out(`Running the second look on ${candidates.length} new finding${candidates.length === 1 ? '' : 's'}`);
             const sh = buildCommand(stagePrompt({ skill: SECOND_LOOK_SKILL, changeId: id, stage: stage, pr, tier: st.tier, facts: st.facts, projectCommands: projectCommandsText(prefixes), local: true, format: config.stack.formatCommand !== undefined }) + SECOND_LOOK_NOTE, true);
             // As CI's second look: no trusted e2e log (a line in it would count as a run and hide the "none ran" finding) and no playwright directory.
             const slEnv: NodeJS.ProcessEnv = { ...harnessEnv };
             delete slEnv[REVIEW_LOG_ENV];
-            delete slEnv['FACTORY_PLAYWRIGHT_DIR'];
+            delete slEnv['ZFORGE_PLAYWRIGHT_DIR'];
             // Its stream goes through the same handler (readable lines, not raw stream-json); the verdicts are read from its stdout and its file only.
             const second = await (d.spawnHarness ?? spawnStreaming)(sh.command, sh.args, { cwd: path, env: slEnv, timeoutMs: 600_000, ...(onLine === undefined ? {} : { onLine }) });
             secondSignalled = second.signalled === true;
@@ -1188,7 +1188,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       /* detached */
     }
     if (head !== `refs/heads/${branch}`) throw new Stop(`the agent left ${branch}; nothing was pushed; ${kept}`);
-    // The reviewer changes nothing outside factory-work/: a change (or a commit) is discarded, and one high finding is
+    // The reviewer changes nothing outside zforge-work/: a change (or a commit) is discarded, and one high finding is
     // recorded instead of its findings (as the workflow's review_check).
     let tampered = false;
     if (treeBefore !== null) {
@@ -1197,7 +1197,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         tampered = true;
         if (moved) await hw(['reset', '-q', '--mixed', start]);
         await restoreOutsideWork(withIndex, tmp, treeBefore);
-        out('The reviewer changed files outside factory-work/; the changes were discarded and a high finding is recorded instead of its findings.');
+        out('The reviewer changed files outside zforge-work/; the changes were discarded and a high finding is recorded instead of its findings.');
       }
     }
     const changed = await protectedViolations(hw, path, start, before);
@@ -1210,7 +1210,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     // Records only CI writes: an agent commit must not add, change or delete them (they would steer the stage CI
     // computes). Outside an ai-fix run the builder's replies input is one of them too (CI passes it to review replies).
     const owned = stage === 'ai-fix' && !humanFix ? CI_OWNED : [...CI_OWNED, REPLIES_INPUT, FIX_EMPTY];
-    const ciRecords = (await hw(['diff', '--name-only', '-z', '--no-renames', '--diff-filter=ACDMT', start, 'HEAD', '--', ...owned.map((n) => `factory-evidence/${id}/${n}`)])).split('\0').filter(Boolean).sort();
+    const ciRecords = (await hw(['diff', '--name-only', '-z', '--no-renames', '--diff-filter=ACDMT', start, 'HEAD', '--', ...owned.map((n) => `zforge-evidence/${id}/${n}`)])).split('\0').filter(Boolean).sort();
     if (ciRecords.length > 0) throw new Stop(`the agent changed records only CI may write: ${ciRecords.join(', ')}; nothing was pushed; ${kept}`);
     const run = adapter.parseRun(result.stdout);
     if (result.exitCode !== 0 || run.isError) {
@@ -1229,7 +1229,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     }
     if (stage === 'ai-fix' && !humanFix) {
       const replied = takeReplies(path, evidence.folder, secretValuesFrom(env));
-      const fixed = (await hw(['diff', '--name-only', start, 'HEAD', '--', '.', ':(exclude)factory-evidence'])).trim() !== '';
+      const fixed = (await hw(['diff', '--name-only', start, 'HEAD', '--', '.', ':(exclude)zforge-evidence'])).trim() !== '';
       if (!replied && !fixed) {
         // Nothing to push but this: CI would never see the empty fix. It marks it (review fix-noop) and pauses the review.
         writeFixEmpty(evidence.folder, await codeSig(hw, 'HEAD', id), now());
@@ -1253,7 +1253,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       // A claimed command whose run changed nothing is answered as such (a redraft left the document as it was).
       keepWorktree = false;
       await commandDone(d.gh, { pr: claim.pr, kind: claim.kind, id: claim.id, commit: start, changed: false, threads: command?.result.threads ?? [] })
-        .catch((e: unknown) => err(`warning: the answer to the /factory command could not be posted: ${firstLine(e)}`));
+        .catch((e: unknown) => err(`warning: the answer to the /zforge command could not be posted: ${firstLine(e)}`));
       claimDone = true;
       throw new Stop(`The ${stage} run changed nothing; the command is answered and nothing more was pushed.`);
     }
@@ -1287,14 +1287,14 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     // After a command: the replies in the threads a fix was given, or the note that a redraft changed nothing (CI's cmd_done).
     if (command !== null && pr !== null) {
       const pushed = (await hw(['rev-parse', 'HEAD'])).trim();
-      const doc = `factory-evidence/${id}/${stage === 'draft-plan' ? 'plan' : 'spec'}.md`;
+      const doc = `zforge-evidence/${id}/${stage === 'draft-plan' ? 'plan' : 'spec'}.md`;
       const changed = humanFix
-        ? (await hw(['diff', '--name-only', start, 'HEAD', '--', '.', ':(exclude)factory-evidence'])).trim() !== ''
+        ? (await hw(['diff', '--name-only', start, 'HEAD', '--', '.', ':(exclude)zforge-evidence'])).trim() !== ''
         : (await hw(['rev-parse', '-q', '--verify', `${start}:${doc}`]).catch(() => '')).trim() !== (await hw(['rev-parse', '-q', '--verify', `HEAD:${doc}`]).catch(() => '')).trim();
       // The replies name the commit that changed the code, not the evidence commit on top of it (as CI's cmd_done).
-      const fixCommit = humanFix && changed ? (await hw(['log', '-1', '--format=%H', `${start}..HEAD`, '--', '.', ':(exclude)factory-evidence']).catch(() => '')).trim() : '';
+      const fixCommit = humanFix && changed ? (await hw(['log', '-1', '--format=%H', `${start}..HEAD`, '--', '.', ':(exclude)zforge-evidence']).catch(() => '')).trim() : '';
       await commandDone(d.gh, { pr, kind: command.kind, id: command.id, commit: /^[0-9a-f]{40}$/.test(fixCommit) ? fixCommit : pushed, changed, threads: command.result.threads ?? [] })
-        .catch((e: unknown) => err(`warning: the answer to the /factory command could not be posted: ${firstLine(e)}`));
+        .catch((e: unknown) => err(`warning: the answer to the /zforge command could not be posted: ${firstLine(e)}`));
     }
     claimDone = true;
     keepWorktree = o.keep;
@@ -1303,7 +1303,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
 
     // 13. The pull request, once a spec is on the branch (idempotent: only when there is none); an open one gets the
     // title and body of what was just pushed (a failure there is only reported).
-    if (pr === null && (await hw(['ls-tree', '--name-only', 'HEAD', '--', `factory-evidence/${id}/spec.md`])).trim() !== '') {
+    if (pr === null && (await hw(['ls-tree', '--name-only', 'HEAD', '--', `zforge-evidence/${id}/spec.md`])).trim() !== '') {
       try {
         await openPr(d.gh, branch, defaultBranch, id, await prText(hw, path, baseSha, 'HEAD', id, config, env, { relations, runGit: hrg }), o.repo);
       } catch (e) {
@@ -1322,7 +1322,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     progress = null;
     if (claim !== null && !claimDone) {
       await commandDone(d.gh, { ...claim, commit: '0'.repeat(40), changed: false, threads: [], failed: true })
-        .catch((x: unknown) => err(`warning: the failure of the /factory command could not be posted: ${firstLine(x)}`));
+        .catch((x: unknown) => err(`warning: the failure of the /zforge command could not be posted: ${firstLine(x)}`));
     }
     if (e instanceof Stop) {
       (e.toStdout ? out : err)(e.message);

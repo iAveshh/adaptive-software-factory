@@ -6,20 +6,20 @@ import { join, relative } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { spawnRunner } from '../src/cli/runner.js';
 import type { CommandRunner } from '../src/github/client.js';
-import { installFactory, PROTECTED_OWNED_PATHS, type InstallOptions } from '../src/install/install.js';
+import { installZforge, PROTECTED_OWNED_PATHS, type InstallOptions } from '../src/install/install.js';
 import { exitCode, inspect, render, type CheckLine } from '../src/member/check.js';
 import { memberMain } from '../src/member/main.js';
 import type { Project } from '../src/member/project.js';
-import { FACTORY_VERSION } from '../src/version.js';
+import { ZFORGE_VERSION } from '../src/version.js';
 import { freshRegistry } from './helpers/fresh-fixture.js';
 
 const NOW = new Date();
-const CLI = '// the member\'s factory.mjs\n';
+const CLI = '// the member\'s zforge.mjs\n';
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex');
 const OWN = sha256(CLI);
-const FOOTER = 'Some things could not be read with your login: ask an admin to run factory check.';
-const UPDATE = 'factory update';
-const WORKFLOW = '.github/workflows/factory.yml';
+const FOOTER = 'Some things could not be read with your login: ask an admin to run zforge check.';
+const UPDATE = 'zforge update';
+const WORKFLOW = '.github/workflows/zforge.yml';
 
 type Files = Record<string, string>;
 let root: string;
@@ -38,21 +38,21 @@ function project(name: string, extra: Partial<InstallOptions> = {}, before: (tar
   const target = join(root, name);
   mkdirSync(target);
   before(target);
-  const options = { target, harness: 'claude-code' as const, client: 'acme', owner: '@alice', cliPath: join(root, 'factory.mjs'), registryPath: freshRegistry(root), ...extra };
-  installFactory(options);
-  const yaml = join(target, 'factory.yaml');
+  const options = { target, harness: 'claude-code' as const, client: 'acme', owner: '@alice', cliPath: join(root, 'zforge.mjs'), registryPath: freshRegistry(root), ...extra };
+  installZforge(options);
+  const yaml = join(target, 'zforge.yaml');
   writeFileSync(yaml, readFileSync(yaml, 'utf8')
     .replace(/testCommand: .*/, 'testCommand: npm test')
     .replace(/command: '.*'/, "command: 'node deploy.mjs'")
     .replace('reviewers: []', 'reviewers: [alice]')
     .replace('"TODO-pin-the-version"', '"1.0.0"'));
-  installFactory(options);
+  installZforge(options);
   return walk(target);
 }
 
 beforeAll(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'check-test-')));
-  writeFileSync(join(root, 'factory.mjs'), CLI);
+  writeFileSync(join(root, 'zforge.mjs'), CLI);
   healthy = project('project');
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -91,7 +91,7 @@ function hub(files: Files = {}, answers: [RegExp, unknown][] = [], base: Files =
     [/^rules\/branches\/main/, paged([])],
     [/^pulls\?/, paged([])],
     [/^contents\/\.github/, [{ name: 'workflows', type: 'dir', sha: 'w1' }]],
-    [/^contents(\?|$)/, [{ name: '.factory', type: 'dir', sha: 'f1' }]],
+    [/^contents(\?|$)/, [{ name: '.zforge', type: 'dir', sha: 'f1' }]],
   ];
   const answer = (path: string): unknown => {
     const own = [...answers, ...healthyAnswers].find(([re]) => re.test(path));
@@ -145,26 +145,26 @@ async function check(h: Hub, own: string | null = OWN): Promise<CheckLine[]> {
 const notOk = (lines: CheckLine[]): CheckLine[] => lines.filter((l) => l.mark !== 'ok');
 
 const yamlWith = (from: string | RegExp, to: string): Files => {
-  const changed = healthy['factory.yaml']!.replace(from, to);
-  expect(changed).not.toBe(healthy['factory.yaml']);
-  return { 'factory.yaml': changed };
+  const changed = healthy['zforge.yaml']!.replace(from, to);
+  expect(changed).not.toBe(healthy['zforge.yaml']);
+  return { 'zforge.yaml': changed };
 };
-type Manifest = { factoryVersion: string; cliSha256: string; files: Files };
+type Manifest = { zforgeVersion: string; cliSha256: string; files: Files };
 const manifestWith = (change: (m: Manifest) => void): Files => {
-  const m = JSON.parse(healthy['.factory/MANIFEST.json']!) as Manifest;
+  const m = JSON.parse(healthy['.zforge/MANIFEST.json']!) as Manifest;
   change(m);
-  return { '.factory/MANIFEST.json': JSON.stringify(m) };
+  return { '.zforge/MANIFEST.json': JSON.stringify(m) };
 };
 
-describe('factory check: a healthy project', () => {
+describe('zforge check: a healthy project', () => {
   it('says ok for every fact, in the order of the groups, and exits 0', async () => {
     const lines = await check(hub());
     expect(notOk(lines)).toEqual([]);
     expect(exitCode(lines)).toBe(0);
     expect([...new Set(lines.map((l) => l.group))]).toEqual(['Files', 'Settings', 'Sign-in', 'GitHub', 'Changes']);
-    const files = Object.keys((JSON.parse(healthy['.factory/MANIFEST.json']!) as Manifest).files).length + 1;
+    const files = Object.keys((JSON.parse(healthy['.zforge/MANIFEST.json']!) as Manifest).files).length + 1;
     expect(lines.filter((l) => l.group === 'Files').map((l) => l.what)).toEqual([
-      `version ${FACTORY_VERSION}`, `${files} factory files are as the install left them`, 'prelude.sh matches the workflow', 'the workflow matches factory.yaml',
+      `version ${ZFORGE_VERSION}`, `${files} zforge files are as the install left them`, 'prelude.sh matches the workflow', 'the workflow matches zforge.yaml',
     ]);
   });
 
@@ -172,43 +172,43 @@ describe('factory check: a healthy project', () => {
     const h = hub();
     await check(h);
     expect(h.calls.filter((c) => c.includes('git/trees/'))).toHaveLength(1);
-    const files = Object.keys((JSON.parse(healthy['.factory/MANIFEST.json']!) as Manifest).files).length;
-    // The managed files, factory.mjs, factory.yaml and the manifest.
+    const files = Object.keys((JSON.parse(healthy['.zforge/MANIFEST.json']!) as Manifest).files).length;
+    // The managed files, zforge.mjs, zforge.yaml and the manifest.
     expect(h.calls.filter((c) => c.includes('git/blobs/'))).toHaveLength(files + 3);
   });
 });
 
-describe('factory check: files', () => {
-  it('without factory.yaml says only that the factory is not installed', async () => {
-    const lines = await check(hub({ 'factory.yaml': '' }));
-    expect(lines).toEqual([{ group: 'Files', mark: 'missing', what: 'the factory is not installed', fix: 'factory setup', stopsRuns: true }]);
+describe('zforge check: files', () => {
+  it('without zforge.yaml says only that zforge is not installed', async () => {
+    const lines = await check(hub({ 'zforge.yaml': '' }));
+    expect(lines).toEqual([{ group: 'Files', mark: 'missing', what: 'zforge is not installed', fix: 'zforge setup', stopsRuns: true }]);
     expect(exitCode(lines)).toBe(1);
   });
 
   it('warns when the project has an older version, with the command that updates it', async () => {
-    const lines = await check(hub(manifestWith((m) => (m.factoryVersion = '1.0.0'))));
-    expect(notOk(lines)).toEqual([{ group: 'Files', mark: 'warning', what: `the project has factory 1.0.0, older than yours (${FACTORY_VERSION})`, fix: UPDATE }]);
+    const lines = await check(hub(manifestWith((m) => (m.zforgeVersion = '1.0.0'))));
+    expect(notOk(lines)).toEqual([{ group: 'Files', mark: 'warning', what: `the project has zforge 1.0.0, older than yours (${ZFORGE_VERSION})`, fix: UPDATE }]);
   });
 
   it('with an older version and an edited file, the version line offers both forms, to choose one', async () => {
-    const lines = await check(hub({ ...manifestWith((m) => (m.factoryVersion = '1.0.0')), '.claude/agents/reviewer.md': 'mine\n' }));
-    expect(notOk(lines)[0]!.fix).toBe('choose one: factory update, or, to also replace every edited factory file: factory update --replace .claude/agents/reviewer.md');
+    const lines = await check(hub({ ...manifestWith((m) => (m.zforgeVersion = '1.0.0')), '.claude/agents/reviewer.md': 'mine\n' }));
+    expect(notOk(lines)[0]!.fix).toBe('choose one: zforge update, or, to also replace every edited zforge file: zforge update --replace .claude/agents/reviewer.md');
   });
 
   it('warns when the project has a newer version, with the line that installs it', async () => {
-    const lines = await check(hub(manifestWith((m) => (m.factoryVersion = '99.0.0'))));
+    const lines = await check(hub(manifestWith((m) => (m.zforgeVersion = '99.0.0'))));
     expect(notOk(lines)).toEqual([{
-      group: 'Files', mark: 'warning', what: `the project has factory 99.0.0, newer than yours (${FACTORY_VERSION}), which may not know a new setting`,
-      fix: 'npm install -g https://github.com/iAveshh/adaptive-software-factory/releases/download/v99.0.0/factory-99.0.0.tgz',
+      group: 'Files', mark: 'warning', what: `the project has zforge 99.0.0, newer than yours (${ZFORGE_VERSION}), which may not know a new setting`,
+      fix: 'npm install -g https://github.com/iAveshh/zenith-forge/releases/download/v99.0.0/zenith-forge-99.0.0.tgz',
     }]);
   });
 
-  it('warns about a managed file and factory.mjs that are not as installed, and names them', async () => {
-    const lines = await check(hub({ '.claude/agents/reviewer.md': 'mine\n', '.factory/factory.mjs': 'edited\n' }));
-    const fix = 'to replace every edited factory file: factory update --replace .claude/agents/reviewer.md --replace .factory/factory.mjs';
+  it('warns about a managed file and zforge.mjs that are not as installed, and names them', async () => {
+    const lines = await check(hub({ '.claude/agents/reviewer.md': 'mine\n', '.zforge/zforge.mjs': 'edited\n' }));
+    const fix = 'to replace every edited zforge file: zforge update --replace .claude/agents/reviewer.md --replace .zforge/zforge.mjs';
     expect(notOk(lines)).toEqual([
       { group: 'Files', mark: 'warning', what: '.claude/agents/reviewer.md is not as the install left it', fix },
-      { group: 'Files', mark: 'warning', what: '.factory/factory.mjs is not as the install left it', fix },
+      { group: 'Files', mark: 'warning', what: '.zforge/zforge.mjs is not as the install left it', fix },
     ]);
   });
 
@@ -218,24 +218,24 @@ describe('factory check: files', () => {
     expect(notOk(await check(hub({ [WORKFLOW]: workflow })))).toEqual([]);
   });
 
-  it('a workflow or factory.mjs that is not there stops runs', async () => {
-    const lines = await check(hub({ [WORKFLOW]: '', '.factory/factory.mjs': '' }));
+  it('a workflow or zforge.mjs that is not there stops runs', async () => {
+    const lines = await check(hub({ [WORKFLOW]: '', '.zforge/zforge.mjs': '' }));
     expect(notOk(lines)).toEqual([
       { group: 'Files', mark: 'missing', what: `${WORKFLOW} is not on main`, fix: UPDATE, stopsRuns: true },
-      { group: 'Files', mark: 'missing', what: '.factory/factory.mjs is not on main', fix: UPDATE, stopsRuns: true },
+      { group: 'Files', mark: 'missing', what: '.zforge/zforge.mjs is not on main', fix: UPDATE, stopsRuns: true },
     ]);
   });
 
   it('a prelude.sh without the hash written in the workflow stops runs; ending newlines do not count', async () => {
-    const what = '.factory/prelude.sh does not match the workflow';
-    const lines = await check(hub({ '.factory/prelude.sh': 'other\n' }));
-    expect(notOk(lines)).toContainEqual({ group: 'Files', mark: 'missing', what, fix: `${UPDATE} --replace .factory/prelude.sh`, stopsRuns: true });
-    const more = await check(hub({ '.factory/prelude.sh': `${healthy['.factory/prelude.sh']!}\n\n` }));
+    const what = '.zforge/prelude.sh does not match the workflow';
+    const lines = await check(hub({ '.zforge/prelude.sh': 'other\n' }));
+    expect(notOk(lines)).toContainEqual({ group: 'Files', mark: 'missing', what, fix: `${UPDATE} --replace .zforge/prelude.sh`, stopsRuns: true });
+    const more = await check(hub({ '.zforge/prelude.sh': `${healthy['.zforge/prelude.sh']!}\n\n` }));
     expect(more.map((l) => l.what)).not.toContain(what);
   });
 
   it('says nothing about prelude.sh when the workflow has no hash', async () => {
-    const lines = await check(hub({ [WORKFLOW]: healthy[WORKFLOW]!.replace(/FACTORY_PRELUDE: \S+/g, '') }));
+    const lines = await check(hub({ [WORKFLOW]: healthy[WORKFLOW]!.replace(/ZFORGE_PRELUDE: \S+/g, '') }));
     expect(lines.filter((l) => l.what.includes('prelude'))).toEqual([]);
   });
 
@@ -244,15 +244,15 @@ describe('factory check: files', () => {
     ['command', /testCommand: npm test/, 'testCommand: npm run all'],
   ])('a workflow rendered for another %s setting stops runs', async (_name, from, to) => {
     const lines = await check(hub(yamlWith(from, to)));
-    expect(lines).toContainEqual({ group: 'Files', mark: 'missing', what: 'the workflow was rendered for other sign-in or command settings than factory.yaml has', fix: UPDATE, stopsRuns: true });
+    expect(lines).toContainEqual({ group: 'Files', mark: 'missing', what: 'the workflow was rendered for other sign-in or command settings than zforge.yaml has', fix: UPDATE, stopsRuns: true });
   });
 
-  it.each(['FACTORY_SIGN_IN', 'FACTORY_COMMANDS'])('a workflow without the %s lines stops runs', async (name) => {
+  it.each(['ZFORGE_SIGN_IN', 'ZFORGE_COMMANDS'])('a workflow without the %s lines stops runs', async (name) => {
     const workflow = healthy[WORKFLOW]!.replace(new RegExp(`${name}: \\S+`, 'g'), '');
     expect(workflow).not.toBe(healthy[WORKFLOW]);
     const lines = await check(hub({ [WORKFLOW]: workflow }));
-    expect(lines).toContainEqual({ group: 'Files', mark: 'missing', what: 'the workflow was rendered for other sign-in or command settings than factory.yaml has', fix: `${UPDATE} --replace ${WORKFLOW}`, stopsRuns: true });
-    expect(lines.map((l) => l.what)).not.toContain('the workflow matches factory.yaml');
+    expect(lines).toContainEqual({ group: 'Files', mark: 'missing', what: 'the workflow was rendered for other sign-in or command settings than zforge.yaml has', fix: `${UPDATE} --replace ${WORKFLOW}`, stopsRuns: true });
+    expect(lines.map((l) => l.what)).not.toContain('the workflow matches zforge.yaml');
   });
 
   it('finds the files one folder at a time when GitHub cuts the list of the whole tree', async () => {
@@ -284,64 +284,64 @@ describe('factory check: files', () => {
 
   it('a project with no agent in CI needs no secret, and says so', async () => {
     const files = project('no-agent', {}, () => {});
-    const yaml = files['factory.yaml']!.replace(/^agents:\n(?:[ #].*\n)+/m, 'agents: []\nlocalHarnesses: [claude-code]\n');
-    expect(yaml).not.toBe(files['factory.yaml']);
-    writeFileSync(join(root, 'no-agent', 'factory.yaml'), yaml);
-    installFactory({ target: join(root, 'no-agent'), cliPath: join(root, 'factory.mjs'), registryPath: freshRegistry(root) });
+    const yaml = files['zforge.yaml']!.replace(/^agents:\n(?:[ #].*\n)+/m, 'agents: []\nlocalHarnesses: [claude-code]\n');
+    expect(yaml).not.toBe(files['zforge.yaml']);
+    writeFileSync(join(root, 'no-agent', 'zforge.yaml'), yaml);
+    installZforge({ target: join(root, 'no-agent'), cliPath: join(root, 'zforge.mjs'), registryPath: freshRegistry(root) });
     const lines = await check(hub({}, [], walk(join(root, 'no-agent'))));
     expect(lines.filter((l) => l.group === 'Sign-in')).toEqual([{ group: 'Sign-in', mark: 'ok', what: 'no agent runs in CI, so no secret is needed' }]);
-    expect(lines).toContainEqual({ group: 'Files', mark: 'ok', what: 'the workflow matches factory.yaml' });
+    expect(lines).toContainEqual({ group: 'Files', mark: 'ok', what: 'the workflow matches zforge.yaml' });
   });
 
   it('does not judge the fingerprints of a project installed by another build', async () => {
     for (const h of [hub(), hub(yamlWith(/testCommand: npm test/, 'testCommand: npm run all'))]) {
       const lines = await check(h, sha256('another build'));
-      expect(lines.filter((l) => l.group === 'Files' && l.mark !== 'ok')).toEqual([{ group: 'Files', mark: 'unknown', what: 'whether the workflow matches factory.yaml: your factory is another version than the project\'s' }]);
+      expect(lines.filter((l) => l.group === 'Files' && l.mark !== 'ok')).toEqual([{ group: 'Files', mark: 'unknown', what: 'whether the workflow matches zforge.yaml: your zforge is another version than the project\'s' }]);
       expect(lines.filter((l) => l.mark === 'missing')).toEqual([]);
     }
     expect((await check(hub(), null)).filter((l) => l.mark === 'missing')).toEqual([]);
   });
 
   it('two builds of one version and a healthy project: nothing is missing', async () => {
-    const lines = await check(hub(manifestWith((m) => (m.factoryVersion = '1.0.0'))), sha256('another 1.0.0'));
+    const lines = await check(hub(manifestWith((m) => (m.zforgeVersion = '1.0.0'))), sha256('another 1.0.0'));
     expect(lines.filter((l) => l.mark === 'missing')).toEqual([]);
   });
 
   it('a MANIFEST.json that cannot be read is unknown', async () => {
-    const lines = await check(hub({ '.factory/MANIFEST.json': '{' }));
-    expect(lines.filter((l) => l.group === 'Files')).toContainEqual({ group: 'Files', mark: 'unknown', what: '.factory/MANIFEST.json could not be read, so the factory files were not checked' });
+    const lines = await check(hub({ '.zforge/MANIFEST.json': '{' }));
+    expect(lines.filter((l) => l.group === 'Files')).toContainEqual({ group: 'Files', mark: 'unknown', what: '.zforge/MANIFEST.json could not be read, so zforge files were not checked' });
   });
 });
 
-const OTHER_FIX = "correct factory.yaml on main; your factory is another version, so check with the project's own: node .factory/factory.mjs validate-config";
+const OTHER_FIX = "correct zforge.yaml on main; your zforge is another version, so check with the project's own: node .zforge/zforge.mjs validate-config";
 
-describe('factory check: settings', () => {
-  const unknownSetting = (): Files => ({ 'factory.yaml': `${healthy['factory.yaml']!}newSetting: 1\n` });
+describe('zforge check: settings', () => {
+  const unknownSetting = (): Files => ({ 'zforge.yaml': `${healthy['zforge.yaml']!}newSetting: 1\n` });
 
-  it('a factory.yaml this version cannot read stops runs, and the needs are unknown', async () => {
+  it('a zforge.yaml this version cannot read stops runs, and the needs are unknown', async () => {
     const lines = await check(hub(unknownSetting()));
     const settings = lines.filter((l) => l.group === 'Settings');
-    expect(settings).toEqual([{ group: 'Settings', mark: 'missing', what: 'factory.yaml: (root): Unrecognized key: "newSetting"', fix: 'correct factory.yaml on main', stopsRuns: true }]);
-    expect(lines.filter((l) => l.group === 'Sign-in')).toEqual([{ group: 'Sign-in', mark: 'unknown', what: "the agent's secret: not checked until factory.yaml can be read" }]);
-    expect(lines).toContainEqual({ group: 'GitHub', mark: 'unknown', what: 'secrets, labels, environment and Actions settings: not checked until factory.yaml can be read' });
+    expect(settings).toEqual([{ group: 'Settings', mark: 'missing', what: 'zforge.yaml: (root): Unrecognized key: "newSetting"', fix: 'correct zforge.yaml on main', stopsRuns: true }]);
+    expect(lines.filter((l) => l.group === 'Sign-in')).toEqual([{ group: 'Sign-in', mark: 'unknown', what: "the agent's secret: not checked until zforge.yaml can be read" }]);
+    expect(lines).toContainEqual({ group: 'GitHub', mark: 'unknown', what: 'secrets, labels, environment and Actions settings: not checked until zforge.yaml can be read' });
     expect(exitCode(lines)).toBe(1);
   });
 
   it('only warns about it when the versions differ', async () => {
-    const lines = await check(hub({ ...unknownSetting(), ...manifestWith((m) => (m.factoryVersion = '99.0.0')) }));
-    expect(lines.filter((l) => l.group === 'Settings')).toEqual([{ group: 'Settings', mark: 'warning', what: 'factory.yaml: (root): Unrecognized key: "newSetting"', fix: OTHER_FIX }]);
+    const lines = await check(hub({ ...unknownSetting(), ...manifestWith((m) => (m.zforgeVersion = '99.0.0')) }));
+    expect(lines.filter((l) => l.group === 'Settings')).toEqual([{ group: 'Settings', mark: 'warning', what: 'zforge.yaml: (root): Unrecognized key: "newSetting"', fix: OTHER_FIX }]);
     expect(exitCode(lines)).toBe(0);
   });
 
   it('a file that is not YAML is one line, without the text of the file', async () => {
-    const lines = await check(hub({ 'factory.yaml': 'token: "s3cret\n' }));
-    expect(lines.filter((l) => l.group === 'Settings')).toEqual([{ group: 'Settings', mark: 'missing', what: 'factory.yaml is not valid YAML', fix: 'correct factory.yaml on main', stopsRuns: true }]);
+    const lines = await check(hub({ 'zforge.yaml': 'token: "s3cret\n' }));
+    expect(lines.filter((l) => l.group === 'Settings')).toEqual([{ group: 'Settings', mark: 'missing', what: 'zforge.yaml is not valid YAML', fix: 'correct zforge.yaml on main', stopsRuns: true }]);
   });
 
   it('each problem of validate-config stops runs, an old third-party review among them; with another version it warns', async () => {
     const old = yamlWith(/reviewedAt: .*/, 'reviewedAt: "2020-01-01"');
     const line = (await check(hub(old))).find((l) => l.group === 'Settings')!;
-    expect(line).toMatchObject({ mark: 'missing', stopsRuns: true, fix: 'factory update (it renews the entries that the installer wrote and nobody changed)' });
+    expect(line).toMatchObject({ mark: 'missing', stopsRuns: true, fix: 'zforge update (it renews the entries that the installer wrote and nobody changed)' });
     expect(line.what).toMatch(/^thirdParty: \S+: reviewedAt is older than 180 days, re-review$/);
     const other = (await check(hub(old), sha256('another'))).find((l) => l.group === 'Settings')!;
     expect(other).toEqual({ group: 'Settings', mark: 'warning', what: line.what, fix: OTHER_FIX });
@@ -350,32 +350,32 @@ describe('factory check: settings', () => {
   it('the placeholder deploy command stops runs when a gate deploys, and only then', async () => {
     const placeholder = yamlWith(/command: 'node deploy.mjs'/, `command: 'echo "TODO: set the deploy command" && exit 1'`);
     const what = 'deploy.command is still the placeholder, and a gate deploys';
-    expect(await check(hub(placeholder))).toContainEqual({ group: 'Settings', mark: 'missing', what, fix: "factory settings set deploy.command '<the command that deploys>'", stopsRuns: true });
-    const none = { 'factory.yaml': `${placeholder['factory.yaml']!}gates:\n  low: []\n  medium: []\n  high: []\n` };
+    expect(await check(hub(placeholder))).toContainEqual({ group: 'Settings', mark: 'missing', what, fix: "zforge settings set deploy.command '<the command that deploys>'", stopsRuns: true });
+    const none = { 'zforge.yaml': `${placeholder['zforge.yaml']!}gates:\n  low: []\n  medium: []\n  high: []\n` };
     expect((await check(hub(none))).map((l) => l.what)).not.toContain(what);
   });
 
   it('a codeHost.defaultBranch that is not GitHub\'s stops runs, also with another version', async () => {
     const lines = await check(hub(yamlWith(/defaultBranch: .*/, 'defaultBranch: "trunk"')), sha256('another'));
-    expect(lines).toContainEqual({ group: 'Settings', mark: 'missing', what: 'codeHost.defaultBranch is trunk, but the default branch on GitHub is main, so `factory run` stops', fix: 'set codeHost.defaultBranch to main in factory.yaml on main', stopsRuns: true });
+    expect(lines).toContainEqual({ group: 'Settings', mark: 'missing', what: 'codeHost.defaultBranch is trunk, but the default branch on GitHub is main, so `zforge run` stops', fix: 'set codeHost.defaultBranch to main in zforge.yaml on main', stopsRuns: true });
   });
 
-  const branchFix = async (own: string, version = FACTORY_VERSION): Promise<string | undefined> => {
-    const files = { ...yamlWith(/defaultBranch: .*/, 'defaultBranch: "trunk"'), ...manifestWith((m) => (m.factoryVersion = version)) };
+  const branchFix = async (own: string, version = ZFORGE_VERSION): Promise<string | undefined> => {
+    const files = { ...yamlWith(/defaultBranch: .*/, 'defaultBranch: "trunk"'), ...manifestWith((m) => (m.zforgeVersion = version)) };
     return (await check(hub(files), own)).find((l) => l.what.startsWith('codeHost.defaultBranch'))?.fix;
   };
   it('names `settings set` where that command works for the project', async () => {
-    const command = 'factory settings set codeHost.defaultBranch main';
+    const command = 'zforge settings set codeHost.defaultBranch main';
     expect(await branchFix(OWN)).toBe(command);
     // A release of another version does it itself; another build of yours cannot.
     expect(await branchFix(sha256('another'), '99.0.0')).toBe(command);
-    expect(await branchFix(sha256('another'))).toBe('set codeHost.defaultBranch to main in factory.yaml on main');
+    expect(await branchFix(sha256('another'))).toBe('set codeHost.defaultBranch to main in zforge.yaml on main');
   });
 
   it.each([
-    ['a schema problem', () => yamlWith(/auth: .*/, 'auth: nothing'), "factory settings set 'agents[0].auth' <value>"],
-    ['no reviewer', () => yamlWith('reviewers: [alice]', 'reviewers: []'), 'factory settings set reviewers <value>'],
-    ['no test command', () => yamlWith(/testCommand: .*/, 'testCommand: factory-test-command-not-set'), 'factory settings set stack.testCommand <value>'],
+    ['a schema problem', () => yamlWith(/auth: .*/, 'auth: nothing'), "zforge settings set 'agents[0].auth' <value>"],
+    ['no reviewer', () => yamlWith('reviewers: [alice]', 'reviewers: []'), 'zforge settings set reviewers <value>'],
+    ['no test command', () => yamlWith(/testCommand: .*/, 'testCommand: zforge-test-command-not-set'), 'zforge settings set stack.testCommand <value>'],
   ])('names the setting to change: %s', async (name, files, fix) => {
     const lines = (await check(hub(files()))).filter((l) => l.group === 'Settings' && l.mark === 'missing');
     expect(lines.map((l) => l.fix), name).toContain(fix);
@@ -385,7 +385,7 @@ describe('factory check: settings', () => {
 const SECRET = 'secret ANTHROPIC_API_KEY';
 const none = { total_count: 0, secrets: [] };
 
-describe('factory check: sign-in', () => {
+describe('zforge check: sign-in', () => {
   const line = async (answers: [RegExp, unknown][]): Promise<CheckLine> => (await check(hub({}, answers))).find((l) => l.group === 'Sign-in')!;
 
   it("says ok for the agent's secret, and that only its name can be checked", async () => {
@@ -404,25 +404,25 @@ describe('factory check: sign-in', () => {
 const GONE = { status: 404, message: 'Not Found' };
 const SOLE = 'one code owner cannot approve their own pull request';
 
-describe('factory check: GitHub', () => {
+describe('zforge check: GitHub', () => {
   const github = async (answers: [RegExp, unknown][], files: Files = {}): Promise<CheckLine[]> => notOk(await check(hub(files, answers))).filter((l) => l.group === 'GitHub');
 
   it('a missing label, or Actions that may not open pull requests, stops runs', async () => {
-    expect(await github([[/^labels\/factory$/, GONE], [/^actions\/permissions/, { can_approve_pull_request_reviews: false }]])).toEqual([
-      { group: 'GitHub', mark: 'missing', what: 'label factory', fix: 'gh label create factory --repo o/r', stopsRuns: true },
+    expect(await github([[/^labels\/zforge$/, GONE], [/^actions\/permissions/, { can_approve_pull_request_reviews: false }]])).toEqual([
+      { group: 'GitHub', mark: 'missing', what: 'label zforge', fix: 'gh label create zforge --repo o/r', stopsRuns: true },
       { group: 'GitHub', mark: 'missing', what: '"Allow GitHub Actions to create and approve pull requests"', fix: 'turn it on at https://github.com/o/r/settings/actions', stopsRuns: true },
     ]);
   });
 
   it('a label in another case is renamed, not made again', async () => {
-    expect(await github([[/^labels\/factory$/, { name: 'Factory' }]])).toEqual([
-      { group: 'GitHub', mark: 'missing', what: 'label factory (there is one in another case, which the factory does not accept: rename it at https://github.com/o/r/labels)', fix: 'rename it to factory at https://github.com/o/r/labels', stopsRuns: true },
+    expect(await github([[/^labels\/zforge$/, { name: 'Zforge' }]])).toEqual([
+      { group: 'GitHub', mark: 'missing', what: 'label zforge (there is one in another case, which zforge does not accept: rename it at https://github.com/o/r/labels)', fix: 'rename it to zforge at https://github.com/o/r/labels', stopsRuns: true },
     ]);
   });
 
   it('an optional thing that is missing does not stop runs', async () => {
-    const lines = await check(hub({}, [[/^labels\/factory%3Aai-review-override$/, GONE]]));
-    expect(notOk(lines)).toEqual([{ group: 'GitHub', mark: 'missing', what: 'label factory:ai-review-override (optional)', fix: 'gh label create factory:ai-review-override --repo o/r' }]);
+    const lines = await check(hub({}, [[/^labels\/zforge%3Aai-review-override$/, GONE]]));
+    expect(notOk(lines)).toEqual([{ group: 'GitHub', mark: 'missing', what: 'label zforge:ai-review-override (optional)', fix: 'gh label create zforge:ai-review-override --repo o/r' }]);
     expect(exitCode(lines)).toBe(0);
   });
 
@@ -480,20 +480,20 @@ describe('factory check: GitHub', () => {
 
   const owners: [RegExp, unknown] = [/protection$/, { required_pull_request_reviews: { dismiss_stale_reviews: true, required_approving_review_count: 1, require_code_owner_reviews: true } }];
 
-  it('warns when code-owner review is required and one person owns the factory files', async () => {
-    expect(await github([owners])).toEqual([{ group: 'GitHub', mark: 'warning', what: `${SOLE}: /.factory/, /factory-packs/, /.claude/ and ${PROTECTED_OWNED_PATHS.length - 2 - 3} more`, fix: 'add a second owner, or a team, to the factory lines of .github/CODEOWNERS' }]);
+  it('warns when code-owner review is required and one person owns zforge files', async () => {
+    expect(await github([owners])).toEqual([{ group: 'GitHub', mark: 'warning', what: `${SOLE}: /.zforge/, /zforge-packs/, /.claude/ and ${PROTECTED_OWNED_PATHS.length - 2 - 3} more`, fix: 'add a second owner, or a team, to zforge lines of .github/CODEOWNERS' }]);
   });
 
   const two = (): string => healthy['.github/CODEOWNERS']!.replaceAll('@alice', '@alice @bob');
   const whats = async (codeowners: string): Promise<string[]> => (await github([owners], { '.github/CODEOWNERS': codeowners })).map((l) => l.what);
 
-  it('judges each factory path by itself, and the last matching rule wins', async () => {
-    expect(await whats(`${two()}/factory.yaml @alice\n`)).toEqual([`${SOLE}: /factory.yaml`]);
-    expect(await whats(`${two()}/factory.yaml @alice\n/AGENTS.md @alice\n/CLAUDE.md @alice\n`)).toEqual([`${SOLE}: /factory.yaml, /AGENTS.md, /CLAUDE.md`]);
-    expect(await whats(`${two()}/factory.yaml @alice\n/AGENTS.md @alice\n/CLAUDE.md @alice\n/.npmrc @alice\n`)).toEqual([`${SOLE}: /factory.yaml, /AGENTS.md, /CLAUDE.md and 1 more`]);
+  it('judges each zforge path by itself, and the last matching rule wins', async () => {
+    expect(await whats(`${two()}/zforge.yaml @alice\n`)).toEqual([`${SOLE}: /zforge.yaml`]);
+    expect(await whats(`${two()}/zforge.yaml @alice\n/AGENTS.md @alice\n/CLAUDE.md @alice\n`)).toEqual([`${SOLE}: /zforge.yaml, /AGENTS.md, /CLAUDE.md`]);
+    expect(await whats(`${two()}/zforge.yaml @alice\n/AGENTS.md @alice\n/CLAUDE.md @alice\n/.npmrc @alice\n`)).toEqual([`${SOLE}: /zforge.yaml, /AGENTS.md, /CLAUDE.md and 1 more`]);
     for (const rule of ['*.yaml @alice', '/.claude/** @alice', '.github/ @a@example.com']) expect((await whats(`${two()}${rule}\n`))[0], rule).toMatch(new RegExp(`^${SOLE}: /`));
     expect(await whats(`${healthy['.github/CODEOWNERS']!}* @alice @bob\n`)).toEqual([]);
-    // A rule for one file inside a factory folder is not the folder's.
+    // A rule for one file inside a zforge folder is not the folder's.
     expect(await whats(`${two()}/.claude/settings.json @alice\n/docs/guide/ @alice\n`)).toEqual([]);
     expect((await whats('* @alice\n'))[0]).toMatch(new RegExp(`^${SOLE}: /`));
   });
@@ -508,21 +508,21 @@ describe('factory check: GitHub', () => {
     expect(await atRoot('/.github/CODEOWNERS @alice')).toEqual([`${SOLE}: /.github/CODEOWNERS`]);
   });
 
-  it('warns when a later rule without owners leaves a factory path unowned', async () => {
-    const fix = `to move the factory block back to the end of .github/CODEOWNERS, ${UPDATE}`;
-    expect(await github([owners], { '.github/CODEOWNERS': `${two()}/factory.yaml\n` })).toEqual([{ group: 'GitHub', mark: 'warning', what: '/factory.yaml has no code owner', fix }]);
-    expect(await whats(`${two()}/factory.yaml # ours\n/AGENTS.md\n`)).toEqual(['/factory.yaml, /AGENTS.md have no code owner']);
+  it('warns when a later rule without owners leaves a zforge path unowned', async () => {
+    const fix = `to move zforge block back to the end of .github/CODEOWNERS, ${UPDATE}`;
+    expect(await github([owners], { '.github/CODEOWNERS': `${two()}/zforge.yaml\n` })).toEqual([{ group: 'GitHub', mark: 'warning', what: '/zforge.yaml has no code owner', fix }]);
+    expect(await whats(`${two()}/zforge.yaml # ours\n/AGENTS.md\n`)).toEqual(['/zforge.yaml, /AGENTS.md have no code owner']);
     // Before the block it is overruled; a file GitHub does not read is not judged.
-    expect(await whats(`/factory.yaml\n${two()}`)).toEqual([]);
+    expect(await whats(`/zforge.yaml\n${two()}`)).toEqual([]);
     expect(await whats(`${two()}/docs/\n`)).toEqual([]);
   });
 
   it('the fix for a path without an owner works: the install moves the block to the end', async () => {
     const files = project('unowned', {}, () => {});
     const co = join(root, 'unowned', '.github', 'CODEOWNERS');
-    writeFileSync(co, `${files['.github/CODEOWNERS']!}/factory.yaml\n`);
-    installFactory({ target: join(root, 'unowned'), cliPath: join(root, 'factory.mjs'), registryPath: freshRegistry(root) });
-    expect(readFileSync(co, 'utf8').indexOf('/factory.yaml\n')).toBeLessThan(readFileSync(co, 'utf8').indexOf('/.factory/ @alice'));
+    writeFileSync(co, `${files['.github/CODEOWNERS']!}/zforge.yaml\n`);
+    installZforge({ target: join(root, 'unowned'), cliPath: join(root, 'zforge.mjs'), registryPath: freshRegistry(root) });
+    expect(readFileSync(co, 'utf8').indexOf('/zforge.yaml\n')).toBeLessThan(readFileSync(co, 'utf8').indexOf('/.zforge/ @alice'));
   });
 
   it('does not warn for two owners or a team', async () => {
@@ -532,7 +532,7 @@ describe('factory check: GitHub', () => {
   });
 });
 
-describe('factory check: what `factory setup` repairs', () => {
+describe('zforge check: what `zforge setup` repairs', () => {
   const ADMIN: [RegExp, unknown] = [/^$/, { default_branch: 'main', owner: { type: 'User' }, permissions: { admin: true } }];
   const BARE: [RegExp, unknown][] = [[/secrets/, [none]], [/^labels\//, GONE], [/^environments\/[^/]+$/, GONE], [/^actions\/permissions/, { can_approve_pull_request_reviews: false }]];
   const fixes = async (answers: [RegExp, unknown][], files: Files = {}): Promise<Record<string, string>> =>
@@ -540,119 +540,119 @@ describe('factory check: what `factory setup` repairs', () => {
 
   it('every missing label, switch, environment and secret', async () => {
     const lines = await fixes(BARE, yamlWith('environment: staging', 'environment: staging\n  secrets: [DEPLOY_TOKEN]'));
-    expect(Object.keys(lines)).toEqual(expect.arrayContaining(['secret ANTHROPIC_API_KEY', 'secret DEPLOY_TOKEN', 'label factory', 'label factory:ai-review-override (optional)', 'environment staging', '"Allow GitHub Actions to create and approve pull requests"']));
-    expect(new Set(Object.values(lines))).toEqual(new Set(['factory setup']));
+    expect(Object.keys(lines)).toEqual(expect.arrayContaining(['secret ANTHROPIC_API_KEY', 'secret DEPLOY_TOKEN', 'label zforge', 'label zforge:ai-review-override (optional)', 'environment staging', '"Allow GitHub Actions to create and approve pull requests"']));
+    expect(new Set(Object.values(lines))).toEqual(new Set(['zforge setup']));
   });
 
-  it('with --repo when check was given one, also for a project without the factory', async () => {
-    const gone = await inspect(PROJECT, hub({ 'factory.yaml': '' }).run, NOW, OWN, true);
-    expect(gone.lines[0]!.fix).toBe('factory setup --repo o/r');
-    const bare = await inspect(PROJECT, hub({}, [ADMIN, [/^labels\/factory$/, GONE]]).run, NOW, OWN, true);
-    expect(notOk(bare.lines)[0]!.fix).toBe('factory setup --repo o/r');
+  it('with --repo when check was given one, also for a project without zforge', async () => {
+    const gone = await inspect(PROJECT, hub({ 'zforge.yaml': '' }).run, NOW, OWN, true);
+    expect(gone.lines[0]!.fix).toBe('zforge setup --repo o/r');
+    const bare = await inspect(PROJECT, hub({}, [ADMIN, [/^labels\/zforge$/, GONE]]).run, NOW, OWN, true);
+    expect(notOk(bare.lines)[0]!.fix).toBe('zforge setup --repo o/r');
   });
 
   it('not for a login that is not an admin, who changes nothing with it', async () => {
-    const lines = notOk(await check(hub({}, [[/^labels\/factory$/, GONE], [/^actions\/permissions/, { can_approve_pull_request_reviews: false }]])));
-    expect(lines.map((l) => l.fix)).toEqual(['gh label create factory --repo o/r', 'turn it on at https://github.com/o/r/settings/actions']);
+    const lines = notOk(await check(hub({}, [[/^labels\/zforge$/, GONE], [/^actions\/permissions/, { can_approve_pull_request_reviews: false }]])));
+    expect(lines.map((l) => l.fix)).toEqual(['gh label create zforge --repo o/r', 'turn it on at https://github.com/o/r/settings/actions']);
   });
 
   it('not for a label in another case, an environment without reviewers, or one that would be made without them', async () => {
-    const lines = await fixes([[/^labels\/factory$/, { name: 'Factory' }], [/^environments\/[^/]+$/, { protection_rules: [] }]]);
-    expect(Object.values(lines)).not.toContain('factory setup');
-    const nobody = await fixes(BARE, { 'factory.yaml': healthy['factory.yaml']!.replace('reviewers: [alice]', 'reviewers: []').replace('environment: staging', 'environment: staging\n  secrets: [DEPLOY_TOKEN]') });
+    const lines = await fixes([[/^labels\/zforge$/, { name: 'Zforge' }], [/^environments\/[^/]+$/, { protection_rules: [] }]]);
+    expect(Object.values(lines)).not.toContain('zforge setup');
+    const nobody = await fixes(BARE, { 'zforge.yaml': healthy['zforge.yaml']!.replace('reviewers: [alice]', 'reviewers: []').replace('environment: staging', 'environment: staging\n  secrets: [DEPLOY_TOKEN]') });
     expect(nobody['environment staging']).toMatch(/^create it/);
     expect(nobody['secret DEPLOY_TOKEN']).toBe('gh secret set DEPLOY_TOKEN --env staging --repo o/r');
-    expect(nobody['secret ANTHROPIC_API_KEY']).toBe('factory setup');
+    expect(nobody['secret ANTHROPIC_API_KEY']).toBe('zforge setup');
   });
 
   it('the branch rule, only where no rule requires a pull request', async () => {
     const open = await fixes([[/protection$/, { status: 404, message: 'Branch not protected' }]]);
-    expect(open['no pull request with approval is required on main']).toBe('factory setup');
-    expect(open['approvals stay valid after new commits on main']).toBe('factory setup');
+    expect(open['no pull request with approval is required on main']).toBe('zforge setup');
+    expect(open['approvals stay valid after new commits on main']).toBe('zforge setup');
     const weak = await fixes([[/protection$/, { required_pull_request_reviews: { required_approving_review_count: 1 } }]]);
     expect(weak['approvals stay valid after new commits on main']).toBe('turn it on at https://github.com/o/r/settings/branches');
   });
 
   it('a rule of that name that is there but requires nothing: the rules page, which setup does not change', async () => {
-    const lines = await fixes([[/protection$/, { status: 404, message: 'Branch not protected' }], [/^rulesets/, [[{ name: 'factory: protect main' }]]]]);
-    const fix = 'the rule "factory: protect main" is there but requires no pull request (it may be off): turn it on at https://github.com/o/r/settings/rules';
+    const lines = await fixes([[/protection$/, { status: 404, message: 'Branch not protected' }], [/^rulesets/, [[{ name: 'zforge: protect main' }]]]]);
+    const fix = 'the rule "zforge: protect main" is there but requires no pull request (it may be off): turn it on at https://github.com/o/r/settings/rules';
     expect(lines['no pull request with approval is required on main']).toBe(fix);
     expect(lines['approvals stay valid after new commits on main']).toBe(fix);
   });
 
   it('not without the workflow, which setup refuses', async () => {
-    const lines = await fixes([[/^labels\/factory$/, GONE]], { [WORKFLOW]: '' });
-    expect(lines['label factory']).toBe('gh label create factory --repo o/r');
+    const lines = await fixes([[/^labels\/zforge$/, GONE]], { [WORKFLOW]: '' });
+    expect(lines['label zforge']).toBe('gh label create zforge --repo o/r');
   });
 });
 
-describe('factory check: open changes', () => {
+describe('zforge check: open changes', () => {
   const pull = (number: number, ref: string, sha: string, repo = 'o/r', base = 'main'): unknown => ({ number, head: { ref, sha, repo: { full_name: repo } }, base: { ref: base } });
   /** The head started from a commit with the same files, so what differs is behind. */
   const from = (head: string, at = head): [RegExp, unknown] => [new RegExp(`^compare/main\\.\\.\\.${head}\\?`), { merge_base_commit: { sha: at } }];
-  const deployNone: [RegExp, unknown] = [/^contents\/factory-evidence/, { status: 404, message: 'Not Found' }];
+  const deployNone: [RegExp, unknown] = [/^contents\/zforge-evidence/, { status: 404, message: 'Not Found' }];
   const changes = async (pulls: unknown[], answers: [RegExp, unknown][] = []): Promise<CheckLine[]> =>
     (await check(hub({}, [[/^pulls\?/, [pulls]], ...answers]))).filter((l) => l.group === 'Changes');
 
-  it('counts the factory branches', async () => {
-    expect(await changes([])).toEqual([{ group: 'Changes', mark: 'ok', what: 'no open factory changes' }]);
-    expect(await changes([pull(1, 'factory/issue-1', 'h1'), pull(2, 'feature', 'h2')])).toEqual([{ group: 'Changes', mark: 'ok', what: '1 open factory change' }]);
+  it('counts zforge branches', async () => {
+    expect(await changes([])).toEqual([{ group: 'Changes', mark: 'ok', what: 'no open zforge changes' }]);
+    expect(await changes([pull(1, 'zforge/issue-1', 'h1'), pull(2, 'feature', 'h2')])).toEqual([{ group: 'Changes', mark: 'ok', what: '1 open zforge change' }]);
   });
 
-  it('warns for a change that is behind the workflow or factory files, not for one of a fork', async () => {
-    const lines = await changes([pull(31, 'factory/issue-3', 'old'), pull(32, 'factory/issue-4', 'new'), pull(33, 'factory/x', 'old', 'me/r')], [
+  it('warns for a change that is behind the workflow or zforge files, not for one of a fork', async () => {
+    const lines = await changes([pull(31, 'zforge/issue-3', 'old'), pull(32, 'zforge/issue-4', 'new'), pull(33, 'zforge/x', 'old', 'me/r')], [
       [/^contents\/\.github\?ref=old/, [{ name: 'workflows', type: 'dir', sha: 'w0' }]], from('old'), deployNone,
     ]);
     expect(lines).toEqual([
-      { group: 'Changes', mark: 'ok', what: '3 open factory changes' },
-      { group: 'Changes', mark: 'warning', what: '#31 (factory/issue-3) is behind the workflow or factory files of main', fix: 'factory update --open-changes' },
+      { group: 'Changes', mark: 'ok', what: '3 open zforge changes' },
+      { group: 'Changes', mark: 'warning', what: '#31 (zforge/issue-3) is behind the workflow or zforge files of main', fix: 'zforge update --open-changes' },
     ]);
   });
 
-  it('a change behind the factory files alone is behind too', async () => {
-    const lines = await changes([pull(31, 'factory/issue-3', 'old')], [
-      [/^contents$/, [{ name: '.factory', type: 'dir', sha: 'f1' }]],
-      [/^contents\?ref=old/, [{ name: '.factory', type: 'dir', sha: 'f0' }]], from('old'), deployNone,
+  it('a change behind zforge files alone is behind too', async () => {
+    const lines = await changes([pull(31, 'zforge/issue-3', 'old')], [
+      [/^contents$/, [{ name: '.zforge', type: 'dir', sha: 'f1' }]],
+      [/^contents\?ref=old/, [{ name: '.zforge', type: 'dir', sha: 'f0' }]], from('old'), deployNone,
     ]);
-    expect(lines.map((l) => l.what)).toContain('#31 (factory/issue-3) is behind the workflow or factory files of main');
+    expect(lines.map((l) => l.what)).toContain('#31 (zforge/issue-3) is behind the workflow or zforge files of main');
   });
 
   const oldWorkflow: [RegExp, unknown] = [/^contents\/\.github\?ref=old/, [{ name: 'workflows', type: 'dir', sha: 'w0' }]];
 
   it('a change that edited the files itself gets no command that cannot repair it', async () => {
-    const lines = await changes([pull(31, 'factory/issue-3', 'old')], [oldWorkflow, from('old', 'start'), deployNone]);
+    const lines = await changes([pull(31, 'zforge/issue-3', 'old')], [oldWorkflow, from('old', 'start'), deployNone]);
     expect(lines.slice(1)).toEqual([{
-      group: 'Changes', mark: 'warning', what: '#31 (factory/issue-3) changed the workflow or factory files itself, which stops the factory',
-      fix: 'revert its own changes to .github/workflows and .factory on factory/issue-3, then comment /factory on its pull request',
+      group: 'Changes', mark: 'warning', what: '#31 (zforge/issue-3) changed the workflow or zforge files itself, which stops zforge',
+      fix: 'revert its own changes to .github/workflows and .zforge on zforge/issue-3, then comment /zforge on its pull request',
     }]);
   });
 
   it('a change that is deployed is to be merged, not updated', async () => {
     const record = { encoding: 'base64', content: Buffer.from('{"success":true}').toString('base64') };
-    const lines = await changes([pull(31, 'factory/issue-3', 'old')], [oldWorkflow, from('old'), [/^contents\/factory-evidence\/issue-3\/deploy\.json\?ref=old$/, record]]);
+    const lines = await changes([pull(31, 'zforge/issue-3', 'old')], [oldWorkflow, from('old'), [/^contents\/zforge-evidence\/issue-3\/deploy\.json\?ref=old$/, record]]);
     expect(lines.slice(1)).toEqual([{
-      group: 'Changes', mark: 'warning', what: '#31 (factory/issue-3) is behind the workflow or factory files of main, and is already deployed',
+      group: 'Changes', mark: 'warning', what: '#31 (zforge/issue-3) is behind the workflow or zforge files of main, and is already deployed',
       fix: 'merge it, do not update it: a change deploys once',
     }]);
   });
 
   it('a change that goes into another branch is not compared', async () => {
-    expect(await changes([pull(31, 'factory/issue-3', 'old', 'o/r', 'release')], [oldWorkflow])).toHaveLength(1);
+    expect(await changes([pull(31, 'zforge/issue-3', 'old', 'o/r', 'release')], [oldWorkflow])).toHaveLength(1);
   });
 
   it('looks at 50 and says there are more', async () => {
-    const lines = await changes(Array.from({ length: 60 }, (_, i) => pull(i + 1, `factory/issue-${i}`, 'new')));
-    expect(lines).toEqual([{ group: 'Changes', mark: 'ok', what: '50 open factory changes and more' }]);
+    const lines = await changes(Array.from({ length: 60 }, (_, i) => pull(i + 1, `zforge/issue-${i}`, 'new')));
+    expect(lines).toEqual([{ group: 'Changes', mark: 'ok', what: '50 open zforge changes and more' }]);
   });
 
   it('is unknown when the list, or a branch, cannot be read', async () => {
-    const unknown = [{ group: 'Changes', mark: 'unknown', what: 'open factory changes: could not be read, try again' }];
+    const unknown = [{ group: 'Changes', mark: 'unknown', what: 'open zforge changes: could not be read, try again' }];
     expect((await check(hub({}, [[/^pulls\?/, { status: 500, message: 'x' }]]))).filter((l) => l.group === 'Changes')).toEqual(unknown);
-    expect((await check(hub({}, [[/^pulls\?/, [[pull(1, 'factory/a', 'old')]]], [/ref=old/, 'not json']]))).filter((l) => l.group === 'Changes')).toEqual(unknown);
+    expect((await check(hub({}, [[/^pulls\?/, [[pull(1, 'zforge/a', 'old')]]], [/ref=old/, 'not json']]))).filter((l) => l.group === 'Changes')).toEqual(unknown);
   });
 });
 
-describe('factory check: what cannot be read', () => {
+describe('zforge check: what cannot be read', () => {
   const reads = /^(?!git\/)/;
   const failures: [string, unknown][] = [
     ['403', { status: 403, message: 'Resource not accessible by integration' }],
@@ -663,7 +663,7 @@ describe('factory check: what cannot be read', () => {
   ];
   const remoteOf = (lines: CheckLine[]): CheckLine[] => lines.filter((l) => l.group === 'Sign-in' || l.group === 'GitHub' || l.group === 'Changes');
 
-  it.each(failures)('%s: no ok line but those from files and factory.yaml, and exit 0', async (_name, body) => {
+  it.each(failures)('%s: no ok line but those from files and zforge.yaml, and exit 0', async (_name, body) => {
     const lines = await check(hub({}, [[reads, body]]));
     expect(remoteOf(lines).filter((l) => l.mark !== 'unknown')).toEqual([]);
     expect(exitCode(lines)).toBe(0);
@@ -694,7 +694,7 @@ describe('factory check: what cannot be read', () => {
       for (const [status, files] of [[500, { what: 'the files of main: could not be read, try again' }], [403, { what: 'the files of main could not be read', admin: true }]] as const) {
         const lines = await check(hub({}, [[path, { status, message: 'x' }]]));
         expect(lines.filter((l) => l.group === 'Files')).toEqual([{ group: 'Files', mark: 'unknown', ...files }]);
-        expect(lines.filter((l) => l.group === 'Settings')).toEqual([{ group: 'Settings', mark: 'unknown', what: 'factory.yaml: not checked, the files could not be read', ...(status === 403 ? { admin: true } : {}) }]);
+        expect(lines.filter((l) => l.group === 'Settings')).toEqual([{ group: 'Settings', mark: 'unknown', what: 'zforge.yaml: not checked, the files could not be read', ...(status === 403 ? { admin: true } : {}) }]);
       }
     }
   });
@@ -702,18 +702,18 @@ describe('factory check: what cannot be read', () => {
   it('prints names without control characters', async () => {
     const lines = await check(hub(
       yamlWith(/secret: .*|auth: anthropic-key/, 'auth: anthropic-key\n    secret: "KEY\\u001b]0;x\\u0007"'),
-      [[/^pulls\?/, [[{ number: 1, head: { ref: 'factory/a\u001b[31m', sha: 'old', repo: { full_name: 'o/r' } } }]]], [/ref=old/, []]],
+      [[/^pulls\?/, [[{ number: 1, head: { ref: 'zforge/a\u001b[31m', sha: 'old', repo: { full_name: 'o/r' } } }]]], [/ref=old/, []]],
     ));
     expect(render(lines, 'o/\u001br')).not.toMatch(/[\u0000-\u0009\u000b-\u001f]/);
     expect(JSON.stringify(lines)).not.toMatch(/\\u00[01]/);
   });
 });
 
-describe('factory check: the report', () => {
+describe('zforge check: the report', () => {
   const lines: CheckLine[] = [
     { group: 'Files', mark: 'ok', what: 'version 1.1.0' },
     { group: 'Files', mark: 'warning', what: 'a file', fix: 'do this' },
-    { group: 'GitHub', mark: 'missing', what: 'label factory', fix: 'gh label create factory', stopsRuns: true },
+    { group: 'GitHub', mark: 'missing', what: 'label zforge', fix: 'gh label create zforge', stopsRuns: true },
   ];
 
   it('has one line per fact, the fix under it, and counts at the end', () => {
@@ -722,8 +722,8 @@ describe('factory check: the report', () => {
 Files     ok       version 1.1.0
           warning  a file
                    fix: do this
-GitHub    missing  label factory
-                   fix: gh label create factory
+GitHub    missing  label zforge
+                   fix: gh label create zforge
 
 1 ok, 1 missing, 1 warning, 0 unknown.
 `);
@@ -731,7 +731,7 @@ GitHub    missing  label factory
   });
 });
 
-describe('factory check: the command', () => {
+describe('zforge check: the command', () => {
   const env = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', GIT_AUTHOR_NAME: 'm', GIT_AUTHOR_EMAIL: 'm@example.com', GIT_COMMITTER_NAME: 'm', GIT_COMMITTER_EMAIL: 'm@example.com' };
   const git = (cwd: string, ...args: string[]): string => {
     const r = spawnSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, ...env } });
@@ -768,7 +768,7 @@ describe('factory check: the command', () => {
     git(work, 'remote', 'add', 'origin', 'https://github.com/o/r.git');
     git(work, 'add', '-A');
     git(work, 'commit', '-qm', 'init');
-    writeFileSync(join(work, 'factory.yaml'), 'changed here only\n');
+    writeFileSync(join(work, 'zforge.yaml'), 'changed here only\n');
     const before = snapshot(work);
     const h = hub();
     const r = await command(['check'], h, work);
@@ -782,18 +782,18 @@ describe('factory check: the command', () => {
   });
 
   it('--json holds the same marks, the versions and the exit code', async () => {
-    const h = hub({}, [[/^labels\/factory$/, GONE]]);
+    const h = hub({}, [[/^labels\/zforge$/, GONE]]);
     const r = await command(['check', '--json', '--repo', 'o/r'], h, root);
     const json = JSON.parse(r.out) as { repo: string; version: string; projectVersion: string; lines: CheckLine[] };
-    expect(json).toMatchObject({ repo: 'o/r', version: FACTORY_VERSION, projectVersion: FACTORY_VERSION });
-    expect(json.lines).toContainEqual({ group: 'GitHub', mark: 'missing', what: 'label factory', fix: 'gh label create factory --repo o/r', stopsRuns: true });
+    expect(json).toMatchObject({ repo: 'o/r', version: ZFORGE_VERSION, projectVersion: ZFORGE_VERSION });
+    expect(json.lines).toContainEqual({ group: 'GitHub', mark: 'missing', what: 'label zforge', fix: 'gh label create zforge --repo o/r', stopsRuns: true });
     expect(r.code).toBe(1);
   });
 
-  it('with --repo, the factory commands in the fixes name it too', async () => {
-    const h = hub(manifestWith((m) => (m.factoryVersion = '1.0.0')));
+  it('with --repo, zforge commands in the fixes name it too', async () => {
+    const h = hub(manifestWith((m) => (m.zforgeVersion = '1.0.0')));
     const r = await command(['check', '--json', '--repo', 'o/r'], h, root);
-    expect((JSON.parse(r.out) as { lines: CheckLine[] }).lines.map((l) => l.fix)).toContain('factory update --repo o/r');
+    expect((JSON.parse(r.out) as { lines: CheckLine[] }).lines.map((l) => l.fix)).toContain('zforge update --repo o/r');
   });
 
   it('exits 2 for wrong use, and reads nothing', async () => {
@@ -801,16 +801,16 @@ describe('factory check: the command', () => {
       const h = hub();
       const r = await command(argv, h, root);
       expect(r.code, argv.join(' ')).toBe(2);
-      expect(r.err).toBe('usage: factory check [--repo <owner>/<name>] [--json]\n');
+      expect(r.err).toBe('usage: zforge check [--repo <owner>/<name>] [--json]\n');
       expect(h.calls).toEqual([]);
     }
   });
 });
 
-describe('factory check: newcomer 11, the set-up pull request is open', () => {
+describe('zforge check: newcomer 11, the set-up pull request is open', () => {
   it('names it by number instead of saying to run setup', async () => {
     const pull = [{ number: 12, html_url: 'https://github.com/o/r/pull/12' }];
-    const lines = await check(hub({ 'factory.yaml': '' }, [[/^pulls\?state=open&head=o:factory-setup\/install$/, pull]]));
-    expect(lines).toEqual([{ group: 'Files', mark: 'missing', what: 'the factory is not installed: pull request #12 sets it up and is not merged', fix: 'read factory.yaml in https://github.com/o/r/pull/12 and merge it, then run factory setup', stopsRuns: true }]);
+    const lines = await check(hub({ 'zforge.yaml': '' }, [[/^pulls\?state=open&head=o:zforge-setup\/install$/, pull]]));
+    expect(lines).toEqual([{ group: 'Files', mark: 'missing', what: 'zforge is not installed: pull request #12 sets it up and is not merged', fix: 'read zforge.yaml in https://github.com/o/r/pull/12 and merge it, then run zforge setup', stopsRuns: true }]);
   });
 });

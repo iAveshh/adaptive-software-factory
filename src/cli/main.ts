@@ -100,7 +100,7 @@ export async function main(argv: string[]): Promise<number> {
       const parts = s.split(' ');
       return parts.every((p, i) => argv[i] === p);
     });
-    if (!sub) throw new UsageError(`usage: factory <${SUBCOMMANDS.join('|')}> [options]`);
+    if (!sub) throw new UsageError(`usage: zforge <${SUBCOMMANDS.join('|')}> [options]`);
     return await HANDLERS[sub](argv.slice(sub.split(' ').length));
   } catch (e) {
     if (e instanceof UsageError) {

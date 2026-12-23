@@ -65,7 +65,7 @@ export function waitingText(list: (ChangeView & { mine: boolean })[], now: numbe
 
 /** Every open change, one line each, in the given (inFlightOrder) order. */
 export function inFlightText(list: { v: ChangeView; mine: boolean }[], now: number = Date.now()): string {
-  if (list.length === 0) return 'No open factory changes.';
+  if (list.length === 0) return 'No open zforge changes.';
   return list.map((x) => lines(x.v, now, x.mine).split('\n')[0]).join('\n');
 }
 
@@ -87,7 +87,7 @@ export function overviewText(s: Snapshot, now: number = Date.now()): string {
   if (s.error) out.push(s.error);
   const leftOut = h.closedLeftOut > 0 ? `${h.closedLeftOut} closed change${h.closedLeftOut === 1 ? '' : 's'} could not be read.` : null;
   if (s.open.length === 0 && h.merged === 0) {
-    out.push(`${s.repo}: no factory changes yet.`);
+    out.push(`${s.repo}: no zforge changes yet.`);
     if (leftOut) out.push(leftOut);
     return out.join('\n');
   }

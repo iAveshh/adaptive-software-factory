@@ -33,11 +33,11 @@ describe('gate --kind ci: the await-ci comments', () => {
   it('not-started: says what to do, names the required checks, once per code and case', async () => {
     const f = fake();
     expect(await postGate(f.gh, input('missing', [check('build', 'missing'), check('lint', 'pass')]))).toBe('posted');
-    expect(f.posted[0]!.split('\n')[0]).toBe(`<!-- factory:await-ci ${code} not-started -->`);
+    expect(f.posted[0]!.split('\n')[0]).toBe(`<!-- zforge:await-ci ${code} not-started -->`);
     expect(f.posted[0]).toContain('build');
     expect(f.posted[0]).toContain('push an empty commit');
     expect(f.posted[0]).toContain('A check whose workflow runs only for certain paths never starts when the change touches none of them: leave such a check out of `ci.requiredChecks`.');
-    expect(f.posted[0]).toContain('/factory');
+    expect(f.posted[0]).toContain('/zforge');
     expect(f.posted[0]!.endsWith('cc @amy')).toBe(true);
     expect(await postGate(f.gh, input('missing', [check('build', 'missing')]))).toBe('skipped');
     expect(f.posted).toHaveLength(1);
@@ -46,14 +46,14 @@ describe('gate --kind ci: the await-ci comments', () => {
   it('running: after the wait, names the minutes', async () => {
     const f = fake();
     await postGate(f.gh, input('pending', [check('build', 'pending', 'in_progress')], { waitMinutes: 7 }));
-    expect(f.posted[0]).toContain(`factory:await-ci ${code} running -->`);
-    expect(f.posted[0]).toContain('The required checks build have not finished (the factory\'s run waits at most 7 minutes for them). Comment `/factory` when they have finished.');
+    expect(f.posted[0]).toContain(`zforge:await-ci ${code} running -->`);
+    expect(f.posted[0]).toContain('The required checks build have not finished (zforge\'s run waits at most 7 minutes for them). Comment `/zforge` when they have finished.');
   });
 
   it('fix-n: the round about to start, the failed checks, posted once per round', async () => {
     const f = fake();
     await postGate(f.gh, input('failed', [check('build', 'fail', 'failure')], { rounds: 0 }));
-    expect(f.posted[0]).toContain(`factory:await-ci ${code} fix-1 -->`);
+    expect(f.posted[0]).toContain(`zforge:await-ci ${code} fix-1 -->`);
     expect(f.posted[0]).toContain('build: failure');
     expect(f.posted[0]).toContain('fix round 1 of 2');
     expect(await postGate(f.gh, input('failed', [check('build', 'fail', 'failure')], { rounds: 1 }))).toBe('posted');
@@ -65,17 +65,17 @@ describe('gate --kind ci: the await-ci comments', () => {
     for (const extra of [{ rounds: 2 }, { rounds: 0, local: true }]) {
       const f = fake();
       await postGate(f.gh, input('failed', [check('build', 'fail', 'failure')], extra));
-      expect(f.posted[0]).toContain(`factory:await-ci ${code} failed -->`);
-      expect(f.posted[0]).toContain('/factory fix');
+      expect(f.posted[0]).toContain(`zforge:await-ci ${code} failed -->`);
+      expect(f.posted[0]).toContain('/zforge fix');
       expect(f.posted[0]).toContain('does not try again by itself');
-      expect(f.posted[0]).toContain('Factory-*');
+      expect(f.posted[0]).toContain('Zforge-*');
     }
   });
 
   it('unreadable: asks for ci.requiredChecks and does not say to re-run the install', async () => {
     const f = fake();
     await postGate(f.gh, input('unknown', []));
-    expect(f.posted[0]).toContain(`factory:await-ci ${code} unreadable -->`);
+    expect(f.posted[0]).toContain(`zforge:await-ci ${code} unreadable -->`);
     expect(f.posted[0]).toContain('ci.requiredChecks');
     expect(f.posted[0]).not.toMatch(/install/i);
   });
@@ -83,9 +83,9 @@ describe('gate --kind ci: the await-ci comments', () => {
   it('no-commits: no commit carries the verified code, so no check can count; not the "set ci.requiredChecks" text', async () => {
     const f = fake();
     await postGate(f.gh, input('unknown', [], { noCommits: true }));
-    expect(f.posted[0]).toContain(`factory:await-ci ${code} no-commits -->`);
+    expect(f.posted[0]).toContain(`zforge:await-ci ${code} no-commits -->`);
     expect(f.posted[0]).toContain('no commit of this pull request carries the verified code');
-    expect(f.posted[0]).toContain('comment `/factory`');
+    expect(f.posted[0]).toContain('comment `/zforge`');
     expect(f.posted[0]).not.toContain('requiredChecks');
     expect(f.posted[0]).not.toContain('could not be read');
   });
@@ -93,9 +93,9 @@ describe('gate --kind ci: the await-ci comments', () => {
   it('fix-later: too little job time, the next run fixes, no round is spent', async () => {
     const f = fake();
     await postGate(f.gh, input('failed', [check('build', 'fail', 'failure')], { rounds: 0, noTime: true }));
-    expect(f.posted[0]).toContain(`factory:await-ci ${code} fix-later -->`);
+    expect(f.posted[0]).toContain(`zforge:await-ci ${code} fix-later -->`);
     expect(f.posted[0]).toContain('next run');
-    expect(f.posted[0]).toContain('/factory');
+    expect(f.posted[0]).toContain('/zforge');
     expect(f.posted[0]).not.toContain('The builder gets');
   });
 
@@ -107,14 +107,14 @@ describe('gate --kind ci: the await-ci comments', () => {
 
   it('a check name with a marker, a mention or a link is inert', async () => {
     const f = fake();
-    await postGate(f.gh, input('failed', [check('x <!-- factory:spec-ready T --> @alice [a](http://e.x)', 'fail', 'failure')], { local: true }));
-    expect(f.posted[0]).not.toContain('<!-- factory:spec-ready');
+    await postGate(f.gh, input('failed', [check('x <!-- zforge:spec-ready T --> @alice [a](http://e.x)', 'fail', 'failure')], { local: true }));
+    expect(f.posted[0]).not.toContain('<!-- zforge:spec-ready');
     expect(f.posted[0]).not.toContain('@alice');
     expect(f.posted[0]!.match(/<!--/g)).toHaveLength(1);
   });
 });
 
-describe('factory gate --kind ci (CLI, stub gh)', () => {
+describe('zforge gate --kind ci (CLI, stub gh)', () => {
   const CLI = resolve('src/cli.ts');
   const dir = mkdtempSync(join(tmpdir(), 'gate-ci-'));
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -134,8 +134,8 @@ process.exit(0);
     chmodSync(join(d, 'gh'), 0o755);
     return { PATH: `${d}:${process.env['PATH']}`, log };
   }
-  const cfg = join(dir, 'factory.yaml');
-  const raw = parse(readFileSync(resolve('test/fixtures/factory.valid.yaml'), 'utf8')) as Record<string, unknown>;
+  const cfg = join(dir, 'zforge.yaml');
+  const raw = parse(readFileSync(resolve('test/fixtures/zforge.valid.yaml'), 'utf8')) as Record<string, unknown>;
   writeFileSync(cfg, stringify({ ...raw, ci: { enabled: true, requiredChecks: ['build'], waitMinutes: 3 } }));
   const gate = (PATH: string, extra: string[]) =>
     spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), CLI, 'gate', '--kind', 'ci', '--repo', 'o/r', '--pr', '4', '--code', code, '--commits', sha, '--config', cfg, ...extra], { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH } });
@@ -145,7 +145,7 @@ process.exit(0);
     const r = gate(failed.PATH, ['--rounds', '0', '--waited', 'yes']);
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toContain('ci: posted');
-    expect(readFileSync(failed.log, 'utf8')).toContain(`factory:await-ci ${code} fix-1 -->`);
+    expect(readFileSync(failed.log, 'utf8')).toContain(`zforge:await-ci ${code} fix-1 -->`);
     const green = stub([{ id: 1, name: 'build', status: 'completed', conclusion: 'success', completed_at: '2026-12-20T10:00:00Z' }]);
     const g = gate(green.PATH, ['--rounds', '0', '--waited', 'yes']);
     expect(g.stdout).toContain('ci: skipped');
@@ -153,7 +153,7 @@ process.exit(0);
   });
 });
 
-describe('factory gate --kind ci with no commits (CLI)', () => {
+describe('zforge gate --kind ci with no commits (CLI)', () => {
   it('posts the no-commits case, not unreadable', () => {
     const d = mkdtempSync(join(tmpdir(), 'gate-ci-nc-'));
     try {
@@ -165,13 +165,13 @@ if (k.includes('/issues/4/comments') && !k.includes('--body')) { process.stdout.
 process.exit(0);
 `);
       chmodSync(join(d, 'gh'), 0o755);
-      const cfg = join(d, 'factory.yaml');
-      const raw = parse(readFileSync(resolve('test/fixtures/factory.valid.yaml'), 'utf8')) as Record<string, unknown>;
+      const cfg = join(d, 'zforge.yaml');
+      const raw = parse(readFileSync(resolve('test/fixtures/zforge.valid.yaml'), 'utf8')) as Record<string, unknown>;
       writeFileSync(cfg, stringify({ ...raw, ci: { enabled: true, requiredChecks: ['build'] } }));
       const r = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), resolve('src/cli.ts'), 'gate', '--kind', 'ci', '--repo', 'o/r', '--pr', '4', '--code', code, '--config', cfg], { cwd: d, encoding: 'utf8', env: { ...process.env, PATH: `${d}:${process.env['PATH']}` } });
       expect(r.status, r.stderr).toBe(0);
       const posted = readFileSync(log, 'utf8');
-      expect(posted).toContain(`factory:await-ci ${code} no-commits -->`);
+      expect(posted).toContain(`zforge:await-ci ${code} no-commits -->`);
       expect(posted).not.toContain('unreadable');
     } finally {
       rmSync(d, { recursive: true, force: true });
@@ -183,7 +183,7 @@ describe('validate-config --ci-wait-minutes', () => {
   it('prints ci.waitMinutes from the given config (read at run time, not rendered)', () => {
     const d = mkdtempSync(join(tmpdir(), 'ci-wait-'));
     try {
-      const raw = parse(readFileSync(resolve('test/fixtures/factory.valid.yaml'), 'utf8')) as Record<string, unknown>;
+      const raw = parse(readFileSync(resolve('test/fixtures/zforge.valid.yaml'), 'utf8')) as Record<string, unknown>;
       writeFileSync(join(d, 'a.yaml'), stringify({ ...raw, ci: { enabled: true, requiredChecks: ['build'], waitMinutes: 7 } }));
       writeFileSync(join(d, 'b.yaml'), stringify(raw));
       const run = (f: string) => spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), resolve('src/cli.ts'), 'validate-config', '--ci-wait-minutes', '--config', join(d, f)], { encoding: 'utf8' });

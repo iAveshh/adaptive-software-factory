@@ -119,7 +119,7 @@ describe('status view', () => {
 
   it('a fresh repository shows a calm empty state', async () => {
     await start(board(health({ merged: 0, mergedPrior: 0, enoughHistory: false }), { open: [] }));
-    expect(text()).toContain('No factory changes yet');
+    expect(text()).toContain('No zforge changes yet');
     expect(q('.kpi').length).toBe(0);
   });
 
@@ -333,7 +333,7 @@ describe('status view', () => {
     expect(bridge.openLink.mock.calls.map((c) => c[0])).toEqual([
       `https://github.com/${REPO}/pull/16`,
       `https://github.com/${REPO}/pull/16/files`,
-      `https://github.com/${REPO}/tree/factory/issue-16/factory-evidence/issue-16`,
+      `https://github.com/${REPO}/tree/zforge/issue-16/zforge-evidence/issue-16`,
     ]);
     expect(q('[data-fallback]').length).toBe(0);
   });
@@ -444,9 +444,9 @@ describe('status view', () => {
   });
 
   it('the evidence link encodes the branch per path segment', async () => {
-    const bridge = await start(changeScreen(change(16, { branch: 'factory/issue 16#a?b' })));
+    const bridge = await start(changeScreen(change(16, { branch: 'zforge/issue 16#a?b' })));
     await click('[data-action="evidence"]');
-    expect(bridge.openLink).toHaveBeenCalledWith(`https://github.com/${REPO}/tree/factory/issue%2016%23a%3Fb/factory-evidence/issue-16`);
+    expect(bridge.openLink).toHaveBeenCalledWith(`https://github.com/${REPO}/tree/zforge/issue%2016%23a%3Fb/zforge-evidence/issue-16`);
   });
 
   it('a failed first answer shows a calm one-line error instead of loading forever', async () => {
@@ -455,7 +455,7 @@ describe('status view', () => {
     unmount = mount(root, bridge);
     await flush();
     expect(text()).not.toContain('Loading');
-    expect(q('[data-error]')[0]?.textContent).toBe('Could not load the factory status.');
+    expect(q('[data-error]')[0]?.textContent).toBe('Could not load zforge status.');
   });
 
   it('no first answer within 10 s shows the same error', async () => {
@@ -466,7 +466,7 @@ describe('status view', () => {
     expect(text()).toContain('Loading');
     await vi.advanceTimersByTimeAsync(1);
     expect(text()).not.toContain('Loading');
-    expect(q('[data-error]')[0]?.textContent).toBe('Could not load the factory status.');
+    expect(q('[data-error]')[0]?.textContent).toBe('Could not load zforge status.');
   });
 
   it('polling stops after unmount', async () => {
@@ -493,7 +493,7 @@ describe('status view', () => {
     };
     unmount = mount(root, bridge);
     await flush();
-    expect(q('[data-error]')[0]?.textContent).toBe('Could not load the factory status.');
+    expect(q('[data-error]')[0]?.textContent).toBe('Could not load zforge status.');
   });
 
   it('an unreadable first answer that throws while read shows the error at once', async () => {
@@ -505,7 +505,7 @@ describe('status view', () => {
     };
     unmount = mount(root, bridge);
     await flush();
-    expect(q('[data-error]')[0]?.textContent).toBe('Could not load the factory status.');
+    expect(q('[data-error]')[0]?.textContent).toBe('Could not load zforge status.');
   });
   it('elapsed: null for a missing or unparsable time, never negative', () => {
     expect(elapsed(null, NOW)).toBeNull();

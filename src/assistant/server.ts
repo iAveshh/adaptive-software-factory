@@ -7,7 +7,7 @@ import { shownProblem } from '../cli/settings.js';
 import type { createStore } from '../status-app/store.js';
 import { changeText, inFlightText, overviewText, waitingText } from '../status-app/text.js';
 import { inFlightOrder, waitingFor } from '../status-app/waiting.js';
-import { FACTORY_VERSION } from '../version.js';
+import { ZFORGE_VERSION } from '../version.js';
 import type { Ran, Run } from './commands.js';
 
 type Store = ReturnType<typeof createStore>;
@@ -112,7 +112,7 @@ const word = z.string().max(20_000);
 
 export function createAssistantServer(o: { repo: string; run: Run; store: Store }): McpServer {
   const { repo, run, store } = o;
-  const server = new McpServer({ name: 'factory', version: FACTORY_VERSION });
+  const server = new McpServer({ name: 'zforge', version: ZFORGE_VERSION });
   const previews = new Map<string, Kept>();
 
   /** A tool that fails gives one line, never a stack. */
@@ -146,7 +146,7 @@ export function createAssistantServer(o: { repo: string; run: Run; store: Store 
   tool('check', 'List what is missing or wrong in this project, with the fix for each. Use it when something does not work or the member asks what is left to set up.', NONE, async () =>
     relay(await run(['check', '--repo', repo]), true));
 
-  tool('settings', "Show the factory settings of this folder's factory.yaml and their values; all also lists the unset ones with their defaults. Use it to find a setting's name before a change.", z.strictObject({ all: z.boolean().optional() }), async ({ all }) =>
+  tool('settings', "Show zforge settings of this folder's zforge.yaml and their values; all also lists the unset ones with their defaults. Use it to find a setting's name before a change.", z.strictObject({ all: z.boolean().optional() }), async ({ all }) =>
     relay(await run(all === true ? ['settings', '--all'] : ['settings']), true));
 
   /** The store's snapshot, or why there is none. */
@@ -157,7 +157,7 @@ export function createAssistantServer(o: { repo: string; run: Run; store: Store 
     return result(p.error ? oneLine(p.error.replace(/\s+/g, ' ')) : 'Cannot reach GitHub right now: try again.', undefined, true);
   }
 
-  tool('changes', 'Show the open factory changes, what waits on a person and the figures of the last 14 days. Use it for questions about progress.', NONE, async () => {
+  tool('changes', 'Show the open zforge changes, what waits on a person and the figures of the last 14 days. Use it for questions about progress.', NONE, async () => {
     const s = await snapshot();
     if ('content' in s) return s;
     const now = Date.now();
@@ -165,14 +165,14 @@ export function createAssistantServer(o: { repo: string; run: Run; store: Store 
     return result(undefined, text.join('\n\n'));
   });
 
-  tool('change', 'Show one open factory change by pull request number (pr) or change id (id, such as issue-15). Use it to say why that change is where it is.',
+  tool('change', 'Show one open zforge change by pull request number (pr) or change id (id, such as issue-15). Use it to say why that change is where it is.',
     z.strictObject({ pr: z.number().int().positive().optional(), id: z.string().min(1).max(200).optional() }),
     async ({ pr, id }) => {
       if (pr === undefined && id === undefined) return result('Give a pull request number (pr) or a change id (id).', undefined, true);
       const s = await snapshot();
       if ('content' in s) return s;
       const change = s.open.find((v) => (pr !== undefined ? v.pr === pr : v.id === id));
-      if (change === undefined) return result(pr !== undefined ? `No open factory change #${pr}` : `No open factory change ${shownProblem(id!)}`);
+      if (change === undefined) return result(pr !== undefined ? `No open zforge change #${pr}` : `No open zforge change ${shownProblem(id!)}`);
       return result(undefined, changeText(change));
     });
 
@@ -187,7 +187,7 @@ export function createAssistantServer(o: { repo: string; run: Run; store: Store 
       return preview(['settings', set === undefined ? 'unset' : 'set', '--repo', repo], words);
     });
 
-  tool('preview_update', 'Preview the pull request that moves this project to a newer factory version; nothing is changed. Use it when the member asks to update.', NONE, async () =>
+  tool('preview_update', 'Preview the pull request that moves this project to a newer zforge version; nothing is changed. Use it when the member asks to update.', NONE, async () =>
     preview(['update', '--repo', repo], []));
 
   tool('open_pull_request', 'Open the pull request of a preview, only when the member wants that change. Pass change exactly as the preview gave it.',

@@ -9,9 +9,9 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const env = process.env.FACTORY_ENVIRONMENT || 'staging';
+const env = process.env.ZFORGE_ENVIRONMENT || 'staging';
 if (!/^[A-Za-z0-9._-]{1,40}$/.test(env) || env === '.' || env === '..') {
-  console.error(`invalid FACTORY_ENVIRONMENT ${JSON.stringify(env)}: expected 1-40 of A-Z a-z 0-9 . _ -`);
+  console.error(`invalid ZFORGE_ENVIRONMENT ${JSON.stringify(env)}: expected 1-40 of A-Z a-z 0-9 . _ -`);
   process.exit(2);
 }
 const forceFail = process.env.SANDBOX_FORCE_FAIL === '1';

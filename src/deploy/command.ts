@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { FactoryConfig } from '../config/schema.js';
+import type { ZforgeConfig } from '../config/schema.js';
 import { joinStreams, streamCapture } from '../evidence/capture.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
@@ -20,21 +20,21 @@ const WORK_BUF = 128 * 1024;
  * clones would have acted on the pinned repository. It gets a fresh, empty config folder instead.
  */
 function deployEnv(environment: string): { env: NodeJS.ProcessEnv; cleanup: () => void } {
-  const env: NodeJS.ProcessEnv = { ...process.env, FACTORY_ENVIRONMENT: environment };
+  const env: NodeJS.ProcessEnv = { ...process.env, ZFORGE_ENVIRONMENT: environment };
   delete env['GIT_DIR'];
   delete env['GIT_COMMON_DIR'];
   delete env['GIT_WORK_TREE'];
   // What the install step installed (declared tools first); HOME is already the real one here.
-  if (env['FACTORY_STACK_PATH']) env['PATH'] = env['FACTORY_STACK_PATH'];
+  if (env['ZFORGE_STACK_PATH']) env['PATH'] = env['ZFORGE_STACK_PATH'];
   if (env['XDG_CONFIG_HOME'] !== '/nonexistent') return { env, cleanup: () => {} };
-  const dir = mkdtempSync(join(tmpdir(), 'factory-deploy-config-'));
+  const dir = mkdtempSync(join(tmpdir(), 'zforge-deploy-config-'));
   env['XDG_CONFIG_HOME'] = dir;
   return { env, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 export class CommandDeployAdapter implements DeployAdapter {
   readonly name = 'command';
 
-  constructor(private readonly cfg: Omit<FactoryConfig['deploy'], 'secrets' | 'approval'> & { secrets?: string[] }) {}
+  constructor(private readonly cfg: Omit<ZforgeConfig['deploy'], 'secrets' | 'approval'> & { secrets?: string[] }) {}
 
   deploy(ctx: { environment: string; cwd: string }): Promise<DeployRecord> {
     const startedAt = new Date().toISOString();

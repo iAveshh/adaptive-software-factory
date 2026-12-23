@@ -1,4 +1,4 @@
-// `factory settings set` and `unset`: change settings of factory.yaml with a pull request. Everything is read at the
+// `zforge settings set` and `unset`: change settings of zforge.yaml with a pull request. Everything is read at the
 // default branch and checked before anything is pushed; the member's checkout is not touched.
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
@@ -8,19 +8,19 @@ import { parse as parseYaml } from 'yaml';
 import type { FullRunner } from '../cli/runner.js';
 import { cut, plain, shellArg, shownProblem, shownWritten } from '../cli/settings.js';
 import { modelWarnings } from '../cli/stage.js';
-import { factoryConfigSchema, REVIEWER_HARNESSES, type FactoryConfig, type Harness, type Tier } from '../config/schema.js';
+import { zforgeConfigSchema, REVIEWER_HARNESSES, type ZforgeConfig, type Harness, type Tier } from '../config/schema.js';
 import { getAdapter } from '../harness/index.js';
 import { localRunModel, runModel } from '../review/level.js';
 import type { Setting } from '../settings/catalog.js';
 import { SETTINGS } from '../settings/catalog.js';
 import { catalogEntry, EditError, getSetting, listOfStrings, readValue, segmentsOf, setSetting, unsetSetting, type Segment } from '../settings/edit.js';
-import { FACTORY_VERSION } from '../version.js';
+import { ZFORGE_VERSION } from '../version.js';
 import { ownCli, ownCliHash } from './check.js';
 import { checkExpected, checkPreviewOptions, previewDigest, previewLine, treeOf } from './preview.js';
 import { findProject, ProjectError, validRepo, WrongUse, type Project } from './project.js';
 import { cloneDefault, needWorkflowScope, openPull, propose } from './propose.js';
 import { runRelease } from './release.js';
-import { checkReplace, code, diffOf, fenced, installedFactory, judge, openChanges, render, say, shownLines, yamlOf } from './rewrite.js';
+import { checkReplace, code, diffOf, fenced, installedZforge, judge, openChanges, render, say, shownLines, yamlOf } from './rewrite.js';
 
 const MAX_TITLE = 200;
 /** A value on the terminal and in the pull request: whole, unless it is huge. */
@@ -28,12 +28,12 @@ const MAX_SHOWN = 4000;
 /** GitHub takes at most 65536 characters in the text of a pull request. */
 const MAX_BODY = 65_000;
 
-export const SET_USAGE = 'usage: factory settings set <name> <value> [<name> <value> ...] | unset <name> ... [--repo <owner>/<name>] [--dry-run] [--replace <file>]';
+export const SET_USAGE = 'usage: zforge settings set <name> <value> [<name> <value> ...] | unset <name> ... [--repo <owner>/<name>] [--dry-run] [--replace <file>]';
 
 export interface Deps {
   cwd: string;
   run: FullRunner;
-  /** For tests only: where the clone comes from, the factory.mjs and the registry an install takes. */
+  /** For tests only: where the clone comes from, the zforge.mjs and the registry an install takes. */
   host?: string;
   cli?: string;
   registry?: string;
@@ -79,7 +79,7 @@ function takesList(name: string, values: string[]): WrongUse {
   const windows = process.platform === 'win32';
   const quoted = (v: string): string => (/^[A-Za-z0-9_][\w./@-]*$/.test(v) ? v : windows ? `'${v.replaceAll("'", "''")}'` : JSON.stringify(v));
   const list = `[${values.map(quoted).join(', ')}]`;
-  return new WrongUse(`${name} takes a list: factory settings set ${shellArg(name)} ${windows ? `"${list}"` : shellArg(list)}`);
+  return new WrongUse(`${name} takes a list: zforge settings set ${shellArg(name)} ${windows ? `"${list}"` : shellArg(list)}`);
 }
 
 /** As `readValue`; for a list, one plain word is a list with that entry. */
@@ -99,7 +99,7 @@ const isSecret = (s: string): boolean => shownProblem(s) !== plain(s);
 const holdsSecret = (v: unknown): boolean =>
   typeof v === 'string' ? isSecret(v) : typeof v === 'object' && v !== null && Object.entries(v).some(([k, x]) => isSecret(k) || holdsSecret(x));
 
-const secretValue = (name: string): ProjectError => new ProjectError(`the value of ${plain(name)} looks like a secret, and secrets do not belong in factory.yaml: set it with gh secret set`);
+const secretValue = (name: string): ProjectError => new ProjectError(`the value of ${plain(name)} looks like a secret, and secrets do not belong in zforge.yaml: set it with gh secret set`);
 
 /** A secret in the value as YAML reads it, where escapes may hide what the text does not show. */
 function hidesSecret(typed: string): boolean {
@@ -147,7 +147,7 @@ function parseArgs(argv: string[], unset: boolean): Args {
     const typed = unset ? undefined : words[i + 1];
     // First of all, and never repeated: a name or a value may be a secret.
     if (isSecret(name) || (segmentsOf(name) ?? []).some((s) => isSecret(String(s)))) {
-      throw new ProjectError('a setting name looks like a secret, and secrets do not belong in factory.yaml: set it with gh secret set');
+      throw new ProjectError('a setting name looks like a secret, and secrets do not belong in zforge.yaml: set it with gh secret set');
     }
     if (typed !== undefined && (isSecret(typed) || hidesSecret(typed))) throw secretValue(name);
     if (name === '--help' || name === '-h') throw new WrongUse(SET_USAGE);
@@ -184,7 +184,7 @@ function changesOf(words: Word[], unset: boolean): Change[] {
   return changes;
 }
 
-/** The new factory.yaml. */
+/** The new zforge.yaml. */
 function apply(text: string, changes: Change[]): string {
   try {
     return changes.reduce((t, c) => (c.typed === undefined ? unsetSetting(t, c.name) : setSetting(t, c.name, c.value)), text);
@@ -197,12 +197,12 @@ function apply(text: string, changes: Change[]): string {
 /**
  * Who does the change: yours (`own`), or the release of the project's version. Throws when none may.
  */
-function doer(repo: string, manifest: { factoryVersion: string; cliSha256: string }, own: string | null): 'own' | { release: string } {
+function doer(repo: string, manifest: { zforgeVersion: string; cliSha256: string }, own: string | null): 'own' | { release: string } {
   // The same file, whatever its number.
   if (manifest.cliSha256 === own) return 'own';
-  const v = manifest.factoryVersion;
-  if (v !== FACTORY_VERSION) return { release: v };
-  throw new ProjectError(`${repo} has another build of factory ${v} than yours: run \`factory update\` first`);
+  const v = manifest.zforgeVersion;
+  if (v !== ZFORGE_VERSION) return { release: v };
+  throw new ProjectError(`${repo} has another build of zforge ${v} than yours: run \`zforge update\` first`);
 }
 
 /** Whether a change of this setting needs files written again, given the CI agent before and after. */
@@ -236,7 +236,7 @@ interface Use { role: string; key: string; model: string | undefined; own: boole
  * review level, else `aiReview.model`, else the model of the run. The advisor takes `advisor.model` where the agent has
  * an advisor of its own; else its fallback is the `reviewer` subagent, which runs on the model of the run.
  */
-function uses(cfg: FactoryConfig): Use[] {
+function uses(cfg: ZforgeConfig): Use[] {
   const out: Use[] = [];
   const tiers: Tier[] = ['low', 'medium', 'high'];
   const places: [local: boolean, harness: Harness][] = [...cfg.agents.map((a): [boolean, Harness] => [false, a.harness]), ...cfg.localHarnesses.map((h): [boolean, Harness] => [true, h])];
@@ -259,7 +259,7 @@ function uses(cfg: FactoryConfig): Use[] {
 }
 
 /** The reviewer and the advisor in use whose model the change moves through the model of their run. */
-function alsoReached(before: FactoryConfig | undefined, after: FactoryConfig | undefined): string[] {
+function alsoReached(before: ZforgeConfig | undefined, after: ZforgeConfig | undefined): string[] {
   // A file that cannot be read in full: no way to tell, so both.
   if (before === undefined || after === undefined) return [REVIEWER, ADVISOR];
   const was = new Map(uses(before).map((u) => [u.key, u]));
@@ -275,7 +275,7 @@ const nameOf = (segments: Segment[]): string =>
 
 /** The settings that the schema needs and the file does not hold. */
 function missingIn(data: unknown): Segment[][] {
-  const r = factoryConfigSchema.safeParse(data);
+  const r = zforgeConfigSchema.safeParse(data);
   if (r.success) return [];
   return r.error.issues
     .filter((i) => ['invalid_type', 'invalid_value', 'invalid_union'].includes(i.code))
@@ -289,7 +289,7 @@ const listed = (names: string[]): string => (names.length < 2 ? names.join('') :
 function notValid(changes: Change[], before: unknown, after: unknown, added: string[]): string {
   const had = missingIn(before).map(nameOf);
   const missing = missingIn(after).filter((m) => !had.includes(nameOf(m)));
-  if (missing.length === 0) return `factory.yaml would not be valid, so nothing was changed: ${added.map(shownProblem).join('; ')}`;
+  if (missing.length === 0) return `zforge.yaml would not be valid, so nothing was changed: ${added.map(shownProblem).join('; ')}`;
   const names = missing.map(nameOf);
   const parent = missing[0]!.slice(0, -1);
   const sets = changes.filter((c) => c.typed !== undefined);
@@ -297,7 +297,7 @@ function notValid(changes: Change[], before: unknown, after: unknown, added: str
   const removed = changes.some((c) => c.typed === undefined && names.some((n) => n === c.name || n.startsWith(`${c.name}.`)));
   if (removed || sets.length === 0) {
     const where = parent.length === 0 ? '' : ` while ${plain(nameOf(parent))} has other settings`;
-    return `factory.yaml would not be valid, so nothing was changed: ${listed(names.map(plain))} ${names.length > 1 ? 'are' : 'is'} needed${where}`;
+    return `zforge.yaml would not be valid, so nothing was changed: ${listed(names.map(plain))} ${names.length > 1 ? 'are' : 'is'} needed${where}`;
   }
   const near = sets.filter((c) => isDeepStrictEqual(segmentsOf(c.name)!.slice(0, parent.length), parent));
   const given = (near.length > 0 ? near : sets).map((c) => c.name);
@@ -305,14 +305,14 @@ function notValid(changes: Change[], before: unknown, after: unknown, added: str
   const rest = added.filter((x) => !names.some((n) => x.startsWith(`${n.replace(/\[(\d+)\]/g, '.$1')}: `)));
   const them = names.length > 1 ? 'them' : 'it';
   return [
-    `${listed(names.map(plain))} ${names.length > 1 ? 'are' : 'is'} not set, and ${listed(given.map(plain))} ${given.length > 1 ? 'need' : 'needs'} ${them}, so nothing was changed. Give them together: factory settings set ${together}`,
+    `${listed(names.map(plain))} ${names.length > 1 ? 'are' : 'is'} not set, and ${listed(given.map(plain))} ${given.length > 1 ? 'need' : 'needs'} ${them}, so nothing was changed. Give them together: zforge settings set ${together}`,
     ...rest.map(shownProblem),
   ].join('; ');
 }
 
 /** Reads the default branch and checks the change. */
 async function plan(p: Project, a: Args, unset: boolean, d: Deps, now: Date): Promise<Plan | { release: string }> {
-  const { yaml, manifest } = await installedFactory(p, d.run);
+  const { yaml, manifest } = await installedZforge(p, d.run);
   const by = doer(p.repo, manifest, ownCliHash(d.cli ?? ownCli()));
   if (typeof by === 'object') return by;
   checkReplace(a.replace);
@@ -356,16 +356,16 @@ function bodyOf(pl: Plan, files: string[], warnings: string[], open: number | un
   const unsafe = unsafeOf(pl);
   const lines = unsafe.length === 0 ? [] : [`**${LOWERS}** ${unsafe.map(named).join(', ')}`, ''];
   if (pl.reach.length > 0) lines.push(`**${sentence(pl.reach)}**`, '');
-  lines.push(`\`factory settings ${pl.changes[0]!.typed === undefined ? 'unset' : 'set'}\` changes \`factory.yaml\`.`, '');
+  lines.push(`\`zforge settings ${pl.changes[0]!.typed === undefined ? 'unset' : 'set'}\` changes \`zforge.yaml\`.`, '');
   for (const c of pl.changes) {
     lines.push(`- ${named(c)}: ${c.entry.what}`, `  - Old: ${code(valueOf(pl.before, c.name, max))}`, `  - New: ${code(valueOf(pl.after, c.name, max))}`);
   }
   lines.push('', pl.render
-    ? `The workflow and the factory files were written again with factory ${FACTORY_VERSION}. Files in this pull request: ${files.map(code).join(', ')}.`
-    : 'The workflow was not written again: this change needs only `factory.yaml`.');
+    ? `The workflow and zforge files were written again with zforge ${ZFORGE_VERSION}. Files in this pull request: ${files.map(code).join(', ')}.`
+    : 'The workflow was not written again: this change needs only `zforge.yaml`.');
   // Then each open change is behind the default branch.
-  const behind = files.some((f) => f.startsWith('.github/workflows/') || f.startsWith('.factory/'));
-  if (behind && open !== 0) lines.push('', `${open === undefined ? 'If factory changes are open' : 'Factory changes are open'}: after you merge this, run \`factory update --open-changes\` to bring them up to date.`);
+  const behind = files.some((f) => f.startsWith('.github/workflows/') || f.startsWith('.zforge/'));
+  if (behind && open !== 0) lines.push('', `${open === undefined ? 'If zforge changes are open' : 'Zforge changes are open'}: after you merge this, run \`zforge update --open-changes\` to bring them up to date.`);
   if (warnings.length > 0) {
     const text = cut(warnings.map(shownProblem).join('\n'), max * 4);
     lines.push('', 'Warnings:', '', ...fenced(text));
@@ -375,9 +375,9 @@ function bodyOf(pl: Plan, files: string[], warnings: string[], open: number | un
 
 const slug = (names: string[]): string => names.join('-').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 60).replace(/^-+|-+$/g, '');
 
-/** `factory: set <first name> and N more`, at most MAX_TITLE characters. */
+/** `zforge: set <first name> and N more`, at most MAX_TITLE characters. */
 function titleOf(verb: string, names: string[]): string {
-  const head = `factory: ${verb} `;
+  const head = `zforge: ${verb} `;
   const more = names.length > 1 ? ` and ${names.length - 1} more` : '';
   const first = plain(names[0]!);
   const room = MAX_TITLE - head.length - more.length;
@@ -401,7 +401,7 @@ export async function changeSettings(argv: string[], unset: boolean, d: Deps, no
     // Another version renders only its own files, so it does the whole command.
     if ('release' in pl) {
       // It would start without a question, and a program that shows previews could not answer one.
-      if (a.preview || a.expect !== undefined) throw new ProjectError(`this project has factory ${plain(pl.release)}, yours is ${FACTORY_VERSION}: run factory update first`);
+      if (a.preview || a.expect !== undefined) throw new ProjectError(`this project has zforge ${plain(pl.release)}, yours is ${ZFORGE_VERSION}: run zforge update first`);
       return runRelease(pl.release, ['settings', unset ? 'unset' : 'set', ...argv], d.cwd, d.run);
     }
     if (pl.text === undefined) {
@@ -412,7 +412,7 @@ export async function changeSettings(argv: string[], unset: boolean, d: Deps, no
     const verb = unset ? 'unset' : 'set';
     const shownNames = pl.changes.map(safeName);
     const id = createHash('sha256').update(JSON.stringify([p.sha, pl.changes.map((c) => [c.name, c.typed ?? null])])).digest('hex').slice(0, 8);
-    const branch = `factory-settings/${slug(names)}-${id}`;
+    const branch = `zforge-settings/${slug(names)}-${id}`;
     // A preview too: with the pull request open there is nothing to ask the member for.
     if (!a.dryRun || a.preview) {
       const pull = await openPull(p, branch, d.run);
@@ -425,15 +425,15 @@ export async function changeSettings(argv: string[], unset: boolean, d: Deps, no
     const c = await cloneDefault(p, d.run, d.host);
     try {
       if (c.sha !== p.sha) continue;
-      const config = join(c.dir, 'factory.yaml');
-      if (!lstatSync(config).isFile()) throw new ProjectError('factory.yaml is a link, which is not followed');
+      const config = join(c.dir, 'zforge.yaml');
+      if (!lstatSync(config).isFile()) throw new ProjectError('zforge.yaml is a link, which is not followed');
       const old = readFileSync(config, 'utf8');
       writeFileSync(config, apply(old, pl.changes));
-      // The diff of a hand-edited file is made with the old factory.yaml: it holds the edits, not what the setting changes.
+      // The diff of a hand-edited file is made with the old zforge.yaml: it holds the edits, not what the setting changes.
       const rendered = pl.render
-        ? await render(c, a.replace, d, now, { verb: 'change', tooOld: `your factory ${FACTORY_VERSION} is too old to write the workflow: run \`factory update\``, beforeDiff: () => writeFileSync(config, old) })
+        ? await render(c, a.replace, d, now, { verb: 'change', tooOld: `your zforge ${ZFORGE_VERSION} is too old to write the workflow: run \`zforge update\``, beforeDiff: () => writeFileSync(config, old) })
         : { files: [], warnings: [] };
-      const files = [...new Set(['factory.yaml', ...rendered.files])];
+      const files = [...new Set(['zforge.yaml', ...rendered.files])];
       const warnings = [...pl.warnings, ...rendered.warnings];
       for (const x of pl.changes) say(`${plain(x.name)}: ${valueOf(pl.before, x.name)} -> ${valueOf(pl.after, x.name)}`);
       if (unsafeOf(pl).length > 0) say(`${LOWERS} ${unsafeOf(pl).map((c) => plain(c.name)).join(', ')}`);
@@ -459,7 +459,7 @@ export async function changeSettings(argv: string[], unset: boolean, d: Deps, no
       }
       if (a.expect !== undefined) checkExpected(a.expect, await digestOf());
       const text = body(pl, files, warnings, pl.render ? await openChanges(p, d.run) : undefined);
-      const note = `Settings: ${cut(shownNames.join(', '), MAX_SHOWN)}\n\n\`factory settings ${verb}\` wrote this. The diff of factory.yaml has the old and new values.`;
+      const note = `Settings: ${cut(shownNames.join(', '), MAX_SHOWN)}\n\n\`zforge settings ${verb}\` wrote this. The diff of zforge.yaml has the old and new values.`;
       const url = await propose(p, c, { branch, title, note, body: text, files }, d.run);
       const number = /\/(\d+)$/.exec(url)?.[1];
       say(`Opened pull request${number === undefined ? '' : ` #${number}`}: ${url}`);

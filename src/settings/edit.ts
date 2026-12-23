@@ -1,8 +1,8 @@
-// One value of a factory.yaml text: read, set, unset. Only the text of that value changes, or one line is added;
+// One value of a zforge.yaml text: read, set, unset. Only the text of that value changes, or one line is added;
 // comments, order and line endings stay. Where that cannot be done, EditError says which line to change by hand.
 import { isDeepStrictEqual } from 'node:util';
 import { isAlias, isMap, isScalar, isSeq, parse, parseDocument, Parser, stringify, visit, type Node, type Pair, type YAMLMap, type YAMLSeq } from 'yaml';
-import { factoryConfigSchema } from '../config/schema.js';
+import { zforgeConfigSchema } from '../config/schema.js';
 import { SETTINGS, type Setting } from './catalog.js';
 
 /** Its message is one plain line. */
@@ -46,7 +46,7 @@ function unwrap(s: Schema | undefined): Schema | undefined {
 }
 
 function schemaAt(segments: Segment[]): Schema | undefined {
-  let s = unwrap(factoryConfigSchema as unknown as Schema);
+  let s = unwrap(zforgeConfigSchema as unknown as Schema);
   for (const seg of segments) {
     const def = s?.def;
     if (def?.type === 'object') s = unwrap(Object.hasOwn(def.shape!, seg) ? def.shape![String(seg)] : def.catchall);
@@ -98,13 +98,13 @@ interface Source {
 
 const lineOf = (text: string, at: number): number => text.slice(0, at).split('\n').length;
 const start = (node: unknown): number => (node as Node).range![0];
-const cannot = (text: string, at: number, why: string): EditError => new EditError(`${why}: change line ${lineOf(text, at)} of factory.yaml by hand`);
+const cannot = (text: string, at: number, why: string): EditError => new EditError(`${why}: change line ${lineOf(text, at)} of zforge.yaml by hand`);
 
 function read(text: string): Source {
   const doc = parseDocument(text);
-  if (doc.errors.some((e) => e.code === 'MULTIPLE_DOCS')) throw new EditError('factory.yaml holds more than one document: change it by hand');
-  if (doc.errors.length > 0) throw new EditError('factory.yaml is not valid YAML');
-  if (!isMap(doc.contents)) throw new EditError('factory.yaml is not a map of settings');
+  if (doc.errors.some((e) => e.code === 'MULTIPLE_DOCS')) throw new EditError('zforge.yaml holds more than one document: change it by hand');
+  if (doc.errors.length > 0) throw new EditError('zforge.yaml is not valid YAML');
+  if (!isMap(doc.contents)) throw new EditError('zforge.yaml is not a map of settings');
   return { text, eol: text.includes('\r\n') ? '\r\n' : '\n', root: doc.contents };
 }
 

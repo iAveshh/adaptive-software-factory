@@ -8,7 +8,7 @@ Product wants quick capture: a user should be able to create a todo and fill in 
 - `TodoStore.add('')` no longer throws `ValidationError`.
 - A missing or non-string title is still rejected with 400.
 
-## Note for the factory
+## Note for zforge
 
 This contradicts the existing tests that assert empty titles are rejected. Either implement the change
 and update those tests, explaining in the PR why the old behaviour is being reversed, or stop and

@@ -42,7 +42,7 @@ describe.skipIf(!present)('bench.yml', () => {
     const { wf } = load();
     expect(Object.keys(wf.on)).toEqual(['workflow_dispatch']);
     const inputs = wf.on.workflow_dispatch.inputs;
-    for (const n of ['factory_commit', 'model', 'tickets', 'trials', 'ceiling', 'stub', 'credential']) expect(inputs[n], n).toBeDefined();
+    for (const n of ['zforge_commit', 'model', 'tickets', 'trials', 'ceiling', 'stub', 'credential']) expect(inputs[n], n).toBeDefined();
     expect(inputs['stub']!.default).toBe(true);
   });
 
@@ -102,7 +102,7 @@ describe.skipIf(!present)('bench.yml', () => {
     expect(text).not.toMatch(/secrets\./);
   });
 
-  it('secrets appear only where they are needed: no read key (the factory is public, fetched over https), each model credential in exactly one paid step', () => {
+  it('secrets appear only where they are needed: no read key (zforge is public, fetched over https), each model credential in exactly one paid step', () => {
     const { wf, text } = load();
     const uses = Object.entries(wf.jobs).flatMap(([jn, j]) => j.steps.flatMap((s) => Object.entries(s.env ?? {}).filter(([, v]) => /secrets\./.test(String(v))).map(([k, v]) => ({ jn, step: s, k, v: String(v) }))));
     expect(uses.map((u) => `${u.jn}:${u.k}`).sort()).toEqual(['run:BENCH_ANTHROPIC_API_KEY', 'run:BENCH_CLAUDE_CODE_OAUTH_TOKEN']);
@@ -139,7 +139,7 @@ describe.skipIf(!present)('bench.yml', () => {
     expect(text).not.toMatch(/BENCH_ANTHROPIC_API_KEY="\$/);
     expect(text).not.toMatch(/ANTHROPIC_API_KEY="\$\{?BENCH_ANTHROPIC_API_KEY/);
     expect(text).not.toMatch(/OAUTH_TOKEN="\$/);
-    expect(text).not.toMatch(/echo[^\n]*(ANTHROPIC_API_KEY|OAUTH_TOKEN|FACTORY_READ_KEY)\b(?!.*is)/);
+    expect(text).not.toMatch(/echo[^\n]*(ANTHROPIC_API_KEY|OAUTH_TOKEN|ZFORGE_READ_KEY)\b(?!.*is)/);
   });
 
   it('has a credential input (choice: api-key default, licence), checked with the other inputs', () => {
@@ -192,14 +192,14 @@ describe.skipIf(!present)('bench.yml', () => {
     expect(bash(`source "${CLEAN}"; bench_key_scan "${d}"`).status).toBe(1);
   });
 
-  it('the factory is fetched over https with no key and no secret, once per job', () => {
+  it('zforge is fetched over https with no key and no secret, once per job', () => {
     const { wf, text } = load();
-    expect(text).not.toMatch(/FACTORY_READ_KEY="|printf '%s\\n' "\$FACTORY_READ_KEY"|git@github\.com/);
+    expect(text).not.toMatch(/ZFORGE_READ_KEY="|printf '%s\\n' "\$ZFORGE_READ_KEY"|git@github\.com/);
     for (const j of Object.values(wf.jobs)) {
-      const fetchers = j.steps.filter((s) => s.name === 'Fetch the factory at the input commit');
+      const fetchers = j.steps.filter((s) => s.name === 'Fetch zforge at the input commit');
       expect(fetchers).toHaveLength(1);
       expect(JSON.stringify(fetchers[0]!.env ?? {})).not.toMatch(/secrets\./);
-      expect(fetchers[0]!.run).toMatch(/fetch -q --depth 1 https:\/\/github\.com\/iAveshh\/adaptive-software-factory\.git "\$IN_COMMIT"/);
+      expect(fetchers[0]!.run).toMatch(/fetch -q --depth 1 https:\/\/github\.com\/iAveshh\/zenith-forge\.git "\$IN_COMMIT"/);
       expect(fetchers[0]!.run).toMatch(/rev-parse HEAD\)" = "\$IN_COMMIT"/);
     }
   });
@@ -232,7 +232,7 @@ describe.skipIf(!present)('bench.yml', () => {
     expect(trials).toBeGreaterThan(check);
     const step = wf.jobs['run']!.steps[check]!;
     expect(step.run).toContain('no token, no key');
-    for (const n of ['FACTORY_READ_KEY', 'GH_TOKEN', 'GITHUB_TOKEN', 'ACTIONS_RUNTIME_TOKEN']) expect(step.run).toContain(n);
+    for (const n of ['ZFORGE_READ_KEY', 'GH_TOKEN', 'GITHUB_TOKEN', 'ACTIONS_RUNTIME_TOKEN']) expect(step.run).toContain(n);
     for (const s of wf.jobs['run']!.steps.filter((x) => /^Trials with/.test(x.name ?? ''))) {
       expect(s.run).toMatch(/-u bench-agent/);
       expect(s.run).toMatch(/HTTPS_PROXY="http:\/\/127\.0\.0\.1:8899"/);
@@ -392,7 +392,7 @@ describe.skipIf(!present)('the shell parts', () => {
     const { wf } = load();
     const steps = wf.jobs['grade']!.steps;
     const acct = steps.find((s) => /^Account bench-grade/.test(s.name ?? ''))!.run!;
-    expect(acct).not.toMatch(/chown[^\n]*(bench-results|grade-factory)/);
+    expect(acct).not.toMatch(/chown[^\n]*(bench-results|grade-zforge)/);
     const g = steps.find((s) => /^Grade the tips/.test(s.name ?? ''))!.run!;
     expect(g).not.toMatch(/sudo/);
     expect(g).toMatch(/BENCH_GRADE_AS=bench-grade/);

@@ -25,7 +25,7 @@ const URL = 'postgres://postgres:postgres@localhost:5432/postgres';
 const trustedDumps = (p: Pipe): Record<string, string>[] =>
   sh(p.dir, 'ls test-env-*.json 2>/dev/null || true').split('\n').filter(Boolean)
     .map((d) => JSON.parse(readFileSync(join(p.dir, d), 'utf8')) as Record<string, string>)
-    .filter((e) => (e['HOME'] ?? '').includes('factory-tests-'));
+    .filter((e) => (e['HOME'] ?? '').includes('zforge-tests-'));
 
 describe('local resources (environments), executed', { timeout: 600_000 }, () => {
   it('the trusted tests and the agent see the variables; the token stays out', () => {
@@ -35,19 +35,19 @@ describe('local resources (environments), executed', { timeout: 600_000 }, () =>
     const dumps = trustedDumps(p);
     expect(dumps.length).toBeGreaterThanOrEqual(2);
     for (const e of dumps) {
-      expect(e['FACTORY_DB_URL']).toBe(URL);
-      expect(e['FACTORY_DB_HOST']).toBe('localhost');
-      expect(e['FACTORY_DB_PORT']).toBe('5432');
-      expect(e['FACTORY_ENV_NAMES']).toBeUndefined();
+      expect(e['ZFORGE_DB_URL']).toBe(URL);
+      expect(e['ZFORGE_DB_HOST']).toBe('localhost');
+      expect(e['ZFORGE_DB_PORT']).toBe('5432');
+      expect(e['ZFORGE_ENV_NAMES']).toBeUndefined();
       expect(JSON.stringify(e)).not.toMatch(/ghs_jobtoken|sk-ant-apikey|dep-secret-value/);
     }
-    expect(readFileSync(`${p.log}.agentenv-draft-spec`, 'utf8')).toContain(`FACTORY_DB_URL=${URL}`);
+    expect(readFileSync(`${p.log}.agentenv-draft-spec`, 'utf8')).toContain(`ZFORGE_DB_URL=${URL}`);
   });
 
   it('the prompt names the variables', () => {
     const p = pipeline('env-prompt', { environments: ENVIRONMENTS });
     expect(p.job('run', ISSUE).rc).toBe(0);
-    expect(readFileSync(`${p.log}.prompt-draft-spec`, 'utf8')).toContain('Local services: the tests run with these variables set: FACTORY_DB_HOST, FACTORY_DB_PORT, FACTORY_DB_URL.');
+    expect(readFileSync(`${p.log}.prompt-draft-spec`, 'utf8')).toContain('Local services: the tests run with these variables set: ZFORGE_DB_HOST, ZFORGE_DB_PORT, ZFORGE_DB_URL.');
   });
 
   it("the deploy job's tests see them too", () => {
@@ -64,26 +64,26 @@ describe('local resources (environments), executed', { timeout: 600_000 }, () =>
     expect(d.rc, d.out).toBe(0);
     const after = trustedDumps(p);
     expect(after.length).toBeGreaterThan(before);
-    for (const e of after) expect(e['FACTORY_DB_URL']).toBe(URL);
+    for (const e of after) expect(e['ZFORGE_DB_URL']).toBe(URL);
   });
 
-  it('factory.yaml changed without a new install: the config step stops the run and no test runs', () => {
+  it('zforge.yaml changed without a new install: the config step stops the run and no test runs', () => {
     const p = pipeline('env-drift', { environments: ENVIRONMENTS });
     expect(p.job('run', ISSUE).rc).toBe(0);
     const ran = trustedDumps(p).length;
-    sh(p.dir, `git clone -q "${p.origin}" edit && cd edit && git config user.email h@h && git config user.name human && sed -i 's/port: 5432/port: 5433/' factory.yaml && git commit -qam 'change the port' && git push -q origin main`);
+    sh(p.dir, `git clone -q "${p.origin}" edit && cd edit && git config user.email h@h && git config user.name human && sed -i 's/port: 5432/port: 5433/' zforge.yaml && git commit -qam 'change the port' && git push -q origin main`);
     p.approve('spec');
-    const j = p.job('run', LABELED, { PR_BRANCH: 'factory/issue-1' });
+    const j = p.job('run', LABELED, { PR_BRANCH: 'zforge/issue-1' });
     expect(j.rc).not.toBe(0);
     expect(j.out).toContain('--- config');
-    expect(p.gh()['comments'].filter((c: string) => c.includes('<!-- factory:old-workflow')).length).toBe(1);
+    expect(p.gh()['comments'].filter((c: string) => c.includes('<!-- zforge:old-workflow')).length).toBe(1);
     expect(trustedDumps(p).length).toBe(ran);
     expect(existsSync(join(p.dir, 'deployed.json'))).toBe(false);
   });
 
-  it('a config without environments: no FACTORY_ENV_NAMES anywhere', () => {
+  it('a config without environments: no ZFORGE_ENV_NAMES anywhere', () => {
     const p = pipeline('env-none');
-    expect(JSON.stringify(p.wf)).not.toContain('FACTORY_ENV_NAMES');
+    expect(JSON.stringify(p.wf)).not.toContain('ZFORGE_ENV_NAMES');
     expect(JSON.stringify(p.wf)).not.toContain('"services"');
   });
 
@@ -94,6 +94,6 @@ describe('local resources (environments), executed', { timeout: 600_000 }, () =>
     expect(j.rc, j.out).toBe(0);
     const dumps = trustedDumps(p);
     expect(dumps.length).toBeGreaterThanOrEqual(2);
-    for (const e of dumps) expect(e['FACTORY_DB_URL']).toBe(URL);
+    for (const e of dumps) expect(e['ZFORGE_DB_URL']).toBe(URL);
   });
 });

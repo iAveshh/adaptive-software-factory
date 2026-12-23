@@ -25,7 +25,7 @@ const exists = (path: string): Promise<boolean> => lstat(path).then(() => true, 
  * records of the user's other worktrees whose folders are missing for now (on an unplugged drive, say).
  */
 export async function removeRunFolder(o: RemoveRunFolder): Promise<void> {
-  if (!basename(o.path).startsWith('factory-run-') || resolve(dirname(o.path)) !== resolve(o.tmp)) {
+  if (!basename(o.path).startsWith('zforge-run-') || resolve(dirname(o.path)) !== resolve(o.tmp)) {
     o.warn(`warning: ${o.path} is not a run folder of this run; it was not removed.`);
     return;
   }

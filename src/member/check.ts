@@ -1,4 +1,4 @@
-// `factory check`: what is missing or wrong in a project, and the fix. Everything is read at the default branch with
+// `zforge check`: what is missing or wrong in a project, and the fix. Everything is read at the default branch with
 // the member's gh, GET only; nothing is written, on GitHub or on disk.
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -9,12 +9,12 @@ import { PRELUDE_PATH } from '../ci/script.js';
 import { deployPlaceholder, needs, plain, shellArg, shownProblem, type Need } from '../cli/settings.js';
 import { validateConfigProblems } from '../cli/stage.js';
 import { ConfigError, parseConfig } from '../config/load.js';
-import { hasCiAgent, type FactoryConfig } from '../config/schema.js';
+import { hasCiAgent, type ZforgeConfig } from '../config/schema.js';
 import { GhCliClient, inParallel, type Tri } from '../github/client.js';
 import { compareVersions } from '../harness/index.js';
 import { CODEOWNERS_PATHS, onlyRefsDiffer, PROTECTED_OWNED_PATHS } from '../install/install.js';
 import { catalogEntry } from '../settings/edit.js';
-import { FACTORY_VERSION } from '../version.js';
+import { ZFORGE_VERSION } from '../version.js';
 import { ownRule, ruleName } from './github-setup.js';
 import { trustedFile, type Project, type Runner } from './project.js';
 
@@ -23,17 +23,17 @@ export type Mark = 'ok' | 'missing' | 'warning' | 'unknown';
 export interface CheckLine { group: 'Files' | 'Settings' | 'Sign-in' | 'GitHub' | 'Changes'; mark: Mark; what: string; fix?: string; stopsRuns?: true; admin?: true }
 
 const GROUPS: CheckLine['group'][] = ['Files', 'Settings', 'Sign-in', 'GitHub', 'Changes'];
-export const MANIFEST = '.factory/MANIFEST.json';
-export const CLI_PATH = '.factory/factory.mjs';
-export const WORKFLOW = '.github/workflows/factory.yml';
-export const RELEASES = 'https://github.com/iAveshh/adaptive-software-factory/releases/download';
+export const MANIFEST = '.zforge/MANIFEST.json';
+export const CLI_PATH = '.zforge/zforge.mjs';
+export const WORKFLOW = '.github/workflows/zforge.yml';
+export const RELEASES = 'https://github.com/iAveshh/zenith-forge/releases/download';
 /** The first release of this line: `update` goes to none below it. */
 export const OLDEST = '2.0.0';
-/** The branch of the pull request of `factory setup`. */
-export const SETUP_BRANCH = 'factory-setup/install';
-/** For a project whose install record cannot be read, which `factory update` refuses. */
-const REINSTALL = 'in a clone of the project: factory install --target . (then commit what it changes)';
-const ANOTHER = 'your factory is another version';
+/** The branch of the pull request of `zforge setup`. */
+export const SETUP_BRANCH = 'zforge-setup/install';
+/** For a project whose install record cannot be read, which `zforge update` refuses. */
+const REINSTALL = 'in a clone of the project: zforge install --target . (then commit what it changes)';
+const ANOTHER = 'your zforge is another version';
 const OTHER_VERSION = `${ANOTHER} than the project's`;
 
 /** Why something was not read: the login may not, the repository's GitHub plan, or anything else. */
@@ -68,22 +68,22 @@ function unread(group: CheckLine['group'], what: string, why: Why): CheckLine {
 
 const sha256 = (b: Buffer | string): string => createHash('sha256').update(b).digest('hex');
 
-/** The factory.mjs that came with this program: what its install writes into a project. */
+/** The zforge.mjs that came with this program: what its install writes into a project. */
 export function ownCli(): string | undefined {
   const here = dirname(fileURLToPath(import.meta.url));
   // Next to the bundle, or in dist/ from the source.
-  return [join(here, 'factory.mjs'), resolve(here, '..', '..', 'dist', 'factory.mjs')].find((path) => existsSync(path));
+  return [join(here, 'zforge.mjs'), resolve(here, '..', '..', 'dist', 'zforge.mjs')].find((path) => existsSync(path));
 }
 
 export const ownCliHash = (path: string | undefined = ownCli()): string | null => (path === undefined ? null : sha256(readFileSync(path)));
 
-interface Manifest { factoryVersion: string; cliSha256: string; files: Record<string, string>; workflowActions?: unknown; writtenPins?: Record<string, string> }
+interface Manifest { zforgeVersion: string; cliSha256: string; files: Record<string, string>; workflowActions?: unknown; writtenPins?: Record<string, string> }
 
 export function manifestOf(text: string | undefined): Manifest | undefined {
   try {
     const m = JSON.parse(text ?? '') as Manifest;
-    const strings = [m.factoryVersion, m.cliSha256, ...Object.values(m.files)];
-    return strings.every((s) => typeof s === 'string') && /^\d+\.\d+\.\d+$/.test(m.factoryVersion) ? m : undefined;
+    const strings = [m.zforgeVersion, m.cliSha256, ...Object.values(m.files)];
+    return strings.every((s) => typeof s === 'string') && /^\d+\.\d+\.\d+$/.test(m.zforgeVersion) ? m : undefined;
   } catch {
     return undefined;
   }
@@ -116,15 +116,15 @@ async function reader(p: Project, run: Runner): Promise<Read> {
 interface Installed {
   manifest: Manifest | undefined;
   yaml: string;
-  /** The managed files and factory.mjs, by path. */
+  /** The managed files and zforge.mjs, by path. */
   files: Map<string, string | undefined>;
   read: Read;
 }
 
-/** What the project has on its default branch; 'none' without factory.yaml. */
+/** What the project has on its default branch; 'none' without zforge.yaml. */
 async function installed(p: Project, run: Runner): Promise<Installed | 'none'> {
   const read = await reader(p, run);
-  const [yaml, manifestText] = await Promise.all([read('factory.yaml'), read(MANIFEST)]);
+  const [yaml, manifestText] = await Promise.all([read('zforge.yaml'), read(MANIFEST)]);
   if (yaml === undefined) return 'none';
   const manifest = manifestOf(manifestText);
   const paths = [...new Set([WORKFLOW, CLI_PATH, PRELUDE_PATH, ...Object.keys(manifest?.files ?? {})])];
@@ -132,32 +132,32 @@ async function installed(p: Project, run: Runner): Promise<Installed | 'none'> {
   return { manifest, yaml, read, files: new Map(paths.map((path, i) => [path, texts[i]])) };
 }
 
-/** The shortest `factory` command of this project: with --repo when check was given one. */
+/** The shortest `zforge` command of this project: with --repo when check was given one. */
 type Command = (rest: string) => string;
 
-/** `replace`: `factory update` with its --replace options, when files were edited. */
-function versionLine(version: string, factory: Command, replace: string | undefined): CheckLine {
-  const newer = compareVersions(version, FACTORY_VERSION);
+/** `replace`: `zforge update` with its --replace options, when files were edited. */
+function versionLine(version: string, zforge: Command, replace: string | undefined): CheckLine {
+  const newer = compareVersions(version, ZFORGE_VERSION);
   if (newer === 0) return { group: 'Files', mark: 'ok', what: `version ${version}` };
-  if (newer < 0) return { group: 'Files', mark: 'warning', what: `the project has factory ${version}, older than yours (${FACTORY_VERSION})`, fix: replace === undefined ? factory('update') : `choose one: ${factory('update')}, or, to also replace every edited factory file: ${replace}` };
-  return { group: 'Files', mark: 'warning', what: `the project has factory ${version}, newer than yours (${FACTORY_VERSION}), which may not know a new setting`, fix: `npm install -g ${RELEASES}/v${version}/factory-${version}.tgz` };
+  if (newer < 0) return { group: 'Files', mark: 'warning', what: `the project has zforge ${version}, older than yours (${ZFORGE_VERSION})`, fix: replace === undefined ? zforge('update') : `choose one: ${zforge('update')}, or, to also replace every edited zforge file: ${replace}` };
+  return { group: 'Files', mark: 'warning', what: `the project has zforge ${version}, newer than yours (${ZFORGE_VERSION}), which may not know a new setting`, fix: `npm install -g ${RELEASES}/v${version}/zenith-forge-${version}.tgz` };
 }
 
-function fileLines(p: Project, i: Installed, cfg: FactoryConfig | undefined, own: string | null, factory: Command): CheckLine[] {
+function fileLines(p: Project, i: Installed, cfg: ZforgeConfig | undefined, own: string | null, zforge: Command): CheckLine[] {
   const lines: CheckLine[] = [];
   const workflow = i.files.get(WORKFLOW);
   const m = i.manifest;
-  const repair = m === undefined ? REINSTALL : factory('update');
+  const repair = m === undefined ? REINSTALL : zforge('update');
   const gone = (path: string): CheckLine => ({ group: 'Files', mark: 'missing', what: `${path} is not on ${p.defaultBranch}`, fix: repair, stopsRuns: true });
-  if (m === undefined) lines.push({ group: 'Files', mark: 'unknown', what: `${MANIFEST} could not be read, so the factory files were not checked` });
+  if (m === undefined) lines.push({ group: 'Files', mark: 'unknown', what: `${MANIFEST} could not be read, so zforge files were not checked` });
   for (const path of [WORKFLOW, CLI_PATH]) if (i.files.get(path) === undefined) lines.push(gone(path));
 
-  const hash = workflow === undefined ? undefined : /FACTORY_PRELUDE:\s*["']?([0-9a-f]{64})/.exec(workflow)?.[1];
+  const hash = workflow === undefined ? undefined : /ZFORGE_PRELUDE:\s*["']?([0-9a-f]{64})/.exec(workflow)?.[1];
   const prelude = i.files.get(PRELUDE_PATH);
   // As the workflow compares it: $(cat) drops the ending newlines.
   const preludeOk = hash === undefined || (prelude !== undefined && sha256(prelude.replace(/\n+$/, '')) === hash);
 
-  /** `factory update` with --replace for each file that is not as installed; undefined when there is none. */
+  /** `zforge update` with --replace for each file that is not as installed; undefined when there is none. */
   let replace: string | undefined;
   let edited: string[] = [];
   if (m !== undefined) {
@@ -168,8 +168,8 @@ function fileLines(p: Project, i: Installed, cfg: FactoryConfig | undefined, own
     };
     // One command for all of them: a second update would only find the first one's pull request.
     edited = expected.filter(([path, want]) => i.files.get(path) !== undefined && !asInstalled(path, want)).map(([path]) => path);
-    if (edited.length > 0) replace = factory(`update ${edited.map((path) => `--replace ${/^[\w./-]+$/.test(path) ? path : shellArg(path)}`).join(' ')}`);
-    lines.unshift(versionLine(m.factoryVersion, factory, replace));
+    if (edited.length > 0) replace = zforge(`update ${edited.map((path) => `--replace ${/^[\w./-]+$/.test(path) ? path : shellArg(path)}`).join(' ')}`);
+    lines.unshift(versionLine(m.zforgeVersion, zforge, replace));
     let same = 0;
     for (const [path, want] of expected) {
       const text = i.files.get(path);
@@ -181,9 +181,9 @@ function fileLines(p: Project, i: Installed, cfg: FactoryConfig | undefined, own
       if (text === undefined && (path === WORKFLOW || path === CLI_PATH || (path === PRELUDE_PATH && !preludeOk))) continue;
       lines.push(text === undefined
         ? { group: 'Files', mark: 'warning', what: `${path} is not on ${p.defaultBranch}`, fix: repair }
-        : { group: 'Files', mark: 'warning', what: `${path} is not as the install left it`, fix: `to replace every edited factory file: ${replace!}` });
+        : { group: 'Files', mark: 'warning', what: `${path} is not as the install left it`, fix: `to replace every edited zforge file: ${replace!}` });
     }
-    if (same === expected.length) lines.push({ group: 'Files', mark: 'ok', what: `${same} factory files are as the install left them` });
+    if (same === expected.length) lines.push({ group: 'Files', mark: 'ok', what: `${same} zforge files are as the install left them` });
   }
 
   if (hash !== undefined) {
@@ -194,65 +194,65 @@ function fileLines(p: Project, i: Installed, cfg: FactoryConfig | undefined, own
   }
 
   const written = (name: string): string[] => [...(workflow ?? '').matchAll(new RegExp(`${name}:\\s*["']?([0-9a-f]{64})`, 'g'))].map((x) => x[1]!);
-  const [signIn, commands] = [written('FACTORY_SIGN_IN'), written('FACTORY_COMMANDS')];
+  const [signIn, commands] = [written('ZFORGE_SIGN_IN'), written('ZFORGE_COMMANDS')];
   // A rendered workflow always has both kinds, also with no agent in CI (the fingerprint of "none").
   const all = (found: string[], want: string): boolean => found.length > 0 && found.every((s) => s === want);
   if (workflow !== undefined) {
-    const whether = 'whether the workflow matches factory.yaml';
+    const whether = 'whether the workflow matches zforge.yaml';
     // Another build may compute them differently.
     if (m === undefined || own === null || m.cliSha256 !== own) lines.push({ group: 'Files', mark: 'unknown', what: `${whether}: ${OTHER_VERSION}` });
-    else if (cfg === undefined) lines.push({ group: 'Files', mark: 'unknown', what: `${whether}: factory.yaml cannot be read` });
-    else if (all(signIn, signInFingerprint(cfg)) && all(commands, commandsFingerprint(cfg))) lines.push({ group: 'Files', mark: 'ok', what: 'the workflow matches factory.yaml' });
-    else lines.push({ group: 'Files', mark: 'missing', what: 'the workflow was rendered for other sign-in or command settings than factory.yaml has', fix: edited.includes(WORKFLOW) ? replace! : repair, stopsRuns: true });
+    else if (cfg === undefined) lines.push({ group: 'Files', mark: 'unknown', what: `${whether}: zforge.yaml cannot be read` });
+    else if (all(signIn, signInFingerprint(cfg)) && all(commands, commandsFingerprint(cfg))) lines.push({ group: 'Files', mark: 'ok', what: 'the workflow matches zforge.yaml' });
+    else lines.push({ group: 'Files', mark: 'missing', what: 'the workflow was rendered for other sign-in or command settings than zforge.yaml has', fix: edited.includes(WORKFLOW) ? replace! : repair, stopsRuns: true });
   }
   return lines;
 }
 
-/** Whether `factory settings set <name>` works for this project: as `set.ts` decides who does the change. */
+/** Whether `zforge settings set <name>` works for this project: as `set.ts` decides who does the change. */
 function settable(name: string, m: Manifest | undefined, own: string | null): boolean {
   if (catalogEntry(name) === undefined || m === undefined) return false;
   // The release of another version does it itself.
-  return m.cliSha256 === own || m.factoryVersion !== FACTORY_VERSION;
+  return m.cliSha256 === own || m.zforgeVersion !== ZFORGE_VERSION;
 }
 
 /**
- * `other`: the project's factory is another one than this, so what this one refuses may be no problem.
+ * `other`: the project's zforge is another one than this, so what this one refuses may be no problem.
  * `set`: the command that sets `name`, or `byHand` where that command does not work.
  */
-function settingsOf(p: Project, yaml: string, other: boolean, now: Date, set: (name: string, value: string, byHand: string) => string, factory: Command): { cfg: FactoryConfig | undefined; lines: CheckLine[] } {
-  const byHand = `correct factory.yaml on ${p.defaultBranch}`;
+function settingsOf(p: Project, yaml: string, other: boolean, now: Date, set: (name: string, value: string, byHand: string) => string, zforge: Command): { cfg: ZforgeConfig | undefined; lines: CheckLine[] } {
+  const byHand = `correct zforge.yaml on ${p.defaultBranch}`;
   /** What repairs a problem of validate-config, which starts with the setting it is about. */
   const fixOf = (what: string): string => {
-    if (/^thirdParty: (?!image:).*older than/.test(what)) return `${factory('update')} (it renews the entries that the installer wrote and nobody changed)`;
+    if (/^thirdParty: (?!image:).*older than/.test(what)) return `${zforge('update')} (it renews the entries that the installer wrote and nobody changed)`;
     // The schema writes `agents.0.auth`, which a person types as `agents[0].auth`.
-    const name = /^([\w.[\]-]+): /.exec(what.replace(/^factory\.yaml: /, ''))?.[1]?.replace(/\.(\d+)(?=\.|$)/g, '[$1]');
+    const name = /^([\w.[\]-]+): /.exec(what.replace(/^zforge\.yaml: /, ''))?.[1]?.replace(/\.(\d+)(?=\.|$)/g, '[$1]');
     return name === undefined ? byHand : set(name, '<value>', byHand);
   };
   const problem = (what: string): CheckLine => (other
-    ? { group: 'Settings', mark: 'warning', what, fix: `correct factory.yaml on ${p.defaultBranch}; ${ANOTHER}, so check with the project's own: node ${CLI_PATH} validate-config` }
+    ? { group: 'Settings', mark: 'warning', what, fix: `correct zforge.yaml on ${p.defaultBranch}; ${ANOTHER}, so check with the project's own: node ${CLI_PATH} validate-config` }
     : { group: 'Settings', mark: 'missing', what, fix: fixOf(what), stopsRuns: true });
-  let cfg: FactoryConfig;
+  let cfg: ZforgeConfig;
   try {
-    cfg = parseConfig(yaml, 'factory.yaml');
+    cfg = parseConfig(yaml, 'zforge.yaml');
   } catch (e) {
     if (!(e instanceof ConfigError)) throw e;
     // The parser quotes the file's text, which may hold a secret.
-    if (e.message.startsWith('Invalid YAML')) return { cfg: undefined, lines: [problem('factory.yaml is not valid YAML')] };
-    return { cfg: undefined, lines: e.message.split('\n').slice(1).map((l) => problem(`factory.yaml: ${shownProblem(l.replace(/^\s*-\s*/, ''))}`)) };
+    if (e.message.startsWith('Invalid YAML')) return { cfg: undefined, lines: [problem('zforge.yaml is not valid YAML')] };
+    return { cfg: undefined, lines: e.message.split('\n').slice(1).map((l) => problem(`zforge.yaml: ${shownProblem(l.replace(/^\s*-\s*/, ''))}`)) };
   }
   const lines = validateConfigProblems(cfg, now).map((x) => problem(shownProblem(x)));
   if (deployPlaceholder(cfg)) {
-    lines.push({ group: 'Settings', mark: 'missing', what: 'deploy.command is still the placeholder, and a gate deploys', fix: set('deploy.command', "'<the command that deploys>'", `write the command that deploys in factory.yaml on ${p.defaultBranch}`), stopsRuns: true });
+    lines.push({ group: 'Settings', mark: 'missing', what: 'deploy.command is still the placeholder, and a gate deploys', fix: set('deploy.command', "'<the command that deploys>'", `write the command that deploys in zforge.yaml on ${p.defaultBranch}`), stopsRuns: true });
   }
   const named = cfg.codeHost.defaultBranch;
   if (named !== p.defaultBranch) {
-    lines.push({ group: 'Settings', mark: 'missing', what: `codeHost.defaultBranch is ${shownProblem(named)}, but the default branch on GitHub is ${p.defaultBranch}, so \`factory run\` stops`, fix: set('codeHost.defaultBranch', shellArg(p.defaultBranch), `set codeHost.defaultBranch to ${p.defaultBranch} in factory.yaml on ${p.defaultBranch}`), stopsRuns: true });
+    lines.push({ group: 'Settings', mark: 'missing', what: `codeHost.defaultBranch is ${shownProblem(named)}, but the default branch on GitHub is ${p.defaultBranch}, so \`zforge run\` stops`, fix: set('codeHost.defaultBranch', shellArg(p.defaultBranch), `set codeHost.defaultBranch to ${p.defaultBranch} in zforge.yaml on ${p.defaultBranch}`), stopsRuns: true });
   }
-  return { cfg, lines: lines.length > 0 ? lines : [{ group: 'Settings', mark: 'ok', what: 'factory.yaml is valid' }] };
+  return { cfg, lines: lines.length > 0 ? lines : [{ group: 'Settings', mark: 'ok', what: 'zforge.yaml is valid' }] };
 }
 
-/** Whether `factory setup` makes what is missing: it only adds, and makes no environment with nobody to approve. */
-async function setupMakes(n: Need, cfg: FactoryConfig, gh: GhCliClient): Promise<boolean> {
+/** Whether `zforge setup` makes what is missing: it only adds, and makes no environment with nobody to approve. */
+async function setupMakes(n: Need, cfg: ZforgeConfig, gh: GhCliClient): Promise<boolean> {
   if (n.kind === 'environment') return n.reviewed === true && cfg.reviewers.length > 0;
   if (n.kind !== 'secret' || n.environment === undefined) return true;
   if (!Object.values(cfg.gates).some((g) => g.includes('deploy'))) return false;
@@ -263,11 +263,11 @@ async function setupMakes(n: Need, cfg: FactoryConfig, gh: GhCliClient): Promise
  * The agent's secret under Sign-in, everything else `needs` knows under GitHub. `setup`: the command that makes what
  * is missing, for an admin.
  */
-async function needLines(p: Project, cfg: FactoryConfig | undefined, gh: GhCliClient, take: () => Why, repository: Awaited<ReturnType<GhCliClient['repository']>>, setup: string | undefined): Promise<CheckLine[]> {
+async function needLines(p: Project, cfg: ZforgeConfig | undefined, gh: GhCliClient, take: () => Why, repository: Awaited<ReturnType<GhCliClient['repository']>>, setup: string | undefined): Promise<CheckLine[]> {
   if (cfg === undefined) {
     return [
-      { group: 'Sign-in', mark: 'unknown', what: "the agent's secret: not checked until factory.yaml can be read" },
-      { group: 'GitHub', mark: 'unknown', what: 'secrets, labels, environment and Actions settings: not checked until factory.yaml can be read' },
+      { group: 'Sign-in', mark: 'unknown', what: "the agent's secret: not checked until zforge.yaml can be read" },
+      { group: 'GitHub', mark: 'unknown', what: 'secrets, labels, environment and Actions settings: not checked until zforge.yaml can be read' },
     ];
   }
   const lines: CheckLine[] = hasCiAgent(cfg) ? [] : [{ group: 'Sign-in', mark: 'ok', what: 'no agent runs in CI, so no secret is needed' }];
@@ -298,8 +298,8 @@ function covers(pattern: string, path: string): boolean {
   return new RegExp(`${anchored ? '^' : '(?:^|/)'}${body}${under}$`).test(path);
 }
 
-/** The factory paths with one person as only owner, or with none, in the CODEOWNERS that GitHub reads. */
-async function factoryOwners(read: Read): Promise<{ path: string; one: string[]; none: string[] } | undefined> {
+/** zforge paths with one person as only owner, or with none, in the CODEOWNERS that GitHub reads. */
+async function zforgeOwners(read: Read): Promise<{ path: string; one: string[]; none: string[] } | undefined> {
   for (const [at, path] of CODEOWNERS_PATHS.entries()) {
     const text = await read(path);
     if (text === undefined) continue;
@@ -308,17 +308,17 @@ async function factoryOwners(read: Read): Promise<{ path: string; one: string[];
     const ignored = new Set<string>(CODEOWNERS_PATHS.slice(at + 1).map((p) => `/${p}`));
     const one: string[] = [];
     const none: string[] = [];
-    for (const factory of PROTECTED_OWNED_PATHS.filter((p) => !ignored.has(p))) {
+    for (const zforge of PROTECTED_OWNED_PATHS.filter((p) => !ignored.has(p))) {
       // A folder is judged by a file in it that no rule names.
-      const file = factory.slice(1) + (factory.endsWith('/') ? '\u0001' : '');
+      const file = zforge.slice(1) + (zforge.endsWith('/') ? '\u0001' : '');
       // The last matching rule wins, also one that names no owner.
       const rule = [...rules].reverse().find(([pattern]) => covers(pattern!, file));
       if (rule === undefined) continue;
       const owners = new Set(rule.slice(1));
       const [first] = owners;
-      if (first === undefined) none.push(factory);
+      if (first === undefined) none.push(zforge);
       // A team has a slash.
-      else if (owners.size === 1 && !first.includes('/')) one.push(factory);
+      else if (owners.size === 1 && !first.includes('/')) one.push(zforge);
     }
     return { path, one, none };
   }
@@ -328,7 +328,7 @@ async function factoryOwners(read: Read): Promise<{ path: string; one: string[];
 /** At most three, then how many more. */
 const named = (paths: string[]): string => `${paths.slice(0, 3).join(', ')}${paths.length > 3 ? ` and ${paths.length - 3} more` : ''}`;
 
-async function branchLines(p: Project, run: Runner, gh: GhCliClient, take: () => Why, files: Why, read: Read | undefined, factory: Command, setup: string | undefined): Promise<CheckLine[]> {
+async function branchLines(p: Project, run: Runner, gh: GhCliClient, take: () => Why, files: Why, read: Read | undefined, zforge: Command, setup: string | undefined): Promise<CheckLine[]> {
   const b = p.defaultBranch;
   const page = `turn it on at https://github.com/${p.repo}/settings/branches`;
   const line = (state: Tri, why: Why, yes: string, no: string, whether: string, fix = page): CheckLine => {
@@ -351,7 +351,7 @@ async function branchLines(p: Project, run: Runner, gh: GhCliClient, take: () =>
     : approval.pullRequest === 'no' ? setup : undefined;
   const lines = [line(stale, staleWhy, `${b} dismisses stale pull request approvals`, `approvals stay valid after new commits on ${b}`, `whether ${b} dismisses stale pull request approvals`, fix)];
   const required = line(approval.required, why, `${b} requires a pull request with approval`, `no pull request with approval is required on ${b}`, `whether a pull request with approval is required on ${b}`, fix);
-  // 0 approvals: what `factory setup` makes when one person can write, who could not approve their own pull request.
+  // 0 approvals: what `zforge setup` makes when one person can write, who could not approve their own pull request.
   if (approval.pullRequest !== 'yes' || approval.required === 'yes') lines.push(required);
   else {
     // With code-owner review somebody else may have to approve: that is said by the code-owner lines.
@@ -361,13 +361,13 @@ async function branchLines(p: Project, run: Runner, gh: GhCliClient, take: () =>
   }
   if (approval.codeOwners === 'unreadable') lines.push(unread('GitHub', `whether a code owner's approval is required on ${b}`, why));
   if (approval.codeOwners === 'yes') {
-    const whose = 'who owns the factory files in CODEOWNERS';
+    const whose = 'who owns zforge files in CODEOWNERS';
     if (read === undefined) lines.push(unread('GitHub', whose, files));
     else {
       try {
-        const owners = await factoryOwners(read);
-        if (owners !== undefined && owners.none.length > 0) lines.push({ group: 'GitHub', mark: 'warning', what: `${named(owners.none)} ${owners.none.length === 1 ? 'has' : 'have'} no code owner`, fix: `to move the factory block back to the end of ${owners.path}, ${factory('update')}` });
-        if (owners !== undefined && owners.one.length > 0) lines.push({ group: 'GitHub', mark: 'warning', what: `one code owner cannot approve their own pull request: ${named(owners.one)}`, fix: `add a second owner, or a team, to the factory lines of ${owners.path}` });
+        const owners = await zforgeOwners(read);
+        if (owners !== undefined && owners.none.length > 0) lines.push({ group: 'GitHub', mark: 'warning', what: `${named(owners.none)} ${owners.none.length === 1 ? 'has' : 'have'} no code owner`, fix: `to move zforge block back to the end of ${owners.path}, ${zforge('update')}` });
+        if (owners !== undefined && owners.one.length > 0) lines.push({ group: 'GitHub', mark: 'warning', what: `one code owner cannot approve their own pull request: ${named(owners.one)}`, fix: `add a second owner, or a team, to zforge lines of ${owners.path}` });
       } catch {
         lines.push(unread('GitHub', whose, take()));
       }
@@ -376,30 +376,30 @@ async function branchLines(p: Project, run: Runner, gh: GhCliClient, take: () =>
   return lines;
 }
 
-async function changeLines(p: Project, gh: GhCliClient, take: () => Why, factory: Command): Promise<CheckLine[]> {
+async function changeLines(p: Project, gh: GhCliClient, take: () => Why, zforge: Command): Promise<CheckLine[]> {
   take();
-  const changes = await gh.openFactoryChanges(p.defaultBranch).catch(() => null);
-  if (changes === null) return [unread('Changes', 'open factory changes', take())];
+  const changes = await gh.openZforgeChanges(p.defaultBranch).catch(() => null);
+  if (changes === null) return [unread('Changes', 'open zforge changes', take())];
   const shown = changes.slice(0, 50);
-  const count = shown.length === 0 ? 'no open factory changes' : `${shown.length} open factory change${shown.length === 1 ? '' : 's'}${changes.length > shown.length ? ' and more' : ''}`;
+  const count = shown.length === 0 ? 'no open zforge changes' : `${shown.length} open zforge change${shown.length === 1 ? '' : 's'}${changes.length > shown.length ? ' and more' : ''}`;
   return [
     { group: 'Changes', mark: 'ok', what: count },
     ...shown.filter((c) => c.behind).map((c): CheckLine => {
-      const what = `#${c.number} (${c.branch}) is behind the workflow or factory files of ${p.defaultBranch}`;
+      const what = `#${c.number} (${c.branch}) is behind the workflow or zforge files of ${p.defaultBranch}`;
       if (c.deployed) return { group: 'Changes', mark: 'warning', what: `${what}, and is already deployed`, fix: 'merge it, do not update it: a change deploys once' };
-      return { group: 'Changes', mark: 'warning', what, fix: factory('update --open-changes') };
+      return { group: 'Changes', mark: 'warning', what, fix: zforge('update --open-changes') };
     }),
     // No update repairs these.
     ...shown.filter((c) => c.edited && !c.deployed).map((c): CheckLine => ({
-      group: 'Changes', mark: 'warning', what: `#${c.number} (${c.branch}) changed the workflow or factory files itself, which stops the factory`,
-      fix: `revert its own changes to .github/workflows and .factory on ${c.branch}, then comment /factory on its pull request`,
+      group: 'Changes', mark: 'warning', what: `#${c.number} (${c.branch}) changed the workflow or zforge files itself, which stops zforge`,
+      fix: `revert its own changes to .github/workflows and .zforge on ${c.branch}, then comment /zforge on its pull request`,
     })),
   ];
 }
 
 const clean = (l: CheckLine): CheckLine => ({ ...l, what: plain(l.what), ...(l.fix === undefined ? {} : { fix: plain(l.fix) }) });
 
-/** The open pull request of `factory setup`; undefined when there is none or it cannot be read. */
+/** The open pull request of `zforge setup`; undefined when there is none or it cannot be read. */
 async function setupPull(p: Project, run: Runner): Promise<{ number: number; url: string } | undefined> {
   const r = await run('gh', ['api', `repos/${p.repo}/pulls?state=open&head=${p.repo.split('/')[0]}:${SETUP_BRANCH}`]);
   try {
@@ -410,9 +410,9 @@ async function setupPull(p: Project, run: Runner): Promise<{ number: number; url
   }
 }
 
-/** `repoGiven`: check was given --repo, so the factory commands it names need it too. */
+/** `repoGiven`: check was given --repo, so zforge commands it names need it too. */
 export async function inspect(p: Project, run: Runner, now: Date, own: string | null = ownCliHash(), repoGiven = false): Promise<{ lines: CheckLine[]; projectVersion: string | null }> {
-  const factory: Command = (rest) => `factory ${rest}${repoGiven ? ` --repo ${p.repo}` : ''}`;
+  const zforge: Command = (rest) => `zforge ${rest}${repoGiven ? ` --repo ${p.repo}` : ''}`;
   const watch = watched(run);
   const gh = new GhCliClient(watch.run, p.repo);
   const i = await installed(p, watch.run).catch(() => undefined);
@@ -421,29 +421,29 @@ export async function inspect(p: Project, run: Runner, now: Date, own: string | 
     const line = (what: string, fix: string): CheckLine => ({ group: 'Files', mark: 'missing', what, fix, stopsRuns: true });
     return {
       lines: [open === undefined
-        ? line('the factory is not installed', factory('setup'))
-        : line(`the factory is not installed: pull request #${open.number} sets it up and is not merged`, `read factory.yaml in ${plain(open.url)} and merge it, then run ${factory('setup')}`)],
+        ? line('zforge is not installed', zforge('setup'))
+        : line(`zforge is not installed: pull request #${open.number} sets it up and is not merged`, `read zforge.yaml in ${plain(open.url)} and merge it, then run ${zforge('setup')}`)],
       projectVersion: null,
     };
   }
   const files = watch.take();
   const m = i?.manifest;
   const settings = i === undefined
-    ? { cfg: undefined, lines: [{ group: 'Settings', mark: 'unknown', what: 'factory.yaml: not checked, the files could not be read', ...(files === 'admin' ? { admin: true as const } : {}) } as const] }
-    : settingsOf(p, i.yaml, m === undefined || m.factoryVersion !== FACTORY_VERSION || m.cliSha256 !== own, now,
-      (name, value, byHand) => (settable(name, m, own) ? factory(`settings set ${shellArg(name)} ${value}`) : byHand), factory);
+    ? { cfg: undefined, lines: [{ group: 'Settings', mark: 'unknown', what: 'zforge.yaml: not checked, the files could not be read', ...(files === 'admin' ? { admin: true as const } : {}) } as const] }
+    : settingsOf(p, i.yaml, m === undefined || m.zforgeVersion !== ZFORGE_VERSION || m.cliSha256 !== own, now,
+      (name, value, byHand) => (settable(name, m, own) ? zforge(`settings set ${shellArg(name)} ${value}`) : byHand), zforge);
   // Only an admin changes GitHub with setup, which also refuses a project without its workflow.
   const repository = await gh.repository();
-  const setup = i?.files.get(WORKFLOW) === undefined ? undefined : factory('setup');
+  const setup = i?.files.get(WORKFLOW) === undefined ? undefined : zforge('setup');
   const lines: CheckLine[] = [
-    ...(i === undefined ? [unread('Files', files === 'admin' ? `the files of ${p.defaultBranch} could not be read` : `the files of ${p.defaultBranch}`, files)] : fileLines(p, i, settings.cfg, own, factory)),
+    ...(i === undefined ? [unread('Files', files === 'admin' ? `the files of ${p.defaultBranch} could not be read` : `the files of ${p.defaultBranch}`, files)] : fileLines(p, i, settings.cfg, own, zforge)),
     ...settings.lines,
     ...await needLines(p, settings.cfg, gh, watch.take, repository, setup),
-    ...await branchLines(p, watch.run, gh, watch.take, files, i?.read, factory, repository?.admin === true ? setup : undefined),
-    ...await changeLines(p, gh, watch.take, factory),
+    ...await branchLines(p, watch.run, gh, watch.take, files, i?.read, zforge, repository?.admin === true ? setup : undefined),
+    ...await changeLines(p, gh, watch.take, zforge),
   ];
   lines.sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group));
-  return { lines: lines.map(clean), projectVersion: m?.factoryVersion ?? null };
+  return { lines: lines.map(clean), projectVersion: m?.zforgeVersion ?? null };
 }
 
 export function render(lines: CheckLine[], repo: string): string {
@@ -456,7 +456,7 @@ export function render(lines: CheckLine[], repo: string): string {
   }
   const count = (mark: Mark): number => lines.filter((l) => l.mark === mark).length;
   out.push('', `${count('ok')} ok, ${count('missing')} missing, ${count('warning')} warning${count('warning') === 1 ? '' : 's'}, ${count('unknown')} unknown.`);
-  if (lines.some((l) => l.admin === true)) out.push('Some things could not be read with your login: ask an admin to run factory check.');
+  if (lines.some((l) => l.admin === true)) out.push('Some things could not be read with your login: ask an admin to run zforge check.');
   return `${out.join('\n')}\n`;
 }
 

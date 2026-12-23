@@ -24,11 +24,11 @@ function setup() {
     agent: [15, 16, 17] as number[],
     /** Each PR's AI review text, as readChange gives it apart from the view. */
     text: {} as Record<number, ReviewText>,
-    /** The factory login each readChange was given. */
-    factoryLogins: [] as (string | undefined)[],
+    /** zforge login each readChange was given. */
+    zforgeLogins: [] as (string | undefined)[],
   };
   const pr = (n: number, updated = '2026-12-14T11:00:00Z'): PullSummary => ({
-    number: n, title: `t${n}`, html_url: '', head: { ref: `factory/issue-${n}`, sha: 'x', repo: { full_name: 'o/r' } },
+    number: n, title: `t${n}`, html_url: '', head: { ref: `zforge/issue-${n}`, sha: 'x', repo: { full_name: 'o/r' } },
     updated_at: updated, created_at: updated, merged_at: null, state: 'open',
   });
   st.prs = [pr(15), pr(16), pr(17)];
@@ -52,8 +52,8 @@ function setup() {
   };
   const counts = { change: 0, closed: 0, config: 0 };
   const deps = {
-    readChange: async (_c: ReadClient, _r: string, p: PullSummary, _cfg: unknown, o?: { factoryLogin?: string }) => {
-      st.factoryLogins.push(o?.factoryLogin);
+    readChange: async (_c: ReadClient, _r: string, p: PullSummary, _cfg: unknown, o?: { zforgeLogin?: string }) => {
+      st.zforgeLogins.push(o?.zforgeLogin);
       if (st.failChange === p.number) throw st.failWith ?? new Error('boom');
       counts.change++;
       const agent = st.agent.includes(p.number);
@@ -108,7 +108,7 @@ describe('store', () => {
   it('re-reads a pull request whose workflow run is newer', async () => {
     const { s, st, counts } = setup();
     await s.refresh();
-    st.runs = [{ head_branch: 'factory/issue-15', updated_at: '2026-12-14T12:00:00Z' }];
+    st.runs = [{ head_branch: 'zforge/issue-15', updated_at: '2026-12-14T12:00:00Z' }];
     await s.refresh();
     expect(counts.change).toBe(4);
     await s.refresh();
@@ -198,10 +198,10 @@ describe('store', () => {
       deps: { readConfig: async () => { throw new ConfigError('bad\nyaml: line 3'); } },
     });
     const snap = await bad.refresh();
-    expect(snap.error).toBe('Cannot read factory.yaml on main of o/r: bad yaml: line 3');
+    expect(snap.error).toBe('Cannot read zforge.yaml on main of o/r: bad yaml: line 3');
     expect(snap.paused).toBe(false);
     const boom = createStore({
-      client: { get: async () => ({ status: 200 as const, data: { login: 'me', default_branch: 'main', commit: { sha: 'a' } } as never, changed: true }), getAll: async () => [{ number: 1, head: { ref: 'factory/x', repo: { full_name: 'o/r' } }, updated_at: 'z' }] as never, rateLimited: () => null } as ReadClient,
+      client: { get: async () => ({ status: 200 as const, data: { login: 'me', default_branch: 'main', commit: { sha: 'a' } } as never, changed: true }), getAll: async () => [{ number: 1, head: { ref: 'zforge/x', repo: { full_name: 'o/r' } }, updated_at: 'z' }] as never, rateLimited: () => null } as ReadClient,
       repo: 'o/r',
       deps: { readConfig: async () => cfg, readClosed: async () => ({ changes: [], leftOut: 0 }), readChange: async () => { throw new Error('kaboom\nmore'); } },
     });
@@ -305,10 +305,10 @@ describe('store', () => {
     expect(snap.open.map((c) => c.pr).sort()).toEqual([15, 22]);
   });
 
-  it('a repository without factory.yaml says so, not that the token lacks access', async () => {
+  it('a repository without zforge.yaml says so, not that the token lacks access', async () => {
     const client: ReadClient = {
       async get<T>(path: string) {
-        if (path.includes('/contents/factory.yaml')) throw new GithubReadError(404, 'GitHub read of /x failed with status 404');
+        if (path.includes('/contents/zforge.yaml')) throw new GithubReadError(404, 'GitHub read of /x failed with status 404');
         const data = path === '/user' ? { login: 'me' } : path === '/repos/o/r' ? { default_branch: 'main' } : { commit: { sha: 'a' } };
         return { status: 200 as const, data: data as T, changed: true };
       },
@@ -316,7 +316,7 @@ describe('store', () => {
       rateLimited: () => null,
     };
     const snap = await createStore({ client, repo: 'o/r' }).refresh();
-    expect(snap.error).toBe('factory.yaml not found on main of o/r: is the factory installed?');
+    expect(snap.error).toBe('zforge.yaml not found on main of o/r: is zforge installed?');
     expect(snap.paused).toBe(false);
   });
 
@@ -377,7 +377,7 @@ describe('store', () => {
     const text = (body: string): ReviewText => ({ findings: { h1: { id: 'h1', title: 't', body } }, comments: [] });
     st.text = { 15: text('one') };
     const a = await s.poll(null);
-    expect(st.factoryLogins.every((l) => l === 'me')).toBe(true);
+    expect(st.zforgeLogins.every((l) => l === 'me')).toBe(true);
     expect(a.reviewText).toEqual({ 15: text('one') });
     expect(JSON.stringify(a.changed)).not.toContain('one');
     expect(JSON.stringify(s.snapshot())).not.toContain('one');

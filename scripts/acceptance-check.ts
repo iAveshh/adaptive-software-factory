@@ -3,7 +3,7 @@ import { parseArgs } from 'node:util';
 import { checkAcceptance } from '../src/acceptance/check.js';
 import { loadConfig } from '../src/config/load.js';
 
-const USAGE = 'usage: node --import tsx scripts/acceptance-check.ts --change <id> [--evidence-dir factory-evidence] [--config factory.yaml]';
+const USAGE = 'usage: node --import tsx scripts/acceptance-check.ts --change <id> [--evidence-dir zforge-evidence] [--config zforge.yaml]';
 
 function main(): number {
   let v: { change?: string; 'evidence-dir'?: string; config?: string };
@@ -19,12 +19,12 @@ function main(): number {
   }
   let config;
   try {
-    config = loadConfig(v.config ?? 'factory.yaml');
+    config = loadConfig(v.config ?? 'zforge.yaml');
   } catch (e) {
     console.error((e as Error).message);
     return 2;
   }
-  const folder = resolve(v['evidence-dir'] ?? 'factory-evidence', v.change);
+  const folder = resolve(v['evidence-dir'] ?? 'zforge-evidence', v.change);
   const results = checkAcceptance({ folder, config });
   for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}: ${r.detail}`);
   const bad = results.filter((r) => !r.ok).length;

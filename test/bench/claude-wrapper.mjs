@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The `claude` the bench puts on the path. It lowers the value after --max-budget-usd to this run's share and starts
-// the real binary with the same arguments and environment. The factory's command line always carries
+// the real binary with the same arguments and environment. zforge's command line always carries
 // `--max-budget-usd 10`; this is the only place that value is changed, and no shipped code is touched.
 //
 // Inputs, by name: BENCH_SHARE_USD (what this run may spend) and BENCH_REAL_CLAUDE (absolute path of the real binary).

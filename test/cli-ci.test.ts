@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parse, stringify } from 'yaml';
-import { factoryConfigSchema } from '../src/config/schema.js';
+import { zforgeConfigSchema } from '../src/config/schema.js';
 import type { ChecksClient } from '../src/github/client.js';
 import type { CheckReport, RequiredCheck } from '../src/checks/state.js';
 import { readCi } from '../src/checks/read.js';
@@ -12,9 +12,9 @@ import { ciFacts } from '../src/gates/facts.js';
 import { ciResultsCmd, ciWaitCmd } from '../src/cli/ci.js';
 import { CI_RESULTS_HEADER } from '../src/checks/results.js';
 
-const FIXTURE = resolve('test/fixtures/factory.valid.yaml');
+const FIXTURE = resolve('test/fixtures/zforge.valid.yaml');
 const raw = parse(readFileSync(FIXTURE, 'utf8')) as Record<string, unknown>;
-const cfgOf = (ci: unknown) => factoryConfigSchema.parse({ ...raw, ci });
+const cfgOf = (ci: unknown) => zforgeConfigSchema.parse({ ...raw, ci });
 const S1 = '1'.repeat(40);
 const S2 = '2'.repeat(40);
 const rep = (name: string, result: CheckReport['result'], extra: Partial<CheckReport> = {}): CheckReport => ({ name, result, conclusion: result === 'pass' ? 'success' : result === 'fail' ? 'failure' : 'in_progress', at: '2026-12-20T10:00:00Z', source: 'check-run', ...extra });
@@ -69,7 +69,7 @@ describe('readCi', () => {
   });
 });
 
-describe('readCi: a required name that is a job of the factory\'s own workflow', () => {
+describe('readCi: a required name that is a job of zforge\'s own workflow', () => {
   it.each(['gate', 'run', 'deploy'])('%s from the branch rules is unknown, never green, even when a check run of that name passed', async (name) => {
     const a = fakeGh({ [S1]: [[rep(name, 'pass'), rep('build', 'pass')]] }, ['build', name]);
     expect((await readCi(a.gh, cfgOf({ enabled: true }), [S1])).state).toBe('unknown');
@@ -219,10 +219,10 @@ describe('facts --ci-* flags (CLI)', () => {
   };
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'ci-facts-'));
-    copyFileSync(FIXTURE, join(dir, 'factory.yaml'));
+    copyFileSync(FIXTURE, join(dir, 'zforge.yaml'));
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
-  const enable = () => writeFileSync(join(dir, 'factory.yaml'), stringify({ ...raw, ci: { enabled: true } }));
+  const enable = () => writeFileSync(join(dir, 'zforge.yaml'), stringify({ ...raw, ci: { enabled: true } }));
   const init = () => expect(run(['evidence', 'init', '--change', 'c1', '--tier', 'low']).code).toBe(0);
   it('no ci key with ci off; unknown with ci on and no flags', () => {
     init();
@@ -236,6 +236,6 @@ describe('facts --ci-* flags (CLI)', () => {
       const r = run(['facts', '--change', 'c1', '--pr', '5', '--repo', 'o/r', ...bad]);
       expect(r.code, bad.join(' ')).toBe(2);
     }
-    expect(existsSync(join(dir, 'factory-evidence'))).toBe(true);
+    expect(existsSync(join(dir, 'zforge-evidence'))).toBe(true);
   });
 });

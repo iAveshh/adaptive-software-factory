@@ -13,7 +13,7 @@ deploy:
   environment: staging
 reviewers:
   - octocat
-# Off: most tests test the factory without the AI reviewer (absent, it would be on for claude-code).
+# Off: most tests test zforge without the AI reviewer (absent, it would be on for claude-code).
 aiReview:
   enabled: false
 tiers:

@@ -1,4 +1,4 @@
-// A gh for `factory setup`: it keeps state in state.json next to it, serves o/r from a local bare repository, and
+// A gh for `zforge setup`: it keeps state in state.json next to it, serves o/r from a local bare repository, and
 // (on a terminal) asks for a secret's value as gh does.
 export const SETUP_GH = `#!/usr/bin/env node
 const { spawnSync } = require('node:child_process');

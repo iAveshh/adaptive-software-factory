@@ -1,5 +1,5 @@
-<title>Adaptive Software Factory</title>
-<meta name="claude:search" content="Animated architecture diagram of the Adaptive Software Factory. A change travels through swimlanes from ticket to deploy, showing who acts, what the trusted workflow checks and which evidence files are written. Toggle between what is built and the approved multi-harness design.">
+<title>Adaptive Software Zforge</title>
+<meta name="claude:search" content="Animated architecture diagram of the Adaptive Software Zforge. A change travels through swimlanes from ticket to deploy, showing who acts, what the trusted workflow checks and which evidence files are written. Toggle between what is built and the approved multi-harness design.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@600;700&display=swap">
 <style>
@@ -44,7 +44,7 @@ ul.plain{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px}
 </style>
 <main>
   <header>
-    <h1>Adaptive Software Factory</h1>
+    <h1>Adaptive Software Zforge</h1>
     <p class="sub">One change, from ticket to deploy. Agents write, the trusted workflow checks, and people approve.</p>
   </header>
   <div class="bar">
@@ -54,10 +54,10 @@ ul.plain{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px}
     <span class="seg" role="group" aria-label="Playback"><button id="prev">Back</button><button id="play">Pause</button><button id="next">Step</button></span>
     <span class="flag" id="flag"></span>
   </div>
-  <div class="board" id="board"><svg id="svg" viewBox="0 0 1250 520" role="img" aria-label="Swimlane diagram of the factory pipeline"></svg></div>
+  <div class="board" id="board"><svg id="svg" viewBox="0 0 1250 520" role="img" aria-label="Swimlane diagram of zforge pipeline"></svg></div>
   <div class="cols">
     <section class="card" aria-live="polite"><h2 id="s-title"></h2><p id="s-text"></p></section>
-    <section class="card"><h2>Evidence folder</h2><p class="sub" style="font:12px var(--mono);margin-bottom:8px">factory-evidence/&lt;change-id&gt;/</p><ul id="files"></ul></section>
+    <section class="card"><h2>Evidence folder</h2><p class="sub" style="font:12px var(--mono);margin-bottom:8px">zforge-evidence/&lt;change-id&gt;/</p><ul id="files"></ul></section>
   </div>
   <div class="cols">
     <section class="card"><h2>Which agent, which sign-in</h2><p id="agents"></p></section>
@@ -69,7 +69,7 @@ ul.plain{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px}
     <section class="card"><h2>Limits to know</h2><ul class="plain">
       <li>Two tickets have gone from spec to a sandbox deploy on a private test repository (Claude Code, label deploy approval). Copilot, high-risk changes and environment approval are tested against stand-ins only.</li>
       <li>OpenCode support was removed on 2026-12-16; Claude Code and Copilot remain.</li>
-      <li>Install, test and deploy code runs as the same user as the factory.</li>
+      <li>Install, test and deploy code runs as the same user as zforge.</li>
       <li>Approval gates need GitHub features that some plans lack on private repositories.</li>
       <li>Cursor and the learning loop are not built.</li>
     </ul></section>
@@ -88,20 +88,20 @@ const X0=140, W=111, LH=94, TOP=38;
 const cx=i=>X0+i*W+W/2, cy=l=>TOP+LANES.findIndex(x=>x.k===l)*LH+LH/2;
 // each step: column title, visits [lane, line1, line2], readout, files written
 const STEPS=[
- {col:'TICKET',v:[['people','Labels the','issue'],['trust','Classify','risk tier'],['repo','Branch','factory/<id>']],t:'A person files the work',d:'Someone labels an issue "factory". The workflow sorts it into a risk tier from its paths and labels. An agent can raise the tier, never lower it.',f:['meta.json']},
+ {col:'TICKET',v:[['people','Labels the','issue'],['trust','Classify','risk tier'],['repo','Branch','zforge/<id>']],t:'A person files the work',d:'Someone labels an issue "zforge". The workflow sorts it into a risk tier from its paths and labels. An agent can raise the tier, never lower it.',f:['meta.json']},
  {col:'SPEC',v:[['agent','Drafts','the spec'],['trust','Guard, save','evidence'],['repo','Pull request','opened']],t:'The agent writes the spec',d:'The agent turns the ticket into a spec. The workflow checks nothing protected changed, saves the evidence and opens the pull request.',f:['spec.md','cost.json']},
  {col:'APPROVE',v:[['people','Approves','the spec'],['trust','Check the','approver']],t:'Gate 1: spec approval',d:'A person with write access adds the approval label. Bot approvals are ignored, and a later change to the spec makes the approval stale.',f:[]},
  {col:'PLAN',v:[['agent','Writes','the plan'],['trust','Guard, save','evidence'],['repo','Plan on','the branch']],t:'The agent plans the work',d:'The plan is checked by the advisor, or by a reviewer subagent where there is no advisor, before a person sees it.',f:['plan.md','checkpoints.json']},
  {col:'APPROVE',v:[['people','Approves','the plan'],['trust','Check the','approver']],t:'Gate 2: plan approval',d:'Nothing is built until a person approves the plan.',f:[]},
  {col:'BUILD',v:[['agent','Writes code','and tests'],['trust','Run tests','itself'],['repo','Commits on','the branch']],t:'The agent builds',d:'The workflow runs the tests itself afterwards, whether or not the agent run succeeded. The agent cannot supply its own result.',f:['test-output.txt','test-result.json']},
  {col:'VERIFY',v:[['agent','Reviews','the change'],['trust','Record the','verified code'],['repo','Review on','the PR']],t:'Verification is tied to code',d:'Review and security notes are written, tests pass, and the workflow records a fingerprint of that exact code. A later code change sends it back here.',f:['review.md','security.md']},
- {col:'REVIEW',high:true,v:[['people','Named person','reviews'],['trust','Same code','as verified?']],t:'High risk only: a named reviewer',d:'The GitHub review counts only if it was given on the verified code. The reviewer then comments /factory to resume.',f:[]},
- {col:'ENVIRONMENT',v:[['people','Approves','the deploy'],['trust','Pre-deploy','checks']],t:'Gate 3: deploy approval',d:'A person approves the deploy, on the protected environment or, where that is not available, by adding the factory:deploy-approved label (weaker). Only the verified code can deploy.',f:[]},
+ {col:'REVIEW',high:true,v:[['people','Named person','reviews'],['trust','Same code','as verified?']],t:'High risk only: a named reviewer',d:'The GitHub review counts only if it was given on the verified code. The reviewer then comments /zforge to resume.',f:[]},
+ {col:'ENVIRONMENT',v:[['people','Approves','the deploy'],['trust','Pre-deploy','checks']],t:'Gate 3: deploy approval',d:'A person approves the deploy, on the protected environment or, where that is not available, by adding the zforge:deploy-approved label (weaker). Only the verified code can deploy.',f:[]},
  {col:'DEPLOY',v:[['trust','Test again,','deploy'],['repo','Deploy','recorded']],t:'The workflow deploys',d:'No agent runs the deploy. The workflow checks the code and protected files, runs the tests once more, deploys and records the result. A person then merges.',f:['deploy.json']}];
 const ALL=STEPS.flatMap(s=>s.f);
 const AGENTS={
  built:'Claude Code (with the advisor on an Anthropic key or Claude licence) or Copilot CLI, set per repository, each with at most one repository secret. OpenCode support was removed on 2026-12-16. Everything runs in GitHub Actions.',
- next:'Claude Code or Copilot CLI. A list in factory.yaml sets the order for CI, and the next entry is used when one cannot run. Organisation keys stay in CI. A personal Claude or Copilot licence is used only on its owner’s machine, which then pushes the branch for CI to check. Of this, local runs are built; fallback between entries and second-person approval are not built yet.'};
+ next:'Claude Code or Copilot CLI. A list in zforge.yaml sets the order for CI, and the next entry is used when one cannot run. Organisation keys stay in CI. A personal Claude or Copilot licence is used only on its owner’s machine, which then pushes the branch for CI to check. Of this, local runs are built; fallback between entries and second-person approval are not built yet.'};
 let ver='built', high=false, local=false, step=0, sub=0, playing=!matchMedia('(prefers-reduced-motion: reduce)').matches, timer;
 
 const el=(tag,a,parent)=>{const e=document.createElementNS(NS,tag);for(const k in a)e.setAttribute(k,a[k]);parent&&parent.appendChild(e);return e};
@@ -150,7 +150,7 @@ function render(animate){
   token.setAttribute('cx',pos[0]);token.setAttribute('cy',pos[1]);if(k<1)requestAnimationFrame(move)};
  move(t0);
  $('s-title').textContent=s.t;
- const note=local&&s.v[0][0]==='agent'?' Here it runs on the member’s machine with their own licence; the factory command pushes the result and CI re-checks it.':'';
+ const note=local&&s.v[0][0]==='agent'?' Here it runs on the member’s machine with their own licence; zforge command pushes the result and CI re-checks it.':'';
  $('s-text').textContent=s.d+note;
  const done=new Set(steps.slice(0,step).flatMap(x=>x.f));
  $('files').innerHTML=ALL.map(f=>`<li class="${done.has(f)?'in':s.f.includes(f)?'in new':''}">${f}</li>`).join('');

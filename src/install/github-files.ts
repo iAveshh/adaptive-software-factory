@@ -1,5 +1,5 @@
 /**
- * Reads a project's own .github files and says what follows from them for factory.yaml. Nothing here writes. The files
+ * Reads a project's own .github files and says what follows from them for zforge.yaml. Nothing here writes. The files
  * are untrusted data: they are parsed, never run; a symlink is never followed; an unreadable or malformed file is listed
  * and passed over; every string that comes out of them is stripped of control characters and capped.
  */
@@ -7,15 +7,15 @@ import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import picomatch from 'picomatch';
 import { Lexer, parse as parseYaml, stringify as stringifyYaml } from 'yaml';
-import { FACTORY_JOB_NAMES, FACTORY_WORKFLOW_FILES } from '../ci/workflow.js';
-import type { FactoryConfig } from '../config/schema.js';
+import { ZFORGE_JOB_NAMES, ZFORGE_WORKFLOW_FILES } from '../ci/workflow.js';
+import type { ZforgeConfig } from '../config/schema.js';
 
 export interface ClientJob { id: string; checkName: string | null; usesCheckout: boolean; conditional: boolean; continueOnError?: boolean }
 /** The `pull_request` filters besides paths. null: an entry that is not a string. */
 export interface Limits { types?: (string | null)[]; branches?: (string | null)[]; branchesIgnore?: (string | null)[] }
 /** `everyPush`: also runs on a `push` without any filter, so its checks report on every commit of every branch; pushes made with GITHUB_TOKEN start no workflow. */
 export interface ClientWorkflow { file: string; pullRequest: boolean; pathFiltered: boolean; limits?: Limits; everyPush?: boolean; credentials: boolean; jobs: ClientJob[]; actions: { name: string; with: Record<string, unknown> }[]; images: string[] }
-/** `dependabotActions`: Dependabot updates github-actions and does not exclude the factory's workflow. */
+/** `dependabotActions`: Dependabot updates github-actions and does not exclude zforge's workflow. */
 export interface GithubFiles { workflows: ClientWorkflow[]; unreadable: string[]; issueForms: string[]; dependabotActions: boolean }
 export interface Suggestion { setting: string; why: string; yaml?: string }
 
@@ -31,7 +31,7 @@ const SUGGEST_MAX = 20;
 const TIER_PATHS_MAX = 10;
 const NAMES_MAX = 5;
 const REASON_NAMES_MAX = 3;
-const FACTORY_WORKFLOW = '.github/workflows/factory.yml';
+const ZFORGE_WORKFLOW = '.github/workflows/zforge.yml';
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
 
 const clean = (s: string, max = 100): string => s.replace(CONTROL, ' ').slice(0, max);
@@ -189,12 +189,12 @@ function readWorkflow(file: string, doc: Record<string, unknown>): ClientWorkflo
   return w;
 }
 
-function updatesFactoryWorkflow(doc: Record<string, unknown> | null): boolean {
+function updatesZforgeWorkflow(doc: Record<string, unknown> | null): boolean {
   return list(doc?.['updates']).filter(isMap).some((u) => {
     if (u['package-ecosystem'] !== 'github-actions') return false;
     return !list(u['exclude-paths']).some((p) => {
       try {
-        return typeof p === 'string' && picomatch.isMatch(FACTORY_WORKFLOW, p.replace(/^\/+/, ''), { dot: true });
+        return typeof p === 'string' && picomatch.isMatch(ZFORGE_WORKFLOW, p.replace(/^\/+/, ''), { dot: true });
       } catch {
         return false;
       }
@@ -204,7 +204,7 @@ function updatesFactoryWorkflow(doc: Record<string, unknown> | null): boolean {
 
 export function readGithubFiles(root: string): GithubFiles {
   const out: GithubFiles = { workflows: [], unreadable: [], issueForms: [], dependabotActions: false };
-  const files = names(root, '.github/workflows').filter((n) => /\.ya?ml$/.test(n) && !FACTORY_WORKFLOW_FILES.includes(n));
+  const files = names(root, '.github/workflows').filter((n) => /\.ya?ml$/.test(n) && !ZFORGE_WORKFLOW_FILES.includes(n));
   let total = 0;
   for (const [i, file] of files.entries()) {
     const rel = `.github/workflows/${file}`;
@@ -225,7 +225,7 @@ export function readGithubFiles(root: string): GithubFiles {
     else out.workflows.push(w);
   }
   out.issueForms = names(root, '.github/ISSUE_TEMPLATE').slice(0, FILES_MAX).map((n) => clean(n));
-  out.dependabotActions = ['.github/dependabot.yml', '.github/dependabot.yaml'].some((p) => updatesFactoryWorkflow(yamlMap(root, p)));
+  out.dependabotActions = ['.github/dependabot.yml', '.github/dependabot.yaml'].some((p) => updatesZforgeWorkflow(yamlMap(root, p)));
   return out;
 }
 
@@ -273,8 +273,8 @@ function lastMatch(patterns: readonly (string | null)[], branch: string): boolea
 }
 
 /**
- * Why the workflow's `pull_request` trigger may not report on a factory pull request, or null when it does. `undecided`:
- * the factory cannot judge the filter, so it may well report.
+ * Why the workflow's `pull_request` trigger may not report on a zforge pull request, or null when it does. `undecided`:
+ * zforge cannot judge the filter, so it may well report.
  */
 function mayNotReport(w: ClientWorkflow, branch: string): { reason: string; undecided?: true } | null {
   if (w.pathFiltered) return { reason: 'path filter' };
@@ -284,7 +284,7 @@ function mayNotReport(w: ClientWorkflow, branch: string): { reason: string; unde
   for (const [key, patterns, wanted] of [['branches', branches, true], ['branches-ignore', branchesIgnore, false]] as const) {
     if (patterns === undefined) continue;
     const hit = lastMatch(patterns, branch);
-    if (hit === null) return { reason: `${key} has a pattern the factory cannot judge`, undecided: true };
+    if (hit === null) return { reason: `${key} has a pattern zforge cannot judge`, undecided: true };
     if (hit !== wanted) return { reason: `${key} leaves out ${clean(branch)}` };
   }
   return null;
@@ -310,12 +310,12 @@ function staleWarnings(g: GithubFiles): string[] {
       return stale >= 0 && close >= 0 ? [stale + close] : [];
     });
     if (closing.length === 0) return [];
-    return [`${w.file}: actions/stale closes a pull request after ${Math.min(...closing)} days without activity, so a factory pull request that waits for approval can be closed. Raise the days, or exempt the factory's pull requests.`];
+    return [`${w.file}: actions/stale closes a pull request after ${Math.min(...closing)} days without activity, so a zforge pull request that waits for approval can be closed. Raise the days, or exempt zforge's pull requests.`];
   }).slice(0, NAMES_MAX);
 }
 
 /** The warnings that matter on every run: validate-config prints these. */
-export function githubRunWarnings(g: GithubFiles, config: FactoryConfig): string[] {
+export function githubRunWarnings(g: GithubFiles, config: ZforgeConfig): string[] {
   const out: string[] = [];
   if (config.ci.enabled) {
     for (const name of (config.ci.requiredChecks ?? []).map(requiredName)) {
@@ -324,15 +324,15 @@ export function githubRunWarnings(g: GithubFiles, config: FactoryConfig): string
       if (owners.length === 0 || owners.some((o) => o.silent === null)) continue;
       const why = some(owners.map((o) => `${o.file} (${o.silent!.reason})`));
       out.push(owners.some((o) => o.silent!.undecided)
-        ? `ci.requiredChecks: ${JSON.stringify(name)}: the factory cannot tell whether it reports on a factory pull request: ${why}. Check it on a pull request.`
-        : `ci.requiredChecks: ${JSON.stringify(name)} may never report on a factory pull request: ${why}. Leave it out.`);
+        ? `ci.requiredChecks: ${JSON.stringify(name)}: zforge cannot tell whether it reports on a zforge pull request: ${why}. Check it on a pull request.`
+        : `ci.requiredChecks: ${JSON.stringify(name)} may never report on a zforge pull request: ${why}. Leave it out.`);
     }
   }
   return [...out, ...staleWarnings(g)];
 }
 
 /** What the install warns about: `g` as read before the install writes. */
-export function githubWarnings(g: GithubFiles, config: FactoryConfig): string[] {
+export function githubWarnings(g: GithubFiles, config: ZforgeConfig): string[] {
   const form = g.issueForms.length === 0
     ? ["the install adds the first file in .github/ISSUE_TEMPLATE: an organisation's default forms no longer show for this repository. Copy the ones you want to keep into that folder."]
     : [];
@@ -343,7 +343,7 @@ export function githubWarnings(g: GithubFiles, config: FactoryConfig): string[] 
 
 const toYaml = (v: unknown): string => stringifyYaml(v, { lineWidth: 0 });
 
-function ciSuggestion(g: GithubFiles, config: FactoryConfig): Suggestion[] {
+function ciSuggestion(g: GithubFiles, config: ZforgeConfig): Suggestion[] {
   if (config.ci.enabled || config.ci.requiredChecks !== undefined) return [];
   const checks = new Set<string>();
   const left = new Map<string, Set<string>>();
@@ -355,7 +355,7 @@ function ciSuggestion(g: GithubFiles, config: FactoryConfig): Suggestion[] {
     for (const j of w.jobs) {
       const name = j.checkName;
       if (name === null) leave('check name cannot be known', j.id);
-      else if (FACTORY_JOB_NAMES.includes(name)) leave('named like a factory job', name);
+      else if (ZFORGE_JOB_NAMES.includes(name)) leave('named like a zforge job', name);
       else if (!j.usesCheckout) leave('does not check out the code', name);
       else if (j.conditional) leave('has an if', name);
       else if (j.continueOnError) leave('continue-on-error', name);
@@ -372,12 +372,12 @@ function ciSuggestion(g: GithubFiles, config: FactoryConfig): Suggestion[] {
   });
   return [{
     setting: 'ci',
-    why: `your pull requests run these checks; the factory can wait for them.${skipped.length > 0 ? ` Left out: ${skipped.join('; ')}.` : ''}${g.unreadable.length > 0 ? ` Not read: ${some(g.unreadable)}.` : ''}`,
+    why: `your pull requests run these checks; zforge can wait for them.${skipped.length > 0 ? ` Left out: ${skipped.join('; ')}.` : ''}${g.unreadable.length > 0 ? ` Not read: ${some(g.unreadable)}.` : ''}`,
     yaml: toYaml({ ci: { enabled: true, requiredChecks: [...checks].slice(0, SUGGEST_MAX) } }),
   }];
 }
 
-function titleSuggestion(g: GithubFiles, config: FactoryConfig): Suggestion[] {
+function titleSuggestion(g: GithubFiles, config: ZforgeConfig): Suggestion[] {
   const semantic = (w: ClientWorkflow) => w.actions.filter((a) => a.name.toLowerCase() === 'amannn/action-semantic-pull-request');
   const w = g.workflows.find((x) => semantic(x).length > 0);
   if (w === undefined || config.pullRequest !== undefined) return [];
@@ -386,7 +386,7 @@ function titleSuggestion(g: GithubFiles, config: FactoryConfig): Suggestion[] {
     inputs.some((i) => (k === 'requireScope' ? String(i[k]) === 'true' : isSet(i[k]))));
   return [{
     setting: 'pullRequest.titleStyle',
-    why: `${w.file} asks for Conventional Commits titles.${more.length > 0 ? ` It also sets ${more.join(', ')}: the factory's fallback title (\`chore: ...\`) has no scope.` : ''}`,
+    why: `${w.file} asks for Conventional Commits titles.${more.length > 0 ? ` It also sets ${more.join(', ')}: zforge's fallback title (\`chore: ...\`) has no scope.` : ''}`,
     yaml: toYaml({ pullRequest: { titleStyle: 'conventional' } }),
   }];
 }
@@ -396,7 +396,7 @@ const SERVICES = [['postgres', /postgres|postgis|pgvector/], ['mysql', /mysql/],
 /** The image's own name: no registry or owner path, tag or digest. */
 const imageName = (image: string): string => image.split('@')[0]!.split('/').pop()!.split(':')[0]!.toLowerCase();
 
-function environmentsSuggestion(g: GithubFiles, config: FactoryConfig): Suggestion[] {
+function environmentsSuggestion(g: GithubFiles, config: ZforgeConfig): Suggestion[] {
   if (config.environments !== undefined) return [];
   const images = g.workflows.flatMap((w) => w.images).map(imageName);
   const found = SERVICES.filter(([, re]) => images.some((i) => re.test(i))).map(([name]) => name);
@@ -442,7 +442,7 @@ function riskyGlobs(files: readonly string[]): Map<string, { kind: string; files
   return out;
 }
 
-function tierSuggestion(config: FactoryConfig, trackedFiles: readonly string[]): Suggestion[] {
+function tierSuggestion(config: ZforgeConfig, trackedFiles: readonly string[]): Suggestion[] {
   if (config.tiers.default === 'high') return [];
   const high = config.tiers.rules.filter((r) => r.tier === 'high').flatMap((r) => r.paths ?? []).filter((p) => p !== '');
   const covered = high.length > 0 ? picomatch(high, { dot: true }) : (): boolean => false;
@@ -469,13 +469,13 @@ function dependabotSuggestion(g: GithubFiles): Suggestion[] {
   if (!g.dependabotActions) return [];
   return [{
     setting: '.github/dependabot.yml',
-    why: `Dependabot updates github-actions, so it also changes ${FACTORY_WORKFLOW}, which the install writes. Add this to that update entry.`,
-    yaml: toYaml({ 'exclude-paths': [FACTORY_WORKFLOW] }),
+    why: `Dependabot updates github-actions, so it also changes ${ZFORGE_WORKFLOW}, which the install writes. Add this to that update entry.`,
+    yaml: toYaml({ 'exclude-paths': [ZFORGE_WORKFLOW] }),
   }];
 }
 
-/** Settings the project's files suggest and `config` does not have. Printed for a person; never written by the factory. */
-export function githubSuggestions(g: GithubFiles, config: FactoryConfig, trackedFiles: readonly string[]): Suggestion[] {
+/** Settings the project's files suggest and `config` does not have. Printed for a person; never written by zforge. */
+export function githubSuggestions(g: GithubFiles, config: ZforgeConfig, trackedFiles: readonly string[]): Suggestion[] {
   return [
     ...ciSuggestion(g, config), ...titleSuggestion(g, config), ...environmentsSuggestion(g, config),
     ...tierSuggestion(config, trackedFiles), ...dependabotSuggestion(g),

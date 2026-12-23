@@ -12,7 +12,7 @@ export interface TrialJson {
   ticket: string;
   publicSolution: 'yes' | 'pr-only' | 'no';
   trial: number;
-  factoryCommit: string;
+  zforgeCommit: string;
   model: string;
   harnessVersion: string;
   /** null when the trial was not graded (it ended at the ceiling, or in a crash of the grade phase). */
@@ -47,7 +47,7 @@ export function trialJson(o: {
   ticket: string;
   publicSolution: TrialJson['publicSolution'];
   trial: number;
-  factoryCommit: string;
+  zforgeCommit: string;
   model: string;
   harnessVersion: string;
   run: TrialRun;
@@ -68,7 +68,7 @@ export function trialJson(o: {
     ticket: o.ticket,
     publicSolution: o.publicSolution,
     trial: o.trial,
-    factoryCommit: o.factoryCommit,
+    zforgeCommit: o.zforgeCommit,
     model: o.model,
     harnessVersion: o.harnessVersion,
     pass: o.grade ? o.grade.pass : null,

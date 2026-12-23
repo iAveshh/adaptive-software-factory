@@ -5,9 +5,9 @@ import { dirname, join, resolve } from 'node:path';
 import picomatch from 'picomatch';
 import { parse } from 'yaml';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { factoryConfigSchema, type FactoryConfig } from '../src/config/schema.js';
+import { zforgeConfigSchema, type ZforgeConfig } from '../src/config/schema.js';
 import { githubRunWarnings, githubSuggestions, githubWarnings, readGithubFiles, type Suggestion } from '../src/install/github-files.js';
-import { installFactory } from '../src/install/install.js';
+import { installZforge } from '../src/install/install.js';
 import { freshRegistry } from './helpers/fresh-fixture.js';
 
 let tmp: string;
@@ -15,7 +15,7 @@ let cli: string;
 let registry: string;
 beforeAll(() => {
   tmp = mkdtempSync(join(tmpdir(), 'github-files-'));
-  cli = join(tmp, 'factory.mjs');
+  cli = join(tmp, 'zforge.mjs');
   writeFileSync(cli, '// stand-in for the bundle\n');
   registry = freshRegistry(tmp);
 });
@@ -36,7 +36,7 @@ const BASE = {
   codeHost: { kind: 'github', defaultBranch: 'main' },
   deploy: { adapter: 'command', command: 'echo', environment: 'staging' },
 };
-const mk = (over: Record<string, unknown> = {}): FactoryConfig => factoryConfigSchema.parse({ ...BASE, ...over });
+const mk = (over: Record<string, unknown> = {}): ZforgeConfig => zforgeConfigSchema.parse({ ...BASE, ...over });
 const wf = (name: string, text: string): Record<string, string> => ({ [`.github/workflows/${name}`]: text });
 const read = (files: Record<string, string>) => readGithubFiles(repo(files));
 
@@ -105,7 +105,7 @@ jobs:
       ...wf('loop.yml', 'on: push\nx: &a [*a]\njobs:\n  j:\n    steps: null\n'),
       ...wf('odd.yml', 'on: 3\njobs:\n  a: 1\n  b:\n    steps: [1, null, {uses: 2}]\n    services: x\n'),
       ...wf('big.yml', `on: push\n#${'x'.repeat(1 << 18)}\n`),
-      ...wf('factory.yml', 'on: push\njobs: {}\n'),
+      ...wf('zforge.yml', 'on: push\njobs: {}\n'),
       ...wf('notes.txt', 'x'),
       'outside.yml': 'on: push\njobs: {}\n',
       '.github/dependabot.yml': '[[[',
@@ -178,11 +178,11 @@ jobs:
     expect(cred('jobs:\n  a: { permissions: write-all }\n')).toBe(true);
   });
 
-  it('lists issue forms and knows whether Dependabot updates the factory workflow', () => {
+  it('lists issue forms and knows whether Dependabot updates zforge workflow', () => {
     const dep = (entry: string) => read({ '.github/dependabot.yml': `version: 2\nupdates:\n  - package-ecosystem: ${entry}\n` }).dependabotActions;
     expect(dep('github-actions')).toBe(true);
     expect(dep('npm')).toBe(false);
-    expect(dep('github-actions\n    exclude-paths: [".github/workflows/factory.yml"]')).toBe(false);
+    expect(dep('github-actions\n    exclude-paths: [".github/workflows/zforge.yml"]')).toBe(false);
     expect(read({ '.github/ISSUE_TEMPLATE/bug.yml': 'x', '.github/ISSUE_TEMPLATE/config.yml': 'x' }).issueForms).toEqual(['bug.yml', 'config.yml']);
   });
 });
@@ -246,8 +246,8 @@ describe('githubWarnings', () => {
 /** The scaffold of a fresh install, as the base every suggested block must merge into. */
 function scaffold(): Record<string, unknown> {
   const d = repo({});
-  installFactory({ target: d, harness: 'claude-code', client: 'acme', cliPath: cli, registryPath: registry, defaultBranch: 'main' });
-  return parse(readFileSync(join(d, 'factory.yaml'), 'utf8')) as Record<string, unknown>;
+  installZforge({ target: d, harness: 'claude-code', client: 'acme', cliPath: cli, registryPath: registry, defaultBranch: 'main' });
+  return parse(readFileSync(join(d, 'zforge.yaml'), 'utf8')) as Record<string, unknown>;
 }
 
 function merged(base: Record<string, unknown>, s: Suggestion): unknown {
@@ -285,11 +285,11 @@ describe('githubSuggestions', () => {
     });
     const s = by(githubSuggestions(g, mk(), []), 'ci')!;
     expect(parse(s.yaml!)).toEqual({ ci: { enabled: true, requiredChecks: ['test', 'Lint code'] } });
-    for (const k of ['named like a factory job (1: gate)', 'does not check out the code (1: nocheckout)', 'has an if (1: sometimes)', 'check name cannot be known (1: matrix)', 'path filter (1: docs)', 'holds credentials (1: e2e)', 'bad.yml']) {
+    for (const k of ['named like a zforge job (1: gate)', 'does not check out the code (1: nocheckout)', 'has an if (1: sometimes)', 'check name cannot be known (1: matrix)', 'path filter (1: docs)', 'holds credentials (1: e2e)', 'bad.yml']) {
       expect(s.why, k).toContain(k);
     }
     expect(s.why).not.toContain('publish');
-    expect(factoryConfigSchema.safeParse(merged(scaffold(), s)).success).toBe(true);
+    expect(zforgeConfigSchema.safeParse(merged(scaffold(), s)).success).toBe(true);
     expect(by(githubSuggestions(g, mk({ ci: { enabled: true } }), []), 'ci')).toBeUndefined();
     expect(by(githubSuggestions(g, mk({ ci: { requiredChecks: ['x'] } }), []), 'ci')).toBeUndefined();
   });
@@ -366,10 +366,10 @@ jobs:
     ["    branches: ['**/main']\n", 'branches'],
     ["    branches-ignore: ['v[0-9]']\n", 'branches-ignore'],
     ["    branches-ignore: ['x+']\n", 'branches-ignore'],
-  ])('a pull_request filter the factory cannot judge: %j', (trigger, key) => {
+  ])('a pull_request filter zforge cannot judge: %j', (trigger, key) => {
     expect(limited(trigger)).toEqual({
       suggested: false,
-      warnings: [`ci.requiredChecks: "t": the factory cannot tell whether it reports on a factory pull request: ci.yml (${key} has a pattern the factory cannot judge). Check it on a pull request.`],
+      warnings: [`ci.requiredChecks: "t": zforge cannot tell whether it reports on a zforge pull request: ci.yml (${key} has a pattern zforge cannot judge). Check it on a pull request.`],
     });
   });
 
@@ -377,7 +377,7 @@ jobs:
     const g = read(wf('t.yml', 'on: pull_request_target\njobs:\n  t:\n    steps: [{ uses: amannn/action-semantic-pull-request@v5 }]\n'));
     const s = by(githubSuggestions(g, mk(), []), 'pullRequest.titleStyle')!;
     expect(parse(s.yaml!)).toEqual({ pullRequest: { titleStyle: 'conventional' } });
-    expect(factoryConfigSchema.safeParse(merged(scaffold(), s)).success).toBe(true);
+    expect(zforgeConfigSchema.safeParse(merged(scaffold(), s)).success).toBe(true);
     expect(githubSuggestions(g, mk({ pullRequest: { titleStyle: 'plain' } }), [])).toEqual([]);
   });
 
@@ -416,7 +416,7 @@ jobs:
       'db/migrations/001.sql', 'infra/main.tf', 'dags/a.py', 'models/a.sql', 'apps/(web)/chart/templates/d.yaml', 'api/OpenAPI.yaml', 'proto/a.proto',
       'node_modules/x/migrations/1.js',
     ]);
-    expect(factoryConfigSchema.safeParse(merged(scaffold(), s)).success).toBe(true);
+    expect(zforgeConfigSchema.safeParse(merged(scaffold(), s)).success).toBe(true);
   });
 
   it('tiers.rules: nothing when covered, high by default, or absent; capped in a big repository', () => {
@@ -447,11 +447,11 @@ jobs:
     expect(by(githubSuggestions(g, mk(), ['latest/migrations/1.sql']), 'tiers.rules')).toBeDefined();
   });
 
-  it('dependabot: exclude the factory workflow', () => {
+  it('dependabot: exclude zforge workflow', () => {
     const g = read({ '.github/dependabot.yml': 'version: 2\nupdates:\n  - package-ecosystem: github-actions\n    directory: /\n' });
     const s = by(githubSuggestions(g, mk(), []), '.github/dependabot.yml')!;
-    expect(parse(s.yaml!)).toEqual({ 'exclude-paths': ['.github/workflows/factory.yml'] });
-    expect(s.why).toContain('also changes .github/workflows/factory.yml');
+    expect(parse(s.yaml!)).toEqual({ 'exclude-paths': ['.github/workflows/zforge.yml'] });
+    expect(s.why).toContain('also changes .github/workflows/zforge.yml');
   });
 });
 
@@ -462,7 +462,7 @@ describe('install and validate-config use them', () => {
     const d = repo({ 'db/migrations/1.sql': 'x', 'untracked/main.tf': 'x', ...wf('stale.yml', stale), ...wf('bad.yml', '[[') });
     spawnSync('git', ['init', '-q', d]);
     spawnSync('git', ['-C', d, 'add', 'db']);
-    const r = installFactory({ target: d, harness: 'claude-code', client: 'acme', cliPath: cli, registryPath: registry, defaultBranch: 'main' });
+    const r = installZforge({ target: d, harness: 'claude-code', client: 'acme', cliPath: cli, registryPath: registry, defaultBranch: 'main' });
     expect(r.warnings.join('\n')).toContain("organisation's default forms");
     expect(r.warnings.join('\n')).toContain('actions/stale');
     expect(r.suggestions.map((s) => s.setting)).toEqual(['tiers.rules']);

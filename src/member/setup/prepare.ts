@@ -1,9 +1,9 @@
-// The factory's files in a clean clone, and the comparison with a branch that an earlier run left.
+// zforge's files in a clean clone, and the comparison with a branch that an earlier run left.
 import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { shellArg, shownProblem } from '../../cli/settings.js';
-import type { FactoryConfig } from '../../config/schema.js';
-import { installFactory, type InstallResult } from '../../install/install.js';
+import type { ZforgeConfig } from '../../config/schema.js';
+import { installZforge, type InstallResult } from '../../install/install.js';
 import { ownCli, SETUP_BRANCH as BRANCH } from '../check.js';
 import { api, ProjectError } from '../project.js';
 import { cloneDefault, commit, git, type Clone } from '../propose.js';
@@ -12,18 +12,18 @@ import { NOTE, TITLE, type Answers, type Context } from './context.js';
 
 // ---------- the files ----------
 
-interface Prepared { clone: Clone; cfg: FactoryConfig; yaml: string; installed: InstallResult }
+interface Prepared { clone: Clone; cfg: ZforgeConfig; yaml: string; installed: InstallResult }
 
-/** Writes the factory's files into the clone and checks them as the factory checks them. */
+/** Writes zforge's files into the clone and checks them as zforge checks them. */
 export function installInto(x: Context, clone: Clone, owner: string, answers: Answers): Prepared {
   // The installer's own words for this say that a name git takes is no name.
   if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(x.p.defaultBranch)) {
-    throw new ProjectError(`the factory cannot work with a default branch named ${x.p.defaultBranch}: it takes only letters, digits and . _ / - in that name; nothing was changed`);
+    throw new ProjectError(`zforge cannot work with a default branch named ${x.p.defaultBranch}: it takes only letters, digits and . _ / - in that name; nothing was changed`);
   }
   const cli = x.deps.cli ?? ownCli();
   let installed: InstallResult;
   try {
-    installed = installFactory({
+    installed = installZforge({
       target: clone.dir, harness: 'claude-code', client: x.flags.client ?? x.p.repo.split('/')[1]!, owner, defaultBranch: x.p.defaultBranch, answers,
       ...(cli === undefined ? {} : { cliPath: cli }), ...(x.deps.registry === undefined ? {} : { registryPath: x.deps.registry }),
     });
@@ -31,16 +31,16 @@ export function installInto(x: Context, clone: Clone, owner: string, answers: An
     throw new ProjectError(`${(e as Error).message.split('\n').map((l) => l.trim()).join(' ')}; nothing was changed`);
   }
   const taken = installed.skipped.filter((f) => GUARDED.includes(f));
-  if (taken.length > 0) throw new ProjectError(`${x.p.repo} has its own ${taken.join(', ')}, which the factory needs: move it away on ${x.p.defaultBranch}, then run this again. Nothing was changed`);
-  const file = join(clone.dir, 'factory.yaml');
-  if (!lstatSync(file).isFile()) throw new ProjectError('factory.yaml is a link, which is not followed');
+  if (taken.length > 0) throw new ProjectError(`${x.p.repo} has its own ${taken.join(', ')}, which zforge needs: move it away on ${x.p.defaultBranch}, then run this again. Nothing was changed`);
+  const file = join(clone.dir, 'zforge.yaml');
+  if (!lstatSync(file).isFile()) throw new ProjectError('zforge.yaml is a link, which is not followed');
   const yaml = readFileSync(file, 'utf8');
   const { cfg, problems } = judge(yaml, new Date());
   if (cfg === undefined || problems.length > 0) throw new ProjectError(`the set-up would not work, so nothing was changed: ${problems.map(shownProblem).join('; ')}`);
   return { clone, cfg, yaml, installed };
 }
 
-/** A new clone with the factory's files in it. */
+/** A new clone with zforge's files in it. */
 export async function prepare(x: Context, owner: string, answers: Answers): Promise<Prepared> {
   const clone = await cloneDefault(x.p, x.run, x.deps.host);
   try {

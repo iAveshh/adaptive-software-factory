@@ -1,11 +1,11 @@
 import { spawn as nodeSpawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import type { FactoryConfig } from '../config/schema.js';
+import type { ZforgeConfig } from '../config/schema.js';
 import { minimalEnv } from '../cli/run-tests.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 
 /**
- * The reviewer's only ways to reach the app the factory started (`factory review http` and `review screenshot`). The
+ * The reviewer's only ways to reach the app zforge started (`zforge review http` and `review screenshot`). The
  * reviewer gets no raw curl or browser: a prefix rule cannot hold those to one host, and the reviewer's environment
  * holds the agent credential. Every URL here is the `aiReview.e2e.ready` origin plus a path, checked again after joining.
  */
@@ -24,7 +24,7 @@ export class ReviewHttpRefused extends Error {}
  * The origin of `aiReview.e2e.ready`, when `aiReview.e2e.use` includes `need`. Only `http://localhost` and
  * `http://127.0.0.1` (any port) count, as validate-config requires.
  */
-export function reviewOrigin(cfg: FactoryConfig, need: 'api' | 'browser'): string {
+export function reviewOrigin(cfg: ZforgeConfig, need: 'api' | 'browser'): string {
   const e2e = cfg.aiReview.e2e;
   if (e2e === undefined || e2e.ready === undefined) throw new ReviewHttpRefused('aiReview.e2e.ready is not configured');
   if (!e2e.use.includes(need)) throw new ReviewHttpRefused(`aiReview.e2e.use does not include ${need}`);
@@ -128,7 +128,7 @@ export function holdsSecret(text: string, secrets: string[]): boolean {
 
 /** Where screenshot `n` is saved, relative to the repository root. */
 export function screenshotPath(n: number): string {
-  return `factory-work/e2e/review-e2e-${n}.png`;
+  return `zforge-work/e2e/review-e2e-${n}.png`;
 }
 
 /**
@@ -162,7 +162,7 @@ export function routeAllowed(url: string, origin: string): boolean {
  * trusted install outside the repository, aborts every request and navigation that leaves the origin and every redirect
  * whose Location leaves it (service workers blocked, so none bypasses the route), and saves a full-page screenshot.
  * UNVERIFIED(cc-pw-websocket): WebSocket connections are not covered by `context.route`. With `proxy` (network limits:
- * FACTORY_REVIEW_PROXY, the port whose list is empty) the browser's own connections, WebSocket included (seen offline
+ * ZFORGE_REVIEW_PROXY, the port whose list is empty) the browser's own connections, WebSocket included (seen offline
  * 2026-12-21 with Playwright 1.63.0 and 1.65.2: ws and wss of a page and of a worker arrive as CONNECT), go through it;
  * loopback stays direct. The WebRTC switch is Chromium's and was not tried.
  */
@@ -205,17 +205,17 @@ export type SpawnLike = (command: string, args: string[], opts: { cwd: string; e
 
 /**
  * Runs the screenshot driver (argv, no shell) with a minimal environment: no token or key reaches it. Resolves to the
- * exit code and the scrubbed, capped output. FACTORY_REVIEW_PROXY (set by the trusted step with the network limit) must be
+ * exit code and the scrubbed, capped output. ZFORGE_REVIEW_PROXY (set by the trusted step with the network limit) must be
  * http://127.0.0.1:<port>, else nothing runs.
  */
 export function runScreenshot(o: { url: string; origin: string; n: number; playwrightDir: string; cwd: string; secrets: string[]; spawnImpl?: SpawnLike; parentEnv?: NodeJS.ProcessEnv; timeoutMs?: number }): Promise<{ exitCode: number | null; output: string }> {
   const parent = o.parentEnv ?? process.env;
-  const proxy = parent['FACTORY_REVIEW_PROXY'] || undefined;
-  if (proxy !== undefined && !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(proxy)) throw new ReviewHttpRefused('FACTORY_REVIEW_PROXY must be http://127.0.0.1:<port>');
+  const proxy = parent['ZFORGE_REVIEW_PROXY'] || undefined;
+  if (proxy !== undefined && !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(proxy)) throw new ReviewHttpRefused('ZFORGE_REVIEW_PROXY must be http://127.0.0.1:<port>');
   const { command, args } = screenshotArgv({ ...o, proxy });
   const env: Record<string, string> = { ...minimalEnv(parent['HOME'] ?? tmpdir(), parent), TMPDIR: tmpdir() };
   // The trusted PATH, never the reviewer's stack PATH (package and tool folders).
-  if (parent['FACTORY_TRUSTED_PATH']) env['PATH'] = parent['FACTORY_TRUSTED_PATH'];
+  if (parent['ZFORGE_TRUSTED_PATH']) env['PATH'] = parent['ZFORGE_TRUSTED_PATH'];
   if (parent['PLAYWRIGHT_BROWSERS_PATH']) env['PLAYWRIGHT_BROWSERS_PATH'] = parent['PLAYWRIGHT_BROWSERS_PATH'];
   const sp = o.spawnImpl ?? (nodeSpawn as unknown as SpawnLike);
   return new Promise((resolve) => {

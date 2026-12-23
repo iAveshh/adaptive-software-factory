@@ -6,7 +6,7 @@ export const PACK_REF_RE = /^[a-z][a-z0-9-]{0,30}@[1-9][0-9]{0,3}$/;
 export const IMAGE_RE = /^[a-z0-9][a-z0-9._/-]{0,199}(:[A-Za-z0-9._-]{1,128})?@sha256:[0-9a-f]{64}$/;
 
 /**
- * Resource names that would make `FACTORY_<RESOURCE>_<OUTPUT>` start like one of the factory's own variables.
+ * Resource names that would make `ZFORGE_<RESOURCE>_<OUTPUT>` start like one of zforge's own variables.
  * test/env-schema.test.ts reads every such variable in src/ and keeps this list complete.
  */
 export const RESERVED_RESOURCE_NAMES: readonly string[] = [
@@ -16,7 +16,7 @@ export const RESERVED_RESOURCE_NAMES: readonly string[] = [
   'commands', 'requesters', 'dismiss', 'workflow', 'stack', 'handed',
 ];
 
-/** ('worker-vm', 'host') => 'FACTORY_WORKER_VM_HOST' */
+/** ('worker-vm', 'host') => 'ZFORGE_WORKER_VM_HOST' */
 export function envVarName(resource: string, output: string): string {
-  return `FACTORY_${resource}_${output}`.toUpperCase().replace(/-/g, '_');
+  return `ZFORGE_${resource}_${output}`.toUpperCase().replace(/-/g, '_');
 }

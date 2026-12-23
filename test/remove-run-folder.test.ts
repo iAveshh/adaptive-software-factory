@@ -12,7 +12,7 @@ let calls: string[][];
 let warnings: string[];
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'rm-run-'));
-  run = join(dir, 'factory-run-issue-1-abc');
+  run = join(dir, 'zforge-run-issue-1-abc');
   outside = join(dir, 'outside');
   mkdirSync(join(run, 'node_modules', '.pnpm'), { recursive: true });
   mkdirSync(outside);
@@ -55,7 +55,7 @@ describe('removeRunFolder', () => {
 
   it('retries with the folder name when git does not know the path', async () => {
     await remove({ platform: 'win32' });
-    expect(calls).toEqual([['worktree', 'remove', '--force', run], ['worktree', 'remove', '--force', 'factory-run-issue-1-abc']]);
+    expect(calls).toEqual([['worktree', 'remove', '--force', run], ['worktree', 'remove', '--force', 'zforge-run-issue-1-abc']]);
     expect(warnings).toEqual([]);
   });
 
@@ -76,7 +76,7 @@ describe('removeRunFolder', () => {
     const file = join(dir, 'file');
     writeFileSync(file, 'x');
     // lstat of a path below a file fails with ENOTDIR.
-    await remove({ platform: 'win32', tmp: file, path: join(file, 'factory-run-x'), rm: async () => {} });
+    await remove({ platform: 'win32', tmp: file, path: join(file, 'zforge-run-x'), rm: async () => {} });
     expect(calls).toEqual([]);
     expect(warnings).toEqual([expect.stringContaining('could not remove')]);
   });
@@ -98,7 +98,7 @@ describe('removeRunFolder', () => {
 
   it.each([
     ['another name', () => outside],
-    ['another parent', () => join(run, 'node_modules', 'factory-run-x')],
+    ['another parent', () => join(run, 'node_modules', 'zforge-run-x')],
   ])('refuses a path with %s', async (_what, path) => {
     mkdirSync(path(), { recursive: true });
     await remove({ path: path() });
@@ -121,7 +121,7 @@ describe('removeRunFolder with real git', () => {
     const sh = (...args: string[]): string => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
     sh('init', '--quiet');
     sh('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '--allow-empty', '--no-verify', '-m', 't');
-    const ours = join(dir, 'factory-run-real');
+    const ours = join(dir, 'zforge-run-real');
     const theirs = join(dir, 'their-worktree');
     sh('worktree', 'add', '--quiet', '--detach', ours);
     sh('worktree', 'add', '--quiet', '--detach', theirs);
@@ -129,7 +129,7 @@ describe('removeRunFolder with real git', () => {
     rmSync(ours, { recursive: true });
     await remove({ platform, path: ours, git: async (args) => sh(...args) });
     const list = sh('worktree', 'list', '--porcelain');
-    expect(list).not.toContain('factory-run-real');
+    expect(list).not.toContain('zforge-run-real');
     expect(list).toContain('their-worktree');
     expect(warnings).toEqual([]);
   });

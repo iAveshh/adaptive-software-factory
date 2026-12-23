@@ -1,7 +1,7 @@
 /**
- * What a factory change id says about where its ticket lives. `issue-<n>`: a GitHub issue of this repository. With
+ * What a zforge change id says about where its ticket lives. `issue-<n>`: a GitHub issue of this repository. With
  * `jira.projectKey` set, `<KEY>-<n>`: a Jira ticket of that project (the id is the Jira key itself). Anything else: a
- * change with no ticket the factory can read.
+ * change with no ticket zforge can read.
  */
 export type ChangeSource = { kind: 'issue'; number: number } | { kind: 'jira'; key: string } | { kind: 'other' };
 

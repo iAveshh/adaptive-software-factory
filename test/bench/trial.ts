@@ -1,5 +1,5 @@
 // One bench trial: the rendered workflow's jobs, run in order through the pipeline helper, approving in the stub's
-// state as each gate is asked for. Test support only: it is never bundled into dist/factory.mjs.
+// state as each gate is asked for. Test support only: it is never bundled into dist/zforge.mjs.
 // It must run under vitest with usePipelineBundle() active (the helper builds the CLI bundle in a vitest hook).
 import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -24,7 +24,7 @@ export interface TrialRun {
 
 export interface TrialOptions {
   seedDir: string;
-  /** The factory.yaml text. */
+  /** The zforge.yaml text. */
   yaml: string;
   /** The ticket text: an optional front-matter block, then the title line, then the body. */
   ticket: string;
@@ -87,7 +87,7 @@ export function runTrial(o: TrialOptions): TrialRun {
     if (j.rc !== 0) {
       const said = [...(p.gh()['comments'] as string[]), ...((p.gh()['issueComments'] ?? []) as string[])];
       stage = stageOf(j) || stage;
-      ended = existsSync(ceilingMark) ? 'ceiling' : said.some((c) => c.includes('Factory stopped')) ? 'guard-stop' : 'failed-run';
+      ended = existsSync(ceilingMark) ? 'ceiling' : said.some((c) => c.includes('Zforge stopped')) ? 'guard-stop' : 'failed-run';
       break;
     }
     if (next.kind === 'deploy') { stage = 'done'; ended = 'done'; break; }
@@ -106,7 +106,7 @@ export function runTrial(o: TrialOptions): TrialRun {
       p.approve('deploy');
       next = { kind: 'deploy', event: LABELED };
     } else if (stage === 'await-review' && o.approve === 'all') {
-      // A high-tier change waits for a configured reviewer's approving review, then a /factory comment resumes it. The
+      // A high-tier change waits for a configured reviewer's approving review, then a /zforge comment resumes it. The
       // stub forge gets that reviewer (any login the yaml names) with write access, as a real reviewer would have.
       const login = ((parseYaml(o.yaml) as { reviewers?: unknown[] } | null)?.reviewers ?? []).find((r): r is string => typeof r === 'string');
       if (login === undefined) { ended = 'wait'; break; }
@@ -120,11 +120,11 @@ export function runTrial(o: TrialOptions): TrialRun {
   }
   const resultFiles: string[] = [];
   for (const d of readdirSync(p.dir).filter((n) => /^rt\d+$/.test(n)).sort((a, b) => Number(a.slice(2)) - Number(b.slice(2)))) {
-    const runs = join(p.dir, d, 'factory-runs');
+    const runs = join(p.dir, d, 'zforge-runs');
     if (existsSync(runs)) for (const f of readdirSync(runs).filter((n) => /^run-.*\.json$/.test(n)).sort()) resultFiles.push(join(runs, f));
   }
   const tipDir = mkdtempSync(join(root, 'tip-'));
-  const branch = sh(p.dir, `git --git-dir="${p.origin}" for-each-ref --format='%(refname)' refs/heads/factory/issue-1`) ? 'factory/issue-1' : 'main';
+  const branch = sh(p.dir, `git --git-dir="${p.origin}" for-each-ref --format='%(refname)' refs/heads/zforge/issue-1`) ? 'zforge/issue-1' : 'main';
   sh(p.dir, `git clone -q -b ${branch} "${p.origin}" "${tipDir}/tree"`);
   const refusedFile = `${p.log}.refused-gh`;
   const refusedGh = existsSync(refusedFile) ? readFileSync(refusedFile, 'utf8').split('\n').filter(Boolean) : [];

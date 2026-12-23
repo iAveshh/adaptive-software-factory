@@ -40,7 +40,7 @@ export function parseTimeout(v: unknown): number {
   return n;
 }
 
-/** `factory run <change-id>` or `factory run --issue <n>`, options --harness, --keep, --repo. */
+/** `zforge run <change-id>` or `zforge run --issue <n>`, options --harness, --keep, --repo. */
 export async function runCmd(argv: string[]): Promise<number> {
   const { values: v, positional } = parseWithPositional(argv, {
     issue: { type: 'string' },
@@ -58,7 +58,7 @@ export async function runCmd(argv: string[]): Promise<number> {
     if (!/^[1-9][0-9]*$/.test(v['issue'])) throw new UsageError('--issue must be a positive integer');
     changeId = `issue-${v['issue']}`;
   } else {
-    if (positional === undefined) throw new UsageError('usage: factory run <change-id> | --issue <n> [--harness <id>] [--model <id>] [--keep] [--timeout <minutes>] [--repo <owner/name>]');
+    if (positional === undefined) throw new UsageError('usage: zforge run <change-id> | --issue <n> [--harness <id>] [--model <id>] [--keep] [--timeout <minutes>] [--repo <owner/name>]');
     changeId = positional;
   }
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(changeId) || changeId.endsWith('.lock') || changeId.includes('..')) throw new UsageError(`invalid change id "${changeId}"`);

@@ -28,7 +28,7 @@ const grade = (kind: 'bug' | 'clean', findings: GradedFinding[], o: Partial<Case
 });
 const cellOf = (name: string): Cell => ({ name, level: 'balanced' });
 const trial = (cell: string, id: string, n: number, g: CaseGrade, o: Partial<ReviewTrialJson> = {}): ReviewTrialJson => ({
-  case: id, kind: g.kind, class: id === 'c04' ? 'missing-check' : 'off-by-one', trial: n, cell: cellOf(cell), setVersion: '3', setSha256: 'h1', factoryCommit: 'abc', ended: 'done', grade: g, cost: { total: 0.3, perRun: [0.3] }, turns: 9, wallMs: 1000, ...o,
+  case: id, kind: g.kind, class: id === 'c04' ? 'missing-check' : 'off-by-one', trial: n, cell: cellOf(cell), setVersion: '3', setSha256: 'h1', zforgeCommit: 'abc', ended: 'done', grade: g, cost: { total: 0.3, perRun: [0.3] }, turns: 9, wallMs: 1000, ...o,
 });
 const CASES = ['c01', 'c02', 'c04'];
 const expected = CASES.flatMap((id) => [1, 2].map((n) => ({ id, trial: n })));
@@ -114,10 +114,10 @@ describe('the candidates (to-confirm.json and confirm-map.json)', () => {
     ts[2] = { ...ts[2]!, ended: 'failed-run', grade: null };
     expect(toConfirmFiles(ts, KEYS, 's').toConfirm).toHaveLength(3);
   });
-  it('H2: every open finding of a graded bug case is a candidate, any severity and file; a closed one and a factory one are not', () => {
+  it('H2: every open finding of a graded bug case is a candidate, any severity and file; a closed one and a zforge one are not', () => {
     const ts = [trial('x', 'c01', 1, grade('bug', [
       fin('e1', 'extra', { severity: 'low', file: 'test/pagination.test.ts' }), fin('e2', 'extra', { file: 'src/caller.ts' }), fin('d', 'extra', { severity: 'decision' }),
-      fin('c', 'closed', { status: 'fixed' }), fin('fa', 'factory'),
+      fin('c', 'closed', { status: 'fixed' }), fin('fa', 'zforge'),
     ])), trial('x', 'c02', 1, grade('clean', [fin('e3', 'extra' as 'false-alarm', { severity: 'low' })]))];
     expect(toConfirmFiles(ts, KEYS, 's').toConfirm.map((e) => e.title).sort()).toEqual(['title of d', 'title of e1', 'title of e2']);
   });

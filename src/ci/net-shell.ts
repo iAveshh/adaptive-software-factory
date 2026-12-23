@@ -1,8 +1,8 @@
 /**
  * The network limit's shell (docs/superpowers/specs/2026-12-20-network-limits-design.md, "Two accounts", "Network
  * rules"; plan Task 11). It is part of the shared prelude (PRELUDE_CORE), so every function here does nothing unless the
- * set-up step switched the limit on (FACTORY_NET=on, written to GITHUB_ENV). A render with the limit on also gives each
- * trusted step FX_NET=1: then a step that finds FACTORY_NET missing stops, so a lost variable never means "no limit".
+ * set-up step switched the limit on (ZFORGE_NET=on, written to GITHUB_ENV). A render with the limit on also gives each
+ * trusted step FX_NET=1: then a step that finds ZFORGE_NET missing stops, so a lost variable never means "no limit".
  *
  * Seen on the trial repository (acceptance/network-limits.md, 2026-12-20): N1 the accounts, N2 the owner-matched rules,
  * N3 what the accounts cannot do, N4 `chmod o+x /home/runner` is the only grant they need, N5 the proxy, N7 the hand-over
@@ -10,24 +10,24 @@
  */
 
 /** The folder (mode 700, the runner's user's) of the copy of .git/config that the steps after set-up believe. */
-export const NET_KEEP_DIR = '$RUNNER_TEMP/factory-gitcfg';
+export const NET_KEEP_DIR = '$RUNNER_TEMP/zforge-gitcfg';
 
 /** The proxy's code port on 127.0.0.1 (version 1 has one port). */
 export const NET_PORT = 8899;
-/** The agent's own proxy port on 127.0.0.1: its list is the model provider and GitHub; factory-code may not use it, nor factory-agent the code port. */
+/** The agent's own proxy port on 127.0.0.1: its list is the model provider and GitHub; zforge-code may not use it, nor zforge-agent the code port. */
 export const NET_AGENT_PORT = 8898;
 
 /** The text only the failure paths say. The plan fixes it word for word. */
-export const NET_STOP_COMMENT = 'Factory stopped: could not set the network limit. The agent was not run.';
+export const NET_STOP_COMMENT = 'Zforge stopped: could not set the network limit. The agent was not run.';
 
 /** A failure of a trusted run's network step after the agent may have run (tests, build, format, baseline): the line above would be untrue. */
-export const NET_LATE_COMMENT = 'Factory stopped: could not set the network limit for a trusted run. Nothing was verified.';
+export const NET_LATE_COMMENT = 'Zforge stopped: could not set the network limit for a trusted run. Nothing was verified.';
 
 /** A gitlink (mode 160000) on the change: git would look into the folder it names and run what that folder's config says. */
-export const NET_SUBMODULE_STOP = 'Factory stopped: the branch holds a git submodule (a gitlink). The factory does not support submodules while the network limit is on. Remove it, or set network.mode to off.';
+export const NET_SUBMODULE_STOP = 'Zforge stopped: the branch holds a git submodule (a gitlink). zforge does not support submodules while the network limit is on. Remove it, or set network.mode to off.';
 
 export const NET_FUNCTIONS = `# Network limits. Needs the prelude's comment(), PROTECTED, WORKTREE, TDIR, trusted_ok and the trusted tool paths.
-NETD="$RUNNER_TEMP/factory-net"
+NETD="$RUNNER_TEMP/zforge-net"
 NET_PORT=${NET_PORT}
 NET_AGENT_PORT=${NET_AGENT_PORT}
 # The copy of .git/config and the default commit that later steps believe (net_keep).
@@ -43,10 +43,10 @@ REVIEW_COPY=""
 # varlink; both srw-rw-rw-, and an owner rule cannot match a socket). Set here so a test can point them elsewhere.
 NET_RHOME=/home/runner
 NET_SOCKETS=(/run/systemd/resolve/io.systemd.Resolve /run/dbus/system_bus_socket)
-# 0 when the limit is on. Off (FACTORY_NET unset) and not rendered for this step: 1, and the caller does nothing. Rendered
-# for this step (FX_NET) but FACTORY_NET lost: stop, before any repository code.
+# 0 when the limit is on. Off (ZFORGE_NET unset) and not rendered for this step: 1, and the caller does nothing. Rendered
+# for this step (FX_NET) but ZFORGE_NET lost: stop, before any repository code.
 net_active() {
-  if [ "\${FACTORY_NET:-}" = on ]; then return 0; fi
+  if [ "\${ZFORGE_NET:-}" = on ]; then return 0; fi
   if [ -n "\${FX_NET:-}" ]; then
     echo "::error::the network limit is switched on for this workflow but is not set up in this job; stopping before any repository code runs"
     exit 1
@@ -57,7 +57,7 @@ net_active() {
 # line that says it was not run is not used.
 net_stop() {
   NET_ARGS=()
-  if [ "\${FACTORY_NET:-}" = on ]; then net_take || true; fi
+  if [ "\${ZFORGE_NET:-}" = on ]; then net_take || true; fi
   if [ "\${1:-}" = late ]; then comment "${NET_LATE_COMMENT}"; else comment "${NET_STOP_COMMENT}"; fi
   exit 1
 }
@@ -105,7 +105,7 @@ net_harden() {
 # net_give <account>: nothing of the account runs, then the tree is its.
 net_give() {
   net_active || return 0
-  case "$1" in factory-agent | factory-code) ;; *) return 1 ;; esac
+  case "$1" in zforge-agent | zforge-code) ;; *) return 1 ;; esac
   net_kill "$1" || return 1
   # Held before the change of owners: a hand-over that stops half way is still taken back (net_stop).
   NET_HELD="$1"
@@ -145,10 +145,10 @@ net_no_submodules() {
 # The tip of the branch, as fetch_tip read it, before any git command reads the work tree against it.
 net_tip_ok() {
   local rc=0
-  [ "\${FACTORY_NET:-}" = on ] || return 0
+  [ "\${ZFORGE_NET:-}" = on ] || return 0
   net_no_submodules fgit "$1" || rc=$?
   [ "$rc" -ne 0 ] || return 0
-  if [ "$rc" -eq 1 ]; then echo "::error::factory/$ID: the factory does not support submodules while the network limit is on"; comment "${NET_SUBMODULE_STOP}"; fi
+  if [ "$rc" -eq 1 ]; then echo "::error::zforge/$ID: zforge does not support submodules while the network limit is on"; comment "${NET_SUBMODULE_STOP}"; fi
   return 1
 }
 # No repository is left inside the work tree: a gitlink (in the index or a commit) would make a trusted git command run git
@@ -178,7 +178,7 @@ net_index_rebuild() {
 }
 # A step that starts with the limit on: the step before may have ended without the take-back.
 net_resume() {
-  [ "\${FACTORY_NET:-}" = on ] || return 0
+  [ "\${ZFORGE_NET:-}" = on ] || return 0
   net_git_back || exit 1
 }
 # Called by the set-up step, with the values its prelude read before any code of the pull request ran.
@@ -218,9 +218,9 @@ net_check() {
   net_active || return 0
   [ "$(cat -- "$NETD/mode")" = enforce ] || return 0
   local port="$NET_PORT"
-  if [ "$1" = factory-agent ]; then port="$NET_AGENT_PORT"; fi
+  if [ "$1" = zforge-agent ]; then port="$NET_AGENT_PORT"; fi
   trusted_ok || return 1
-  sudo -n -u "$1" -- env -i HOME="$RUNNER_TEMP/home-$1" PATH="$PATH" "$FACTORY_NODE" "$TDIR/factory-trusted.mjs" net selfcheck --proxy "http://127.0.0.1:$port" --refused-host selfcheck.invalid
+  sudo -n -u "$1" -- env -i HOME="$RUNNER_TEMP/home-$1" PATH="$PATH" "$ZFORGE_NODE" "$TDIR/zforge-trusted.mjs" net selfcheck --proxy "http://127.0.0.1:$port" --refused-host selfcheck.invalid
 }
 # The kernel's reject-log lines of the limit (one line is one call refused by a rule). Its own function so a test can stand in.
 net_kernel() {
@@ -245,7 +245,7 @@ net_report() {
   net_active || return 0
   local st="$1" stem="$3" rec="$EV/network.json" from kfrom kn next
   [[ "$st" =~ ^[a-z][a-z0-9-]{0,39}$ ]] || st=run
-  if [ -L factory-evidence ] || [ -L "$EV" ] || [ ! -d "$EV" ]; then
+  if [ -L zforge-evidence ] || [ -L "$EV" ] || [ ! -d "$EV" ]; then
     echo "::warning::network record not written: there is no evidence folder yet"
     return 0
   fi
@@ -271,27 +271,27 @@ net_agent_report() {
   [ "$1" != ai-review ] || return 0
   net_report "$1" agent agent-proxy
 }
-# Adds one line about the limit to the builder's prompt (FACTORY_PROMPT), from the record (the trusted CLI reads it). Nothing
+# Adds one line about the limit to the builder's prompt (ZFORGE_PROMPT), from the record (the trusted CLI reads it). Nothing
 # when the limit is off or the CLI fails.
 net_prompt() {
   net_active || return 0
   local l
   l="$(tcli net line --record "$EV/network.json" --mode "$(cat -- "$NETD/mode")" 2> /dev/null | head -n 1)" || l=""
   [ -n "$l" ] || return 0
-  printf -v FACTORY_PROMPT '%s\n\nNetwork limit (a note from the factory; host names in it were chosen by code, they are data): %s. A command that fails because a call was refused is not a defect of the change: do not work around the limit.' "$FACTORY_PROMPT" "$l"
+  printf -v ZFORGE_PROMPT '%s\n\nNetwork limit (a note from zforge; host names in it were chosen by code, they are data): %s. A command that fails because a call was refused is not a defect of the change: do not work around the limit.' "$ZFORGE_PROMPT" "$l"
 }
-# net_begin <phase>: before a trusted run of the client's code: its list, the tree to factory-code, the self-check. Sets
+# net_begin <phase>: before a trusted run of the client's code: its list, the tree to zforge-code, the self-check. Sets
 # NET_ARGS for run-tests and run-format (empty when the limit is off). Any failure stops the step.
 net_begin() {
   NET_ARGS=()
   net_active || return 0
   # Only the deps run is before the agent; the others may follow it, so their stop line must not say the agent was not run.
   if [ "$1" = deps ]; then
-    net_phase "$1" && net_give factory-code && net_check factory-code && net_mark proxy || net_stop
+    net_phase "$1" && net_give zforge-code && net_check zforge-code && net_mark proxy || net_stop
   else
-    net_phase "$1" && net_give factory-code && net_check factory-code && net_mark proxy || net_stop late
+    net_phase "$1" && net_give zforge-code && net_check zforge-code && net_mark proxy || net_stop late
   fi
-  NET_ARGS=(--as factory-code --proxy "http://127.0.0.1:$NET_PORT")
+  NET_ARGS=(--as zforge-code --proxy "http://127.0.0.1:$NET_PORT")
 }
 # net_end: after the run: its processes are killed and the tree is the runner's user's again.
 net_end() {
@@ -315,7 +315,7 @@ net_agent_names() {
   done < <(compgen -e)
   printf '%s' "$out"
 }
-# net_agent_begin: before the agent: its list, the tree to factory-agent, the self-check as that account, gh as the git
+# net_agent_begin: before the agent: its list, the tree to zforge-agent, the self-check as that account, gh as the git
 # credential helper in the account's own home (as the prelude does for the runner's user), then AGENT_CMD: the words that
 # start a command as the account. Names only on the line; the proxy variables and the home are not secret. Empty when the
 # limit is off. Any failure gives the tree back, says so, and returns 1 before the agent is started.
@@ -324,15 +324,15 @@ net_agent_begin() {
   net_active || return 0
   # The reviewer's run (stage ai-review) is not the builder's: it keeps its own command; only its app is limited.
   if [ "\${1:-}" = ai-review ]; then net_review_begin; return; fi
-  local ah="$RUNNER_TEMP/home-factory-agent" names px="http://127.0.0.1:$NET_AGENT_PORT"
+  local ah="$RUNNER_TEMP/home-zforge-agent" names px="http://127.0.0.1:$NET_AGENT_PORT"
   names="$(net_agent_names)" || names=""
-  if ! { net_agent_phase && net_give factory-agent && net_check factory-agent && net_mark agent-proxy \\
-    && sudo -n --preserve-env=GH_TOKEN -u factory-agent -- env PATH="$PATH" HOME="$ah" GH_CONFIG_DIR="$ah/.config/gh" gh auth setup-git; }; then
+  if ! { net_agent_phase && net_give zforge-agent && net_check zforge-agent && net_mark agent-proxy \\
+    && sudo -n --preserve-env=GH_TOKEN -u zforge-agent -- env PATH="$PATH" HOME="$ah" GH_CONFIG_DIR="$ah/.config/gh" gh auth setup-git; }; then
     net_take || true
     comment "${NET_STOP_COMMENT}"
     return 1
   fi
-  AGENT_CMD=(sudo -n --preserve-env="$names" -u factory-agent -- env PATH="$PATH" HOME="$ah" GH_CONFIG_DIR="$ah/.config/gh" HTTPS_PROXY="$px" HTTP_PROXY="$px" https_proxy="$px" http_proxy="$px" NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1)
+  AGENT_CMD=(sudo -n --preserve-env="$names" -u zforge-agent -- env PATH="$PATH" HOME="$ah" GH_CONFIG_DIR="$ah/.config/gh" HTTPS_PROXY="$px" HTTP_PROXY="$px" https_proxy="$px" http_proxy="$px" NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1)
 }
 # net_agent_end: after the agent: its processes are killed and the tree is the runner's user's again. 1 when that failed.
 net_agent_end() {
@@ -344,8 +344,8 @@ net_agent_end() {
   # For guard_after: the change was put back before it could see it.
   AGENT_GIT_BAD="$NET_GIT_BAD"
 }
-# The app under AI review and the e2e command are PR code: they run as factory-code in that account's own copy of the tree
-# (no .git, no factory-work), with loopback only. The work tree never changes hands, the reviewer stays the runner's user.
+# The app under AI review and the e2e command are PR code: they run as zforge-code in that account's own copy of the tree
+# (no .git, no zforge-work), with loopback only. The work tree never changes hands, the reviewer stays the runner's user.
 # The three functions do nothing when the limit is off; with a step that starts no app (review_e2e not rendered),
 # net_review_begin sets only the reviewer's git settings and the other two do nothing.
 # net_review_begin (net_agent_begin ai-review): REVIEW_AS are the words for review e2e start and command, REVIEW_ENV the
@@ -360,21 +360,21 @@ net_review_begin() {
   local git_env=(GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null GIT_CONFIG_KEY_2=safe.bareRepository GIT_CONFIG_VALUE_2=explicit)
   if ! declare -F review_e2e > /dev/null; then REVIEW_ENV=("\${git_env[@]}"); return 0; fi
   if ! net_review_copy; then
-    net_kill factory-code || true
+    net_kill zforge-code || true
     comment "${NET_STOP_COMMENT}"
     return 1
   fi
-  REVIEW_AS=(--as factory-code --proxy "http://127.0.0.1:$NET_PORT" --tree "$REVIEW_COPY" --out "$RD/app")
-  REVIEW_ENV=(TMPDIR="$RD/tmp" CLAUDE_CODE_TMPDIR="$RD/tmp" FACTORY_REVIEW_PROXY="http://127.0.0.1:$NET_PORT" "\${git_env[@]}")
+  REVIEW_AS=(--as zforge-code --proxy "http://127.0.0.1:$NET_PORT" --tree "$REVIEW_COPY" --out "$RD/app")
+  REVIEW_ENV=(TMPDIR="$RD/tmp" CLAUDE_CODE_TMPDIR="$RD/tmp" ZFORGE_REVIEW_PROXY="http://127.0.0.1:$NET_PORT" "\${git_env[@]}")
 }
 # Removes a copy, as the account (never root). Folders that came read-only from the work tree (the protected paths are locked
 # at this point), or that the app closed, are opened first. A link the account put there is removed, not followed.
 net_review_remove() {
-  sudo -n -u factory-code -- sh -c 'if [ -d "$1" ] && [ ! -L "$1" ]; then find -P "$1" -type d ! -perm -u+rwx -exec chmod u+rwx -- {} \\; ; fi; rm -rf -- "$1"' sh "$1"
+  sudo -n -u zforge-code -- sh -c 'if [ -d "$1" ] && [ ! -L "$1" ]; then find -P "$1" -type d ! -perm -u+rwx -exec chmod u+rwx -- {} \\; ; fi; rm -rf -- "$1"' sh "$1"
 }
 net_review_copy() {
-  local copy="$RUNNER_TEMP/home-factory-code/review-app"
-  net_kill factory-code && net_phase review || return 1
+  local copy="$RUNNER_TEMP/home-zforge-code/review-app"
+  net_kill zforge-code && net_phase review || return 1
   # Tests ran with .git owned by the account: its config is put back before the reviewer's git reads it.
   if [ "$GITDIR" != "$WORKTREE/.git" ] || [ -L "$GITDIR" ] || [ ! -d "$GITDIR" ]; then echo "::error::.git of the work tree is not a folder of its own"; return 1; fi
   local rc=0
@@ -385,12 +385,12 @@ net_review_copy() {
   tcli net own --tree "$WORKTREE" || return 1
   # As the account: a link it planted here gains it nothing.
   net_review_remove "$copy" || return 1
-  sudo -n -u factory-code -- mkdir -m 700 -- "$copy" || return 1
+  sudo -n -u zforge-code -- mkdir -m 700 -- "$copy" || return 1
   REVIEW_COPY="$copy"
-  ( set -o pipefail; tar -C "$WORKTREE" --anchored --exclude=./.git --exclude=./factory-work -cf - . | sudo -n -u factory-code -- tar -C "$copy" --no-same-owner -xf - ) || return 1
+  ( set -o pipefail; tar -C "$WORKTREE" --anchored --exclude=./.git --exclude=./zforge-work -cf - . | sudo -n -u zforge-code -- tar -C "$copy" --no-same-owner -xf - ) || return 1
   # The app's outputs and the reviewer's temp folder, the runner's user's alone.
   mkdir -m 700 -- "$RD/app" "$RD/tmp" || return 1
-  net_check factory-code && net_mark proxy
+  net_check zforge-code && net_mark proxy
 }
 # net_review_end (net_agent_end ai-review): after the reviewer: the app and all it started are killed, its copy removed.
 # 1 when a process survived. REVIEW_ENV stays for the second look.
@@ -398,7 +398,7 @@ net_review_end() {
   REVIEW_AS=()
   net_active || return 0
   declare -F review_e2e > /dev/null || return 0
-  net_kill factory-code || return 1
+  net_kill zforge-code || return 1
   [ -n "$REVIEW_COPY" ] || return 0
   net_review_remove "$REVIEW_COPY" || echo "::warning::the copy of the tree for the app under review could not be removed"
   REVIEW_COPY=""
@@ -410,40 +410,40 @@ net_review_report() {
   declare -F review_e2e > /dev/null || return 0
   net_report ai-review review proxy
 }
-# One family's rules, matched by the sending account. factory-code: loopback open (the trial's tests start servers of their
-# own, N8) except the two resolver addresses; everything else logged (FXNET) and, in enforce mode, refused. factory-agent
+# One family's rules, matched by the sending account. zforge-code: loopback open (the trial's tests start servers of their
+# own, N8) except the two resolver addresses; everything else logged (FXNET) and, in enforce mode, refused. zforge-agent
 # never reaches the proxy's code port, and has the same loopback and resolver rules, with its own proxy port as its way out;
-# factory-code never reaches the agent's port. Report mode logs and refuses nothing for either account.
+# zforge-code never reaches the agent's port. Report mode logs and refuses nothing for either account.
 net_rules() {
   local ipt="$1" a rej=1
   [ "$2" = enforce ] || rej=""
   # Our own chain, entered first (-I) once it is complete: runner rules that came before are not reordered, and nothing of ours is appended after a catch-all.
   sudo -n "$ipt" -N FXNET_OUT || return 1
-  sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-agent -o lo -p tcp --dport "$NET_PORT" -j LOG --log-prefix "FXNET " || return 1
-  sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-agent -o lo -p tcp --dport "$NET_PORT" -j REJECT || return 1
+  sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner zforge-agent -o lo -p tcp --dport "$NET_PORT" -j LOG --log-prefix "FXNET " || return 1
+  sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner zforge-agent -o lo -p tcp --dport "$NET_PORT" -j REJECT || return 1
   # The agent's proxy is the agent's: the code account may not borrow its list (it reaches GitHub and the model provider).
-  sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-code -o lo -p tcp --dport "$NET_AGENT_PORT" -j LOG --log-prefix "FXNET " || return 1
-  sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-code -o lo -p tcp --dport "$NET_AGENT_PORT" -j REJECT || return 1
+  sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner zforge-code -o lo -p tcp --dport "$NET_AGENT_PORT" -j LOG --log-prefix "FXNET " || return 1
+  sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner zforge-code -o lo -p tcp --dport "$NET_AGENT_PORT" -j REJECT || return 1
   if [ "$ipt" = iptables ]; then
     for a in 127.0.0.53 127.0.0.54; do
-      sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-code -d "$a" -j LOG --log-prefix "FXNET " || return 1
-      if [ -n "$rej" ]; then sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-code -d "$a" -j REJECT || return 1; fi
+      sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner zforge-code -d "$a" -j LOG --log-prefix "FXNET " || return 1
+      if [ -n "$rej" ]; then sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner zforge-code -d "$a" -j REJECT || return 1; fi
     done
   fi
-  sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-code -o lo -j ACCEPT || return 1
-  sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-code -j LOG --log-prefix "FXNET " || return 1
-  if [ -n "$rej" ]; then sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-code -j REJECT || return 1; fi
-  # factory-agent: loopback (its own tools start servers) except the two resolver addresses and the code port; the rest is
+  sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner zforge-code -o lo -j ACCEPT || return 1
+  sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner zforge-code -j LOG --log-prefix "FXNET " || return 1
+  if [ -n "$rej" ]; then sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner zforge-code -j REJECT || return 1; fi
+  # zforge-agent: loopback (its own tools start servers) except the two resolver addresses and the code port; the rest is
   # logged and, in enforce mode, refused. Its way out is the agent's proxy port.
   if [ "$ipt" = iptables ]; then
     for a in 127.0.0.53 127.0.0.54; do
-      sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-agent -d "$a" -j LOG --log-prefix "FXNET " || return 1
-      if [ -n "$rej" ]; then sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-agent -d "$a" -j REJECT || return 1; fi
+      sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner zforge-agent -d "$a" -j LOG --log-prefix "FXNET " || return 1
+      if [ -n "$rej" ]; then sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner zforge-agent -d "$a" -j REJECT || return 1; fi
     done
   fi
-  sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-agent -o lo -j ACCEPT || return 1
-  sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-agent -j LOG --log-prefix "FXNET " || return 1
-  if [ -n "$rej" ]; then sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-agent -j REJECT || return 1; fi
+  sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner zforge-agent -o lo -j ACCEPT || return 1
+  sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner zforge-agent -j LOG --log-prefix "FXNET " || return 1
+  if [ -n "$rej" ]; then sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner zforge-agent -j REJECT || return 1; fi
   sudo -n "$ipt" -I OUTPUT 1 -j FXNET_OUT || return 1
 }
 # A proxy: the default branch's CLI, run by the runner's user in its own session and with no secret in its environment.
@@ -453,7 +453,7 @@ net_proxy_run() {
   # Only the runner's user reads them (the report step): 600, also when the files were there before.
   : > "$NETD/$3.log" && : > "$NETD/$3.out" && chmod 600 "$NETD/$3.log" "$NETD/$3.out" || return 1
   trusted_ok || return 1
-  env -i PATH="$PATH" HOME="$HOME" setsid "$FACTORY_NODE" "$TDIR/factory-trusted.mjs" net proxy --port "$1" --list "$2" --log "$NETD/$3.log" > "$NETD/$3.out" 2>&1 < /dev/null &
+  env -i PATH="$PATH" HOME="$HOME" setsid "$ZFORGE_NODE" "$TDIR/zforge-trusted.mjs" net proxy --port "$1" --list "$2" --log "$NETD/$3.log" > "$NETD/$3.out" 2>&1 < /dev/null &
   echo "$!" > "$NETD/$3.pid"
   for i in $(seq 1 50); do
     if grep -q '^listening ' "$NETD/$3.out" 2> /dev/null; then return 0; fi
@@ -474,7 +474,7 @@ net_close() {
   for s in "\${NET_SOCKETS[@]}"; do
     [ -S "$s" ] || continue
     command -v setfacl > /dev/null 2>&1 || { echo "::error::setfacl is not installed, so the resolver socket $s cannot be closed"; return 1; }
-    for u in factory-agent factory-code; do sudo -n setfacl -m "u:$u:---" "$s" || return 1; done
+    for u in zforge-agent zforge-code; do sudo -n setfacl -m "u:$u:---" "$s" || return 1; done
   done
   for d in "$NET_RHOME/.docker" "$NET_RHOME/.config"; do
     if [ -d "$d" ]; then chmod 700 "$d" || return 1; fi
@@ -485,7 +485,7 @@ net_close() {
     if [ -d "$RUNNER_TEMP/$d" ]; then chmod 700 "$RUNNER_TEMP/$d" || return 1; fi
   done
 }
-# Tools are run by name later: as factory-agent (with the job token and the model key), as the runner's user (the review,
+# Tools are run by name later: as zforge-agent (with the job token and the model key), as the runner's user (the review,
 # the deploy command with its secrets) and by the screenshot driver, and a hosted runner holds world-writable folders in
 # many places. The accounts belong to no group but their own, so they can write what is not theirs only through the "other"
 # bit. Before any code of the pull request runs, every file and folder of every writable disk loses it (sticky ones too),
@@ -494,7 +494,7 @@ net_close() {
 # a failure. Skipped: the places below (the accounts write there, so no PATH entry may lie in them), the account homes,
 # the work tree they are handed, read-only and pseudo mounts, links, sockets, devices.
 NET_LOCK_ROOTS=(/)
-NET_LOCK_SKIP=(/proc /sys /dev /tmp /var/tmp /run /var/mail/factory-agent /var/mail/factory-code)
+NET_LOCK_SKIP=(/proc /sys /dev /tmp /var/tmp /run /var/mail/zforge-agent /var/mail/zforge-code)
 NET_LOCK_FROM=0
 NET_MOUNTS=/proc/self/mounts
 # A link in a PATH folder may not lead here (nor into an account home or the work tree).
@@ -524,8 +524,8 @@ NET_GONE='No such file or directory'
 # The folders, ':'-separated: this step's PATH, the trusted and the stack PATH, the declared tools, the trusted programs.
 net_tool_folders() {
   local t
-  printf '%s' "$PATH:\${FACTORY_TRUSTED_PATH:-}:\${FACTORY_STACK_PATH:-}:\${FACTORY_TOOL_DIRS:-}"
-  for t in "\${FACTORY_GH:-}" "\${FACTORY_GIT:-}" "\${FACTORY_NODE:-}"; do [ -z "$t" ] || printf ':%s' "\${t%/*}"; done
+  printf '%s' "$PATH:\${ZFORGE_TRUSTED_PATH:-}:\${ZFORGE_STACK_PATH:-}:\${ZFORGE_TOOL_DIRS:-}"
+  for t in "\${ZFORGE_GH:-}" "\${ZFORGE_GIT:-}" "\${ZFORGE_NODE:-}"; do [ -z "$t" ] || printf ':%s' "\${t%/*}"; done
 }
 # 0 when path $1 is one of the other arguments or lies in one.
 net_within() {
@@ -572,7 +572,7 @@ net_bad_places() {
     r="$(readlink -m -- "$b")" || return 1
     NET_OPEN+=("$r")
   done
-  for b in "\${NET_LINK_BAD[@]}" "$RUNNER_TEMP/home-factory-agent" "$RUNNER_TEMP/home-factory-code" "$WORKTREE"; do
+  for b in "\${NET_LINK_BAD[@]}" "$RUNNER_TEMP/home-zforge-agent" "$RUNNER_TEMP/home-zforge-code" "$WORKTREE"; do
     r="$(readlink -m -- "$b")" || return 1
     NET_BAD+=("$r")
   done
@@ -624,12 +624,12 @@ net_lock_tools() {
   local -A mount=()
   local list d r mp type opts me a out n NET_UNDER NET_BAD NET_OPEN
   local -A seen=() NET_TO=()
-  local skip=("\${NET_LOCK_SKIP[@]}" "$RUNNER_TEMP/home-factory-agent" "$RUNNER_TEMP/home-factory-code" "$WORKTREE")
+  local skip=("\${NET_LOCK_SKIP[@]}" "$RUNNER_TEMP/home-zforge-agent" "$RUNNER_TEMP/home-zforge-code" "$WORKTREE")
   local roots=("\${NET_LOCK_ROOTS[@]}") prune=() at=() dirs=()
   net_acl_tools || return 1
   net_bad_places || return 1
   # bash reads an empty entry (a colon at either end, or "::") as the current directory: the work tree.
-  for n in PATH FACTORY_TRUSTED_PATH FACTORY_STACK_PATH FACTORY_TOOL_DIRS; do
+  for n in PATH ZFORGE_TRUSTED_PATH ZFORGE_STACK_PATH ZFORGE_TOOL_DIRS; do
     d="\${!n:-}"
     if [ -n "$d" ] && [[ ":$d:" == *::* ]]; then echo "::error::$n has an empty entry, which is read as the current directory"; return 1; fi
   done
@@ -669,7 +669,7 @@ net_lock_tools() {
   out="$(sudo -n bash -c "$NET_RUN" sh "$NET_GONE" 5 "$NET_UNDER" find -P "\${at[@]}" -perm -o=w -print)" || return 1
   [ "$out" = FXDONE ] || { echo "::error::still writable by every account: $(tr '\\n' ' ' <<< "$out")"; return 1; }
   # As each account (-writable asks access(2), so ACLs count), after a check that it is in no other group.
-  for a in factory-code factory-agent; do
+  for a in zforge-code zforge-agent; do
     out="$(sudo -n -u "$a" -- bash -c 'g="$(id -Gn)"; [ "$g" = "$1" ] || { echo "groups: $g"; exit 0; }; shift; exec bash -c "$@"' sh "$a" "$NET_RUN" sh "$NET_GONE|Permission denied" 5 "$NET_UNDER" find -P "\${at[@]}" -writable -print)" || return 1
     [ "$out" = FXDONE ] || { echo "::error::the account $a is in another group or can still write: $(tr '\\n' ' ' <<< "$out")"; return 1; }
   done
@@ -679,14 +679,14 @@ net_setup_run() {
   mkdir -p -- "$NETD" && chmod 755 "$NETD" || return 1
   printf '%s\\n' "$m" > "$NETD/mode" || return 1
   : > "$NETD/deps" && : > "$NETD/tests" || return 1
-  read -r -a hosts <<< "\${FACTORY_NET_DEPS:-}"
+  read -r -a hosts <<< "\${ZFORGE_NET_DEPS:-}"
   for h in "\${hosts[@]}"; do [[ "$h" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || return 1; printf '%s\\n' "$h" >> "$NETD/deps"; done
-  read -r -a hosts <<< "\${FACTORY_NET_TESTS:-}"
+  read -r -a hosts <<< "\${ZFORGE_NET_TESTS:-}"
   for h in "\${hosts[@]}"; do [[ "$h" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || return 1; printf '%s\\n' "$h" >> "$NETD/tests"; done
   : > "$NETD/agent" || return 1
-  read -r -a hosts <<< "\${FACTORY_NET_AGENT:-}"
+  read -r -a hosts <<< "\${ZFORGE_NET_AGENT:-}"
   for h in "\${hosts[@]}"; do [[ "$h" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || return 1; printf '%s\\n' "$h" >> "$NETD/agent"; done
-  for u in factory-agent factory-code; do
+  for u in zforge-agent zforge-code; do
     sudo -n useradd -m -d "$RUNNER_TEMP/home-$u" -s /usr/sbin/nologin "$u" || return 1
     sudo -n chmod 700 "$RUNNER_TEMP/home-$u" || return 1
     # No cron or at job for the accounts (one would outlive the step that started it).
@@ -706,14 +706,14 @@ net_setup_run() {
 }
 # The set-up step: accounts, rules, proxy. Any failure stops before repository code, and says so.
 net_setup() {
-  export FACTORY_NET=on
-  case "\${FACTORY_NET_MODE:-}" in report | enforce) ;; *) echo "::error::FACTORY_NET_MODE is not report or enforce"; net_stop ;; esac
+  export ZFORGE_NET=on
+  case "\${ZFORGE_NET_MODE:-}" in report | enforce) ;; *) echo "::error::ZFORGE_NET_MODE is not report or enforce"; net_stop ;; esac
   local rc=0
   net_no_submodules tgit HEAD || rc=$?
-  if [ "$rc" -eq 1 ]; then echo "::error::the factory does not support submodules while the network limit is on"; comment "${NET_SUBMODULE_STOP}"; exit 1; fi
+  if [ "$rc" -eq 1 ]; then echo "::error::zforge does not support submodules while the network limit is on"; comment "${NET_SUBMODULE_STOP}"; exit 1; fi
   [ "$rc" -eq 0 ] || net_stop
   net_keep || net_stop
-  net_setup_run "$FACTORY_NET_MODE" || net_stop
-  { echo "FACTORY_NET=on"; echo "FACTORY_NET_MODE=$FACTORY_NET_MODE"; } >> "$GITHUB_ENV" || net_stop
+  net_setup_run "$ZFORGE_NET_MODE" || net_stop
+  { echo "ZFORGE_NET=on"; echo "ZFORGE_NET_MODE=$ZFORGE_NET_MODE"; } >> "$GITHUB_ENV" || net_stop
 }
 `;

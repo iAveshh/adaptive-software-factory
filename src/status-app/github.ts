@@ -64,7 +64,7 @@ export function createReadClient(opts: { token: string; fetch?: Fetch; base?: st
     const headers: Record<string, string> = {
       Accept: 'application/vnd.github+json',
       Authorization: `Bearer ${opts.token}`,
-      'User-Agent': 'factory-status-app',
+      'User-Agent': 'zforge-status-app',
     };
     if (cached) headers['If-None-Match'] = cached.etag;
     const res = await doFetch(url, { headers });

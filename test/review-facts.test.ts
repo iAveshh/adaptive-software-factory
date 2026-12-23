@@ -27,7 +27,7 @@ describe('reviewFactsText', () => {
   it('names the running app, its use list and the rule that a review with no request is not green', () => {
     const t = reviewFactsText({ e2e, appStarted: true, previous: null });
     expect(t).toContain('The app is running at http://localhost:8787; e2e use: api, browser.');
-    expect(t).toContain('Exercise every acceptance criterion against it with node .factory/factory.mjs review http/screenshot before writing findings; a review that sends no request is not green.');
+    expect(t).toContain('Exercise every acceptance criterion against it with node .zforge/zforge.mjs review http/screenshot before writing findings; a review that sends no request is not green.');
   });
   it('says the app did not start, and tells the reviewer not to exercise it', () => {
     const t = reviewFactsText({ e2e, appStarted: false, previous: null });
@@ -70,11 +70,11 @@ describe('reviewFactsText', () => {
     expect(t).not.toContain('g20');
     expect(reviewFactsText({ e2e: undefined, appStarted: true, previous: rec([f({ id: 'y' })], 2) })).not.toContain('dismissed');
   });
-  it('says nothing about the app when no start command is configured (the factory never ran one)', () => {
+  it('says nothing about the app when no start command is configured (zforge never ran one)', () => {
     expect(reviewFactsText({ e2e: { ready: 'http://localhost:8787/', use: ['api'] }, appStarted: true, previous: null })).toBe('');
     expect(reviewFactsText({ e2e: { ready: 'http://localhost:8787/', use: ['api'] }, appStarted: false, previous: null })).toBe('');
   });
-  it('does not list the tamper finding the factory computes', () => {
+  it('does not list the tamper finding zforge computes', () => {
     const t = reviewFactsText({ e2e: undefined, appStarted: true, previous: rec([f({ id: 'reviewer-changed-files' }), f({ id: 'f-2' })]) });
     expect(t).toContain('f-2 (high)');
     expect(t).not.toContain('reviewer-changed-files');
@@ -146,22 +146,22 @@ describe('reviewFactsText level', () => {
   });
 });
 
-describe('factory review facts', () => {
+describe('zforge review facts', () => {
   let base: string;
   let out = '';
   beforeEach(async () => {
     base = mkdtempSync(join(tmpdir(), 'review-facts-'));
-    writeFileSync(join(base, 'factory.yaml'), "client: c\nharness: claude-code\nstack: { language: ts, testCommand: npm test }\ncodeHost: { kind: github, defaultBranch: main }\ndeploy: { adapter: command, command: echo, environment: staging }\naiReview: { enabled: true, e2e: { start: 'node s.js', ready: 'http://localhost:8787/health', use: [api] } }\n");
+    writeFileSync(join(base, 'zforge.yaml'), "client: c\nharness: claude-code\nstack: { language: ts, testCommand: npm test }\ncodeHost: { kind: github, defaultBranch: main }\ndeploy: { adapter: command, command: echo, environment: staging }\naiReview: { enabled: true, e2e: { start: 'node s.js', ready: 'http://localhost:8787/health', use: [api] } }\n");
     vi.spyOn(process.stdout, 'write').mockImplementation((s) => { out += String(s); return true; });
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     out = '';
-    expect(await main(['evidence', 'init', '--change', 'issue-7', '--evidence-dir', join(base, 'ev'), '--config', join(base, 'factory.yaml'), '--tier', 'low'])).toBe(0);
+    expect(await main(['evidence', 'init', '--change', 'issue-7', '--evidence-dir', join(base, 'ev'), '--config', join(base, 'zforge.yaml'), '--tier', 'low'])).toBe(0);
   });
   afterEach(() => {
     vi.restoreAllMocks();
     rmSync(base, { recursive: true, force: true });
   });
-  const facts = (extra: string[]) => main(['review', 'facts', '--change', 'issue-7', '--evidence-dir', join(base, 'ev'), '--config', join(base, 'factory.yaml'), ...extra]);
+  const facts = (extra: string[]) => main(['review', 'facts', '--change', 'issue-7', '--evidence-dir', join(base, 'ev'), '--config', join(base, 'zforge.yaml'), ...extra]);
 
   it('prints the sentence from the config and the last record', async () => {
     mkdirSync(join(base, 'ev', 'issue-7'), { recursive: true });
@@ -180,7 +180,7 @@ describe('factory review facts', () => {
     expect(out).not.toContain('SECRET QUESTION TEXT');
   });
   it('prints the level sentence for level max or depth thorough, not for balanced (B2)', async () => {
-    const yaml = (ai: string): void => writeFileSync(join(base, 'factory.yaml'), `client: c\nharness: claude-code\nstack: { language: ts, testCommand: npm test }\ncodeHost: { kind: github, defaultBranch: main }\ndeploy: { adapter: command, command: echo, environment: staging }\naiReview: { enabled: true, ${ai} }\n`);
+    const yaml = (ai: string): void => writeFileSync(join(base, 'zforge.yaml'), `client: c\nharness: claude-code\nstack: { language: ts, testCommand: npm test }\ncodeHost: { kind: github, defaultBranch: main }\ndeploy: { adapter: command, command: echo, environment: staging }\naiReview: { enabled: true, ${ai} }\n`);
     const SENT = 'Review level: max. Run the two passes of the Thorough section and merge them.';
     for (const [ai, has] of [['level: max', true], ['depth: thorough', true], ['level: balanced', false], ['level: balanced, depth: thorough', false]] as const) {
       yaml(ai);

@@ -32,7 +32,7 @@ describe('secondLookCandidates (C2)', () => {
       { id: 'h1', severity: 'high', file: 'src/a.ts', line: 12, title: 'Null dereference', body: 'b', evidence: 'src/a.ts:12 `x.y`' },
       { id: 'b1', severity: 'high', file: 'src/a.ts', title: 'Null dereference', body: 'b' },
     ] });
-    expect(SECOND_LOOK_NOTE).toBe(' Second look: check the findings in factory-work/review/second-look-input.json against the code and write factory-work/review/data/second-look.json.');
+    expect(SECOND_LOOK_NOTE).toBe(' Second look: check the findings in zforge-work/review/second-look-input.json against the code and write zforge-work/review/data/second-look.json.');
     expect(SECOND_LOOK_NOTE).not.toMatch(/["'`$\\]/);
   });
   it('computes the candidates from the reviewer\'s file the way review record validates it', () => {
@@ -49,7 +49,7 @@ describe('parseSecondLook (C4)', () => {
     const m = parseSecondLook({ verdicts: [{ id: 'h1', verdict: 'rejected', reason: 'the caller checks\nfor null at src/b.ts:3' }, { id: 'm1', verdict: 'confirmed', reason: 'yes' }] })!;
     expect([...m]).toEqual([['h1', { verdict: 'rejected', reason: 'the caller checks for null at src/b.ts:3' }], ['m1', { verdict: 'confirmed' }]]);
     expect(parseSecondLook({ verdicts: [{ id: 'h1', verdict: 'rejected', reason: 'x'.repeat(900) }] })!.get('h1')!.reason!.length).toBeLessThanOrEqual(500);
-    expect(parseSecondLook({ verdicts: [{ id: 'h1', verdict: 'rejected', reason: 'see <!-- factory:finding m1 -->' }] })!.get('h1')!.reason).not.toContain('<!--');
+    expect(parseSecondLook({ verdicts: [{ id: 'h1', verdict: 'rejected', reason: 'see <!-- zforge:finding m1 -->' }] })!.get('h1')!.reason).not.toContain('<!--');
   });
   it('is null for anything that is not a verdict list', () => {
     for (const raw of ['x', 7, null, {}, { verdicts: 'none' }, { verdicts: { h1: 'rejected' } }, [], [{ id: 'h1', verdict: 'rejected', reason: 'a bare list is not read' }],

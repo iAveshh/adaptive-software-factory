@@ -12,7 +12,7 @@ const NOW = new Date('2026-12-22T12:00:00Z');
 
 const files = (over: Partial<ReleaseFiles> = {}): ReleaseFiles => ({
   packageJson: '{"version":"1.2.0"}',
-  versionTs: "export const FACTORY_VERSION = '1.2.0';\n",
+  versionTs: "export const ZFORGE_VERSION = '1.2.0';\n",
   changelog: '# Changes\n\n## 1.2.0 (2026-12-22)\n\n- a\n\n### Needs your attention\n\n- b\n\n## 1.1.0 (2026-12-01)\n\n- old\n',
   registry: '[{"name":"zod","version":"4.0.0","reviewedAt":"2026-12-09"}]',
   actionPins: '{"reviewedAt":"2026-12-09","pins":{}}',
@@ -33,7 +33,7 @@ describe('release-check', () => {
   });
 
   it('refuses another version in src/version.ts', () => {
-    expect(problems({ versionTs: "export const FACTORY_VERSION = '1.1.0';\n" })).toEqual([expect.stringContaining('FACTORY_VERSION')]);
+    expect(problems({ versionTs: "export const ZFORGE_VERSION = '1.1.0';\n" })).toEqual([expect.stringContaining('ZFORGE_VERSION')]);
   });
 
   it('refuses a change list without a dated section for the version, or without what needs attention', () => {
@@ -145,7 +145,7 @@ function runStep(s: Step, cwd: string, env: Record<string, string> = {}): { stat
   const r = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', s.run!], { cwd, encoding: 'utf8', env: { ...process.env, ...env } });
   return { status: r.status, out: `${r.stdout}${r.stderr}` };
 }
-const temp = (): string => mkdtempSync(join(tmpdir(), 'factory-release-'));
+const temp = (): string => mkdtempSync(join(tmpdir(), 'zforge-release-'));
 function git(cwd: string, ...args: string[]): string {
   const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
   if (r.status !== 0) throw new Error(r.stderr);
@@ -214,17 +214,17 @@ describe('the release scripts', () => {
     const d = temp();
     const bin = join(d, 'bin');
     mkdirSync(bin);
-    writeFileSync(join(bin, 'npm'), `#!/bin/sh\nprintf package > "$3/adaptive-software-factory-1.2.0.tgz"\n`);
+    writeFileSync(join(bin, 'npm'), `#!/bin/sh\nprintf package > "$3/zenith-forge-1.2.0.tgz"\n`);
     chmodSync(join(bin, 'npm'), 0o755);
     const env = { PATH: `${bin}:${process.env['PATH']}`, RUNNER_TEMP: d, TAG: 'v1.2.0' };
     const packed = runStep(step(build, 'pack'), d, env);
     expect(packed.status, packed.out).toBe(0);
     const release = join(d, 'release');
-    expect(readFileSync(join(release, 'factory-1.2.0.tgz.sha256'), 'utf8')).toBe(`${createHash('sha256').update('package').digest('hex')}  factory-1.2.0.tgz\n`);
-    expect(existsSync(join(release, 'adaptive-software-factory-1.2.0.tgz'))).toBe(false);
+    expect(readFileSync(join(release, 'zenith-forge-1.2.0.tgz.sha256'), 'utf8')).toBe(`${createHash('sha256').update('package').digest('hex')}  zenith-forge-1.2.0.tgz\n`);
+    expect(existsSync(join(release, 'zenith-forge-1.2.0.tgz'))).toBe(false);
     // The publish job downloads into ./release.
     expect(runStep(step(publish, 'checksum'), d, env).status).toBe(0);
-    writeFileSync(join(release, 'factory-1.2.0.tgz'), 'changed');
+    writeFileSync(join(release, 'zenith-forge-1.2.0.tgz'), 'changed');
     expect(runStep(step(publish, 'checksum'), d, env).status).toBe(1);
   });
 });

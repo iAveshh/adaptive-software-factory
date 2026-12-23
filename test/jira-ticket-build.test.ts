@@ -21,8 +21,8 @@ const { ticketBuild } = await import('../src/cli/ticket.js');
 
 const dir = mkdtempSync(join(tmpdir(), 'jira-build-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
-const cfgPath = join(dir, 'factory.yaml');
-writeFileSync(cfgPath, `${readFileSync('test/fixtures/factory.valid.yaml', 'utf8')}\njira:\n  projectKey: ABC\n  tickets: true\n  email: f@acme.example\n  site: acme.atlassian.net\n  people:\n    acc-r: rob\n`);
+const cfgPath = join(dir, 'zforge.yaml');
+writeFileSync(cfgPath, `${readFileSync('test/fixtures/zforge.valid.yaml', 'utf8')}\njira:\n  projectKey: ABC\n  tickets: true\n  email: f@acme.example\n  site: acme.atlassian.net\n  people:\n    acc-r: rob\n`);
 const bin = join(dir, 'bin');
 mkdirSync(bin);
 // gh: every login but "outsider" has write access.
@@ -63,11 +63,11 @@ async function build(extra: string[] = [], env: Record<string, string | undefine
 const ok = (over: Parameters<typeof jiraIssueBody>[0] extends infer T ? Partial<T> : never = {}) => ({
   'GET /issue/ABC-12': { status: 200, body: jiraIssueBody({ key: 'ABC-12', description: GOOD, reporter: 'acc-r', ...over }) },
   'GET /issue/ABC-12/comment': { status: 200, body: { comments: [] } },
-  'GET /myself': { status: 200, body: { accountId: 'factory-acc' } },
+  'GET /myself': { status: 200, body: { accountId: 'zforge-acc' } },
   'POST /issue/ABC-12/comment': { status: 201, body: {} },
 });
 
-describe('factory ticket build for a Jira change', () => {
+describe('zforge ticket build for a Jira change', () => {
   beforeEach(() => { calls = []; });
 
   it('writes the ticket file, the signed snapshot and the env lines; the actor leads the requesters and is recorded', async () => {
@@ -77,7 +77,7 @@ describe('factory ticket build for a Jira change', () => {
     expect(r.ticket).toContain('Title: Show sizes in TB');
     const snap = JSON.parse(r.snapshot!);
     expect(snap).toMatchObject({ key: 'ABC-12', startedBy: 'amy' });
-    expect(r.env).toBe(`FACTORY_TICKET_SIG=${snap.sig}\nFACTORY_TICKET_AT=2026-12-19T10:00:00Z\nFACTORY_REQUESTERS=amy rob\n`);
+    expect(r.env).toBe(`ZFORGE_TICKET_SIG=${snap.sig}\nZFORGE_TICKET_AT=2026-12-19T10:00:00Z\nZFORGE_REQUESTERS=amy rob\n`);
   });
 
   it('a later run takes the starter from ticket.md; an actor without write access is not a requester', async () => {
@@ -89,9 +89,9 @@ describe('factory ticket build for a Jira change', () => {
     mkdirSync(join(again, 'ABC-12'), { recursive: true });
     writeFileSync(join(again, 'ABC-12', 'ticket.md'), snapshotRecord(JSON.parse(first.snapshot!)));
     const r = await build(['--evidence-dir', again]);
-    expect(r.env).toContain('FACTORY_REQUESTERS=amy rob\n');
+    expect(r.env).toContain('ZFORGE_REQUESTERS=amy rob\n');
     const o = await build(['--actor', 'outsider']);
-    expect(o.env).toContain('FACTORY_REQUESTERS=rob\n');
+    expect(o.env).toContain('ZFORGE_REQUESTERS=rob\n');
     expect(JSON.parse(o.snapshot!).startedBy).toBeUndefined();
   });
 
@@ -100,7 +100,7 @@ describe('factory ticket build for a Jira change', () => {
     await build(['--started-run', '777']);
     const posts = calls.filter((c) => c.method === 'POST');
     expect(posts).toHaveLength(1);
-    routes = { ...ok(), 'GET /issue/ABC-12/comment': { status: 200, body: { comments: [{ id: '1', author: { accountId: 'factory-acc' }, body: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Factory started work on ABC-12 (run 777).' }] }] }, created: '2026-12-19T10:00:00.000+0000' }], total: 1 } } };
+    routes = { ...ok(), 'GET /issue/ABC-12/comment': { status: 200, body: { comments: [{ id: '1', author: { accountId: 'zforge-acc' }, body: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Zforge started work on ABC-12 (run 777).' }] }] }, created: '2026-12-19T10:00:00.000+0000' }], total: 1 } } };
     calls = [];
     await build(['--started-run', '777']);
     expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0);
@@ -117,20 +117,20 @@ describe('factory ticket build for a Jira change', () => {
     const links = [{ type: 'Blocks', key: 'ABC-11', category: 'indeterminate' }];
     routes = { ...ok({ links }), 'GET /search/jql': { status: 200, body: { issues: [] } } };
     const r = await build(['--feature-out', join(dir, 'feature-b.md'), '--started-run', '55']);
-    expect(r.env).toContain('FACTORY_TICKET_STOP=ticket\nFACTORY_JIRA_REASON=blocked\n');
-    expect(r.env).toMatch(/FACTORY_JIRA_RELATIONS=[A-Za-z0-9+/=]+\n/);
-    const rel = /FACTORY_JIRA_RELATIONS=(\S+)/.exec(r.env!)![1]!;
+    expect(r.env).toContain('ZFORGE_TICKET_STOP=ticket\nZFORGE_JIRA_REASON=blocked\n');
+    expect(r.env).toMatch(/ZFORGE_JIRA_RELATIONS=[A-Za-z0-9+/=]+\n/);
+    const rel = /ZFORGE_JIRA_RELATIONS=(\S+)/.exec(r.env!)![1]!;
     expect(Buffer.from(rel, 'base64').toString('utf8')).toBe('Depends on: ABC-11 (open)');
     const posts = calls.filter((c) => c.method === 'POST');
     expect(posts).toHaveLength(1);
-    expect(r.stderr).toContain('Factory stopped: ticket ABC-12 is blocked by ABC-11, not done yet (run 55).');
+    expect(r.stderr).toContain('Zforge stopped: ticket ABC-12 is blocked by ABC-11, not done yet (run 55).');
   });
 
   it('a children read that fails keeps the blockers: still blocked, and the facts say the child tickets were not read', async () => {
     routes = { ...ok({ links: [{ type: 'Blocks', key: 'ABC-11', category: 'new' }] }), 'GET /search/jql': { status: 500 } };
     const r = await build(['--feature-out', join(dir, 'feature-c.md')]);
-    expect(r.env).toContain('FACTORY_JIRA_REASON=blocked\n');
-    const rel = Buffer.from(/FACTORY_JIRA_RELATIONS=(\S+)/.exec(r.env!)![1]!, 'base64').toString('utf8');
+    expect(r.env).toContain('ZFORGE_JIRA_REASON=blocked\n');
+    const rel = Buffer.from(/ZFORGE_JIRA_RELATIONS=(\S+)/.exec(r.env!)![1]!, 'base64').toString('utf8');
     expect(rel).toContain('Relations: not read (the child tickets could not be read from Jira; the blockers were)');
     expect(r.stderr).toContain('the child tickets of ABC-12 could not be read');
   });
@@ -138,33 +138,33 @@ describe('factory ticket build for a Jira change', () => {
   it('parts: a ticket with open child tickets stops with the parts reason; done children do not stop it', async () => {
     routes = { ...ok(), 'GET /search/jql': { status: 200, body: { issues: [{ key: 'ABC-30', fields: { summary: 'a', status: { statusCategory: { key: 'new' } }, project: { key: 'ABC' } } }] } } };
     const r = await build(['--feature-out', join(dir, 'feature-p.md')]);
-    expect(r.env).toContain('FACTORY_JIRA_REASON=parts\n');
+    expect(r.env).toContain('ZFORGE_JIRA_REASON=parts\n');
     routes = { ...ok(), 'GET /search/jql': { status: 200, body: { issues: [{ key: 'ABC-30', fields: { summary: 'a', status: { statusCategory: { key: 'done' } }, project: { key: 'ABC' } } }] } } };
     const d = await build(['--feature-out', join(dir, 'feature-d.md')]);
-    expect(d.env).not.toContain('FACTORY_TICKET_STOP');
+    expect(d.env).not.toContain('ZFORGE_TICKET_STOP');
   });
 
   it('missing sections: the stop line and one Jira comment', async () => {
     routes = ok({ description: desc('Problem') });
     const r = await build();
-    expect(r.env).toContain('FACTORY_TICKET_STOP=ticket\nFACTORY_JIRA_REASON=sections\n');
+    expect(r.env).toContain('ZFORGE_TICKET_STOP=ticket\nZFORGE_JIRA_REASON=sections\n');
     expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
   });
 
   it('not marked: the stop line, nothing written to Jira, no ticket text, no signature', async () => {
     routes = ok({ labels: ['other'] });
     const r = await build();
-    expect(r.env).toBe('FACTORY_TICKET_STOP=ticket\nFACTORY_JIRA_REASON=unmarked\n');
+    expect(r.env).toBe('ZFORGE_TICKET_STOP=ticket\nZFORGE_JIRA_REASON=unmarked\n');
     expect(calls.map((c) => c.method)).toEqual(['GET']);
     expect(r.ticket).not.toContain('Show sizes in TB');
   });
 
   it('no token, or Jira refusing it: the stop line only', async () => {
     routes = ok();
-    expect((await build([], {})).env).toBe('FACTORY_TICKET_STOP=ticket\nFACTORY_JIRA_REASON=token\n');
+    expect((await build([], {})).env).toBe('ZFORGE_TICKET_STOP=ticket\nZFORGE_JIRA_REASON=token\n');
     routes = { 'GET /issue/ABC-12': { status: 401 } };
     const r = await build();
-    expect(r.env).toBe('FACTORY_TICKET_STOP=ticket\nFACTORY_JIRA_REASON=unread\n');
+    expect(r.env).toBe('ZFORGE_TICKET_STOP=ticket\nZFORGE_JIRA_REASON=unread\n');
     expect(r.stderr).toContain('Jira token refused or expired');
     expect(r.stderr).not.toContain('tok\n');
   });

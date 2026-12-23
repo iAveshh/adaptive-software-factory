@@ -15,7 +15,7 @@ let dir: string;
 let folder: EvidenceFolder;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'cp-'));
-  folder = createEvidenceFolder(dir, 'c1', { factoryVersion: '1', harness: 'claude-code', tier: 'medium' } as never);
+  folder = createEvidenceFolder(dir, 'c1', { zforgeVersion: '1', harness: 'claude-code', tier: 'medium' } as never);
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 

@@ -13,7 +13,7 @@ const TOKEN = 'tok_secret';
 const cfg = { reviewers: ['iAveshh'], deploy: { approval: 'environment' }, gates: {} } as never;
 
 const pull = (n: number): PullSummary => ({
-  number: n, title: `Change ${n}`, html_url: `https://github.com/${REPO}/pull/${n}`, head: { ref: `factory/issue-${n}`, sha: 's', repo: { full_name: REPO } },
+  number: n, title: `Change ${n}`, html_url: `https://github.com/${REPO}/pull/${n}`, head: { ref: `zforge/issue-${n}`, sha: 's', repo: { full_name: REPO } },
   updated_at: '2026-12-14T11:00:00Z', created_at: '2026-12-14T10:00:00Z', merged_at: null, state: 'open',
 });
 
@@ -88,16 +88,16 @@ const call = async (client: Client, name: string, args: Record<string, unknown> 
 const text = (r: Result) => r.content[0]?.text ?? '';
 
 describe('status MCP server', () => {
-  it('lists five tools; factory_poll is app-only', async () => {
+  it('lists five tools; zforge_poll is app-only', async () => {
     const { client } = await connect('ok');
     const { tools } = await client.listTools();
     const vis = Object.fromEntries(tools.map((t) => [t.name, (t._meta?.ui as { visibility?: string[] } | undefined)?.visibility]));
     expect(vis).toEqual({
-      factory_overview: ['model', 'app'],
-      factory_in_flight: ['model', 'app'],
-      factory_waiting: ['model', 'app'],
-      factory_change: ['model', 'app'],
-      factory_poll: ['app'],
+      zforge_overview: ['model', 'app'],
+      zforge_in_flight: ['model', 'app'],
+      zforge_waiting: ['model', 'app'],
+      zforge_change: ['model', 'app'],
+      zforge_poll: ['app'],
     });
   });
 
@@ -106,44 +106,44 @@ describe('status MCP server', () => {
     const { tools } = await client.listTools();
     for (const t of tools) expect((t._meta?.ui as { resourceUri?: string }).resourceUri, t.name).toBe(VIEW_URI);
     const results = {
-      factory_overview: await call(client, 'factory_overview'),
-      factory_in_flight: await call(client, 'factory_in_flight'),
-      factory_waiting: await call(client, 'factory_waiting'),
-      factory_change: await call(client, 'factory_change', { pr: 15 }),
-      factory_poll: await call(client, 'factory_poll', { cursor: null }),
+      zforge_overview: await call(client, 'zforge_overview'),
+      zforge_in_flight: await call(client, 'zforge_in_flight'),
+      zforge_waiting: await call(client, 'zforge_waiting'),
+      zforge_change: await call(client, 'zforge_change', { pr: 15 }),
+      zforge_poll: await call(client, 'zforge_poll', { cursor: null }),
     };
     for (const [name, r] of Object.entries(results)) {
       expect(r.content[0]?.type, name).toBe('text');
       expect(text(r).length, name).toBeGreaterThan(0);
     }
-    expect(results.factory_overview.structuredContent?.['screen']).toBe('board');
-    expect(results.factory_in_flight.structuredContent).toMatchObject({ screen: 'in-flight', snapshot: { repo: REPO, login: 'me', reviewers: ['iAveshh'], paused: false, error: null } });
+    expect(results.zforge_overview.structuredContent?.['screen']).toBe('board');
+    expect(results.zforge_in_flight.structuredContent).toMatchObject({ screen: 'in-flight', snapshot: { repo: REPO, login: 'me', reviewers: ['iAveshh'], paused: false, error: null } });
     // The view tells a reviewer's changes from the latest views, so the chips screens carry the reviewers too.
-    expect(results.factory_waiting.structuredContent).toMatchObject({ snapshot: { reviewers: ['iAveshh'] } });
-    expect((results.factory_in_flight.structuredContent?.['list'] as { v: ChangeView; mine: boolean }[]).map((x) => [x.v.pr, x.mine])).toEqual([[15, true], [16, true]]);
-    expect(typeof results.factory_in_flight.structuredContent?.['cursor']).toBe('number');
-    expect(text(results.factory_in_flight).split('\n')).toHaveLength(2);
-    expect(results.factory_waiting.structuredContent?.['screen']).toBe('waiting');
-    expect(results.factory_change.structuredContent?.['screen']).toBe('change');
-    expect((results.factory_change.structuredContent?.['change'] as ChangeView).pr).toBe(15);
-    expect(text(results.factory_change)).toContain('#15 Change 15');
-    expect((results.factory_poll.structuredContent?.['changed'] as unknown[]).length).toBe(2);
-    expect(typeof results.factory_poll.structuredContent?.['cursor']).toBe('number');
-    expect(text(results.factory_poll)).toBe('2 changed, 0 removed');
+    expect(results.zforge_waiting.structuredContent).toMatchObject({ snapshot: { reviewers: ['iAveshh'] } });
+    expect((results.zforge_in_flight.structuredContent?.['list'] as { v: ChangeView; mine: boolean }[]).map((x) => [x.v.pr, x.mine])).toEqual([[15, true], [16, true]]);
+    expect(typeof results.zforge_in_flight.structuredContent?.['cursor']).toBe('number');
+    expect(text(results.zforge_in_flight).split('\n')).toHaveLength(2);
+    expect(results.zforge_waiting.structuredContent?.['screen']).toBe('waiting');
+    expect(results.zforge_change.structuredContent?.['screen']).toBe('change');
+    expect((results.zforge_change.structuredContent?.['change'] as ChangeView).pr).toBe(15);
+    expect(text(results.zforge_change)).toContain('#15 Change 15');
+    expect((results.zforge_poll.structuredContent?.['changed'] as unknown[]).length).toBe(2);
+    expect(typeof results.zforge_poll.structuredContent?.['cursor']).toBe('number');
+    expect(text(results.zforge_poll)).toBe('2 changed, 0 removed');
   });
 
-  it('factory_change finds a change by id, and answers plainly for an unknown one', async () => {
+  it('zforge_change finds a change by id, and answers plainly for an unknown one', async () => {
     const { client } = await connect('ok');
-    const byId = await call(client, 'factory_change', { id: 'issue-16' });
+    const byId = await call(client, 'zforge_change', { id: 'issue-16' });
     expect((byId.structuredContent?.['change'] as ChangeView).pr).toBe(16);
-    const unknownPr = await call(client, 'factory_change', { pr: 99 });
-    expect(text(unknownPr)).toBe('No open factory change #99');
+    const unknownPr = await call(client, 'zforge_change', { pr: 99 });
+    expect(text(unknownPr)).toBe('No open zforge change #99');
     expect(unknownPr.isError ?? false).toBe(false);
-    const unknownId = await call(client, 'factory_change', { id: 'issue-99' });
-    expect(text(unknownId)).toBe('No open factory change issue-99');
+    const unknownId = await call(client, 'zforge_change', { id: 'issue-99' });
+    expect(text(unknownId)).toBe('No open zforge change issue-99');
   });
 
-  it('factory_change answers from fresh data, as overview and waiting do', async () => {
+  it('zforge_change answers from fresh data, as overview and waiting do', async () => {
     let at = Date.parse('2026-12-14T12:00:00Z');
     const timers: (() => void)[] = [];
     const pulls = [pull(15), pull(16)];
@@ -152,26 +152,26 @@ describe('status MCP server', () => {
       now: () => at,
       setTimer: ((fn: () => void) => { timers.push(fn); return 0; }) as never,
     });
-    expect(text(await call(client, 'factory_change', { pr: 15 }))).toContain('#15 Change 15');
+    expect(text(await call(client, 'zforge_change', { pr: 15 }))).toContain('#15 Change 15');
     // Later, with no view open: the live loop has stopped and the change has moved on.
     at += 120_000;
     for (const fn of timers.splice(0)) fn();
     await new Promise((r) => setTimeout(r, 0));
     pulls[0] = { ...pull(15), title: 'Change 15 renamed', updated_at: '2026-12-14T12:01:00Z' };
-    expect(text(await call(client, 'factory_change', { pr: 15 }))).toContain('#15 Change 15 renamed');
+    expect(text(await call(client, 'zforge_change', { pr: 15 }))).toContain('#15 Change 15 renamed');
   });
 
-  it('the agent\'s latest line never reaches model-visible output; only factory_poll carries it', async () => {
+  it('the agent\'s latest line never reaches model-visible output; only zforge_poll carries it', async () => {
     const SECRET = 'SECRET-LINE-7f3a';
     const progress: ProgressRecord[] = [{
       v: 1, change: 'issue-15', pr: 15, stage: 'build', startedAt: '2026-12-14T11:58:00Z', updatedAt: '2026-12-14T11:59:00Z', pid: 1, state: 'running', latestLine: SECRET,
     }];
     const { client } = await connect('ok', { progress, agent: [15] });
     const visible = {
-      factory_overview: await call(client, 'factory_overview'),
-      factory_in_flight: await call(client, 'factory_in_flight'),
-      factory_waiting: await call(client, 'factory_waiting'),
-      factory_change: await call(client, 'factory_change', { pr: 15 }),
+      zforge_overview: await call(client, 'zforge_overview'),
+      zforge_in_flight: await call(client, 'zforge_in_flight'),
+      zforge_waiting: await call(client, 'zforge_waiting'),
+      zforge_change: await call(client, 'zforge_change', { pr: 15 }),
     };
     for (const [name, r] of Object.entries(visible)) {
       expect(r.structuredContent, name).toBeDefined();
@@ -179,13 +179,13 @@ describe('status MCP server', () => {
       expect(JSON.stringify(r.structuredContent), name).not.toContain(SECRET);
     }
     // The overlay itself did reach the model-visible card (the line did not).
-    expect((visible.factory_change.structuredContent?.['change'] as ChangeView).current.kind).toBe('agent-local');
-    const poll = await call(client, 'factory_poll', { cursor: null });
+    expect((visible.zforge_change.structuredContent?.['change'] as ChangeView).current.kind).toBe('agent-local');
+    const poll = await call(client, 'zforge_poll', { cursor: null });
     expect(JSON.stringify(poll.content)).not.toContain(SECRET);
     expect(poll.structuredContent?.['lines']).toEqual({ 15: SECRET });
   });
 
-  it('finding and comment text never reach model-visible output; only factory_poll carries it', async () => {
+  it('finding and comment text never reach model-visible output; only zforge_poll carries it', async () => {
     const FINDING = 'SECRET-FINDING-1b2';
     const COMMENT = 'SECRET-COMMENT-3c4';
     const ID = 'SECRET-ID-8e7';
@@ -202,10 +202,10 @@ describe('status MCP server', () => {
     const view15 = { stage: 'await-decision' as const, current: { kind: 'waiting-decision' as const, since: '2026-12-14T10:30:00Z' }, review };
     const { client } = await connect('ok', { review: { 15: { view: view15, text: text15 } } });
     const results = {
-      factory_overview: await call(client, 'factory_overview'),
-      factory_in_flight: await call(client, 'factory_in_flight'),
-      factory_waiting: await call(client, 'factory_waiting'),
-      factory_change: await call(client, 'factory_change', { pr: 15 }),
+      zforge_overview: await call(client, 'zforge_overview'),
+      zforge_in_flight: await call(client, 'zforge_in_flight'),
+      zforge_waiting: await call(client, 'zforge_waiting'),
+      zforge_change: await call(client, 'zforge_change', { pr: 15 }),
     };
     for (const [name, r] of Object.entries(results)) {
       expect(r.structuredContent, name).toBeDefined();
@@ -215,15 +215,15 @@ describe('status MCP server', () => {
       }
     }
     // The counts may reach the model.
-    expect((results.factory_change.structuredContent?.['change'] as ChangeView).review).toEqual(review);
-    expect(text(results.factory_change)).toContain('AI review round 2: 1 high, 0 medium, 0 low, 1 decisions waiting');
-    const poll = await call(client, 'factory_poll', { cursor: null });
+    expect((results.zforge_change.structuredContent?.['change'] as ChangeView).review).toEqual(review);
+    expect(text(results.zforge_change)).toContain('AI review round 2: 1 high, 0 medium, 0 low, 1 decisions waiting');
+    const poll = await call(client, 'zforge_poll', { cursor: null });
     expect(JSON.stringify(poll.content)).not.toContain(FINDING);
     expect(JSON.stringify(poll.content)).not.toContain(COMMENT);
     expect(JSON.stringify(poll.content)).not.toContain(ID);
     expect(poll.structuredContent?.['reviewText']).toEqual({ 15: text15 });
     // A poll that changes nothing sends no text again.
-    const again = await call(client, 'factory_poll', { cursor: poll.structuredContent?.['cursor'] as number });
+    const again = await call(client, 'zforge_poll', { cursor: poll.structuredContent?.['cursor'] as number });
     expect(again.structuredContent?.['reviewText']).toEqual({});
   });
 
@@ -238,10 +238,10 @@ describe('status MCP server', () => {
     for (const [secret, record] of cases) {
       const { client } = await connect('ok', { progress: [record], agent: [15] });
       const results = [
-        await call(client, 'factory_overview'),
-        await call(client, 'factory_in_flight'),
-        await call(client, 'factory_waiting'),
-        await call(client, 'factory_change', { pr: 15 }),
+        await call(client, 'zforge_overview'),
+        await call(client, 'zforge_in_flight'),
+        await call(client, 'zforge_waiting'),
+        await call(client, 'zforge_change', { pr: 15 }),
       ];
       for (const r of results) {
         expect(r.structuredContent).toBeDefined();
@@ -268,11 +268,11 @@ describe('status MCP server', () => {
     for (const mode of ['ok', 'unauthorized', 'no-access'] as const) {
       const { client, seen } = await connect(mode);
       expect(seen.length).toBe(0);
-      all.push(await call(client, 'factory_overview'));
-      all.push(await call(client, 'factory_in_flight'));
-      all.push(await call(client, 'factory_waiting'));
-      all.push(await call(client, 'factory_change', { pr: 15 }));
-      all.push(await call(client, 'factory_poll', { cursor: null }));
+      all.push(await call(client, 'zforge_overview'));
+      all.push(await call(client, 'zforge_in_flight'));
+      all.push(await call(client, 'zforge_waiting'));
+      all.push(await call(client, 'zforge_change', { pr: 15 }));
+      all.push(await call(client, 'zforge_poll', { cursor: null }));
       expect(seen).toContain(`Bearer ${TOKEN}`);
     }
     expect(JSON.stringify(all)).not.toContain(TOKEN);
@@ -280,14 +280,14 @@ describe('status MCP server', () => {
 
   it('empty repository: overview and waiting answer with empty states', async () => {
     const { client } = await connect('empty');
-    expect(text(await call(client, 'factory_overview'))).toBe('iAveshh/x: no factory changes yet.');
-    expect(text(await call(client, 'factory_waiting'))).toBe('Nothing is waiting on a person.');
-    expect(text(await call(client, 'factory_in_flight'))).toBe('No open factory changes.');
+    expect(text(await call(client, 'zforge_overview'))).toBe('iAveshh/x: no zforge changes yet.');
+    expect(text(await call(client, 'zforge_waiting'))).toBe('Nothing is waiting on a person.');
+    expect(text(await call(client, 'zforge_in_flight'))).toBe('No open zforge changes.');
   });
 
   it('no access: a one-line explanation, not a stack trace', async () => {
     const { client } = await connect('no-access');
-    for (const r of [await call(client, 'factory_overview'), await call(client, 'factory_in_flight'), await call(client, 'factory_waiting'), await call(client, 'factory_change', { pr: 15 })]) {
+    for (const r of [await call(client, 'zforge_overview'), await call(client, 'zforge_in_flight'), await call(client, 'zforge_waiting'), await call(client, 'zforge_change', { pr: 15 })]) {
       expect(text(r)).toMatch(/^Cannot read iAveshh\/x: check the token has read access/);
       expect(text(r)).not.toContain('\n');
     }

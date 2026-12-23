@@ -7,7 +7,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { costUnknown, MODEL_NAME, readRunResult, realBinFor, share, spentSoFar, wrapperLauncher, WRAPPER } from './bench/budget.js';
 import { runPass } from './bench/pass.js';
 import { runTrial } from './bench/trial.js';
-import { CLAUDE, factoryYaml, root, usePipelineBundle } from './helpers/workflow-exec-pipeline.js';
+import { CLAUDE, zforgeYaml, root, usePipelineBundle } from './helpers/workflow-exec-pipeline.js';
 
 usePipelineBundle();
 
@@ -373,7 +373,7 @@ describe('row T3: the wrapper in front of the stub agent, in a full trial', { ti
     writeFileSync(join(seed, 'package-lock.json'), JSON.stringify({ name: 'client', version: '1.0.0', lockfileVersion: 3, requires: true, packages: { '': { name: 'client', version: '1.0.0' } } }));
     writeFileSync(join(seed, 'test.js'), "console.log('all tests pass');\n");
     writeFileSync(join(seed, 'deploy2.js'), "console.log('deployed');\n");
-    return { seedDir: seed, yaml: factoryYaml().replace('command: node deploy.js', 'command: node deploy2.js'), ticket: '# A thing\n\nDo it.', agentBin: '', maxJobs: 12, approve: 'all' };
+    return { seedDir: seed, yaml: zforgeYaml().replace('command: node deploy.js', 'command: node deploy2.js'), ticket: '# A thing\n\nDo it.', agentBin: '', maxJobs: 12, approve: 'all' };
   };
   it('every stage\'s recorded command line shows the lowered --max-budget-usd and not 10', () => {
     const b = behindWrapper();

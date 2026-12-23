@@ -10,7 +10,7 @@ export interface Profile { name: string; version: string; types: Record<string, 
 export function loadProfile(path: string, expectedSha256: string): Profile {
   const bytes = readFileSync(path);
   if (createHash('sha256').update(bytes).digest('hex') !== expectedSha256) {
-    throw new Error(`factory-packs/profiles/${basename(path)} does not match environments.profileSha256`);
+    throw new Error(`zforge-packs/profiles/${basename(path)} does not match environments.profileSha256`);
   }
   let raw: unknown;
   try {

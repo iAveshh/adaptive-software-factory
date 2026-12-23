@@ -1,10 +1,10 @@
 /**
  * Multi-PR features (item 5 of the workflow gaps; M8): a feature is a parent issue, each part a sub-issue, one ticket =
  * one branch = one pull request. The trusted steps read, from this repository only, the ticket's parent, the parent's
- * sub-issues in order (the parts), the ticket's blocked-by list and each part's factory pull request (head
- * `factory/issue-<m>` of this repository), and build: the facts block lines, the stop comments (a blocker not closed; a
- * labelled issue that has parts) and `factory-work/feature.md`. CI (`factory ticket build`, `factory pr-body`) and a local
- * run (`factory run`) use these same functions.
+ * sub-issues in order (the parts), the ticket's blocked-by list and each part's zforge pull request (head
+ * `zforge/issue-<m>` of this repository), and build: the facts block lines, the stop comments (a blocker not closed; a
+ * labelled issue that has parts) and `zforge-work/feature.md`. CI (`zforge ticket build`, `zforge pr-body`) and a local
+ * run (`zforge run`) use these same functions.
  *
  * Trust: titles and bodies of other issues, and other changes' evidence, are untrusted. They reach an agent only in
  * feature.md under FEATURE_HEADER, capped. In the facts block a title is one line, cut, without mentions, links, closing
@@ -46,7 +46,7 @@ export const RELATION_TITLE_MAX = 80;
 /** Parts listed in the facts block and looked up for their pull request. */
 export const PARTS_MAX = 20;
 
-/** A part (sub-issue of the parent in this repository), with its factory pull request when it has one. */
+/** A part (sub-issue of the parent in this repository), with its zforge pull request when it has one. */
 export interface Part extends RelIssue {
   pr: HeadPr | null;
 }
@@ -65,7 +65,7 @@ export interface Relations {
   /** The ticket's own open sub-issues in this repository. */
   openOwnParts: number;
   /**
-   * A Jira change (jira.tickets): the Jira project key. Numbers then read as keys (ABC-12), branches are factory/ABC-<n>,
+   * A Jira change (jira.tickets): the Jira project key. Numbers then read as keys (ABC-12), branches are zforge/ABC-<n>,
    * and "issue", "repository" and "closed" read "ticket", "Jira project" and "done". Unset: GitHub issues, as before.
    */
   project?: string;
@@ -76,8 +76,8 @@ const refOf = (project: string | undefined, n: number): string => (project === u
 /** The change id of ticket n: issue-12, or ABC-12. */
 const idOf = (project: string | undefined, n: number): string => (project === undefined ? `issue-${n}` : `${project}-${n}`);
 
-/** The factory pull request of a branch: the open one, else the newest merged, else the newest closed (this repository only). */
-export function factoryPr(prs: HeadPr[], repo: string): HeadPr | null {
+/** zforge pull request of a branch: the open one, else the newest merged, else the newest closed (this repository only). */
+export function zforgePr(prs: HeadPr[], repo: string): HeadPr | null {
   const own = prs.filter((p) => p.headRepo.toLowerCase() === repo.toLowerCase()).sort((a, b) => b.number - a.number);
   return own.find((p) => p.state === 'open') ?? own.find((p) => p.merged) ?? own[0] ?? null;
 }
@@ -94,7 +94,7 @@ export async function readRelations(gh: Partial<RelationsClient>, n: number, par
     const r = await gh.issueRelations(n);
     // Jira: the ticket states come from Jira, so a pull-request lookup that fails only loses the PR (never the blockers).
     const lookup = (b: string): Promise<HeadPr[]> => (project === undefined ? gh.pullsByHead!(b) : gh.pullsByHead!(b).catch(() => []));
-    const pr = async (i: RelIssue): Promise<Part> => ({ ...i, pr: i.sameRepo ? factoryPr(await lookup(`factory/${idOf(project, i.number)}`), repo) : null });
+    const pr = async (i: RelIssue): Promise<Part> => ({ ...i, pr: i.sameRepo ? zforgePr(await lookup(`zforge/${idOf(project, i.number)}`), repo) : null });
     const parts: Part[] = [];
     if (parent !== null && parent.sameRepo && r.parentParts !== null) {
       for (const p of r.parentParts.filter((x) => x.sameRepo).slice(0, PARTS_MAX)) parts.push(p.number === n ? { ...p, pr: null } : await pr(p));
@@ -136,14 +136,14 @@ function dependency(b: Part, project?: string): string {
 }
 
 /**
- * The facts block lines (factory-written; the numbers come from the API and stay links):
+ * The facts block lines (zforge-written; the numbers come from the API and stay links):
  * `Part of #50: <title> (part 2 of 4)`, `Depends on: #51 (merged in #57)`,
  * `Siblings: #51 merged (#57) · #52 this change · #53 open, not started · #54 open, PR #61`, or `Relations: not read ...`.
  */
 export function relationLines(r: Relations): string[] {
   const out: string[] = [];
   const j = r.project;
-  if (r.parent !== null && !r.parent.sameRepo) out.push(j === undefined ? 'Part of an issue in another repository (not read)' : 'Part of a ticket the factory does not read (another Jira project, or hidden from its account)');
+  if (r.parent !== null && !r.parent.sameRepo) out.push(j === undefined ? 'Part of an issue in another repository (not read)' : 'Part of a ticket zforge does not read (another Jira project, or hidden from its account)');
   else if (r.parent !== null) {
     const at = r.parts.findIndex((p) => p.number === r.self);
     out.push(`Part of ${refOf(j, r.parent.number)}: ${factTitle(r.parent.title)}${at < 0 ? '' : ` (part ${at + 1} of ${r.parts.length})`}`);
@@ -164,7 +164,7 @@ export function relationLines(r: Relations): string[] {
 export const openBlockers = (r: Relations): Part[] => (r.read ? r.blockers.filter((b) => b.state === 'open') : []);
 
 /**
- * The comment that stops a blocked ticket before the agent (no agent cost), or null. Resumed by re-adding the factory
+ * The comment that stops a blocked ticket before the agent (no agent cost), or null. Resumed by re-adding zforge
  * label (M8: a ticket stopped before its pull request exists has no comment trigger). Once per set of blockers (marker).
  */
 export function blockedStop(r: Relations, labelKey?: string): string | null {
@@ -174,17 +174,17 @@ export function blockedStop(r: Relations, labelKey?: string): string | null {
   const others = open.length - ours.length;
   const named = [...ours.map((n) => `#${n}`), ...(others > 0 ? [`${others === 1 ? 'an issue' : `${others} issues`} in another repository`] : [])];
   const key = labelKey !== undefined && /^[A-Za-z0-9:._-]{1,64}$/.test(labelKey) ? ` label ${labelKey}` : '';
-  return `<!-- factory:blocked ${[...ours, ...(others > 0 ? [`x${others}`] : [])].join(',')}${key} -->\nFactory stopped: this ticket is blocked by ${named.join(', ')}, not closed yet. The agent was not run. When the blocking issue${open.length === 1 ? ' is' : 's are'} closed (merged), remove the label factory from this ticket and add it again.`;
+  return `<!-- zforge:blocked ${[...ours, ...(others > 0 ? [`x${others}`] : [])].join(',')}${key} -->\nZforge stopped: this ticket is blocked by ${named.join(', ')}, not closed yet. The agent was not run. When the blocking issue${open.length === 1 ? ' is' : 's are'} closed (merged), remove the label zforge from this ticket and add it again.`;
 }
 
-/** The comment that refuses the factory label on an issue with open parts in this repository, or null. */
+/** The comment that refuses zforge label on an issue with open parts in this repository, or null. */
 export function partsStop(r: Relations): string | null {
   if (!r.read || r.openOwnParts === 0) return null;
-  return `<!-- factory:parts -->\nFactory stopped: this ticket has ${r.openOwnParts} open sub-issue${r.openOwnParts === 1 ? '' : 's'}: it is a feature split into parts. Label the parts with factory, one at a time (each part is one change and one pull request), not the parent. The agent was not run.`;
+  return `<!-- zforge:parts -->\nZforge stopped: this ticket has ${r.openOwnParts} open sub-issue${r.openOwnParts === 1 ? '' : 's'}: it is a feature split into parts. Label the parts with zforge, one at a time (each part is one change and one pull request), not the parent. The agent was not run.`;
 }
 
 /**
- * The Jira comment that stops a blocked Jira ticket before the agent, or null. Its first line is its identity (the factory
+ * The Jira comment that stops a blocked Jira ticket before the agent, or null. Its first line is its identity (zforge
  * account posts it once): the blockers, and the run id on a start, so each new dispatch is answered once.
  */
 export function jiraBlockedStop(r: Relations, run?: string, prOpen = false): string | null {
@@ -196,14 +196,14 @@ export function jiraBlockedStop(r: Relations, run?: string, prOpen = false): str
   const list = named.length === 1 ? named[0]! : `${named.slice(0, -1).join(', ')} and ${named[named.length - 1]!}`;
   const at = run !== undefined && /^[0-9]{1,20}$/.test(run) ? ` (run ${run})` : '';
   const self = `${r.project}-${r.self}`;
-  const again = prOpen ? 'comment /factory on its pull request' : `start the change again: gh workflow run factory.yml -f change=${self}`;
-  return `Factory stopped: ticket ${self} is blocked by ${list}, not done yet${at}.\n\nThe agent was not run. When ${open.length === 1 ? 'it is' : 'they are'} done, ${again}`;
+  const again = prOpen ? 'comment /zforge on its pull request' : `start the change again: gh workflow run zforge.yml -f change=${self}`;
+  return `Zforge stopped: ticket ${self} is blocked by ${list}, not done yet${at}.\n\nThe agent was not run. When ${open.length === 1 ? 'it is' : 'they are'} done, ${again}`;
 }
 
 /** The Jira comment that refuses a Jira ticket with open child tickets (a feature, not a part), or null. */
 export function jiraPartsStop(r: Relations): string | null {
   if (!r.read || r.openOwnParts === 0 || r.project === undefined) return null;
-  return `Factory stopped: ticket ${r.project}-${r.self} has ${r.openOwnParts} open child ticket${r.openOwnParts === 1 ? '' : 's'}: it is a feature split into parts.\n\nStart the parts one at a time (each part is one change and one pull request), not the parent. The agent was not run.`;
+  return `Zforge stopped: ticket ${r.project}-${r.self} has ${r.openOwnParts} open child ticket${r.openOwnParts === 1 ? '' : 's'}: it is a feature split into parts.\n\nStart the parts one at a time (each part is one change and one pull request), not the parent. The agent was not run.`;
 }
 
 /** At most `n` UTF-16 units, never ending on half a surrogate pair, with a note when cut. */
@@ -218,7 +218,7 @@ const fitBytes = (s: string, max: number): string => (bytes(s) <= max ? s : Buff
 const oneLine = (s: string, max: number): string => sliceSafe(s.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim(), max);
 
 /**
- * factory-work/feature.md (S7): the parts and how each stands; for each merged part the Goals, Design and Acceptance
+ * zforge-work/feature.md (S7): the parts and how each stands; for each merged part the Goals, Design and Acceptance
  * criteria of its spec and the What changed and Out of scope of its pr.md, as `evidence` read them from the default
  * branch only (at most PART_CAP bytes each); last, the parent's title and body (its author's text). FEATURE_CAP bytes at
  * most. Null when the ticket has no parent in this repository.
@@ -253,7 +253,7 @@ export function featureFile(r: Relations, evidence: Map<number, { spec: string |
     };
     take(ev?.spec ?? null, 'Its spec', ['Goals', 'Design', 'Acceptance criteria']);
     take(ev?.pr ?? null, 'Its pull request', ['What changed', 'Out of scope']);
-    if (pieces.length === 2) pieces.push(`(no spec or pull request text in factory-evidence/${idOf(j, p.number)}/ on ${defaultBranch})`, '');
+    if (pieces.length === 2) pieces.push(`(no spec or pull request text in zforge-evidence/${idOf(j, p.number)}/ on ${defaultBranch})`, '');
     let block = `${pieces.join('\n')}\n`;
     if (bytes(block) > PART_CAP) block = `${fitBytes(block, PART_CAP - 80)}\n[this part was cut at ${PART_CAP / 1024} KB]\n\n`;
     merged.push(block);
@@ -275,7 +275,7 @@ export function featureFile(r: Relations, evidence: Map<number, { spec: string |
   return fitBytes(`${top}${note}${kept.join('')}${parent}`, FEATURE_CAP);
 }
 
-/** What the ticket step and `factory run` take from the relations: the facts, feature.md and the stop, if any. */
+/** What the ticket step and `zforge run` take from the relations: the facts, feature.md and the stop, if any. */
 export interface FeatureContext {
   relations: Relations;
   feature: string | null;
@@ -284,7 +284,7 @@ export interface FeatureContext {
 
 /**
  * The relations of ticket `n` (its parent already read), feature.md with the merged parts' evidence that `blob` reads from
- * the default branch (`factory-evidence/issue-<m>/<name>`, or `<KEY>-<m>` for Jira; null when absent), and the stop: an issue with open parts
+ * the default branch (`zforge-evidence/issue-<m>/<name>`, or `<KEY>-<m>` for Jira; null when absent), and the stop: an issue with open parts
  * first (it is a feature, not a part), then a blocker not closed.
  */
 export async function featureContext(gh: Partial<RelationsClient>, o: {
@@ -297,7 +297,7 @@ export async function featureContext(gh: Partial<RelationsClient>, o: {
   project?: string;
   /** A Jira start: this run's id, named in the blocked stop so each dispatch is answered once. */
   run?: string;
-  /** A Jira change with an open pull request: the way back is /factory on it, and open child tickets do not stop it. */
+  /** A Jira change with an open pull request: the way back is /zforge on it, and open child tickets do not stop it. */
   prOpen?: boolean;
 }): Promise<FeatureContext> {
   if (o.parentUnread === true) return { relations: { self: o.n, read: false, parent: null, parts: [], blockers: [], openOwnParts: 0, ...(o.project === undefined ? {} : { project: o.project }) }, feature: null, stop: null };

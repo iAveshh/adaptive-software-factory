@@ -5,11 +5,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { spawnRunner } from '../src/cli/runner.js';
 import { SUBCOMMANDS } from '../src/cli/subcommands.js';
 import { secretValuesFrom } from '../src/evidence/secrets.js';
-import { FACTORY_VERSION } from '../src/version.js';
+import { ZFORGE_VERSION } from '../src/version.js';
 
 describe('version', () => {
   it('equals package.json', () => {
-    expect(FACTORY_VERSION).toBe(JSON.parse(readFileSync('package.json', 'utf8')).version);
+    expect(ZFORGE_VERSION).toBe(JSON.parse(readFileSync('package.json', 'utf8')).version);
   });
 });
 
@@ -22,7 +22,7 @@ describe('SUBCOMMANDS', () => {
 describe('agent-model', () => {
   const run = async (agents: string): Promise<{ rc: number; out: string }> => {
     const { main } = await import('../src/cli/main.js');
-    const file = join(mkdtempSync(join(tmpdir(), 'agent-model-')), 'factory.yaml');
+    const file = join(mkdtempSync(join(tmpdir(), 'agent-model-')), 'zforge.yaml');
     writeFileSync(file, `client: acme\n${agents}\nstack:\n  language: ts\n  testCommand: npm test\ncodeHost:\n  kind: github\n  defaultBranch: main\ndeploy:\n  adapter: command\n  command: x\n  environment: staging\n`);
     let out = '';
     const spies = [vi.spyOn(process.stdout, 'write').mockImplementation((x) => { out += String(x); return true; }), vi.spyOn(process.stderr, 'write').mockImplementation(() => true)];
@@ -58,7 +58,7 @@ describe('parse positionals', () => {
   });
 });
 
-describe('factory run --timeout', () => {
+describe('zforge run --timeout', () => {
   it('is a positive number of minutes, 30 by default', async () => {
     const { parseTimeout } = await import('../src/cli/run.js');
     expect(parseTimeout(undefined)).toBe(30);
@@ -68,7 +68,7 @@ describe('factory run --timeout', () => {
   });
 });
 
-describe('factory run --repo default', () => {
+describe('zforge run --repo default', () => {
   it('reads owner/name from a GitHub origin URL only', async () => {
     const { repoFromUrl } = await import('../src/cli/run.js');
     expect(repoFromUrl('https://github.com/o/r.git')).toBe('o/r');
@@ -101,11 +101,11 @@ describe('spawnRunner', () => {
 describe('I-2 pinned git/gh for the trusted CLI', () => {
   it('maps git and gh to the absolute paths the config step resolved; anything else (or a relative value) is unchanged', async () => {
     const { pinnedCommand } = await import('../src/cli/runner.js');
-    const env = { FACTORY_GIT: '/usr/bin/git', FACTORY_GH: '/opt/gh/bin/gh' };
+    const env = { ZFORGE_GIT: '/usr/bin/git', ZFORGE_GH: '/opt/gh/bin/gh' };
     expect(pinnedCommand('git', env)).toBe('/usr/bin/git');
     expect(pinnedCommand('gh', env)).toBe('/opt/gh/bin/gh');
     expect(pinnedCommand('node', env)).toBe('node');
-    expect(pinnedCommand('git', { FACTORY_GIT: 'git' })).toBe('git');
+    expect(pinnedCommand('git', { ZFORGE_GIT: 'git' })).toBe('git');
     expect(pinnedCommand('gh', {})).toBe('gh');
   });
 });
@@ -113,11 +113,11 @@ describe('I-2 pinned git/gh for the trusted CLI', () => {
 describe('forwardedEnv (the local resources variables for the trusted test run)', () => {
   it('forwards only the listed, well-formed, non-reserved names', async () => {
     const { forwardedEnv } = await import('../src/cli/run-tests.js');
-    const parent = { FACTORY_ENV_NAMES: 'FACTORY_DB_URL FACTORY_TICKET_SIG GH_TOKEN FACTORY_MISSING_X bad FACTORY_STATE_DIR', FACTORY_DB_URL: 'postgres://x', FACTORY_TICKET_SIG: 's', GH_TOKEN: 't', FACTORY_STATE_DIR: '/tmp' };
-    expect(forwardedEnv(parent)).toEqual({ FACTORY_DB_URL: 'postgres://x' });
+    const parent = { ZFORGE_ENV_NAMES: 'ZFORGE_DB_URL ZFORGE_TICKET_SIG GH_TOKEN ZFORGE_MISSING_X bad ZFORGE_STATE_DIR', ZFORGE_DB_URL: 'postgres://x', ZFORGE_TICKET_SIG: 's', GH_TOKEN: 't', ZFORGE_STATE_DIR: '/tmp' };
+    expect(forwardedEnv(parent)).toEqual({ ZFORGE_DB_URL: 'postgres://x' });
   });
   it('forwards nothing without the list', async () => {
     const { forwardedEnv } = await import('../src/cli/run-tests.js');
-    expect(forwardedEnv({ FACTORY_DB_URL: 'x' })).toEqual({});
+    expect(forwardedEnv({ ZFORGE_DB_URL: 'x' })).toEqual({});
   });
 });

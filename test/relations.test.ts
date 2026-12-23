@@ -6,7 +6,7 @@ import {
 } from '../src/github/relations.js';
 import { changeSummary, parentUnreadStop, parseSnapshot, readTicket, recordHasParent, snapshotOf, snapshotRecord, ticketSig } from '../src/github/ticket.js';
 import { buildPrText } from '../src/cli/pr-body.js';
-import { factoryConfigSchema } from '../src/config/schema.js';
+import { zforgeConfigSchema } from '../src/config/schema.js';
 
 const iss = (number: number, title: string, o: Partial<RelIssue> = {}): RelIssue => ({ number, title, body: '', state: 'open', reason: null, sameRepo: true, ...o });
 const pr = (number: number, state: 'open' | 'closed', merged = false, headRepo = 'o/r'): HeadPr => ({ number, state, merged, headRepo });
@@ -44,7 +44,7 @@ describe('relations (item 5)', () => {
       'Siblings: #51 merged (#57) · #52 this change · #53 open, not started · #54 open, PR #61',
     ]);
     // The ticket's own pull request is never looked up; fork pull requests never count (M8).
-    expect(gh.calls).not.toContain('pulls factory/issue-52');
+    expect(gh.calls).not.toContain('pulls zforge/issue-52');
   });
 
   it('a title is one line of at most 80 characters, without mentions, links, closing keywords or HTML', () => {
@@ -68,17 +68,17 @@ describe('relations (item 5)', () => {
   it('a blocker not closed stops with one comment saying to re-add the label; closed (even not planned) does not', async () => {
     const r = await readRelations(fake({ blockers: [iss(55, 'One'), iss(53, 'Three', { state: 'closed', reason: 'not_planned' })] }), 52, iss(50, 'F'), 'o/r');
     expect(relationLines(r)).toContain('Depends on: #55 (open), #53 (closed, not planned)');
-    expect(blockedStop(r)).toBe('<!-- factory:blocked 55 -->\nFactory stopped: this ticket is blocked by #55, not closed yet. The agent was not run. When the blocking issue is closed (merged), remove the label factory from this ticket and add it again.');
+    expect(blockedStop(r)).toBe('<!-- zforge:blocked 55 -->\nZforge stopped: this ticket is blocked by #55, not closed yet. The agent was not run. When the blocking issue is closed (merged), remove the label zforge from this ticket and add it again.');
     // c5: the marker names the label event, so a re-label of a still-blocked ticket is answered again.
-    expect(blockedStop(r, '123')!.split('\n')[0]).toBe('<!-- factory:blocked 55 label 123 -->');
+    expect(blockedStop(r, '123')!.split('\n')[0]).toBe('<!-- zforge:blocked 55 label 123 -->');
     expect(blockedStop(r, '456')!.split('\n')[0]).not.toBe(blockedStop(r, '123')!.split('\n')[0]);
     const done = await readRelations(fake({ blockers: [iss(53, 'Three', { state: 'closed', reason: 'not_planned' })] }), 52, iss(50, 'F'), 'o/r');
     expect(blockedStop(done)).toBeNull();
   });
 
-  it('the factory label on an issue with open parts in this repository is refused; all parts closed: an ordinary ticket', async () => {
+  it('zforge label on an issue with open parts in this repository is refused; all parts closed: an ordinary ticket', async () => {
     const parent = await readRelations(fake({ own: [iss(60, 'a'), iss(61, 'b', { state: 'closed' }), iss(62, 'c', { sameRepo: false })], parts: null }), 59, null, 'o/r');
-    expect(partsStop(parent)).toContain('this ticket has 1 open sub-issue: it is a feature split into parts. Label the parts with factory');
+    expect(partsStop(parent)).toContain('this ticket has 1 open sub-issue: it is a feature split into parts. Label the parts with zforge');
     const closed = await readRelations(fake({ own: [iss(61, 'b', { state: 'closed' })], parts: null }), 59, null, 'o/r');
     expect(partsStop(closed)).toBeNull();
   });
@@ -211,7 +211,7 @@ describe('GhCliClient relation reads (gh api graphql)', () => {
 });
 
 describe('the pull request facts block (items 5 and 8)', () => {
-  const config = factoryConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } });
+  const config = zforgeConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } });
   const pr = '# Show sizes\n\n## Why\nW\n\n## What changed\nC #5 @x\n\n## How verified\nV\n\n## Risk and rollback\nR\n';
   it('relation lines stay links after Closes; the base line; the 400-line warning says split into sub-issues', () => {
     const relations: Relations = {

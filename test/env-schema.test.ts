@@ -1,20 +1,20 @@
 import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
-import { factoryConfigSchema } from '../src/config/schema.js';
+import { zforgeConfigSchema } from '../src/config/schema.js';
 import { envVarName, RESERVED_RESOURCE_NAMES } from '../src/env/names.js';
 
 const D = `sha256:${'a'.repeat(64)}`;
 const base = { client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
-const parse = (environments: unknown) => factoryConfigSchema.safeParse({ ...base, environments });
+const parse = (environments: unknown) => zforgeConfigSchema.safeParse({ ...base, environments });
 const messages = (r: ReturnType<typeof parse>) => (r.success ? [] : r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`));
 
-describe('environments in factory.yaml', () => {
+describe('environments in zforge.yaml', () => {
   it('accepts a local container resource', () => {
     const r = parse({ resources: { db: { local: { pack: 'container@1', image: `postgres:16.4@${D}`, port: 5432, env: { POSTGRES_PASSWORD: 'postgres' } } } } });
     expect(r.success).toBe(true);
   });
   it('a config without environments has no environments key', () => {
-    expect('environments' in factoryConfigSchema.parse(base)).toBe(false);
+    expect('environments' in zforgeConfigSchema.parse(base)).toBe(false);
   });
   it('refuses a value with an Actions expression, a newline or a control character', () => {
     for (const bad of ['${{ secrets.X }}', 'a\nb', 'a\u0007b']) {
@@ -26,7 +26,7 @@ describe('environments in factory.yaml', () => {
     expect(parse({ resources: { db: { local: { pack: 'container' } } } }).success).toBe(false);
     for (const n of ['ticket', 'state', 'change', 'config']) expect(messages(parse({ resources: { [n]: { local: { pack: 'container@1' } } } })).join()).toContain('reserved');
   });
-  it('refuses resource and need names whose first - segment is reserved (forwardedEnv drops FACTORY_TICKET_*)', () => {
+  it('refuses resource and need names whose first - segment is reserved (forwardedEnv drops ZFORGE_TICKET_*)', () => {
     for (const n of ['ticket-db', 'status-api', 'env-x']) {
       expect(messages(parse({ resources: { [n]: { local: { pack: 'container@1' } } } })).join(), n).toContain('reserved');
       expect(messages(parse({ profile: 'p', profileSha256: 'a'.repeat(64), needs: { [n]: { type: 'postgres' } } })).join(), n).toContain('reserved');
@@ -40,10 +40,10 @@ describe('environments in factory.yaml', () => {
     }
   });
   it('envVarName upper-cases and turns - into _', () => {
-    expect(envVarName('worker-vm', 'host')).toBe('FACTORY_WORKER_VM_HOST');
+    expect(envVarName('worker-vm', 'host')).toBe('ZFORGE_WORKER_VM_HOST');
   });
-  it('every FACTORY_<A>_<B> variable the factory itself uses starts with a reserved name', () => {
-    const src = execFileSync('grep', ['-rhoE', 'FACTORY_[A-Z0-9]+_[A-Z0-9_]+', 'src', '--include=*.ts', '--include=*.tsx', '--exclude-dir=env'], { encoding: 'utf8' });
+  it('every ZFORGE_<A>_<B> variable zforge itself uses starts with a reserved name', () => {
+    const src = execFileSync('grep', ['-rhoE', 'ZFORGE_[A-Z0-9]+_[A-Z0-9_]+', 'src', '--include=*.ts', '--include=*.tsx', '--exclude-dir=env'], { encoding: 'utf8' });
     const firsts = new Set(src.split('\n').filter(Boolean).map((v) => v.split('_')[1]!.toLowerCase()));
     for (const f of firsts) expect(RESERVED_RESOURCE_NAMES, f).toContain(f);
   });

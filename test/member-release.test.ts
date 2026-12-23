@@ -7,8 +7,8 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { spawnRunner } from '../src/cli/runner.js';
 import type { Runner } from '../src/member/project.js';
-import { FACTORY_REPO, fetchRelease, newestRelease, releasesBetween, runRelease } from '../src/member/release.js';
-import { FACTORY_VERSION } from '../src/version.js';
+import { ZFORGE_REPO, fetchRelease, newestRelease, releasesBetween, runRelease } from '../src/member/release.js';
+import { ZFORGE_VERSION } from '../src/version.js';
 import { buildCli, buildMember } from '../scripts/bundle.mjs';
 
 let root: string;
@@ -18,7 +18,7 @@ const before = { ...process.env };
 
 beforeAll(async () => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'member-release-')));
-  member = join(root, 'factory-member.mjs');
+  member = join(root, 'zforge-member.mjs');
   await buildMember(member);
 }, 120_000);
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -29,7 +29,7 @@ afterEach(() => {
 });
 
 /** Versions newer than this one, so that a new version never breaks these tests. */
-const [major, minor] = FACTORY_VERSION.split('.').map(Number) as [number, number];
+const [major, minor] = ZFORGE_VERSION.split('.').map(Number) as [number, number];
 const NEWER = `${major}.${minor + 1}.0`;
 const NEWER_RE = NEWER.replaceAll('.', '\\.');
 const OTHER = `${major}.${minor + 2}.0`;
@@ -37,7 +37,7 @@ const OTHER = `${major}.${minor + 2}.0`;
 /** A started program that records how it was started and exits 7. */
 const RECORDER = `#!/usr/bin/env node
 import { writeFileSync } from 'node:fs';
-writeFileSync(process.env.RECORD, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), handedOver: process.env.FACTORY_HANDED_OVER ?? null }));
+writeFileSync(process.env.RECORD, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), handedOver: process.env.ZFORGE_HANDED_OVER ?? null }));
 process.exitCode = 7;
 `;
 
@@ -94,7 +94,7 @@ if (url.startsWith('repos/o/r')) {
   return answer({ encoding: 'base64', content: Buffer.from(files[file]).toString('base64') });
 }
 const releases = fs.existsSync(path.join(dir, 'releases')) ? fs.readdirSync(path.join(dir, 'releases')) : [];
-if (url === 'repos/${'iAveshh/adaptive-software-factory'}') return mode.noAccess ? missing() : answer({ default_branch: 'main' });
+if (url === 'repos/${'iAveshh/zenith-forge'}') return mode.noAccess ? missing() : answer({ default_branch: 'main' });
 if (mode.noAccess) return missing();
 if (url.includes('/releases?')) { const page = Number(/&page=(\\d+)/.exec(url)?.[1] ?? 1); return answer((mode.list ?? []).slice((page - 1) * 100, page * 100)); }
 const m = /releases\\/tags\\/(.+)$/.exec(url);
@@ -123,7 +123,7 @@ function scene(): Scene {
   chmodSync(join(bin, 'gh'), 0o755);
   const record = join(dir, 'record');
   Object.assign(process.env, { PATH: `${bin}:${before['PATH']}`, TMPDIR: temp, RECORD: record, NODE_DISABLE_COMPILE_CACHE: '1' });
-  delete process.env['FACTORY_HANDED_OVER'];
+  delete process.env['ZFORGE_HANDED_OVER'];
   return {
     dir, temp, record,
     mode: (o) => writeFileSync(join(dir, 'mode.json'), JSON.stringify(o)),
@@ -132,22 +132,22 @@ function scene(): Scene {
     release: (version, tarball, sum) => {
       const at = join(dir, 'releases', `v${version}`);
       mkdirSync(at, { recursive: true });
-      const name = `factory-${version}.tgz`;
+      const name = `zenith-forge-${version}.tgz`;
       writeFileSync(join(at, name), tarball);
       if (sum !== null) writeFileSync(join(at, `${name}.sha256`), sum ?? `${createHash('sha256').update(tarball).digest('hex')}  ${name}\n`);
     },
   };
 }
 
-/** A package file made by `npm pack`, whose `factory` is `program`. */
+/** A package file made by `npm pack`, whose `zforge` is `program`. */
 function pack(version: string, program = RECORDER): Buffer {
   const dir = mkdtempSync(join(root, 'p-'));
   mkdirSync(join(dir, 'dist'));
-  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'adaptive-software-factory', version, type: 'module', files: ['dist'], bin: { factory: 'dist/factory-member.mjs' } }));
-  writeFileSync(join(dir, 'dist', 'factory-member.mjs'), program);
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'zenith-forge', version, type: 'module', files: ['dist'], bin: { zforge: 'dist/zforge-member.mjs' } }));
+  writeFileSync(join(dir, 'dist', 'zforge-member.mjs'), program);
   const r = spawnSync('npm', ['pack', '--ignore-scripts', '--pack-destination', dir], { cwd: dir, encoding: 'utf8' });
   if (r.status !== 0) throw new Error(r.stderr);
-  return readFileSync(join(dir, `adaptive-software-factory-${version}.tgz`));
+  return readFileSync(join(dir, `zenith-forge-${version}.tgz`));
 }
 
 /** A tar file with one entry per name, written by hand: npm and tar will not make these. */
@@ -196,30 +196,30 @@ describe('runRelease', () => {
     const w = watched();
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     const cwd = realpathSync(mkdtempSync(join(s.dir, 'cwd-')));
-    const argv = ['update', '--repo', 'o/r', '--replace', '.factory/prelude.sh', '--owner', '@a', '--allow-older', '--yes', '--dry-run'];
+    const argv = ['update', '--repo', 'o/r', '--replace', '.zforge/prelude.sh', '--owner', '@a', '--allow-older', '--yes', '--dry-run'];
     expect(await runRelease(NEWER, argv, cwd, w.run)).toBe(7);
     expect(JSON.parse(readFileSync(s.record, 'utf8'))).toEqual({ argv, cwd, handedOver: '1' });
     expect(readdirSync(s.temp)).toEqual([]);
     expect(w.modes).toEqual([0o700]);
     const verify = s.calls().find((c) => c[0] === 'attestation' && c[2] !== '--help')!;
     expect(verify.slice(0, 2)).toEqual(['attestation', 'verify']);
-    expect(verify[2]).toMatch(new RegExp(`/factory-${NEWER_RE}\\.tgz$`));
+    expect(verify[2]).toMatch(new RegExp(`/zenith-forge-${NEWER_RE}\\.tgz$`));
     expect(verify.slice(3)).toEqual([
-      '--repo', FACTORY_REPO,
-      '--signer-workflow', `${FACTORY_REPO}/.github/workflows/release.yml`,
+      '--repo', ZFORGE_REPO,
+      '--signer-workflow', `${ZFORGE_REPO}/.github/workflows/release.yml`,
       '--source-ref', `refs/tags/v${NEWER}`,
       '--deny-self-hosted-runners',
     ]);
     const download = s.calls().find((c) => c[0] === 'release')!;
-    expect(download.slice(0, 7)).toEqual(['release', 'download', `v${NEWER}`, '--repo', FACTORY_REPO, '--pattern', `factory-${NEWER}.tgz`]);
-    expect(download.slice(7, 10)).toEqual(['--pattern', `factory-${NEWER}.tgz.sha256`, '--dir']);
+    expect(download.slice(0, 7)).toEqual(['release', 'download', `v${NEWER}`, '--repo', ZFORGE_REPO, '--pattern', `zenith-forge-${NEWER}.tgz`]);
+    expect(download.slice(7, 10)).toEqual(['--pattern', `zenith-forge-${NEWER}.tgz.sha256`, '--dir']);
   });
 
   it('a program that was started for this never does it again', async () => {
     const s = scene();
-    process.env['FACTORY_HANDED_OVER'] = '1';
+    process.env['ZFORGE_HANDED_OVER'] = '1';
     const w = watched();
-    await expect(runRelease(NEWER, [], s.dir, w.run)).rejects.toThrow(new RegExp(`^this is factory ${FACTORY_VERSION}, and FACTORY_HANDED_OVER=1 says it was already started to do this for factory ${NEWER_RE}, which it is not: npm install -g \\S+/v${NEWER_RE}/factory-${NEWER_RE}\\.tgz, then run this again \\(if you set FACTORY_HANDED_OVER yourself, unset it\\)$`));
+    await expect(runRelease(NEWER, [], s.dir, w.run)).rejects.toThrow(new RegExp(`^this is zforge ${ZFORGE_VERSION}, and ZFORGE_HANDED_OVER=1 says it was already started to do this for zforge ${NEWER_RE}, which it is not: npm install -g \\S+/v${NEWER_RE}/zenith-forge-${NEWER_RE}\\.tgz, then run this again \\(if you set ZFORGE_HANDED_OVER yourself, unset it\\)$`));
     expect(w.calls).toEqual([]);
   });
 });
@@ -239,7 +239,7 @@ describe('fetchRelease', () => {
     s.release(NEWER, pack(NEWER));
     const r = await fetchRelease(NEWER, spawnRunner);
     expect(r.entry.startsWith(s.temp)).toBe(true);
-    expect(r.entry).toMatch(/\/package\/dist\/factory-member\.mjs$/);
+    expect(r.entry).toMatch(/\/package\/dist\/zforge-member\.mjs$/);
     expect(readFileSync(r.entry, 'utf8')).toBe(RECORDER);
     expect(statSync(join(s.temp, readdirSync(s.temp)[0]!)).mode & 0o777).toBe(0o700);
     r.remove();
@@ -256,21 +256,21 @@ describe('fetchRelease', () => {
   });
 
   const good = (): Buffer => pack(NEWER);
-  const sum = (hash: string, name = `factory-${NEWER}.tgz`): string => `${hash}  ${name}\n`;
+  const sum = (hash: string, name = `zenith-forge-${NEWER}.tgz`): string => `${hash}  ${name}\n`;
   it.each([
-    ['the sha256 differs', (s: Scene) => s.release(NEWER, good(), sum('0'.repeat(64))), new RegExp(`^factory-${NEWER_RE}\\.tgz does not have the sha256 of release v${NEWER_RE}, so nothing of it was run$`)],
+    ['the sha256 differs', (s: Scene) => s.release(NEWER, good(), sum('0'.repeat(64))), new RegExp(`^zenith-forge-${NEWER_RE}\\.tgz does not have the sha256 of release v${NEWER_RE}, so nothing of it was run$`)],
     ['the sha256 file names another file', (s: Scene) => { const t = good(); s.release(NEWER, t, sum(createHash('sha256').update(t).digest('hex'), 'other.tgz')); }, /does not have the sha256/],
     ['the sha256 file has a second line', (s: Scene) => { const t = good(); const hash = createHash('sha256').update(t).digest('hex'); s.release(NEWER, t, sum(hash) + sum('0'.repeat(64))); }, /does not have the sha256/],
-    ['the sha256 file is missing', (s: Scene) => s.release(NEWER, good(), null), new RegExp(`^release v${NEWER_RE} has no file factory-${NEWER_RE}\\.tgz\\.sha256, so nothing of it was run$`)],
-    ['the package file is missing', (s: Scene) => { s.release(NEWER, good()); rmSync(join(s.dir, `releases/v${NEWER}/factory-${NEWER}.tgz`)); }, new RegExp(`^release v${NEWER_RE} has no file factory-${NEWER_RE}\\.tgz, so`)],
-    ['the attestation fails', (s: Scene) => { s.release(NEWER, good()); s.mode({ badAttestation: true }); }, new RegExp(`^gh could not confirm that the release workflow of iAveshh/adaptive-software-factory built factory-${NEWER_RE}\\.tgz, so nothing of it was run$`)],
+    ['the sha256 file is missing', (s: Scene) => s.release(NEWER, good(), null), new RegExp(`^release v${NEWER_RE} has no file zenith-forge-${NEWER_RE}\\.tgz\\.sha256, so nothing of it was run$`)],
+    ['the package file is missing', (s: Scene) => { s.release(NEWER, good()); rmSync(join(s.dir, `releases/v${NEWER}/zenith-forge-${NEWER}.tgz`)); }, new RegExp(`^release v${NEWER_RE} has no file zenith-forge-${NEWER_RE}\\.tgz, so`)],
+    ['the attestation fails', (s: Scene) => { s.release(NEWER, good()); s.mode({ badAttestation: true }); }, new RegExp(`^gh could not confirm that the release workflow of iAveshh/zenith-forge built zenith-forge-${NEWER_RE}\\.tgz, so nothing of it was run$`)],
     ['this gh has no attestation command', (s: Scene) => { s.release(NEWER, good()); s.mode({ noAttestation: true }); }, /^your gh cannot check where a release comes from, so nothing was downloaded: update gh: https:\/\/cli\.github\.com$/],
     ['this gh has not the flags', (s: Scene) => { s.release(NEWER, good()); s.mode({ oldFlags: true }); }, /update gh: https:\/\/cli\.github\.com$/],
-    ['the release does not exist', (s: Scene) => s.release('1.2.0', good()), new RegExp(`^there is no release v${NEWER_RE} of iAveshh/adaptive-software-factory$`)],
-    ['the login has no access', (s: Scene) => { s.release(NEWER, good()); s.mode({ noAccess: true }); }, /^your login cannot read iAveshh\/adaptive-software-factory, where the releases are: ask for access to it$/],
-    ['there is no network', (s: Scene) => s.mode({ offline: true }), /^could not read iAveshh\/adaptive-software-factory with gh: no answer from GitHub, check your network$/],
-    ['the download fails', (s: Scene) => { s.release(NEWER, good()); s.mode({ noDownload: true }); }, new RegExp(`^could not download release v${NEWER_RE} of iAveshh/adaptive-software-factory: check your network and run this again$`)],
-    ['gh is not installed', (_s: Scene) => { process.env['FACTORY_GH'] = '/nowhere/gh'; }, /^the GitHub command line \(gh\) is not installed: https:\/\/cli\.github\.com$/],
+    ['the release does not exist', (s: Scene) => s.release('1.2.0', good()), new RegExp(`^there is no release v${NEWER_RE} of iAveshh/zenith-forge$`)],
+    ['the login has no access', (s: Scene) => { s.release(NEWER, good()); s.mode({ noAccess: true }); }, /^your login cannot read iAveshh\/zenith-forge, where the releases are: ask for access to it$/],
+    ['there is no network', (s: Scene) => s.mode({ offline: true }), /^could not read iAveshh\/zenith-forge with gh: no answer from GitHub, check your network$/],
+    ['the download fails', (s: Scene) => { s.release(NEWER, good()); s.mode({ noDownload: true }); }, new RegExp(`^could not download release v${NEWER_RE} of iAveshh/zenith-forge: check your network and run this again$`)],
+    ['gh is not installed', (_s: Scene) => { process.env['ZFORGE_GH'] = '/nowhere/gh'; }, /^the GitHub command line \(gh\) is not installed: https:\/\/cli\.github\.com$/],
   ] as const)('refuses when %s', async (_name, set, message) => {
     const s = scene();
     set(s);
@@ -281,7 +281,7 @@ describe('fetchRelease', () => {
     const s = scene();
     s.release(NEWER, pack(OTHER));
     const w = watched();
-    await expect(fetchRelease(NEWER, w.run)).rejects.toThrow(new RegExp(`^factory-${NEWER_RE}\\.tgz does not hold factory ${NEWER_RE}, so nothing of it was run$`));
+    await expect(fetchRelease(NEWER, w.run)).rejects.toThrow(new RegExp(`^zenith-forge-${NEWER_RE}\\.tgz does not hold zforge ${NEWER_RE}, so nothing of it was run$`));
     expect(existsSync(s.record)).toBe(false);
     expect(readdirSync(s.temp)).toEqual([]);
   });
@@ -301,7 +301,7 @@ describe('fetchRelease', () => {
   ])('refuses, before unpacking, %s', async (_name, entries) => {
     const s = scene();
     s.release(NEWER, crafted(entries));
-    await refused(s, NEWER, new RegExp(`^factory-${NEWER_RE}\\.tgz holds a file that could be written outside its folder, so nothing of it was run$`));
+    await refused(s, NEWER, new RegExp(`^zenith-forge-${NEWER_RE}\\.tgz holds a file that could be written outside its folder, so nothing of it was run$`));
   });
 
   it.each([
@@ -311,7 +311,7 @@ describe('fetchRelease', () => {
   ])('refuses %s, and says that the name may be too long', async (_name, entry) => {
     const s = scene();
     s.release(NEWER, crafted([entry]));
-    await refused(s, NEWER, new RegExp(`^factory-${NEWER_RE}\\.tgz holds a file name that is too long or not plain ASCII, which is not unpacked here, so nothing of it was run$`));
+    await refused(s, NEWER, new RegExp(`^zenith-forge-${NEWER_RE}\\.tgz holds a file name that is too long or not plain ASCII, which is not unpacked here, so nothing of it was run$`));
   });
 
   /** `crafted` with one change in the first header; its checksum is made again unless the change is to it. */
@@ -332,17 +332,17 @@ describe('fetchRelease', () => {
   ])('refuses a file with %s', async (_name, file) => {
     const s = scene();
     s.release(NEWER, file);
-    await refused(s, NEWER, new RegExp(`^factory-${NEWER_RE}\\.tgz could not be unpacked, so nothing of it was run$`));
+    await refused(s, NEWER, new RegExp(`^zenith-forge-${NEWER_RE}\\.tgz could not be unpacked, so nothing of it was run$`));
   });
 
   it('refuses a file that is no package', async () => {
     const s = scene();
     s.release(NEWER, Buffer.from('not a tar file'));
-    await refused(s, NEWER, new RegExp(`^factory-${NEWER_RE}\\.tgz could not be unpacked, so nothing of it was run$`));
+    await refused(s, NEWER, new RegExp(`^zenith-forge-${NEWER_RE}\\.tgz could not be unpacked, so nothing of it was run$`));
   });
 
-  const manifestEntry = { name: 'package/package.json', text: JSON.stringify({ name: 'adaptive-software-factory', version: NEWER }) };
-  const programEntry = { name: 'factory-member.mjs', prefix: 'package/dist', text: RECORDER };
+  const manifestEntry = { name: 'package/package.json', text: JSON.stringify({ name: 'zenith-forge', version: NEWER }) };
+  const programEntry = { name: 'zforge-member.mjs', prefix: 'package/dist', text: RECORDER };
 
   it.each([
     ['no tar inside', gzipSync(Buffer.from('not a tar file'))],
@@ -351,14 +351,14 @@ describe('fetchRelease', () => {
   ])('refuses a file with %s', async (_name, file) => {
     const s = scene();
     s.release(NEWER, file);
-    await expect(fetchRelease(NEWER, spawnRunner)).rejects.toThrow(new RegExp(`^factory-${NEWER_RE}\\.tgz could not be unpacked, so nothing of it was run$`));
+    await expect(fetchRelease(NEWER, spawnRunner)).rejects.toThrow(new RegExp(`^zenith-forge-${NEWER_RE}\\.tgz could not be unpacked, so nothing of it was run$`));
     expect(readdirSync(s.temp)).toEqual([]);
   });
 
   it('refuses a file that unpacks to more than 100 MB', async () => {
     const s = scene();
     s.release(NEWER, gzipSync(Buffer.alloc(101 * 1024 * 1024)));
-    await refused(s, NEWER, new RegExp(`^factory-${NEWER_RE}\\.tgz unpacks to more than 100 MB, so nothing of it was run$`));
+    await refused(s, NEWER, new RegExp(`^zenith-forge-${NEWER_RE}\\.tgz unpacks to more than 100 MB, so nothing of it was run$`));
   }, 30_000);
 
   it('refuses a header that starts with NUL after the package, which is not the end of the file', async () => {
@@ -367,7 +367,7 @@ describe('fetchRelease', () => {
     // The third entry's header: the one that names package/x.
     tar[tar.indexOf('package/x\0')] = 0;
     s.release(NEWER, gzipSync(tar));
-    await refused(s, NEWER, new RegExp(`^factory-${NEWER_RE}\\.tgz could not be unpacked, so nothing of it was run$`));
+    await refused(s, NEWER, new RegExp(`^zenith-forge-${NEWER_RE}\\.tgz could not be unpacked, so nothing of it was run$`));
   });
 
   it('takes folder entries and names with a ustar prefix', async () => {
@@ -380,15 +380,15 @@ describe('fetchRelease', () => {
 
   it('refuses a package whose program is a folder', async () => {
     const s = scene();
-    s.release(NEWER, crafted([manifestEntry, { name: 'package/dist/factory-member.mjs/', type: '5' }]));
-    await expect(fetchRelease(NEWER, spawnRunner)).rejects.toThrow(new RegExp(`does not hold factory ${NEWER_RE}, so nothing of it was run$`));
+    s.release(NEWER, crafted([manifestEntry, { name: 'package/dist/zforge-member.mjs/', type: '5' }]));
+    await expect(fetchRelease(NEWER, spawnRunner)).rejects.toThrow(new RegExp(`does not hold zforge ${NEWER_RE}, so nothing of it was run$`));
     expect(readdirSync(s.temp)).toEqual([]);
   });
 
   it('refuses a package of another name', async () => {
     const s = scene();
     s.release(NEWER, crafted([{ ...manifestEntry, text: JSON.stringify({ name: 'other', version: NEWER }) }, programEntry]));
-    await expect(fetchRelease(NEWER, spawnRunner)).rejects.toThrow(new RegExp(`does not hold factory ${NEWER_RE}, so nothing of it was run$`));
+    await expect(fetchRelease(NEWER, spawnRunner)).rejects.toThrow(new RegExp(`does not hold zforge ${NEWER_RE}, so nothing of it was run$`));
   });
 
   it('unpacks the bytes that were checked, whatever happens to the file afterwards', async () => {
@@ -417,13 +417,13 @@ describe('the package of this repository', () => {
     const s = scene();
     const dir = mkdtempSync(join(root, 'real-'));
     for (const name of ['package.json', 'README.md', 'third-party.json', 'core']) cpSync(name, join(dir, name), { recursive: true });
-    await buildCli(join(dir, 'dist/factory.mjs'));
-    await buildMember(join(dir, 'dist/factory-member.mjs'));
+    await buildCli(join(dir, 'dist/zforge.mjs'));
+    await buildMember(join(dir, 'dist/zforge-member.mjs'));
     const r = spawnSync('npm', ['pack', '--ignore-scripts', '--pack-destination', dir], { cwd: dir, encoding: 'utf8' });
     expect(r.status, r.stderr).toBe(0);
-    s.release(FACTORY_VERSION, readFileSync(join(dir, `adaptive-software-factory-${FACTORY_VERSION}.tgz`)));
+    s.release(ZFORGE_VERSION, readFileSync(join(dir, `zenith-forge-${ZFORGE_VERSION}.tgz`)));
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
-    expect(await runRelease(FACTORY_VERSION, ['--version'], s.dir, spawnRunner)).toBe(0);
+    expect(await runRelease(ZFORGE_VERSION, ['--version'], s.dir, spawnRunner)).toBe(0);
     expect(readdirSync(s.temp)).toEqual([]);
   }, 60_000);
 });
@@ -436,7 +436,7 @@ describe('the list of releases', () => {
     const s = scene();
     s.mode({ list: LIST });
     expect(await newestRelease(spawnRunner)).toEqual({ version: '1.10.0', notes: 'notes of v1.10.0' });
-    expect(s.calls()).toEqual([['api', `repos/${FACTORY_REPO}/releases?per_page=100`]]);
+    expect(s.calls()).toEqual([['api', `repos/${ZFORGE_REPO}/releases?per_page=100`]]);
   });
 
   it('releasesBetween gives those above from up to to, newest first', async () => {
@@ -450,29 +450,29 @@ describe('the list of releases', () => {
     const s = scene();
     s.mode({ list: [...Array.from({ length: 100 }, (_, i) => listed(`v1.2.${i}`)), listed('v1.6.0')] });
     expect((await newestRelease(spawnRunner)).version).toBe('1.6.0');
-    expect(s.calls().map((c) => c[1])).toEqual([`repos/${FACTORY_REPO}/releases?per_page=100`, `repos/${FACTORY_REPO}/releases?per_page=100&page=2`]);
+    expect(s.calls().map((c) => c[1])).toEqual([`repos/${ZFORGE_REPO}/releases?per_page=100`, `repos/${ZFORGE_REPO}/releases?per_page=100&page=2`]);
     expect(await releasesBetween('1.2.98', '1.6.0', spawnRunner)).toHaveLength(2);
   });
 
   it('says so when there is none, or the login cannot read them', async () => {
     const s = scene();
-    await expect(newestRelease(spawnRunner)).rejects.toThrow(/^iAveshh\/adaptive-software-factory has no release yet$/);
+    await expect(newestRelease(spawnRunner)).rejects.toThrow(/^iAveshh\/zenith-forge has no release yet$/);
     s.mode({ noAccess: true });
-    await expect(newestRelease(spawnRunner)).rejects.toThrow(/^your login cannot read iAveshh\/adaptive-software-factory, where the releases are: ask for access to it$/);
+    await expect(newestRelease(spawnRunner)).rejects.toThrow(/^your login cannot read iAveshh\/zenith-forge, where the releases are: ask for access to it$/);
   });
 });
 
-/** A project on `o/r` whose factory is `version`, and a checkout of it. */
+/** A project on `o/r` whose zforge is `version`, and a checkout of it. */
 function project(s: Scene, version: string): string {
-  writeFileSync(join(s.dir, 'project.json'), JSON.stringify({ 'factory.yaml': 'model: x\n', '.factory/MANIFEST.json': JSON.stringify({ factoryVersion: version, cliSha256: 'f'.repeat(64), files: {} }) }));
+  writeFileSync(join(s.dir, 'project.json'), JSON.stringify({ 'zforge.yaml': 'model: x\n', '.zforge/MANIFEST.json': JSON.stringify({ zforgeVersion: version, cliSha256: 'f'.repeat(64), files: {} }) }));
   const work = join(s.dir, 'work');
   mkdirSync(join(work, 'sub'), { recursive: true });
   for (const args of [['init', '-q'], ['remote', 'add', 'origin', 'https://github.com/o/r.git']]) spawnSync('git', ['-C', work, ...args]);
   return join(work, 'sub');
 }
-const settings = ['settings', 'set', 'model', 'claude-sonnet-5-6', '--dry-run', '--replace', '.factory/prelude.sh', '--repo', 'o/r'];
+const settings = ['settings', 'set', 'model', 'claude-sonnet-5-6', '--dry-run', '--replace', '.zforge/prelude.sh', '--repo', 'o/r'];
 
-describe('factory settings set in a project of a newer version', () => {
+describe('zforge settings set in a project of a newer version', () => {
   const start = (s: Scene, cwd: string): { code: number | null; out: string; err: string } => {
     const r = spawnSync(process.execPath, [member, ...settings], { cwd, encoding: 'utf8', env: process.env, timeout: 20_000 });
     return { code: r.status, out: r.stdout, err: r.stderr };
@@ -482,7 +482,7 @@ describe('factory settings set in a project of a newer version', () => {
     const s = scene();
     const cwd = project(s, NEWER);
     s.release(NEWER, pack(NEWER));
-    expect(start(s, cwd)).toEqual({ code: 7, out: '', err: `getting factory ${NEWER}: it is checked, then it runs this command\n` });
+    expect(start(s, cwd)).toEqual({ code: 7, out: '', err: `getting zforge ${NEWER}: it is checked, then it runs this command\n` });
     expect(JSON.parse(readFileSync(s.record, 'utf8'))).toEqual({ argv: settings, cwd, handedOver: '1' });
     expect(readdirSync(s.temp)).toEqual([]);
   });
@@ -495,8 +495,8 @@ describe('factory settings set in a project of a newer version', () => {
     const r = start(s, cwd);
     expect(r.code).toBe(1);
     expect(r.err.split('\n')).toEqual([
-      `getting factory ${NEWER}: it is checked, then it runs this command`,
-      expect.stringMatching(new RegExp(`^this is factory ${FACTORY_VERSION}, and FACTORY_HANDED_OVER=1 says it was already started to do this for factory ${NEWER_RE}, which it is not: npm install -g `)),
+      `getting zforge ${NEWER}: it is checked, then it runs this command`,
+      expect.stringMatching(new RegExp(`^this is zforge ${ZFORGE_VERSION}, and ZFORGE_HANDED_OVER=1 says it was already started to do this for zforge ${NEWER_RE}, which it is not: npm install -g `)),
       '',
     ]);
     expect(s.calls().filter((c) => c[0] === 'release')).toHaveLength(1);
@@ -597,7 +597,7 @@ describe('the programs and the host of a hand-over', () => {
     expect([...new Set(s.hosts())]).toEqual(['github.com']);
   });
 
-  it('factory run keeps the host of the member', () => {
+  it('zforge run keeps the host of the member', () => {
     const s = scene();
     const cwd = project(s, NEWER);
     run(cwd, ['run', '--repo', 'o/r'], { GH_HOST: 'ghe.example.com' });

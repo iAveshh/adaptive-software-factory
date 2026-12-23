@@ -53,8 +53,8 @@ describe('a builder reply closes its low (CLI)', () => {
 
   beforeEach(async () => {
     base = mkdtempSync(join(tmpdir(), 'review-lows-'));
-    ev = join(base, 'factory-evidence');
-    cfg = join(base, 'factory.yaml');
+    ev = join(base, 'zforge-evidence');
+    cfg = join(base, 'zforge.yaml');
     writeFileSync(cfg, 'client: c\nharness: claude-code\nstack: { language: ts, testCommand: npm test }\ncodeHost: { kind: github, defaultBranch: main }\ndeploy: { adapter: command, command: echo, environment: staging }\naiReview: { enabled: true }\n');
     vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
@@ -94,7 +94,7 @@ describe('a builder reply closes its low (CLI)', () => {
     expect(read().findings[0]!.closedBy).toBe('reply');
     expect(g.posted[0]).toContain('finding `l1` is already closed.');
   });
-  it('review replies records no reply for a factory-computed id, and one already in the replies record closes nothing (A4)', async () => {
+  it('review replies records no reply for a zforge-computed id, and one already in the replies record closes nothing (A4)', async () => {
     write(rec({ findings: [low({ id: 'e2e-none-ran', title: 'No end-to-end check ran' }), low()] }));
     expect(await main(['review', 'replies', ...common(), '--from', file('replies.json', { 'e2e-none-ran': 'not needed here', l1: 'tmp is the name the spec uses' })])).toBe(0);
     expect(Object.keys(JSON.parse(readFileSync(path('ai-review-replies.json'), 'utf8')) as Replies)).toEqual(['l1']);

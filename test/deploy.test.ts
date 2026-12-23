@@ -46,8 +46,8 @@ describe('CommandDeployAdapter', () => {
     expect(r.command).not.toContain(tok);
   });
 
-  it('passes FACTORY_ENVIRONMENT', async () => {
-    const r = await mk(`node -e "console.log('env=' + process.env.FACTORY_ENVIRONMENT)"`).deploy({ environment: 'prod-x', cwd: cwd() });
+  it('passes ZFORGE_ENVIRONMENT', async () => {
+    const r = await mk(`node -e "console.log('env=' + process.env.ZFORGE_ENVIRONMENT)"`).deploy({ environment: 'prod-x', cwd: cwd() });
     expect(r.output).toContain('env=prod-x');
   });
 
@@ -171,7 +171,7 @@ describe('CommandDeployAdapter', () => {
     expect(r.output.length).toBeLessThanOrEqual(65536);
   });
 
-  it("the deploy command does not inherit the factory's locked-down settings or git locations", async () => {
+  it("the deploy command does not inherit zforge's locked-down settings or git locations", async () => {
     // Seen on GitHub: XDG_CONFIG_HOME=/nonexistent reached wrangler, which failed to create its folder.
     const set = { XDG_CONFIG_HOME: '/nonexistent', GIT_DIR: '/trusted/gitdir', GIT_COMMON_DIR: '/trusted/gitdir', GIT_WORK_TREE: '/trusted/tree' };
     const before = Object.fromEntries(Object.keys(set).map((k) => [k, process.env[k]]));

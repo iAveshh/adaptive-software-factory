@@ -7,7 +7,7 @@ import { GOOD_PR, GOOD_SPEC, jiraSpec } from './helpers/docs.js';
 import { withoutAiOff } from './helpers/fresh-fixture.js';
 
 const CLI = resolve('src/cli.ts');
-const FIXTURE = resolve('test/fixtures/factory.valid.yaml');
+const FIXTURE = resolve('test/fixtures/zforge.valid.yaml');
 const OK_RUN = 'ok-run.json';
 const ERR_RUN = 'err-run.json';
 let dir: string;
@@ -24,13 +24,13 @@ const git = (...a: string[]) => {
   return r.stdout.trim();
 };
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'factory-facts-'));
-  copyFileSync(FIXTURE, join(dir, 'factory.yaml'));
+  dir = mkdtempSync(join(tmpdir(), 'zforge-facts-'));
+  copyFileSync(FIXTURE, join(dir, 'zforge.yaml'));
   copyFileSync(resolve('test/fixtures/claude-run.json'), join(dir, OK_RUN));
   copyFileSync(resolve('test/fixtures/claude-run-real-error.json'), join(dir, ERR_RUN));
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
-const ev = (id: string, f: string) => join(dir, 'factory-evidence', id, f);
+const ev = (id: string, f: string) => join(dir, 'zforge-evidence', id, f);
 const gitInit = () => { git('init', '-q'); git('config', 'user.email', 't@t'); git('config', 'user.name', 't'); };
 const init = (id: string, tier = 'low') => expect(run(['evidence', 'init', '--change', id, '--tier', tier]).code).toBe(0);
 const wr = (id: string, name: string, input = 'content') => expect(run(['evidence', 'write', '--change', id, '--name', name], input).code).toBe(0);
@@ -87,7 +87,7 @@ describe('documentation standard', () => {
   });
   it('Jira configured, spec title without an id: not drafted, problem named', () => {
     gitInit();
-    writeFileSync(join(dir, 'factory.yaml'), readFileSync(join(dir, 'factory.yaml'), 'utf8') + 'jira:\n  projectKey: ABC\n');
+    writeFileSync(join(dir, 'zforge.yaml'), readFileSync(join(dir, 'zforge.yaml'), 'utf8') + 'jira:\n  projectKey: ABC\n');
     init('j');
     const r = run(['evidence', 'write', '--change', 'j', '--name', 'spec.md'], GOOD_SPEC);
     expect(r.code).toBe(1);
@@ -135,7 +135,7 @@ describe('facts', () => {
     init('d'); wr('d', 'spec.md', GOOD_SPEC + 'v1\n');
     git('add', '.'); git('commit', '-q', '-m', 'spec', '--date=2020-01-01T00:00:00Z');
     const f1 = facts('d');
-    expect(f1['specUpdatedAt']).toBe(git('log', '-1', '--format=%cI', '--', 'factory-evidence/d/spec.md'));
+    expect(f1['specUpdatedAt']).toBe(git('log', '-1', '--format=%cI', '--', 'zforge-evidence/d/spec.md'));
     const approval = JSON.stringify([{ gate: 'spec', actor: 'alice', at: new Date(Date.parse(f1['specUpdatedAt'] as string) + 60_000).toISOString() }]);
     const ns = (f: unknown, ap: string) => run(['next-stage', '--tier', 'low', '--facts', JSON.stringify(f), '--approvals', ap]);
     expect(ns(f1, approval).out.trim()).not.toBe('await-spec-approval');
@@ -146,7 +146,7 @@ describe('facts', () => {
     const c = spawnSync('git', ['commit', '-q', '-m', 'spec2'], { cwd: dir, env: { ...process.env, GIT_COMMITTER_DATE: later, GIT_AUTHOR_DATE: later } });
     expect(c.status).toBe(0);
     const f2 = facts('d');
-    expect(f2['specUpdatedAt']).toBe(git('log', '-1', '--format=%cI', '--', 'factory-evidence/d/spec.md'));
+    expect(f2['specUpdatedAt']).toBe(git('log', '-1', '--format=%cI', '--', 'zforge-evidence/d/spec.md'));
     expect(Date.parse(f2['specUpdatedAt'] as string)).toBeGreaterThan(Date.parse(JSON.parse(approval)[0].at));
     expect(ns(f2, approval).out.trim()).toBe('await-spec-approval');
   });
@@ -212,7 +212,7 @@ describe('facts', () => {
     expect(run(['checkpoint', 'record', '--change', 'v', '--id', 'pre-done', '--source', 'reviewer-subagent', '--summary', 's']).code).toBe(0);
     // W3 (M-5): without the workflow's trusted code check, verified is false (fail closed).
     expect(facts('v')['verified']).toBe(false);
-    // The trusted code check: the newest Factory-Verified-Code trailer equals the tip's CODE SIG.
+    // The trusted code check: the newest Zforge-Verified-Code trailer equals the tip's CODE SIG.
     const withCode = (val: string) => run(['facts', '--change', 'v', '--code-verified', val]);
     expect(JSON.parse(withCode('yes').out)['verified']).toBe(true);
     expect(JSON.parse(withCode('no').out)['verified']).toBe(false);
@@ -249,7 +249,7 @@ describe('deploy approval facts', () => {
   };
   // A gh that answers: no reviews, and one workflow revocation comment at `revokedAt`.
   const stubGh = (revokedAt: string) => {
-    const comments = JSON.stringify([[{ body: '<!-- factory:revoke-approvals -->', user: { login: 'github-actions[bot]' }, created_at: revokedAt }]]);
+    const comments = JSON.stringify([[{ body: '<!-- zforge:revoke-approvals -->', user: { login: 'github-actions[bot]' }, created_at: revokedAt }]]);
     writeFileSync(join(dir, 'gh'), `#!/bin/sh\ncase "$2" in */comments) echo '${comments}' ;; *) echo '[[]]' ;; esac\n`, { mode: 0o755 });
     return { PATH: `${dir}:${process.env['PATH']}` };
   };
@@ -286,7 +286,7 @@ describe('next-stage deploy approval mode', () => {
   const ns = (approvals: unknown[], facts: unknown = F) =>
     run(['next-stage', '--tier', 'medium', '--facts', JSON.stringify(facts), '--approvals', JSON.stringify(approvals)]);
   const labelMode = () =>
-    writeFileSync(join(dir, 'factory.yaml'), readFileSync(FIXTURE, 'utf8').replace('  environment: staging', '  environment: staging\n  approval: label'));
+    writeFileSync(join(dir, 'zforge.yaml'), readFileSync(FIXTURE, 'utf8').replace('  environment: staging', '  environment: staging\n  approval: label'));
 
   it('reads the mode from config', () => {
     expect(ns(gates).out.trim()).toBe('deploy');
@@ -306,7 +306,7 @@ describe('ai review facts', () => {
   const OLD = 'b'.repeat(64);
   const SHA = 'c'.repeat(40);
   const AT = '2026-01-03T00:00:00.000Z';
-  const enable = () => writeFileSync(join(dir, 'factory.yaml'), withoutAiOff(readFileSync(FIXTURE, 'utf8')) + 'aiReview:\n  enabled: true\n');
+  const enable = () => writeFileSync(join(dir, 'zforge.yaml'), withoutAiOff(readFileSync(FIXTURE, 'utf8')) + 'aiReview:\n  enabled: true\n');
   type F = { id: string; severity: string; file: string; title: string; body: string; status: string };
   const finding = (id: string, severity: string, status = 'open'): F => ({ id, severity, file: 'src/a.ts', title: `t-${id}`, body: 'b', status });
   const round = (n: number, codeSig: string, open: string[], serious: string[]) =>
@@ -346,7 +346,7 @@ describe('ai review facts', () => {
     return { PATH: `${dir}:${process.env['PATH']}` };
   };
   const PR = ['--pr', '9', '--repo', 'o/r', '--review-commits', SHA];
-  const label = (actor: string, at: string, event = 'labeled') => ({ event, label: { name: 'factory:ai-review-override' }, actor: { login: actor }, created_at: at });
+  const label = (actor: string, at: string, event = 'labeled') => ({ event, label: { name: 'zforge:ai-review-override' }, actor: { login: actor }, created_at: at });
 
   it('off: no aiReview fact, even with a record', () => {
     init('x'); record('x', { green: true });
@@ -492,37 +492,37 @@ describe('ai review facts', () => {
     record('x', { codeSig: OLD, findings: [finding('h1', 'high')], history: [round(1, OLD, ['f'], ['f']), round(2, OLD, ['f'], ['f'])] });
     expect(ai('x', CODE)['aiReview']).toMatchObject({ reviewedCode: false, paused: true });
   });
-  it('resumeRequested: a /factory comment after the record by a person with write access; bots, read-only and older ones are ignored', () => {
+  it('resumeRequested: a /zforge comment after the record by a person with write access; bots, read-only and older ones are ignored', () => {
     enable(); init('x');
     record('x', { findings: [finding('h1', 'high')], history: [round(1, SIG, ['f'], ['f']), round(2, SIG, ['f'], ['f'])] });
-    const c = (login: string, at: string, body = '/factory') => ({ body, user: { login }, created_at: at });
+    const c = (login: string, at: string, body = '/zforge') => ({ body, user: { login }, created_at: at });
     const resume = (comments: unknown[]) => ai('x', [...CODE, ...PR], stubGh([], [], comments))['aiReview']!['resumeRequested'];
     expect(resume([c('alice', '2026-01-04T00:00:00Z')])).toBe(true);
     expect(resume([c('github-actions[bot]', '2026-01-04T00:00:00Z')])).toBe(false);
     expect(resume([c('other[bot]', '2026-01-04T00:00:00Z')])).toBe(false);
     expect(resume([c('nobody', '2026-01-04T00:00:00Z')])).toBe(false);
     expect(resume([c('alice', '2026-01-02T00:00:00Z')])).toBe(false);
-    expect(resume([c('alice', '2026-01-04T00:00:00Z', 'thanks /factory')])).toBe(false);
+    expect(resume([c('alice', '2026-01-04T00:00:00Z', 'thanks /zforge')])).toBe(false);
     expect(ai('x', CODE)['aiReview']!['resumeRequested']).toBe(false);
   });
   it('a resume after a fix that changed nothing must come after that fix (else the pause stands)', () => {
     enable(); init('x');
     record('x', { findings: [finding('h1', 'high')], fixNoop: { codeSig: SIG, at: '2026-01-05T00:00:00Z' } });
-    const c = (at: string) => ({ body: '/factory', user: { login: 'alice' }, created_at: at });
+    const c = (at: string) => ({ body: '/zforge', user: { login: 'alice' }, created_at: at });
     const facts = (comments: unknown[]) => ai('x', [...CODE, ...PR], stubGh([], [], comments))['aiReview']!;
     expect(facts([c('2026-01-04T00:00:00Z')])).toMatchObject({ fixNoop: true, resumeRequested: false });
     expect(facts([c('2026-01-06T00:00:00Z')])).toMatchObject({ fixNoop: true, resumeRequested: true });
   });
-  it('the no-progress pause ignores the rounds before the latest /factory of a person', () => {
+  it('the no-progress pause ignores the rounds before the latest /zforge of a person', () => {
     enable(); init('x');
     const rounds = [round(1, SIG, ['f'], ['f']), round(2, SIG, ['f'], ['f'])];
     record('x', { findings: [finding('h1', 'high')], history: rounds });
-    const c = (login: string, at: string) => ({ body: '/factory', user: { login }, created_at: at });
+    const c = (login: string, at: string) => ({ body: '/zforge', user: { login }, created_at: at });
     const paused = (comments: unknown[]) => ai('x', [...CODE, ...PR], stubGh([], [], comments))['aiReview']!['paused'];
     expect(paused([])).toBe(true);
     // A person's resume after both rounds: the pause starts afresh (the next stage is one more ai-fix).
     expect(paused([c('alice', '2026-01-04T00:00:00Z')])).toBe(false);
-    // A bot's or a read-only login's /factory is no resume.
+    // A bot's or a read-only login's /zforge is no resume.
     expect(paused([c('github-actions[bot]', '2026-01-04T00:00:00Z'), c('nobody', '2026-01-04T00:00:00Z')])).toBe(true);
     // A resume before the rounds changes nothing.
     expect(paused([c('alice', '2025-12-01T00:00:00Z')])).toBe(true);
@@ -590,14 +590,14 @@ describe('cost record', () => {
     writeFileSync(join(dir, 'denied.json'), JSON.stringify({
       type: 'result', subtype: 'success', is_error: false, num_turns: 4, total_cost_usd: 0.01,
       result: 'I stopped.\n::set-env name=X::y\r::error::forged\nkey sk-or-plain-value-123456',
-      permission_denials: [{ tool_name: 'Bash', tool_input: { command: 'node .factory/factory.mjs facts' } }],
+      permission_denials: [{ tool_name: 'Bash', tool_input: { command: 'node .zforge/zforge.mjs facts' } }],
     }));
     vi.stubEnv('ANTHROPIC_AUTH_TOKEN', 'sk-or-plain-value-123456');
     try {
       const r = rec('c1d', 'denied.json');
       expect(r.code, r.err).toBe(0);
       expect(r.err).toContain('agent> turns 4, success');
-      expect(r.err).toContain('agent> denied Bash {"command":"node .factory/factory.mjs facts"}');
+      expect(r.err).toContain('agent> denied Bash {"command":"node .zforge/zforge.mjs facts"}');
       expect(r.err).toContain('agent> I stopped.');
       expect(r.err).not.toContain('sk-or-plain-value-123456');
       for (const line of r.err.split(/[\r\n]+/).filter(Boolean)) expect(line.startsWith('agent> '), line).toBe(true);
@@ -666,7 +666,7 @@ describe('cost record', () => {
   describe('copilot (no cost reporting)', () => {
     const COPILOT_RUN = 'copilot-run.jsonl';
     const useCopilot = () => {
-      writeFileSync(join(dir, 'factory.yaml'), readFileSync(FIXTURE, 'utf8').replace('harness: claude-code', 'harness: copilot\nharnessVersion: 1.2.3'));
+      writeFileSync(join(dir, 'zforge.yaml'), readFileSync(FIXTURE, 'utf8').replace('harness: claude-code', 'harness: copilot\nharnessVersion: 1.2.3'));
       writeFileSync(join(dir, COPILOT_RUN), '{"type":"assistant.message","content":"ok"}\n');
     };
     const raw = (id: string) => readFileSync(ev(id, 'cost.json'), 'utf8');
@@ -704,7 +704,7 @@ describe('cost record', () => {
     });
     it('a copilot config without harnessVersion is a config error (exit 1)', () => {
       init('p5');
-      writeFileSync(join(dir, 'factory.yaml'), readFileSync(FIXTURE, 'utf8').replace('harness: claude-code', 'harness: copilot'));
+      writeFileSync(join(dir, 'zforge.yaml'), readFileSync(FIXTURE, 'utf8').replace('harness: claude-code', 'harness: copilot'));
       const r = rec('p5', OK_RUN);
       expect(r.code).toBe(1);
     });
@@ -726,7 +726,7 @@ describe('cost record', () => {
     const record = (id: string, stage: string, extra: string[] = [], from = OK_RUN) => run(['cost', 'record', '--change', id, '--from', from, '--stage', stage, ...extra]);
     const config = (agent: string, aiReview?: string) => {
       const yaml = readFileSync(FIXTURE, 'utf8').replace(/^harness: claude-code$/m, `agents:\n  - harness: claude-code\n    auth: anthropic-key\n${agent}`);
-      writeFileSync(join(dir, 'factory.yaml'), aiReview === undefined ? yaml : `${withoutAiOff(yaml)}aiReview:\n  enabled: true\n${aiReview}`);
+      writeFileSync(join(dir, 'zforge.yaml'), aiReview === undefined ? yaml : `${withoutAiOff(yaml)}aiReview:\n  enabled: true\n${aiReview}`);
     };
     it('cost record --stage adds the run and its model, and a second run keeps the first', () => {
       init('r1');
@@ -772,7 +772,7 @@ describe('cost record', () => {
       expect(file('r6')).toEqual({ costUsd: 1.0123, runs: [{ stage: 'verify', model: null, costUsd: 0.0123 }] });
     });
     it('a run of a harness without cost reporting is listed with no cost', () => {
-      writeFileSync(join(dir, 'factory.yaml'), readFileSync(FIXTURE, 'utf8').replace('harness: claude-code', 'harness: copilot\nharnessVersion: 1.2.3'));
+      writeFileSync(join(dir, 'zforge.yaml'), readFileSync(FIXTURE, 'utf8').replace('harness: claude-code', 'harness: copilot\nharnessVersion: 1.2.3'));
       writeFileSync(join(dir, 'c.jsonl'), '{"type":"assistant.message","content":"ok"}\n');
       init('r7');
       expect(record('r7', 'build', [], 'c.jsonl').code).toBe(0);

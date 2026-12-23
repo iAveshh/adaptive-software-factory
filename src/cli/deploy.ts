@@ -18,8 +18,8 @@ export async function deployCmd(argv: string[]): Promise<number> {
   });
   if (v['check-only'] === true && v['checked'] === true) throw new UsageError('--check-only and --checked are exclusive');
   // Only the deploy job's trusted step sets this; the agent's allow list never includes `deploy` either.
-  if (process.env['FACTORY_DEPLOY_ALLOWED'] !== '1') {
-    const m = 'deploy refused: FACTORY_DEPLOY_ALLOWED=1 is set only by the trusted deploy step of the deploy job';
+  if (process.env['ZFORGE_DEPLOY_ALLOWED'] !== '1') {
+    const m = 'deploy refused: ZFORGE_DEPLOY_ALLOWED=1 is set only by the trusted deploy step of the deploy job';
     throw new Blocked(m, [m]);
   }
   const commit = v['commit'];

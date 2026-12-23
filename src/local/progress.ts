@@ -1,5 +1,5 @@
 /**
- * The progress file of a local run: `factory run` writes one JSON record per change under the state folder and the
+ * The progress file of a local run: `zforge run` writes one JSON record per change under the state folder and the
  * status server reads them, so the live board can show what a run is doing right now. Records are written atomically
  * and a reader skips anything stale, dead or malformed rather than failing.
  */
@@ -29,7 +29,7 @@ const RUNNING_STALE_MS = 120_000;
 const ENDED_KEEP_MS = 24 * 3600_000;
 
 /**
- * `<state>/factory/runs/<owner>__<repo>`, lower-cased (GitHub slugs are case-insensitive, so `Acme/WebApp` and
+ * `<state>/zforge/runs/<owner>__<repo>`, lower-cased (GitHub slugs are case-insensitive, so `Acme/WebApp` and
  * `acme/webapp` share one folder); the slug must be exactly `owner/name` with no `..` or other separator.
  */
 export function progressDir(repo: string, env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string {
@@ -38,7 +38,7 @@ export function progressDir(repo: string, env: NodeJS.ProcessEnv = process.env, 
     throw new Error(`invalid repository slug: ${JSON.stringify(repo)}`);
   }
   const state = env.XDG_STATE_HOME || join(home, '.local', 'state');
-  return join(state, 'factory', 'runs', parts.join('__').toLowerCase());
+  return join(state, 'zforge', 'runs', parts.join('__').toLowerCase());
 }
 
 // CSI: ESC [ params intermediates final-letter; OSC: ESC ] ... terminated by BEL or ESC \.

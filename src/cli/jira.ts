@@ -1,5 +1,5 @@
 /**
- * `factory jira report` and `factory jira check`: the trusted Jira steps after the agent (jira.tickets on).
+ * `zforge jira report` and `zforge jira check`: the trusted Jira steps after the agent (jira.tickets on).
  *
  * - `jira report --change KEY --repo owner/name --run-id N --job run|deploy --outcome R [--stage S] [--jira-stop delivered] --config path`
  *   (the two jira-report jobs): reconciles the ticket's notices from GitHub state (src/jira/report.ts). It never fails
@@ -89,7 +89,7 @@ export async function jiraCheck(argv: string[], deps: JiraCliDeps = {}): Promise
   }
   const jira = jiraFromEnv(cfg, deps.env ?? process.env, deps.makeJira ?? jiraClient);
   if (jira === null) {
-    process.stderr.write(`::error::${jiraEnvProblem(cfg, deps.env ?? process.env)}: the factory cannot read Jira tickets\n`);
+    process.stderr.write(`::error::${jiraEnvProblem(cfg, deps.env ?? process.env)}: zforge cannot read Jira tickets\n`);
     return 1;
   }
   try {

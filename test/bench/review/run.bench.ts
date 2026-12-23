@@ -116,7 +116,7 @@ describe('review bench pass', () => {
     const cases = selectCases(set.cases, wanted);
     const cells = cellsOf(process.env);
     cellsNeedModel(cells, agent);
-    const factoryCommit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', env: { PATH: TRUSTED_PATH, HOME: tmpdir(), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } }).trim();
+    const zforgeCommit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', env: { PATH: TRUSTED_PATH, HOME: tmpdir(), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } }).trim();
 
     // On a pull_request run HEAD is the merge commit; the workflow passes the PR head SHA (a 40-hex string, else ignored).
     const headText = (process.env['REVIEW_BENCH_HEAD_SHA'] ?? '').trim();
@@ -207,7 +207,7 @@ describe('review bench pass', () => {
             const root = neutralRoot();
             try {
               const run = runCase({ c, appDir: set.appDir, cell, root, cli: bundle, agentDir, nodeBin, env: agentEnv(shareUsd), agentUser: iso.account, agentUserDedicated: iso.dedicated, ...(sweepFolders === undefined ? {} : { sweepFolders }) });
-              const t = reviewTrialJson({ c, trial, cell, setVersion: set.version, setSha256: set.sha256, factoryCommit, ...(prHeadSha === undefined ? {} : { prHeadSha }), run, canaries: set.canaries, notes: set.cases.flatMap((x) => (x.key ? [x.key.note] : [])) });
+              const t = reviewTrialJson({ c, trial, cell, setVersion: set.version, setSha256: set.sha256, zforgeCommit, ...(prHeadSha === undefined ? {} : { prHeadSha }), run, canaries: set.canaries, notes: set.cases.flatMap((x) => (x.key ? [x.key.note] : [])) });
               done.push(t);
               if (incremental) writeTrial(cell, t);
               return { ended: passEnd(run.ended), resultFiles: run.resultFiles.map((f) => keepResult(f, markDir)) };

@@ -7,7 +7,7 @@ import { usePipelineBundle, STACK_KEYS, EV, ISSUE, LABELED, comments, formatComm
 usePipelineBundle();
 
 describe('trusted format step (stack.formatCommand)', { timeout: 600_000 }, () => {
-  it('a formatter that rewrites a changed file gives one factory-bot format commit, and the tests run on the formatted tree', () => {
+  it('a formatter that rewrites a changed file gives one zforge-bot format commit, and the tests run on the formatted tree', () => {
     const p = pipeline('fmt', { format: true });
     const j3 = toVerified(p);
     expect(j3.rc, j3.out).toBe(0);
@@ -15,14 +15,14 @@ describe('trusted format step (stack.formatCommand)', { timeout: 600_000 }, () =
     expect(j3.out).toContain('stage verify');
     expect(j3.stage).toBe('deploy');
     // Once after build (committed) and once after verify (already formatted, no commit).
-    expect(formatCommits(p)).toEqual(['factory-bot|factory-bot|format: node fmt.js']);
+    expect(formatCommits(p)).toEqual(['zforge-bot|zforge-bot|format: node fmt.js']);
     expect(j3.out).toContain('format: the code of the change was already formatted');
-    const c = git(p, "log --format=%H --grep='^format: ' refs/heads/factory/issue-1");
+    const c = git(p, "log --format=%H --grep='^format: ' refs/heads/zforge/issue-1");
     expect(git(p, `diff --name-only ${c}~1 ${c}`)).toBe('src/feature.js');
     expect(p.remoteFile('src/feature.js')).toBe('// formatted\nmodule.exports = 1;');
     // Both trusted test runs saw the formatted code, and the verified code is the formatted code.
     expect(tested(p)).toEqual(['// formatted\nmodule.exports = 1;\n', '// formatted\nmodule.exports = 1;\n']);
-    expect(git(p, 'log -1 --format=%B refs/heads/factory/issue-1')).toContain(`Factory-Verified-Code: ${p.codeSig(p.tip())}`);
+    expect(git(p, 'log -1 --format=%B refs/heads/zforge/issue-1')).toContain(`Zforge-Verified-Code: ${p.codeSig(p.tip())}`);
     // It ran like the trusted tests: a minimal env and no evidence folder; its output only in the log.
     for (const l of readFileSync(join(p.dir, 'FMT_RAN'), 'utf8').trim().split('\n')) {
       expect(l).toMatch(/^plain \[.*\] false$/);
@@ -42,10 +42,10 @@ describe('trusted format step (stack.formatCommand)', { timeout: 600_000 }, () =
     expect(j3.rc, j3.out).toBe(0);
     expect(j3.stage).toBe('deploy');
     expect(formatCommits(p)).toHaveLength(1);
-    const c = git(p, "log --format=%H --grep='^format: ' refs/heads/factory/issue-1");
+    const c = git(p, "log --format=%H --grep='^format: ' refs/heads/zforge/issue-1");
     expect(git(p, `diff --name-status ${c}~1 ${c}`)).toBe('M\tsrc/feature.js');
-    expect(git(p, 'ls-tree -r --name-only refs/heads/factory/issue-1')).toContain('deploy.js');
-    expect(git(p, 'ls-tree -r --name-only refs/heads/factory/issue-1')).not.toContain('src/new.js');
+    expect(git(p, 'ls-tree -r --name-only refs/heads/zforge/issue-1')).toContain('deploy.js');
+    expect(git(p, 'ls-tree -r --name-only refs/heads/zforge/issue-1')).not.toContain('src/new.js');
     expect(p.remoteFile('test.js')).not.toContain('// formatted');
     // The verify run's format changed only files outside the change: a plain log line (no warning), no second commit,
     // and the tree restored.
@@ -79,10 +79,10 @@ describe('trusted format step (stack.formatCommand)', { timeout: 600_000 }, () =
     expect(readFileSync(join(p.dir, 'HOSTILE_SAW'), 'utf8')).toContain('args');
     // The change's own file is formatted and committed; test.js never is.
     expect(p.remoteFile('src/feature.js')).toBe('// formatted\nmodule.exports = 1;');
-    for (const c of git(p, "log --format=%H --grep='^format: ' refs/heads/factory/issue-1").split('\n').filter(Boolean)) {
+    for (const c of git(p, "log --format=%H --grep='^format: ' refs/heads/zforge/issue-1").split('\n').filter(Boolean)) {
       expect(git(p, `diff --name-only ${c}~1 ${c}`)).toBe('src/feature.js');
     }
-    expect(git(p, 'diff --name-only main refs/heads/factory/issue-1 -- test.js')).toBe('');
+    expect(git(p, 'diff --name-only main refs/heads/zforge/issue-1 -- test.js')).toBe('');
     expect(readFileSync(join(j3.ws, 'test.js'), 'utf8')).not.toContain('// hostile');
   });
   it('a verify run that made a format commit records no verification; verify runs again and verifies the formatted code', () => {
@@ -93,13 +93,13 @@ describe('trusted format step (stack.formatCommand)', { timeout: 600_000 }, () =
     expect(formatCommits(p)).toHaveLength(1);
     expect(j3.out).toContain('format: a format commit was made after the verify run reviewed the code; no verification is recorded for this run');
     expect(j3.out).toContain('format: stage verify runs again, on the formatted code');
-    expect((p.gh()['comments'] as string[]).some((c) => c.startsWith("Factory: the verification of stage verify was not recorded: the factory's format step committed formatting changes after the verify run reviewed the code"))).toBe(true);
+    expect((p.gh()['comments'] as string[]).some((c) => c.startsWith("Zforge: the verification of stage verify was not recorded: zforge's format step committed formatting changes after the verify run reviewed the code"))).toBe(true);
     expect(readFileSync(p.log, 'utf8').match(/claude stage=verify/g)).toHaveLength(2);
     // The persist after the formatting verify run recorded none; the second verify recorded the formatted code.
-    const c = git(p, "log --format=%H --grep='^format: ' refs/heads/factory/issue-1");
-    const firstVerify = git(p, `log --format=%H --grep='(verify)' --reverse ${c}..refs/heads/factory/issue-1`).split('\n')[0]!;
-    expect(git(p, `log -1 --format=%B ${firstVerify}`)).toContain('Factory-Verified-Code: none');
-    expect(git(p, 'log -1 --format=%B refs/heads/factory/issue-1')).toContain(`Factory-Verified-Code: ${p.codeSig(p.tip())}`);
+    const c = git(p, "log --format=%H --grep='^format: ' refs/heads/zforge/issue-1");
+    const firstVerify = git(p, `log --format=%H --grep='(verify)' --reverse ${c}..refs/heads/zforge/issue-1`).split('\n')[0]!;
+    expect(git(p, `log -1 --format=%B ${firstVerify}`)).toContain('Zforge-Verified-Code: none');
+    expect(git(p, 'log -1 --format=%B refs/heads/zforge/issue-1')).toContain(`Zforge-Verified-Code: ${p.codeSig(p.tip())}`);
     expect(p.remoteFile('src/feature.js')).toBe('// formatted\nmodule.exports = 1;');
     expect(j3.stage).toBe('deploy');
   });
@@ -111,7 +111,7 @@ describe('trusted format step (stack.formatCommand)', { timeout: 600_000 }, () =
     expect(j3.out.match(/format: stage verify runs again, on the formatted code/g)).toHaveLength(1);
     expect(j3.out).toContain('::error::stage verify repeated without progress');
     expect(readFileSync(p.log, 'utf8').match(/claude stage=verify/g)).toHaveLength(2);
-    expect(git(p, 'log -1 --format=%B refs/heads/factory/issue-1')).toContain('Factory-Verified-Code: none');
+    expect(git(p, 'log -1 --format=%B refs/heads/zforge/issue-1')).toContain('Zforge-Verified-Code: none');
     expect(j3.stage).toBe('');
   });
   it('a build format commit followed by a verify whose sync fails: neither the format reason nor the repeat', () => {
@@ -128,7 +128,7 @@ describe('trusted format step (stack.formatCommand)', { timeout: 600_000 }, () =
     expect(r.out).not.toContain('format: a format commit was made after the verify run reviewed the code');
     expect(r.out).not.toContain('format: stage verify runs again');
     const comments = p.gh()['comments'] as string[];
-    expect(comments.some((c) => c.includes("the factory's format step committed formatting changes"))).toBe(false);
+    expect(comments.some((c) => c.includes("zforge's format step committed formatting changes"))).toBe(false);
     // No repeat was granted: one verify agent run (the work tree was still the pushed code, so it may verify).
     expect(readFileSync(p.log, 'utf8').match(/claude stage=verify/g)).toHaveLength(1);
     expect(r.rc === 0 ? r.stage : 'stopped').toMatch(/^(deploy|stopped)$/);
@@ -136,23 +136,23 @@ describe('trusted format step (stack.formatCommand)', { timeout: 600_000 }, () =
   });
   it('a lost lease on the format push: a warning, no format commit then, and the run goes on', () => {
     const p = pipeline('fmtlease', { format: true });
-    const anchor = 'elif ! fgit push -q --force-with-lease="refs/heads/factory/$ID:$RTIP"';
+    const anchor = 'elif ! fgit push -q --force-with-lease="refs/heads/zforge/$ID:$RTIP"';
     const h = join(p.dir, 'racer');
     const j1 = p.job('run', ISSUE);
     expect(j1.rc, j1.out).toBe(0);
     p.approve('spec');
     expect(p.job('run', LABELED).rc).toBe(0);
     p.approve('plan');
-    sh(p.dir, `git clone -q -b factory/issue-1 "${p.origin}" racer && cd racer && git config user.email h@h && git config user.name human`);
+    sh(p.dir, `git clone -q -b zforge/issue-1 "${p.origin}" racer && cd racer && git config user.email h@h && git config user.name human`);
     const race = (run: string): string => {
       expect(run).toContain(anchor);
-      return run.replace(anchor, `elif [ ! -e "${h}.raced" ] && touch "${h}.raced" && (cd "${h}" && "$FACTORY_GIT" fetch -q origin factory/issue-1 && "$FACTORY_GIT" reset -q --hard FETCH_HEAD && "$FACTORY_GIT" commit -q --allow-empty -m "human race" && "$FACTORY_GIT" push -q origin HEAD:refs/heads/factory/issue-1) && false; then :\n    ${anchor}`);
+      return run.replace(anchor, `elif [ ! -e "${h}.raced" ] && touch "${h}.raced" && (cd "${h}" && "$ZFORGE_GIT" fetch -q origin zforge/issue-1 && "$ZFORGE_GIT" reset -q --hard FETCH_HEAD && "$ZFORGE_GIT" commit -q --allow-empty -m "human race" && "$ZFORGE_GIT" push -q origin HEAD:refs/heads/zforge/issue-1) && false; then :\n    ${anchor}`);
     };
     const j3 = p.job('run', LABELED, {}, race);
     expect(existsSync(`${h}.raced`)).toBe(true);
-    expect(j3.out).toContain('::warning::the format commit could not be pushed (a concurrent push to factory/issue-1?)');
+    expect(j3.out).toContain('::warning::the format commit could not be pushed (a concurrent push to zforge/issue-1?)');
     // Build's format was dropped and the race commit kept; verify then formatted (no verification that run) and verified again.
-    expect(git(p, 'log --format=%s refs/heads/factory/issue-1')).toContain('human race');
+    expect(git(p, 'log --format=%s refs/heads/zforge/issue-1')).toContain('human race');
     expect(j3.rc, j3.out).toBe(0);
     expect(formatCommits(p)).toHaveLength(1);
     expect(j3.stage).toBe('deploy');
@@ -174,7 +174,7 @@ describe('trusted format step (stack.formatCommand)', { timeout: 600_000 }, () =
     expect(r.rc, r.out).toBe(0);
     expect(r.out).toContain('::warning::the formatted files could not be taken safely');
     expect(formatCommits(p2)).toEqual([]);
-    expect(git(p2, 'diff --name-only main refs/heads/factory/issue-1 -- .claude')).toBe('');
+    expect(git(p2, 'diff --name-only main refs/heads/zforge/issue-1 -- .claude')).toBe('');
     expect(readFileSync(join(r.ws, '.claude/settings.json'), 'utf8')).toBe('{}\n');
   });
   it('a tree that cannot be restored after the format stops the run', () => {
@@ -187,19 +187,19 @@ describe('trusted format step (stack.formatCommand)', { timeout: 600_000 }, () =
     p.approve('plan');
     const r = p.job('run', LABELED, {}, (run) => { expect(run).toContain(at); return run.replace(at, 'false || {'); });
     expect(r.rc).not.toBe(0);
-    expect(r.out).toContain('::error::the work tree could not be brought back to the code of factory/issue-1 after the format command; stopping');
+    expect(r.out).toContain('::error::the work tree could not be brought back to the code of zforge/issue-1 after the format command; stopping');
     expect(r.out).not.toContain('tests passed');
   });
-  it('a formatter that writes into factory-evidence/ changes nothing there', () => {
+  it('a formatter that writes into zforge-evidence/ changes nothing there', () => {
     const p = pipeline('fmtev', { format: true });
     mode(p, 'evidence');
     const j3 = toVerified(p);
     expect(j3.rc, j3.out).toBe(0);
     expect(j3.stage).toBe('deploy');
     expect(p.remoteFile(`${EV}/spec.md`)).toContain('# Spec');
-    expect(git(p, 'log -p refs/heads/factory/issue-1 -- factory-evidence')).not.toContain('forged by the formatter');
+    expect(git(p, 'log -p refs/heads/zforge/issue-1 -- zforge-evidence')).not.toContain('forged by the formatter');
     expect(readFileSync(join(j3.ws, EV, 'spec.md'), 'utf8')).toContain('# Spec');
-    const c = git(p, "log --format=%H --grep='^format: ' refs/heads/factory/issue-1");
+    const c = git(p, "log --format=%H --grep='^format: ' refs/heads/zforge/issue-1");
     expect(git(p, `diff --name-only ${c}~1 ${c}`)).toBe('src/feature.js');
   });
 });

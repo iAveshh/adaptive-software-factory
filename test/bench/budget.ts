@@ -62,7 +62,7 @@ const asObject = (text: string): Record<string, unknown> | null => {
 const finiteCost = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
 
 /**
- * The outcome of one agent run from its stdout. `--output-format json` prints ONE object; `stream-json` (what the factory's
+ * The outcome of one agent run from its stdout. `--output-format json` prints ONE object; `stream-json` (what zforge's
  * local runs use: `--output-format stream-json --verbose`) prints one JSON object per line. A reader that parses the whole text
  * as one JSON value reads the first form only (the bug the first paid pilot showed: cost null, turns 0). A run can print more than
  * one `"type":"result"` line (the real record then has `result_index` and `model_usage_since_last_result`): every one is read,

@@ -11,8 +11,8 @@ let dir = '';
 let outfile = '';
 
 beforeAll(async () => {
-  dir = mkdtempSync(join(tmpdir(), 'factory-status-'));
-  outfile = join(dir, 'factory-status.mjs');
+  dir = mkdtempSync(join(tmpdir(), 'zforge-status-'));
+  outfile = join(dir, 'zforge-status.mjs');
   await buildStatusApp(outfile);
 }, 60_000);
 
@@ -30,12 +30,12 @@ describe('bundled status app', () => {
       await client.connect(transport);
       const tools = await client.listTools();
       expect(tools.tools).toHaveLength(5);
-      expect(tools.tools.map((t) => t.name)).toContain('factory_in_flight');
+      expect(tools.tools.map((t) => t.name)).toContain('zforge_in_flight');
       const res = await client.readResource({ uri: VIEW_URI });
       expect(res.contents).toHaveLength(1);
       const html = (res.contents[0] as { text: string }).text;
       expect(html.startsWith('<!doctype html>')).toBe(true);
-      expect(html).toContain('id="factory-status"');
+      expect(html).toContain('id="zforge-status"');
       expect(html).toMatch(/class:"[^"]*\bboard\b/);
       expect(html).toMatch(/class:"[^"]*\bchip\b/);
       expect(html).not.toMatch(/<script[^>]*\ssrc=/i);

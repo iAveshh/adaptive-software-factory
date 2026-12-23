@@ -46,24 +46,24 @@ describe('GhCliClient', () => {
   it('labelEvents parses actor and action from paginated gh api output', async () => {
     const pages = [
       [
-        { event: 'labeled', label: { name: 'factory:spec-approved' }, actor: { login: 'alice' } },
+        { event: 'labeled', label: { name: 'zforge:spec-approved' }, actor: { login: 'alice' } },
         { event: 'commented', actor: { login: 'x' } },
       ],
-      [{ event: 'unlabeled', label: { name: 'factory:spec-approved' }, actor: { login: 'bob' } }],
+      [{ event: 'unlabeled', label: { name: 'zforge:spec-approved' }, actor: { login: 'bob' } }],
     ];
     const { run, calls } = fake(JSON.stringify(pages));
     const events = await new GhCliClient(run, 'o/r').labelEvents(7);
     expect(events).toEqual([
-      { label: 'factory:spec-approved', actor: 'alice', action: 'labeled' },
-      { label: 'factory:spec-approved', actor: 'bob', action: 'unlabeled' },
+      { label: 'zforge:spec-approved', actor: 'alice', action: 'labeled' },
+      { label: 'zforge:spec-approved', actor: 'bob', action: 'unlabeled' },
     ]);
     expect(calls[0]).toEqual({ cmd: 'gh', args: ['api', 'repos/o/r/issues/7/events', '--paginate', '--slurp'] });
   });
 
   it('addLabel uses gh issue edit --add-label (issues and pull requests alike)', async () => {
     const { run, calls } = fake('');
-    await new GhCliClient(run, 'o/r').addLabel(5, 'factory:local');
-    expect(calls[0]).toEqual({ cmd: 'gh', args: ['issue', 'edit', '5', '--repo', 'o/r', '--add-label', 'factory:local'] });
+    await new GhCliClient(run, 'o/r').addLabel(5, 'zforge:local');
+    expect(calls[0]).toEqual({ cmd: 'gh', args: ['issue', 'edit', '5', '--repo', 'o/r', '--add-label', 'zforge:local'] });
   });
 
   it('issueText reads title, body and author login', async () => {
@@ -88,9 +88,9 @@ describe('GhCliClient', () => {
   it('openPr uses gh pr create with the body in a private file and returns the number from the URL it prints', async () => {
     const big = '\u{1F600}'.repeat(40_000);
     const { run, calls } = bodyFake('https://github.com/o/r/pull/42\n');
-    expect(await new GhCliClient(run, 'o/r').openPr({ head: 'factory/x', base: 'main', title: 'T', body: big })).toBe(42);
+    expect(await new GhCliClient(run, 'o/r').openPr({ head: 'zforge/x', base: 'main', title: 'T', body: big })).toBe(42);
     const f = calls[0]!.args[calls[0]!.args.indexOf('--body-file') + 1]!;
-    expect(calls[0]!.args).toEqual(['pr', 'create', '--repo', 'o/r', '--head', 'factory/x', '--base', 'main', '--title', 'T', '--body-file', f]);
+    expect(calls[0]!.args).toEqual(['pr', 'create', '--repo', 'o/r', '--head', 'zforge/x', '--base', 'main', '--title', 'T', '--body-file', f]);
     expect(calls[0]!.args).not.toContain('--body');
     expect(calls[0]!.body).toBe(big);
     expect(calls[0]!.mode).toBe(0o600);
@@ -111,21 +111,21 @@ describe('GhCliClient', () => {
 
   it('prForBranch uses gh pr list --head --state open, only a pull request of this repository; null when there is none', async () => {
     const { run, calls } = fake(JSON.stringify([{ number: 8, isCrossRepository: true }, { number: 9, isCrossRepository: false }]));
-    expect(await new GhCliClient(run, 'o/r').prForBranch('factory/x')).toBe(9);
-    expect(calls[0]).toEqual({ cmd: 'gh', args: ['pr', 'list', '--repo', 'o/r', '--head', 'factory/x', '--state', 'open', '--limit', '1000', '--json', 'number,isCrossRepository'] });
+    expect(await new GhCliClient(run, 'o/r').prForBranch('zforge/x')).toBe(9);
+    expect(calls[0]).toEqual({ cmd: 'gh', args: ['pr', 'list', '--repo', 'o/r', '--head', 'zforge/x', '--state', 'open', '--limit', '1000', '--json', 'number,isCrossRepository'] });
     const { run: none } = fake('[]');
-    expect(await new GhCliClient(none, 'o/r').prForBranch('factory/x')).toBeNull();
+    expect(await new GhCliClient(none, 'o/r').prForBranch('zforge/x')).toBeNull();
     const { run: fork } = fake(JSON.stringify([{ number: 8, isCrossRepository: true }]));
-    expect(await new GhCliClient(fork, 'o/r').prForBranch('factory/x')).toBeNull();
+    expect(await new GhCliClient(fork, 'o/r').prForBranch('zforge/x')).toBeNull();
   });
 
   it('issueInfo reads the REST issue; an unexpected answer throws', async () => {
     const { run, calls } = fake(JSON.stringify({
-      number: 4, title: 'T', body: null, user: { login: 'amy' }, labels: [{ name: 'factory' }, { name: 'ui' }], assignees: [{ login: 'bo' }],
+      number: 4, title: 'T', body: null, user: { login: 'amy' }, labels: [{ name: 'zforge' }, { name: 'ui' }], assignees: [{ login: 'bo' }],
       updated_at: '2026-01-02T00:00:00Z', state: 'open',
     }));
     expect(await new GhCliClient(run, 'o/r').issueInfo(4)).toEqual({
-      number: 4, title: 'T', body: '', author: 'amy', labels: ['factory', 'ui'], assignees: ['bo'], updatedAt: '2026-01-02T00:00:00Z', state: 'open', isPr: false,
+      number: 4, title: 'T', body: '', author: 'amy', labels: ['zforge', 'ui'], assignees: ['bo'], updatedAt: '2026-01-02T00:00:00Z', state: 'open', isPr: false,
     });
     expect(calls[0]!.args).toEqual(['api', 'repos/o/r/issues/4']);
     await expect(new GhCliClient(fake(JSON.stringify({ number: 5, title: 'T', updated_at: '2026-01-02T00:00:00Z' })).run, 'o/r').issueInfo(4)).rejects.toThrow();
@@ -133,10 +133,10 @@ describe('GhCliClient', () => {
 
   it('pullsByHead pins the head owner and keeps the head repository; staleReviewDismissal reads both sources', async () => {
     const { run, calls } = fake(JSON.stringify([[{ number: 3, state: 'closed', merged_at: '2026-01-01T00:00:00Z', head: { repo: { full_name: 'o/r' } } }, { number: 6, state: 'closed', merged_at: null, head: { repo: null } }]]));
-    expect(await new GhCliClient(run, 'o/r').pullsByHead('factory/issue-4')).toEqual([
+    expect(await new GhCliClient(run, 'o/r').pullsByHead('zforge/issue-4')).toEqual([
       { number: 3, state: 'closed', merged: true, headRepo: 'o/r' }, { number: 6, state: 'closed', merged: false, headRepo: '' },
     ]);
-    expect(calls[0]!.args).toEqual(['api', 'repos/o/r/pulls?head=o:factory/issue-4&state=all&per_page=100', '--paginate', '--slurp']);
+    expect(calls[0]!.args).toEqual(['api', 'repos/o/r/pulls?head=o:zforge/issue-4&state=all&per_page=100', '--paginate', '--slurp']);
     const answers: Record<string, { stdout: string; exitCode: number }> = {
       'repos/o/r/branches/main/protection': { stdout: '{"message":"Not Found"}', exitCode: 1 },
       'repos/o/r/rules/branches/main': { stdout: JSON.stringify([[{ type: 'pull_request', parameters: { dismiss_stale_reviews_on_push: true } }]]), exitCode: 0 },
@@ -185,7 +185,7 @@ describe('GhCliClient', () => {
 
 describe('hardening', () => {
   it('null actor on a labeled event yields no approval nextStage accepts', async () => {
-    const page = [[{ event: 'labeled', label: { name: 'factory:spec-approved' }, actor: null }]];
+    const page = [[{ event: 'labeled', label: { name: 'zforge:spec-approved' }, actor: null }]];
     const events = await new GhCliClient(fake(JSON.stringify(page)).run, 'o/r').labelEvents(1);
     const approvals = approvalsFromEvents(events);
     const facts = { specDrafted: true, planDrafted: false, built: false, verified: false, deployed: false };
@@ -194,8 +194,8 @@ describe('hardening', () => {
 
   it('orders events by createdAt, not input order', () => {
     const events: LabelEvent[] = [
-      { label: 'factory:spec-approved', actor: 'a', action: 'unlabeled', createdAt: '2026-01-02T00:00:00Z' },
-      { label: 'factory:spec-approved', actor: 'a', action: 'labeled', createdAt: '2026-01-01T00:00:00Z' },
+      { label: 'zforge:spec-approved', actor: 'a', action: 'unlabeled', createdAt: '2026-01-02T00:00:00Z' },
+      { label: 'zforge:spec-approved', actor: 'a', action: 'labeled', createdAt: '2026-01-01T00:00:00Z' },
     ];
     expect(approvalsFromEvents(events)).toEqual([]);
   });
@@ -213,22 +213,22 @@ describe('hardening', () => {
 
 describe('approvalsFromEvents', () => {
   it('returns spec approval from a labeled event', () => {
-    expect(approvalsFromEvents([ev('labeled', 'factory:spec-approved', 'alice')])).toEqual([
+    expect(approvalsFromEvents([ev('labeled', 'zforge:spec-approved', 'alice')])).toEqual([
       { gate: 'spec', actor: 'alice' },
     ]);
   });
 
   it('plan label maps to plan gate; other labels ignored', () => {
     expect(
-      approvalsFromEvents([ev('labeled', 'factory:plan-approved', 'a'), ev('labeled', 'other', 'a')]),
+      approvalsFromEvents([ev('labeled', 'zforge:plan-approved', 'a'), ev('labeled', 'other', 'a')]),
     ).toEqual([{ gate: 'plan', actor: 'a' }]);
   });
 
   it('a later unlabeled event cancels it', () => {
     expect(
       approvalsFromEvents([
-        ev('labeled', 'factory:spec-approved', 'alice'),
-        ev('unlabeled', 'factory:spec-approved', 'alice'),
+        ev('labeled', 'zforge:spec-approved', 'alice'),
+        ev('unlabeled', 'zforge:spec-approved', 'alice'),
       ]),
     ).toEqual([]);
   });
@@ -236,15 +236,15 @@ describe('approvalsFromEvents', () => {
   it('relabel after unlabel counts with the last actor', () => {
     expect(
       approvalsFromEvents([
-        ev('labeled', 'factory:spec-approved', 'alice'),
-        ev('unlabeled', 'factory:spec-approved', 'alice'),
-        ev('labeled', 'factory:spec-approved', 'bob'),
+        ev('labeled', 'zforge:spec-approved', 'alice'),
+        ev('unlabeled', 'zforge:spec-approved', 'alice'),
+        ev('labeled', 'zforge:spec-approved', 'bob'),
       ]),
     ).toEqual([{ gate: 'spec', actor: 'bob' }]);
   });
 
   it('bot approval is returned with its actor and ignored by nextStage (Review Focus 2)', () => {
-    const approvals = approvalsFromEvents([ev('labeled', 'factory:spec-approved', 'github-actions[bot]')]);
+    const approvals = approvalsFromEvents([ev('labeled', 'zforge:spec-approved', 'github-actions[bot]')]);
     expect(approvals).toEqual([{ gate: 'spec', actor: 'github-actions[bot]' }]);
     const facts = { specDrafted: true, planDrafted: false, built: false, verified: false, deployed: false };
     expect(nextStage(['spec', 'plan'], approvals, ['github-actions[bot]'], facts)).toBe('await-spec-approval');
@@ -256,7 +256,7 @@ describe('approvalsFromEvents', () => {
 
 describe('hardening H1', () => {
   it('approvalsFromEvents populates at from createdAt', () => {
-    const e: LabelEvent = { label: 'factory:spec-approved', actor: 'a', action: 'labeled', createdAt: '2026-01-01T00:00:00Z' };
+    const e: LabelEvent = { label: 'zforge:spec-approved', actor: 'a', action: 'labeled', createdAt: '2026-01-01T00:00:00Z' };
     expect(approvalsFromEvents([e])).toEqual([{ gate: 'spec', actor: 'a', at: '2026-01-01T00:00:00Z' }]);
   });
 
@@ -275,8 +275,8 @@ describe('hardening H1', () => {
   it('carries event id and uses it as tie-breaker on equal createdAt', async () => {
     const t = '2026-01-01T00:00:00Z';
     const page = [[
-      { id: 2, event: 'unlabeled', label: { name: 'factory:spec-approved' }, actor: { login: 'a' }, created_at: t },
-      { id: 1, event: 'labeled', label: { name: 'factory:spec-approved' }, actor: { login: 'a' }, created_at: t },
+      { id: 2, event: 'unlabeled', label: { name: 'zforge:spec-approved' }, actor: { login: 'a' }, created_at: t },
+      { id: 1, event: 'labeled', label: { name: 'zforge:spec-approved' }, actor: { login: 'a' }, created_at: t },
     ]];
     const events = await new GhCliClient(fake(JSON.stringify(page)).run, 'o/r').labelEvents(1);
     expect(events.map((e) => e.id)).toEqual([2, 1]);
@@ -286,10 +286,10 @@ describe('hardening H1', () => {
   it('mixed createdAt presence does not throw and keeps equal-time order', () => {
     const t = '2026-01-01T00:00:00Z';
     const events: LabelEvent[] = [
-      { label: 'factory:spec-approved', actor: 'a', action: 'labeled' },
-      { label: 'factory:spec-approved', actor: 'b', action: 'labeled', createdAt: t },
-      { label: 'factory:spec-approved', actor: 'c', action: 'labeled', createdAt: t },
-      { label: 'factory:plan-approved', actor: 'd', action: 'labeled' },
+      { label: 'zforge:spec-approved', actor: 'a', action: 'labeled' },
+      { label: 'zforge:spec-approved', actor: 'b', action: 'labeled', createdAt: t },
+      { label: 'zforge:spec-approved', actor: 'c', action: 'labeled', createdAt: t },
+      { label: 'zforge:plan-approved', actor: 'd', action: 'labeled' },
     ];
     expect(() => approvalsFromEvents(events)).not.toThrow();
     // equal-time events keep input order: c is last for spec
@@ -298,13 +298,13 @@ describe('hardening H1', () => {
 
   it('compares createdAt as instants: +00:00 and Z forms are equal, id breaks the tie', () => {
     const events: LabelEvent[] = [
-      { label: 'factory:spec-approved', actor: 'a', action: 'unlabeled', createdAt: '2026-01-01T00:00:00+00:00', id: 2 },
-      { label: 'factory:spec-approved', actor: 'a', action: 'labeled', createdAt: '2026-01-01T00:00:00Z', id: 1 },
+      { label: 'zforge:spec-approved', actor: 'a', action: 'unlabeled', createdAt: '2026-01-01T00:00:00+00:00', id: 2 },
+      { label: 'zforge:spec-approved', actor: 'a', action: 'labeled', createdAt: '2026-01-01T00:00:00Z', id: 1 },
     ];
     expect(approvalsFromEvents(events)).toEqual([]);
     const later: LabelEvent[] = [
-      { label: 'factory:spec-approved', actor: 'a', action: 'unlabeled', createdAt: '2026-01-01T01:00:00+00:00' },
-      { label: 'factory:spec-approved', actor: 'a', action: 'labeled', createdAt: '2026-01-01T02:00:00+01:00' },
+      { label: 'zforge:spec-approved', actor: 'a', action: 'unlabeled', createdAt: '2026-01-01T01:00:00+00:00' },
+      { label: 'zforge:spec-approved', actor: 'a', action: 'labeled', createdAt: '2026-01-01T02:00:00+01:00' },
     ];
     // 02:00+01:00 is 01:00Z: equal instants, input order => labeled last => approved
     expect(approvalsFromEvents(later)).toHaveLength(1);
@@ -312,7 +312,7 @@ describe('hardening H1', () => {
 });
 
 describe('deploy approval label', () => {
-  const L = 'factory:deploy-approved';
+  const L = 'zforge:deploy-approved';
   it('maps to the deploy gate with actor and time', () => {
     expect(approvalsFromEvents([{ label: L, actor: 'alice', action: 'labeled', createdAt: '2026-01-01T00:00:00Z' }])).toEqual([
       { gate: 'deploy', actor: 'alice', at: '2026-01-01T00:00:00Z' },
@@ -372,19 +372,19 @@ describe('deploy-gate', () => {
     for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
   });
 
-  /** Runs the subcommand with a stub gh (pinned through FACTORY_GH) that prints `body` and exits `code`. */
+  /** Runs the subcommand with a stub gh (pinned through ZFORGE_GH) that prints `body` and exits `code`. */
   async function gate(body: string, code = 0, approval = '', jobEnv: string | null = 'staging', environment = 'staging'): Promise<{ rc: number; out: string }> {
     const dir = mkdtempSync(join(tmpdir(), 'gate-'));
     dirs.push(dir);
     writeFileSync(join(dir, 'gh'), `#!/bin/sh\ncat <<'EOF'\n${body}\nEOF\nexit ${code}\n`);
     chmodSync(join(dir, 'gh'), 0o755);
-    writeFileSync(join(dir, 'factory.yaml'), `client: acme\nharness: claude-code\nstack:\n  language: ts\n  testCommand: npm test\ncodeHost:\n  kind: github\n  defaultBranch: main\ndeploy:\n  adapter: command\n  command: x\n  environment: ${JSON.stringify(environment)}\n${approval}`);
-    vi.stubEnv('FACTORY_GH', join(dir, 'gh'));
+    writeFileSync(join(dir, 'zforge.yaml'), `client: acme\nharness: claude-code\nstack:\n  language: ts\n  testCommand: npm test\ncodeHost:\n  kind: github\n  defaultBranch: main\ndeploy:\n  adapter: command\n  command: x\n  environment: ${JSON.stringify(environment)}\n${approval}`);
+    vi.stubEnv('ZFORGE_GH', join(dir, 'gh'));
     let out = '';
     const grab = (s: unknown): boolean => { out += String(s); return true; };
     vi.spyOn(process.stdout, 'write').mockImplementation(grab);
     vi.spyOn(process.stderr, 'write').mockImplementation(grab);
-    const rc = await main(['deploy-gate', '--repo', 'o/r', '--config', join(dir, 'factory.yaml'), ...(jobEnv === null ? [] : [`--environment=${jobEnv}`])]);
+    const rc = await main(['deploy-gate', '--repo', 'o/r', '--config', join(dir, 'zforge.yaml'), ...(jobEnv === null ? [] : [`--environment=${jobEnv}`])]);
     vi.restoreAllMocks();
     return { rc, out };
   }
@@ -408,7 +408,7 @@ describe('deploy-gate', () => {
   });
 
   it.each([
-    ['another environment (changed in factory.yaml without a re-install)', 'staging', 'production'],
+    ['another environment (changed in zforge.yaml without a re-install)', 'staging', 'production'],
     ['no --environment', null, 'staging'],
     ['an empty --environment', '', 'staging'],
     ['a different case', 'Staging', 'staging'],
@@ -417,7 +417,7 @@ describe('deploy-gate', () => {
       const r = await gate(rules(reviewersRule), 0, approval, jobEnv, configured);
       expect(r.rc, r.out).toBe(1);
       expect(r.out).toContain('"ok":false');
-      expect(r.out).toContain('re-run the factory install');
+      expect(r.out).toContain('re-run zforge install');
     }
   });
 

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { CRITERIA_UNVERIFIED_ID, type CriterionVerdict } from './criteria.js';
 import { counts, DROPPED_ID, fingerprint, isGreen, PR_DESCRIPTION, type Finding, type validateFindings } from './findings.js';
-import { CHANGED_FILES_ID, START_IDS } from './factory-findings.js';
+import { CHANGED_FILES_ID, START_IDS } from './zforge-findings.js';
 import { TRUSTED_FINDING_IDS } from './prompt-facts.js';
 import { modelId } from '../config/schema.js';
 import type { ReviewLevel } from './level.js';
@@ -12,7 +12,7 @@ import type { SecondLookSummary } from './second-look.js';
 export const REVIEW_RECORD = 'ai-review.json';
 export const REPLIES_RECORD = 'ai-review-replies.json';
 export const DECISIONS_RECORD = 'ai-review-decisions.json';
-/** The ids (and body hashes) of what the factory posted for the AI review; written only by trusted CI steps. */
+/** The ids (and body hashes) of what zforge posted for the AI review; written only by trusted CI steps. */
 export const POSTED_RECORD = 'ai-review-posted.json';
 
 export type Depth = 'balanced' | 'thorough';
@@ -162,8 +162,8 @@ export const replyEntry = z.object({ text: z.string(), at: z.string() });
 export const decisionEntry = z.object({ login: z.string(), at: z.string(), text: z.string(), fingerprint: z.string() });
 
 /**
- * What the factory posted: review ids, review comment ids (file comments, replies), issue comment ids, and the sha256
- * of every posted body (line endings normalised). Only these count as the factory's posts: the CI builder holds the job
+ * What zforge posted: review ids, review comment ids (file comments, replies), issue comment ids, and the sha256
+ * of every posted body (line endings normalised). Only these count as zforge's posts: the CI builder holds the job
  * token and can post or edit as the same bot login.
  */
 export interface PostedIds { reviews: number[]; comments: number[]; issueComments: number[]; bodies: string[] }
@@ -208,7 +208,7 @@ export function answeredIds(decisions: Decisions, current: Finding[]): Set<strin
 /**
  * A low that is open and has a builder reply (a text that is not blank) is closed by the reply: `accepted`, closed in
  * this record's round by `reply`; green is computed again with no decision answered. Only a recorded low counts, and
- * never a factory-computed finding. A reply counts only when it was written after the record (`reply.at` parses and is
+ * never a zforge-computed finding. A reply counts only when it was written after the record (`reply.at` parses and is
  * later than `rec.at`): the builder answers the latest record, so an older reply is a leftover from an earlier round.
  * `now` (ISO time, from trusted code) is stamped as `closedAt` on each low closed. `rec` is not mutated; with nothing
  * to close the given object comes back.
@@ -230,7 +230,7 @@ export function closeRepliedLows(rec: ReviewRecord, replies: Replies, now?: stri
 }
 
 /**
- * The factory's findings that only another reviewer round clears: the reviewer's own omissions, and a round spoiled by
+ * zforge's findings that only another reviewer round clears: the reviewer's own omissions, and a round spoiled by
  * files that changed during the review run. The start findings are not here: the builder can fix a failed start.
  */
 export const REVIEWER_OWED_IDS: readonly string[] = [DROPPED_ID, CRITERIA_UNVERIFIED_ID, CHANGED_FILES_ID];

@@ -1,4 +1,4 @@
-import type { AgentEntry, FactoryConfig, Harness } from '../config/schema.js';
+import type { AgentEntry, ZforgeConfig, Harness } from '../config/schema.js';
 
 export interface InstallFile { path: string; content: string }
 
@@ -24,7 +24,7 @@ export interface HeadlessOpts {
   local?: boolean;
   /**
    * The AI reviewer's run (stage ai-review): read tools, `git diff` and `git show`, writes only under
-   * `factory-work/review/`, HTTP to `host` only (when given) and the headless browser commands (when `browser`). No
+   * `zforge-work/review/`, HTTP to `host` only (when given) and the headless browser commands (when `browser`). No
    * builder allowance, no push, no gh; the prefix lists above are ignored.
    */
   reviewer?: { host?: string; browser: boolean };
@@ -51,7 +51,7 @@ export interface HarnessAdapter {
   /** False when the harness reports no USD cost; `cost record` then stores `{costUsd:0,reported:false}`. */
   costReporting: boolean;
   /** Shell lines the CI workflow runs before the harness step (install, version check); may depend on the config. */
-  ciSetup?: string[] | ((config: FactoryConfig) => string[]);
+  ciSetup?: string[] | ((config: ZforgeConfig) => string[]);
   headless(prompt: string, opts: HeadlessOpts): { command: string; args: string[]; env: Record<string, string> };
   parseRun(stdout: string): { costUsd: number | null; raw: string; isError: boolean };
   /**
@@ -69,5 +69,5 @@ export interface HarnessAdapter {
    * caller cleans it before showing it); null when the output does not say.
    */
   runFailure?(stdout: string): string | null;
-  installFiles(core: CoreBundle, config: FactoryConfig): InstallFile[];
+  installFiles(core: CoreBundle, config: ZforgeConfig): InstallFile[];
 }

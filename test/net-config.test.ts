@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { factoryConfigSchema, type FactoryConfig } from '../src/config/schema.js';
+import { zforgeConfigSchema, type ZforgeConfig } from '../src/config/schema.js';
 import { commandsFingerprint } from '../src/ci/sign-in.js';
 import { isHostName, networkLists } from '../src/net/hosts.js';
 import { validateConfigProblems } from '../src/cli/stage.js';
@@ -12,7 +12,7 @@ const base = {
   deploy: { adapter: 'command', command: 'echo', environment: 'staging' },
   aiReview: { enabled: false },
 };
-const mk = (over: Record<string, unknown> = {}): FactoryConfig => factoryConfigSchema.parse({ ...base, harness: 'claude-code', ...over });
+const mk = (over: Record<string, unknown> = {}): ZforgeConfig => zforgeConfigSchema.parse({ ...base, harness: 'claude-code', ...over });
 
 describe('isHostName', () => {
   it('accepts exact lower-case host names with a dot', () => {
@@ -28,7 +28,7 @@ describe('isHostName', () => {
   });
 });
 
-describe('network section of factory.yaml', () => {
+describe('network section of zforge.yaml', () => {
   it('is optional; present, mode defaults to off and the lists to empty', () => {
     expect(mk().network).toBeUndefined();
     expect(mk({ network: {} }).network).toEqual({ mode: 'off', deps: [], tests: [], deploy: [] });

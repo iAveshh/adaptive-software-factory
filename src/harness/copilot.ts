@@ -1,5 +1,5 @@
 import { EXACT_SEMVER, type AgentEntry } from '../config/schema.js';
-import { AGENT_CLI_SUBCOMMANDS, FACTORY_CLI, oneSecret } from './claude-code.js';
+import { AGENT_CLI_SUBCOMMANDS, ZFORGE_CLI, oneSecret } from './claude-code.js';
 import { parseJsonLines } from './jsonl.js';
 import type { HarnessAdapter, InstallFile } from './types.js';
 
@@ -18,8 +18,8 @@ import type { HarnessAdapter, InstallFile } from './types.js';
  * `--allow-tool` argument is accepted in this space-separated form (the docs show `--allow-tool=T`).
  *
  * `write` CANNOT be path-scoped: `write(<path>)` is documented only as a suffix match, with no glob or directory
- * form. So there is NO agent-side write deny for `.git`, `.factory`, workflows, CODEOWNERS etc. Enforcement is the
- * workflow guard: protected-path identity check before and after each run, the chmod lock on `.factory` and the
+ * form. So there is NO agent-side write deny for `.git`, `.zforge`, workflows, CODEOWNERS etc. Enforcement is the
+ * workflow guard: protected-path identity check before and after each run, the chmod lock on `.zforge` and the
  * protected directories, and the rewind of the run's own branch (docs/workflow.md layers 2 to 6).
  */
 const PUSH_ALLOW = 'shell(git push origin HEAD)';
@@ -30,7 +30,7 @@ const BASE_ALLOWED = [
   'shell(git branch:*)', 'shell(git push origin HEAD)',
   'shell(gh pr create:*)', 'shell(gh pr view:*)', 'shell(gh pr checks:*)',
   'shell(gh pr comment:*)', 'shell(gh pr edit:*)',
-  ...AGENT_CLI_SUBCOMMANDS.map((s) => `shell(${FACTORY_CLI} ${s}:*)`),
+  ...AGENT_CLI_SUBCOMMANDS.map((s) => `shell(${ZFORGE_CLI} ${s}:*)`),
 ];
 
 /**
@@ -102,7 +102,7 @@ export const copilotAdapter: HarnessAdapter = {
   costReporting: false,
 
   /**
-   * The version must be pinned by the client in factory.yaml (`harnessVersion`); the research names none. The
+   * The version must be pinned by the client in zforge.yaml (`harnessVersion`); the research names none. The
    * `copilot version` output format is UNVERIFIED(cp-version-output), so it is printed but never compared numerically.
    */
   ciSetup(config) {
@@ -206,7 +206,7 @@ export const copilotAdapter: HarnessAdapter = {
 
   /**
    * No hooks file and no `.github/copilot/settings.json`: the hook payload shape and matcher support are UNVERIFIED(cp-hooks).
-   * Documented gap: checkpoints are enforced by the skills' `checkpoint check` calls, by `factory deploy` itself and
+   * Documented gap: checkpoints are enforced by the skills' `checkpoint check` calls, by `zforge deploy` itself and
    * by the workflow guard, not by agent-side hooks. Skills are the same bytes as the Claude install.
    */
   installFiles(core, _config) {

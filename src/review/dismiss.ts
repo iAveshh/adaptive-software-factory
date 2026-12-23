@@ -101,10 +101,10 @@ export async function readDismissals(gh: Pick<ReviewClient, 'issueComments' | 'p
   return { rec: { ...cur, dismissReadTo: last }, outcomes };
 }
 
-export const dismissAnsweredMarker = (comment: number): string => `<!-- factory:dismiss-answered ${comment} -->`;
+export const dismissAnsweredMarker = (comment: number): string => `<!-- zforge:dismiss-answered ${comment} -->`;
 export const DISMISS_HELP = 'To dismiss a finding of the AI reviewer, a person with write access writes `/dismiss <id> <reason>` as a new comment on the pull request, one finding per comment. The id is shown under each finding.';
 
-/** The factory's answer to one handled `/dismiss` comment (spec S6); null for an ignored author. */
+/** zforge's answer to one handled `/dismiss` comment (spec S6); null for an ignored author. */
 export function dismissReply(o: DismissOutcome, rec: ReviewRecord): string | null {
   if (o.result === 'ignored') return null;
   const marker = dismissAnsweredMarker(o.comment);
@@ -112,7 +112,7 @@ export function dismissReply(o: DismissOutcome, rec: ReviewRecord): string | nul
     const all = [...rec.findings, ...rec.bodyOnly];
     const sev = all.find((f) => f.id === o.id)?.severity ?? 'high';
     const n = counts(all);
-    return `${marker}\nFactory: finding \`${o.id}\` (${sev}) is dismissed by @${o.login} (comment ${o.comment}) and counts as closed. Still open: ${n.high} high, ${n.medium} medium, ${n.low} low. Comment \`/factory\` if the change should go on now.`;
+    return `${marker}\nZforge: finding \`${o.id}\` (${sev}) is dismissed by @${o.login} (comment ${o.comment}) and counts as closed. Still open: ${n.high} high, ${n.medium} medium, ${n.low} low. Comment \`/zforge\` if the change should go on now.`;
   }
   const id = o.id ?? '';
   const why: Record<DismissRefusal, string> = {
@@ -124,7 +124,7 @@ export function dismissReply(o: DismissOutcome, rec: ReviewRecord): string | nul
     older: `finding \`${id}\` was raised after this comment was written; comment again if you mean it.`,
     closed: `finding \`${id}\` is already closed.`,
     decision: `\`${id}\` is a decision; answer it as its comment says.`,
-    trusted: `\`${id}\` is a check the factory makes itself; a person with write access can add the label \`factory:ai-review-override\` to accept the review as it is.`,
+    trusted: `\`${id}\` is a check zforge makes itself; a person with write access can add the label \`zforge:ai-review-override\` to accept the review as it is.`,
   };
-  return `${marker}\nFactory: the \`/dismiss\` of @${o.login} (comment ${o.comment}) was not applied: ${why[o.result]}\n\n${DISMISS_HELP}`;
+  return `${marker}\nZforge: the \`/dismiss\` of @${o.login} (comment ${o.comment}) was not applied: ${why[o.result]}\n\n${DISMISS_HELP}`;
 }

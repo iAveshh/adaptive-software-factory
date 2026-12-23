@@ -1,11 +1,11 @@
-// Bundles src/cli.ts into dist/factory.mjs, the member's program into dist/factory-member.mjs, the assistant's tool server into dist/factory-assistant.mjs, and the status app (server with its view inlined) into dist/factory-status.mjs.
+// Bundles src/cli.ts into dist/zforge.mjs, the member's program into dist/zforge-member.mjs, the assistant's tool server into dist/zforge-assistant.mjs, and the status app (server with its view inlined) into dist/zforge-status.mjs.
 import { build } from 'esbuild';
 import { chmodSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const banner = {
   // Bundled CommonJS deps (picomatch) call require() on node builtins; give them one in ESM.
-  js: "#!/usr/bin/env node\nimport { createRequire as __factoryCreateRequire } from 'node:module';\nconst require = __factoryCreateRequire(import.meta.url);",
+  js: "#!/usr/bin/env node\nimport { createRequire as __zforgeCreateRequire } from 'node:module';\nconst require = __zforgeCreateRequire(import.meta.url);",
 };
 
 // Each build returns esbuild's metafiles: what went into the file (test/third-party.test.ts reads them).
@@ -15,11 +15,11 @@ async function buildProgram(entry, outfile) {
   return [metafile];
 }
 
-export const buildCli = (outfile = 'dist/factory.mjs') => buildProgram('src/cli.ts', outfile);
-/** `factory` on a member's computer (package.json `bin`). */
-export const buildMember = (outfile = 'dist/factory-member.mjs') => buildProgram('src/member/cli.ts', outfile);
+export const buildCli = (outfile = 'dist/zforge.mjs') => buildProgram('src/cli.ts', outfile);
+/** `zforge` on a member's computer (package.json `bin`). */
+export const buildMember = (outfile = 'dist/zforge-member.mjs') => buildProgram('src/member/cli.ts', outfile);
 /** The tool server of the assistant; the member's program looks for it next to itself. */
-export const buildAssistant = (outfile = 'dist/factory-assistant.mjs') => buildProgram('src/assistant/main.ts', outfile);
+export const buildAssistant = (outfile = 'dist/zforge-assistant.mjs') => buildProgram('src/assistant/main.ts', outfile);
 
 /** The view as one self-contained HTML document: styles and script inlined, nothing fetched. */
 export async function buildViewHtml() {
@@ -42,11 +42,11 @@ async function buildView() {
   });
   const js = result.outputFiles[0].text.replace(/<\/(script)/gi, '<\\/$1');
   const css = readFileSync('src/status-app/view/theme.css', 'utf8').replace(/<\/(style)/gi, '<\\/$1');
-  const html = `<!doctype html>\n<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body><div id="factory-status"></div><script>${js}</script></body></html>\n`;
+  const html = `<!doctype html>\n<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body><div id="zforge-status"></div><script>${js}</script></body></html>\n`;
   return { html, metafile: result.metafile };
 }
 
-export async function buildStatusApp(outfile = 'dist/factory-status.mjs') {
+export async function buildStatusApp(outfile = 'dist/zforge-status.mjs') {
   const view = await buildView();
   const { metafile } = await build({
     metafile: true,
@@ -57,7 +57,7 @@ export async function buildStatusApp(outfile = 'dist/factory-status.mjs') {
     target: 'node22',
     outfile,
     banner,
-    define: { __FACTORY_STATUS_VIEW__: JSON.stringify(view.html) },
+    define: { __ZFORGE_STATUS_VIEW__: JSON.stringify(view.html) },
     logLevel: 'warning',
   });
   chmodSync(outfile, 0o755);
@@ -65,7 +65,7 @@ export async function buildStatusApp(outfile = 'dist/factory-status.mjs') {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  await buildCli(process.argv[2] ?? 'dist/factory.mjs');
+  await buildCli(process.argv[2] ?? 'dist/zforge.mjs');
   if (process.argv[2] === undefined) {
     await buildMember();
     await buildAssistant();

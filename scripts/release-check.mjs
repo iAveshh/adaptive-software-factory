@@ -28,8 +28,8 @@ export function releaseProblems(tag, files, now) {
   const problems = [];
   const { version } = JSON.parse(files.packageJson);
   if (tag !== `v${version}`) problems.push(`the tag is "${tag}", and package.json's version needs the tag v${version}`);
-  const inCode = /FACTORY_VERSION = '([^']*)'/.exec(files.versionTs)?.[1];
-  if (inCode !== version) problems.push(`FACTORY_VERSION in src/version.ts is ${inCode ?? 'missing'}, package.json has ${version}`);
+  const inCode = /ZFORGE_VERSION = '([^']*)'/.exec(files.versionTs)?.[1];
+  if (inCode !== version) problems.push(`ZFORGE_VERSION in src/version.ts is ${inCode ?? 'missing'}, package.json has ${version}`);
   const notes = releaseNotes(files.changelog, version);
   if (notes === undefined) problems.push(`CHANGELOG.md has no "## ${version} (<YYYY-MM-DD>)" section`);
   else if (!/^### Needs your attention$/m.test(notes)) problems.push(`CHANGELOG.md: the ${version} section has no "### Needs your attention" part`);

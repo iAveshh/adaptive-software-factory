@@ -4,14 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadCoreBundle } from '../src/harness/bundle.js';
 import { getAdapter, compareVersions, localVersionOk } from '../src/harness/index.js';
-import { FACTORY_CLI } from '../src/harness/claude-code.js';
-import { factoryConfigSchema } from '../src/config/schema.js';
+import { ZFORGE_CLI } from '../src/harness/claude-code.js';
+import { zforgeConfigSchema } from '../src/config/schema.js';
 import { REVIEW_MAX_OUTPUT_TOKENS } from '../src/harness/claude-code.js';
 import type { HeadlessOpts } from '../src/harness/types.js';
 
 const coreDir = new URL('./fixtures/core-mini', import.meta.url).pathname;
 const fx = (n: string) => readFileSync(new URL(`./fixtures/${n}`, import.meta.url), 'utf8');
-const config = factoryConfigSchema.parse({
+const config = zforgeConfigSchema.parse({
   client: 'c', harness: 'claude-code',
   stack: { language: 'ts', testCommand: 'npm test' },
   codeHost: { kind: 'github', defaultBranch: 'main' },
@@ -88,7 +88,7 @@ describe('headless', () => {
     expect(r.args.slice(0, 6)).toEqual(['-p', prompt, '--output-format', 'json', '--permission-mode', 'dontAsk']);
     expect(r.args).not.toContain('--bare');
     const allowed = r.args[r.args.indexOf('--allowedTools') + 1]!;
-    for (const t of ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash(git status *)', 'Bash(git commit *)', 'Bash(git push origin HEAD)', 'Bash(gh pr create *)', 'Bash(gh pr comment *)', 'Bash(node .factory/factory.mjs evidence write *)', 'Bash(node .factory/factory.mjs checkpoint check *)', 'Bash(npm test *)']) {
+    for (const t of ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash(git status *)', 'Bash(git commit *)', 'Bash(git push origin HEAD)', 'Bash(gh pr create *)', 'Bash(gh pr comment *)', 'Bash(node .zforge/zforge.mjs evidence write *)', 'Bash(node .zforge/zforge.mjs checkpoint check *)', 'Bash(npm test *)']) {
       expect(allowed.split(',')).toContain(t);
     }
     for (const bad of ['git push --force', 'Bash(git *)', 'Bash(gh *)', 'gh pr merge', 'gh api', 'gh secret', 'git reset', 'git config']) {
@@ -103,7 +103,7 @@ describe('headless', () => {
   it('default allowedTools is exactly the narrow list', () => {
     const r = adapter.headless('p', { cwd: '/x', advisorEnabled: true });
     expect(r.args[r.args.indexOf('--allowedTools') + 1]).toBe(
-      'Read,Edit,Write,Glob,Grep,Bash(git status *),Bash(git diff *),Bash(git log *),Bash(git show *),Bash(git add *),Bash(git commit *),Bash(git checkout *),Bash(git switch *),Bash(git branch *),Bash(git push origin HEAD),Bash(gh pr create *),Bash(gh pr view *),Bash(gh pr checks *),Bash(gh pr comment *),Bash(gh pr edit *),Bash(node .factory/factory.mjs evidence write *),Bash(node .factory/factory.mjs evidence verify *),Bash(node .factory/factory.mjs checkpoint record *),Bash(node .factory/factory.mjs checkpoint check *)',
+      'Read,Edit,Write,Glob,Grep,Bash(git status *),Bash(git diff *),Bash(git log *),Bash(git show *),Bash(git add *),Bash(git commit *),Bash(git checkout *),Bash(git switch *),Bash(git branch *),Bash(git push origin HEAD),Bash(gh pr create *),Bash(gh pr view *),Bash(gh pr checks *),Bash(gh pr comment *),Bash(gh pr edit *),Bash(node .zforge/zforge.mjs evidence write *),Bash(node .zforge/zforge.mjs evidence verify *),Bash(node .zforge/zforge.mjs checkpoint record *),Bash(node .zforge/zforge.mjs checkpoint check *)',
     );
   });
   it('default disallowedTools is exactly the protected-path deny list (one comma-joined element)', () => {
@@ -111,7 +111,7 @@ describe('headless', () => {
     const i = r.args.indexOf('--disallowedTools');
     expect(i).toBe(r.args.indexOf('--allowedTools') + 2);
     expect(r.args[i + 1]).toBe(
-      'Edit(.git/**),Edit(./.claude/**),Edit(./.factory/**),Edit(./factory-packs/**),Edit(./.github/workflows/**),Edit(./factory.yaml),Edit(./CODEOWNERS),Edit(./.github/CODEOWNERS),Edit(./.npmrc),Edit(./.gitattributes),Edit(./.gitmodules),Edit(~/.gitconfig),Edit(~/.config/git/**),Edit(~/.npmrc),Edit(~/.config/gh/**),Edit(~/.config/npm/**),Edit(~/.bashrc),Edit(~/.profile),Edit(~/.bash_profile),Edit(~/.zshrc),Read(~/.ssh/**),Read(~/.config/gh/**),Read(//proc/**),Bash(git show *--output*),Bash(git diff *--output*),Bash(git log *--output*),Bash(gh pr comment *--edit-last*),Bash(gh pr comment *--delete-last*),Bash(git branch -D *),Bash(git branch -d *),Bash(git branch -m *),Bash(git branch --delete *),Bash(git commit --amend *),Bash(git checkout -- *),Bash(git push --delete *),Bash(git switch -c *),Bash(git checkout -b *),Bash(git switch --create *),Bash(git push --force *),Bash(git reset *),Bash(git config *),Bash(gh pr merge *),Bash(gh api *),Bash(gh secret *),Bash(git worktree *),ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor',
+      'Edit(.git/**),Edit(./.claude/**),Edit(./.zforge/**),Edit(./zforge-packs/**),Edit(./.github/workflows/**),Edit(./zforge.yaml),Edit(./CODEOWNERS),Edit(./.github/CODEOWNERS),Edit(./.npmrc),Edit(./.gitattributes),Edit(./.gitmodules),Edit(~/.gitconfig),Edit(~/.config/git/**),Edit(~/.npmrc),Edit(~/.config/gh/**),Edit(~/.config/npm/**),Edit(~/.bashrc),Edit(~/.profile),Edit(~/.bash_profile),Edit(~/.zshrc),Read(~/.ssh/**),Read(~/.config/gh/**),Read(//proc/**),Bash(git show *--output*),Bash(git diff *--output*),Bash(git log *--output*),Bash(gh pr comment *--edit-last*),Bash(gh pr comment *--delete-last*),Bash(git branch -D *),Bash(git branch -d *),Bash(git branch -m *),Bash(git branch --delete *),Bash(git commit --amend *),Bash(git checkout -- *),Bash(git push --delete *),Bash(git switch -c *),Bash(git checkout -b *),Bash(git switch --create *),Bash(git push --force *),Bash(git reset *),Bash(git config *),Bash(gh pr merge *),Bash(gh api *),Bash(gh secret *),Bash(git worktree *),ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor',
     );
   });
   it('a headless run cannot schedule or wait for later: it ends when its stage ends', () => {
@@ -173,10 +173,10 @@ describe('installFiles', () => {
   it('settings has hooks and advisorModel', () => {
     const s = JSON.parse(get('.claude/settings.json')!);
     expect(s.advisorModel).toBe('opus');
-    expect(FACTORY_CLI).toBe('node .factory/factory.mjs');
-    expect(s.hooks.Stop).toEqual([{ hooks: [{ type: 'command', command: 'node .factory/factory.mjs hook stop' }] }]);
+    expect(ZFORGE_CLI).toBe('node .zforge/zforge.mjs');
+    expect(s.hooks.Stop).toEqual([{ hooks: [{ type: 'command', command: 'node .zforge/zforge.mjs hook stop' }] }]);
     expect(s.hooks.PreToolUse).toEqual([
-      { matcher: 'Bash', hooks: [{ type: 'command', if: 'Bash(node .factory/factory.mjs deploy *)', command: 'node .factory/factory.mjs hook pre-deploy' }] },
+      { matcher: 'Bash', hooks: [{ type: 'command', if: 'Bash(node .zforge/zforge.mjs deploy *)', command: 'node .zforge/zforge.mjs hook pre-deploy' }] },
     ]);
   });
   it('omits advisorModel when disabled or unset', () => {

@@ -1,18 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from '../src/config/load.js';
-import type { FactoryConfig } from '../src/config/schema.js';
+import type { ZforgeConfig } from '../src/config/schema.js';
 import { classifyRisk, raiseOnly } from '../src/risk/tier.js';
 import { highRiskPaths } from '../src/install/risk.js';
 
-const fixture = fileURLToPath(new URL('./fixtures/factory.valid.yaml', import.meta.url));
+const fixture = fileURLToPath(new URL('./fixtures/zforge.valid.yaml', import.meta.url));
 
-function cfg(tiers: FactoryConfig['tiers']): FactoryConfig {
+function cfg(tiers: ZforgeConfig['tiers']): ZforgeConfig {
   const base = loadConfig(fixture);
   return { ...base, tiers };
 }
 
-const rules: FactoryConfig['tiers']['rules'] = [
+const rules: ZforgeConfig['tiers']['rules'] = [
   { tier: 'high', paths: ['src/payments/**'] },
   { tier: 'low', labels: ['risk:low'] },
 ];

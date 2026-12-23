@@ -39,7 +39,7 @@ export function folderDocStandard(folder: EvidenceFolder): 0 | 1 | 2 {
 export function createEvidenceFolder(
   baseDir: string,
   changeId: string,
-  meta: { factoryVersion: string; harness: Harness | null; auth?: AuthKind | null; model?: string; tier: Tier; gates?: Gate[]; docStandard?: 1 | 2 },
+  meta: { zforgeVersion: string; harness: Harness | null; auth?: AuthKind | null; model?: string; tier: Tier; gates?: Gate[]; docStandard?: 1 | 2 },
 ): EvidenceFolder {
   if (/[\\/]/.test(changeId)) throw new Error(`Invalid changeId: ${changeId}`);
   const root = within(baseDir, changeId);

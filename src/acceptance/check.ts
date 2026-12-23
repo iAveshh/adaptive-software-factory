@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import type { FactoryConfig, Gate, Tier } from '../config/schema.js';
+import type { ZforgeConfig, Gate, Tier } from '../config/schema.js';
 import { missingCheckpoints, requiredCheckpointsBefore, type CheckpointRecord } from '../checkpoints/checkpoints.js';
 import { requiredEvidence, verifyEvidence } from '../evidence/verify.js';
 import { requiredGates } from '../gates/gates.js';
@@ -13,9 +13,9 @@ export interface CheckResult {
 }
 
 export interface AcceptanceInput {
-  /** Path of the change's evidence folder, e.g. factory-evidence/issue-7. */
+  /** Path of the change's evidence folder, e.g. zforge-evidence/issue-7. */
   folder: string;
-  config: FactoryConfig;
+  config: ZforgeConfig;
 }
 
 const GATE_NAMES: Gate[] = ['spec', 'plan', 'deploy'];
@@ -121,7 +121,7 @@ export function checkAcceptance(input: AcceptanceInput): CheckResult[] {
   const harness = meta?.harness;
   const reports = ((): boolean => {
     try {
-      return harness === undefined || getAdapter(harness as FactoryConfig['harness']).costReporting;
+      return harness === undefined || getAdapter(harness as ZforgeConfig['harness']).costReporting;
     } catch {
       return true;
     }

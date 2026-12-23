@@ -3,12 +3,12 @@ import { join } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { classifyRisk, raiseOnly } from '../risk/tier.js';
 import { humanReviewerRequired, nextStage, requiredGates, type Approval, type RunFacts } from '../gates/gates.js';
-import { filledFromModel, reviewerHarnesses, type FactoryConfig } from '../config/schema.js';
+import { filledFromModel, reviewerHarnesses, type ZforgeConfig } from '../config/schema.js';
 import { approvalsFromEvents, authorisedApprovals, GhCliClient } from '../github/client.js';
 import { compareVersions, REVIEWER_HARNESSES, reviewerCanLimitHttp } from '../harness/index.js';
 import { hasLocalResources } from '../env/schema.js';
 import { hasDefaultRegistry } from '../net/hosts.js';
-import { FACTORY_JOB_NAMES, FACTORY_WORKFLOW_FILES } from '../ci/workflow.js';
+import { ZFORGE_JOB_NAMES, ZFORGE_WORKFLOW_FILES } from '../ci/workflow.js';
 import { spawnRunner } from './runner.js';
 import { githubRunWarnings, readGithubFiles } from '../install/github-files.js';
 import { checkRegistry } from '../third-party/registry.js';
@@ -21,7 +21,7 @@ import { CLAUDE_CODE_VERSION } from '../harness/claude-code.js';
 import { modelNeeds } from '../harness/model-needs.js';
 
 /** Problems beyond the schema: a configured high tier needs at least one human reviewer (A4). */
-export function configProblems(cfg: FactoryConfig): string[] {
+export function configProblems(cfg: ZforgeConfig): string[] {
   const highUsed = cfg.tiers.default === 'high' || cfg.tiers.rules.some((r) => r.tier === 'high');
   if (highUsed && humanReviewerRequired('high') && cfg.reviewers.length === 0) {
     return ['reviewers: the high tier is configured (tiers.default or a rule), so at least one human reviewer login is required'];
@@ -29,8 +29,8 @@ export function configProblems(cfg: FactoryConfig): string[] {
   return [];
 }
 
-/** Everything validate-config checks beyond the schema; `now` and `pin` are injectable so tests never depend on the wall clock or the factory's pin. */
-export function validateConfigProblems(cfg: FactoryConfig, now: Date = new Date(), pin: string = CLAUDE_CODE_VERSION): string[] {
+/** Everything validate-config checks beyond the schema; `now` and `pin` are injectable so tests never depend on the wall clock or zforge's pin. */
+export function validateConfigProblems(cfg: ZforgeConfig, now: Date = new Date(), pin: string = CLAUDE_CODE_VERSION): string[] {
   return [...checkRegistry(cfg.thirdParty, now).problems.map((p) => `thirdParty: ${p}`), ...configProblems(cfg), ...stackProblems(cfg), ...aiReviewProblems(cfg), ...modelProblems(cfg, pin), ...environmentsProblems(cfg), ...networkProblems(cfg), ...ciProblems(cfg)];
 }
 
@@ -38,7 +38,7 @@ export function validateConfigProblems(cfg: FactoryConfig, now: Date = new Date(
  * The CI agent's Claude Code against the models it can run: its own, and the AI reviewer's. CI installs `pin` whatever
  * `agents[].version` says, so that is the version compared. Copilot is never checked.
  */
-export function modelProblems(cfg: FactoryConfig, pin: string = CLAUDE_CODE_VERSION): string[] {
+export function modelProblems(cfg: ZforgeConfig, pin: string = CLAUDE_CODE_VERSION): string[] {
   const agent = cfg.agents[0];
   if (agent?.harness !== 'claude-code') return [];
   const r = cfg.aiReview;
@@ -49,12 +49,12 @@ export function modelProblems(cfg: FactoryConfig, pin: string = CLAUDE_CODE_VERS
   return used.flatMap(([setting, model]) => {
     const need = modelNeeds(model);
     if (need === undefined || compareVersions(pin, need) >= 0) return [];
-    return [`${setting}: ${model} needs Claude Code ${need} or later, and CI installs ${pin}: set ${setting} to a model ${pin} knows, or run \`factory install\` from a newer factory`];
+    return [`${setting}: ${model} needs Claude Code ${need} or later, and CI installs ${pin}: set ${setting} to a model ${pin} knows, or run \`zforge install\` from a newer zforge`];
   });
 }
 
 /** Where `model` does not arrive as written, or arrives where its id may mean nothing. Never an error. */
-export function modelWarnings(cfg: FactoryConfig): string[] {
+export function modelWarnings(cfg: ZforgeConfig): string[] {
   const model = cfg.model;
   if (model === undefined) return [];
   const r = cfg.aiReview;
@@ -77,18 +77,18 @@ export function modelWarnings(cfg: FactoryConfig): string[] {
   } else if (filled.agent && ci !== undefined && other !== undefined) {
     out.push(`model: ${model} goes to ${ci.harness} in CI and to ${other} in local runs, so both get the same model id; if one does not know it, set agents[0].model or localModel`);
   } else if (!filled.agent && cfg.localHarnesses.includes('claude-code') && cfg.localHarnesses.includes('copilot')) {
-    out.push(`model: ${model} goes to both claude-code and copilot in local runs, so both get the same model id; if one does not know it, pass \`factory run --model\` for that one`);
+    out.push(`model: ${model} goes to both claude-code and copilot in local runs, so both get the same model id; if one does not know it, pass \`zforge run --model\` for that one`);
   }
   return out;
 }
 
 /** The installer's placeholder for a project whose type it could not tell. */
-export function stackProblems(cfg: FactoryConfig): string[] {
+export function stackProblems(cfg: ZforgeConfig): string[] {
   return cfg.stack.testCommand.trim() === TEST_COMMAND_UNSET ? ['stack.testCommand: not set yet; write the command that runs your tests'] : [];
 }
 
 /** An image written in `environments` needs a thirdParty entry of its name and digest (its age is checked with the registry). */
-export function environmentsProblems(cfg: FactoryConfig): string[] {
+export function environmentsProblems(cfg: ZforgeConfig): string[] {
   return configImages(cfg.environments).filter((image) => {
     const key = imageEntryKey(image);
     return !cfg.thirdParty.some((e) => e.name === key.name && e.version === key.version);
@@ -96,7 +96,7 @@ export function environmentsProblems(cfg: FactoryConfig): string[] {
 }
 
 /** network checks beyond the schema: Claude Code only for now, and a registry for a language with no default. */
-export function networkProblems(cfg: FactoryConfig): string[] {
+export function networkProblems(cfg: ZforgeConfig): string[] {
   const n = cfg.network;
   if (n === undefined || n.mode === 'off') return [];
   const out: string[] = [];
@@ -109,28 +109,28 @@ export function networkProblems(cfg: FactoryConfig): string[] {
   return out;
 }
 
-/** ci checks beyond the schema: a required check must not share the name of a job of the factory's own workflow. */
-export function ciProblems(cfg: FactoryConfig): string[] {
+/** ci checks beyond the schema: a required check must not share the name of a job of zforge's own workflow. */
+export function ciProblems(cfg: ZforgeConfig): string[] {
   const out: string[] = [];
   (cfg.ci.requiredChecks ?? []).forEach((r, i) => {
     const name = typeof r === 'string' ? r : r.name;
-    if (FACTORY_JOB_NAMES.includes(name)) out.push(`ci.requiredChecks[${i}]: ${JSON.stringify(name)} is a job name of the factory's own workflow; its check run says nothing about your CI, so name one of your own checks`);
+    if (ZFORGE_JOB_NAMES.includes(name)) out.push(`ci.requiredChecks[${i}]: ${JSON.stringify(name)} is a job name of zforge's own workflow; its check run says nothing about your CI, so name one of your own checks`);
   });
   return out;
 }
 
-/** Whether one GitHub branch pattern admits a `factory/<id>` branch; 'maybe' when a simple look cannot tell. */
-function admitsFactory(pattern: string): 'yes' | 'no' | 'maybe' {
-  if (['**', 'factory/**', 'factory/*'].includes(pattern)) return 'yes';
+/** Whether one GitHub branch pattern admits a `zforge/<id>` branch; 'maybe' when a simple look cannot tell. */
+function admitsZforge(pattern: string): 'yes' | 'no' | 'maybe' {
+  if (['**', 'zforge/**', 'zforge/*'].includes(pattern)) return 'yes';
   // `?` and `+` apply to the character before them, so it is not part of the fixed prefix.
   const prefix = pattern.split(/[*[]|.[?+]/)[0]!;
-  if (!prefix.startsWith('factory/') && !'factory/'.startsWith(prefix)) return 'no';
-  // Without a `/` or `**` a pattern cannot match the slash in `factory/<id>`.
+  if (!prefix.startsWith('zforge/') && !'zforge/'.startsWith(prefix)) return 'no';
+  // Without a `/` or `**` a pattern cannot match the slash in `zforge/<id>`.
   return pattern.includes('/') || pattern.includes('**') ? 'maybe' : 'no';
 }
 
-/** Whether a push to a `factory/*` branch starts the workflow. */
-function pushAdmitsFactory(text: string): 'yes' | 'no' | 'maybe' {
+/** Whether a push to a `zforge/*` branch starts the workflow. */
+function pushAdmitsZforge(text: string): 'yes' | 'no' | 'maybe' {
   let on: unknown;
   try {
     on = (parseYaml(text) as { on?: unknown } | null)?.on;
@@ -145,12 +145,12 @@ function pushAdmitsFactory(text: string): 'yes' | 'no' | 'maybe' {
   let branch: 'yes' | 'no' | 'maybe' = 'yes';
   if (f['branches'] !== undefined) {
     const all = list(f['branches']);
-    const found = all.filter((p) => !p.startsWith('!')).map(admitsFactory);
+    const found = all.filter((p) => !p.startsWith('!')).map(admitsZforge);
     const negated = all.some((p) => p.startsWith('!'));
     if (found.every((x) => x === 'no')) branch = 'no';
     else branch = !negated && found.includes('yes') ? 'yes' : 'maybe';
   } else if (f['branches-ignore'] !== undefined) {
-    const found = list(f['branches-ignore']).map(admitsFactory);
+    const found = list(f['branches-ignore']).map(admitsZforge);
     if (found.includes('yes')) branch = 'no';
     else if (found.includes('maybe')) branch = 'maybe';
   } else if (f['tags'] !== undefined || f['tags-ignore'] !== undefined) {
@@ -165,11 +165,11 @@ function pushAdmitsFactory(text: string): 'yes' | 'no' | 'maybe' {
 const TAKES_HEAD = /gh\s+pr\s+checkout|refs\/pull\/|\bpull\/\$\{\{|head\.(sha|ref)\b|head_(sha|ref|branch|commit)\b|^[^#\n]*\bref\s*:.*\$\{\{|download-artifact/m;
 
 /**
- * Whether an event other than `pull_request*` and `push` can run the factory branch's code. `create` runs the workflow on
- * the ref just created (a factory branch, or a tag or branch a person makes from one). `issue_comment` and `workflow_run`
+ * Whether an event other than `pull_request*` and `push` can run zforge branch's code. `create` runs the workflow on
+ * the ref just created (a zforge branch, or a tag or branch a person makes from one). `issue_comment` and `workflow_run`
  * run on the default branch, so only when the text takes the head's code (or, for the latter, its artifacts).
  */
-function otherEventRunsFactoryCode(text: string): boolean {
+function otherEventRunsZforgeCode(text: string): boolean {
   let on: unknown;
   try {
     on = (parseYaml(text) as { on?: unknown } | null)?.on;
@@ -182,21 +182,21 @@ function otherEventRunsFactoryCode(text: string): boolean {
 
 /**
  * Warnings (never errors) when `ci.enabled`, each its own sentence naming the file: a workflow of the client's (not the
- * factory's own) whose text names `pull_request` (also `_target`, `_review`, `_review_comment`), that another event can start
- * on the factory branch's code (see above), or that a push to `factory/*` may start, uses a secret other than GITHUB_TOKEN (`secrets.X`, `secrets['X']`,
+ * zforge's own) whose text names `pull_request` (also `_target`, `_review`, `_review_comment`), that another event can start
+ * on zforge branch's code (see above), or that a push to `zforge/*` may start, uses a secret other than GITHUB_TOKEN (`secrets.X`, `secrets['X']`,
  * `toJSON(secrets)`), `secrets: inherit`, `id-token: write`, or a self-hosted runner. The client's CI runs agent-written
  * code once a person starts it, with whatever that CI can reach. A text search cannot tell where a secret is defined
  * (repository, environment or organisation level), nor what a reusable workflow from another repository uses.
  */
-export function ciSecretWarnings(cfg: FactoryConfig, workflows: readonly { name: string; text: string }[]): string[] {
+export function ciSecretWarnings(cfg: ZforgeConfig, workflows: readonly { name: string; text: string }[]): string[] {
   if (!cfg.ci.enabled) return [];
   const out: string[] = [];
   const limit = 'A text search cannot tell where a secret is defined (repository, environment or organisation level), or what a reusable workflow from another repository uses.';
   for (const { name: w, text } of workflows) {
-    if (FACTORY_WORKFLOW_FILES.includes(w)) continue;
-    const push = /^[^#\n]*\bpull_request(_target|_review|_review_comment)?\b/m.test(text) || otherEventRunsFactoryCode(text) ? 'yes' : pushAdmitsFactory(text);
+    if (ZFORGE_WORKFLOW_FILES.includes(w)) continue;
+    const push = /^[^#\n]*\bpull_request(_target|_review|_review_comment)?\b/m.test(text) || otherEventRunsZforgeCode(text) ? 'yes' : pushAdmitsZforge(text);
     if (push === 'no') continue;
-    const runs = `once a person starts the client's CI, agent-written code runs there with it${push === 'maybe' ? ' (if its push filter admits factory/*)' : ''}`;
+    const runs = `once a person starts the client's CI, agent-written code runs there with it${push === 'maybe' ? ' (if its push filter admits zforge/*)' : ''}`;
     const found = [
       ...[...text.matchAll(/secrets\.([A-Za-z_][A-Za-z0-9_]*)/g)].map((m) => m[1]!),
       ...[...text.matchAll(/secrets\[\s*(['"])([^'"\]]+)\1\s*\]/g)].map((m) => m[2]!),
@@ -214,13 +214,13 @@ export function ciSecretWarnings(cfg: FactoryConfig, workflows: readonly { name:
 }
 
 /** Warning (never an error) when `ci.enabled` and `environments` asks for local resources: the client's CI does not start them. */
-export function ciEnvironmentWarnings(cfg: FactoryConfig): string[] {
+export function ciEnvironmentWarnings(cfg: ZforgeConfig): string[] {
   if (!cfg.ci.enabled || !hasLocalResources(cfg.environments)) return [];
   return ['ci.enabled with environments: your own CI must provide the same services (onboarding, Recipe 2), or tests that need them fail there'];
 }
 
 /** Warning (never an error) when `aiReview.levelByTier.low` is set but no change can get the low tier. */
-export function tierLevelWarnings(cfg: FactoryConfig): string[] {
+export function tierLevelWarnings(cfg: ZforgeConfig): string[] {
   if (cfg.aiReview.levelByTier?.low === undefined) return [];
   if (cfg.tiers.default === 'low') return [];
   if (cfg.tiers.rules.some((r) => r.tier === 'low' && (r.labels?.length ?? 0) > 0)) return [];
@@ -228,17 +228,17 @@ export function tierLevelWarnings(cfg: FactoryConfig): string[] {
 }
 
 /**
- * Warnings (never errors) when `ci.enabled`: a workflow of the client's (not the factory's own) that can post check runs
+ * Warnings (never errors) when `ci.enabled`: a workflow of the client's (not zforge's own) that can post check runs
  * or commit statuses (`checks: write`, `statuses: write`, `write-all`) or sets no top-level `permissions:` (a `permissions:` on a job only does not count; the repository
  * default may be write). Agent-written code runs in the client's CI once a person approves it, so it could post a
  * report under a required name. `workflows` are the files under .github/workflows with their text.
  */
-export function ciWorkflowPermissionWarnings(cfg: FactoryConfig, workflows: readonly { name: string; text: string }[]): string[] {
+export function ciWorkflowPermissionWarnings(cfg: ZforgeConfig, workflows: readonly { name: string; text: string }[]): string[] {
   if (!cfg.ci.enabled) return [];
   const out: string[] = [];
   const fix = 'give the workflow `permissions: contents: read`; agent-written code that runs there could post a report under a required check name';
   for (const { name, text } of workflows) {
-    if (FACTORY_WORKFLOW_FILES.includes(name)) continue;
+    if (ZFORGE_WORKFLOW_FILES.includes(name)) continue;
     const has = (re: RegExp): boolean => re.test(text);
     const found = [
       has(/^[^#\n]*\bchecks\s*:\s*write\b/m) ? 'checks: write' : null,
@@ -252,7 +252,7 @@ export function ciWorkflowPermissionWarnings(cfg: FactoryConfig, workflows: read
 }
 
 /** aiReview checks beyond the schema (only when the reviewer is enabled). */
-export function aiReviewProblems(cfg: FactoryConfig): string[] {
+export function aiReviewProblems(cfg: ZforgeConfig): string[] {
   const r = cfg.aiReview;
   if (!r.enabled) return [];
   const out: string[] = [];
@@ -336,7 +336,7 @@ export async function validateConfig(argv: string[]): Promise<number> {
   for (const w of tierLevelWarnings(cfg)) process.stderr.write(`warning: ${w}\n`);
   for (const w of modelWarnings(cfg)) process.stderr.write(`warning: ${w}\n`);
   for (const w of githubRunWarnings(readGithubFiles('.'), cfg)) process.stderr.write(`warning: ${w}\n`);
-  // --remote [--repo o/r]: the repository settings the factory relies on, read with the caller's gh (warnings only).
+  // --remote [--repo o/r]: the repository settings zforge relies on, read with the caller's gh (warnings only).
   if (v['remote'] === true) {
     const branch = cfg.codeHost.defaultBranch;
     let w: string | null;

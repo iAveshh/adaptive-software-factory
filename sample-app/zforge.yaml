@@ -1,4 +1,4 @@
-# factory.yaml for the sample app. This file is protected: the workflow always reads it
+# zforge.yaml for the sample app. This file is protected: the workflow always reads it
 # from the default branch, never from a PR.
 client: "sample-app"
 # The agent and how it signs in (docs/onboarding.md, "Sign-in options").
@@ -22,7 +22,7 @@ deploy:
   # Must match a protected GitHub environment with required reviewers (see docs/onboarding.md).
   environment: staging
   # environment (default): the environment's required reviewers approve. label: for plans without them (weaker;
-  # create the label factory:deploy-approved). See docs/onboarding.md, "Deploy approval".
+  # create the label zforge:deploy-approved). See docs/onboarding.md, "Deploy approval".
   approval: environment
 # Human reviewers requested for high-tier changes (required because a high rule exists below).
 reviewers:
@@ -44,8 +44,8 @@ aiReview:
   enabled: true
 telemetry:
   optIn: false
-# Registry entries the installer ships (from the factory's third-party.json). Re-review dates
-# go stale; `factory install` regenerates them, so do not edit by hand.
+# Registry entries the installer ships (from zforge's third-party.json). Re-review dates
+# go stale; `zforge install` regenerates them, so do not edit by hand.
 thirdParty:
   - name: zod
     version: 4.6.7

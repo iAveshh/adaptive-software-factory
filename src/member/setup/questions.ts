@@ -1,8 +1,8 @@
-// The questions of `factory setup`, each with the flag that answers it without a terminal.
+// The questions of `zforge setup`, each with the flag that answers it without a terminal.
 import picomatch from 'picomatch';
 import { stackCommandPrefixes } from '../../ci/prefixes.js';
 import { plain, shownProblem } from '../../cli/settings.js';
-import type { FactoryConfig } from '../../config/schema.js';
+import type { ZforgeConfig } from '../../config/schema.js';
 import { TEST_COMMAND_UNSET, type DetectedStack } from '../../install/detect.js';
 import { highRiskPaths } from '../../install/risk.js';
 import { askLine } from '../ask.js';
@@ -38,26 +38,26 @@ export async function yesNo(x: Context, question: string, suggestion: 'y' | 'n',
 }
 
 export const NONE = /^(none|no|n|-)$/i;
-const NO_TESTS = 'No tests yet? Type true: every change then counts as tested. Set the real command later with factory settings set stack.testCommand.';
+const NO_TESTS = 'No tests yet? Type true: every change then counts as tested. Set the real command later with zforge settings set stack.testCommand.';
 
 /** An answer to a question that asks for the command itself. */
 export const NOT_A_COMMAND = /^(y|yes|ok|idk|\?)$/i;
 
-/** Whether the command holds what the factory would hide when it shows it. */
+/** Whether the command holds what zforge would hide when it shows it. */
 export function hasPassword(command: string): boolean {
   // `Authorization: Bearer $TOKEN` names a variable, which is no password.
   const rest = command.replace(/Authorization\s*[:=]\s*(?:(?:Bearer|Basic|token)\s+)?\$\{?\w+\}?/gi, '');
   return shownProblem(rest) !== plain(rest);
 }
 
-const passwordIn = (what: string): string => `${what} holds what looks like a password or token. factory.yaml is kept in git, where everyone with the code can read it`;
+const passwordIn = (what: string): string => `${what} holds what looks like a password or token. zforge.yaml is kept in git, where everyone with the code can read it`;
 export const DEPLOY_PASSWORD = `${passwordIn('the deploy command')}: add --deploy-secret <NAME> and write $NAME in the command in its place`;
 
 /** Why a command cannot be used, or undefined. The password check comes first, so that none is printed. */
 export function notPlain(name: 'testCommand' | 'installCommand' | 'buildCommand', command: string): string | undefined {
   if (hasPassword(command)) return `${passwordIn(`stack.${name}`)}: leave it out, and have your script read it from the environment`;
   try {
-    stackCommandPrefixes({ stack: { testCommand: 'x', [name]: command } } as unknown as FactoryConfig);
+    stackCommandPrefixes({ stack: { testCommand: 'x', [name]: command } } as unknown as ZforgeConfig);
     return /[\u0000-\u001f\u007f-\u009f]/.test(command) ? `stack.${name} must be one line` : undefined;
   } catch {
     return `"${plain(command)}" is not one plain command (it may not hold ; | & $ \` < > ( ) * or a comma). Put the steps in one script of your project and give that`;
@@ -135,7 +135,7 @@ export async function whoRuns(x: Context): Promise<Runs> {
   1  GitHub, paid with an Anthropic API key
   2  GitHub, paid with one person's Claude subscription
   3  Each team member's own computer
-For 1 you need an API key (${KEY_PAGE}), for 2 the token of \`claude setup-token\`; no key yet? Ctrl-C when asked for it is fine: run \`factory setup\` again.`);
+For 1 you need an API key (${KEY_PAGE}), for 2 the token of \`claude setup-token\`; no key yet? Ctrl-C when asked for it is fine: run \`zforge setup\` again.`);
   for (;;) {
     const answer = await suggested(x, 'Type 1, 2 or 3 [1]: ', '1', '--agents <key|licence|local>');
     const runs = RUNS[Number(answer) - 1];
@@ -147,7 +147,7 @@ For 1 you need an API key (${KEY_PAGE}), for 2 the token of \`claude setup-token
 export async function deployCommand(x: Context): Promise<string | undefined> {
   let answer = x.flags.deploy;
   if (answer === undefined && x.flags.yes !== true) {
-    say('\nCan the factory deploy a change to a place for trying it out (staging or a sandbox) before you merge it?');
+    say('\nCan zforge deploy a change to a place for trying it out (staging or a sandbox) before you merge it?');
     for (;;) {
       answer = await ask(x, 'Type the command that deploys, or press Enter for no: ', '--deploy <command> or --deploy none');
       if (NOT_A_COMMAND.test(answer)) say('Type the command itself, for example: node scripts/deploy.mjs');
@@ -158,7 +158,7 @@ export async function deployCommand(x: Context): Promise<string | undefined> {
   return answer === undefined || answer === '' || NONE.test(answer) ? undefined : answer;
 }
 
-/** As a glob of factory.yaml: a file or folder of the project by its name, else the pattern that was given. */
+/** As a glob of zforge.yaml: a file or folder of the project by its name, else the pattern that was given. */
 function pattern(path: string, files: string[]): string {
   const clean = path.replace(/^(\.?\/)+/, '').replace(/\/+$/, '');
   const literal = clean.replace(/[\\*?[\]{}()!|]/g, '\\$&');
@@ -166,7 +166,7 @@ function pattern(path: string, files: string[]): string {
   return files.includes(clean) ? literal : clean;
 }
 
-/** The patterns of the typed paths, and the paths that match no file: the factory would protect nothing there. */
+/** The patterns of the typed paths, and the paths that match no file: zforge would protect nothing there. */
 function patterns(paths: string[], files: string[]): { found: string[]; unmatched: string[] } {
   const all = paths.map((path) => ({ path, glob: pattern(path, files) }));
   // As src/risk/tier.ts matches them. A `!` would match everything else.
@@ -263,7 +263,7 @@ export const LABEL_WARNING = 'This is weaker: anyone who can add labels can appr
 export async function labelApproval(x: Context): Promise<boolean> {
   const flag = x.flags['deploy-approval'];
   if (flag !== undefined) return flag === 'label';
-  const question = `The factory can instead wait for a person to add the label factory:deploy-approved. ${LABEL_WARNING}\nUse the label? [y/N] `;
+  const question = `zforge can instead wait for a person to add the label zforge:deploy-approved. ${LABEL_WARNING}\nUse the label? [y/N] `;
   // --yes takes the suggested answer, which is no.
   if (x.flags.yes === true) {
     say(`${question}n (--yes)`);

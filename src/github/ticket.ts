@@ -1,11 +1,11 @@
 /**
  * The ticket as the trusted steps read it from GitHub (items 1, 2, 3 and 10 of the workflow gaps): the agent's ticket
- * file, the snapshot record and its signature, the requester, and the re-labelled ticket guard. CI (`factory ticket`)
- * and a local run (`factory run`) use these same functions. Everything here reads the API; nothing reads
+ * file, the snapshot record and its signature, the requester, and the re-labelled ticket guard. CI (`zforge ticket`)
+ * and a local run (`zforge run`) use these same functions. Everything here reads the API; nothing reads
  * agent-writable files except the snapshot record a summary compares with (informational only).
  *
  * Trust: ticket text, comments and other issues' titles are untrusted data. They reach an agent only in the ticket file
- * under TICKET_HEADER, capped. The factory's own comments built here carry no ticket text, only numbers, dates and
+ * under TICKET_HEADER, capped. zforge's own comments built here carry no ticket text, only numbers, dates and
  * logins returned by the API and matched against LOGIN_RE.
  */
 import { createHash } from 'node:crypto';
@@ -23,13 +23,13 @@ export const COMMENT_CAP = 2000;
 export const AUTHOR_LOOKUPS = 10;
 export const REFS_MAX = 10;
 export const REF_TITLE_MAX = 80;
-/** Logins the factory mentions, assigns or asks for review: at most this many (S1). */
+/** Logins zforge mentions, assigns or asks for review: at most this many (S1). */
 export const PEOPLE_MAX = 5;
 export const LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 /** Associations whose comments may reach the agent (then confirmed with a permission lookup: MEMBER alone is not write access). */
 const TRUSTED_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 /** The label that starts a ticket. */
-export const FACTORY_LABEL = 'factory';
+export const ZFORGE_LABEL = 'zforge';
 
 const lf = (s: string): string => s.replace(/\r\n?/g, '\n');
 const sha = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex');
@@ -42,7 +42,7 @@ export interface SnapshotParent {
 }
 
 /**
- * Factory-Ticket-Sig: sha256 of the ticket's title, a newline and its body, both with LF line ends (A1). With a parent in
+ * Zforge-Ticket-Sig: sha256 of the ticket's title, a newline and its body, both with LF line ends (A1). With a parent in
  * this repository (M8) the parent's title and body join it: sha256 of that hash, "\nparent\n" and the same hash of the
  * parent's title and body, so an edit of the parent after the spec is a changed ticket too. Without a parent the value is
  * the one batch A wrote.
@@ -100,7 +100,7 @@ export function recordStartedBy(record: string | null): string | null {
 /** A Jira key as the snapshot carries it (the project key rule of the config, a number without a leading zero). */
 const SNAPSHOT_KEY_RE = /^[A-Z][A-Z0-9_]{1,9}-[1-9][0-9]{0,9}$/;
 
-/** How the factory's own text names the ticket: `#12` for an issue, the key for a Jira ticket. */
+/** How zforge's own text names the ticket: `#12` for an issue, the key for a Jira ticket. */
 export const ticketName = (s: Pick<TicketSnapshot, 'number' | 'key'>): string => (s.key === undefined ? `#${s.number}` : s.key);
 
 export function snapshotOf(i: IssueInfo, parent: RelIssue | null = null): TicketSnapshot {
@@ -134,13 +134,13 @@ export function parseSnapshot(text: string): TicketSnapshot | null {
 
 /**
  * ticket.md, the record of the ticket the spec was drafted (or re-approved) for. The signature lines are for people and
- * for the change summary; the trusted comparison uses the Factory-Ticket-Sig trailer, never this file (M2).
+ * for the change summary; the trusted comparison uses the Zforge-Ticket-Sig trailer, never this file (M2).
  */
 export function snapshotRecord(s: TicketSnapshot): string {
   return [
     TICKET_HEADER,
     '',
-    s.key === undefined ? `Snapshot of issue #${s.number} taken by the factory (issue updated ${s.updatedAt}).` : `Snapshot of Jira ticket ${s.key} taken by the factory (ticket updated ${s.updatedAt}).`,
+    s.key === undefined ? `Snapshot of issue #${s.number} taken by zforge (issue updated ${s.updatedAt}).` : `Snapshot of Jira ticket ${s.key} taken by zforge (ticket updated ${s.updatedAt}).`,
     `Signature (sha256 of title and body): ${s.sig}`,
     `Title sha256: ${sha(lf(s.title))}`,
     `Body sha256: ${sha(lf(s.body))}`,
@@ -157,7 +157,7 @@ export function snapshotRecord(s: TicketSnapshot): string {
   ].join('\n');
 }
 
-/** Which parts changed between the ticket.md record and the live snapshot: a factory-written phrase. */
+/** Which parts changed between the ticket.md record and the live snapshot: a zforge-written phrase. */
 export function changeSummary(record: string | null, live: TicketSnapshot): string {
   const field = (n: string): string | null => (record === null ? null : new RegExp(`^${n} sha256: ([0-9a-f]{64})$`, 'm').exec(record)?.[1] ?? null);
   const [t, b, p] = [field('Title'), field('Body'), field('Parent')];
@@ -174,13 +174,13 @@ export function changeSummary(record: string | null, live: TicketSnapshot): stri
 }
 
 /**
- * The "ticket changed" comment, posted right after the factory recorded the changed ticket in a trusted snapshot commit
+ * The "ticket changed" comment, posted right after zforge recorded the changed ticket in a trusted snapshot commit
  * (I1): a spec approval counts only when it is later than that commit, so the comment says re-approval is needed. No
  * ticket text: numbers, the date the API gave and fixed sentences. `planned`: the change is past the plan (M7).
  */
 /** C1: the snapshot was signed with a parent that cannot be read now, so the two cannot be compared (no agent). */
 export function parentUnreadStop(n: number): string {
-  return `Factory stopped: the parent issue of #${n} could not be read, so the ticket cannot be compared with the one the spec was approved for (it was signed with its parent). The agent was not run. Comment /factory to try again.`;
+  return `Zforge stopped: the parent issue of #${n} could not be read, so the ticket cannot be compared with the one the spec was approved for (it was signed with its parent). The agent was not run. Comment /zforge to try again.`;
 }
 
 /** The record ticket.md was signed with a parent (its "Parent sha256:" line). */
@@ -194,23 +194,23 @@ export const recordHasParent = (record: string | null): boolean => {
 
 export function changedComment(live: TicketSnapshot, summary: string, planned: boolean): string {
   return [
-    `<!-- factory:ticket-changed ${live.sig} -->`,
-    `The ticket ${ticketName(live)} changed after the spec was drafted: ${summary} (${live.key === undefined ? 'issue' : 'ticket'} updated ${live.updatedAt}). The factory recorded the new ticket in ticket.md.`,
-    'Any spec approval given before this comment no longer counts. A person with write access reads the change and approves the spec again: remove the label factory:spec-approved and add it again (or edit the spec first).',
-    ...(planned ? ['Re-approving means the spec, the plan and the code built so far still fit the edited ticket; the factory does not redo them.'] : []),
+    `<!-- zforge:ticket-changed ${live.sig} -->`,
+    `The ticket ${ticketName(live)} changed after the spec was drafted: ${summary} (${live.key === undefined ? 'issue' : 'ticket'} updated ${live.updatedAt}). zforge recorded the new ticket in ticket.md.`,
+    'Any spec approval given before this comment no longer counts. A person with write access reads the change and approves the spec again: remove the label zforge:spec-approved and add it again (or edit the spec first).',
+    ...(planned ? ['Re-approving means the spec, the plan and the code built so far still fit the edited ticket; zforge does not redo them.'] : []),
   ].join('\n');
 }
 
 /**
- * Issue comments that may reach the agent (item 3): by OWNER, MEMBER or COLLABORATOR, not a bot, not a factory comment
- * (`<!-- factory:` marker) or command (`/factory`, `/decide`), and the author's permission (looked up for at most
+ * Issue comments that may reach the agent (item 3): by OWNER, MEMBER or COLLABORATOR, not a bot, not a zforge comment
+ * (`<!-- zforge:` marker) or command (`/zforge`, `/decide`), and the author's permission (looked up for at most
  * AUTHOR_LOOKUPS distinct authors, newest first) is write, maintain or admin. The newest COMMENTS_MAX, oldest first.
  */
 export async function personComments(comments: IssueComment[], permission: (login: string) => Promise<string | null>): Promise<{ kept: IssueComment[]; left: number }> {
   const isPerson = approverCheck(permission);
   const newestFirst = comments
     .filter((c) => !c.bot && c.login !== '' && !isBotLogin(c.login) && TRUSTED_ASSOCIATIONS.has(c.association ?? '') && LOGIN_RE.test(c.login))
-    .filter((c) => !c.body.includes('<!-- factory:') && !/^\s*\/(factory|decide)\b/.test(c.body))
+    .filter((c) => !c.body.includes('<!-- zforge:') && !/^\s*\/(zforge|decide)\b/.test(c.body))
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   const authors: string[] = [];
   const kept: IssueComment[] = [];
@@ -251,9 +251,9 @@ export interface TicketParts {
 export const DESCRIPTION_LINE = "## Description (the ticket author's text; everything below this line is theirs)";
 
 /**
- * The agent's ticket file: the header, title, author and labels, then the factory-built sections (the referenced issues
+ * The agent's ticket file: the header, title, author and labels, then the zforge-built sections (the referenced issues
  * and the live comments of people with write access; A2: comments are conversation, not part of the approved ticket),
- * and LAST the author's description under DESCRIPTION_LINE, so nothing the author wrote can pose as a factory-built
+ * and LAST the author's description under DESCRIPTION_LINE, so nothing the author wrote can pose as a zforge-built
  * section. At most TICKET_CAP bytes: the description is cut at BODY_CAP characters, and older comments are left out
  * first.
  */
@@ -335,7 +335,7 @@ export async function readTicket(gh: TicketClient & Partial<RelationsClient>, n:
 }
 
 /**
- * The requester (item 2, M3): the login that last added the `factory` label to the issue, then the issue's assignees;
+ * The requester (item 2, M3): the login that last added the `zforge` label to the issue, then the issue's assignees;
  * each a login the API gave, matching LOGIN_RE, not a bot (or in `extraBots`), with write, maintain or admin permission
  * now. At most PEOPLE_MAX, in that order. Derived on every run; never stored.
  */
@@ -343,7 +343,7 @@ export async function requesters(gh: Pick<TicketClient, 'labelEvents' | 'permiss
   const events: LabelEvent[] = await gh.labelEvents(issue.number);
   const added = events
     .map((e, i) => ({ e, i }))
-    .filter(({ e }) => e.action === 'labeled' && e.label === FACTORY_LABEL)
+    .filter(({ e }) => e.action === 'labeled' && e.label === ZFORGE_LABEL)
     .sort((a, b) => (Date.parse(a.e.createdAt ?? '') || 0) - (Date.parse(b.e.createdAt ?? '') || 0) || (a.e.id ?? 0) - (b.e.id ?? 0) || a.i - b.i);
   const candidates = [...(added.length > 0 ? [added[added.length - 1]!.e.actor] : []), ...issue.assignees];
   const isPerson = approverCheck((l) => gh.permission(l), extraBots);
@@ -365,13 +365,13 @@ export async function starterCheck(permission: (login: string) => Promise<string
   const valid = LOGIN_RE.test(login);
   const ok = valid && (await approverCheck(permission)(login));
   const who = valid ? login : 'someone';
-  const comment = `<!-- factory:stopped -->\nFactory stopped: the \`factory\` label was added by ${who}, who does not have write access to this repository, or the check could not be made. The agent was not run. A person with write access removes the label and adds it again.`;
+  const comment = `<!-- zforge:stopped -->\nZforge stopped: the \`zforge\` label was added by ${who}, who does not have write access to this repository, or the check could not be made. The agent was not run. A person with write access removes the label and adds it again.`;
   return { ok, comment };
 }
 
 /**
  * Item 10: a re-labelled ticket that was delivered or whose pull request was closed. `evidenceOnDefault`: the default
- * branch holds factory-evidence/issue-<n>/. Only pull requests whose head repository is this one count (M8). Returns the
+ * branch holds zforge-evidence/issue-<n>/. Only pull requests whose head repository is this one count (M8). Returns the
  * comment that stops the run, or null (go on): also null when an open pull request of this repository exists (A9).
  */
 export function deliveredStop(o: { issue: number; repo: string; defaultBranch: string; evidenceOnDefault: boolean; prs: { number: number; state: string; merged: boolean; headRepo: string }[] }): string | null {
@@ -379,16 +379,16 @@ export function deliveredStop(o: { issue: number; repo: string; defaultBranch: s
   if (own.some((p) => p.state === 'open')) return null;
   const merged = own.filter((p) => p.merged).map((p) => p.number).sort((a, b) => b - a);
   const closed = own.filter((p) => !p.merged && p.state === 'closed').map((p) => p.number).sort((a, b) => b - a);
-  const marker = '<!-- factory:stopped -->';
+  const marker = '<!-- zforge:stopped -->';
   if (o.evidenceOnDefault || merged.length > 0) {
     const where = [
       ...(merged.length > 0 ? [`its pull request #${merged[0]} was merged`] : []),
-      ...(o.evidenceOnDefault ? [`factory-evidence/issue-${o.issue}/ is on ${o.defaultBranch}`] : []),
+      ...(o.evidenceOnDefault ? [`zforge-evidence/issue-${o.issue}/ is on ${o.defaultBranch}`] : []),
     ].join(' and ');
-    return `${marker}\nFactory stopped: this ticket was already delivered (${where}). Adding the factory label again does not run it again, and the agent was not run. For more work, open a follow-up ticket (it can be a sub-issue of the same parent).`;
+    return `${marker}\nZforge stopped: this ticket was already delivered (${where}). Adding zforge label again does not run it again, and the agent was not run. For more work, open a follow-up ticket (it can be a sub-issue of the same parent).`;
   }
   if (closed.length > 0) {
-    return `${marker}\nFactory stopped: the factory's pull request #${closed[0]} for this ticket was closed without merging, and the agent was not run. To go on with it, reopen #${closed[0]} and comment /factory there. To start over, open a new ticket.`;
+    return `${marker}\nZforge stopped: zforge's pull request #${closed[0]} for this ticket was closed without merging, and the agent was not run. To go on with it, reopen #${closed[0]} and comment /zforge there. To start over, open a new ticket.`;
   }
   return null;
 }

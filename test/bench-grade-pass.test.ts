@@ -13,7 +13,7 @@ const put = (d: string, rel: string, text: string): void => {
 };
 const good = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
   id: '1', trial: 1, stage: 'done', jobs: 4, ended: 'done', results: ['run-1.json'], dropped: 0,
-  model: 'claude-haiku-5-5', factoryCommit: 'a'.repeat(40), harnessVersion: '2.1.353 (Claude Code)', wallMs: 1234, reviewer: 'off', network: 'model-only', ...over,
+  model: 'claude-haiku-5-5', zforgeCommit: 'a'.repeat(40), harnessVersion: '2.1.353 (Claude Code)', wallMs: 1234, reviewer: 'off', network: 'model-only', ...over,
 });
 
 /** A set with ticket 1 (command check), and a runs folder with one trial. */
@@ -54,7 +54,7 @@ describe('validateRunJson', () => {
     ['a model with a space', { model: 'x y' }],
     ['a model that is long', { model: 'm'.repeat(65) }],
     ['a harness version of free text', { harnessVersion: '```<script>' }],
-    ['a commit that is not 40 hex', { factoryCommit: 'abc' }],
+    ['a commit that is not 40 hex', { zforgeCommit: 'abc' }],
     ['a reviewer that is not on or off', { reviewer: 'maybe' }],
     ['a network that is not known', { network: 'everything' }],
     ['an id that is not the trial\'s', { id: '2' }],

@@ -1,10 +1,10 @@
 /**
- * The default branch moving (item 8 of the workflow gaps): how far factory/<id> is behind the default branch, whether
+ * The default branch moving (item 8 of the workflow gaps): how far zforge/<id> is behind the default branch, whether
  * merging it is clean, and the trusted update itself: a MERGE of the default branch into the change (never a rebase),
  * computed with `git merge-tree --write-tree` (Git 2.38+, S5: no work tree, no checkout, no hooks, no filters) and
- * committed with `commit-tree` (two parents, Factory-Verified-Code: none, M1). The caller pushes it with a lease on the
- * tip it read. CI runs this in its fresh authenticated repository (`factory update`), a local run in the member's
- * worktree before the agent (`factory run`): the same functions.
+ * committed with `commit-tree` (two parents, Zforge-Verified-Code: none, M1). The caller pushes it with a lease on the
+ * tip it read. CI runs this in its fresh authenticated repository (`zforge update`), a local run in the member's
+ * worktree before the agent (`zforge run`): the same functions.
  *
  * A clean merge is refused when its protected paths differ from the default branch's (the branch itself changed them),
  * or when it changes anything the default branch did not change since the merge base (S5: nothing else may move).
@@ -69,7 +69,7 @@ const SHA = /^[0-9a-f]{40}$/;
 export interface BaseFacts {
   /** Commits of the default branch tip the change does not have. */
   behind: number;
-  /** Everything the default branch changed since the merge base is under factory-evidence/ (A5: no update for that). */
+  /** Everything the default branch changed since the merge base is under zforge-evidence/ (A5: no update for that). */
   evidenceOnly: boolean;
   /** The change's protected paths differ from the default branch's. */
   protectedDiffer: boolean;
@@ -93,7 +93,7 @@ export async function measure(git: RunGit, tip: string, base: string, protectedP
   if (!Number.isSafeInteger(behind) || behind < 0) throw new Error('could not count the commits behind');
   const mergeBase = (await ok(git, ['merge-base', tip, base])).trim();
   if (!SHA.test(mergeBase)) throw new Error('no merge base');
-  const d = await git(['diff', '--quiet', mergeBase, base, '--', '.', ':(exclude)factory-evidence']);
+  const d = await git(['diff', '--quiet', mergeBase, base, '--', '.', ':(exclude)zforge-evidence']);
   if (d.code > 1) throw new Error('could not compare the default branch');
   const p = await git(['diff', '--quiet', base, tip, '--', ...protectedPaths]);
   if (p.code > 1) throw new Error('could not compare the protected paths');
@@ -118,7 +118,7 @@ export function baseLine(f: BaseFacts | null, defaultBranch: string): string {
   return f.conflicts.length === 0 ? `Base: ${n}; merges cleanly` : `Base: ${n}; conflicts in ${f.conflicts.length} file${f.conflicts.length === 1 ? '' : 's'}`;
 }
 
-/** Why the branch is updated now, or null. `command`: a person's /factory update; else automatic (A4, A5). */
+/** Why the branch is updated now, or null. `command`: a person's /zforge update; else automatic (A4, A5). */
 export function updateReason(f: BaseFacts, stage: string, command: boolean, auto = true): 'command' | 'protected' | 'behind' | null {
   if (f.behind === 0) return null;
   if (command) return 'command';
@@ -143,16 +143,16 @@ export async function mergeProblem(git: RunGit, f: BaseFacts, tip: string, base:
   return null;
 }
 
-/** The update merge commit: parents tip and base, the factory's message; resolves to its id. */
+/** The update merge commit: parents tip and base, zforge's message; resolves to its id. */
 export async function mergeCommit(git: RunGit, o: { tree: string; tip: string; base: string; changeId: string; defaultBranch: string; handled?: number; localRun?: boolean }): Promise<string> {
   const lines = [
-    `factory: update factory/${o.changeId} from ${o.defaultBranch}`,
+    `zforge: update zforge/${o.changeId} from ${o.defaultBranch}`,
     '',
-    `Merges ${o.defaultBranch} (${o.base}) into factory/${o.changeId}. The code is verified again before it can deploy.`,
+    `Merges ${o.defaultBranch} (${o.base}) into zforge/${o.changeId}. The code is verified again before it can deploy.`,
     '',
-    'Factory-Verified-Code: none',
-    ...(o.handled === undefined ? [] : [`Factory-Command-Handled: update ${o.handled}`]),
-    ...(o.localRun ? ['Factory-Local-Run: factory run'] : []),
+    'Zforge-Verified-Code: none',
+    ...(o.handled === undefined ? [] : [`Zforge-Command-Handled: update ${o.handled}`]),
+    ...(o.localRun ? ['Zforge-Local-Run: zforge run'] : []),
   ];
   const r = await ok(git, ['commit-tree', o.tree, '-p', o.tip, '-p', o.base, '-m', lines.join('\n')]);
   const c = r.trim();
@@ -176,25 +176,25 @@ function fenced(names: string[]): string {
   return `${fence}text\n${shown.join('\n')}${names.length > MAX_FILES ? `\n(and ${names.length - MAX_FILES} more)` : ''}\n${fence}`;
 }
 
-const handledMarker = (id: number): string => `<!-- factory:command-handled ${id} -->`;
+const handledMarker = (id: number): string => `<!-- zforge:command-handled ${id} -->`;
 
 /** One comment per tip and default branch tip (marker): the stage await-conflict-help (A6), no agent. */
 export function conflictComment(o: { changeId: string; defaultBranch: string; tip: string; base: string; facts: BaseFacts; command?: { id: number; login?: string } }): string {
   const k = o.facts.conflicts.length;
   return [
-    `<!-- factory:conflict-help ${o.tip} ${o.base} -->${o.command === undefined ? '' : `\n${handledMarker(o.command.id)}`}`,
-    `Factory: factory/${o.changeId} is ${o.facts.behind} commit${o.facts.behind === 1 ? '' : 's'} behind ${o.defaultBranch}, and merging ${o.defaultBranch} into it conflicts in ${k} file${k === 1 ? '' : 's'}:`,
+    `<!-- zforge:conflict-help ${o.tip} ${o.base} -->${o.command === undefined ? '' : `\n${handledMarker(o.command.id)}`}`,
+    `Zforge: zforge/${o.changeId} is ${o.facts.behind} commit${o.facts.behind === 1 ? '' : 's'} behind ${o.defaultBranch}, and merging ${o.defaultBranch} into it conflicts in ${k} file${k === 1 ? '' : 's'}:`,
     fenced(o.facts.conflicts),
-    `No agent was run (stage await-conflict-help). A person merges ${o.defaultBranch} into factory/${o.changeId}, resolves the conflicts and pushes (a merge, never a rebase: the approvals and records of the change are in its history); the next run goes on from there. Once ${o.defaultBranch} has changed again, \`/factory update\` tries the merge again.`,
+    `No agent was run (stage await-conflict-help). A person merges ${o.defaultBranch} into zforge/${o.changeId}, resolves the conflicts and pushes (a merge, never a rebase: the approvals and records of the change are in its history); the next run goes on from there. Once ${o.defaultBranch} has changed again, \`/zforge update\` tries the merge again.`,
   ].join('\n');
 }
 
-/** The comment that the factory merged the default branch in (posted after the push). */
+/** The comment that zforge merged the default branch in (posted after the push). */
 export function updatedComment(o: { changeId: string; defaultBranch: string; commit: string; reason: 'command' | 'protected' | 'behind'; behind: number; verified: boolean }): string {
-  const why = o.reason === 'command' ? 'for `/factory update`' : o.reason === 'protected' ? `because the protected files (the factory's own: workflows, factory.yaml, ...) changed on ${o.defaultBranch}` : `before the next stage`;
+  const why = o.reason === 'command' ? 'for `/zforge update`' : o.reason === 'protected' ? `because the protected files (zforge's own: workflows, zforge.yaml, ...) changed on ${o.defaultBranch}` : `before the next stage`;
   return [
-    `<!-- factory:updated ${o.commit} -->`,
-    `Factory: merged ${o.defaultBranch} (${o.behind} commit${o.behind === 1 ? '' : 's'}) into factory/${o.changeId} ${why}: commit ${o.commit}. The merged code is tested and verified again before it can deploy.`,
+    `<!-- zforge:updated ${o.commit} -->`,
+    `Zforge: merged ${o.defaultBranch} (${o.behind} commit${o.behind === 1 ? '' : 's'}) into zforge/${o.changeId} ${why}: commit ${o.commit}. The merged code is tested and verified again before it can deploy.`,
     ...(o.verified ? ['The change was verified before: a review or deploy approval given for the earlier code no longer counts, so it is given again once the new code is verified. Spec and plan approvals stay.'] : []),
   ].join('\n');
 }
@@ -212,33 +212,33 @@ export async function touchesWorkflows(git: RunGit, tip: string, tree: string): 
  */
 export function workflowsComment(o: { changeId: string; defaultBranch: string; base: string; pr: number | null; command?: { id: number } }): string {
   return [
-    `<!-- factory:update-workflows ${o.base} -->${o.command === undefined ? '' : `\n${handledMarker(o.command.id)}`}`,
-    `Factory stopped: factory/${o.changeId} needs ${o.defaultBranch} merged in, and the merge changes workflow files (.github/workflows), which GitHub does not let the factory's job token push. Nothing was run. A person with write access updates the branch once: \`gh pr update-branch ${o.pr ?? '<pull request>'}\` (a merge), or merges ${o.defaultBranch} into factory/${o.changeId} and pushes; the merged code is verified again.`,
+    `<!-- zforge:update-workflows ${o.base} -->${o.command === undefined ? '' : `\n${handledMarker(o.command.id)}`}`,
+    `Zforge stopped: zforge/${o.changeId} needs ${o.defaultBranch} merged in, and the merge changes workflow files (.github/workflows), which GitHub does not let zforge's job token push. Nothing was run. A person with write access updates the branch once: \`gh pr update-branch ${o.pr ?? '<pull request>'}\` (a merge), or merges ${o.defaultBranch} into zforge/${o.changeId} and pushes; the merged code is verified again.`,
   ].join('\n');
 }
 
 /** c3: automatic updates are off (branchUpdate.auto: false) and the protected paths differ (once per tip and base). */
 export function autoOffComment(o: { changeId: string; defaultBranch: string; tip: string; base: string; pr: number | null }): string {
   return [
-    `<!-- factory:update-off ${o.tip} ${o.base} -->`,
-    `Factory stopped: the protected files on factory/${o.changeId} differ from ${o.defaultBranch}, which changed them after the branch was cut, and automatic updates are off (branchUpdate.auto: false). Nothing was run. Comment \`/factory update\` to merge ${o.defaultBranch} in (when the merge brings workflow files, run \`gh pr update-branch ${o.pr ?? '<pull request>'}\` instead, or merge it yourself).`,
+    `<!-- zforge:update-off ${o.tip} ${o.base} -->`,
+    `Zforge stopped: the protected files on zforge/${o.changeId} differ from ${o.defaultBranch}, which changed them after the branch was cut, and automatic updates are off (branchUpdate.auto: false). Nothing was run. Comment \`/zforge update\` to merge ${o.defaultBranch} in (when the merge brings workflow files, run \`gh pr update-branch ${o.pr ?? '<pull request>'}\` instead, or merge it yourself).`,
   ].join('\n');
 }
 
 /** The comment when a clean merge is refused (once per tip and default branch tip). */
 export function refusedComment(o: { changeId: string; defaultBranch: string; tip: string; base: string; why: string; command?: { id: number } }): string {
   return [
-    `<!-- factory:update-refused ${o.tip} ${o.base} -->${o.command === undefined ? '' : `\n${handledMarker(o.command.id)}`}`,
-    `Factory stopped: factory/${o.changeId} was not updated with ${o.defaultBranch}: ${o.why}. Nothing was run. The protected files (.factory, .claude, workflows, factory.yaml, CODEOWNERS, npm/git config, ...) of a change must equal ${o.defaultBranch}'s: revert the branch's own changes to them on factory/${o.changeId}, then comment \`/factory\`.`,
+    `<!-- zforge:update-refused ${o.tip} ${o.base} -->${o.command === undefined ? '' : `\n${handledMarker(o.command.id)}`}`,
+    `Zforge stopped: zforge/${o.changeId} was not updated with ${o.defaultBranch}: ${o.why}. Nothing was run. The protected files (.zforge, .claude, workflows, zforge.yaml, CODEOWNERS, npm/git config, ...) of a change must equal ${o.defaultBranch}'s: revert the branch's own changes to them on zforge/${o.changeId}, then comment \`/zforge\`.`,
   ].join('\n');
 }
 
-/** The answer to a /factory update with nothing to merge. */
+/** The answer to a /zforge update with nothing to merge. */
 export function upToDateComment(o: { changeId: string; defaultBranch: string; id: number }): string {
-  return `${handledMarker(o.id)}\nFactory: factory/${o.changeId} already has everything on ${o.defaultBranch}; nothing was merged (comment ${o.id}).`;
+  return `${handledMarker(o.id)}\nZforge: zforge/${o.changeId} already has everything on ${o.defaultBranch}; nothing was merged (comment ${o.id}).`;
 }
 
-/** The answer to a /factory update that could not be computed (read error, Git too old). */
+/** The answer to a /zforge update that could not be computed (read error, Git too old). */
 export function failedUpdateComment(o: { changeId: string; defaultBranch: string; id: number }): string {
-  return `${handledMarker(o.id)}\nFactory: the \`/factory update\` (comment ${o.id}) could not merge ${o.defaultBranch} into factory/${o.changeId} (see the workflow logs). Comment it again to retry, or merge ${o.defaultBranch} yourself.`;
+  return `${handledMarker(o.id)}\nZforge: the \`/zforge update\` (comment ${o.id}) could not merge ${o.defaultBranch} into zforge/${o.changeId} (see the workflow logs). Comment it again to retry, or merge ${o.defaultBranch} yourself.`;
 }

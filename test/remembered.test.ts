@@ -7,29 +7,29 @@ const CHECKOUT = 'actions/checkout@v7';
 const NODE = 'actions/setup-node@v7';
 const UPLOAD = 'actions/upload-artifact@v7';
 const shipped = { [CHECKOUT]: sha('1'), [NODE]: sha('2'), [UPLOAD]: sha('3') };
-const block = (...lines: string[]): string => ['* @acme/all', '# BEGIN adaptive-factory', ...lines, '# END adaptive-factory', ''].join('\n');
+const block = (...lines: string[]): string => ['* @acme/all', '# BEGIN zforge', ...lines, '# END zforge', ''].join('\n');
 
 describe('remembered', () => {
   it('reads the owner from the manifest and from the managed block, CRLF too', () => {
     expect(remembered({ owner: '@acme/a' }, undefined)).toEqual({ owner: '@acme/a' });
-    expect(remembered({}, block('/.factory/ @acme/b', '', '# note', '/factory.yaml @acme/b'))).toEqual({ owner: '@acme/b' });
-    expect(remembered({}, block('/.factory/ @acme/b').replace(/\n/g, '\r\n'))).toEqual({ owner: '@acme/b' });
-    expect(remembered({ owner: '@acme/b' }, block('/.factory/ @acme/b'))).toEqual({ owner: '@acme/b' });
+    expect(remembered({}, block('/.zforge/ @acme/b', '', '# note', '/zforge.yaml @acme/b'))).toEqual({ owner: '@acme/b' });
+    expect(remembered({}, block('/.zforge/ @acme/b').replace(/\n/g, '\r\n'))).toEqual({ owner: '@acme/b' });
+    expect(remembered({ owner: '@acme/b' }, block('/.zforge/ @acme/b'))).toEqual({ owner: '@acme/b' });
     expect(remembered({}, '* @acme/all\n')).toEqual({});
     expect(remembered(undefined, undefined)).toEqual({});
   });
 
   it('the given owner wins, without reading the block', () => {
     expect(remembered({ owner: '@a' }, block('/x @b', '/y @c'), '@d')).toEqual({ owner: '@d' });
-    expect(remembered({}, '# BEGIN adaptive-factory\n', '@d')).toEqual({ owner: '@d' });
+    expect(remembered({}, '# BEGIN zforge\n', '@d')).toEqual({ owner: '@d' });
   });
 
   it.each([
     ['two owners', block('/x @a', '/y @b')],
     ['two owners on one line', block('/x @a @b')],
     ['a line without an owner', block('/x @a', '/y')],
-    ['BEGIN without END', '# BEGIN adaptive-factory\n/x @a\n'],
-    ['END without BEGIN', '/x @a\n# END adaptive-factory\n'],
+    ['BEGIN without END', '# BEGIN zforge\n/x @a\n'],
+    ['END without BEGIN', '/x @a\n# END zforge\n'],
     ['two blocks', block('/x @a') + block('/x @a')],
   ])('%s: throws, naming the file and --owner', (_name, text) => {
     expect(() => remembered({}, text, undefined, 'docs/CODEOWNERS')).toThrow(/^docs\/CODEOWNERS: .*--owner/);

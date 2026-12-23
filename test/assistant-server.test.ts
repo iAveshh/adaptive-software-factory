@@ -21,7 +21,7 @@ interface Shown { repo?: string; digest?: string; changes?: { name: string; old:
 const line = (p: Shown = {}): string => JSON.stringify({ preview: {
   digest: p.digest ?? DIGEST,
   repo: p.repo ?? REPO,
-  title: 'factory: set model',
+  title: 'zforge: set model',
   changes: p.changes ?? [{ name: 'model', old: '"claude-sonnet-5-6"', new: '"claude-opus-5-6"' }],
   lowers: p.lowers ?? [],
   reach: p.reach ?? [],
@@ -50,7 +50,7 @@ function store(mode: 'ok' | 'unauthorized' = 'ok', title = 'Change 15') {
     if (path === `/repos/${REPO}`) return reply(200, { default_branch: 'main' });
     if (path.startsWith(`/repos/${REPO}/branches/`)) return reply(200, { commit: { sha: 'h' } });
     if (path.startsWith(`/repos/${REPO}/pulls`)) {
-      return reply(200, [{ number: 15, title, html_url: `https://github.com/${REPO}/pull/15`, head: { ref: 'factory/issue-15', sha: 's', repo: { full_name: REPO } }, updated_at: '2026-12-14T11:00:00Z', created_at: '2026-12-14T10:00:00Z', merged_at: null, state: 'open' }]);
+      return reply(200, [{ number: 15, title, html_url: `https://github.com/${REPO}/pull/15`, head: { ref: 'zforge/issue-15', sha: 's', repo: { full_name: REPO } }, updated_at: '2026-12-14T11:00:00Z', created_at: '2026-12-14T10:00:00Z', merged_at: null, state: 'open' }]);
     }
     return reply(404, {});
   };
@@ -157,10 +157,10 @@ describe('assistant tools', () => {
   });
 
   it('previews and opens an update', async () => {
-    const update = { changes: [{ name: 'factory', old: '1.3.0', new: '1.4.0' }] };
+    const update = { changes: [{ name: 'zforge', old: '1.3.0', new: '1.4.0' }] };
     const { calls, call } = await connect(previewThenOpen(ran('Opened pull request: u\n'), update));
     await call('preview_update');
-    await call('open_pull_request', { preview: 'p1', change: `${REPO}: factory: 1.3.0 -> 1.4.0` });
+    await call('open_pull_request', { preview: 'p1', change: `${REPO}: zforge: 1.3.0 -> 1.4.0` });
     expect(calls).toEqual([['update', '--repo', REPO, '--preview'], ['update', '--repo', REPO, '--expect', DIGEST]]);
   });
 
@@ -358,7 +358,7 @@ describe('assistant tools', () => {
       expect(one.text.startsWith(DATA)).toBe(true);
       expect(one.text).toContain('#15');
     }
-    expect((await call('change', { pr: 9 })).text).toContain('No open factory change #9');
+    expect((await call('change', { pr: 9 })).text).toContain('No open zforge change #9');
     expect((await call('change')).isError).toBe(true);
     expect(calls).toEqual([]);
   });

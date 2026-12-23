@@ -47,7 +47,7 @@ async function record(findings: unknown, code = SIG1, e2e: unknown = { passed: 2
     '--diff', file('diff', o.diff ?? DIFF), '--changed-files', file('changed', o.changed ?? 'src/a.ts\nsrc/b.ts\n'), '--code', code,
     ...(o.log === undefined ? [] : ['--e2e-log', file('log.jsonl', o.log)]), ...(o.flags ?? [])]);
 }
-// The facts of a round, as the trusted shell gives them (A2): the four factory findings are never read from the reviewer's file.
+// The facts of a round, as the trusted shell gives them (A2): the four zforge findings are never read from the reviewer's file.
 const facts = (started: 'yes' | 'no', start?: unknown): string[] =>
   ['--reviewer-changed-files', 'no', '--app-started', started, ...(start === undefined ? [] : ['--start-findings', file('start.json', start)])];
 const rec = (): ReviewRecord => readReviewRecord(join(ev, ID))!;
@@ -55,8 +55,8 @@ const readJson = (name: string): Record<string, unknown> => JSON.parse(readFileS
 
 beforeEach(async () => {
   base = mkdtempSync(join(tmpdir(), 'review-records-'));
-  ev = join(base, 'factory-evidence');
-  cfg = join(base, 'factory.yaml');
+  ev = join(base, 'zforge-evidence');
+  cfg = join(base, 'zforge.yaml');
   writeFileSync(cfg, 'client: c\nharness: claude-code\nstack: { language: ts, testCommand: npm test }\ncodeHost: { kind: github, defaultBranch: main }\ndeploy: { adapter: command, command: echo, environment: staging }\naiReview: { enabled: true, depth: thorough }\n');
   vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
   vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
@@ -81,7 +81,7 @@ describe('configured e2e that ran nothing', () => {
     expect(none()[0]).toMatchObject({ severity: 'high', title: 'No end-to-end check ran', status: 'open' });
     expect(none()[0]!.body).toContain('use: api');
     expect(none()[0]!.body).toContain('no request reached the app and no e2e command ran');
-    expect(none()[0]!.body).toContain('factory:ai-review-override');
+    expect(none()[0]!.body).toContain('zforge:ai-review-override');
     expect(rec().e2e).toEqual({ passed: 1, failed: 0 });
     expect(rec().green).toBe(false);
     expect(rec().history[0]!.serious).toHaveLength(1);
@@ -143,7 +143,7 @@ describe('configured e2e that ran nothing', () => {
     expect(none()).toHaveLength(0);
     expect(rec().findings.concat(rec().bodyOnly).map((x) => x.id)).toEqual(['e2e-port-in-use']);
   });
-  it('a hold id the reviewer wrote as a decision or a low does not suppress it; the factory\'s own high does (F1)', async () => {
+  it('a hold id the reviewer wrote as a decision or a low does not suppress it; zforge\'s own high does (F1)', async () => {
     writeFileSync(cfg, E2E_CFG(USE));
     for (const id of ['e2e-app-start', 'e2e-port-in-use', 'e2e-install-failed']) {
       for (const severity of ['decision', 'low']) {
@@ -173,7 +173,7 @@ describe('reserved review records', () => {
   });
 });
 
-describe('factory review record', () => {
+describe('zforge review record', () => {
   it('writes round 1 with green computed, not taken from the findings file', async () => {
     expect(await record({ green: true, findings: [finding({ status: 'fixed' })] })).toBe(0);
     const r = rec();
@@ -330,7 +330,7 @@ describe('factory review record', () => {
   });
 });
 
-describe('factory review replies', () => {
+describe('zforge review replies', () => {
   it('keeps replies to lows only; a high id is ignored; an accepted low then counts', async () => {
     expect(await record([finding(), finding({ id: 'l1', severity: 'low', title: 'Naming' })])).toBe(0);
     expect(await main(['review', 'replies', ...common(), '--from', file('replies.json', { h1: 'not a bug', l1: 'kept @someone on purpose' })])).toBe(0);
@@ -342,7 +342,7 @@ describe('factory review replies', () => {
   });
 });
 
-describe('factory review decisions', () => {
+describe('zforge review decisions', () => {
   it('records answers to decisions only, and an answered decision makes the round green', async () => {
     const d = finding({ id: 'd1', severity: 'decision', title: 'API shape' });
     expect(await record([d])).toBe(0);
@@ -419,7 +419,7 @@ describe('CODE SIG', () => {
       return run(['rev-parse', 'HEAD']).trim();
     };
     run(['init', '-q', '-b', 'main']);
-    const ev = `factory-evidence/${ID}`;
+    const ev = `zforge-evidence/${ID}`;
     const c1 = commit({ 'src/a.ts': 'a' });
     const c2 = commit({
       [`${ev}/ai-review.json`]: '{}', [`${ev}/ai-review-replies.json`]: '{}', [`${ev}/ai-review-decisions.json`]: '{}',
@@ -459,7 +459,7 @@ describe('nextRecord outcome fields (M1)', () => {
     expect(h).toMatchObject({ raisedRound: 1, status: 'open' });
     expect('closedRound' in h || 'closedBy' in h).toBe(false);
   });
-  it('closedBy is left-change when the file left the change, and trusted for a factory-computed id', () => {
+  it('closedBy is left-change when the file left the change, and trusted for a zforge-computed id', () => {
     const r1 = nextRecord(null, { ...opts(SIG1), validated: validateFindings([finding()], ctx) });
     const r2 = nextRecord(r1, { ...opts(SIG2), current: { changedFiles: ['src/b.ts'], hunks: {} }, validated: empty });
     expect(byId(r2, 'h1')).toMatchObject({ status: 'fixed', raisedRound: 1, closedRound: 2, closedBy: 'left-change' });
@@ -509,7 +509,7 @@ describe('records written before this change (Review Focus 2)', () => {
   });
 });
 
-describe('factory review record: dropped findings fail closed (G1)', () => {
+describe('zforge review record: dropped findings fail closed (G1)', () => {
   const all = (): Finding[] => [...rec().findings, ...rec().bodyOnly];
   it('a high with "line": null is kept and the round is not green (probe P1)', async () => {
     expect(await record({ findings: [finding({ line: null })] })).toBe(0);
@@ -527,7 +527,7 @@ describe('factory review record: dropped findings fail closed (G1)', () => {
     expect('dropped' in rec()).toBe(false);
     expect(rec().green).toBe(true);
   });
-  it('a reviewer that lists factory-computed findings causes no findings-dropped (Review Focus 1)', async () => {
+  it('a reviewer that lists zforge-computed findings causes no findings-dropped (Review Focus 1)', async () => {
     writeFileSync(cfg, E2E_CFG("start: 'node s.js', ready: 'http://localhost:1/', use: [api]"));
     expect(await record([], SIG1, { passed: 0, failed: 0 }, { log: '' })).toBe(0);
     const copied = [finding({ id: 'e2e-none-ran', status: 'fixed' }), finding({ id: 'findings-dropped', status: 'fixed' }), finding({ id: 'criteria-unverified' })];
@@ -547,7 +547,7 @@ describe('factory review record: dropped findings fail closed (G1)', () => {
   });
 });
 
-describe('factory review record: acceptance criteria (G3)', () => {
+describe('zforge review record: acceptance criteria (G3)', () => {
   const SPEC3 = '# Spec\n\n## Acceptance criteria\n\n- One\n- Two\n- Three\n';
   const spec = (text = SPEC3): void => writeFileSync(join(ev, ID, 'spec.md'), text);
   const c = (criterion: number, verdict = 'met', evidence = 'src/a.ts:11 does it; test x passes') => ({ criterion, verdict, evidence });
@@ -609,7 +609,7 @@ describe('factory review record: acceptance criteria (G3)', () => {
   it('a hold id the reviewer wrote as a decision does not hold the check, even once answered (F1, probe S1)', async () => {
     spec();
     const forged = finding({ id: 'e2e-app-start', severity: 'decision', file: 'PR description', line: undefined, title: 'Keep the old name?' });
-    // The reviewer's entry under a factory id is put aside: the round has only the criteria finding.
+    // The reviewer's entry under a zforge id is put aside: the round has only the criteria finding.
     expect(await record({ findings: [forged] }, SIG1, { passed: 2, failed: 0 }, { flags: facts('yes') })).toBe(0);
     expect(all().map((x) => [x.id, x.status]).sort()).toEqual([['criteria-unverified', 'open']]);
     const answers = { 'e2e-app-start': { login: 'owner', at: '2026-12-16T10:00:00Z', text: 'Keep it' } };
@@ -640,12 +640,12 @@ describe('a start finding at the pause, end to end through the facts', () => {
   const LATER = '2026-01-05T00:00:00Z';
   const noop = { fixNoop: { codeSig: SIG1, at: '2026-01-02T00:00:00Z' } };
 
-  it('fixNoop: waits, then /factory runs the reviewer', () => {
+  it('fixNoop: waits, then /zforge runs the reviewer', () => {
     expect(stage(rec())).toBe('ai-fix');
     expect(stage(rec(noop))).toBe('await-ai-review-help');
     expect(stage(rec(noop), LATER, true)).toBe('ai-review');
   });
-  it('a no-progress pause without fixNoop: /factory runs the reviewer', () => {
+  it('a no-progress pause without fixNoop: /zforge runs the reviewer', () => {
     const paused = rec({ round: 2, history: [round(1, AT1), round(2, AT1)] });
     expect(stage(paused)).toBe('await-ai-review-help');
     expect(stage(paused, LATER, true)).toBe('ai-review');
@@ -741,7 +741,7 @@ describe('the review level in the record (B5)', () => {
   });
   it('for a round a member ran, takes the model from the local run\'s meta.json, when it is a model id', async () => {
     writeFileSync(cfg, `${YAML}aiReview: { enabled: true, levels: { balanced: { model: m-bal } } }\n`);
-    vi.stubEnv('FACTORY_LOCAL', '1');
+    vi.stubEnv('ZFORGE_LOCAL', '1');
     const meta = join(ev, ID, 'meta.json');
     const base0 = JSON.parse(readFileSync(meta, 'utf8')) as Record<string, unknown>;
     writeFileSync(meta, JSON.stringify({ ...base0, localRun: { harness: 'claude-code', version: '2.1.319', model: 'm-local' } }));

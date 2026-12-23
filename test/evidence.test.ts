@@ -105,7 +105,7 @@ describe('scrubSecrets', () => {
 });
 
 describe('evidence folder', () => {
-  const meta = { factoryVersion: '1.0.0', harness: 'claude-code', tier: 'high' } as const;
+  const meta = { zforgeVersion: '1.0.0', harness: 'claude-code', tier: 'high' } as const;
 
   it('writes meta.json with tier and harness', () => {
     const f = createEvidenceFolder(dir, 'chg-1', meta);
@@ -198,7 +198,7 @@ describe('extractCost', () => {
 
 describe('documentation standard in verification', () => {
   const fill = (id: string, docStandard: boolean) => {
-    const f = createEvidenceFolder(dir, id, { factoryVersion: '1', harness: null, tier: 'low', gates: [], ...(docStandard ? { docStandard: 1 as const } : {}) });
+    const f = createEvidenceFolder(dir, id, { zforgeVersion: '1', harness: null, tier: 'low', gates: [], ...(docStandard ? { docStandard: 1 as const } : {}) });
     for (const n of ['plan.md', 'test-output.txt', 'review.md']) writeEvidence(f, n, 'x');
     writeEvidence(f, 'test-result.json', '{"exitCode":0}');
     writeEvidence(f, 'cost.json', '{"costUsd":1}');
@@ -239,7 +239,7 @@ describe('documentation standard in verification', () => {
     const spec = GOOD_SPEC.replace('## Acceptance criteria\nThe thing works.\n', '## Acceptance criteria\n- The thing works.\n- [ ] It is logged.\n');
     const pr = (lines: string) => GOOD_PR.replace('## How verified\nThe tests pass.\n', `## How verified\n${lines}\n`);
     const two = fill('two', false);
-    writeEvidence(two, 'meta.json', JSON.stringify({ factoryVersion: '1', harness: null, tier: 'low', gates: [], docStandard: 2 }));
+    writeEvidence(two, 'meta.json', JSON.stringify({ zforgeVersion: '1', harness: null, tier: 'low', gates: [], docStandard: 2 }));
     writeEvidence(two, 'spec.md', spec);
     writeEvidence(two, 'pr.md', pr('- AC1: test/a.test.ts "works" - passed'));
     expect(verifyEvidence(two, 'low', [])).toEqual({ complete: false, missing: ['pr.md (How verified: no line for AC2)'] });

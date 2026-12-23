@@ -1,5 +1,5 @@
 import { stringify } from 'yaml';
-import { ciReviewerHarness, hasCiAgent, JIRA_EMAIL_SECRET, JIRA_SECRET, type FactoryConfig } from '../config/schema.js';
+import { ciReviewerHarness, hasCiAgent, JIRA_EMAIL_SECRET, JIRA_SECRET, type ZforgeConfig } from '../config/schema.js';
 import type { CiAuth, HarnessAdapter } from '../harness/types.js';
 import {
   CONFIG_SCRIPT, EARLY_FAILURE_SCRIPT, HEALTH_SCRIPT, JIRA_CHECK_SCRIPT, JIRA_REPORT_SCRIPT, PROMPT_PLACEHOLDER, RESTART_SCRIPT, REVIEW_TOOLS_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT, ticketScript, agentSecretCheck,
@@ -36,19 +36,19 @@ export const PINNED_ACTIONS = {
 type Step = Record<string, unknown>;
 
 const TEMP = '${{ runner.temp }}';
-const SKIP_GUARD = "env.FACTORY_SKIP != '1'";
+const SKIP_GUARD = "env.ZFORGE_SKIP != '1'";
 /** ci.enabled: the config step writes the job's start, so the run loop knows how much job time is left. */
-const CI_JOB_START = 'date +%s > "$RUNNER_TEMP/factory-job-start"\n';
+const CI_JOB_START = 'date +%s > "$RUNNER_TEMP/zforge-job-start"\n';
 
 // Expressions live only in `if:` and `env:` (never in `run:`), see script.ts.
 const RUN_IF = [
-  "(github.event_name == 'issues' && github.event.label.name == 'factory' && github.event.sender.type != 'Bot')",
+  "(github.event_name == 'issues' && github.event.label.name == 'zforge' && github.event.sender.type != 'Bot')",
   "(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository" +
     " && github.event.sender.type != 'Bot'" +
-    " && (github.event.action == 'synchronize' || startsWith(github.event.label.name, 'factory:')))",
+    " && (github.event.action == 'synchronize' || startsWith(github.event.label.name, 'zforge:')))",
   "(github.event_name == 'issue_comment' && github.event.issue.pull_request" +
     " && github.event.sender.type != 'Bot'" +
-    " && startsWith(github.event.comment.body, '/factory')" +
+    " && startsWith(github.event.comment.body, '/zforge')" +
     " && (github.event.comment.author_association == 'OWNER'" +
     " || github.event.comment.author_association == 'MEMBER'" +
     " || github.event.comment.author_association == 'COLLABORATOR'))",
@@ -60,11 +60,11 @@ const PERSON_IF = " && (github.event.comment.author_association == 'OWNER'" +
   " || github.event.comment.author_association == 'COLLABORATOR'))";
 /**
  * With the AI reviewer on, a decision answer or a person's dismissal starts a run too, with the same author checks as
- * `/factory`: a reply in a review thread (pull_request_review_comment) or an issue comment starting `/decide ` or
+ * `/zforge`: a reply in a review thread (pull_request_review_comment) or an issue comment starting `/decide ` or
  * `/dismiss `. The run reads the answers first.
  */
 const REVIEW_COMMENT_IF = "(github.event_name == 'pull_request_review_comment' && github.event.pull_request.head.repo.full_name == github.repository" +
-  " && startsWith(github.event.pull_request.head.ref, 'factory/')" +
+  " && startsWith(github.event.pull_request.head.ref, 'zforge/')" +
   " && github.event.sender.type != 'Bot' && github.event.comment.in_reply_to_id" + PERSON_IF;
 const ANSWER_IF = [
   REVIEW_COMMENT_IF,
@@ -91,38 +91,38 @@ const DISMISS_RUN = "${{ github.event_name == 'issue_comment' && startsWith(gith
 
 /** The AI reviewer's part of the render, or null when it is off (the workflow is then exactly as without it). */
 /** The Jira project key when jira.tickets is on (a person's dispatch may start a Jira change), else undefined. */
-function jiraTicketsKey(config: FactoryConfig): string | undefined {
+function jiraTicketsKey(config: ZforgeConfig): string | undefined {
   return config.jira?.tickets === true ? config.jira.projectKey : undefined;
 }
 
-/** The Jira secrets of a trusted Jira step: the token, and the e-mail too when jira.email is not in factory.yaml. */
-const jiraEnv = (config: FactoryConfig): Record<string, string> => ({
+/** The Jira secrets of a trusted Jira step: the token, and the e-mail too when jira.email is not in zforge.yaml. */
+const jiraEnv = (config: ZforgeConfig): Record<string, string> => ({
   [JIRA_SECRET]: `\${{ secrets.${JIRA_SECRET} }}`,
   ...(config.jira?.email === undefined ? { [JIRA_EMAIL_SECRET]: `\${{ secrets.${JIRA_EMAIL_SECRET} }}` } : {}),
 });
 /** The workflow has a workflow_dispatch trigger: the AI reviewer's restart job, or jira.tickets. */
-const hasDispatch = (config: FactoryConfig): boolean => config.aiReview.enabled || jiraTicketsKey(config) !== undefined;
+const hasDispatch = (config: ZforgeConfig): boolean => config.aiReview.enabled || jiraTicketsKey(config) !== undefined;
 
-function aiRender(config: FactoryConfig): AiReviewRender | null {
+function aiRender(config: ZforgeConfig): AiReviewRender | null {
   const r = config.aiReview;
   if (!r.enabled) return null;
   const harness = ciReviewerHarness(config) ?? 'claude-code';
   return { harness, e2eStart: r.e2e?.start !== undefined, e2eCommand: r.e2e?.command !== undefined, ...(jiraTicketsKey(config) === undefined ? {} : { jiraStart: true }), ...(r.secondLook?.enabled === true ? { secondLook: true } : {}), ...(r.levelByTier !== undefined ? { tierLevel: true } : {}) };
 }
 /** network.mode is report or enforce: the render has the limit's set-up step and its calls. Anything else renders none of it. */
-const netOn = (config: FactoryConfig): boolean => config.network !== undefined && config.network.mode !== 'off';
-const aiBrowser = (config: FactoryConfig): boolean => config.aiReview.enabled && config.aiReview.e2e?.use.includes('browser') === true;
+const netOn = (config: ZforgeConfig): boolean => config.network !== undefined && config.network.mode !== 'off';
+const aiBrowser = (config: ZforgeConfig): boolean => config.aiReview.enabled && config.aiReview.e2e?.use.includes('browser') === true;
 /** Where the review-tools step installs Playwright and its browser (outside the repository). */
-const TOOLS = `${TEMP}/factory-tools`;
+const TOOLS = `${TEMP}/zforge-tools`;
 
 export interface RenderOptions {
   /** Maps a PINNED_ACTIONS ref (`owner/repo@tag`) to a 40-hex commit SHA; that action is then rendered as `owner/repo@<sha>`. */
   pins?: Record<string, string> | undefined;
   /** Ships the scripts' comment lines too. For tests, which check that leaving them out changes nothing bash reads. */
   keepComments?: boolean;
-  /** Each trusted step carries the shared prelude itself instead of loading .factory/prelude.sh. For tests that read the steps' logic. */
+  /** Each trusted step carries the shared prelude itself instead of loading .zforge/prelude.sh. For tests that read the steps' logic. */
   inlinePrelude?: boolean;
-  /** The resolved local resources (`environments`): services, start steps and variables. Required when factory.yaml has resources. */
+  /** The resolved local resources (`environments`): services, start steps and variables. Required when zforge.yaml has resources. */
   env?: ResolvedEnv;
 }
 
@@ -132,7 +132,7 @@ export const WORKFLOW_MAX_BYTES = 500_000;
 // Whole lines only. A line inside a quoted string or heredoc that starts with # would go too: no script has one
 // (test/workflow.test.ts, "workflow size").
 const withoutComments = (script: string): string => script.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
-/** The shared prelude is not carried in each step: the step loads .factory/prelude.sh by its sha256 (PRELUDE_LOADER). */
+/** The shared prelude is not carried in each step: the step loads .zforge/prelude.sh by its sha256 (PRELUDE_LOADER). */
 const withLoader = (script: string): string => script.replace(PRELUDE_CORE, () => PRELUDE_LOADER);
 
 let activePins: Record<string, string> = {};
@@ -142,10 +142,10 @@ let activeEnv: ResolvedEnv | null = null;
 /** The names of the local resources' variables, for the agent's prompt (empty without resources). */
 const envVarNames = (): string[] => (activeEnv === null ? [] : Object.keys(activeEnv.vars).sort());
 
-/** The `FACTORY_<RESOURCE>_<OUTPUT>` variables and the list of their names, added to a step's env; a clash throws. */
+/** The `ZFORGE_<RESOURCE>_<OUTPUT>` variables and the list of their names, added to a step's env; a clash throws. */
 function withEnvVars(stepEnv: Record<string, string>): Record<string, string> {
   if (activeEnv === null) return stepEnv;
-  const add: Record<string, string> = { ...activeEnv.vars, FACTORY_ENV_NAMES: Object.keys(activeEnv.vars).sort().join(' ') };
+  const add: Record<string, string> = { ...activeEnv.vars, ZFORGE_ENV_NAMES: Object.keys(activeEnv.vars).sort().join(' ') };
   for (const k of Object.keys(add)) if (k in stepEnv) throw new Error(`the local resources' variable ${k} is already in the step's env`);
   return { ...stepEnv, ...add };
 }
@@ -167,15 +167,15 @@ const checkout = (ref?: string): Step => ({ uses: pinned(PINNED_ACTIONS['actions
 // agent-authored code can fill is a way to poison a later job.
 const setupNode = (): Step => ({ uses: pinned(PINNED_ACTIONS['actions/setup-node']), with: { 'node-version': 22, 'package-manager-cache': false } });
 
-/** A factory change's run only: not a pull request of another branch. */
-const CHANGE_REF_IF = "github.event_name != 'pull_request' || startsWith(github.event.pull_request.head.ref, 'factory/')";
+/** A zforge change's run only: not a pull request of another branch. */
+const CHANGE_REF_IF = "github.event_name != 'pull_request' || startsWith(github.event.pull_request.head.ref, 'zforge/')";
 
 /**
  * stack.tools: the official setup action of each declared tool, every cache off (see setupNode), then the step that
- * publishes their folders for the config step's stack PATH. They run before the factory's own setup-node, so its Node
+ * publishes their folders for the config step's stack PATH. They run before zforge's own setup-node, so its Node
  * stays the one the trusted steps use, and before any repository code.
  */
-function toolSteps(config: FactoryConfig): Step[] {
+function toolSteps(config: ZforgeConfig): Step[] {
   const tools = config.stack.tools;
   if (tools === undefined) return [];
   const setup = (id: string, action: keyof typeof PINNED_ACTIONS, inputs: Record<string, unknown>): Step =>
@@ -202,7 +202,7 @@ const EVENT_ENV = {
 };
 
 /** Steps shared by the run and deploy jobs, up to (not including) the harness step. */
-function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: boolean): Step[] {
+function prepSteps(config: ZforgeConfig, adapter: HarnessAdapter, withStale: boolean): Step[] {
   const dispatch = hasDispatch(config);
   const jiraKey = jiraTicketsKey(config);
   const steps: Step[] = [
@@ -210,13 +210,13 @@ function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: bo
     ...toolSteps(config),
     setupNode(),
     {
-      id: 'config', name: 'Take factory.yaml from the default branch',
-      env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', GH_TOKEN: '${{ github.token }}', FACTORY_COMMANDS: commandsFingerprint(config), FACTORY_PRELUDE: PRELUDE_SHA256, PR_NUMBER: '${{ github.event.pull_request.number }}', PR_BRANCH: '${{ github.event.pull_request.head.ref }}' },
+      id: 'config', name: 'Take zforge.yaml from the default branch',
+      env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', GH_TOKEN: '${{ github.token }}', ZFORGE_COMMANDS: commandsFingerprint(config), ZFORGE_PRELUDE: PRELUDE_SHA256, PR_NUMBER: '${{ github.event.pull_request.number }}', PR_BRANCH: '${{ github.event.pull_request.head.ref }}' },
       // The client's CI: the job's start, for the wait and the fix-round time rules (the run job's loop reads it).
       run: config.ci.enabled ? CONFIG_SCRIPT.replace('set -euo pipefail\n', () => `set -euo pipefail\n${CI_JOB_START}`) : CONFIG_SCRIPT,
     },
     {
-      id: 'resolve', name: 'Resolve change id and check out factory branch',
+      id: 'resolve', name: 'Resolve change id and check out zforge branch',
       env: {
         ...EVENT_ENV,
         PR_NUMBER: '${{ github.event.pull_request.number }}',
@@ -240,7 +240,7 @@ function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: bo
     {
       id: 'ticket', name: 'Fetch ticket text to a file', if: SKIP_GUARD,
       // jira.tickets: the Jira token reaches this step (before any repository code) and the jira-report job only.
-      env: { ...EVENT_ENV, FACTORY_TICKET: `${TEMP}/ticket.md`, GH_TOKEN: '${{ github.token }}', DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', ...(jiraKey === undefined ? {} : jiraEnv(config)) },
+      env: { ...EVENT_ENV, ZFORGE_TICKET: `${TEMP}/ticket.md`, GH_TOKEN: '${{ github.token }}', DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', ...(jiraKey === undefined ? {} : jiraEnv(config)) },
       run: jiraKey === undefined ? TICKET_SCRIPT : ticketScript(jiraKey),
     },
   ];
@@ -272,7 +272,7 @@ function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: bo
       if: CHANGE_REF_IF,
       // Two different paths: npm exits when user and global config are the same file. The second does not exist and
       // only root could create it.
-      env: { NPM_CONFIG_USERCONFIG: '/dev/null', NPM_CONFIG_GLOBALCONFIG: '/nonexistent/factory-npmrc' },
+      env: { NPM_CONFIG_USERCONFIG: '/dev/null', NPM_CONFIG_GLOBALCONFIG: '/nonexistent/zforge-npmrc' },
       run: ['set -euo pipefail', 'cd "$RUNNER_TEMP"', ...setup].join('\n') + '\n',
     });
   }
@@ -281,7 +281,7 @@ function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: bo
     steps.splice(steps.findIndex((st) => st['id'] === 'resolve'), 0, {
       id: 'review-tools', name: 'Install the reviewer browser (outside the repository)',
       if: CHANGE_REF_IF,
-      env: { NPM_CONFIG_USERCONFIG: '/dev/null', NPM_CONFIG_GLOBALCONFIG: '/nonexistent/factory-npmrc', PLAYWRIGHT_BROWSERS_PATH: `${TOOLS}/browsers` },
+      env: { NPM_CONFIG_USERCONFIG: '/dev/null', NPM_CONFIG_GLOBALCONFIG: '/nonexistent/zforge-npmrc', PLAYWRIGHT_BROWSERS_PATH: `${TOOLS}/browsers` },
       run: REVIEW_TOOLS_SCRIPT,
     });
   }
@@ -303,11 +303,11 @@ function credentialEnv(auth: CiAuth): string | null {
 }
 
 /**
- * runJob: the run job's agent step, which also runs the loop of a change labelled factory:local (FACTORY_LOCAL=1, set by
+ * runJob: the run job's agent step, which also runs the loop of a change labelled zforge:local (ZFORGE_LOCAL=1, set by
  * resolve) in local mode. For such a change GitHub gives it an EMPTY credential (the expression below), so no model
  * credential reaches the runner; the script refuses to go on if one arrives anyway, and never starts the agent then.
  */
-function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, auth: CiAuth, script: (cmd: string, head: string, credential: string | null, projectCommands: string[], mode: LoopMode, format: boolean, ai: AiReviewRender | null, envNames: string[], ci: boolean, net: boolean, jiraId: boolean) => string, extraIf = '', runJob = false): Step {
+function harnessStep(config: ZforgeConfig, adapter: HarnessAdapter, auth: CiAuth, script: (cmd: string, head: string, credential: string | null, projectCommands: string[], mode: LoopMode, format: boolean, ai: AiReviewRender | null, envNames: string[], ci: boolean, net: boolean, jiraId: boolean) => string, extraIf = '', runJob = false): Step {
   // Throws for adapters without a headless implementation; the error propagates to the caller.
   const prefixes = stackCommandPrefixes(config);
   const entry = config.agents[0]!;
@@ -324,16 +324,16 @@ function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, auth: CiAut
   }
   for (const k of Object.keys(h.env)) if (k in auth.env) throw new Error(`the harness env may not override ${k}`);
   const authEnv = { ...auth.env };
-  if (runJob && cred !== null) authEnv[cred] = `\${{ env.FACTORY_LOCAL != '1' && secrets.${auth.secretName} || '' }}`;
+  if (runJob && cred !== null) authEnv[cred] = `\${{ env.ZFORGE_LOCAL != '1' && secrets.${auth.secretName} || '' }}`;
   // The reviewer's screenshots load the Playwright the review-tools step installed (run job only).
   const tools: Record<string, string> = runJob && aiBrowser(config)
-    ? { FACTORY_PLAYWRIGHT_DIR: `${TOOLS}/node_modules/playwright`, PLAYWRIGHT_BROWSERS_PATH: `${TOOLS}/browsers` } : {};
+    ? { ZFORGE_PLAYWRIGHT_DIR: `${TOOLS}/node_modules/playwright`, PLAYWRIGHT_BROWSERS_PATH: `${TOOLS}/browsers` } : {};
   if (runJob && config.aiReview.enabled) {
-    tools['FACTORY_ANSWER_RUN'] = ANSWER_RUN;
-    tools['FACTORY_DISMISS_RUN'] = DISMISS_RUN;
+    tools['ZFORGE_ANSWER_RUN'] = ANSWER_RUN;
+    tools['ZFORGE_DISMISS_RUN'] = DISMISS_RUN;
   }
   return {
-    id: 'harness', name: 'Run the factory harness', if: SKIP_GUARD + extraIf,
+    id: 'harness', name: 'Run zforge harness', if: SKIP_GUARD + extraIf,
     // The only places the agent credential appears: this step, in the run and deploy jobs, under the env name the
     // adapter's ciAuth gives it.
     env: withEnvVars({ ...fixed, ...authEnv, ...h.env, ...tools }),
@@ -341,47 +341,47 @@ function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, auth: CiAut
   };
 }
 
-function harnessFixedEnv(config: FactoryConfig, cred: string | null): Record<string, string> {
+function harnessFixedEnv(config: ZforgeConfig, cred: string | null): Record<string, string> {
   return {
     // GH_TOKEN stays for every sign-in: the trusted gh calls use it, and copilot-org signs in with it.
     GH_TOKEN: '${{ github.token }}',
     DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}',
-    FACTORY_CONFIG: `${TEMP}/factory.yaml`,
-    FACTORY_STATE_DIR: TEMP,
-    FACTORY_TICKET: `${TEMP}/ticket.md`,
-    // Compared with factory.yaml before the agent starts (sign-in-check).
-    FACTORY_SIGN_IN: signInFingerprint(config),
+    ZFORGE_CONFIG: `${TEMP}/zforge.yaml`,
+    ZFORGE_STATE_DIR: TEMP,
+    ZFORGE_TICKET: `${TEMP}/ticket.md`,
+    // Compared with zforge.yaml before the agent starts (sign-in-check).
+    ZFORGE_SIGN_IN: signInFingerprint(config),
     // The NAME of the credential variable, so the failure reports can blank its value whatever it is called.
-    FACTORY_CREDENTIAL_ENV: cred ?? '',
+    ZFORGE_CREDENTIAL_ENV: cred ?? '',
     // The client's CI (ci.enabled): the trusted shell reads the checks and counts fix rounds.
-    ...(config.ci.enabled ? { FACTORY_CI: '1' } : {}),
+    ...(config.ci.enabled ? { ZFORGE_CI: '1' } : {}),
   };
 }
 
 /**
- * Step `harness` of the run job when factory.yaml has no CI agent (`agents: []`): the loop in local mode, with no
- * credential and no agent; it checks what members pushed with `factory run` (the command `false` is never started:
+ * Step `harness` of the run job when zforge.yaml has no CI agent (`agents: []`): the loop in local mode, with no
+ * credential and no agent; it checks what members pushed with `zforge run` (the command `false` is never started:
  * run_harness refuses in local mode).
  */
-function noAgentHarnessStep(config: FactoryConfig): Step {
+function noAgentHarnessStep(config: ZforgeConfig): Step {
   const prefixes = stackCommandPrefixes(config);
   return {
-    id: 'harness', name: 'Run the factory harness (no CI agent)', if: SKIP_GUARD,
-    env: withEnvVars({ ...harnessFixedEnv(config, null), ...(config.aiReview.enabled ? { FACTORY_ANSWER_RUN: ANSWER_RUN, FACTORY_DISMISS_RUN: DISMISS_RUN } : {}) }),
+    id: 'harness', name: 'Run zforge harness (no CI agent)', if: SKIP_GUARD,
+    env: withEnvVars({ ...harnessFixedEnv(config, null), ...(config.aiReview.enabled ? { ZFORGE_ANSWER_RUN: ANSWER_RUN, ZFORGE_DISMISS_RUN: DISMISS_RUN } : {}) }),
     run: runHarnessScript('false', '', null, prefixes, 'local', config.stack.formatCommand !== undefined, aiRender(config), envVarNames(), config.ci.enabled, netOn(config)),
   };
 }
 
 /** Trusted dependency install BEFORE the harness: NO secrets and no token in its env (install scripts run repo code). */
-function depsStep(config: FactoryConfig): Step[] {
+function depsStep(config: ZforgeConfig): Step[] {
   const cmd = config.stack.installCommand;
   if (cmd === undefined) return [];
   stackCommandPrefixes(config);
-  // The limit on: the install runs as factory-code through the trusted CLI, which needs the trusted step's env (the prelude is
+  // The limit on: the install runs as zforge-code through the trusted CLI, which needs the trusted step's env (the prelude is
   // loaded). So the step holds GH_TOKEN: the prelude signs gh in, and the stop comment needs it. The install never gets it
   // (run-tests starts the account's command with `env -i`, after `unset GH_TOKEN GITHUB_TOKEN`). A prelude without the
   // token was not feasible: the failure comment of net_stop could not be posted.
-  if (netOn(config)) return [{ id: 'deps', name: 'Install dependencies (as factory-code; this step holds the job token, the install never gets it; isolated from later steps)', if: SKIP_GUARD, env: TRUSTED_ENV(), run: depsScript(cmd, true) }];
+  if (netOn(config)) return [{ id: 'deps', name: 'Install dependencies (as zforge-code; this step holds the job token, the install never gets it; isolated from later steps)', if: SKIP_GUARD, env: TRUSTED_ENV(), run: depsScript(cmd, true) }];
   return [{ id: 'deps', name: 'Install dependencies (no secrets, isolated from later steps)', if: SKIP_GUARD, run: depsScript(cmd) }];
 }
 
@@ -391,15 +391,15 @@ function depsStep(config: FactoryConfig): Step[] {
  * step, the first trusted step there, ends with net_setup. The mode and the lists are literals of the render, from the protected config (the config step compares
  * the fingerprint that covers them); the default registry is part of the deps list.
  */
-function netStep(config: FactoryConfig): Step[] {
+function netStep(config: ZforgeConfig): Step[] {
   if (!netOn(config)) return [];
   return [{ id: 'net', name: 'Set up the network limit (trusted, before any repository code)', if: SKIP_GUARD, env: { ...TRUSTED_ENV(), ...netEnv(config) }, run: netSetupScript() }];
 }
 /** What net_setup reads: the mode and the lists, literals of the render (empty with the limit off). */
-function netEnv(config: FactoryConfig): Record<string, string> {
+function netEnv(config: ZforgeConfig): Record<string, string> {
   if (!netOn(config)) return {};
   const lists = networkLists(config);
-  return { FACTORY_NET_MODE: config.network!.mode, FACTORY_NET_DEPS: lists.deps.join(' '), FACTORY_NET_TESTS: lists.tests.join(' '), FACTORY_NET_AGENT: agentHosts(config).join(' ') };
+  return { ZFORGE_NET_MODE: config.network!.mode, ZFORGE_NET_DEPS: lists.deps.join(' '), ZFORGE_NET_TESTS: lists.tests.join(' '), ZFORGE_NET_AGENT: agentHosts(config).join(' ') };
 }
 
 /** Uploads the evidence files the trusted persist step staged (never the agent-writable workspace folder). */
@@ -407,8 +407,8 @@ const artifactStep = (): Step => ({
   name: 'Upload the evidence artifact', if: 'always()',
   uses: pinned(PINNED_ACTIONS['actions/upload-artifact']),
   with: {
-    name: 'factory-evidence-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}',
-    path: `${TEMP}/factory-evidence-artifact`,
+    name: 'zforge-evidence-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}',
+    path: `${TEMP}/zforge-evidence-artifact`,
     'if-no-files-found': 'ignore',
   },
 });
@@ -419,20 +419,20 @@ const VERIFIED_CODE = '${{ needs.run.outputs.code }}';
 const TRUSTED_ENV = (ci = false): Record<string, string> => ({
   GH_TOKEN: '${{ github.token }}',
   DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}',
-  FACTORY_CONFIG: `${TEMP}/factory.yaml`,
-  FACTORY_STATE_DIR: TEMP,
-  FACTORY_TICKET: `${TEMP}/ticket.md`,
-  ...(ci ? { FACTORY_CI: '1' } : {}),
+  ZFORGE_CONFIG: `${TEMP}/zforge.yaml`,
+  ZFORGE_STATE_DIR: TEMP,
+  ZFORGE_TICKET: `${TEMP}/ticket.md`,
+  ...(ci ? { ZFORGE_CI: '1' } : {}),
 });
 
 /**
  * The restart job (aiReview on): after the run job, whatever its result, when the loop stopped inside an open AI review
- * round. The ONLY job with actions: write, and its only step besides the trusted setup is `factory review restart`,
+ * round. The ONLY job with actions: write, and its only step besides the trusted setup is `zforge review restart`,
  * which decides (shouldRestart, with the run job's result) and dispatches the next run from the default branch with
  * the change id as its input. No secret, no
  * PR code runs.
  */
-function restartJob(config: FactoryConfig): Record<string, unknown> {
+function restartJob(config: ZforgeConfig): Record<string, unknown> {
   return {
     needs: 'run',
     if: "always() && needs.run.outputs.ai_stage != ''",
@@ -443,8 +443,8 @@ function restartJob(config: FactoryConfig): Record<string, unknown> {
       // The default branch, never the event's ref: nothing of the change is checked out here.
       checkout('${{ github.event.repository.default_branch }}'), setupNode(),
       {
-        id: 'config', name: 'Take factory.yaml from the default branch',
-        env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', GH_TOKEN: '${{ github.token }}', FACTORY_COMMANDS: commandsFingerprint(config) },
+        id: 'config', name: 'Take zforge.yaml from the default branch',
+        env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', GH_TOKEN: '${{ github.token }}', ZFORGE_COMMANDS: commandsFingerprint(config) },
         run: CONFIG_SCRIPT,
       },
       {
@@ -466,14 +466,14 @@ function restartJob(config: FactoryConfig): Record<string, unknown> {
  * token and the trusted CLI only. It reconciles: whatever ran before, it posts the notices GitHub state calls for and
  * the ticket lacks. No PR code is checked out and no agent text is read.
  */
-function jiraReportJob(config: FactoryConfig, after: 'run' | 'deploy'): Record<string, unknown> {
+function jiraReportJob(config: ZforgeConfig, after: 'run' | 'deploy'): Record<string, unknown> {
   const key = jiraTicketsKey(config)!;
   const onKey = `startsWith(needs.gate.outputs.change, '${key}-')`;
   return {
     needs: after === 'run' ? ['gate', 'run'] : ['gate', 'run', 'deploy'],
     if: after === 'run' ? `always() && ${onKey}` : `always() && needs.deploy.result != 'skipped' && ${onKey}`,
     // queue: max, so no waiting report is dropped (each carries facts of its own run: a failure, a delivered stop).
-    concurrency: { group: 'factory-jira/${{ needs.gate.outputs.change }}', 'cancel-in-progress': false, queue: 'max' },
+    concurrency: { group: 'zforge-jira/${{ needs.gate.outputs.change }}', 'cancel-in-progress': false, queue: 'max' },
     // A report never turns the workflow red (a failed checkout, or a timeout while Jira asks to wait): notices only.
     'continue-on-error': true,
     permissions: { contents: 'read', 'pull-requests': 'read', issues: 'read' },
@@ -482,8 +482,8 @@ function jiraReportJob(config: FactoryConfig, after: 'run' | 'deploy'): Record<s
     steps: [
       checkout('${{ github.event.repository.default_branch }}'), setupNode(),
       {
-        id: 'config', name: 'Take factory.yaml from the default branch',
-        env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', GH_TOKEN: '${{ github.token }}', FACTORY_COMMANDS: commandsFingerprint(config) },
+        id: 'config', name: 'Take zforge.yaml from the default branch',
+        env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', GH_TOKEN: '${{ github.token }}', ZFORGE_COMMANDS: commandsFingerprint(config) },
         run: CONFIG_SCRIPT,
       },
       {
@@ -504,13 +504,13 @@ function jiraReportJob(config: FactoryConfig, after: 'run' | 'deploy'): Record<s
  * Every job key the render can produce. `ci.requiredChecks` may not name one of these (a job of any workflow with the same
  * name would otherwise count as the client's check). A test renders the widest config and checks each key is here.
  */
-export const FACTORY_JOB_NAMES: readonly string[] = ['gate', 'run', 'deploy', 'restart', 'jira-report', 'jira-report-deploy', 'health'];
+export const ZFORGE_JOB_NAMES: readonly string[] = ['gate', 'run', 'deploy', 'restart', 'jira-report', 'jira-report-deploy', 'health'];
 
-/** The factory's own workflow file names (never counted as the client's). */
-export const FACTORY_WORKFLOW_FILES: readonly string[] = ['factory.yml', 'factory.yaml'];
+/** zforge's own workflow file names (never counted as the client's). */
+export const ZFORGE_WORKFLOW_FILES: readonly string[] = ['zforge.yml', 'zforge.yaml'];
 
-/** Render .github/workflows/factory.yml. Throws if the adapter cannot run headless. */
-export function renderWorkflow(config: FactoryConfig, adapter: HarnessAdapter, opts: RenderOptions = {}): string {
+/** Render .github/workflows/zforge.yml. Throws if the adapter cannot run headless. */
+export function renderWorkflow(config: ZforgeConfig, adapter: HarnessAdapter, opts: RenderOptions = {}): string {
   const pins = opts.pins ?? {};
   validatePins(pins);
   const hasResources = hasLocalResources(config.environments);
@@ -539,7 +539,7 @@ const workflowPermissions = (): Record<string, string> => ({ contents: 'write', 
  * One run or deploy job of a change at a time, whatever event started it, in the order they came (queue: max; the default
  * keeps one waiting job and drops the others). A function: see workflowPermissions.
  */
-const changeQueue = (): Record<string, unknown> => ({ group: 'factory/${{ needs.gate.outputs.change }}', 'cancel-in-progress': false, queue: 'max' });
+const changeQueue = (): Record<string, unknown> => ({ group: 'zforge/${{ needs.gate.outputs.change }}', 'cancel-in-progress': false, queue: 'max' });
 
 /** `services:` of the run and deploy jobs (the deploy job runs the trusted tests again); a function, so no object is shared. */
 function servicesBlock(): Record<string, unknown> {
@@ -551,13 +551,13 @@ function servicesBlock(): Record<string, unknown> {
   return { services };
 }
 
-function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script: string) => string): string {
+function renderDoc(config: ZforgeConfig, adapter: HarnessAdapter, ship: (script: string) => string): string {
   // No CI agent (agents: [], a local-only team): no agent step, no credential and no deploy agent step. The deploy
   // step's own checkpoint check refuses a deploy whose pre-deploy checkpoint was not recorded.
   const auth = hasCiAgent(config) ? adapter.ciAuth(config.agents[0]!) : null;
   const run = auth === null ? noAgentHarnessStep(config) : harnessStep(config, adapter, auth, runHarnessScript, '', true);
-  // A change labelled factory:local never runs the deploy agent: predeploy refuses a missing pre-deploy checkpoint.
-  const deployAgent = auth === null ? [] : [harnessStep(config, adapter, auth, deployHarnessScript, " && steps.predeploy.outputs.need_agent == '1' && env.FACTORY_LOCAL != '1'")];
+  // A change labelled zforge:local never runs the deploy agent: predeploy refuses a missing pre-deploy checkpoint.
+  const deployAgent = auth === null ? [] : [harnessStep(config, adapter, auth, deployHarnessScript, " && steps.predeploy.outputs.need_agent == '1' && env.ZFORGE_LOCAL != '1'")];
   const authPermissions = auth?.permissions ?? {};
   // A job-level block replaces the workflow's, so a sign-in that needs more (copilot-org) gets the whole set again.
   // With ci.enabled the agent's job token also reads check runs and commit statuses (never writes them, never reads logs).
@@ -568,7 +568,7 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
   for (const n of config.deploy.secrets) deploySecrets[n] = `\${{ secrets.${n} }}`;
   const ai = aiRender(config);
   const doc = {
-    name: 'factory',
+    name: 'zforge',
     on: {
       issues: { types: ['labeled'] },
       pull_request: { types: ['labeled', 'synchronize'] },
@@ -581,7 +581,7 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
       }),
       // The restart job's next run (AI reviewer), or a person starting a Jira change by its key (jira.tickets).
       ...(!hasDispatch(config) ? {} : {
-        workflow_dispatch: { inputs: { change: { description: jiraTicketsKey(config) === undefined ? 'Factory change id (the restart job sets it)' : `Factory change id: a Jira key such as ${jiraTicketsKey(config)}-123 to start a change${ai === null ? '' : ' (the restart job sets it too)'}`, required: true, type: 'string' } } },
+        workflow_dispatch: { inputs: { change: { description: jiraTicketsKey(config) === undefined ? 'Zforge change id (the restart job sets it)' : `Zforge change id: a Jira key such as ${jiraTicketsKey(config)}-123 to start a change${ai === null ? '' : ' (the restart job sets it too)'}`, required: true, type: 'string' } } },
       }),
     },
     permissions: workflowPermissions(),
@@ -630,7 +630,7 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
         if: "needs.run.outputs.stage == 'deploy'",
         concurrency: changeQueue(),
         // With deploy.approval: environment (default) this environment's required reviewers are the approval gate
-        // (deploy-gate refuses one without them). With label the gate is factory:deploy-approved in the stage machine,
+        // (deploy-gate refuses one without them). With label the gate is zforge:deploy-approved in the stage machine,
         // and the environment may have no reviewers.
         environment: config.deploy.environment,
         // actions: read lets predeploy's deploy-gate read the environment's protection rules. A job block replaces the
@@ -643,13 +643,13 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
           ...prepSteps(config, adapter, false),
           // Trusted checks FIRST (no secrets): the stage must be deploy and the evidence complete; outputs the
           // verified remote tip.
-          { id: 'predeploy', name: 'Check stage and evidence before deploy', if: SKIP_GUARD, env: { ...TRUSTED_ENV(config.ci.enabled), FACTORY_VERIFIED_CODE: VERIFIED_CODE, FACTORY_JOB_ENVIRONMENT: config.deploy.environment, ...netEnv(config) }, run: predeployScript(auth === null, ai, config.ci.enabled, netOn(config)) },
+          { id: 'predeploy', name: 'Check stage and evidence before deploy', if: SKIP_GUARD, env: { ...TRUSTED_ENV(config.ci.enabled), ZFORGE_VERIFIED_CODE: VERIFIED_CODE, ZFORGE_JOB_ENVIRONMENT: config.deploy.environment, ...netEnv(config) }, run: predeployScript(auth === null, ai, config.ci.enabled, netOn(config)) },
           // The agent runs only to record a missing pre-deploy checkpoint; it never runs the deploy.
           ...deployAgent,
           // Trusted (no deploy secrets): the tree := the verified remote tip, with no untracked or ignored file.
           {
             id: 'restore', name: 'Restore the verified tree', if: SKIP_GUARD,
-            env: { ...TRUSTED_ENV(config.ci.enabled), FACTORY_VERIFIED_TIP: '${{ steps.predeploy.outputs.tip }}', FACTORY_VERIFIED_CODE: VERIFIED_CODE },
+            env: { ...TRUSTED_ENV(config.ci.enabled), ZFORGE_VERIFIED_TIP: '${{ steps.predeploy.outputs.tip }}', ZFORGE_VERIFIED_CODE: VERIFIED_CODE },
             run: restoreStepScript(netOn(config)),
           },
           // AFTER the agent step, so the agent cannot alter the installed dependencies the deploy uses.
@@ -657,7 +657,7 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
           {
             // Environment secrets reach ONLY this trusted step (deploy.secrets), never the agent step.
             id: 'deploy', name: 'Deploy (trusted)', if: SKIP_GUARD,
-            env: withEnvVars({ ...TRUSTED_ENV(config.ci.enabled), FACTORY_VERIFIED_TIP: '${{ steps.predeploy.outputs.tip }}', FACTORY_VERIFIED_CODE: VERIFIED_CODE, ...deploySecrets }),
+            env: withEnvVars({ ...TRUSTED_ENV(config.ci.enabled), ZFORGE_VERIFIED_TIP: '${{ steps.predeploy.outputs.tip }}', ZFORGE_VERIFIED_CODE: VERIFIED_CODE, ...deploySecrets }),
             run: deployStepScript(config.deploy.secrets, ai, config.ci.enabled, netOn(config)),
           },
           artifactStep(),
@@ -672,7 +672,7 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
         'timeout-minutes': 5,
         steps: [
           checkout(), setupNode(),
-          { name: 'Validate factory config', env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}' }, run: HEALTH_SCRIPT },
+          { name: 'Validate zforge config', env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}' }, run: HEALTH_SCRIPT },
           ...(jiraTicketsKey(config) === undefined ? [] : [{ name: 'Check the Jira token', env: jiraEnv(config), run: JIRA_CHECK_SCRIPT }]),
         ],
       },

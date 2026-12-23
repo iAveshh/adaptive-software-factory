@@ -44,8 +44,8 @@ const rec = (): ReviewRecord => readReviewRecord(join(ev, ID))!;
 
 beforeEach(async () => {
   base = mkdtempSync(join(tmpdir(), 'review-second-look-'));
-  ev = join(base, 'factory-evidence');
-  cfg = join(base, 'factory.yaml');
+  ev = join(base, 'zforge-evidence');
+  cfg = join(base, 'zforge.yaml');
   writeFileSync(cfg, 'client: c\nharness: claude-code\nstack: { language: ts, testCommand: npm test }\ncodeHost: { kind: github, defaultBranch: main }\ndeploy: { adapter: command, command: echo, environment: staging }\naiReview: { enabled: true, secondLook: { enabled: true } }\n');
   vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
   vi.spyOn(process.stderr, 'write').mockImplementation(() => true);

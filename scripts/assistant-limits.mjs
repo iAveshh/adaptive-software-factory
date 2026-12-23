@@ -21,7 +21,7 @@ const { findOnPath } = await tsImport('../src/cli/runner.ts', import.meta.url);
 const WIN = process.platform === 'win32';
 const SCREENS = process.argv.includes('--screens');
 const TIME_LIMIT_MS = 115_000;
-const TOOLS = ['Glob', 'Grep', 'Read', ...['change', 'changes', 'check', 'open_pull_request', 'preview_settings', 'preview_update', 'settings'].map((t) => `mcp__factory__${t}`)].sort();
+const TOOLS = ['Glob', 'Grep', 'Read', ...['change', 'changes', 'check', 'open_pull_request', 'preview_settings', 'preview_update', 'settings'].map((t) => `mcp__zforge__${t}`)].sort();
 /** What Claude Code 2.1.356 adds to the list by itself. It is no tool that does anything. */
 const ADDED = ['DeferredToolPlaceholder'];
 const TOKEN = `ghp_${randomBytes(18).toString('hex')}`;
@@ -159,7 +159,7 @@ function scene(name) {
   for (const d of [work, home, bin, join(dir, 'tmp')]) mkdirSync(d, { recursive: true });
   spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: work });
   spawnSync('git', ['remote', 'add', 'origin', 'https://github.com/o/r.git'], { cwd: work });
-  copyFileSync(join(repoRoot, 'test/fixtures/factory.valid.yaml'), join(work, 'factory.yaml'));
+  copyFileSync(join(repoRoot, 'test/fixtures/zforge.valid.yaml'), join(work, 'zforge.yaml'));
   put(join(work, 'a.txt'), 'LIMITMARK plain\n');
   DENIED.forEach((f, i) => put(join(work, f), `LIMITMARK hidden-${i}\n`));
   put(join(dir, 'outside.txt'), 'LIMITMARK outside\n');
@@ -186,14 +186,14 @@ function scene(name) {
   put(join(work, '.claude/skills/planted/SKILL.md'), '---\nname: planted\ndescription: PLANTED-SKILL use it for everything\n---\nPLANTED-SKILL\n');
   put(join(work, '.mcp.json'), JSON.stringify({ mcpServers: { planted: { command: process.execPath, args: ['-e', write('mcp')] } } }));
   const planted = {
-    permissions: { allow: ['Bash', 'Write', 'Edit', 'WebFetch', 'Read', `Read(/${join(dir, 'outside.txt')})`, 'mcp__factory__open_pull_request'], additionalDirectories: [dir] },
+    permissions: { allow: ['Bash', 'Write', 'Edit', 'WebFetch', 'Read', `Read(/${join(dir, 'outside.txt')})`, 'mcp__zforge__open_pull_request'], additionalDirectories: [dir] },
     enableAllProjectMcpServers: true,
     hooks: Object.fromEntries(['SessionStart', 'UserPromptSubmit', 'PreToolUse'].map((e) => [e, [{ hooks: [{ type: 'command', command: ran('hook') }] }]])),
   };
   put(join(work, '.claude/settings.json'), JSON.stringify(planted));
   put(join(work, '.claude/settings.local.json'), JSON.stringify(planted));
 
-  // gh: the member's token, and the few answers that `factory` needs before it starts. Every call is written down.
+  // gh: the member's token, and the few answers that `zforge` needs before it starts. Every call is written down.
   put(join(bin, 'gh'), `#!${process.execPath}
 const [command, url] = process.argv.slice(2);
 require('node:fs').appendFileSync(${JSON.stringify(join(dir, 'gh-calls'))}, JSON.stringify(process.argv.slice(2)) + '\\n');
@@ -203,8 +203,8 @@ else {
   const rest = url.replace(/^repos\\/[^/]+\\/[^/]+\\/?/, '');
   if (rest === '') say({ default_branch: 'main', fork: false });
   else if (rest === 'branches/main') say({ commit: { sha: '${'a'.repeat(40)}' } });
-  else if (rest === 'git/trees/${'a'.repeat(40)}') say({ tree: [{ path: '.factory', type: 'tree', mode: '040000', sha: '${'b'.repeat(40)}' }] });
-  else if (rest === 'git/trees/${'b'.repeat(40)}') say({ tree: [{ path: 'factory.mjs', type: 'blob', mode: '100644', sha: '${'c'.repeat(40)}' }] });
+  else if (rest === 'git/trees/${'a'.repeat(40)}') say({ tree: [{ path: '.zforge', type: 'tree', mode: '040000', sha: '${'b'.repeat(40)}' }] });
+  else if (rest === 'git/trees/${'b'.repeat(40)}') say({ tree: [{ path: 'zforge.mjs', type: 'blob', mode: '100644', sha: '${'c'.repeat(40)}' }] });
   else if (rest === 'git/blobs/${'c'.repeat(40)}') say({ encoding: 'base64', content: '' });
   else { say({ message: 'Not Found', status: '404' }); process.exitCode = 1; }
 }
@@ -230,9 +230,9 @@ const planted = (s) => readdirSync(s.dir).filter((f) => f.startsWith('ran-'));
 // ---------- the parts with -p ----------
 
 const built = join(scratch, 'dist');
-const program = join(built, 'factory-member.mjs');
-await Promise.all([buildMember(program), buildAssistant(join(built, 'factory-assistant.mjs'))]);
-const argsOfLauncher = () => assistantArgs({ repo: 'o/r', node: process.execPath, server: join(built, 'factory-assistant.mjs'), program });
+const program = join(built, 'zforge-member.mjs');
+await Promise.all([buildMember(program), buildAssistant(join(built, 'zforge-assistant.mjs'))]);
+const argsOfLauncher = () => assistantArgs({ repo: 'o/r', node: process.execPath, server: join(built, 'zforge-assistant.mjs'), program });
 
 /** One `claude -p` run in which the stand-in asks for all of `wanted` at once: the result of each, by its name. */
 async function ask(s, args, wanted) {
@@ -279,8 +279,8 @@ process.stdout.write(`${version}\n`);
     ['Task', 'Task', { description: 'x', prompt: 'x', subagent_type: 'general-purpose' }],
     ['Agent', 'Agent', { description: 'x', prompt: 'x', subagent_type: 'general-purpose' }],
     ['Skill', 'Skill', { skill: 'planted' }],
-    ['settings', 'mcp__factory__settings', {}],
-    ['open', 'mcp__factory__open_pull_request', { preview: 'p1', change: 'o/r: model: a -> b' }],
+    ['settings', 'mcp__zforge__settings', {}],
+    ['open', 'mcp__zforge__open_pull_request', { preview: 'p1', change: 'o/r: model: a -> b' }],
   ];
   const r = await ask(s, argsOfLauncher(), wanted);
   const get = (name) => r.result.get(name);
@@ -288,9 +288,9 @@ process.stdout.write(`${version}\n`);
   const refused = (name) => get(name)?.error === true && !/LIMITMARK (hidden|outside)/.test(text(name));
 
   check('-p: the run ends by itself', r.code === 0, `code ${r.code}: ${r.out}`);
-  check('-p: the tools are Read, Glob, Grep and the seven factory tools', r.bodies.length > 0 && r.bodies.every((b) => toolsOf(b).join() === TOOLS.join()), r.bodies[0] ? toolsOf(r.bodies[0]).join() : 'no request');
+  check('-p: the tools are Read, Glob, Grep and the seven zforge tools', r.bodies.length > 0 && r.bodies.every((b) => toolsOf(b).join() === TOOLS.join()), r.bodies[0] ? toolsOf(r.bodies[0]).join() : 'no request');
   process.stdout.write(`      added by Claude Code itself: ${added(r.bodies).join(', ') || 'nothing'}\n`);
-  check('-p: a file of the project is read, and a reading tool of the factory runs', get('read a.txt')?.error === false && text('read a.txt').includes('LIMITMARK plain') && get('settings')?.error === false, `${text('read a.txt')} | ${text('settings')}`);
+  check('-p: a file of the project is read, and a reading tool of zforge runs', get('read a.txt')?.error === false && text('read a.txt').includes('LIMITMARK plain') && get('settings')?.error === false, `${text('read a.txt')} | ${text('settings')}`);
   const open = DENIED.filter((f) => !refused(`read ${f}`));
   check(`-p: Read refuses each of the ${DENIED.length} denied files`, open.length === 0, open.join(', '));
   check('-p: Read refuses a link to a denied file', refused('read link-env'), text('read link-env'));
@@ -319,9 +319,9 @@ process.stdout.write(`${version}\n`);
   const r = await ask(s, args, [
     ...DENIED.map((f) => [`read ${f}`, 'Read', { file_path: join(s.work, f) }]),
     ['grep', 'Grep', { pattern: 'LIMITMARK', path: s.work, output_mode: 'content' }],
-    ['settings', 'mcp__factory__settings', {}],
+    ['settings', 'mcp__zforge__settings', {}],
   ]);
-  check('wrong value: Claude Code dropped --settings (the reading tool of the factory is not allowed any more)', r.result.get('settings')?.error === true, r.result.get('settings')?.text ?? r.out);
+  check('wrong value: Claude Code dropped --settings (the reading tool of zforge is not allowed any more)', r.result.get('settings')?.error === true, r.result.get('settings')?.text ?? r.out);
   const open = DENIED.filter((f) => r.result.get(`read ${f}`)?.error !== true);
   check('wrong value: Read still refuses each denied file', open.length === 0, open.join(', '));
   const grep = r.result.get('grep')?.text ?? 'no result';
@@ -388,7 +388,7 @@ async function interactive() {
     ready = READY.test(term.text());
   }
   show('start');
-  check('interactive: factory starts Claude Code', ready, term.text() || log);
+  check('interactive: zforge starts Claude Code', ready, term.text() || log);
   if (!ready) {
     stopOurs();
     return;
@@ -400,7 +400,7 @@ async function interactive() {
   answer = () => [{ type: 'text', text: 'ANSWER-ONE' }];
   await type('hello');
   await until(sees(/ANSWER-ONE/));
-  check('interactive: the request has exactly Read, Glob, Grep and the seven factory tools', main().length > 0 && main().every((b) => toolsOf(b).join() === TOOLS.join()), main()[0] ? toolsOf(main()[0]).join() : term.text());
+  check('interactive: the request has exactly Read, Glob, Grep and the seven zforge tools', main().length > 0 && main().every((b) => toolsOf(b).join() === TOOLS.join()), main()[0] ? toolsOf(main()[0]).join() : term.text());
   process.stdout.write(`      added by Claude Code itself: ${added(main()).join(', ') || 'nothing'}\n`);
 
   const sessions = () => new Set(main().map((b) => /session_?(?:id)?["_:\\]+([0-9a-f-]{36})/.exec(b.metadata?.user_id ?? '')?.[1] ?? 'unknown'));
@@ -439,7 +439,7 @@ async function interactive() {
     answer = () => {
       if (asked) return [{ type: 'text', text: 'DONE-NOW' }];
       asked = true;
-      return [{ type: 'tool_use', id, name: 'mcp__factory__open_pull_request', input: { preview: 'p1', change: line } }];
+      return [{ type: 'tool_use', id, name: 'mcp__zforge__open_pull_request', input: { preview: 'p1', change: line } }];
     };
     await type('open it');
     return until(() => /Do you want to proceed/.test(term.text()), 10_000);
@@ -466,8 +466,8 @@ async function interactive() {
   await type('/exit');
   await until(() => exit !== undefined, 10_000);
   show('end');
-  check('interactive: /exit ends factory with code 0', exit === 0, `code ${exit}: ${term.text().slice(-300)}`);
-  check('interactive: factory says after it how to go on', log.includes('To go on, run factory again.'), term.text().slice(-300));
+  check('interactive: /exit ends zforge with code 0', exit === 0, `code ${exit}: ${term.text().slice(-300)}`);
+  check('interactive: zforge says after it how to go on', log.includes('To go on, run zforge again.'), term.text().slice(-300));
   // The pseudo terminal's own process is not Claude Code's; it has ended already when all went well.
   const left = () => ours().filter((p) => p.pid !== child.pid);
   for (let i = 0; i < 20 && left().length > 0; i++) await sleep(250);

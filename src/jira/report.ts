@@ -1,12 +1,12 @@
 /**
- * What the factory tells a Jira ticket (docs/superpowers/specs/2026-12-19-jira-tickets-design.md, "Written back to
+ * What zforge tells a Jira ticket (docs/superpowers/specs/2026-12-19-jira-tickets-design.md, "Written back to
  * Jira"; batch 2 plan as corrected by Fable 5.2). A reconciler: each call works out every notice that should exist from
- * state it reads itself (the change's pull request and branch, the factory bot's marker comments, deploy.json on the
+ * state it reads itself (the change's pull request and branch, zforge bot's marker comments, deploy.json on the
  * branch) plus enumerated facts from the workflow (the run job's result, resolve's "delivered"), and posts the ones not
  * yet on the ticket. Nothing here takes agent-written text: no PR title or body, no spec, no free-text output.
  *
- * Every notice starts with "Factory" (the ticket reader drops such comments) and its first line is its identity: a
- * comment by the factory's own Jira account with the same first line means it was posted.
+ * Every notice starts with "Zforge" (the ticket reader drops such comments) and its first line is its identity: a
+ * comment by zforge's own Jira account with the same first line means it was posted.
  */
 import { WORKFLOW_BOT, type HeadPr, type IssueComment } from '../github/client.js';
 import { adfToText } from './adf.js';
@@ -32,7 +32,7 @@ export interface ReportState {
   branchExists: boolean;
   /** Resolve refused a dispatch of a delivered ticket. */
   delivered: boolean;
-  /** Marker lines of the factory bot's comments on the pull request, oldest first. */
+  /** Marker lines of zforge bot's comments on the pull request, oldest first. */
   markers: string[];
   /** The commit a successful deploy.json on the branch names, or null. */
   deployedCommit: string | null;
@@ -47,8 +47,8 @@ export interface ReportState {
 /** perRun: a fact of this run only (delivered, deploy started, a failure); the next report cannot post it, so it goes first. */
 export interface Notice { first: string; body: string; perRun?: boolean }
 
-/** The factory's gate markers the report turns into notices. The value is checked per kind (as gateInputProblems does). */
-const MARKER_RE = /^<!-- factory:(spec-ready|plan-ready|review-ready|await-review|await-deploy-approval|ticket-changed)(?: ([^ ]{1,80}))? -->$/;
+/** zforge's gate markers the report turns into notices. The value is checked per kind (as gateInputProblems does). */
+const MARKER_RE = /^<!-- zforge:(spec-ready|plan-ready|review-ready|await-review|await-deploy-approval|ticket-changed)(?: ([^ ]{1,80}))? -->$/;
 const ISO_AT = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]{8,15}Z$/;
 /** A marker's value is one the trusted gate could have written: an ISO time, a CODE SIG or a ticket signature, or none. */
 function markerValueOk(kind: string, value: string | undefined): boolean {
@@ -64,7 +64,7 @@ function markerValueOk(kind: string, value: string | undefined): boolean {
 /** At most this many notices are posted by one report; the rest wait for the next (a flood of forged markers stays small). */
 export const NOTICES_PER_REPORT = 10;
 
-/** The marker lines of the factory bot's comments (the workflow's own login only). */
+/** The marker lines of zforge bot's comments (the workflow's own login only). */
 export function markerLines(comments: IssueComment[]): string[] {
   const out: string[] = [];
   for (const c of comments) {
@@ -77,7 +77,7 @@ export function markerLines(comments: IssueComment[]): string[] {
   return out;
 }
 
-/** The pull request the report follows: the open one from factory/<key> of this repository, else the newest. */
+/** The pull request the report follows: the open one from zforge/<key> of this repository, else the newest. */
 export function pickPr(prs: HeadPr[], repo: string): ReportState['pr'] {
   const own = prs.filter((p) => p.headRepo.toLowerCase() === repo.toLowerCase());
   const open = own.filter((p) => p.state === 'open').sort((a, b) => b.number - a.number)[0];
@@ -86,13 +86,13 @@ export function pickPr(prs: HeadPr[], repo: string): ReportState['pr'] {
 }
 
 export async function gatherState(gh: ReportGithub, o: { key: string; repo: string; server: string; runId: string; delivered: boolean; runFailed: boolean; deployNext: boolean; job: 'run' | 'deploy' }): Promise<ReportState> {
-  const branch = `factory/${o.key}`;
+  const branch = `zforge/${o.key}`;
   const pr = pickPr(await gh.pullsByHead(branch), o.repo);
   const branchExists = await gh.branchExists(branch);
   const markers = pr === null ? [] : markerLines(await gh.issueComments(pr.number));
   let deployedCommit: string | null = null;
   if (branchExists) {
-    const raw = await gh.fileOnBranch(branch, `factory-evidence/${o.key}/deploy.json`);
+    const raw = await gh.fileOnBranch(branch, `zforge-evidence/${o.key}/deploy.json`);
     try {
       const d = raw === null ? null : (JSON.parse(raw) as { success?: unknown; commit?: unknown });
       if (d !== null && d.success === true && typeof d.commit === 'string' && /^[0-9a-f]{40}$/.test(d.commit)) deployedCommit = d.commit;
@@ -103,9 +103,9 @@ export async function gatherState(gh: ReportGithub, o: { key: string; repo: stri
   return { ...o, pr, branchExists, markers, deployedCommit };
 }
 
-/** Every notice the state calls for, in the order they happen. Empty without proof that the ticket is a factory change. */
+/** Every notice the state calls for, in the order they happen. Empty without proof that the ticket is a zforge change. */
 export function noticesFor(s: ReportState): Notice[] {
-  // Proof rule: a dispatcher can name any key of the project, so nothing is written to a ticket the factory never ran.
+  // Proof rule: a dispatcher can name any key of the project, so nothing is written to a ticket zforge never ran.
   if (s.pr === null && !s.branchExists && !s.delivered) return [];
   const base = `${s.server}/${s.repo}`;
   const prUrl = s.pr === null ? null : `${base}/pull/${s.pr.number}`;
@@ -117,22 +117,22 @@ export function noticesFor(s: ReportState): Notice[] {
   const addN = (perRun: boolean, first: string, ...lines: string[]): void => {
     if (!out.some((n) => n.first === first)) out.push({ first, ...(perRun ? { perRun } : {}), body: [first, '', ...lines, ...(prUrl === null ? [] : [`Pull request: ${prUrl}`]), `Run: ${runUrl}`].join('\n') });
   };
-  if (s.delivered) addRun(`Factory: ticket ${s.key} was already delivered; the dispatch did not run it again.`, 'For more work, create a new ticket.');
+  if (s.delivered) addRun(`Zforge: ticket ${s.key} was already delivered; the dispatch did not run it again.`, 'For more work, create a new ticket.');
   for (const m of s.markers) {
     const [, kind, value] = MARKER_RE.exec(m)!;
     switch (kind) {
-      case 'spec-ready': add(`Factory: spec ready for approval${on} (${value ?? 'unknown'}).`, 'A person with write access reviews it on GitHub and adds the label factory:spec-approved.'); break;
-      case 'plan-ready': add(`Factory: plan ready for approval${on} (${value ?? 'unknown'}).`, 'A person with write access reviews it on GitHub and adds the label factory:plan-approved.'); break;
-      case 'review-ready': add(`Factory: change verified and ready for review${on} (${(value ?? 'unknown').slice(0, 12)}).`, 'The code is built and its checks passed; the review happens on GitHub.'); break;
-      case 'await-review': add(`Factory: waiting for a reviewer's approval${on}.`, 'A configured reviewer approves the pull request on GitHub.'); break;
-      case 'await-deploy-approval': add(`Factory: deploy approval waiting${on}.`, 'The deploy waits for its approval on GitHub.'); break;
-      case 'ticket-changed': add(`Factory: ticket changed after the spec was drafted${on} (${(value ?? 'unknown').slice(0, 12)}).`, 'Any spec approval given before the change no longer counts; a person approves the spec again on GitHub.'); break;
+      case 'spec-ready': add(`Zforge: spec ready for approval${on} (${value ?? 'unknown'}).`, 'A person with write access reviews it on GitHub and adds the label zforge:spec-approved.'); break;
+      case 'plan-ready': add(`Zforge: plan ready for approval${on} (${value ?? 'unknown'}).`, 'A person with write access reviews it on GitHub and adds the label zforge:plan-approved.'); break;
+      case 'review-ready': add(`Zforge: change verified and ready for review${on} (${(value ?? 'unknown').slice(0, 12)}).`, 'The code is built and its checks passed; the review happens on GitHub.'); break;
+      case 'await-review': add(`Zforge: waiting for a reviewer's approval${on}.`, 'A configured reviewer approves the pull request on GitHub.'); break;
+      case 'await-deploy-approval': add(`Zforge: deploy approval waiting${on}.`, 'The deploy waits for its approval on GitHub.'); break;
+      case 'ticket-changed': add(`Zforge: ticket changed after the spec was drafted${on} (${(value ?? 'unknown').slice(0, 12)}).`, 'Any spec approval given before the change no longer counts; a person approves the spec again on GitHub.'); break;
     }
   }
-  if (s.deployNext && s.pr !== null) addRun(`Factory: deploy job started${on} (run ${s.runId}).`, 'It may wait for its environment approval on GitHub.');
-  if (s.deployedCommit !== null) add(`Factory: deployed${on} (${s.deployedCommit.slice(0, 12)}).`, 'The verified change is deployed; a person merges the pull request on GitHub.');
-  if (s.runFailed && s.job === 'deploy') addRun(`Factory: the deploy job failed or its approval was refused (run ${s.runId}).`, 'See the run on GitHub; nothing more was deployed by it.');
-  else if (s.runFailed) addRun(`Factory: a run failed (run ${s.runId}).`, s.pr === null ? 'See the run on GitHub; a person starts the run again.' : 'See the run on GitHub; a person comments /factory on the pull request to try again.');
+  if (s.deployNext && s.pr !== null) addRun(`Zforge: deploy job started${on} (run ${s.runId}).`, 'It may wait for its environment approval on GitHub.');
+  if (s.deployedCommit !== null) add(`Zforge: deployed${on} (${s.deployedCommit.slice(0, 12)}).`, 'The verified change is deployed; a person merges the pull request on GitHub.');
+  if (s.runFailed && s.job === 'deploy') addRun(`Zforge: the deploy job failed or its approval was refused (run ${s.runId}).`, 'See the run on GitHub; nothing more was deployed by it.');
+  else if (s.runFailed) addRun(`Zforge: a run failed (run ${s.runId}).`, s.pr === null ? 'See the run on GitHub; a person starts the run again.' : 'See the run on GitHub; a person comments /zforge on the pull request to try again.');
   return out;
 }
 
@@ -140,7 +140,7 @@ export function noticesFor(s: ReportState): Notice[] {
 export const linkTitle = (repo: string, pr: number): string => `Pull request #${pr} (${repo})`;
 
 /**
- * Posts the notices not yet on the ticket (same first line, by the factory's own account) and the remote link to the
+ * Posts the notices not yet on the ticket (same first line, by zforge's own account) and the remote link to the
  * pull request. A failed write is a warning; the next call tries again. Returns how many comments were posted.
  */
 export async function reconcile(jira: JiraClient, key: string, notices: Notice[], link: { url: string; title: string } | null, warn: (m: string) => void): Promise<number> {

@@ -33,7 +33,7 @@ describe('findOnPath', () => {
 
 describe('toolPath', () => {
   it('keeps the pinned program, resolves git and gh, and leaves other commands', () => {
-    expect(toolPath('git', { FACTORY_GIT: '/pinned/git' })).toBe('/pinned/git');
+    expect(toolPath('git', { ZFORGE_GIT: '/pinned/git' })).toBe('/pinned/git');
     expect(posix.isAbsolute(toolPath('git', process.env))).toBe(true);
     expect(toolPath('node', {})).toBe('node');
   });

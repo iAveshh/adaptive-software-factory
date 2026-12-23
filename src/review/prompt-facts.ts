@@ -5,7 +5,7 @@ import type { ReviewRecord } from './records.js';
 import type { IntegrityCounts } from '../evidence/test-integrity.js';
 import type { ReviewLevel } from './level.js';
 
-/** Ids of findings the factory computes itself: the reviewer cannot act on them, so the prompt does not list them. */
+/** Ids of findings zforge computes itself: the reviewer cannot act on them, so the prompt does not list them. */
 export const TRUSTED_FINDING_IDS: readonly string[] = ['e2e-none-ran', 'e2e-app-start', 'e2e-port-in-use', 'e2e-install-failed', 'reviewer-changed-files',
   'findings-dropped', 'criteria-unverified', 'criteria-unmet'];
 
@@ -26,10 +26,10 @@ export function reviewFactsText(o: {
 }): string {
   const parts: string[] = [];
   if (o.level === 'max') parts.push('Review level: max. Run the two passes of the Thorough section and merge them.');
-  // Only when the factory starts an app (e2e.start): without a start command it never ran one.
+  // Only when zforge starts an app (e2e.start): without a start command it never ran one.
   if (o.e2e?.ready !== undefined && o.e2e.start !== undefined) {
     if (o.appStarted) {
-      parts.push(`The app is running at ${new URL(o.e2e.ready).origin}; e2e use: ${o.e2e.use.length === 0 ? 'none' : o.e2e.use.join(', ')}. Exercise every acceptance criterion against it with node .factory/factory.mjs review http/screenshot before writing findings; a review that sends no request is not green.`);
+      parts.push(`The app is running at ${new URL(o.e2e.ready).origin}; e2e use: ${o.e2e.use.length === 0 ? 'none' : o.e2e.use.join(', ')}. Exercise every acceptance criterion against it with node .zforge/zforge.mjs review http/screenshot before writing findings; a review that sends no request is not green.`);
     } else {
       parts.push('The app did not start this round; do not exercise it.');
     }

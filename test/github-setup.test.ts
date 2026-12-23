@@ -2,14 +2,14 @@ import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { onTerminal, type FullRunner } from '../src/cli/runner.js';
 import { parseConfig } from '../src/config/load.js';
-import type { FactoryConfig } from '../src/config/schema.js';
+import type { ZforgeConfig } from '../src/config/schema.js';
 import { look, make, ReviewersRefused, type OnTerminal } from '../src/member/github-setup.js';
 import type { Project } from '../src/member/project.js';
 import { tempFolder } from '../src/member/temp.js';
 
 const P: Project = { root: '/nowhere', repo: 'o/r', defaultBranch: 'main', sha: 'a'.repeat(40) };
 
-const config = (o: { approval?: 'environment' | 'label'; reviewers?: string[]; secrets?: string[]; agents?: boolean; gates?: string; extra?: string } = {}): FactoryConfig =>
+const config = (o: { approval?: 'environment' | 'label'; reviewers?: string[]; secrets?: string[]; agents?: boolean; gates?: string; extra?: string } = {}): ZforgeConfig =>
   parseConfig(`client: acme
 ${o.agents === false ? 'agents: []\nlocalHarnesses: [claude-code]' : 'agents:\n  - harness: claude-code\n    auth: anthropic-key'}
 stack:
@@ -27,7 +27,7 @@ deploy:
 reviewers: [${(o.reviewers ?? ['alice', 'bob']).join(', ')}]
 aiReview:
   enabled: false
-${o.gates ?? ''}${o.extra ?? ''}`, 'factory.yaml');
+${o.gates ?? ''}${o.extra ?? ''}`, 'zforge.yaml');
 
 interface State {
   labels: Set<string>;
@@ -134,10 +134,10 @@ function hub(start: Partial<State> = {}, fail: [RegExp, Answer | (() => Answer |
   return { s, run, terminal, calls, writes, asked };
 }
 
-const LABELS = ['factory', 'factory:spec-approved', 'factory:plan-approved'];
+const LABELS = ['zforge', 'zforge:spec-approved', 'zforge:plan-approved'];
 const whats = (l: { what: string }[]): string[] => l.map((c) => c.what);
 
-describe('factory setup on GitHub: a new repository', () => {
+describe('zforge setup on GitHub: a new repository', () => {
   it('lists what is missing, only with GET, makes it, and the second look finds nothing', async () => {
     const h = hub();
     const first = await look(P, config(), h.run, { rule: true });
@@ -148,7 +148,7 @@ describe('factory setup on GitHub: a new repository', () => {
       'environment production, which asks alice, bob to approve each deploy',
       ...LABELS.map((l) => `label ${l}`),
       'let GitHub Actions create and approve pull requests',
-      'rule "factory: protect main": one other person must approve each pull request; new commits need a new approval; no force push or deletion (2 people can write). A deploy adds a commit, so approve again before you merge',
+      'rule "zforge: protect main": one other person must approve each pull request; new commits need a new approval; no force push or deletion (2 people can write). A deploy adds a commit, so approve again before you merge',
       'secret ANTHROPIC_API_KEY (gh asks you for its value)',
     ]);
 
@@ -163,7 +163,7 @@ describe('factory setup on GitHub: a new repository', () => {
       { method: 'PUT', path: 'repos/o/r/actions/permissions/workflow', body: { can_approve_pull_request_reviews: true } },
       {
         method: 'POST', path: 'repos/o/r/rulesets', body: {
-          name: 'factory: protect main', target: 'branch', enforcement: 'active',
+          name: 'zforge: protect main', target: 'branch', enforcement: 'active',
           conditions: { ref_name: { include: ['~DEFAULT_BRANCH'], exclude: [] } },
           rules: [
             { type: 'deletion' }, { type: 'non_fast_forward' },
@@ -190,11 +190,11 @@ describe('factory setup on GitHub: a new repository', () => {
     const h = hub();
     const l = await look(P, config({ agents: false }), h.run, { rule: false });
     expect(l.changes.map((c) => c.kind)).toEqual(['environment', 'label', 'label', 'label', 'label']);
-    expect(whats(l.changes)).toContain('label factory:local');
+    expect(whats(l.changes)).toContain('label zforge:local');
   });
 
   it('a secret for the deploy goes to the environment, which is made first also with the label approval', async () => {
-    const h = hub({ actions: true, labels: new Set([...LABELS, 'factory:deploy-approved']), secrets: new Set(['ANTHROPIC_API_KEY']) });
+    const h = hub({ actions: true, labels: new Set([...LABELS, 'zforge:deploy-approved']), secrets: new Set(['ANTHROPIC_API_KEY']) });
     const l = await look(P, config({ approval: 'label', secrets: ['DEPLOY_TOKEN'] }), h.run, { rule: false });
     expect(whats(l.changes)).toEqual(['environment production, for its secrets', 'secret DEPLOY_TOKEN in environment production (gh asks you for its value)']);
     await make([...l.changes].reverse(), h.run, h.terminal);
@@ -204,7 +204,7 @@ describe('factory setup on GitHub: a new repository', () => {
 
   it('with the label approval and no secret, no environment is made', async () => {
     const h = hub();
-    expect(whats((await look(P, config({ approval: 'label' }), h.run, { rule: false })).changes)).toContain('label factory:deploy-approved');
+    expect(whats((await look(P, config({ approval: 'label' }), h.run, { rule: false })).changes)).toContain('label zforge:deploy-approved');
     expect((await look(P, config({ approval: 'label' }), h.run, { rule: false })).changes.map((c) => c.kind)).not.toContain('environment');
   });
 
@@ -228,7 +228,7 @@ describe('factory setup on GitHub: a new repository', () => {
   });
 });
 
-describe('factory setup on GitHub: what is there stays', () => {
+describe('zforge setup on GitHub: what is there stays', () => {
   it('an environment without reviewers is named with its link, and never written', async () => {
     const h = hub({ environments: new Map([['production', false]]) });
     const l = await look(P, config(), h.run, { rule: false });
@@ -236,11 +236,11 @@ describe('factory setup on GitHub: what is there stays', () => {
     expect(l.changes.map((c) => c.kind)).not.toContain('environment');
   });
 
-  it('a missing environment with no reviewer in factory.yaml is not made', async () => {
+  it('a missing environment with no reviewer in zforge.yaml is not made', async () => {
     const h = hub();
     const l = await look(P, config({ reviewers: [], gates: 'gates:\n  high: [spec, plan, deploy]\n' }), h.run, { rule: false });
     expect(l.changes.map((c) => c.kind)).not.toContain('environment');
-    expect(whats(l.differs)).toEqual(['environment production needs required reviewers, and factory.yaml names none in reviewers']);
+    expect(whats(l.differs)).toEqual(['environment production needs required reviewers, and zforge.yaml names none in reviewers']);
   });
 
   it('reads the environment again right before it writes: one that is there now is left alone', async () => {
@@ -259,7 +259,7 @@ describe('factory setup on GitHub: what is there stays', () => {
     const l = await look(P, config(), h.run, { rule: false });
     const done = await make(l.changes, h.run, h.terminal);
     expect(done.failed).toBeUndefined();
-    expect(done.notes).toContain('label factory is there now');
+    expect(done.notes).toContain('label zforge is there now');
   });
 
   it.each([
@@ -273,10 +273,10 @@ describe('factory setup on GitHub: what is there stays', () => {
   });
 
   it('a rule of the same name that does not protect the branch is left as it is', async () => {
-    const h = hub({ rules: [{ name: 'factory: protect main', rules: [] }] });
+    const h = hub({ rules: [{ name: 'zforge: protect main', rules: [] }] });
     const l = await look(P, config(), h.run, { rule: true });
     expect(l.changes.map((c) => c.kind)).not.toContain('rule');
-    expect(l.differs).toEqual([{ what: 'a rule "factory: protect main" is there, but no pull request is required on main (the rule may be off)', link: 'https://github.com/o/r/settings/rules' }]);
+    expect(l.differs).toEqual([{ what: 'a rule "zforge: protect main" is there, but no pull request is required on main (the rule may be off)', link: 'https://github.com/o/r/settings/rules' }]);
   });
 
   it('a rule that appears in between is not doubled', async () => {
@@ -289,7 +289,7 @@ describe('factory setup on GitHub: what is there stays', () => {
   });
 });
 
-describe('factory setup on GitHub: the branch rule', () => {
+describe('zforge setup on GitHub: the branch rule', () => {
   const rule = async (start: Partial<State>, o: { owner?: string; gates?: string } = {}) => {
     const h = hub(start);
     const l = await look(P, config({ ...(o.gates === undefined ? {} : { gates: o.gates }) }), h.run, { rule: true, ...(o.owner === undefined ? {} : { owner: o.owner }) });
@@ -302,7 +302,7 @@ describe('factory setup on GitHub: the branch rule', () => {
   it('asks no approval when one person can write, and says why', async () => {
     const r = await rule({ writers: ['alice'] }, { owner: '@o/team' });
     expect(r.parameters).toMatchObject({ required_approving_review_count: 0, require_code_owner_review: false, dismiss_stale_reviews_on_push: true });
-    expect(r.what).toBe('rule "factory: protect main": every change goes in by pull request; no force push or deletion. No approval is needed: only one person can write, and nobody can approve their own pull request');
+    expect(r.what).toBe('rule "zforge: protect main": every change goes in by pull request; no force push or deletion. No approval is needed: only one person can write, and nobody can approve their own pull request');
   });
 
   it('asks a code owner only when the owner is a team', async () => {
@@ -333,7 +333,7 @@ describe('factory setup on GitHub: the branch rule', () => {
   });
 });
 
-describe('factory setup on GitHub: failures', () => {
+describe('zforge setup on GitHub: failures', () => {
   const actionsOnly = async (status: number, organisation: boolean) => {
     const h = hub({ organisation }, [[/^PUT actions/, { status, message: 'Conflict with the organization policy' }]]);
     const l = await look(P, config(), h.run, { rule: false });
@@ -445,7 +445,7 @@ describe('factory setup on GitHub: failures', () => {
       expect(done.failed!.error).toBeInstanceOf(ReviewersRefused);
       expect(done.failed!.why).toBe("GitHub does not take required reviewers for environment production: Failed to create the environment protection rule. Please check the billing plan. (422). Either the repository's plan has no required reviewers, or a reviewer has no read access to the repository. It left the environment there without reviewers: https://github.com/o/r/settings/environments");
       const next = await look(P, config({ approval: 'label' }), h.run, { rule: false });
-      expect(whats(next.changes)).toContain('label factory:deploy-approved');
+      expect(whats(next.changes)).toContain('label zforge:deploy-approved');
       expect(next.changes.map((c) => c.kind)).not.toContain('environment');
     });
 
@@ -457,7 +457,7 @@ describe('factory setup on GitHub: failures', () => {
   });
 });
 
-describe('factory setup on GitHub: fix round 1', () => {
+describe('zforge setup on GitHub: fix round 1', () => {
   const ENV = 'PUTrepos/o/r/environments/production';
   const sent = (h: ReturnType<typeof hub>): string[] => h.writes().map((c) => c.method + c.path);
 
@@ -515,16 +515,16 @@ describe('factory setup on GitHub: fix round 1', () => {
   });
 
   it('I5: a label in another case is named, not taken as there', async () => {
-    const h = hub({ labels: new Set(['Factory', 'factory:spec-approved', 'factory:plan-approved']) });
+    const h = hub({ labels: new Set(['Zforge', 'zforge:spec-approved', 'zforge:plan-approved']) });
     const l = await look(P, config(), h.run, { rule: false });
     expect(l.changes.map((c) => c.kind)).not.toContain('label');
-    expect(l.differs).toEqual([{ what: 'label factory is there in another case, which the factory does not accept: rename it to factory', link: 'https://github.com/o/r/labels', stops: 'rename the label' }]);
+    expect(l.differs).toEqual([{ what: 'label zforge is there in another case, which zforge does not accept: rename it to zforge', link: 'https://github.com/o/r/labels', stops: 'rename the label' }]);
   });
 
   it('M2: a default branch that cannot be asked about is unknown', async () => {
     const h = hub();
     const l = await look({ ...P, defaultBranch: 'v2+dev' }, config(), h.run, { rule: true });
-    expect(whats(l.changes)).toContain('label factory');
+    expect(whats(l.changes)).toContain('label zforge');
     expect(l.unknown).toEqual(['a rule that requires a pull request on v2+dev  ->  https://github.com/o/r/settings/rules']);
   });
 
@@ -554,7 +554,7 @@ describe('factory setup on GitHub: fix round 1', () => {
   });
 
   it('an optional label in another case stops nothing', async () => {
-    const h = hub({ labels: new Set(['factory', 'factory:spec-approved', 'factory:plan-approved', 'Factory:ai-review-override']) });
+    const h = hub({ labels: new Set(['zforge', 'zforge:spec-approved', 'zforge:plan-approved', 'Zforge:ai-review-override']) });
     const cfg = config();
     cfg.aiReview.enabled = true;
     const l = await look(P, cfg, h.run, { rule: false });
@@ -595,7 +595,7 @@ describe('factory setup on GitHub: fix round 1', () => {
     const h = hub({ notPeople: ['bob'] });
     const done = await make((await look(P, config(), h.run, { rule: false })).changes, h.run, h.terminal);
     expect(sent(h)).not.toContain(ENV);
-    expect(done.failed!.why).toBe('could not read a person with the login bob on GitHub: check reviewers in factory.yaml');
+    expect(done.failed!.why).toBe('could not read a person with the login bob on GitHub: check reviewers in zforge.yaml');
   });
 
   it('mutation 3: writers on every page are counted', async () => {
@@ -656,18 +656,18 @@ describe('factory setup on GitHub: fix round 1', () => {
   });
 });
 
-describe('factory setup on GitHub: newcomer 10, the branch rule in plain words', () => {
+describe('zforge setup on GitHub: newcomer 10, the branch rule in plain words', () => {
   const what = async (start: Partial<State>, owner: string) => (await look(P, config(), hub(start).run, { rule: true, owner })).changes.find((c) => c.kind === 'rule')!.what;
 
   it('with more than one person who can write', async () => {
-    expect(await what({}, '@alice')).toBe('rule "factory: protect main": one other person must approve each pull request; new commits need a new approval; no force push or deletion (2 people can write). A deploy adds a commit, so approve again before you merge');
+    expect(await what({}, '@alice')).toBe('rule "zforge: protect main": one other person must approve each pull request; new commits need a new approval; no force push or deletion (2 people can write). A deploy adds a commit, so approve again before you merge');
   });
 
   it('with one person', async () => {
-    expect(await what({ writers: ['alice'] }, '@alice')).toBe('rule "factory: protect main": every change goes in by pull request; no force push or deletion. No approval is needed: only one person can write, and nobody can approve their own pull request');
+    expect(await what({ writers: ['alice'] }, '@alice')).toBe('rule "zforge: protect main": every change goes in by pull request; no force push or deletion. No approval is needed: only one person can write, and nobody can approve their own pull request');
   });
 
   it('with a team as owner', async () => {
-    expect(await what({ teams: { 'o/team': ['alice', 'bob'] } }, '@o/team')).toBe('rule "factory: protect main": one other person must approve each pull request, and where a file has a code owner the approval must be theirs; new commits need a new approval; no force push or deletion (2 people can write). A deploy adds a commit, so approve again before you merge');
+    expect(await what({ teams: { 'o/team': ['alice', 'bob'] } }, '@o/team')).toBe('rule "zforge: protect main": one other person must approve each pull request, and where a file has a code owner the approval must be theirs; new commits need a new approval; no force push or deletion (2 people can write). A deploy adds a commit, so approve again before you merge');
   });
 });

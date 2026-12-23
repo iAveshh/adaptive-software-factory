@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
-import { factoryConfigSchema, type FactoryConfig } from './schema.js';
+import { zforgeConfigSchema, type ZforgeConfig } from './schema.js';
 
 export class ConfigError extends Error {
   constructor(message: string) {
@@ -9,7 +9,7 @@ export class ConfigError extends Error {
   }
 }
 
-export function loadConfig(path: string): FactoryConfig {
+export function loadConfig(path: string): ZforgeConfig {
   let raw: string;
   try {
     raw = readFileSync(path, 'utf8');
@@ -19,15 +19,15 @@ export function loadConfig(path: string): FactoryConfig {
   return parseConfig(raw, path);
 }
 
-/** Parses and validates factory.yaml text; `label` names its source (a path) in error messages. */
-export function parseConfig(raw: string, label: string): FactoryConfig {
+/** Parses and validates zforge.yaml text; `label` names its source (a path) in error messages. */
+export function parseConfig(raw: string, label: string): ZforgeConfig {
   let data: unknown;
   try {
     data = parse(raw);
   } catch (e) {
     throw new ConfigError(`Invalid YAML in ${label}: ${(e as Error).message}`);
   }
-  const result = factoryConfigSchema.safeParse(data);
+  const result = zforgeConfigSchema.safeParse(data);
   if (!result.success) {
     const lines = result.error.issues.map(
       (i) => `  - ${i.path.join('.') || '(root)'}: ${i.message}`,

@@ -1,4 +1,4 @@
-// `factory update --open-changes`: merge the default branch into each open factory change whose workflow or factory
+// `zforge update --open-changes`: merge the default branch into each open zforge change whose workflow or zforge
 // files are behind it, with the member's own login. The job token may not push a merge that brings workflow files.
 import { askTerminal } from './ask.js';
 import { parseArgs } from 'node:util';
@@ -11,7 +11,7 @@ import { findProject, ProjectError, validRepo, WrongUse, type Project } from './
 import { needWorkflowScope, WORKFLOW_ADVICE } from './propose.js';
 import { say } from './rewrite.js';
 import { VERSION } from './release.js';
-import { factoryRuns, type UpdateDeps } from './update.js';
+import { zforgeRuns, type UpdateDeps } from './update.js';
 
 const LIMIT = "GitHub's rate limit is reached";
 
@@ -41,20 +41,20 @@ async function updateBranch(p: Project, c: OpenPull, run: FullRunner): Promise<{
   return { said: `not updated, ${message === '' ? 'GitHub did not answer' : `GitHub says: ${plain(message.slice(0, 200))}`}`, failed: true };
 }
 
-/** The factory version on the default branch; undefined when it cannot be read. */
+/** zforge version on the default branch; undefined when it cannot be read. */
 async function projectVersion(p: Project, gh: GhCliClient): Promise<string | undefined> {
   const text = await gh.jsonFile(MANIFEST, p.sha).catch(() => undefined);
-  return text === undefined ? undefined : manifestOf(JSON.stringify(text))?.factoryVersion;
+  return text === undefined ? undefined : manifestOf(JSON.stringify(text))?.zforgeVersion;
 }
 
 /** Before the update is merged there is nothing newer to bring into the changes: what to do with each open update. */
 async function openUpdates(p: Project, gh: GhCliClient, own: OpenPull[], again: string): Promise<void> {
   const project = await projectVersion(p, gh);
   for (const x of own) {
-    const version = x.branch.slice('factory-update/'.length);
+    const version = x.branch.slice('zforge-update/'.length);
     const old = project !== undefined && VERSION.test(version) && compareVersions(version, project) <= 0;
     const close = `close it with \`gh pr close ${x.number} --repo ${p.repo}\``;
-    const todo = old ? `, and is not newer than the project's factory ${project}: ${close}` : `: merge it first, or ${close}`;
+    const todo = old ? `, and is not newer than the project's zforge ${project}: ${close}` : `: merge it first, or ${close}`;
     process.stderr.write(`pull request #${x.number} (${plain(x.branch)}) of ${p.repo} is still open${todo}\n`);
   }
   process.stderr.write(`Then run \`${again}\` again.\n`);
@@ -66,10 +66,10 @@ const named = (c: OpenPull): string => `#${c.number} (${plain(c.branch)})`;
 function sayApart(base: string, elsewhere: OpenPull[], deployed: OpenPull[], edited: OpenPull[]): void {
   if (elsewhere.length > 0) say(`Left out, because their pull request does not go into ${base}: ${elsewhere.map((c) => `#${c.number} (${plain(c.branch)}, into ${plain(c.base)})`).join(', ')}`);
   if (deployed.length > 0) say(`Already deployed, so left out: merge these, do not update them (a change deploys once, so code merged into them would not be deployed): ${deployed.map(named).join(', ')}`);
-  if (edited.length > 0) say(`Changed the workflow or factory files on its own branch, which stops the factory and no update repairs: on each of these branches, revert its own changes to .github/workflows and .factory, then comment /factory: ${edited.map(named).join(', ')}`);
+  if (edited.length > 0) say(`Changed the workflow or zforge files on its own branch, which stops zforge and no update repairs: on each of these branches, revert its own changes to .github/workflows and .zforge, then comment /zforge: ${edited.map(named).join(', ')}`);
 }
 
-/** `factory update --open-changes`; undefined for wrong use. */
+/** `zforge update --open-changes`; undefined for wrong use. */
 export async function updateOpenChanges(argv: string[], cwd: string, run: FullRunner, deps: Pick<UpdateDeps, 'ask'> = {}): Promise<number | undefined> {
   let v: { 'open-changes'?: boolean; yes?: boolean; repo?: string };
   try {
@@ -81,24 +81,24 @@ export async function updateOpenChanges(argv: string[], cwd: string, run: FullRu
   const p = await findProject({ cwd, run, ...(v.repo === undefined ? {} : { repo: v.repo }) });
   await needWorkflowScope(run);
   const gh = new GhCliClient(run, p.repo);
-  const again = `factory update --open-changes${v.repo === undefined ? '' : ` --repo ${p.repo}`}`;
+  const again = `zforge update --open-changes${v.repo === undefined ? '' : ` --repo ${p.repo}`}`;
   const unread = (e: unknown): never => {
     if (e instanceof RateLimited || isRateLimit((e as Error).message)) throw new ProjectError(`${LIMIT}, so nothing was changed: wait a while, then run \`${again}\` again`);
-    throw new ProjectError(`could not read the open factory changes of ${p.repo}: run this again`);
+    throw new ProjectError(`could not read the open zforge changes of ${p.repo}: run this again`);
   };
 
   const pulls = await gh.openPullRequests().catch(unread);
-  const updates = pulls.filter((x) => x.here && x.branch.startsWith('factory-update/'));
+  const updates = pulls.filter((x) => x.here && x.branch.startsWith('zforge-update/'));
   if (updates.length > 0) {
     await openUpdates(p, gh, updates, again);
     return 1;
   }
 
-  const own = pulls.filter((x) => x.here && x.branch.startsWith('factory/'));
+  const own = pulls.filter((x) => x.here && x.branch.startsWith('zforge/'));
   const base = plain(p.defaultBranch);
-  if (own.length > 0) say(`${p.repo}: looking at ${own.length} open factory change${own.length === 1 ? '' : 's'}`);
-  // The same list as `factory check` names, without its limit of 50.
-  const changes = await gh.openFactoryChanges(p.defaultBranch, Infinity, own).catch(unread);
+  if (own.length > 0) say(`${p.repo}: looking at ${own.length} open zforge change${own.length === 1 ? '' : 's'}`);
+  // The same list as `zforge check` names, without its limit of 50.
+  const changes = await gh.openZforgeChanges(p.defaultBranch, Infinity, own).catch(unread);
   const behind = changes.filter((c) => c.behind && !c.deployed);
   sayApart(base, changes.filter((c) => c.base !== p.defaultBranch), changes.filter((c) => c.deployed), changes.filter((c) => c.edited && !c.deployed));
   if (behind.length === 0) {
@@ -106,12 +106,12 @@ export async function updateOpenChanges(argv: string[], cwd: string, run: FullRu
     return 0;
   }
   const one = behind.length === 1;
-  say(`${p.repo}: ${behind.length} open change${one ? ' is' : 's are'} behind the workflow or factory files of ${base}:`);
+  say(`${p.repo}: ${behind.length} open change${one ? ' is' : 's are'} behind the workflow or zforge files of ${base}:`);
   for (const c of behind) say(`  #${c.number}  ${plain(c.branch)}`);
-  say(`\nUpdating merges ${base} into each of these branches, with your GitHub login. Each update starts a factory run.`);
-  say("A change that was already verified runs its tests and verification again, and the AI review when it is on (more agent runs). A change that is run locally needs its member's own `factory run` for that.");
+  say(`\nUpdating merges ${base} into each of these branches, with your GitHub login. Each update starts a zforge run.`);
+  say("A change that was already verified runs its tests and verification again, and the AI review when it is on (more agent runs). A change that is run locally needs its member's own `zforge run` for that.");
   say('Its review and deploy approvals must be given again; spec and plan approvals stay.\n');
-  const runs = await factoryRuns(p, run);
+  const runs = await zforgeRuns(p, run);
   if (runs !== undefined) process.stderr.write(`warning: ${runs}: which change a run belongs to cannot be told for sure, a new run waits for the one before it of the same change, and an update can disturb a run of its change that is going\n`);
   if (v.yes !== true) {
     const yes = await (deps.ask ?? askTerminal)(`Update ${one ? 'this branch' : `these ${behind.length} branches`}? [y/N] `);
