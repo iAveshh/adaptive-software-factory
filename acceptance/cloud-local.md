@@ -83,6 +83,6 @@ Also seen on PR 150 (2026-12-23):
 Also seen on PR 158 (2026-12-23), the faults of PR 150 after factory PR 49:
 
 - **An empty commit during a fix round no longer loses the fix.** c4a02fd was pushed at 13:33:24, 27 seconds after the claim. The builder's own push was refused (fetch first), and the run then logged "an empty commit was pushed during the fix run; the fix was put on top of it": 1b61987 has c4a02fd as its parent.
-- **A builder comment stays wrong after that.** At 13:34:30 the builder wrote on the pull request "made and tested, but NOT pushed" and that the fix is only in its local commit. The factory pushed the fix about 9 seconds later, and no comment says so. Not fixed yet.
+- **A builder comment stays wrong after that.** At 13:34:30 the builder wrote on the pull request "made and tested, but NOT pushed" and that the fix is only in its local commit. The factory pushed the fix about 9 seconds later, and no comment says so. Fixed after this run: the factory now comments that an earlier "not pushed" comment is out of date (offline test only).
 - The reviewer's browser install took 20 and 21 seconds in the two runs that were looked at; the time limit and the second try were not needed, so they are not seen.
 - PR 158 and issue 157 were closed unmerged; no deploy label was added and nothing was deployed. The branch `factory/issue-157` is still there.

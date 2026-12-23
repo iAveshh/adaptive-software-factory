@@ -985,7 +985,7 @@ const trustedFormat = (net: boolean): string => {
  * After a fix run: the builder's commits that are not on factory/<id> (its push is refused when someone pushed while it
  * ran). When everything pushed since they were made changed no file (empty commits), they go on top of it: same trees,
  * messages and authors, an ordinary fast-forward push with a lease, never a forced one, before the persist reads the
- * branch (so its trailer checks cover them). Otherwise, or after a failed run ($1 = 1), they are not kept: FIX_LOST=1 and
+ * branch (so its trailer checks cover them), and a comment says so (the builder may have written that it is not pushed). Otherwise, or after a failed run ($1 = 1), they are not kept: FIX_LOST=1 and
  * a comment say so, and no later message claims that the run changed no code.
  */
 export const KEEP_UNPUSHED = `FIX_LOST=""
@@ -1014,6 +1014,8 @@ keep_unpushed() {
       && fgit diff --quiet "$tip" "$new" -- "\${PROTECTED[@]}" factory-work \\
       && fgit push -q --force-with-lease="refs/heads/factory/$ID:$tip" "$ORIGIN_URL" "$new:refs/heads/factory/$ID"; then
       echo "::notice::an empty commit was pushed during the fix run; the fix was put on top of it"
+      # post_why, not comment: this is no reason for a stop, so a later failure still gets its own comment.
+      post_why "Factory: a commit that changed no file was pushed during the fix run, and the factory put the fix on top of it. The fix is on factory/$ID: an earlier comment here that says it was not pushed is out of date." || echo "::warning::could not post the comment"
       return 0
     fi
   fi
