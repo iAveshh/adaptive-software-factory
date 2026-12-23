@@ -12,7 +12,7 @@ import type { FactoryConfig } from '../config/schema.js';
 import { GhCliClient, type OpenPull } from '../github/client.js';
 import { installFactory, type InstallResult } from '../install/install.js';
 import { parse as parseYaml } from 'yaml';
-import { CLI_PATH, INSTALL, MANIFEST, manifestOf, ownCli, WORKFLOW } from './check.js';
+import { CLI_PATH, MANIFEST, manifestOf, ownCli, WORKFLOW } from './check.js';
 import { api, ProjectError, trustedFile, WrongUse, type Project } from './project.js';
 import { git, signIn, type Clone } from './propose.js';
 
@@ -36,7 +36,7 @@ export async function installedFactory(p: Project, run: FullRunner): Promise<{ y
   if (yaml !== undefined && manifest !== undefined) return { yaml, manifest };
   const root = await api(`repos/${p.repo}/git/trees/${p.sha}`, p.repo, run) as { tree?: { path?: unknown }[] } | undefined;
   if (text === undefined && root?.tree?.some((e) => e.path === '.factory') !== true && await read(WORKFLOW) === undefined) {
-    throw new ProjectError(`factory is not installed here: ${p.repo} has no factory on ${p.defaultBranch}; ${INSTALL}`);
+    throw new ProjectError(`factory is not installed here: ${p.repo} has no factory on ${p.defaultBranch}; run \`factory setup\``);
   }
   const lost = manifest === undefined ? MANIFEST : 'factory.yaml';
   const link = lost === 'factory.yaml' ? ' (a link is not followed)' : '';

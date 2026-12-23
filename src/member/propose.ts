@@ -87,11 +87,11 @@ async function identity(p: Project, run: FullRunner): Promise<{ config: string[]
 }
 
 /**
- * One commit of every change in the clone, one push, one pull request; its address. Never a force push.
- * `note` is the text of the commit. GitHub reads a commit's text as it is (`Fixes #1`, `[skip ci]`), so it holds only
- * words of this program: no release note, no value and not the pull request's body.
+ * One commit of every change in the clone. `note` is the text of the commit. GitHub reads a commit's text as it is
+ * (`Fixes #1`, `[skip ci]`), so it holds only words of this program: no release note, no value and not the pull
+ * request's body.
  */
-export async function propose(p: Project, c: Clone, o: { branch: string; title: string; note: string; body: string; files: string[] }, run: FullRunner): Promise<string> {
+export async function commit(p: Project, c: Clone, o: { title: string; note: string; files: string[] }, run: FullRunner): Promise<void> {
   const added = await git(run, c.dir, ['add', '-f', '--', ...o.files]);
   if (added.exitCode !== 0) throw new ProjectError(`could not add the files: ${lastLine(added.stderr)}`);
   const who = await identity(p, run);
@@ -99,7 +99,11 @@ export async function propose(p: Project, c: Clone, o: { branch: string; title: 
   if (made.exitCode !== 0) throw new ProjectError(`could not commit, so nothing was pushed: ${lastLine(made.stderr)}`);
   const held = (await git(run, c.dir, ['diff-tree', '-r', '-z', '--name-only', '--no-commit-id', c.sha, 'HEAD'])).stdout.split('\0').filter((f) => f !== '');
   if (JSON.stringify(held.sort()) !== JSON.stringify([...o.files].sort())) throw new ProjectError('the commit does not hold exactly the files that were written, so nothing was pushed');
+}
 
+/** The commit, one push, one pull request; its address. Never a force push. */
+export async function propose(p: Project, c: Clone, o: { branch: string; title: string; note: string; body: string; files: string[]; again?: string; pushed?: () => void }, run: FullRunner): Promise<string> {
+  await commit(p, c, o, run);
   const pushed = await git(run, c.dir, [...signIn(), 'push', '--porcelain', 'origin', `HEAD:refs/heads/${o.branch}`]);
   const open = `gh pr create --repo ${p.repo} --base ${shellArg(p.defaultBranch)} --head ${o.branch} --fill`;
   if (pushed.exitCode !== 0) {
@@ -111,7 +115,12 @@ export async function propose(p: Project, c: Clone, o: { branch: string; title: 
     if (/^\[rejected\]/.test(reason)) throw new ProjectError(`the branch ${o.branch} is already on GitHub with other commits: open its pull request with \`${open}\`, or delete the branch and run this again`);
     throw new ProjectError(`could not push to ${p.repo}: ${reason}`);
   }
+  o.pushed?.();
+  return openRequest(p, o, run);
+}
 
+/** The pull request of a branch that is on GitHub. `again`: how to open it when this fails, else the gh command. */
+export async function openRequest(p: Project, o: { branch: string; title: string; body: string; again?: string }, run: FullRunner): Promise<string> {
   const r = await run('gh', ['api', `repos/${p.repo}/pulls`, '-f', `title=${o.title}`, '-f', `head=${o.branch}`, '-f', `base=${p.defaultBranch}`, '-f', `body=${o.body}`]);
   type Answer = { html_url?: unknown; message?: unknown } | null;
   let answer = null as Answer;
@@ -122,5 +131,6 @@ export async function propose(p: Project, c: Clone, o: { branch: string; title: 
   }
   if (r.exitCode === 0 && typeof answer?.html_url === 'string') return plain(answer.html_url);
   const why = typeof answer?.message === 'string' ? ` (${answer.message.slice(0, 200)})` : '';
-  throw new ProjectError(`the branch ${o.branch} is on GitHub, but the pull request was not opened${why}: open it with \`${open}\``);
+  const open = `open it with \`gh pr create --repo ${p.repo} --base ${shellArg(p.defaultBranch)} --head ${o.branch} --fill\``;
+  throw new ProjectError(`the branch ${o.branch} is on GitHub, but the pull request was not opened${why}: ${o.again ?? open}`);
 }

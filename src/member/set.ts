@@ -13,7 +13,7 @@ import { compareVersions, getAdapter } from '../harness/index.js';
 import { localRunModel, runModel } from '../review/level.js';
 import type { Setting } from '../settings/catalog.js';
 import { SETTINGS } from '../settings/catalog.js';
-import { catalogEntry, EditError, getSetting, readValue, segmentsOf, setSetting, unsetSetting, type Segment } from '../settings/edit.js';
+import { catalogEntry, EditError, getSetting, listOfStrings, readValue, segmentsOf, setSetting, unsetSetting, type Segment } from '../settings/edit.js';
 import { FACTORY_VERSION } from '../version.js';
 import { FIRST_WITH_COMMANDS, ownCli, ownCliHash } from './check.js';
 import { findProject, ProjectError, validRepo, WrongUse, type Project } from './project.js';
@@ -69,10 +69,41 @@ function distance(a: string, b: string): number {
   return row[b.length]!;
 }
 
+/** The names that are closest, by the whole name or by its last part (`tests` to `stack.testCommand`). */
 const nearest = (name: string): string => {
-  const [a, b, c] = NAMES.map((n) => [distance(name.toLowerCase(), n.toLowerCase()), n] as const).sort((x, y) => x[0] - y[0]).map((x) => x[1]);
+  const typed = name.toLowerCase();
+  const stem = typed.replace(/s$/, '');
+  const scored = NAMES.map((n) => {
+    const whole = distance(typed, n.toLowerCase());
+    const last = n.toLowerCase().split('.').at(-1)!.replace(/\[0\]$/, '');
+    // One more than a match of the whole name, so that `modle` stays `model` and is not `network.mode`.
+    const part = stem.length >= 3 && last.startsWith(stem) ? 1 : distance(typed, last) + 1;
+    return { n, score: Math.min(whole, part), byPart: whole > part };
+  });
+  const [a, b, c] = scored.sort((x, y) => x.score - y.score || Number(x.byPart) - Number(y.byPart)).map((x) => x.n);
   return `${a}, ${b} or ${c}`;
 };
+
+/** One value of a list as a person types it: no list, no quotes, nothing that separates two. */
+const ONE = /^(?![-[{"'])(?:[^\s,{}[\]]|\{[^\s{}]*\})+$/;
+
+/** How to type several values, in a way that can be copied for this shell. */
+function takesList(name: string, values: string[]): WrongUse {
+  const windows = process.platform === 'win32';
+  const quoted = (v: string): string => (/^[A-Za-z0-9_][\w./@-]*$/.test(v) ? v : windows ? `'${v.replaceAll("'", "''")}'` : JSON.stringify(v));
+  const list = `[${values.map(quoted).join(', ')}]`;
+  return new WrongUse(`${name} takes a list: factory settings set ${shellArg(name)} ${windows ? `"${list}"` : shellArg(list)}`);
+}
+
+/** As `readValue`; for a list, one plain word is a list with that entry. */
+function valueFor(name: string, typed: string): unknown {
+  if (!listOfStrings(name)) return readValue(name, typed);
+  if (ONE.test(typed) && typed !== 'null' && typed !== '~') return [typed];
+  const parts = typed.split(/[\s,]+/).filter((p) => p !== '');
+  if (parts.length > 1 && parts.every((p) => ONE.test(p))) throw takesList(name, parts);
+  const value = readValue(name, typed);
+  return typeof value === 'string' ? [value] : value;
+}
 
 interface Args { repo?: string; replace: string[]; dryRun: boolean; words: Word[] }
 
@@ -135,15 +166,22 @@ function parseArgs(argv: string[], unset: boolean): Args {
 /** The changes, by what this version knows of names and values. */
 function changesOf(words: Word[], unset: boolean): Change[] {
   const changes: Change[] = [];
-  for (const { name, typed } of words) {
+  for (const [i, { name, typed }] of words.entries()) {
     const entry = catalogEntry(name);
+    const last = changes.at(-1);
+    // `reviewers alice bob`: the values after the first one read as names.
+    if (entry === undefined && last?.typed !== undefined && listOfStrings(last.name) && ONE.test(last.typed)) {
+      const rest = words.slice(i).flatMap((w) => (w.typed === undefined ? [w.name] : [w.name, w.typed]));
+      if (rest.every((v) => ONE.test(v))) throw takesList(last.name, [last.typed, ...rest]);
+    }
     if (entry === undefined) throw new WrongUse(`there is no setting \`${shownProblem(name.slice(0, 100))}\`; did you mean ${nearest(name.slice(0, 100))}?`);
     if (changes.some((c) => c.name === name)) throw new WrongUse(`name ${name} once`);
     if (!unset && typed === undefined) throw new WrongUse(`${name} has no value: ${SET_USAGE}`);
     let value: unknown;
     try {
-      value = typed === undefined ? undefined : readValue(name, typed);
+      value = typed === undefined ? undefined : valueFor(name, typed);
     } catch (e) {
+      if (e instanceof WrongUse) throw e;
       throw new WrongUse((e as Error).message);
     }
     // As the setting's own type reads it.
@@ -317,6 +355,9 @@ const valueOf = (data: unknown, name: string, max = MAX_SHOWN): string => {
   return v === undefined ? 'not set' : shownWritten(v, max);
 };
 
+const LOWERS = 'This can lower a protection:';
+const unsafeOf = (pl: Plan): Change[] => pl.changes.filter((c) => c.entry.safe !== true);
+
 /** The text of the pull request: names, values and warnings are cut further until GitHub takes it. */
 function body(pl: Plan, files: string[], warnings: string[], open: number | undefined): string {
   for (let max = MAX_SHOWN; max >= 100; max = Math.floor(max / 2)) {
@@ -328,8 +369,8 @@ function body(pl: Plan, files: string[], warnings: string[], open: number | unde
 
 function bodyOf(pl: Plan, files: string[], warnings: string[], open: number | undefined, max: number): string {
   const named = (c: Change): string => code(cut(plain(c.name), max));
-  const unsafe = pl.changes.filter((c) => c.entry.safe !== true);
-  const lines = unsafe.length === 0 ? [] : [`**This can lower a protection:** ${unsafe.map(named).join(', ')}`, ''];
+  const unsafe = unsafeOf(pl);
+  const lines = unsafe.length === 0 ? [] : [`**${LOWERS}** ${unsafe.map(named).join(', ')}`, ''];
   if (pl.reach.length > 0) lines.push(`**${sentence(pl.reach)}**`, '');
   lines.push(`\`factory settings ${pl.changes[0]!.typed === undefined ? 'unset' : 'set'}\` changes \`factory.yaml\`.`, '');
   for (const c of pl.changes) {
@@ -406,6 +447,7 @@ export async function changeSettings(argv: string[], unset: boolean, d: Deps, no
       const files = [...new Set(['factory.yaml', ...rendered.files])];
       const warnings = [...pl.warnings, ...rendered.warnings];
       for (const x of pl.changes) say(`${plain(x.name)}: ${valueOf(pl.before, x.name)} -> ${valueOf(pl.after, x.name)}`);
+      if (unsafeOf(pl).length > 0) say(`${LOWERS} ${unsafeOf(pl).map((c) => plain(c.name)).join(', ')}`);
       if (pl.reach.length > 0) say(sentence(pl.reach));
       for (const w of warnings) process.stderr.write(`warning: ${shownProblem(w)}\n`);
       if (a.dryRun) {

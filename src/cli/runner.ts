@@ -86,6 +86,21 @@ export const fullRunner: FullRunner = (cmd, args, env) =>
     });
   });
 
+/** Runs a program on the member's own terminal; its exit code (1 on spawn failure). */
+export type OnTerminal = (file: string, args: string[], env: Record<string, string | undefined>) => Promise<number>;
+
+export const onTerminal: OnTerminal = (file, args, env) =>
+  new Promise((resolve) => {
+    try {
+      // A variable that is undefined is left out.
+      const child = spawn(toolPath(file), args, { stdio: 'inherit', shell: false, env: { ...process.env, ...env } });
+      child.on('error', () => resolve(1));
+      child.on('close', (code) => resolve(code ?? 1));
+    } catch {
+      resolve(1);
+    }
+  });
+
 export const spawnRunner: CommandRunner = async (cmd, args) => {
   const { stdout, exitCode } = await fullRunner(cmd, args);
   return { stdout, exitCode };

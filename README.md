@@ -1,10 +1,50 @@
 # Adaptive Software Factory
 
-A delivery pipeline you install into a GitHub repository. You write a ticket; an AI coding agent writes the spec, the plan, the code and the review inside GitHub Actions; people approve the steps that matter; the workflow tests and deploys.
+You write a ticket in your GitHub repository, and an AI coding agent writes the spec (what will be built), the plan (how) and the code, and checks them. You approve the steps that matter, and you merge the result.
 
-It fits each project through one file, `factory.yaml`: which agent runs, how it signs in, what the test and deploy commands are, which paths are risky and who must approve.
+## Set it up
 
-**Contents:** [Status](#status) · [How it works](#how-it-works) · [Quick start](#quick-start) · [Configuration](#configuration) · [Daily use](#daily-use) · [Cases it handles](#cases-it-handles) · [What it does not do](#what-it-does-not-do) · [Security](#security-model-and-limits) · [Troubleshooting](#troubleshooting) · [Development](#development)
+You need:
+
+- a project in a GitHub repository that you can write to, with GitHub Actions (for the GitHub settings you must be its admin, or ask one);
+- [Node 22](https://nodejs.org) or later, git, and the [GitHub CLI](https://cli.github.com), signed in: `gh auth login`, then `gh auth refresh -s workflow`;
+- an Anthropic API key or a Claude subscription, to pay for the agent.
+
+**1. Install the factory** on your computer, once. No release exists yet, so build it from this repository:
+
+```bash
+git clone https://github.com/iAveshh/adaptive-software-factory
+cd adaptive-software-factory
+npm ci
+npm run bundle
+npm install -g .
+```
+
+This gives the `factory` command. It runs from that folder, so keep the folder. If your computer does not allow a global install, leave out the last line and write `node <factory folder>/dist/factory-member.mjs` where this page says `factory`. Once there is a release, `npm install -g https://github.com/iAveshh/adaptive-software-factory/releases/download/v<version>/factory-<version>.tgz` does the same without a copy of the repository.
+
+**2. Set up your project.** In a clone of it:
+
+```bash
+factory setup
+```
+
+It reads your project, asks a few questions with a suggested answer each, lists the GitHub settings it would add, asks before it adds them, and opens one pull request. It never edits or deletes a setting that is there, and your checkout is not changed.
+
+**3. Merge that pull request**, then run `factory setup` again. It lists what is still missing, such as the rule that protects your main branch, and asks again before it adds it.
+
+**4. Open your first ticket.** That second run ends with the address of a new issue: give it the label `factory`. The factory opens a pull request with its spec; read it and add the label it asks for.
+
+**Later:**
+
+```bash
+factory check                          # what is missing or wrong, and the fix
+factory settings                       # the settings; change one: factory settings set <name> <value>
+factory update                         # move to a newer factory version, with a pull request
+```
+
+How it fits your project: one file, `factory.yaml`, says which agent runs, how it signs in, what the test and deploy commands are, which paths are risky and who must approve.
+
+**Contents:** [Set it up](#set-it-up) · [Status](#status) · [How it works](#how-it-works) · [Set up by hand](#set-up-by-hand) · [Configuration](#configuration) · [Daily use](#daily-use) · [Cases it handles](#cases-it-handles) · [What it does not do](#what-it-does-not-do) · [Security](#security-model-and-limits) · [Troubleshooting](#troubleshooting) · [Development](#development)
 
 ## Status
 
@@ -15,7 +55,7 @@ Early. Read this before relying on it.
 - **Sign-ins tried for real:** `anthropic-key` with Claude Code; `claude-licence` (spec stage only) and `openrouter-key` (that run stopped part-way when the credit ran out) with Claude Code. No other sign-in, and nothing on Copilot, has run against a real provider.
 - **OpenCode is no longer supported** (removed 2026-12-16; see [`docs/decisions.md`](docs/decisions.md)). Use Claude Code or Copilot.
 - **Everything else is tested against stand-ins** for GitHub and the agent tools. That proves the factory behaves as designed, not that real tools behave as assumed.
-- **Not yet exercised for real:** Copilot and the weekly `health` job (GitHub started no scheduled run). The rewind of a protected-file change has been seen once, with an outside push standing in for the agent.
+- **Not yet exercised for real:** `factory setup` (rows FS1 to FS5 in [`acceptance/front-door.md`](acceptance/front-door.md)), Copilot and the weekly `health` job (GitHub started no scheduled run). The rewind of a protected-file change has been seen once, with an outside push standing in for the agent.
 
 Details: [`docs/status.md`](docs/status.md) and [`acceptance/phase1-results.md`](acceptance/phase1-results.md).
 
@@ -65,7 +105,9 @@ Every change gets a tier from the paths it touches and its labels. The agent can
 | `AGENTS.md`, `CODEOWNERS` | a managed block is added; your own content is kept (`CODEOWNERS` only with `--owner`, in the file GitHub already reads: `.github/`, the root or `docs/`) |
 | `CLAUDE.md` (Claude Code) or `.github/copilot-instructions.md` (Copilot) | one line pointing at `AGENTS.md` is added; your own content is kept |
 
-## Quick start
+## Set up by hand
+
+The same result as `factory setup`, step by step.
 
 ### Requirements
 
@@ -85,14 +127,7 @@ npm install -g https://github.com/iAveshh/adaptive-software-factory/releases/dow
 
 It gives the `factory` command: write `factory` where the steps below write `node dist/factory.mjs`. How to check the download: [`docs/onboarding.md`](docs/onboarding.md#from-a-release).
 
-Once the factory is in your project, these commands look after it, in your clone:
-
-```bash
-factory check                          # what is missing or wrong, and the fix
-factory settings set <name> <value>    # change a setting, with a pull request
-factory update                         # move to a newer factory version, with a pull request
-factory update --open-changes          # after that merge: bring the open changes up to date
-```
+After the merge of a `factory update`, run `factory update --open-changes` to bring the open changes up to date.
 
 If you have the 1.1.0 package: it has no `settings set` and no `update`. Run `npm install -g` with the address of 1.2.0 or later once.
 
@@ -103,7 +138,7 @@ npm ci
 npm run bundle
 ```
 
-`node dist/factory.mjs` has no `check`, `settings set` or `update`: without the installed package, run them as `node <factory folder>/dist/factory-member.mjs <command>` in your project.
+`node dist/factory.mjs` has no `setup`, `check`, `settings set` or `update`: without the installed package, run them as `node <factory folder>/dist/factory-member.mjs <command>` in your project.
 
 ### 2. Install it into your project
 

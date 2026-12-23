@@ -126,7 +126,7 @@ jobs:
           printf '%s\n' "$second"
           if grep -q '^skipped ' <<< "$second"; then echo "a second install skipped a file" >&2; exit 1; fi
       - name: editing factory.yaml
-        run: npx vitest run test/settings-edit.test.ts
+        run: npx vitest run test/settings-edit.test.ts test/risk.test.ts
       - name: a git.exe and a gh.exe inside the repository never run
         run: |
           repo="$RUNNER_TEMP/planted"

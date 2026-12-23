@@ -1,5 +1,19 @@
 # Onboarding a client
 
+## With one command
+
+In a clone of the project, with `gh` signed in (with the `workflow` permission: `gh auth refresh -s workflow`):
+
+```
+factory setup          # questions, the GitHub settings, one pull request
+# merge the pull request
+factory setup          # what is still missing, such as the branch rule
+```
+
+`factory setup` asks for the project's commands, who runs the agents, the deploy command, the risky folders and the reviewers. It lists the GitHub changes and asks before it makes them, and it only adds: a label, environment, rule or secret that is there is left as it is. A secret's value goes from your terminal to `gh`; the factory never sees it. A login that is not an admin gets the list for an admin, who runs `factory setup` after the merge. All its flags: [`docs/cli.md`](cli.md#factory-setup-the-members-program-only). No release of the `factory` command exists yet: see [From this repository](#from-this-repository) and run `node <factory folder>/dist/factory-member.mjs setup`, after `npm run bundle`.
+
+The rest of this page is the way by hand, and what `factory setup` does not ask about (another sign-in, Copilot, Jira, your CI, outside services).
+
 Consultant-side procedure. `factory install` runs against a checkout of the client repo; the generated workflow never calls it.
 
 The way in is the release package, which gives the `factory` command ([From a release](#from-a-release)). It is available from the first release, and none exists yet. Until then, run it from a checkout of this repository ([From this repository](#from-this-repository)).

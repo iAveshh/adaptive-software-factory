@@ -925,8 +925,8 @@ describe('factory settings set in a project of another factory', () => {
   });
 
   it('gets the release of a newer project', async () => {
-    const s = scene(as('1.3.0'));
-    refused(s, await factory(s, ['set', 'model', 'claude-sonnet-5-6']), 1, /^getting factory 1\.3\.0: .*\n.*\n$/);
+    const s = scene(as('1.4.0'));
+    refused(s, await factory(s, ['set', 'model', 'claude-sonnet-5-6']), 1, /^getting factory 1\.4\.0: .*\n.*\n$/);
     expect(s.calls()).toContain('attestation verify --help');
   });
 
@@ -935,6 +935,13 @@ describe('factory settings set in a project of another factory', () => {
     const r = await factory(s, ['set', 'model', 'claude-sonnet-5-6']);
     refused(s, r, 1, /is damaged or missing/);
     expect(r.err).not.toContain('factory install');
+  });
+
+  it('says `run factory setup` on a project without the factory', async () => {
+    const s = scene((d) => {
+      for (const path of ['.factory', 'factory.yaml', WF]) rmSync(join(d, path), { recursive: true });
+    });
+    refused(s, await factory(s, ['set', 'model', 'claude-sonnet-5-6']), 1, /^factory is not installed here: o\/r has no factory on main; run `factory setup`\n$/);
   });
 
   it('refuses a project without an install', async () => {
@@ -979,5 +986,42 @@ describe('factory settings set: attributes and secrets', () => {
     refused(s, r, 1, /looks like a secret/);
     expect(r.err).not.toContain('a1B2a1B2');
     expect(s.calls()).toBe('');
+  });
+});
+
+describe('factory settings set: what confused a newcomer', () => {
+  it('newcomer 8: a name is compared with the last part of the setting names too', async () => {
+    const s = scene();
+    refused(s, await factory(s, ['set', 'tests', 'x']), 2, /there is no setting `tests`; did you mean stack\.testCommand, /);
+  });
+
+  it('newcomer 8: one plain word for a list is a list with one entry', async () => {
+    const s = scene();
+    const r = await factory(s, ['set', 'reviewers', 'alice']);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain('-> ["alice"]');
+  });
+
+  it.each<[string[], string]>([
+    [['set', 'reviewers', 'alice', 'bob'], '[alice, bob]'],
+    [['set', 'reviewers', 'alice', 'bob', 'carol'], '[alice, bob, carol]'],
+    [['set', 'reviewers', 'alice,bob'], '[alice, bob]'],
+    [['set', 'reviewers', 'alice bob'], '[alice, bob]'],
+    [['set', 'tiers.rules[0].paths', 'src/** **/*.sql'], '["src/**", "**/*.sql"]'],
+  ])('newcomer 8: several values for a list are explained with an example to copy: %j', async (args, list) => {
+    const s = scene();
+    const r = await factory(s, args);
+    const example = process.platform === 'win32' ? `"${list.replaceAll('"', "'")}"` : `'${list}'`;
+    refused(s, r, 2, /takes a list/);
+    expect(r.err).toBe(`${args[1]!} takes a list: factory settings set ${args[1]!.includes('[') ? `'${args[1]!}'` : args[1]!} ${example}\n`);
+  });
+
+  it('newcomer 9: a change that can lower a protection says so on the terminal too', async () => {
+    const s = scene();
+    const r = await factory(s, ['set', 'stack.testCommand', 'pnpm test']);
+    expect(r.out).toContain('This can lower a protection: stack.testCommand\n');
+    expect(s.posted().body).toContain('**This can lower a protection:** `stack.testCommand`');
+    const t = scene();
+    expect((await factory(t, ['set', 'model', 'claude-sonnet-5-6'])).out).not.toContain('lower a protection');
   });
 });

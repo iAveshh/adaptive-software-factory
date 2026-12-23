@@ -1,5 +1,6 @@
 // `factory update --open-changes`: merge the default branch into each open factory change whose workflow or factory
 // files are behind it, with the member's own login. The job token may not push a merge that brings workflow files.
+import { askTerminal } from './ask.js';
 import { parseArgs } from 'node:util';
 import type { FullRunner } from '../cli/runner.js';
 import { plain } from '../cli/settings.js';
@@ -10,7 +11,7 @@ import { findProject, ProjectError, validRepo, WrongUse, type Project } from './
 import { needWorkflowScope, WORKFLOW_ADVICE } from './propose.js';
 import { say } from './rewrite.js';
 import { VERSION } from './release.js';
-import { askTerminal, factoryRuns, type UpdateDeps } from './update.js';
+import { factoryRuns, type UpdateDeps } from './update.js';
 
 const LIMIT = "GitHub's rate limit is reached";
 

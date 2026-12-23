@@ -30,8 +30,8 @@ const PASSWORDS: [RegExp, string][] = [
   [new RegExp(String.raw`([^\s:/@'"=]*):${REFERENCE}[^\s/'"]+@(?=[\w.[-])`, 'g'), '$1:***@'],
   // https://token@host
   [new RegExp(String.raw`(https?://)${REFERENCE}[^\s/:?#'"]+@(?=[\w.[-])`, 'g'), '$1***@'],
-  // -u user:password, --user user:password
-  [/((?:^|\s)(?:-u|--user)(?:\s+|=)?["']?[^\s:'"]+:)(?!\$)[^\s'"]+/g, '$1***'],
+  // -u user:password, --user user:password; not two numbers, which are docker's user and group.
+  [/((?:^|\s)(?:-u|--user)(?:\s+|=)?["']?(?!\d+:\d+["']?(?:\s|$))[^\s:'"]+:)(?!\$)[^\s'"]+/g, '$1***'],
   // token=, password=, secret=, *_KEY=
   [new RegExp(String.raw`((?:token|password|passwd|secret|key)[\w-]*=)${WRITTEN}`, 'gi'), '$1***'],
   // --token value, --password value, --secret value, --api-key value
@@ -46,7 +46,10 @@ const masked = (s: string): string => PASSWORDS.reduce((out, [re, to]) => out.re
 
 /** A problem of factory.yaml as printed: no control characters, no password written inside it. */
 export const shownProblem = (s: string): string => scrubSecrets(masked(plain(s)));
-export const deployPlaceholder = (cfg: FactoryConfig): boolean => /TODO: set the deploy command/.test(cfg.deploy.command);
+const scaffoldDeploy = (cfg: FactoryConfig): boolean => /TODO: set the deploy command/.test(cfg.deploy.command);
+/** The scaffold's command is still there and a gate deploys; without a deploy nothing runs it. */
+export const deployPlaceholder = (cfg: FactoryConfig): boolean =>
+  scaffoldDeploy(cfg) && Object.values(cfg.gates).some((g) => g.includes('deploy'));
 
 export const cut = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 3)}...` : s);
 
@@ -113,12 +116,20 @@ function byEntry(lines: string[]): string[] {
   return out;
 }
 
+/** The reviewed third-party entries are the installer's: one line says how many there are. */
+function counted(lines: string[]): string[] {
+  const own = (l: string): string | undefined => /^ {2}thirdParty\[(\d+)\]/.exec(l)?.[1];
+  const count = new Set(lines.map(own).filter((n) => n !== undefined)).size;
+  if (count === 0) return lines;
+  return [...lines.filter((l) => own(l) === undefined), `  thirdParty: ${count} ${count === 1 ? 'entry' : 'entries'} (--all shows them)`];
+}
+
 function settingLines(raw: unknown, all: boolean): string[] {
   const seen = new Set<string>();
   return SETTING_GROUPS.flatMap((group) => {
     // An empty list stands for several settings at once: show it once.
     const lines = SETTINGS.filter((s) => s.group === group).flatMap((s) => linesOf(raw, s, all)).filter((l) => !seen.has(l) && seen.add(l) !== undefined);
-    return lines.length === 0 ? [] : [group, ...byEntry(lines), ''];
+    return lines.length === 0 ? [] : [group, ...(all ? byEntry(lines) : counted(byEntry(lines))), ''];
   });
 }
 
@@ -128,6 +139,13 @@ type Status = 'ok' | 'missing' | 'could not check (needs admin access)';
 const UNCHECKED: Status = 'could not check (needs admin access)';
 
 export interface Need {
+  kind: 'secret' | 'label' | 'environment' | 'actions';
+  /** The secret's, label's or environment's name, as factory.yaml has it; '' for the Actions switch. */
+  name: string;
+  /** A secret of this environment. */
+  environment?: string;
+  /** The environment must have required reviewers. */
+  reviewed?: boolean;
   /** `secret NAME`, `label NAME`, ... */
   what: string;
   /** The command or page that provides it. */
@@ -136,7 +154,7 @@ export interface Need {
   /** The agent's own secret. */
   signIn?: true;
   /** Reads GitHub (--remote). `note` is added after the name. */
-  check: (gh: GhCliClient) => Promise<{ status: Status; note?: string }>;
+  check: (gh: GhCliClient) => Promise<{ status: Status; note?: string; how?: string }>;
 }
 
 const state = (s: 'ok' | 'missing' | 'unreadable'): Status => (s === 'unreadable' ? UNCHECKED : s);
@@ -162,6 +180,9 @@ export function needs(cfg: FactoryConfig, repo: string, organisation: boolean): 
   const secret = (name: string, env?: string, signIn?: true): void => {
     out.push({
       ...(signIn === undefined ? {} : { signIn }),
+      kind: 'secret',
+      name,
+      ...(env === undefined ? {} : { environment: cfg.deploy.environment }),
       what: `secret ${name}`,
       how: `gh secret set ${name}${env === undefined ? '' : ` --env ${shellArg(env)}`} --repo ${repo}`,
       check: (gh) => findSecret(gh, organisation, name, env === undefined ? undefined : cfg.deploy.environment),
@@ -169,10 +190,18 @@ export function needs(cfg: FactoryConfig, repo: string, organisation: boolean): 
   };
   const label = (name: string, optional?: true): void => {
     out.push({
+      kind: 'label',
+      name,
       what: `label ${name}`,
       how: `gh label create ${name} --repo ${repo}`,
       ...(optional === undefined ? {} : { optional }),
-      check: async (gh) => ({ status: state(await gh.labelState(name)) }),
+      check: async (gh) => {
+        const s = await gh.labelState(name);
+        if (s !== 'other-case') return { status: state(s) };
+        const at = `https://github.com/${repo}/labels`;
+        // Creating it would fail: GitHub takes it for the one that is there.
+        return { status: 'missing', note: ` (there is one in another case, which the factory does not accept: rename it at ${at})`, how: `rename it to ${name} at ${at}` };
+      },
     });
   };
 
@@ -194,6 +223,9 @@ export function needs(cfg: FactoryConfig, repo: string, organisation: boolean): 
   if (inGates('deploy')) {
     const reviewed = cfg.deploy.approval === 'environment';
     out.push({
+      kind: 'environment',
+      name: cfg.deploy.environment,
+      reviewed,
       what: `environment ${environment}`,
       how: `create it ${reviewed ? 'with required reviewers ' : ''}at https://github.com/${repo}/settings/environments`,
       // With the label approval GitHub creates the environment by itself on the first deploy.
@@ -207,6 +239,8 @@ export function needs(cfg: FactoryConfig, repo: string, organisation: boolean): 
   }
   if (hasCiAgent(cfg)) {
     out.push({
+      kind: 'actions',
+      name: '',
       what: '"Allow GitHub Actions to create and approve pull requests"',
       how: `turn it on at https://github.com/${repo}/settings/actions`,
       check: async (gh) => {
@@ -227,10 +261,10 @@ async function needLines(list: Need[], gh: GhCliClient | undefined): Promise<{ l
       lines.push(`  ${n.optional ? '(optional) ' : ''}${n.what}  ->  ${n.how}`);
       continue;
     }
-    const { status, note } = await n.check(gh);
+    const { status, note, how } = await n.check(gh);
     const optional = n.optional === true && status === 'missing' ? ' (optional)' : '';
     if (status === 'missing' && optional === '') failed = true;
-    lines.push(`  ${status}${optional}: ${n.what}${note ?? ''}${status === 'ok' ? '' : `  ->  ${n.how}`}`);
+    lines.push(`  ${status}${optional}: ${n.what}${note ?? ''}${status === 'ok' ? '' : `  ->  ${how ?? n.how}`}`);
   }
   return { lines, failed };
 }
@@ -273,7 +307,10 @@ export async function settingsCmd(argv: string[]): Promise<number> {
     problems = e.message.split('\n').slice(1).map((l) => l.replace(/^\s*-\s*/, ''));
   }
 
-  const out = [...settingLines(raw, v['all'] === true), 'Needs your attention', ...problems.map((p) => `  invalid: ${shownProblem(p)}`)];
+  // Without a deploy nothing runs the scaffold's command, so its TODO is not shown.
+  const unused = cfg !== undefined && scaffoldDeploy(cfg) && !deployPlaceholder(cfg);
+  const lines = settingLines(raw, v['all'] === true).map((l) => (unused && l.startsWith('  deploy.command: ') ? '  deploy.command: not used: no deploy' : l));
+  const out = [...lines, 'Needs your attention', ...problems.map((p) => `  invalid: ${shownProblem(p)}`)];
   let failed = problems.length > 0;
   if (cfg === undefined) {
     out.push('  Fix these first: the secrets, labels and repository settings are listed once factory.yaml is valid.');
@@ -287,8 +324,11 @@ export async function settingsCmd(argv: string[]): Promise<number> {
     } else {
       const r = await needLines(list, gh);
       failed ||= r.failed;
+      // `factory settings` of the member's program, which has `factory check` to look.
+      const member = gh === undefined && process.env['FACTORY_HANDED_MEMBER'] === '1';
+      if (member && r.lines.length > 0) out.push('  Not checked here, so these may be in place already; `factory check` looks on GitHub:');
       out.push(...r.lines);
-      if (gh === undefined) out.push('  To check these on GitHub: node .factory/factory.mjs settings --remote --repo ' + (given ?? '<owner>/<repo>'));
+      if (gh === undefined && !member) out.push('  To check these on GitHub: node .factory/factory.mjs settings --remote --repo ' + (given ?? '<owner>/<repo>'));
     }
   }
   process.stdout.write(`${out.join('\n')}\n`);
