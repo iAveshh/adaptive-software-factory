@@ -107,8 +107,7 @@ while True:
 `;
 
 /** Streams one message with these blocks, as the API does. */
-export function reply(res, id, model, blocks) {
-  const stop = blocks.some((b) => b.type === 'tool_use') ? 'tool_use' : 'end_turn';
+export function reply(res, id, model, blocks, stop = blocks.some((b) => b.type === 'tool_use') ? 'tool_use' : 'end_turn') {
   res.writeHead(200, { 'content-type': 'text/event-stream' });
   const send = (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
   send('message_start', { message: { id: id, type: 'message', role: 'assistant', model: model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } });
