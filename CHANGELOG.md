@@ -22,6 +22,7 @@ Each release has a section here. Read "Needs your attention" before you update a
 - `factory check` names `factory setup` for what it repairs: a project without the factory, and for an admin the missing labels, secrets, environment, Actions switch and branch rule.
 - For a label that is there in another case, `check` and `settings` say to rename it, not to create it.
 - `docker run -u 1000:1000` in a command is no longer hidden as if it held a password.
+- One answer of the AI reviewer is limited to 32,000 tokens, so an endless answer no longer holds a change for 20 minutes.
 - `factory settings set` takes one word for a setting with a list, explains how to give several values, and says on the terminal when a change can lower a protection. `factory settings` shows the third-party entries as one line (`--all` shows them).
 
 ### Needs your attention

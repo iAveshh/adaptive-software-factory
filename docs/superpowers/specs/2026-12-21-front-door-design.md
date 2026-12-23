@@ -180,7 +180,7 @@ Each batch is its own pull request, tests first, built by Sonnet 5.6 and reviewe
 1. **Foundation:** F1 to F4.
 2. **Releases and `check`:** F5, then `check`, which is useful at once on existing installs.
 3. **`update` and `settings set`,** which share the pull-request code.
-4. **`setup`.**
+4. **`setup`.** Merged, factory PR 43 (2026-12-23).
 5. **The assistant.** Built, not merged (plan `docs/superpowers/plans/2026-12-23-front-door-assistant.md`). No release of 1.4.0 before rows FA1, FA3, FA4 and FA5 in `acceptance/assistant.md` pass, or the owner accepts the gap in words.
 
 Before batch 3, a short test of the idea to keep the workflow in one shared place (a reusable workflow), so a project holds only a short file with a version. It must keep the secrets, the environment approval and the checks against the default branch working. If it does, it gets its own design; batches 1 and 2 do not depend on it.
