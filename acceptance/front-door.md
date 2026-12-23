@@ -12,14 +12,14 @@ Batch 1 (the foundation), plan `docs/superpowers/plans/2026-12-21-front-door-fou
 
 FD4's local run needs a computer where the member is signed in to Claude Code.
 
-Batch 2 (releases and `factory check`), plan `docs/superpowers/plans/2026-12-22-front-door-check-and-releases.md`, Task 4. **None of these rows has been run yet.** `factory check` was run read-only on the trial repository on 2026-12-22 with a limited login; that is not FC1 or FC2, and nobody compared it with the settings pages.
+Batch 2 (releases and `factory check`), plan `docs/superpowers/plans/2026-12-22-front-door-check-and-releases.md`, Task 4. `factory check` was run read-only on the trial repository on 2026-12-22 with a limited login; that is not FC1 or FC2, and nobody compared it with the settings pages.
 
 | Row | What | Passes when | Seen |
 |---|---|---|---|
 | FC1 | `factory check` on the trial repository, admin login | every line agrees with the GitHub settings pages | not run |
 | FC2 | The same with a login that is not admin | the admin facts are `unknown`, nothing is wrongly `ok` | not run |
 | FC3 | One label and the secret removed, then put back | both `missing`, exit 1, then `ok` | not run |
-| FC4 | On Windows (the owner's computer) | install and check work in PowerShell | not run |
+| FC4 | On Windows (the owner's computer) | install and check work in PowerShell | passed 2026-12-23 with the published 1.3.0: checksum, `gh attestation verify`, install and `check` with an admin login (Node 24.19, npm 11.17, gh 2.98) |
 | FC5 | The release check with a tag that does not match the version (in a scratch repository, because the tag rule keeps tags) | no release appears, and the log shows the version message, not another stop | not run |
 
 Batch 3 (`factory update` and `factory settings set`), plan `docs/superpowers/plans/2026-12-22-front-door-update-and-set.md`, Task 5.
@@ -28,7 +28,7 @@ Batch 3 (`factory update` and `factory settings set`), plan `docs/superpowers/pl
 |---|---|---|---|
 | FU1 | `settings set model <other>` and merge | the next CI run uses it (`cost.json`), no other file changed | passed 2026-12-23 with `agents[0].model`, which is the setting that counts there (trial PR 145) |
 | FU2 | `settings set` of a setting that is in the workflow | one pull request with the workflow; a run after the merge is not stopped | passed 2026-12-23: `agents[0].auth` changed `factory.yaml`, the workflow and the manifest in one pull request (trial PR 142); the next run accepted the new workflow (run 51256713831) |
-| FU3 | a 1.1.0 project updated with the 1.2.0 package, then to 1.2.1 with the 1.2.0 package | one pull request each, the second after download and attestation; a run after each merge works | in part, 2026-12-23: 1.3.0 to 1.4.0 with a 1.4.0 test build (trial PR 146, four files); the runs after it work. The download with its attestation needs a first release |
+| FU3 | a 1.1.0 project updated with the 1.2.0 package, then to 1.2.1 with the 1.2.0 package | one pull request each, the second after download and attestation; a run after each merge works | in part, 2026-12-23: 1.3.0 to 1.4.0 with a 1.4.0 test build (trial PR 146, four files); the runs after it work. The download with its attestation needs a second release |
 | FU4 | `update --open-changes` with one open change | the branch is updated by the member's login, its run starts and is verified again | in part, 2026-12-23: the branch of trial PR 144 was updated by the member's login while it waited for its plan approval, and its run was green (51272862166); two deployed changes were left out. A verified change was updated through the same GitHub call, not by the command, because the workflow files had not changed |
 | FU5 | a login without the `workflow` permission | stops before anything is pushed, with the right advice | not run |
 | FU6 | FU2 and FU3 on Windows (the owner's computer) | the same | not run |

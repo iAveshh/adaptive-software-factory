@@ -363,13 +363,14 @@ Four commands (`setup`, `check`, `settings`, `update`) and an assistant hide the
 - [x] Owner: approve the design (2026-12-21)
 - [x] Owner, before batch 2: may this repository publish releases? Yes (2026-12-21)
 - [ ] Batch 1, foundation (built and reviewed in factory PR 28, merged 2026-12-22; rows FD1 to FD5 not run): CI model read at run time, advisor model applied, a package that carries everything, an install that remembers its answers
-- [ ] Owner, before the first release: a tag rule for `v*` (only the owner creates, moves or deletes) and immutable releases, in this repository's settings
-- [ ] Batch 2: releases and `factory check` (plan written and reviewed: `docs/superpowers/plans/2026-12-22-front-door-check-and-releases.md`; merged, factory PR 34, 2026-12-22; no release yet, rows FC1 to FC5 not run)
+- [x] Owner, before the first release (done 2026-12-23): a tag rule for `v*` (only the owner creates, moves or deletes) and immutable releases, in this repository's settings
+- [ ] Batch 2: releases and `factory check` (plan written and reviewed: `docs/superpowers/plans/2026-12-22-front-door-check-and-releases.md`; merged, factory PR 34, 2026-12-22; first release 1.3.0 on 2026-12-23; row FC4 passed, FC1 to FC3 and FC5 not run)
 - [x] Short test before batch 3: one shared reusable workflow. Answered from eight renders, not run on GitHub: no (reasons in the batch 3 plan)
 - [x] Batch 3: `factory update` and `factory settings set` (plan: `docs/superpowers/plans/2026-12-22-front-door-update-and-set.md`; merged, factory PR 40, 2026-12-22; rows FU1 to FU6 not run)
 - [x] Batch 4: `factory setup` (plan: `docs/superpowers/plans/2026-12-22-front-door-setup.md`; merged, factory PR 43, 2026-12-23; tested offline only, rows FS1 to FS5 not run)
 - [x] Batch 5: the assistant (plan: `docs/superpowers/plans/2026-12-23-front-door-assistant.md`; merged, factory PR 45, 2026-12-23; rows FA1 to FA6 not run; no release of 1.4.0 before FA1, FA3, FA4 and FA5 pass, or the owner accepts the gap in words)
 - [ ] Real GitHub rows with the API key and the licence, and a set-up by someone new to the factory
+- [ ] Small: `factory check` on a project with a newer version names the address of that version's release without looking if it exists (seen 2026-12-23 with a test build of 1.4.0: the address gave 404)
 
 It starts after the portability work and the `.github` install fixes are merged.
 
