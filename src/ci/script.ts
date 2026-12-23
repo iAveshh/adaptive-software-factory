@@ -678,15 +678,22 @@ export const PLAYWRIGHT_VERSION = '1.65.2';
  * Step `review-tools` (aiReview.e2e.use: browser): before the PR branch is checked out, from RUNNER_TEMP with npm config
  * neutralised (as harness-setup), installs the pinned Playwright and Chromium into $RUNNER_TEMP/factory-tools, which
  * `review screenshot` loads through FACTORY_PLAYWRIGHT_DIR (never the repository's own, agent-writable Playwright).
- * A failed install never stops the change: nothing is left of it, the reviewer is told when it asks for a screenshot, and
- * the other checks go on.
+ * Each download has a time limit (a stuck one once took 18 minutes) and the whole install is tried twice. The system
+ * packages are their own command under `sudo timeout`: apt runs as root, which an unprivileged timeout cannot kill. A failed
+ * install never stops the change: nothing is left of it, the reviewer is told when it asks for a screenshot, and the
+ * other checks go on.
  */
 export const REVIEW_TOOLS_SCRIPT = `set -euo pipefail
 cd "$RUNNER_TEMP"
-if ! npm install --prefix "$RUNNER_TEMP/factory-tools" --no-audit --no-fund playwright@${PLAYWRIGHT_VERSION} \\
-  || ! "$RUNNER_TEMP/factory-tools/node_modules/.bin/playwright" install --with-deps chromium; then
+install_browser() {
   rm -rf -- "\${RUNNER_TEMP:?}/factory-tools"
-  echo "::warning::the reviewer's browser (Playwright ${PLAYWRIGHT_VERSION}) could not be installed; the AI review takes no screenshots in this run"
+  timeout -k 30 120 npm install --prefix "$RUNNER_TEMP/factory-tools" --no-audit --no-fund playwright@${PLAYWRIGHT_VERSION} \\
+    && sudo -n timeout -k 30 240 "$(command -v node)" "$RUNNER_TEMP/factory-tools/node_modules/playwright/cli.js" install-deps chromium \\
+    && timeout -k 30 240 "$RUNNER_TEMP/factory-tools/node_modules/.bin/playwright" install chromium
+}
+if ! install_browser && ! install_browser; then
+  rm -rf -- "\${RUNNER_TEMP:?}/factory-tools"
+  echo "::warning::the reviewer's browser (Playwright ${PLAYWRIGHT_VERSION}) could not be installed in two tries (each download has a time limit); the AI review takes no screenshots in this run"
 fi
 `;
 
@@ -973,6 +980,47 @@ const trustedFormat = (net: boolean): string => {
     .replace(tail, () => ' --redact-fd 3 3<&0 < /dev/null ) || rc=1\n  net_end\n  tools_dirty\n')
     .replace(back, () => `${back}  net_report "\${STAGE:-run}" format proxy\n`);
 };
+
+/**
+ * After a fix run: the builder's commits that are not on factory/<id> (its push is refused when someone pushed while it
+ * ran). When everything pushed since they were made changed no file (empty commits), they go on top of it: same trees,
+ * messages and authors, an ordinary fast-forward push with a lease, never a forced one, before the persist reads the
+ * branch (so its trailer checks cover them). Otherwise, or after a failed run ($1 = 1), they are not kept: FIX_LOST=1 and
+ * a comment say so, and no later message claims that the run changed no code.
+ */
+export const KEEP_UNPUSHED = `FIX_LOST=""
+replay_on() {
+  local c new="$2" parent="$1"
+  while IFS= read -r c; do
+    [ "$(fgit rev-list --parents -n 1 "$c")" = "$c $parent" ] || return 1
+    new="$(fgit cat-file commit "$c" | sed '1,/^$/d' \\
+      | GIT_AUTHOR_NAME="$(fgit log -1 --format=%an "$c")" GIT_AUTHOR_EMAIL="$(fgit log -1 --format=%ae "$c")" GIT_AUTHOR_DATE="$(fgit log -1 --format=%aI "$c")" \\
+      GIT_COMMITTER_NAME="$(fgit log -1 --format=%cn "$c")" GIT_COMMITTER_EMAIL="$(fgit log -1 --format=%ce "$c")" fgit commit-tree "$c^{tree}" -p "$new")" || return 1
+    parent="$c"
+  done < <(fgit rev-list --reverse --topo-order "$1..$3")
+  [ "$new" != "$2" ] || return 1
+  printf '%s' "$new"
+}
+keep_unpushed() {
+  local head tip="" fork new
+  head="$(tgit rev-parse -q --verify 'HEAD^{commit}' 2> /dev/null)" || return 0
+  [ "$head" != "$PRE_HEAD" ] || return 0
+  fresh_repo
+  if tip="$(own_sha)" && fgit fetch -q --no-tags "$ORIGIN_URL" "$tip" 2> /dev/null && fgit fetch -q --no-tags "$GITDIR" "$head" 2> /dev/null; then
+    if fgit merge-base --is-ancestor "$head" "$tip"; then return 0; fi
+    fork="$(fgit merge-base "$head" "$tip" || true)"
+    if [ "$1" -eq 0 ] && [ -n "$fork" ] && [ "$fork" != "$tip" ] && fgit merge-base --is-ancestor "$PRE_REMOTE_TIP" "$fork" \\
+      && [ "$(fgit rev-parse "$fork^{tree}")" = "$(fgit rev-parse "$tip^{tree}")" ] && new="$(replay_on "$fork" "$tip" "$head")" \\
+      && fgit diff --quiet "$tip" "$new" -- "\${PROTECTED[@]}" factory-work \\
+      && fgit push -q --force-with-lease="refs/heads/factory/$ID:$tip" "$ORIGIN_URL" "$new:refs/heads/factory/$ID"; then
+      echo "::notice::an empty commit was pushed during the fix run; the fix was put on top of it"
+      return 0
+    fi
+  fi
+  FIX_LOST=1
+  comment "Factory: the fix run made commits that are not on factory/$ID (its push was refused or did not happen, for example because someone pushed while it ran), so they were not kept. If the fix is still wanted, comment /factory fix."
+}
+`;
 
 /**
  * The AI reviewer's part of the workflow (aiReview on). null renders every script exactly as without the reviewer.
@@ -1264,7 +1312,7 @@ review_fix_noop() {
   fgit fetch -q --no-tags "$ORIGIN_URL" "$tip" || return 1
   now="$(code_sig "$tip")" || return 1
   [ "$now" = "$1" ] || return 0
-  tcli review fix-noop --change "$ID" --code "$now" --config "$FACTORY_CONFIG"
+  tcli review fix-noop --change "$ID" --code "$now" \${FIX_LOST:+--lost} --config "$FACTORY_CONFIG"
 }
 # The builder's replies to low findings (ai-fix), then the input is gone.
 review_replies() {
@@ -2525,8 +2573,9 @@ work_open() {
     return 1
   fi
 }
-${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv, appNet, net)}run_harness() {
+${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv, appNet, net)}${KEEP_UNPUSHED}run_harness() {
   local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid pok attempt why built raced
+  FIX_LOST=""
   result="$RUNS/run-$ITER-$stage.json"
   LAST_RESULT="$result"
   if [ -n "\${LOCAL_MODE:-}" ]; then
@@ -2604,6 +2653,7 @@ ${rv === null || rv.secondLook !== true ? '' : '  if [ -n "$SL_RESULT" ] && [ -n
     rewind_unpersisted "the agent run could not be contained"
     return 1
   fi
+  if [ "$stage" = ai-fix ]; then keep_unpushed "$bad"; fi
 ${rv === null ? '' : `  # The reviewer's findings (or the builder's replies) become trusted records before the persist below.
   if [ "$stage" = ai-review ] && [ "$bad" -eq 0 ] && [ -z "$REVIEW_TAMPER" ]; then review_evidence || bad=1; fi
   REVIEW_SUM=""
@@ -3469,6 +3519,7 @@ cmd_done() {
   local changed=yes at="$PERSISTED" c
   if [ "$HUMAN_FIX" = 1 ]; then
     [ "\${PERSIST_CODE:-}" != "$TIP_CODE" ] || changed=no
+    [ -z "\${FIX_LOST:-}" ] || changed=lost
     # The replies name the commit that changed the code, not the evidence commit on top of it.
     if [ "$changed" = yes ]; then
       # With the history (the persist's repository may be shallow, where its oldest commit seems to change every file).
@@ -3854,6 +3905,32 @@ ci_age() {
   if [[ "$t" =~ ^[0-9]{9,12}$ ]]; then echo $(( $(date +%s) - t )); else echo 999999; fi
 }
 ci_time_left() { echo $(( CI_JOB_SECONDS - $(ci_age) )); }
+# The commit list as the branch has it now: a person's empty commit that starts the CI counts (ci_commits' rules). A tip
+# with other code, or one that cannot be read, keeps the list.
+ci_refresh() {
+  local prev="$CI_COMMITS"
+  { fresh_repo && fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/factory/$ID:refs/remotes/tip" && base_full \\
+    && [ "$(code_sig refs/remotes/tip)" = "$TIP_CODE" ]; } || return 0
+  ci_commits
+  [ -n "$CI_COMMITS" ] || CI_COMMITS="$prev"
+}
+# Waits at most $1 seconds while a required check runs, or none is reported and fewer than $2 seconds passed. Every poll
+# is one read by the CLI of the commits the branch has then.
+CI_POLL=45
+ci_wait_checks() {
+  local start state waited
+  start="$(date +%s)"
+  while :; do
+    ci_refresh
+    state="$(tcli ci wait --repo "$GITHUB_REPOSITORY" --commits "$CI_COMMITS" --max-seconds 0 --grace-seconds 0 --config "$FACTORY_CONFIG")" \\
+      || { echo "::warning::the wait for the CI checks failed"; return 0; }
+    echo "CI checks: $state"
+    waited=$(( $(date +%s) - start ))
+    [ "$state" = pending ] || { [ "$state" = missing ] && [ "$waited" -lt "$2" ]; } || return 0
+    [ "$waited" -lt "$1" ] || return 0
+    sleep "$CI_POLL"
+  done
+}
 # A fix round is claimed before the builder starts: a trusted commit with only its Factory-Ci-Fix line (the verified CODE SIG),
 # on the tip this iteration read, same tree, pushed with a lease on that tip as cmd_claim does it. Another run that claims
 # the same tip loses the lease. The rounds used are the number of these lines on the change's own commits (ci_rounds).
@@ -3887,9 +3964,7 @@ function ciArms(ai: AiReviewRender | null): string {
       if [ $((2700 - CI_AGE)) -lt "$CI_LEFT" ]; then CI_LEFT=$((2700 - CI_AGE)); fi
       CI_GRACE=0
       if [ -n "$VERIFY_RAN" ]; then CI_GRACE=90; fi
-      if [ "$CI_LEFT" -gt 0 ]; then
-        tcli ci wait --repo "$GITHUB_REPOSITORY" --commits "$CI_COMMITS" --max-seconds "$CI_LEFT" --grace-seconds "$CI_GRACE" --config "$FACTORY_CONFIG" || echo "::warning::the wait for the CI checks failed"
-      fi
+      if [ "$CI_LEFT" -gt 0 ]; then ci_wait_checks "$CI_LEFT" "$CI_GRACE"; fi
       CI_WAITED=yes
       # The last pass of the loop ends here at await-ci, with its comment: nothing would read the facts again.
       if [ "$i" -ge ${lastIteration(ai)} ]; then
@@ -3904,7 +3979,7 @@ function ciArms(ai: AiReviewRender | null): string {
       # code would do the same. The comment says the factory does not try again (rounds used up). ci_rounds reads this from the
       # round's evidence commit; CI_FIX_SIG is only a backstop for when the persist made no commit.
       if [ -n "$CI_FIX_SIG" ] && [ "$CI_FIX_SIG" = "$TIP_CODE" ]; then
-        echo "::notice::the fix round changed no code; this run ends at await-ci"
+        echo "::notice::the fix round left the code on the branch unchanged; this run ends at await-ci"
         gate ci --code "\${TIP_CODE:-unknown}" --commits "$CI_COMMITS" --rounds 2 --waited "$CI_WAITED"
         DONE=1
         break

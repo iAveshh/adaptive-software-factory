@@ -2,6 +2,12 @@
 
 Each release has a section here. Read "Needs your attention" before you update a project.
 
+## Unreleased
+
+- With `ci.enabled`, the wait for your checks reads the branch again at every poll, so an empty commit that you push while the run waits counts.
+- With `aiReview.e2e.use: browser`, each download of the reviewer's browser install has a time limit and the install is tried twice.
+- An empty commit pushed while a fix run works no longer loses the fix: the factory puts it on top, without a force push. After any other push the fix is still not kept, and the comments now say so instead of saying that the run changed no code.
+
 ## 1.4.0 (2026-12-23)
 
 - `factory` without a command starts the assistant: in a clone of your project you ask in plain words what is missing, why a change is stuck, or for another setting. It uses your Claude Code (2.1.248 or later).

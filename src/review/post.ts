@@ -920,7 +920,8 @@ export function pausedComment(rec: ReviewRecord, replies: Replies, code: string)
   const owed = reviewerOwed(rec);
   // Only start findings (and reviewer-owed ones) block: the app could not be tried; /factory runs the reviewer again.
   const untried = startBlocked(rec);
-  const why = noop ? 'the builder\'s last fix run changed no code and replied to nothing' : 'the same findings stayed open without progress';
+  const why = !noop ? 'the same findings stayed open without progress'
+    : rec.fixNoop?.lost === true ? 'the builder\'s last fix run committed changes that did not reach the branch (its push was refused or did not happen)' : 'the builder\'s last fix run changed no code and replied to nothing';
   // Criteria the reviewer said it could not check (an explicit unverified with evidence): quoted, and a person decides.
   const couldNot = open.some((f) => f.id === 'criteria-unverified') ? (rec.criteria ?? []).filter((c) => c.verdict === 'unverified' && c.evidence !== '') : [];
   const incomplete = open.some((f) => f.id === 'findings-dropped') || (rec.criteria ?? []).some((c) => c.verdict === 'unverified' && c.evidence === '');

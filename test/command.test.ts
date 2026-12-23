@@ -298,6 +298,13 @@ describe('feedbackFile and /dismiss (S8)', () => {
 });
 
 describe('commandDone', () => {
+  it('says that the fix did not reach the branch, never that it changed no code', async () => {
+    const said: string[] = [];
+    const gh = { issueComments: async () => [], listReviewComments: async () => [], comment: async () => {}, replyToReviewComment: async (_p: number, _c: number, body: string) => { said.push(body); } };
+    await commandDone(gh as never, { pr: 7, kind: 'fix', id: 14, commit: 'c'.repeat(40), changed: false, lost: true, threads: [{ finding: 'h2', comment: 30 }] });
+    expect(said[0]).toContain('its commits did not reach the branch');
+    expect(said[0]).not.toContain('changed no code');
+  });
   it('replies once in each thread passed on with the commit that followed; never resolves', async () => {
     const gh = client();
     const sha = 'c'.repeat(40);
