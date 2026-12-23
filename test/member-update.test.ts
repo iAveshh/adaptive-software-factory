@@ -965,6 +965,9 @@ writeFileSync(process.env.RECORD, JSON.stringify({ argv: process.argv.slice(2), 
     s.mode({ list: listed('1.1.0') });
     refused(s, await update(s), 1, new RegExp(`the newest release is 1\\.1\\.0, and the oldest you can update to is 2\\.0\\.0: to use yours, run \`factory update --version ${FACTORY_VERSION}\``));
     expect(s.calls()).not.toContain('release download');
+    const over = scene(older('1.1.0'), newer);
+    refused(over, await update(over, ['--version', '1.4.0', '--allow-older']), 1, /there is no factory 1\.4\.0: the oldest you can update to is 2\.0\.0\n$/);
+    expect(over.calls()).not.toContain('release download');
   });
 
   it.each(['1.2', 'v1.2.0', 'latest'])('refuses --version %s', async (v) => {
