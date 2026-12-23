@@ -43,8 +43,8 @@ export interface ReviewRecord {
   e2e: { passed: number; failed: number };
   green: boolean;
   history: ReviewRound[];
-  /** Set by `review fix-noop`: an ai-fix run on this code changed no code and wrote no replies. A new round drops it. */
-  fixNoop?: { codeSig: string; at: string } | undefined;
+  /** Set by `review fix-noop`: an ai-fix run on this code changed no code and wrote no replies (`lost`: its commits never reached the branch). A new round drops it. */
+  fixNoop?: { codeSig: string; at: string; lost?: boolean | undefined } | undefined;
   /** How many entries of the reviewer's file this round could not be read (computed by trusted code). */
   dropped?: number;
   /** The checked verdict per acceptance criterion of this round (computed by trusted code). */
@@ -104,7 +104,7 @@ const recordSchema = z.object({
     serious: z.array(z.string()),
     counts: countsSchema,
   })),
-  fixNoop: z.object({ codeSig: z.string(), at: z.string() }).optional(),
+  fixNoop: z.object({ codeSig: z.string(), at: z.string(), lost: z.boolean().optional() }).optional(),
   dropped: z.number().int().nonnegative().optional(),
   criteria: z.array(z.object({
     criterion: z.number().int().positive(), verdict: z.enum(['met', 'not-met', 'unverified']), evidence: z.string(),

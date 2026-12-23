@@ -7,7 +7,7 @@
  *   `<revise-spec|revise-plan|fix|update> <comment id>` (a pending update first); a redraft gets <dir>/feedback.md, a fix <dir>/human-findings.json and
  *   <dir>/threads.json. A refused command gets its comment here and prints none. `--log`: this change's own commit
  *   messages (the trusted shell reads them, scoped to the change, M1).
- * - `done --repo R --pr n --kind <kind> --comment <id> (--commit <sha> --changed yes|no | --changed failed)
+ * - `done --repo R --pr n --kind <kind> --comment <id> (--commit <sha> --changed yes|no|lost | --changed failed)
  *   [--threads <file>]`: after the run, the replies in the threads passed on (fix) or the "unchanged" comment (revise);
  *   `failed`: the one "comment it again" comment of a claimed command whose run failed (B1).
  * - `pending ... --local [--mention "a b"]`: a factory:local change; only the one note that the member's run answers it.
@@ -79,7 +79,7 @@ export async function commandDoneCmd(argv: string[]): Promise<number> {
   const kind = required(v, 'kind');
   if (kind !== 'revise-spec' && kind !== 'revise-plan' && kind !== 'fix') throw new UsageError('--kind must be revise-spec, revise-plan or fix');
   const changed = required(v, 'changed');
-  if (changed !== 'yes' && changed !== 'no' && changed !== 'failed') throw new UsageError('--changed must be yes, no or failed');
+  if (changed !== 'yes' && changed !== 'no' && changed !== 'lost' && changed !== 'failed') throw new UsageError('--changed must be yes, no, lost or failed');
   // failed (B1): the claimed command's run failed; no commit is needed.
   const commit = changed === 'failed' ? '0'.repeat(40) : required(v, 'commit');
   if (!/^[0-9a-f]{40}$/.test(commit)) throw new UsageError('--commit must be a full commit id');
@@ -92,7 +92,7 @@ export async function commandDoneCmd(argv: string[]): Promise<number> {
       /* no threads file: nothing to reply to */
     }
   }
-  const n = await commandDone(gh, { pr: parsePr(required(v, 'pr')), kind, id: commentId(required(v, 'comment')), commit, changed: changed === 'yes', threads, failed: changed === 'failed' });
+  const n = await commandDone(gh, { pr: parsePr(required(v, 'pr')), kind, id: commentId(required(v, 'comment')), commit, changed: changed === 'yes', lost: changed === 'lost', threads, failed: changed === 'failed' });
   process.stdout.write(`${kind}: ${n} posted\n`);
   return 0;
 }

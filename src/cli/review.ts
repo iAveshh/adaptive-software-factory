@@ -540,12 +540,12 @@ export async function reviewFacts(argv: string[]): Promise<number> {
 }
 
 /**
- * `factory review fix-noop --change id --code sig`: marks the latest record with an ai-fix run on the code `--code` (the
+ * `factory review fix-noop --change id --code sig [--lost]`: marks the latest record with an ai-fix run on the code `--code` (the
  * tip's CODE SIG) that changed no code and wrote no replies. The stage is then await-ai-review-help (a person decides),
  * never another ai-fix. A new round drops the mark. No record, or a record for other code: nothing is written.
  */
 export async function reviewFixNoop(argv: string[]): Promise<number> {
-  const v = parse(argv, { ...COMMON_OPTS, code: { type: 'string' } });
+  const v = parse(argv, { ...COMMON_OPTS, code: { type: 'string' }, lost: { type: 'boolean' } });
   const folder = folderFor(v);
   const code = required(v, 'code');
   if (!/^[0-9a-f]{64}$/.test(code)) throw new UsageError('--code must be a CODE SIG (64 lowercase hex characters)');
@@ -555,7 +555,7 @@ export async function reviewFixNoop(argv: string[]): Promise<number> {
     process.stdout.write('no review record for this code: nothing marked\n');
     return 0;
   }
-  const next: ReviewRecord = { ...rec, fixNoop: { codeSig: code, at: new Date().toISOString() } };
+  const next: ReviewRecord = { ...rec, fixNoop: { codeSig: code, at: new Date().toISOString(), ...(v['lost'] === true ? { lost: true } : {}) } };
   writeEvidence(folder, REVIEW_RECORD, JSON.stringify(next, null, 2), secretValuesFrom());
   process.stdout.write(`round ${rec.round}: the fix changed nothing; waiting for a person\n`);
   return 0;

@@ -1499,9 +1499,9 @@ describe('AI review in the workflow', () => {
     // byte for byte those of the commit before.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'e22f3354709304a67de0550e3a588dcdd262abfbf91348a2ed49a68efd95bd29'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '9f01c7f6d3156a3bf12650bde457cdac9a0528b17cd326ea3d11f6d2469e3f82'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'd4938bb74d3b19f7b5827d83d859dd5b8cbaa7a50a3c1ed01eac3c0b9033291e'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'd1b79016ddb7a2611465243318763e218ae629534b4a6364395f48034840a36b'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '45e736e07e4bb4770562d168f449338b1d65aced1fb3b9a960fc590c74fbdb94'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '0b2fe364f53500531255780054e09cad80e959db409106120b74806918c5d3b4'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1623,9 +1623,9 @@ describe('AI review in the workflow', () => {
     // byte for byte those of the commit before.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '01c78b065d5098b4d5718954da250308ecb79b21548b7cf180a9e8cb42c2cfc3'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '901c9b1d127f67c72ba06ba55101a1579b4c54578a8b1fec3cba770a7859e97c'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '59b65abd3eee3fb965f3791cb710f08329f3a08600d9a919a626b5349b35ea97'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '2d3ebd62aad6f1cf68708aee0a0645a5fd03efd36825517ff51796bebc81a9bf'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '49dc80c9b375499a00ad53228fd4c5bd214745b420bfaa7cbf0db1e98bca67a0'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'b4cfb5c89bec35961cdb541201b3d087cf3c647f6126665c4ef46e800383e77b'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2128,10 +2128,10 @@ describe('off render pin (Batch B, network limits)', () => {
     ['copilot-licence', { ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot'],
   ];
   const PINNED: Record<string, string> = {
-    'anthropic-key': 'c5907017ae7c016189716d05e263aad239683cd50412a1bd3316fc0f3684e90f',
-    'claude-licence': 'f510e730d2f421d18088bcee1da0fb440c8375821f4ec511a4a8a107c8f53707',
-    'openrouter-key': '2925d5d15429ab6b2dfbf9bc0c6174b91c96c2a89a29082bad690b3a6e2756af',
-    'copilot-licence': '3785e6bcd90aa21375fb2da1373c7a4395151313dac63e9650d22b8d58bd8750',
+    'anthropic-key': 'adbb279fa31b9ea8086ddd11bab4f6bdce6578fb3840c88cb4b9d7993d2ebb24',
+    'claude-licence': '8da3304965b43463da03971710861d70f919ded15a7a28e41cc3ec14b8564ec1',
+    'openrouter-key': '9f1b829bca45894fa65f7c4ca8f0ef18a774fc656bd9bae6e5b535e3b10ff59c',
+    'copilot-licence': 'fe09bcfd1653fd3149d6285da4ba52a12013e97fa97752bf4b18e8d6fd56b9de',
   };
   const pinOf = (c: Record<string, unknown>, h: 'claude-code' | 'copilot'): string =>
     createHash('sha256').update(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h)).split(PRELUDE_SHA256).join('PRELUDE')).digest('hex');
@@ -2150,6 +2150,9 @@ describe('off render pin (Batch B, network limits)', () => {
   // Same date, after its independent review: the deploy step stops with a comment when no new copy can be made; all four.
   // Re-pinned 2026-12-22 (the Claude Code version is in the sign-in fingerprint): only FACTORY_SIGN_IN of the three claude-code
   // kinds moved (checked by putting the old fingerprint back into the render). copilot-licence did not move.
+  // Re-pinned 2026-12-23 (trial PR 150 fixes), here and above: every render gained keep_unpushed (a fix whose push was refused)
+  // and its FIX_LOST lines; with the AI reviewer on also `review fix-noop --lost` and the browser install's time limits; with
+  // ci.enabled also ci_wait_checks. Checked by diffing the off and on renders against the commit before.
   it('off render, prelude hash aside, is the render before Batch B', () => {
     for (const [name, c, h] of kinds) expect(pinOf(c, h), name).toBe(PINNED[name]);
   });

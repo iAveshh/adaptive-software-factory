@@ -13,7 +13,7 @@ const AT = '2026-12-20T10:00:00Z';
 const run = (name: string, conclusion = 'success', extra: Obj = {}): Obj => ({ kind: 'run', name, status: 'completed', conclusion, at: AT, ...extra });
 const status = (name: string, state: string, at = AT): Obj => ({ kind: 'status', name, state, at });
 /** The polls are one second apart, the grace after a verify two seconds, and a wait ends after two. */
-const FAST = (r: string): string => r.replace('ci wait ', 'ci wait --interval-seconds 1 ').replace('--grace-seconds "$CI_GRACE"', '--grace-seconds 2').replace('--max-seconds "$CI_LEFT"', '--max-seconds 2');
+const FAST = (r: string): string => r.replace('CI_POLL=45', 'CI_POLL=1').replace('ci_wait_checks "$CI_LEFT" "$CI_GRACE"', 'ci_wait_checks 2 2');
 const git = (p: Pipe, args: string): string => sh(p.dir, `git --git-dir="${p.origin}" ${args}`);
 const claimCommits = (p: Pipe): string[] => git(p, "log --format=%H main..refs/heads/factory/issue-1 --grep='^Factory-Ci-Fix: '").split('\n').filter(Boolean);
 const ciComments = (p: Pipe): string[] => [...(p.gh()['comments'] as string[]), ...((p.gh()['issueComments'] ?? []) as string[])].filter((c) => c.includes('<!-- factory:await-ci '));
@@ -130,6 +130,42 @@ describe('client CI in the loop', { timeout: 600_000 }, () => {
     expect(j.out).toContain('stage ci\n');
     expect(j.out).toMatch(/ci wait|pending|green/);
     expect(ciComments(p)).toEqual([]);
+  });
+
+  it("a person's empty commit pushed during the wait is read by the next poll: its green check ends the wait", () => {
+    const p = pipeline('ci-empty-midwait', { ci: { requiredChecks: ['build'] } });
+    setChecks(p, {}, { emptyAtRead: 1, emptyChecks: [run('build')] });
+    const j = toCi(p, {}, (r) => FAST(r).replace('ci_wait_checks 2 2', 'ci_wait_checks 120 90'));
+    expect(j.rc, j.out).toBe(0);
+    expect(p.gh()['emptied']).toBeTruthy();
+    expect(j.stage, j.out).toBe('deploy');
+    expect(j.out).not.toContain('stage await-ci');
+    expect(ciComments(p)).toEqual([]);
+  });
+
+  it("a person's empty commit pushed while the fix run works: the fix is put on top of it, nothing is forced", () => {
+    const p = pipeline('ci-fix-race-empty', { ci: { requiredChecks: ['build'] } });
+    setChecks(p, { 'code:first': [run('build', 'failure', { id: 7 })], 'code:other': [run('build')] });
+    const j = toCi(p, { AGENT_FIX_CODE: '1', AGENT_RACE: 'git commit -q --allow-empty -m "start CI"' });
+    expect(j.rc, j.out).toBe(0);
+    expect(j.stage, j.out).toBe('deploy');
+    expect(p.remoteFile('src/feature.js')).toContain('module.exports = 10 + 0;');
+    const subjects = git(p, 'log --format=%s main..refs/heads/factory/issue-1').split('\n');
+    // Newest first: the fix sits on the person's commit, which stays.
+    expect(subjects.indexOf('fix: failed checks (0)')).toBeLessThan(subjects.indexOf('start CI'));
+    expect(subjects.indexOf('start CI')).toBeGreaterThan(-1);
+    expect(git(p, "log -1 --format=%an --grep='^fix: failed checks' refs/heads/factory/issue-1")).not.toBe('factory-bot');
+    expect(p.gh()['comments'].join('\n')).not.toContain('are not on factory/issue-1');
+  });
+
+  it('a commit with other files pushed while the fix run works: the fix is not kept, and a comment says that', () => {
+    const p = pipeline('ci-fix-race-code', { ci: { requiredChecks: ['build'] } });
+    setChecks(p, { tip: [run('build', 'failure', { id: 7 })] });
+    const j = toCi(p, { AGENT_FIX_CODE: '1', AGENT_RACE: 'echo $n >> by-hand.txt && git add by-hand.txt && git commit -q -m "by hand"' });
+    expect(j.rc, j.out).toBe(0);
+    expect(git(p, 'log --format=%s main..refs/heads/factory/issue-1')).not.toContain('fix: failed checks (0)');
+    expect(git(p, 'log --format=%s main..refs/heads/factory/issue-1')).toContain('by hand');
+    expect((p.gh()['comments'] as string[]).join('\n')).toContain('are not on factory/issue-1');
   });
 
   it('still running after the wait: await-ci, "running" comment', () => {
