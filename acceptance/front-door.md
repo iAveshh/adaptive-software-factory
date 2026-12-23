@@ -56,11 +56,11 @@ Not a pass of any row: nothing was pushed or changed, and Claude's limited login
 
 ## Real runs on the trial repository, 2026-12-23
 
-The owner allowed them with the Claude licence, on the trial repository only. The API key rows wait for credit. One ticket (trial issue 143, a checksum endpoint) went through while its project was changed under it.
+The owner allowed them with the Claude licence, on the trial repository only. The API key rows wait for credit. One ticket (trial issue 143, a checksum endpoint) went from start to merge (trial PR 144, 5.75 USD in `cost.json`) while the model and the factory version of its project were changed. The five trial pull requests were merged with the owner's admin login and without an approving review; the required `test` check was green on each.
 
 Two faults were seen, and both are repaired (factory PR 47):
 
 - A login that GitHub lists no permissions for was refused by `settings set`, though it can push workflow files. So row FU5 is not proven by that stop.
-- With Jira on, a ticket without a Jira id cost an agent run, and the stop did not say why. The repaired check itself was not seen on real GitHub yet.
+- With Jira on, a ticket without a Jira id cost an agent run, and the stop did not say why. The repaired check was seen on real GitHub (trial issue 148, run 51278346088): it stopped before the agent, named the id and said how to start again.
 
 Also seen: a verified change waits for the project's own CI, which GitHub does not start for the factory's pushes. A person has to push to the branch or reopen the pull request, as the comment there says.
