@@ -38,7 +38,7 @@ afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
 describe('npm pack', () => {
   it('holds only what an install needs', () => {
-    const allowed = ['package.json', 'README.md', 'third-party.json', 'dist/factory.mjs', 'dist/factory-member.mjs'];
+    const allowed = ['package.json', 'README.md', 'third-party.json', 'dist/factory.mjs', 'dist/factory-member.mjs', 'dist/factory-assistant.mjs'];
     expect(paths.filter((p) => !allowed.includes(p) && !p.startsWith('core/'))).toEqual([]);
     expect(paths).toEqual(expect.arrayContaining([...allowed, 'core/AGENTS.md']));
     expect(paths.filter((p) => ['test/', 'docs/', 'src/', 'acceptance/', '.env', 'node_modules'].some((part) => p.includes(part)))).toEqual([]);
@@ -68,6 +68,19 @@ describe('npm pack', () => {
     const written = first.split('\n').filter((l) => l.startsWith('written ')).map((l) => l.slice('written '.length));
     expect(written).toContain('.github/workflows/factory.yml');
     expect(readFileSync(join(target, '.factory', 'factory.mjs')).equals(readFileSync(join(moved, 'dist', 'factory.mjs')))).toBe(true);
+
+    // The assistant's tool server starts from the same folder, and lists its tools.
+    const messages = [
+      { id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } },
+      { method: 'notifications/initialized' },
+      { id: 2, method: 'tools/list' },
+    ];
+    const server = spawnSync(process.execPath, [join(moved, 'dist', 'factory-assistant.mjs'), '--repo', 'o/r', '--program', factory], {
+      cwd: target, encoding: 'utf8', timeout: 30_000,
+      input: messages.map((m) => `${JSON.stringify({ jsonrpc: '2.0', ...m })}\n`).join(''),
+      env: { ...process.env, GH_TOKEN: 'not-a-real-token' },
+    });
+    expect(server.stdout, server.stderr).toContain('"open_pull_request"');
 
     // A re-install needs only the target: the answers are remembered and the pins ship in the package.
     const second = run(process.execPath, [factory, 'install', '--target', target], tmp).split('\n').filter((l) => /^(written|unchanged|skipped) /.test(l));

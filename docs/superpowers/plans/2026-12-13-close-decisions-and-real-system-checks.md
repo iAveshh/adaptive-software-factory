@@ -358,7 +358,7 @@ Open: the twenty-five owner decisions at the end of the general design (they abs
 
 ## Next: the front door (design approved 2026-12-21)
 
-Four commands (`setup`, `check`, `settings`, `update`) and an assistant hide the factory's parts from the teams that use it. The owner chose this shape on 2026-12-21. Design: `docs/superpowers/specs/2026-12-21-front-door-design.md`. Batch 1 (plan `docs/superpowers/plans/2026-12-21-front-door-foundation.md`) is built (2026-12-22), not merged. The rest is not built.
+Four commands (`setup`, `check`, `settings`, `update`) and an assistant hide the factory's parts from the teams that use it. The owner chose this shape on 2026-12-21. Design: `docs/superpowers/specs/2026-12-21-front-door-design.md`. Batch 1 (plan `docs/superpowers/plans/2026-12-21-front-door-foundation.md`) is built (2026-12-22). The list below has the state of each batch.
 
 - [x] Owner: approve the design (2026-12-21)
 - [x] Owner, before batch 2: may this repository publish releases? Yes (2026-12-21)
@@ -367,8 +367,8 @@ Four commands (`setup`, `check`, `settings`, `update`) and an assistant hide the
 - [ ] Batch 2: releases and `factory check` (plan written and reviewed: `docs/superpowers/plans/2026-12-22-front-door-check-and-releases.md`; merged, factory PR 34, 2026-12-22; no release yet, rows FC1 to FC5 not run)
 - [x] Short test before batch 3: one shared reusable workflow. Answered from eight renders, not run on GitHub: no (reasons in the batch 3 plan)
 - [x] Batch 3: `factory update` and `factory settings set` (plan: `docs/superpowers/plans/2026-12-22-front-door-update-and-set.md`; merged, factory PR 40, 2026-12-22; rows FU1 to FU6 not run)
-- [ ] Batch 4: `factory setup` (plan: `docs/superpowers/plans/2026-12-22-front-door-setup.md`; built, not merged, 2026-12-22; tested offline only, rows FS1 to FS5 not run)
-- [ ] Batch 5: the assistant
+- [x] Batch 4: `factory setup` (plan: `docs/superpowers/plans/2026-12-22-front-door-setup.md`; merged, factory PR 43, 2026-12-23; tested offline only, rows FS1 to FS5 not run)
+- [ ] Batch 5: the assistant (plan: `docs/superpowers/plans/2026-12-23-front-door-assistant.md`; built, not merged, 2026-12-23; rows FA1 to FA6 not run; no release of 1.4.0 before FA1, FA3, FA4 and FA5 pass, or the owner accepts the gap in words)
 - [ ] Real GitHub rows with the API key and the licence, and a set-up by someone new to the factory
 
 It starts after the portability work and the `.github` install fixes are merged.

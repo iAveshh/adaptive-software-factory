@@ -14,6 +14,7 @@ import { EditError, setSetting } from '../settings/edit.js';
 import { FACTORY_VERSION } from '../version.js';
 import { askTerminal } from './ask.js';
 import { FIRST_WITH_COMMANDS, WORKFLOW } from './check.js';
+import { checkExpected, checkPreviewOptions, previewDigest, previewLine, treeOf } from './preview.js';
 import { findProject, ProjectError, validRepo, WrongUse, type Project } from './project.js';
 import { cloneDefault, needWorkflowScope, openPull, propose, type Clone } from './propose.js';
 import { FACTORY_REPO, newestRelease, NoRelease, releasesBetween, runRelease, VERSION, type Release } from './release.js';
@@ -236,7 +237,7 @@ export async function factoryRuns(p: Project, run: FullRunner): Promise<string |
   return parts.length > 0 ? parts.join(' and ') : undefined;
 }
 
-interface Options { replace: string[]; wrote?: unknown; owner?: string; dryRun: boolean; handedOver: boolean; announced?: boolean }
+interface Options { replace: string[]; wrote?: unknown; owner?: string; dryRun: boolean; preview: boolean; expect?: string; handedOver: boolean; announced?: boolean }
 
 /** Writes this version's files into a clone of the default branch and opens the pull request; 'moved' when that branch moved. */
 async function write(p: Project, from: string, o: Options, run: FullRunner, deps: UpdateDeps, now: Date): Promise<number | 'moved'> {
@@ -284,16 +285,29 @@ async function write(p: Project, from: string, o: Options, run: FullRunner, deps
     const body = pullText({ from, notes, written, rendered: r, refreshed, warnings: warnings.map(shownProblem), open });
     const runs = await factoryRuns(p, run);
     if (runs !== undefined) warn(`${runs}: let them finish, and approve or cancel what waits, before you merge the update`);
+    const title = `factory: update to ${FACTORY_VERSION}`;
+    const digestOf = async (): Promise<string> => previewDigest({ repo: p.repo, sha: c.sha, branch, title, tree: await treeOf(c, written, run) });
     if (o.dryRun) {
       say(body);
       say('\n--dry-run: nothing was pushed, and no pull request was opened');
+      if (o.preview) {
+        say(previewLine({
+          digest: await digestOf(),
+          repo: shownProblem(p.repo),
+          title,
+          changes: [{ name: 'factory', old: shownProblem(from), new: FACTORY_VERSION }],
+          lowers: [],
+          reach: [],
+        }));
+      }
       return 0;
     }
+    if (o.expect !== undefined) checkExpected(o.expect, await digestOf());
     if ((await run('gh', ['api', `repos/${p.repo}/branches/${encodeURIComponent(branch)}`])).exitCode === 0) {
       throw new ProjectError(`the branch ${branch} is already on GitHub, with no open pull request, so nothing was pushed. It is left from an earlier try: delete it with \`${DELETE_BRANCH(p.repo, branch)}\`, then run this again`);
     }
     const note = `\`factory update\` wrote this. Before you merge, read "Needs your attention" for ${FACTORY_VERSION} in CHANGELOG.md of the factory.`;
-    const url = await propose(p, c, { branch, title: `factory: update to ${FACTORY_VERSION}`, note, body, files: written }, run);
+    const url = await propose(p, c, { branch, title, note, body, files: written }, run);
     const number = /\/(\d+)$/.exec(url)?.[1];
     say(`Opened pull request${number === undefined ? '' : ` #${number}`}: ${url}`);
     say(`Nothing changes until you merge it into ${shellArg(plain(p.defaultBranch))}. Read it first.`);
@@ -308,7 +322,7 @@ async function write(p: Project, from: string, o: Options, run: FullRunner, deps
 export async function update(argv: string[], cwd: string, run: FullRunner, deps: UpdateDeps = {}, now: Date = new Date()): Promise<number | undefined> {
   const options = {
     version: { type: 'string' }, repo: { type: 'string' }, owner: { type: 'string' }, replace: { type: 'string', multiple: true },
-    yes: { type: 'boolean' }, 'allow-older': { type: 'boolean' }, 'dry-run': { type: 'boolean' },
+    yes: { type: 'boolean' }, 'allow-older': { type: 'boolean' }, 'dry-run': { type: 'boolean' }, preview: { type: 'boolean' }, expect: { type: 'string' },
   } as const;
   const parse = () => parseArgs({ args: argv, options, tokens: true });
   let parsed: ReturnType<typeof parse>;
@@ -321,7 +335,9 @@ export async function update(argv: string[], cwd: string, run: FullRunner, deps:
   if (v.repo !== undefined && !validRepo(v.repo)) return undefined;
   if (v.version !== undefined && !VERSION.test(v.version)) throw new WrongUse(`--version takes a version such as ${FACTORY_VERSION}`);
   checkReplace(v.replace ?? []);
-  const o: Options = { replace: v.replace ?? [], dryRun: v['dry-run'] === true, handedOver: process.env['FACTORY_HANDED_OVER'] === '1', ...(v.owner === undefined ? {} : { owner: v.owner }) };
+  const preview = v.preview === true;
+  checkPreviewOptions(preview, v.expect);
+  const o: Options = { replace: v.replace ?? [], dryRun: v['dry-run'] === true || preview, preview, ...(v.expect === undefined ? {} : { expect: v.expect }), handedOver: process.env['FACTORY_HANDED_OVER'] === '1', ...(v.owner === undefined ? {} : { owner: v.owner }) };
   const find = (): Promise<Project> => findProject({ cwd, run, ...(v.repo === undefined ? {} : { repo: v.repo }) });
 
   // The default branch may move between reading it and cloning it: then once more.
@@ -339,13 +355,16 @@ export async function update(argv: string[], cwd: string, run: FullRunner, deps:
       say(`${p.repo} already has factory ${target}: there is nothing to update`);
       return 0;
     }
-    if (!o.dryRun) {
+    // Before any download: a program that shows previews could not answer the question below.
+    if (target !== FACTORY_VERSION && (o.preview || o.expect !== undefined)) throw new ProjectError(`factory ${target} does this update: run \`factory update\` yourself`);
+    // A preview too: with the pull request open there is nothing to ask the member for.
+    if (!o.dryRun || o.preview) {
       const pull = await openPull(p, `factory-update/${target}`, run);
       if (pull !== undefined) {
         openAlready(pull, target);
         return 0;
       }
-      await needWorkflowScope(run);
+      if (!o.dryRun) await needWorkflowScope(run);
     }
     if (target !== FACTORY_VERSION) {
       announce(p.repo, from, target, await notesBetween(from, target, run));

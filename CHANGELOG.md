@@ -2,13 +2,21 @@
 
 Each release has a section here. Read "Needs your attention" before you update a project.
 
-## Unreleased
+## 1.4.0 (2026-12-23)
 
+- `factory` without a command starts the assistant: in a clone of your project you ask in plain words what is missing, why a change is stuck, or for another setting. It uses your Claude Code (2.1.248 or later).
+- The assistant can prepare a settings or update pull request. It asks you with a line that names the change before it opens one, and a person merges it. It cannot approve, merge, comment, set labels, enter secrets or change GitHub settings.
+- `factory settings set`, `unset` and `update` take `--preview` and `--expect <digest>`, so that what is opened is what was previewed.
 - With `ci.enabled`, a required check that is `skipped` no longer passes when another job of the same workflow run failed, was cancelled or timed out. Before, a failed job made the jobs that `need` it read as green.
 - `validate-config` warns, with `ci.enabled`, when a workflow of yours that names `pull_request` uses secrets, `secrets: inherit`, `id-token: write` or a self-hosted runner.
 
 ### Needs your attention
 
+- A project on an older version keeps working. `factory update` moves it to 1.4.0 with a pull request. The assistant previews a settings change only when the project has your version.
+- If you have an older package: it has no assistant. Install 1.4.0 once, `npm install -g https://github.com/iAveshh/adaptive-software-factory/releases/download/v1.4.0/factory-1.4.0.tgz`.
+- The assistant can read the files of your project, except common secret files. A key in an ordinary source file can be read.
+- Go on with a conversation by running `factory` again: `claude --resume` opens it without the assistant's limits. "Yes" to Claude Code's trust question also holds for plain `claude` in that folder.
+- The assistant was tested offline only. It was not run with a real model or on real GitHub.
 - The `clientCi` setting and `factory client-ci read` were removed. They never changed a run. If `factory.yaml` has `clientCi`, delete it before you update, and use `ci.enabled` and `ci.requiredChecks`: the new version refuses the file.
 
 ## 1.3.0 (2026-12-22)
@@ -17,6 +25,7 @@ Each release has a section here. Read "Needs your attention" before you update a
 - `factory check` names `factory setup` for what it repairs: a project without the factory, and for an admin the missing labels, secrets, environment, Actions switch and branch rule.
 - For a label that is there in another case, `check` and `settings` say to rename it, not to create it.
 - `docker run -u 1000:1000` in a command is no longer hidden as if it held a password.
+- One answer of the AI reviewer is limited to 32,000 tokens, so an endless answer no longer holds a change for 20 minutes.
 - `factory settings set` takes one word for a setting with a list, explains how to give several values, and says on the terminal when a change can lower a protection. `factory settings` shows the third-party entries as one line (`--all` shows them).
 
 ### Needs your attention

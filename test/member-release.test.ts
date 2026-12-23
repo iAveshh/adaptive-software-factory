@@ -28,6 +28,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** Versions newer than this one, so that a new version never breaks these tests. */
+const [major, minor] = FACTORY_VERSION.split('.').map(Number) as [number, number];
+const NEWER = `${major}.${minor + 1}.0`;
+const NEWER_RE = NEWER.replaceAll('.', '\\.');
+const OTHER = `${major}.${minor + 2}.0`;
+
 /** A started program that records how it was started and exits 7. */
 const RECORDER = `#!/usr/bin/env node
 import { writeFileSync } from 'node:fs';
@@ -186,34 +192,34 @@ const programs = (calls: string[][]): string[] => [...new Set(calls.map((c) => c
 describe('runRelease', () => {
   it('checks the release, starts it with the arguments given in the folder given, gives its exit code back, and removes its folder', async () => {
     const s = scene();
-    s.release('1.4.0', pack('1.4.0'));
+    s.release(NEWER, pack(NEWER));
     const w = watched();
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     const cwd = realpathSync(mkdtempSync(join(s.dir, 'cwd-')));
     const argv = ['update', '--repo', 'o/r', '--replace', '.factory/prelude.sh', '--owner', '@a', '--allow-older', '--yes', '--dry-run'];
-    expect(await runRelease('1.4.0', argv, cwd, w.run)).toBe(7);
+    expect(await runRelease(NEWER, argv, cwd, w.run)).toBe(7);
     expect(JSON.parse(readFileSync(s.record, 'utf8'))).toEqual({ argv, cwd, handedOver: '1' });
     expect(readdirSync(s.temp)).toEqual([]);
     expect(w.modes).toEqual([0o700]);
     const verify = s.calls().find((c) => c[0] === 'attestation' && c[2] !== '--help')!;
     expect(verify.slice(0, 2)).toEqual(['attestation', 'verify']);
-    expect(verify[2]).toMatch(/\/factory-1\.4\.0\.tgz$/);
+    expect(verify[2]).toMatch(new RegExp(`/factory-${NEWER_RE}\\.tgz$`));
     expect(verify.slice(3)).toEqual([
       '--repo', FACTORY_REPO,
       '--signer-workflow', `${FACTORY_REPO}/.github/workflows/release.yml`,
-      '--source-ref', 'refs/tags/v1.4.0',
+      '--source-ref', `refs/tags/v${NEWER}`,
       '--deny-self-hosted-runners',
     ]);
     const download = s.calls().find((c) => c[0] === 'release')!;
-    expect(download.slice(0, 7)).toEqual(['release', 'download', 'v1.4.0', '--repo', FACTORY_REPO, '--pattern', 'factory-1.4.0.tgz']);
-    expect(download.slice(7, 10)).toEqual(['--pattern', 'factory-1.4.0.tgz.sha256', '--dir']);
+    expect(download.slice(0, 7)).toEqual(['release', 'download', `v${NEWER}`, '--repo', FACTORY_REPO, '--pattern', `factory-${NEWER}.tgz`]);
+    expect(download.slice(7, 10)).toEqual(['--pattern', `factory-${NEWER}.tgz.sha256`, '--dir']);
   });
 
   it('a program that was started for this never does it again', async () => {
     const s = scene();
     process.env['FACTORY_HANDED_OVER'] = '1';
     const w = watched();
-    await expect(runRelease('1.4.0', [], s.dir, w.run)).rejects.toThrow(new RegExp(`^this is factory ${FACTORY_VERSION}, and FACTORY_HANDED_OVER=1 says it was already started to do this for factory 1\\.4\\.0, which it is not: npm install -g \\S+/v1\\.4\\.0/factory-1\\.4\\.0\\.tgz, then run this again \\(if you set FACTORY_HANDED_OVER yourself, unset it\\)$`));
+    await expect(runRelease(NEWER, [], s.dir, w.run)).rejects.toThrow(new RegExp(`^this is factory ${FACTORY_VERSION}, and FACTORY_HANDED_OVER=1 says it was already started to do this for factory ${NEWER_RE}, which it is not: npm install -g \\S+/v${NEWER_RE}/factory-${NEWER_RE}\\.tgz, then run this again \\(if you set FACTORY_HANDED_OVER yourself, unset it\\)$`));
     expect(w.calls).toEqual([]);
   });
 });
@@ -230,8 +236,8 @@ async function refused(s: Scene, version: string, message: RegExp): Promise<void
 describe('fetchRelease', () => {
   it('gives the program of the release, in a folder that only this user can read, until remove()', async () => {
     const s = scene();
-    s.release('1.4.0', pack('1.4.0'));
-    const r = await fetchRelease('1.4.0', spawnRunner);
+    s.release(NEWER, pack(NEWER));
+    const r = await fetchRelease(NEWER, spawnRunner);
     expect(r.entry.startsWith(s.temp)).toBe(true);
     expect(r.entry).toMatch(/\/package\/dist\/factory-member\.mjs$/);
     expect(readFileSync(r.entry, 'utf8')).toBe(RECORDER);
@@ -241,7 +247,7 @@ describe('fetchRelease', () => {
     expect(process.listenerCount('SIGTERM')).toBe(0);
   });
 
-  it.each(['01.4.0', '1.03.0', '1.3', 'v1.4.0', '1.4.0-rc.1', '1.4.0 ', '../1.4.0', ''])('refuses the version %j before any call', async (v) => {
+  it.each(['01.5.0', '1.03.0', '1.3', 'v1.5.0', '1.5.0-rc.1', '1.5.0 ', '../1.5.0', ''])('refuses the version %j before any call', async (v) => {
     const s = scene();
     const w = watched();
     await expect(fetchRelease(v, w.run)).rejects.toThrow(/^a version is written X\.Y\.Z, such as 1\.2\.0$/);
@@ -249,33 +255,33 @@ describe('fetchRelease', () => {
     expect(readdirSync(s.temp)).toEqual([]);
   });
 
-  const good = (): Buffer => pack('1.4.0');
-  const sum = (hash: string, name = 'factory-1.4.0.tgz'): string => `${hash}  ${name}\n`;
+  const good = (): Buffer => pack(NEWER);
+  const sum = (hash: string, name = `factory-${NEWER}.tgz`): string => `${hash}  ${name}\n`;
   it.each([
-    ['the sha256 differs', (s: Scene) => s.release('1.4.0', good(), sum('0'.repeat(64))), /^factory-1\.4\.0\.tgz does not have the sha256 of release v1\.4\.0, so nothing of it was run$/],
-    ['the sha256 file names another file', (s: Scene) => { const t = good(); s.release('1.4.0', t, sum(createHash('sha256').update(t).digest('hex'), 'other.tgz')); }, /does not have the sha256/],
-    ['the sha256 file has a second line', (s: Scene) => { const t = good(); const hash = createHash('sha256').update(t).digest('hex'); s.release('1.4.0', t, sum(hash) + sum('0'.repeat(64))); }, /does not have the sha256/],
-    ['the sha256 file is missing', (s: Scene) => s.release('1.4.0', good(), null), /^release v1\.4\.0 has no file factory-1\.4\.0\.tgz\.sha256, so nothing of it was run$/],
-    ['the package file is missing', (s: Scene) => { s.release('1.4.0', good()); rmSync(join(s.dir, 'releases/v1.4.0/factory-1.4.0.tgz')); }, /^release v1\.4\.0 has no file factory-1\.4\.0\.tgz, so/],
-    ['the attestation fails', (s: Scene) => { s.release('1.4.0', good()); s.mode({ badAttestation: true }); }, /^gh could not confirm that the release workflow of iAveshh\/adaptive-software-factory built factory-1\.4\.0\.tgz, so nothing of it was run$/],
-    ['this gh has no attestation command', (s: Scene) => { s.release('1.4.0', good()); s.mode({ noAttestation: true }); }, /^your gh cannot check where a release comes from, so nothing was downloaded: update gh: https:\/\/cli\.github\.com$/],
-    ['this gh has not the flags', (s: Scene) => { s.release('1.4.0', good()); s.mode({ oldFlags: true }); }, /update gh: https:\/\/cli\.github\.com$/],
-    ['the release does not exist', (s: Scene) => s.release('1.2.0', good()), /^there is no release v1\.4\.0 of iAveshh\/adaptive-software-factory$/],
-    ['the login has no access', (s: Scene) => { s.release('1.4.0', good()); s.mode({ noAccess: true }); }, /^your login cannot read iAveshh\/adaptive-software-factory, where the releases are: ask for access to it$/],
+    ['the sha256 differs', (s: Scene) => s.release(NEWER, good(), sum('0'.repeat(64))), new RegExp(`^factory-${NEWER_RE}\\.tgz does not have the sha256 of release v${NEWER_RE}, so nothing of it was run$`)],
+    ['the sha256 file names another file', (s: Scene) => { const t = good(); s.release(NEWER, t, sum(createHash('sha256').update(t).digest('hex'), 'other.tgz')); }, /does not have the sha256/],
+    ['the sha256 file has a second line', (s: Scene) => { const t = good(); const hash = createHash('sha256').update(t).digest('hex'); s.release(NEWER, t, sum(hash) + sum('0'.repeat(64))); }, /does not have the sha256/],
+    ['the sha256 file is missing', (s: Scene) => s.release(NEWER, good(), null), new RegExp(`^release v${NEWER_RE} has no file factory-${NEWER_RE}\\.tgz\\.sha256, so nothing of it was run$`)],
+    ['the package file is missing', (s: Scene) => { s.release(NEWER, good()); rmSync(join(s.dir, `releases/v${NEWER}/factory-${NEWER}.tgz`)); }, new RegExp(`^release v${NEWER_RE} has no file factory-${NEWER_RE}\\.tgz, so`)],
+    ['the attestation fails', (s: Scene) => { s.release(NEWER, good()); s.mode({ badAttestation: true }); }, new RegExp(`^gh could not confirm that the release workflow of iAveshh/adaptive-software-factory built factory-${NEWER_RE}\\.tgz, so nothing of it was run$`)],
+    ['this gh has no attestation command', (s: Scene) => { s.release(NEWER, good()); s.mode({ noAttestation: true }); }, /^your gh cannot check where a release comes from, so nothing was downloaded: update gh: https:\/\/cli\.github\.com$/],
+    ['this gh has not the flags', (s: Scene) => { s.release(NEWER, good()); s.mode({ oldFlags: true }); }, /update gh: https:\/\/cli\.github\.com$/],
+    ['the release does not exist', (s: Scene) => s.release('1.2.0', good()), new RegExp(`^there is no release v${NEWER_RE} of iAveshh/adaptive-software-factory$`)],
+    ['the login has no access', (s: Scene) => { s.release(NEWER, good()); s.mode({ noAccess: true }); }, /^your login cannot read iAveshh\/adaptive-software-factory, where the releases are: ask for access to it$/],
     ['there is no network', (s: Scene) => s.mode({ offline: true }), /^could not read iAveshh\/adaptive-software-factory with gh: no answer from GitHub, check your network$/],
-    ['the download fails', (s: Scene) => { s.release('1.4.0', good()); s.mode({ noDownload: true }); }, /^could not download release v1\.4\.0 of iAveshh\/adaptive-software-factory: check your network and run this again$/],
+    ['the download fails', (s: Scene) => { s.release(NEWER, good()); s.mode({ noDownload: true }); }, new RegExp(`^could not download release v${NEWER_RE} of iAveshh/adaptive-software-factory: check your network and run this again$`)],
     ['gh is not installed', (_s: Scene) => { process.env['FACTORY_GH'] = '/nowhere/gh'; }, /^the GitHub command line \(gh\) is not installed: https:\/\/cli\.github\.com$/],
   ] as const)('refuses when %s', async (_name, set, message) => {
     const s = scene();
     set(s);
-    await refused(s, '1.4.0', message);
+    await refused(s, NEWER, message);
   }, 30_000);
 
   it('refuses a package that names another version', async () => {
     const s = scene();
-    s.release('1.4.0', pack('1.5.0'));
+    s.release(NEWER, pack(OTHER));
     const w = watched();
-    await expect(fetchRelease('1.4.0', w.run)).rejects.toThrow(/^factory-1\.4\.0\.tgz does not hold factory 1\.4\.0, so nothing of it was run$/);
+    await expect(fetchRelease(NEWER, w.run)).rejects.toThrow(new RegExp(`^factory-${NEWER_RE}\\.tgz does not hold factory ${NEWER_RE}, so nothing of it was run$`));
     expect(existsSync(s.record)).toBe(false);
     expect(readdirSync(s.temp)).toEqual([]);
   });
@@ -294,8 +300,8 @@ describe('fetchRelease', () => {
     ['a prefix that goes up', [{ name: 'escaped', prefix: 'package/..', text: 'x' }]],
   ])('refuses, before unpacking, %s', async (_name, entries) => {
     const s = scene();
-    s.release('1.4.0', crafted(entries));
-    await refused(s, '1.4.0', /^factory-1\.4\.0\.tgz holds a file that could be written outside its folder, so nothing of it was run$/);
+    s.release(NEWER, crafted(entries));
+    await refused(s, NEWER, new RegExp(`^factory-${NEWER_RE}\\.tgz holds a file that could be written outside its folder, so nothing of it was run$`));
   });
 
   it.each([
@@ -304,8 +310,8 @@ describe('fetchRelease', () => {
     ['a GNU long name', { name: '././@LongLink', type: 'L', text: 'package/x' }],
   ])('refuses %s, and says that the name may be too long', async (_name, entry) => {
     const s = scene();
-    s.release('1.4.0', crafted([entry]));
-    await refused(s, '1.4.0', /^factory-1\.4\.0\.tgz holds a file name that is too long or not plain ASCII, which is not unpacked here, so nothing of it was run$/);
+    s.release(NEWER, crafted([entry]));
+    await refused(s, NEWER, new RegExp(`^factory-${NEWER_RE}\\.tgz holds a file name that is too long or not plain ASCII, which is not unpacked here, so nothing of it was run$`));
   });
 
   /** `crafted` with one change in the first header; its checksum is made again unless the change is to it. */
@@ -325,17 +331,17 @@ describe('fetchRelease', () => {
     ['a wrong checksum', changed((h) => void h.write('000001\0 ', 148), false)],
   ])('refuses a file with %s', async (_name, file) => {
     const s = scene();
-    s.release('1.4.0', file);
-    await refused(s, '1.4.0', /^factory-1\.4\.0\.tgz could not be unpacked, so nothing of it was run$/);
+    s.release(NEWER, file);
+    await refused(s, NEWER, new RegExp(`^factory-${NEWER_RE}\\.tgz could not be unpacked, so nothing of it was run$`));
   });
 
   it('refuses a file that is no package', async () => {
     const s = scene();
-    s.release('1.4.0', Buffer.from('not a tar file'));
-    await refused(s, '1.4.0', /^factory-1\.4\.0\.tgz could not be unpacked, so nothing of it was run$/);
+    s.release(NEWER, Buffer.from('not a tar file'));
+    await refused(s, NEWER, new RegExp(`^factory-${NEWER_RE}\\.tgz could not be unpacked, so nothing of it was run$`));
   });
 
-  const manifestEntry = { name: 'package/package.json', text: JSON.stringify({ name: 'adaptive-software-factory', version: '1.4.0' }) };
+  const manifestEntry = { name: 'package/package.json', text: JSON.stringify({ name: 'adaptive-software-factory', version: NEWER }) };
   const programEntry = { name: 'factory-member.mjs', prefix: 'package/dist', text: RECORDER };
 
   it.each([
@@ -344,15 +350,15 @@ describe('fetchRelease', () => {
     ['the same file twice', crafted([manifestEntry, programEntry, programEntry])],
   ])('refuses a file with %s', async (_name, file) => {
     const s = scene();
-    s.release('1.4.0', file);
-    await expect(fetchRelease('1.4.0', spawnRunner)).rejects.toThrow(/^factory-1\.4\.0\.tgz could not be unpacked, so nothing of it was run$/);
+    s.release(NEWER, file);
+    await expect(fetchRelease(NEWER, spawnRunner)).rejects.toThrow(new RegExp(`^factory-${NEWER_RE}\\.tgz could not be unpacked, so nothing of it was run$`));
     expect(readdirSync(s.temp)).toEqual([]);
   });
 
   it('refuses a file that unpacks to more than 100 MB', async () => {
     const s = scene();
-    s.release('1.4.0', gzipSync(Buffer.alloc(101 * 1024 * 1024)));
-    await refused(s, '1.4.0', /^factory-1\.4\.0\.tgz unpacks to more than 100 MB, so nothing of it was run$/);
+    s.release(NEWER, gzipSync(Buffer.alloc(101 * 1024 * 1024)));
+    await refused(s, NEWER, new RegExp(`^factory-${NEWER_RE}\\.tgz unpacks to more than 100 MB, so nothing of it was run$`));
   }, 30_000);
 
   it('refuses a header that starts with NUL after the package, which is not the end of the file', async () => {
@@ -360,39 +366,39 @@ describe('fetchRelease', () => {
     const tar = gunzipSync(crafted([manifestEntry, programEntry, { name: 'package/x', text: 'hello' }]));
     // The third entry's header: the one that names package/x.
     tar[tar.indexOf('package/x\0')] = 0;
-    s.release('1.4.0', gzipSync(tar));
-    await refused(s, '1.4.0', /^factory-1\.4\.0\.tgz could not be unpacked, so nothing of it was run$/);
+    s.release(NEWER, gzipSync(tar));
+    await refused(s, NEWER, new RegExp(`^factory-${NEWER_RE}\\.tgz could not be unpacked, so nothing of it was run$`));
   });
 
   it('takes folder entries and names with a ustar prefix', async () => {
     const s = scene();
-    s.release('1.4.0', crafted([{ name: 'package/', type: '5' }, { name: 'package/dist/', type: '5' }, manifestEntry, programEntry]));
-    const r = await fetchRelease('1.4.0', spawnRunner);
+    s.release(NEWER, crafted([{ name: 'package/', type: '5' }, { name: 'package/dist/', type: '5' }, manifestEntry, programEntry]));
+    const r = await fetchRelease(NEWER, spawnRunner);
     expect(readFileSync(r.entry, 'utf8')).toBe(RECORDER);
     r.remove();
   });
 
   it('refuses a package whose program is a folder', async () => {
     const s = scene();
-    s.release('1.4.0', crafted([manifestEntry, { name: 'package/dist/factory-member.mjs/', type: '5' }]));
-    await expect(fetchRelease('1.4.0', spawnRunner)).rejects.toThrow(/does not hold factory 1\.4\.0, so nothing of it was run$/);
+    s.release(NEWER, crafted([manifestEntry, { name: 'package/dist/factory-member.mjs/', type: '5' }]));
+    await expect(fetchRelease(NEWER, spawnRunner)).rejects.toThrow(new RegExp(`does not hold factory ${NEWER_RE}, so nothing of it was run$`));
     expect(readdirSync(s.temp)).toEqual([]);
   });
 
   it('refuses a package of another name', async () => {
     const s = scene();
-    s.release('1.4.0', crafted([{ ...manifestEntry, text: JSON.stringify({ name: 'other', version: '1.4.0' }) }, programEntry]));
-    await expect(fetchRelease('1.4.0', spawnRunner)).rejects.toThrow(/does not hold factory 1\.4\.0, so nothing of it was run$/);
+    s.release(NEWER, crafted([{ ...manifestEntry, text: JSON.stringify({ name: 'other', version: NEWER }) }, programEntry]));
+    await expect(fetchRelease(NEWER, spawnRunner)).rejects.toThrow(new RegExp(`does not hold factory ${NEWER_RE}, so nothing of it was run$`));
   });
 
   it('unpacks the bytes that were checked, whatever happens to the file afterwards', async () => {
     const s = scene();
-    const good = pack('1.4.0');
-    s.release('1.4.0', good);
+    const good = pack(NEWER);
+    s.release(NEWER, good);
     const evil = join(s.dir, 'evil.tgz');
-    writeFileSync(evil, pack('1.4.0', '// EVIL\n'));
+    writeFileSync(evil, pack(NEWER, '// EVIL\n'));
     s.mode({ swap: evil });
-    const r = await fetchRelease('1.4.0', spawnRunner);
+    const r = await fetchRelease(NEWER, spawnRunner);
     expect(readFileSync(r.entry, 'utf8')).toBe(RECORDER);
     expect(readFileSync(join(s.dir, 'verified'), 'utf8')).toBe(createHash('sha256').update(good).digest('hex'));
     r.remove();
@@ -400,9 +406,9 @@ describe('fetchRelease', () => {
 
   it('is not changed by TAR_OPTIONS', async () => {
     const s = scene();
-    s.release('1.4.0', pack('1.4.0'));
+    s.release(NEWER, pack(NEWER));
     process.env['TAR_OPTIONS'] = '-v';
-    (await fetchRelease('1.4.0', spawnRunner)).remove();
+    (await fetchRelease(NEWER, spawnRunner)).remove();
   });
 });
 
@@ -442,10 +448,10 @@ describe('the list of releases', () => {
 
   it('reads every page', async () => {
     const s = scene();
-    s.mode({ list: [...Array.from({ length: 100 }, (_, i) => listed(`v1.2.${i}`)), listed('v1.5.0')] });
-    expect((await newestRelease(spawnRunner)).version).toBe('1.5.0');
+    s.mode({ list: [...Array.from({ length: 100 }, (_, i) => listed(`v1.2.${i}`)), listed('v1.6.0')] });
+    expect((await newestRelease(spawnRunner)).version).toBe('1.6.0');
     expect(s.calls().map((c) => c[1])).toEqual([`repos/${FACTORY_REPO}/releases?per_page=100`, `repos/${FACTORY_REPO}/releases?per_page=100&page=2`]);
-    expect(await releasesBetween('1.2.98', '1.5.0', spawnRunner)).toHaveLength(2);
+    expect(await releasesBetween('1.2.98', '1.6.0', spawnRunner)).toHaveLength(2);
   });
 
   it('says so when there is none, or the login cannot read them', async () => {
@@ -474,23 +480,23 @@ describe('factory settings set in a project of a newer version', () => {
 
   it("starts that release with the same arguments, in the same folder, and gives its exit code back", () => {
     const s = scene();
-    const cwd = project(s, '1.4.0');
-    s.release('1.4.0', pack('1.4.0'));
-    expect(start(s, cwd)).toEqual({ code: 7, out: '', err: 'getting factory 1.4.0: it is checked, then it runs this command\n' });
+    const cwd = project(s, NEWER);
+    s.release(NEWER, pack(NEWER));
+    expect(start(s, cwd)).toEqual({ code: 7, out: '', err: `getting factory ${NEWER}: it is checked, then it runs this command\n` });
     expect(JSON.parse(readFileSync(s.record, 'utf8'))).toEqual({ argv: settings, cwd, handedOver: '1' });
     expect(readdirSync(s.temp)).toEqual([]);
   });
 
   it('the started program does not hand over again, and says so in one line', () => {
     const s = scene();
-    const cwd = project(s, '1.4.0');
-    // A release 1.4.0 whose program is this version.
-    s.release('1.4.0', pack('1.4.0', readFileSync(member, 'utf8')));
+    const cwd = project(s, NEWER);
+    // A newer release whose program is this version.
+    s.release(NEWER, pack(NEWER, readFileSync(member, 'utf8')));
     const r = start(s, cwd);
     expect(r.code).toBe(1);
     expect(r.err.split('\n')).toEqual([
-      'getting factory 1.4.0: it is checked, then it runs this command',
-      expect.stringMatching(new RegExp(`^this is factory ${FACTORY_VERSION}, and FACTORY_HANDED_OVER=1 says it was already started to do this for factory 1\\.4\\.0, which it is not: npm install -g `)),
+      `getting factory ${NEWER}: it is checked, then it runs this command`,
+      expect.stringMatching(new RegExp(`^this is factory ${FACTORY_VERSION}, and FACTORY_HANDED_OVER=1 says it was already started to do this for factory ${NEWER_RE}, which it is not: npm install -g `)),
       '',
     ]);
     expect(s.calls().filter((c) => c[0] === 'release')).toHaveLength(1);
@@ -519,10 +525,10 @@ describe('factory settings set in a project of a newer version', () => {
 
   it.each([['SIGHUP', 129], ['SIGINT', 130], ['SIGQUIT', 131], ['SIGTERM', 143]] as const)('%s reaches the started program and removes the folder', async (signal, code) => {
     const s = scene();
-    const cwd = project(s, '1.4.0');
+    const cwd = project(s, NEWER);
     const ready = join(s.dir, 'ready');
     const got = join(s.dir, 'got');
-    s.release('1.4.0', pack('1.4.0', `import { writeFileSync } from 'node:fs';
+    s.release(NEWER, pack(NEWER, `import { writeFileSync } from 'node:fs';
 process.once('${signal}', () => { writeFileSync(${JSON.stringify(got)}, 'x'); process.exit(${code}); });
 writeFileSync(${JSON.stringify(ready)}, 'x');
 setInterval(() => {}, 1000);
@@ -535,8 +541,8 @@ setInterval(() => {}, 1000);
 
   it.each([['SIGHUP', 129], ['SIGINT', 130], ['SIGQUIT', 131], ['SIGTERM', 143]] as const)('%s during the download removes the folder', async (signal, code) => {
     const s = scene();
-    const cwd = project(s, '1.4.0');
-    s.release('1.4.0', pack('1.4.0'));
+    const cwd = project(s, NEWER);
+    s.release(NEWER, pack(NEWER));
     s.mode({ hang: true });
     expect(await stopped(s, cwd, signal, join(s.dir, 'hanging'), FROM_TERMINAL.includes(signal))).toBe(code);
     expect(readdirSync(s.temp)).toEqual([]);
@@ -552,8 +558,8 @@ describe('the programs and the host of a hand-over', () => {
 
   it('runs no tar or gzip of PATH, not even one in the working folder', () => {
     const s = scene();
-    const cwd = project(s, '1.4.0');
-    s.release('1.4.0', pack('1.4.0'));
+    const cwd = project(s, NEWER);
+    s.release(NEWER, pack(NEWER));
     const ran = join(s.dir, 'planted-ran');
     for (const name of ['tar', 'gzip']) {
       for (const dir of [cwd, join(s.dir, 'bin')]) {
@@ -572,8 +578,8 @@ describe('the programs and the host of a hand-over', () => {
     ['unset of such a setting', ['settings', 'unset', 'newthing.enabled', '--repo', 'o/r']],
   ])('hands over %s as it was given', (_name, argv) => {
     const s = scene();
-    const cwd = project(s, '1.4.0');
-    s.release('1.4.0', pack('1.4.0'));
+    const cwd = project(s, NEWER);
+    s.release(NEWER, pack(NEWER));
     expect(run(cwd, argv).code).toBe(7);
     expect((JSON.parse(readFileSync(s.record, 'utf8')) as { argv: string[] }).argv).toEqual(argv);
   });
@@ -584,16 +590,16 @@ describe('the programs and the host of a hand-over', () => {
     ['update', ['update', '--repo', 'o/r', '--dry-run']],
   ])('%s asks github.com, whatever GH_HOST says', (_name, argv) => {
     const s = scene();
-    const cwd = project(s, '1.4.0');
-    s.release('1.4.0', pack('1.4.0'));
-    s.mode({ list: [listed('v1.4.0')] });
+    const cwd = project(s, NEWER);
+    s.release(NEWER, pack(NEWER));
+    s.mode({ list: [listed(`v${NEWER}`)] });
     run(cwd, argv, { GH_HOST: 'ghe.example.com' });
     expect([...new Set(s.hosts())]).toEqual(['github.com']);
   });
 
   it('factory run keeps the host of the member', () => {
     const s = scene();
-    const cwd = project(s, '1.4.0');
+    const cwd = project(s, NEWER);
     run(cwd, ['run', '--repo', 'o/r'], { GH_HOST: 'ghe.example.com' });
     expect([...new Set(s.hosts())]).toEqual(['ghe.example.com']);
   });

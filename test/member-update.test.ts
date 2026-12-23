@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { fullRunner, type FullRunner } from '../src/cli/runner.js';
 import { installFactory } from '../src/install/install.js';
 import { memberMain } from '../src/member/main.js';
+import type { Preview } from '../src/member/preview.js';
 import { signIn } from '../src/member/propose.js';
 import { whatIsNew } from '../src/member/update.js';
 import { FACTORY_VERSION } from '../src/version.js';
@@ -1012,5 +1013,109 @@ describe('whatIsNew', () => {
       { version: '1.2.0', notes: '- a\n\n### Needs your attention\n\n- b\n' },
     ])).toEqual({ news: '1.3.0:\n- c\n\n1.2.1:\n- only news\n\n1.2.0:\n- a', attention: '1.3.0:\n- d\n\n1.2.0:\n- b' });
     expect(whatIsNew([])).toEqual({ news: '', attention: '' });
+  });
+});
+
+/** The JSON object on the last line of a preview. */
+const previewOf = (out: string): Preview => (JSON.parse(out.trimEnd().split('\n').at(-1)!) as { preview: Preview }).preview;
+
+describe('factory update --preview and --expect', () => {
+  const MOVED = /this is not what was previewed: the project changed since then\. Preview it again\n$/;
+  const open = async (s: Scene): Promise<string> => {
+    const r = await update(s, ['--preview']);
+    expect(r.code, r.err).toBe(0);
+    return previewOf(r.out).digest;
+  };
+
+  it('a preview is the dry run with one more line, and pushes nothing', async () => {
+    const s = scene(older('1.1.0'));
+    s.mode({ scopes: 'repo' });
+    const dry = await update(s, ['--dry-run']);
+    const r = await update(s, ['--preview']);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.startsWith(`${dry.out}{"preview":{`)).toBe(true);
+    expect(r.out.slice(dry.out.length).split('\n')).toHaveLength(2);
+    expect(previewOf(r.out)).toEqual({
+      digest: expect.stringMatching(/^[0-9a-f]{64}$/), repo: 'o/r', title: `factory: update to ${FACTORY_VERSION}`,
+      changes: [{ name: 'factory', old: '1.1.0', new: FACTORY_VERSION }], lowers: [], reach: [],
+    });
+    expect(s.branches()).toEqual(['main']);
+    expect(existsSync(join(s.dir, 'posted.json'))).toBe(false);
+  });
+
+  it('--expect with the digest of the preview, also of another day, opens that pull request', async () => {
+    const s = scene(older('1.1.0'));
+    const digest = await open(s);
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 3 * 86_400_000 });
+    try {
+      expect(await open(s)).toBe(digest);
+      const r = await update(s, ['--expect', digest]);
+      expect(r.code, r.err).toBe(0);
+      expect(r.out).toContain('Opened pull request #40');
+      expect(r.out).not.toContain('"preview"');
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(s.branches().sort()).toEqual([BRANCH, 'main']);
+  });
+
+  it.each([
+    ['one more commit', (s: Scene) => writeFileSync(join(s.work, 'more'), 'x')],
+    ['another file mode', (s: Scene) => chmodSync(join(s.work, 'factory.yaml'), 0o755)],
+  ])('a default branch with %s is refused, and nothing is pushed', async (_, change) => {
+    const s = scene(older('1.1.0'));
+    const digest = await open(s);
+    change(s);
+    git(s.work, 'add', '-A');
+    git(s.work, 'commit', '-qm', 'moved');
+    git(s.work, 'push', '-q', s.origin, 'main');
+    refused(s, await update(s, ['--expect', digest]), 1, MOVED);
+  });
+
+  it('--expect with the pull request open already gives the answer of today', async () => {
+    const s = scene(older('1.1.0'));
+    s.mode({ pulls: [{ number: 9, html_url: 'https://github.com/o/r/pull/9' }] });
+    const r = await update(s, ['--expect', 'a'.repeat(64)]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain('Pull request #9 is already open');
+    expect(s.branches()).toEqual(['main']);
+  });
+
+  it('--preview with the pull request open already says so and prints no preview; --dry-run does not ask', async () => {
+    const s = scene(older('1.1.0'));
+    s.mode({ pulls: [{ number: 9, html_url: 'https://github.com/o/r/pull/9' }] });
+    const r = await update(s, ['--preview']);
+    expect(r).toMatchObject({ code: 0, out: `Pull request #9 is already open for factory ${FACTORY_VERSION}: https://github.com/o/r/pull/9\nMerge it, or close it and delete its branch to start again.\n` });
+    const dry = await update(s, ['--dry-run']);
+    expect(dry.out).toContain('--dry-run: nothing was pushed, and no pull request was opened\n');
+    expect(s.branches()).toEqual(['main']);
+  });
+
+  it('with nothing to update there is no preview line', async () => {
+    const r = await update(scene(), ['--preview']);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain('there is nothing to update');
+    expect(r.out).not.toContain('"preview"');
+  });
+
+  it.each([
+    [['--expect', 'abc']],
+    [['--preview', '--expect', 'a'.repeat(64)]],
+  ])('%j is wrong use', async (args) => {
+    const s = scene(older('1.1.0'));
+    refused(s, await update(s, args), 2, /--expect|--preview/);
+    expect(s.calls()).toBe('');
+  });
+
+  it.each(['', '1'])('a release that is not yours does not get downloaded (FACTORY_HANDED_OVER=%j)', async (handed) => {
+    const s = scene(older('1.1.0'));
+    s.mode({ list: listed(NEXT, FACTORY_VERSION, '1.1.0') });
+    process.env['FACTORY_HANDED_OVER'] = handed;
+    for (const args of [['--preview'], ['--expect', 'a'.repeat(64)], ['--preview', '--version', NEXT, '--yes']]) {
+      const r = await update(s, args);
+      refused(s, r, 1, new RegExp(`^factory ${NEXT.replaceAll('.', '\\.')} does this update: run \`factory update\` yourself\\n$`));
+      expect(r.asked).toEqual([]);
+    }
+    expect(s.calls()).not.toContain('release download');
   });
 });

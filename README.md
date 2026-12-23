@@ -42,6 +42,14 @@ factory settings                       # the settings; change one: factory setti
 factory update                         # move to a newer factory version, with a pull request
 ```
 
+**Or just type `factory` and ask.** In a clone of your project, the assistant answers in plain words, for example:
+
+- "what is missing?"
+- "why is change 31 stuck?"
+- "use Sonnet 5.6 for reviews"
+
+It needs Claude Code 2.1.248 or later. It can prepare a pull request for a setting or an update; it asks you before it opens one, and a person merges it. What it can do and read: [`docs/onboarding.md`](docs/onboarding.md#ask-the-assistant).
+
 How it fits your project: one file, `factory.yaml`, says which agent runs, how it signs in, what the test and deploy commands are, which paths are risky and who must approve.
 
 **Contents:** [Set it up](#set-it-up) · [Status](#status) · [How it works](#how-it-works) · [Set up by hand](#set-up-by-hand) · [Configuration](#configuration) · [Daily use](#daily-use) · [Cases it handles](#cases-it-handles) · [What it does not do](#what-it-does-not-do) · [Security](#security-model-and-limits) · [Troubleshooting](#troubleshooting) · [Development](#development)
@@ -55,7 +63,7 @@ Early. Read this before relying on it.
 - **Sign-ins tried for real:** `anthropic-key` with Claude Code; `claude-licence` (spec stage only) and `openrouter-key` (that run stopped part-way when the credit ran out) with Claude Code. No other sign-in, and nothing on Copilot, has run against a real provider.
 - **OpenCode is no longer supported** (removed 2026-12-16; see [`docs/decisions.md`](docs/decisions.md)). Use Claude Code or Copilot.
 - **Everything else is tested against stand-ins** for GitHub and the agent tools. That proves the factory behaves as designed, not that real tools behave as assumed.
-- **Not yet exercised for real:** `factory setup` (rows FS1 to FS5 in [`acceptance/front-door.md`](acceptance/front-door.md)), Copilot and the weekly `health` job (GitHub started no scheduled run). The rewind of a protected-file change has been seen once, with an outside push standing in for the agent.
+- **Not yet exercised for real:** `factory setup` (rows FS1 to FS5 in [`acceptance/front-door.md`](acceptance/front-door.md)), the assistant with a real model or on real GitHub (rows FA1 to FA6 in [`acceptance/assistant.md`](acceptance/assistant.md)), Copilot and the weekly `health` job (GitHub started no scheduled run). The rewind of a protected-file change has been seen once, with an outside push standing in for the agent.
 
 Details: [`docs/status.md`](docs/status.md) and [`acceptance/phase1-results.md`](acceptance/phase1-results.md).
 

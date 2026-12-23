@@ -16,6 +16,7 @@ import { SETTINGS } from '../settings/catalog.js';
 import { catalogEntry, EditError, getSetting, listOfStrings, readValue, segmentsOf, setSetting, unsetSetting, type Segment } from '../settings/edit.js';
 import { FACTORY_VERSION } from '../version.js';
 import { FIRST_WITH_COMMANDS, ownCli, ownCliHash } from './check.js';
+import { checkExpected, checkPreviewOptions, previewDigest, previewLine, treeOf } from './preview.js';
 import { findProject, ProjectError, validRepo, WrongUse, type Project } from './project.js';
 import { cloneDefault, needWorkflowScope, openPull, propose } from './propose.js';
 import { runRelease } from './release.js';
@@ -105,7 +106,7 @@ function valueFor(name: string, typed: string): unknown {
   return typeof value === 'string' ? [value] : value;
 }
 
-interface Args { repo?: string; replace: string[]; dryRun: boolean; words: Word[] }
+interface Args { repo?: string; replace: string[]; dryRun: boolean; preview: boolean; expect?: string; words: Word[] }
 
 const isSecret = (s: string): boolean => shownProblem(s) !== plain(s);
 /** A secret in any string of a parsed value, keys too. */
@@ -125,30 +126,36 @@ function hidesSecret(typed: string): boolean {
 
 /**
  * The options and the words, and no secret among them. What the names and values mean is not judged here: a newer
- * project may have settings that yours does not know. Only the three options are options: a value may start with a dash.
+ * project may have settings that yours does not know. Only the options named here are options: a value may start with a
+ * dash. `--preview` is a dry run.
  */
 function parseArgs(argv: string[], unset: boolean): Args {
-  const out: Args = { replace: [], dryRun: false, words: [] };
+  const out: Args = { replace: [], dryRun: false, preview: false, words: [] };
   const words: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
-    const option = /^--(repo|replace)(?:=(.*))?$/s.exec(a);
+    const option = /^--(repo|replace|expect)(?:=(.*))?$/s.exec(a);
     if (a === '--') {
       words.push(...argv.slice(i + 1));
       break;
     }
     if (a === '--dry-run') out.dryRun = true;
+    else if (a === '--preview') out.dryRun = out.preview = true;
     else if (option !== null) {
       const value = option[2] ?? argv[++i];
       if (value === undefined) throw new WrongUse(SET_USAGE);
       // Before any call, as for a value: it is passed on to the release that does the change.
       if (option[1] === 'replace' && isSecret(value)) throw secretValue('--replace');
       if (option[1] === 'replace') out.replace.push(value);
-      else if (out.repo !== undefined || !validRepo(value)) throw new WrongUse(SET_USAGE);
+      else if (option[1] === 'expect') {
+        if (out.expect !== undefined) throw new WrongUse(SET_USAGE);
+        out.expect = value;
+      } else if (out.repo !== undefined || !validRepo(value)) throw new WrongUse(SET_USAGE);
       else out.repo = value;
     } else words.push(a);
   }
   if (words.length === 0) throw new WrongUse(SET_USAGE);
+  checkPreviewOptions(out.preview, out.expect);
   for (let i = 0; i < words.length; i += unset ? 1 : 2) {
     const name = words[i]!;
     const typed = unset ? undefined : words[i + 1];
@@ -415,7 +422,11 @@ export async function changeSettings(argv: string[], unset: boolean, d: Deps, no
     const p = await find();
     const pl = await plan(p, a, unset, d, now);
     // Another version renders only its own files, so it does the whole command.
-    if ('release' in pl) return runRelease(pl.release, ['settings', unset ? 'unset' : 'set', ...argv], d.cwd, d.run);
+    if ('release' in pl) {
+      // It would start without a question, and a program that shows previews could not answer one.
+      if (a.preview || a.expect !== undefined) throw new ProjectError(`this project has factory ${plain(pl.release)}, yours is ${FACTORY_VERSION}: run factory update first`);
+      return runRelease(pl.release, ['settings', unset ? 'unset' : 'set', ...argv], d.cwd, d.run);
+    }
     if (pl.text === undefined) {
       say(`nothing to change: ${pl.changes.map((c) => `${plain(c.name)} is ${valueOf(pl.before, c.name)}`).join(', ')}`);
       return 0;
@@ -425,13 +436,14 @@ export async function changeSettings(argv: string[], unset: boolean, d: Deps, no
     const shownNames = pl.changes.map(safeName);
     const id = createHash('sha256').update(JSON.stringify([p.sha, pl.changes.map((c) => [c.name, c.typed ?? null])])).digest('hex').slice(0, 8);
     const branch = `factory-settings/${slug(names)}-${id}`;
-    if (!a.dryRun) {
+    // A preview too: with the pull request open there is nothing to ask the member for.
+    if (!a.dryRun || a.preview) {
       const pull = await openPull(p, branch, d.run);
       if (pull !== undefined) {
         say(`Pull request #${pull.number} is already open for this change: ${pull.url}`);
         return 0;
       }
-      if (pl.render) await needWorkflowScope(d.run);
+      if (pl.render && !a.dryRun) await needWorkflowScope(d.run);
     }
     const c = await cloneDefault(p, d.run, d.host);
     try {
@@ -450,14 +462,28 @@ export async function changeSettings(argv: string[], unset: boolean, d: Deps, no
       if (unsafeOf(pl).length > 0) say(`${LOWERS} ${unsafeOf(pl).map((c) => plain(c.name)).join(', ')}`);
       if (pl.reach.length > 0) say(sentence(pl.reach));
       for (const w of warnings) process.stderr.write(`warning: ${shownProblem(w)}\n`);
+      const title = titleOf(verb, shownNames);
+      // It adds the files to git's index, so it comes after the diff.
+      const digestOf = async (): Promise<string> => previewDigest({ repo: p.repo, sha: c.sha, branch, title, tree: await treeOf(c, files, d.run) });
       if (a.dryRun) {
         say(shownLines(await diffOf(c, files, d.run)).join('\n'));
         say('--dry-run: nothing was pushed, and no pull request was opened');
+        if (a.preview) {
+          say(previewLine({
+            digest: await digestOf(),
+            repo: shownProblem(p.repo),
+            title: shownProblem(title),
+            changes: pl.changes.map((x) => ({ name: shownProblem(x.name), old: valueOf(pl.before, x.name, Infinity), new: valueOf(pl.after, x.name, Infinity) })),
+            lowers: unsafeOf(pl).map((x) => shownProblem(x.name)),
+            reach: pl.reach,
+          }));
+        }
         return 0;
       }
+      if (a.expect !== undefined) checkExpected(a.expect, await digestOf());
       const text = body(pl, files, warnings, pl.render ? await openChanges(p, d.run) : undefined);
       const note = `Settings: ${cut(shownNames.join(', '), MAX_SHOWN)}\n\n\`factory settings ${verb}\` wrote this. The diff of factory.yaml has the old and new values.`;
-      const url = await propose(p, c, { branch, title: titleOf(verb, shownNames), note, body: text, files }, d.run);
+      const url = await propose(p, c, { branch, title, note, body: text, files }, d.run);
       const number = /\/(\d+)$/.exec(url)?.[1];
       say(`Opened pull request${number === undefined ? '' : ` #${number}`}: ${url}`);
       say(`The change applies after you merge it into ${shellArg(plain(p.defaultBranch))}.`);

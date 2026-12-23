@@ -9,7 +9,7 @@ import { checkRegistry, loadRegistry } from '../src/third-party/registry.js';
 import { loadPack } from '../src/env/packs.js';
 import { CLAUDE_CODE_VERSION } from '../src/harness/claude-code.js';
 import { PINNED_ACTIONS } from '../src/ci/workflow.js';
-import { buildCli, buildMember, buildStatusApp } from '../scripts/bundle.mjs';
+import { buildAssistant, buildCli, buildMember, buildStatusApp } from '../scripts/bundle.mjs';
 
 const NOW = new Date('2026-12-10T00:00:00Z');
 const e = (o: Partial<ThirdPartyEntry> = {}): ThirdPartyEntry => ({
@@ -118,7 +118,7 @@ describe('committed third-party.json', () => {
   it('every npm package inside a bundle has an entry at the locked version', async () => {
     const out = mkdtempSync(join(tmpdir(), 'factory-tp-bundles-'));
     try {
-      const metafiles = [...(await buildCli(join(out, 'factory.mjs'))), ...(await buildMember(join(out, 'member.mjs'))), ...(await buildStatusApp(join(out, 'status.mjs')))];
+      const metafiles = [...(await buildCli(join(out, 'factory.mjs'))), ...(await buildMember(join(out, 'member.mjs'))), ...(await buildAssistant(join(out, 'assistant.mjs'))), ...(await buildStatusApp(join(out, 'status.mjs')))];
       const lock = JSON.parse(readFileSync('package-lock.json', 'utf8')).packages as Record<string, { version: string }>;
       // The lock file's key of each package with bytes in an output, for example `node_modules/a/node_modules/b`.
       const bundled = new Set(metafiles.flatMap((m) => Object.values(m.outputs).flatMap((o) => Object.entries(o.inputs))
