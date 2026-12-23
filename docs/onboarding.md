@@ -742,10 +742,16 @@ Commit everything on a branch and open a PR that the code owner reviews; merge i
 2. Review the spec; apply the label `zforge:spec-approved` to the pull request, not the issue (a human with write access, not the agent). Approve with the label, not with a pull request review. If the ticket's title or description is edited after the spec was drafted, an earlier spec approval no longer counts: zforge comments once, and you approve the spec again (or edit it) after checking it still fits.
    Labelling a ticket `zforge` again after its change was merged (or after its pull request was closed) does not run it again: zforge comments and stops. Open a follow-up ticket, or reopen the closed pull request and comment `/zforge`.
 3. The agent drafts the plan (`zforge-evidence/issue-<n>/plan.md`); review it and apply `zforge:plan-approved` to the pull request.
-4. The agent builds and verifies; the workflow runs the tests itself and records `test-output.txt` and `test-result.json`, and records cost. Evidence lands in `zforge-evidence/issue-<n>/` and as a workflow artifact.
+4. The agent builds and verifies; the workflow runs the tests itself and records `test-output.txt` and `test-result.json`, and records tokens and cost. Evidence lands in `zforge-evidence/issue-<n>/` and as a workflow artifact.
 5. High tier only: the workflow requests the configured `reviewers` and comments; a reviewer approves the PR, then someone comments `/zforge`. An approval counts only for the code it was given on: after a new code push (by anyone) the change is re-verified and needs a new approval; zforge's own evidence-only commits do not invalidate it.
 6. For tiers that include the deploy gate: with `deploy.approval: environment` the `deploy` job waits for approval on the protected environment and a required reviewer approves it in the Actions run; with `label` the run stops at `await-deploy-approval` until a person adds `zforge:deploy-approved` to the PR. Phase 1 deploys the PR branch BEFORE merge.
 7. Merge the PR through normal branch protection (re-trigger your own CI first, see prerequisite 5).
+
+### What a change used
+
+The pull request description has a `Spend:` line and a table with one row for each agent: tokens (new input, cached input, output) and dollars. The deploy comment repeats the line with the deploy agent in it. The status app and the assistant show the same. Nothing has to be set up.
+
+The dollars are Claude Code's estimate at API prices. With an API key that is about what you pay. With a Claude licence nothing is charged per run: the line says "worth about" and "not an API charge". "At least" means a run gave no figure (it failed or was stopped). Copilot reports no figures.
 
 ### Commands on the pull request
 

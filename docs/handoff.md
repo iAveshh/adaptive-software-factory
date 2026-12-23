@@ -247,6 +247,8 @@ Outside services (2026-12-20): a draft design answers how the agents can build a
 7. Asked on 2026-12-22, decided on 2026-12-23: this repository is renamed to zenith-forge and every part to `zforge`. The code is renamed; the repository and our own projects follow.
 8. Then update the zforge docs (see "When everything works: update the docs").
 
+Also on a branch, not merged: tokens and spend for each agent and pull request (design `docs/superpowers/specs/2026-12-23-spend-counter-design.md`), tested offline only.
+
 ## 7. Decisions already made
 
 Do not reopen these without a new reason. Each is recorded with its cost in `docs/decisions.md` or in the named document.

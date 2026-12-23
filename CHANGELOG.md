@@ -2,6 +2,17 @@
 
 Each release has a section here. Read "Needs your attention" before you update a project.
 
+## Unreleased
+
+- Each pull request shows the tokens and dollars of each agent and in total; the deploy comment repeats the line. The dollars are Claude Code's estimate at API prices, and licence use is not called a charge.
+- The status app shows the same for one change, and for each agent over the last 14 days.
+- A run that fails, times out or is stopped is now listed, and a total with a missing figure says "at least". A local run that pushes nothing keeps its figures on your machine for the next pushed run of that change.
+
+### Needs your attention
+
+- Run `zforge update` to get the spend line on your pull requests.
+- `cost.json` may now hold `tokens`, `billing` and `failed` for a run. Older files stay valid.
+
 ## 2.0.0 (2026-12-24)
 
 The product is now called zenith-forge, and its command is `zforge`.

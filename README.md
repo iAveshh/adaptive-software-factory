@@ -89,6 +89,7 @@ flowchart TD
 - **The workflow checks.** The tool and configuration that judge a run are always taken from your default branch, never from the branch under work.
 - **People approve.** Bot approvals do not count, and an approval goes stale when what was approved changes.
 - **Everything is recorded** in `zforge-evidence/<change-id>/` on the branch: `spec.md`, `plan.md`, `test-result.json`, `review.md`, `security.md`, `cost.json`, `deploy.json` and more.
+- **Spend is shown.** Each pull request says what each agent used: tokens and dollars at API prices (with a Claude licence, not a charge).
 
 ### Risk tiers
 
