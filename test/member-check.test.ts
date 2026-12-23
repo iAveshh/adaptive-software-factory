@@ -800,3 +800,11 @@ describe('factory check: the command', () => {
     }
   });
 });
+
+describe('factory check: newcomer 11, the set-up pull request is open', () => {
+  it('names it by number instead of saying to run setup', async () => {
+    const pull = [{ number: 12, html_url: 'https://github.com/o/r/pull/12' }];
+    const lines = await check(hub({ 'factory.yaml': '' }, [[/^pulls\?state=open&head=o:factory-setup\/install$/, pull]]));
+    expect(lines).toEqual([{ group: 'Files', mark: 'missing', what: 'the factory is not installed: pull request #12 sets it up and is not merged', fix: 'read factory.yaml in https://github.com/o/r/pull/12 and merge it, then run factory setup', stopsRuns: true }]);
+  });
+});

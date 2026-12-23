@@ -1,7 +1,7 @@
 // `factory setup`: from a project to a running factory. It reads the project in a clean clone of the default branch,
 // asks a few questions, writes the factory's files there and checks them, lists the GitHub changes, asks once, makes
 // them and opens one pull request. A second run does what is still missing. The member's checkout is not touched.
-import { lstatSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import picomatch from 'picomatch';
@@ -15,7 +15,7 @@ import { installFactory, validEnvironment, type InstallOptions, type InstallResu
 import { OWNER_RE } from '../install/remembered.js';
 import { highRiskPaths } from '../install/risk.js';
 import { askLine, Stopped } from './ask.js';
-import { inspect, ownCli, ownCliHash, WORKFLOW } from './check.js';
+import { inspect, ownCli, ownCliHash, SETUP_BRANCH as BRANCH, WORKFLOW } from './check.js';
 import { look, make, ReviewersRefused, type Change, type Look, type Made } from './github-setup.js';
 import { api, findProject, ProjectError, trustedFile, validRepo, WrongUse, type Project } from './project.js';
 import { cloneDefault, commit, git, needWorkflowScope, openPull, openRequest, propose, type Clone } from './propose.js';
@@ -40,7 +40,6 @@ export interface SetupDeps {
 type Answers = NonNullable<InstallOptions['answers']>;
 type Runs = Answers['runs'];
 
-const BRANCH = 'factory-setup/install';
 const TITLE = 'factory: set up';
 const NOTE = '`factory setup` wrote this.';
 const FORM = '.github/ISSUE_TEMPLATE/factory-change.yml';
@@ -121,6 +120,10 @@ async function yesNo(x: Context, question: string, suggestion: 'y' | 'n', flag: 
 }
 
 const NONE = /^(none|no|n|-)$/i;
+const NO_TESTS = 'No tests yet? Type true: every change then counts as tested. Set the real command later with factory settings set stack.testCommand.';
+/** What is said when the test command only says yes. */
+const UNTESTED = 'No tests run: the test command is `true`, so every change counts as tested. Set the real command with `factory settings set stack.testCommand <command>`.';
+const untested = (cfg: FactoryConfig): boolean => cfg.stack.testCommand.trim() === 'true';
 /** An answer to a question that asks for the command itself. */
 const NOT_A_COMMAND = /^(y|yes|ok|idk|\?)$/i;
 
@@ -141,7 +144,7 @@ function notPlain(name: 'testCommand' | 'installCommand' | 'buildCommand', comma
     stackCommandPrefixes({ stack: { testCommand: 'x', [name]: command } } as unknown as FactoryConfig);
     return /[\u0000-\u001f\u007f-\u009f]/.test(command) ? `stack.${name} must be one line` : undefined;
   } catch {
-    return `"${plain(command)}" is not one plain command (it may not hold ; | & $ \` < > ( ) * or a comma). Put the steps in one script of your project and give that, or write stack.${name} in factory.yaml by hand`;
+    return `"${plain(command)}" is not one plain command (it may not hold ; | & $ \` < > ( ) * or a comma). Put the steps in one script of your project and give that`;
   }
 }
 
@@ -151,8 +154,12 @@ async function typedCommand(x: Context, label: string, name: 'testCommand' | 'in
   for (;;) {
     const hint = suggestion === undefined ? (optional ? ' (press Enter for none)' : '') : ` [${plain(suggestion)}]${optional ? ' (- for none)' : ''}`;
     const answer = await ask(x, `${label}${hint}: `, flag) || suggestion;
-    if (answer === undefined || (optional && NONE.test(answer))) return undefined;
-    const why = NOT_A_COMMAND.test(answer) || NONE.test(answer) ? 'Type the command itself, for example: npm test' : notPlain(name, answer);
+    if (optional && (answer === undefined || NONE.test(answer))) return undefined;
+    if (answer === undefined || NONE.test(answer)) {
+      say(NO_TESTS);
+      continue;
+    }
+    const why = NOT_A_COMMAND.test(answer) ? 'Type the command itself, for example: npm test' : notPlain(name, answer);
     if (why === undefined) return answer;
     say(why);
   }
@@ -181,8 +188,7 @@ async function commands(x: Context, found: DetectedStack | null): Promise<Stack 
     if (command === undefined) {
       if (x.flags.yes === true) throw new WrongUse("I could not tell how this project's tests are run: add --test <command>");
       say(`I could not tell how this project's tests are run.${warned === '' ? '' : `\n${warned}`}`);
-      command = await typedCommand(x, 'Command that runs all its tests', 'testCommand', undefined, '--test <command>');
-      if (command === undefined) throw new ProjectError('no test command, so nothing was changed: the factory runs your tests on every change');
+      command = (await typedCommand(x, 'Command that runs all its tests', 'testCommand', undefined, '--test <command>'))!;
     }
     const asked = test === undefined && install === undefined && x.flags.yes !== true;
     return stack(command, asked ? await askInstall(x) : given(install, undefined), given(build, undefined));
@@ -458,11 +464,11 @@ function showLeft(found: Look): void {
 function why(change: Change): string {
   const labels: Record<string, string> = {
     'label factory': 'put it on an issue to start the factory',
-    'label factory:spec-approved': 'you add it to approve the spec',
-    'label factory:plan-approved': 'you add it to approve the plan',
+    'label factory:spec-approved': 'you add it to approve the spec: the written description of what will be built',
+    'label factory:plan-approved': 'you add it to approve the plan: how it will be built',
     'label factory:deploy-approved': 'you add it to approve a deploy',
     'label factory:local': "marks work built on a member's computer",
-    'label factory:ai-review-override': 'you add it to accept the AI review as it is',
+    'label factory:ai-review-override': 'you add it to accept a change although the AI reviewer, a second agent, still objects',
   };
   if (change.kind === 'actions') return '  (the factory opens its pull requests this way)';
   if (change.kind === 'environment') return "  (GitHub holds the deploy's approval and secrets there)";
@@ -595,6 +601,7 @@ function pullText(t: Text): string {
   if (t.missing.length > 0) lines.push('', `**${missingSecrets(t.missing)}. ${until} until then.** After the merge, \`factory setup\` sets it.`);
   if (t.unread) lines.push('', '**Whether the secret is set could not be read.** An admin runs `factory setup` after the merge.');
   if (t.done.unreadSecret.length > 0) lines.push('', `**${unreadSecrets(t.done.unreadSecret)}.** After the merge, \`factory setup\` looks again.`);
+  if (untested(cfg)) lines.push('', `**${UNTESTED}**`);
   const command = (s: string): string => code(shownProblem(s));
   const stack = cfg.stack;
   section('Your answers', [
@@ -605,7 +612,7 @@ function pullText(t: Text): string {
     a.deploy === null ? '- Deploy: none' : `- Deploy: ${command(a.deploy.command)} in the GitHub environment ${command(a.deploy.environment)}, approved ${a.deploy.approval === 'label' ? 'with the label `factory:deploy-approved` (weaker)' : 'by a reviewer'}`,
     a.highRisk.length > 0 && a.reviewers.length > 0 ? `- A person approves every change in: ${a.highRisk.map(command).join(', ')}` : '- No folder needs a person\'s approval',
     ...(a.reviewers.length === 0 ? [] : [`- Reviewers: ${a.reviewers.map(command).join(', ')}`]),
-    `- Owner of the factory's files (CODEOWNERS): ${command(t.owner)}`,
+    `- Owner of the factory's files (GitHub's CODEOWNERS file asks for their review when those change): ${command(t.owner)}`,
     ...(t.paths.length > 0 && (a.highRisk.length === 0 || a.reviewers.length === 0)
       ? [`- ${t.paths.map(command).join(', ')} look risky, but no approval is asked there: it needs a reviewer, who on the members' own computers must be someone else than the member.`] : []),
   ]);
@@ -702,7 +709,7 @@ async function first(x: Context): Promise<number> {
   try {
     if (branch !== undefined) await sameAsBranch(x, branch, prepared, 'nothing was changed');
     let settings = await look(p, prepared.cfg, x.run, { rule: false });
-    say(`\nI name ${plain(owner)} as the owner of the factory's files (--owner names someone else).`);
+    say(`\nI name ${plain(owner)} as the owner of the factory's files: GitHub's CODEOWNERS file then asks for their review when those files change (--owner names someone else).`);
     if (answers.deploy !== null) say(`Deploy command: ${shownProblem(answers.deploy.command)} (GitHub environment ${plain(environment)})`);
     const blockers = prepared.installed.warnings.filter((w) => answers.deploy !== null && /^(add|commit) /.test(w));
     for (const w of blockers) say(`Before the first deploy, ${shownProblem(w)}`);
@@ -771,10 +778,11 @@ async function first(x: Context): Promise<number> {
     const number = /\/(\d+)$/.exec(url)?.[1];
     say(`\nOpened pull request${number === undefined ? '' : ` #${number}`}: ${url}`);
     await sayChecks(x);
-    say(`\nNext: read the pull request and merge it, then ${finish(x)}.`);
-    if (missing.length > 0) say(`${missingSecrets(missing)}, so ${stops(missing, prepared.cfg)} yet: \`factory setup\` asks again.`);
+    say(`\nNext: read factory.yaml in the pull request (the other files are the factory's own, and lines it adds to yours), merge it, then ${finish(x)}.`);
+    if (missing.length > 0) say(`${missingSecrets(missing)}, so ${stops(missing, prepared.cfg)} yet: \`factory setup\` asks again after the merge.`);
     else if (done.failed !== undefined || done.refused.length > 0) say('That run also tries again what was not done above.');
     if (done.unreadSecret.length > 0) say(`${unreadSecrets(done.unreadSecret)}: \`factory setup\` looks again.`);
+    if (untested(prepared.cfg)) say(UNTESTED);
     return done.failed === undefined && done.refused.length === 0 ? 0 : 1;
   } finally {
     prepared.clone.remove();
@@ -841,6 +849,8 @@ async function again(x: Context): Promise<number> {
     return 1;
   }
   say(`\nThe factory is set up${settings.differs.length + settings.unknown.length > 0 ? ', but look at the points above' : ''}.`);
+  if (untested(cfg)) say(UNTESTED);
+  if (!existsSync(join(p.root, 'factory.yaml'))) say('Run `git pull` in your clone first: factory.yaml is on GitHub, not in this folder yet.');
   // The factory records only the files it wrote itself.
   sayTicket(x, !hasCiAgent(cfg), (manifest as { files?: Record<string, string> }).files?.[FORM] === undefined && await trustedFile(p, FORM, x.run) !== undefined);
   return 0;

@@ -240,18 +240,16 @@ describe('factory setup, the first run', () => {
     expect(cfg['stack']).toMatchObject({ testCommand: 'npm run ci', buildCommand: 'npm run build' });
     expect(cfg['stack'].installCommand).toBeUndefined();
     const t = scene();
-    refused(t, await setup(t, ['--test', 'a; b', '--yes']), 2, /stack\.testCommand.*factory\.yaml/);
+    refused(t, await setup(t, ['--test', 'a; b', '--yes']), 2, /"a; b" is not one plain command.*one script of your project and give that$/m);
   });
 
-  it('nothing detected: the test command is asked without a suggestion, and an empty answer stops', async () => {
-    const s = scene({ 'README.md': 'x' });
-    const r = await setup(s, [], { say: [''] });
-    refused(s, r, 1, /no test command, so nothing was changed/);
-    expect(r.asked[0]).not.toContain('[');
+  it('nothing detected: the test command is asked without a suggestion, and --yes does not guess one', async () => {
     const t = scene({ 'README.md': 'x' });
     refused(t, await setup(t, ['--yes']), 2, /--test/);
     const u = scene({ 'README.md': 'x' });
-    expect((await setup(u, [], { say: ['make test', '', '', '', 'y'] })).code).toBe(0);
+    const r = await setup(u, [], { say: ['make test', '', '', '', 'y'] });
+    expect(r.code, r.err).toBe(0);
+    expect(r.asked[0]).not.toContain('[');
     expect(parse(u.show(BRANCH, 'factory.yaml'))).toMatchObject({ stack: { testCommand: 'make test' } });
   });
 
@@ -1073,13 +1071,13 @@ const FIRST_RUN = [
   "Who approves changes in those folders? GitHub logins, separated by spaces.",
   "Their logins [octo]: ",
   "",
-  "I name @octo as the owner of the factory's files (--owner names someone else).",
+  "I name @octo as the owner of the factory's files: GitHub's CODEOWNERS file then asks for their review when those files change (--owner names someone else).",
   "",
   "I will change these GitHub settings with your login. I only add:",
   "  + label factory  (put it on an issue to start the factory)",
-  "  + label factory:spec-approved  (you add it to approve the spec)",
-  "  + label factory:plan-approved  (you add it to approve the plan)",
-  "  + label factory:ai-review-override  (you add it to accept the AI review as it is)",
+  "  + label factory:spec-approved  (you add it to approve the spec: the written description of what will be built)",
+  "  + label factory:plan-approved  (you add it to approve the plan: how it will be built)",
+  "  + label factory:ai-review-override  (you add it to accept a change although the AI reviewer, a second agent, still objects)",
   "  + let GitHub Actions create and approve pull requests  (the factory opens its pull requests this way)",
   "  + secret ANTHROPIC_API_KEY (gh asks you for its value)",
   "Make these changes and open the pull request with the factory's files? [y/N] y",
@@ -1091,7 +1089,7 @@ const FIRST_RUN = [
   "",
   "Opened pull request #12: https://github.com/o/r/pull/12",
   "",
-  "Next: read the pull request and merge it, then run `factory setup` again to finish.",
+  "Next: read factory.yaml in the pull request (the other files are the factory's own, and lines it adds to yours), merge it, then run `factory setup` again to finish.",
   "",
 ].join('\n');
 
@@ -1099,7 +1097,7 @@ const SECOND_RUN = [
   "The factory's files are on main of o/r. Checking what GitHub still needs.",
   "",
   "I will change these GitHub settings with your login. I only add:",
-  "  + rule \"factory: protect main\": a pull request with 1 approval, stale approvals are dismissed, no force push or deletion (3 people can write). No code owner's approval is required: @octo is not a team, and nobody can approve their own pull request",
+  "  + rule \"factory: protect main\": one other person must approve each pull request; new commits need a new approval; no force push or deletion (3 people can write)",
   "  + secret ANTHROPIC_API_KEY (gh asks you for its value)",
   "Go ahead? [y/N] y",
   "",
@@ -1111,6 +1109,74 @@ const SECOND_RUN = [
   "main requires checks to pass. GitHub does not start them on pull requests the factory opens: close and reopen such a pull request to start them (https://github.com/iAveshh/adaptive-software-factory/blob/main/docs/onboarding.md#prerequisites, point 5).",
   "",
   "The factory is set up.",
+  "Run `git pull` in your clone first: factory.yaml is on GitHub, not in this folder yet.",
   "Start your first ticket: open https://github.com/o/r/issues/new?template=factory-change.yml and add the label factory.",
   "",
 ].join('\n');
+
+const NO_TESTS = 'No tests yet? Type true: every change then counts as tested. Set the real command later with factory settings set stack.testCommand.';
+
+describe('factory setup, what stopped or confused a newcomer', () => {
+  it.each(['', 'none'])('newcomer 1: "%s" for the test command is asked again, and `true` sets up with no tests, which is said', async (no) => {
+    const s = scene({ 'README.md': 'x' });
+    const r = await setup(s, [], { say: [no, 'true', '', '', '', 'y'] });
+    expect(r, r.err).toMatchObject({ code: 0 });
+    expect(r.out).toContain(`Command that runs all its tests: ${no}\n${NO_TESTS}\nCommand that runs all its tests: true\n`);
+    expect(parse(s.show(BRANCH, 'factory.yaml'))).toMatchObject({ stack: { testCommand: 'true' } });
+    const said = 'No tests run: the test command is `true`, so every change counts as tested. Set the real command with `factory settings set stack.testCommand <command>`.';
+    expect(s.posted().body).toContain(`**${said}**`);
+    expect(r.out.slice(r.out.indexOf('Next:'))).toContain(said);
+    s.merge();
+    const again = await setup(s, ['--yes-github']);
+    expect(again.out.slice(again.out.indexOf('The factory is set up'))).toContain(said);
+  });
+
+  it('newcomer 2: `factory settings` before the files are pulled says to run `git pull`, and so does the end of setup', async () => {
+    const s = scene();
+    expect((await setup(s, [], { say: ENTER })).code).toBe(0);
+    s.merge();
+    const again = await setup(s, ['--yes-github']);
+    expect(again.out).toContain('Run `git pull` in your clone first: factory.yaml is on GitHub, not in this folder yet.');
+    let err = '';
+    vi.spyOn(process.stderr, 'write').mockImplementation((x) => ((err += String(x)), true));
+    expect(await memberMain(['settings'], { cwd: s.work })).toBe(1);
+    expect(err).toBe('factory.yaml is on main of o/r, not in this folder yet: run `git pull` on main first\n');
+  });
+
+  it('newcomer 5: a command with shell characters does not point at a file that is not there yet', async () => {
+    const s = scene();
+    const r = await setup(s, [], { say: ['n', 'a && b', 'npm test', '', '', '', '', '', 'y'] });
+    expect(r.out).toContain('Put the steps in one script of your project and give that\n');
+    expect(r.out).not.toContain('by hand');
+  });
+
+  it('newcomer 6 and 7: the last lines say when the secret is asked again, and what to read in the pull request', async () => {
+    const s = scene();
+    const r = await setup(s, [], { say: ENTER, leaveSecret: true });
+    expect(r.out).toContain('Next: read factory.yaml in the pull request (the other files are the factory\'s own, and lines it adds to yours), merge it, then run `factory setup` again to finish.');
+    expect(r.out).toContain('so no change can run yet: `factory setup` asks again after the merge.');
+  });
+
+  it('newcomer 13: "spec", "plan", "AI review" and the owner of the files are explained where they first stand', async () => {
+    const s = scene();
+    const r = await setup(s, [], { say: ENTER });
+    expect(r.out).toContain('(you add it to approve the spec: the written description of what will be built)');
+    expect(r.out).toContain('(you add it to approve the plan: how it will be built)');
+    expect(r.out).toContain('(you add it to accept a change although the AI reviewer, a second agent, still objects)');
+    expect(r.out).toContain("I name @octo as the owner of the factory's files: GitHub's CODEOWNERS file then asks for their review when those files change (--owner names someone else).");
+  });
+});
+
+describe('factory settings after setup, as a newcomer sees it', () => {
+  it('newcomer 4: without --remote it says these points were not checked and names `factory check`', async () => {
+    const s = scene();
+    expect((await setup(s, [], { say: ENTER })).code).toBe(0);
+    s.merge();
+    git(s.work, 'pull', '-q', s.origin, 'main');
+    let out = '';
+    vi.spyOn(process.stdout, 'write').mockImplementation((x) => ((out += String(x)), true));
+    await memberMain(['settings'], { cwd: s.work });
+    expect(out).toContain('Needs your attention\n  Not checked here, so these may be in place already; `factory check` looks on GitHub:\n  secret ANTHROPIC_API_KEY  ->  ');
+    expect(out).not.toContain('To check these on GitHub');
+  });
+});

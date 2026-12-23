@@ -654,3 +654,23 @@ describe('factory settings', () => {
     expect([...AGENT_CLI_SUBCOMMANDS, ...REVIEWER_CLI_SUBCOMMANDS]).not.toContain('settings');
   });
 });
+
+describe('factory settings: newcomer 14, the third-party entries', () => {
+  it('shows one line with the count, and --all shows them', async () => {
+    const d = mkdtempSync(join(tmpdir(), 'factory-settings-'));
+    const file = join(d, 'factory.yaml');
+    const entry = (name: string): Obj => ({ name, version: '1.0.0', license: 'MIT', reviewedAt: '2026-12-09', source: 'https://example.com' });
+    writeFileSync(file, stringify({ ...minimal(), thirdParty: [entry('a'), entry('b'), entry('c')] }));
+    let out = '';
+    vi.spyOn(process.stdout, 'write').mockImplementation((s: unknown) => ((out += String(s)), true));
+    await main(['settings', '--config', file]);
+    const short = out;
+    out = '';
+    await main(['settings', '--config', file, '--all']);
+    vi.restoreAllMocks();
+    rmSync(d, { recursive: true, force: true });
+    expect(short).toContain('  thirdParty: 3 entries (--all shows them)\n');
+    expect(short).not.toContain('thirdParty[');
+    expect(out).toContain('  thirdParty[2].name: "c"\n');
+  });
+});

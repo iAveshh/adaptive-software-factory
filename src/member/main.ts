@@ -70,10 +70,30 @@ async function settings(argv: string[], cwd: string, run: Runner): Promise<numbe
   if (argv.some((a) => a === '--config' || a.startsWith('--config='))) return main(argv);
   const root = await checkoutRoot(cwd, run);
   const config = root === undefined ? undefined : join(root, 'factory.yaml');
-  if (root === undefined || config === undefined || !existsSync(config)) throw new ProjectError('this folder has no factory.yaml: go to your project, or pass --config <file>');
+  if (root === undefined || config === undefined || !existsSync(config)) {
+    const there = root === undefined ? undefined : await notPulled(argv, root, run);
+    throw new ProjectError(there ?? 'this folder has no factory.yaml: go to your project, or pass --config <file>');
+  }
   const extra = ['--config', config];
   if (argv.includes('--remote') && !argv.some(isRepo)) extra.push('--repo', await originRepo(root, run));
-  return main([...argv, ...extra]);
+  process.env['FACTORY_FROM_MEMBER'] = '1';
+  try {
+    return await main([...argv, ...extra]);
+  } finally {
+    delete process.env['FACTORY_FROM_MEMBER'];
+  }
+}
+
+/** Says to pull when the default branch on GitHub has a factory.yaml; undefined otherwise, or when that cannot be read. */
+async function notPulled(argv: string[], root: string, run: Runner): Promise<string | undefined> {
+  const repo = repoOption(argv);
+  try {
+    const p = await findProject({ cwd: root, run, ...(repo === undefined ? {} : { repo }) });
+    if (await trustedFile(p, 'factory.yaml', run) === undefined) return undefined;
+    return `factory.yaml is on ${p.defaultBranch} of ${p.repo}, not in this folder yet: run \`git pull\` on ${p.defaultBranch} first`;
+  } catch {
+    return undefined;
+  }
 }
 
 const CHECK_USAGE = 'usage: factory check [--repo <owner>/<name>] [--json]';

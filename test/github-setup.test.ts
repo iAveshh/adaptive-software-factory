@@ -148,7 +148,7 @@ describe('factory setup on GitHub: a new repository', () => {
       'environment production, which asks alice, bob to approve each deploy',
       ...LABELS.map((l) => `label ${l}`),
       'let GitHub Actions create and approve pull requests',
-      'rule "factory: protect main": a pull request with 1 approval, stale approvals are dismissed, no force push or deletion (2 people can write). A deploy adds a commit, so approve again before you merge',
+      'rule "factory: protect main": one other person must approve each pull request; new commits need a new approval; no force push or deletion (2 people can write). A deploy adds a commit, so approve again before you merge',
       'secret ANTHROPIC_API_KEY (gh asks you for its value)',
     ]);
 
@@ -302,7 +302,7 @@ describe('factory setup on GitHub: the branch rule', () => {
   it('asks no approval when one person can write, and says why', async () => {
     const r = await rule({ writers: ['alice'] }, { owner: '@o/team' });
     expect(r.parameters).toMatchObject({ required_approving_review_count: 0, require_code_owner_review: false, dismiss_stale_reviews_on_push: true });
-    expect(r.what).toBe('rule "factory: protect main": a pull request, stale approvals are dismissed, no force push or deletion. No approval is required: only one person can write, and nobody can approve their own pull request');
+    expect(r.what).toBe('rule "factory: protect main": every change goes in by pull request; no force push or deletion. No approval is needed: only one person can write, and nobody can approve their own pull request');
   });
 
   it('asks a code owner only when the owner is a team', async () => {
@@ -524,7 +524,6 @@ describe('factory setup on GitHub: fix round 1', () => {
   });
 
   it.each<[string, string, Partial<State>, string]>([
-    ['a person', '@alice', {}, '@alice is not a team, and nobody can approve their own pull request'],
     ['a team of one', '@o/team', { teams: { 'o/team': ['alice'] } }, 'the team @o/team has fewer than two members, and nobody can approve their own pull request'],
     ['a team that cannot be read', '@o/team', {}, 'the members of @o/team could not be read'],
   ])('asks no code owner when the owner is %s, and says why', async (_name, owner, start, why) => {
@@ -636,5 +635,21 @@ describe('factory setup on GitHub: fix round 1', () => {
     const l = await look(P, config(), h.run, { rule: true });
     expect(l.differs).toEqual([]);
     expect(l.unknown).toEqual(['a rule that requires a pull request on main  ->  https://github.com/o/r/settings/rules']);
+  });
+});
+
+describe('factory setup on GitHub: newcomer 10, the branch rule in plain words', () => {
+  const what = async (start: Partial<State>, owner: string) => (await look(P, config(), hub(start).run, { rule: true, owner })).changes.find((c) => c.kind === 'rule')!.what;
+
+  it('with more than one person who can write', async () => {
+    expect(await what({}, '@alice')).toBe('rule "factory: protect main": one other person must approve each pull request; new commits need a new approval; no force push or deletion (2 people can write). A deploy adds a commit, so approve again before you merge');
+  });
+
+  it('with one person', async () => {
+    expect(await what({ writers: ['alice'] }, '@alice')).toBe('rule "factory: protect main": every change goes in by pull request; no force push or deletion. No approval is needed: only one person can write, and nobody can approve their own pull request');
+  });
+
+  it('with a team as owner', async () => {
+    expect(await what({ teams: { 'o/team': ['alice', 'bob'] } }, '@o/team')).toBe('rule "factory: protect main": one other person must approve each pull request, and where a file has a code owner the approval must be theirs; new commits need a new approval; no force push or deletion (2 people can write). A deploy adds a commit, so approve again before you merge');
   });
 });

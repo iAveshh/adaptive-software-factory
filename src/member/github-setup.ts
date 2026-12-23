@@ -187,7 +187,8 @@ async function codeOwner(run: FullRunner, owner: string | undefined): Promise<{ 
   const shown = plain(owner);
   const own = 'and nobody can approve their own pull request';
   const team = /^@([A-Za-z0-9-]+)\/([A-Za-z0-9_-][A-Za-z0-9._-]*)$/.exec(owner);
-  if (team === null) return { ask: false, why: `${shown} is not a team, ${own}` };
+  // A person as owner: nobody has to be told why their approval is not required.
+  if (team === null) return { ask: false };
   const pages = await read(run, `orgs/${team[1]!}/teams/${team[2]!}/members?per_page=100`, '--paginate', '--slurp');
   if (!Array.isArray(pages)) return { ask: false, why: `the members of ${shown} could not be read` };
   const people = (pages.flat() as ({ type?: unknown } | null)[]).filter((m) => m?.type === 'User');
@@ -197,13 +198,14 @@ async function codeOwner(run: FullRunner, owner: string | undefined): Promise<{ 
 function ruleChange(repo: string, branch: string, writers: number, owner: { ask: boolean; why?: string }, deploys: boolean): Change {
   const approvals = writers >= 2 ? 1 : 0;
   const name = ruleName(branch);
-  const noOwner = approvals === 1 && owner.why !== undefined ? `. No code owner's approval is required: ${owner.why}` : '';
+  const noOwner = owner.why === undefined ? '' : `. No code owner's approval is required: ${owner.why}`;
+  const theirs = owner.ask ? ', and where a file has a code owner the approval must be theirs' : '';
   const how = approvals === 0
-    ? '. No approval is required: only one person can write, and nobody can approve their own pull request'
-    : ` (${writers} people can write)${deploys ? '. A deploy adds a commit, so approve again before you merge' : ''}${noOwner}`;
+    ? 'every change goes in by pull request; no force push or deletion. No approval is needed: only one person can write, and nobody can approve their own pull request'
+    : `one other person must approve each pull request${theirs}; new commits need a new approval; no force push or deletion (${writers} people can write)${deploys ? '. A deploy adds a commit, so approve again before you merge' : ''}${noOwner}`;
   return {
     kind: 'rule',
-    what: `rule "${name}": a pull request${approvals === 0 ? '' : ' with 1 approval'}, ${approvals === 1 && owner.ask ? "a code owner's approval, " : ''}stale approvals are dismissed, no force push or deletion${how}`,
+    what: `rule "${name}": ${how}`,
     make: async (run) => {
       const now = await new GhCliClient(run, repo).pullRequestRequired(branch);
       if (now === 'yes') throw new Skipped(`a pull request is required on ${branch} now, so no rule was added`);

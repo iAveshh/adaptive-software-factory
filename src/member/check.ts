@@ -28,6 +28,8 @@ export const WORKFLOW = '.github/workflows/factory.yml';
 export const RELEASES = 'https://github.com/iAveshh/adaptive-software-factory/releases/download';
 /** The first release with `settings set` and `update`. */
 export const FIRST_WITH_COMMANDS = '1.2.0';
+/** The branch of the pull request of `factory setup`. */
+export const SETUP_BRANCH = 'factory-setup/install';
 /** For a project whose install record cannot be read, which `factory update` refuses. */
 const REINSTALL = 'in a clone of the project: factory install --target . (then commit what it changes)';
 const ANOTHER = 'your factory is another version';
@@ -398,13 +400,33 @@ async function changeLines(p: Project, gh: GhCliClient, take: () => Why, factory
 
 const clean = (l: CheckLine): CheckLine => ({ ...l, what: plain(l.what), ...(l.fix === undefined ? {} : { fix: plain(l.fix) }) });
 
+/** The open pull request of `factory setup`; undefined when there is none or it cannot be read. */
+async function setupPull(p: Project, run: Runner): Promise<{ number: number; url: string } | undefined> {
+  const r = await run('gh', ['api', `repos/${p.repo}/pulls?state=open&head=${p.repo.split('/')[0]}:${SETUP_BRANCH}`]);
+  try {
+    const [pull] = JSON.parse(r.stdout) as { number?: unknown; html_url?: unknown }[];
+    return r.exitCode === 0 && typeof pull?.number === 'number' && typeof pull.html_url === 'string' ? { number: pull.number, url: pull.html_url } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** `repoGiven`: check was given --repo, so the factory commands it names need it too. */
 export async function inspect(p: Project, run: Runner, now: Date, own: string | null = ownCliHash(), repoGiven = false): Promise<{ lines: CheckLine[]; projectVersion: string | null }> {
   const factory: Command = (rest) => `factory ${rest}${repoGiven ? ` --repo ${p.repo}` : ''}`;
   const watch = watched(run);
   const gh = new GhCliClient(watch.run, p.repo);
   const i = await installed(p, watch.run).catch(() => undefined);
-  if (i === 'none') return { lines: [{ group: 'Files', mark: 'missing', what: 'the factory is not installed', fix: factory('setup'), stopsRuns: true }], projectVersion: null };
+  if (i === 'none') {
+    const open = await setupPull(p, watch.run);
+    const line = (what: string, fix: string): CheckLine => ({ group: 'Files', mark: 'missing', what, fix, stopsRuns: true });
+    return {
+      lines: [open === undefined
+        ? line('the factory is not installed', factory('setup'))
+        : line(`the factory is not installed: pull request #${open.number} sets it up and is not merged`, `read factory.yaml in ${plain(open.url)} and merge it, then run ${factory('setup')}`)],
+      projectVersion: null,
+    };
+  }
   const files = watch.take();
   const m = i?.manifest;
   const settings = i === undefined

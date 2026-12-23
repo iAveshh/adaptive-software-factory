@@ -1,6 +1,6 @@
 # Adaptive Software Factory
 
-You write a ticket in your GitHub repository, and an AI coding agent writes the spec, the plan and the code and checks them. You approve the steps that matter, and you merge the result.
+You write a ticket in your GitHub repository, and an AI coding agent writes the spec (what will be built), the plan (how) and the code, and checks them. You approve the steps that matter, and you merge the result.
 
 ## Set it up
 
@@ -10,13 +10,17 @@ You need:
 - [Node 22](https://nodejs.org) or later, git, and the [GitHub CLI](https://cli.github.com), signed in: `gh auth login`, then `gh auth refresh -s workflow`;
 - an Anthropic API key or a Claude subscription, to pay for the agent.
 
-**1. Install the factory** on your computer, once:
+**1. Install the factory** on your computer, once. No release exists yet, so build it from this repository:
 
 ```bash
-npm install -g https://github.com/iAveshh/adaptive-software-factory/releases/download/v<version>/factory-<version>.tgz
+git clone https://github.com/iAveshh/adaptive-software-factory
+cd adaptive-software-factory
+npm ci
+npm run bundle
+npm install -g .
 ```
 
-No release exists yet: until then, run `npm ci && npm run bundle` in a checkout of this repository, and write `node <factory folder>/dist/factory-member.mjs` where this page says `factory`.
+This gives the `factory` command. It runs from that folder, so keep the folder. If your computer does not allow a global install, leave out the last line and write `node <factory folder>/dist/factory-member.mjs` where this page says `factory`. Once there is a release, `npm install -g https://github.com/iAveshh/adaptive-software-factory/releases/download/v<version>/factory-<version>.tgz` does the same without a copy of the repository.
 
 **2. Set up your project.** In a clone of it:
 
@@ -24,9 +28,9 @@ No release exists yet: until then, run `npm ci && npm run bundle` in a checkout 
 factory setup
 ```
 
-It reads your project, asks a few questions with a suggested answer each, lists the GitHub settings it would add, asks once, and opens one pull request. It never edits or deletes a setting that is there, and your checkout is not changed.
+It reads your project, asks a few questions with a suggested answer each, lists the GitHub settings it would add, asks before it adds them, and opens one pull request. It never edits or deletes a setting that is there, and your checkout is not changed.
 
-**3. Merge that pull request**, then run `factory setup` again. It adds what is still missing, such as the rule that protects your main branch.
+**3. Merge that pull request**, then run `factory setup` again. It lists what is still missing, such as the rule that protects your main branch, and asks again before it adds it.
 
 **4. Open your first ticket.** That second run ends with the address of a new issue: give it the label `factory`. The factory opens a pull request with its spec; read it and add the label it asks for.
 

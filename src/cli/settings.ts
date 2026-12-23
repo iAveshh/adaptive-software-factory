@@ -115,12 +115,20 @@ function byEntry(lines: string[]): string[] {
   return out;
 }
 
+/** The reviewed third-party entries are the installer's: one line says how many there are. */
+function counted(lines: string[]): string[] {
+  const own = (l: string): string | undefined => /^ {2}thirdParty\[(\d+)\]/.exec(l)?.[1];
+  const count = new Set(lines.map(own).filter((n) => n !== undefined)).size;
+  if (count === 0) return lines;
+  return [...lines.filter((l) => own(l) === undefined), `  thirdParty: ${count} ${count === 1 ? 'entry' : 'entries'} (--all shows them)`];
+}
+
 function settingLines(raw: unknown, all: boolean): string[] {
   const seen = new Set<string>();
   return SETTING_GROUPS.flatMap((group) => {
     // An empty list stands for several settings at once: show it once.
     const lines = SETTINGS.filter((s) => s.group === group).flatMap((s) => linesOf(raw, s, all)).filter((l) => !seen.has(l) && seen.add(l) !== undefined);
-    return lines.length === 0 ? [] : [group, ...byEntry(lines), ''];
+    return lines.length === 0 ? [] : [group, ...(all ? byEntry(lines) : counted(byEntry(lines))), ''];
   });
 }
 
@@ -312,8 +320,11 @@ export async function settingsCmd(argv: string[]): Promise<number> {
     } else {
       const r = await needLines(list, gh);
       failed ||= r.failed;
+      // `factory settings` of the member's program, which has `factory check` to look.
+      const member = gh === undefined && process.env['FACTORY_FROM_MEMBER'] === '1';
+      if (member && r.lines.length > 0) out.push('  Not checked here, so these may be in place already; `factory check` looks on GitHub:');
       out.push(...r.lines);
-      if (gh === undefined) out.push('  To check these on GitHub: node .factory/factory.mjs settings --remote --repo ' + (given ?? '<owner>/<repo>'));
+      if (gh === undefined && !member) out.push('  To check these on GitHub: node .factory/factory.mjs settings --remote --repo ' + (given ?? '<owner>/<repo>'));
     }
   }
   process.stdout.write(`${out.join('\n')}\n`);
