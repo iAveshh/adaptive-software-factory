@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { addRuns, parseCost, type CostRecord } from '../evidence/cost.js';
+import { addRuns, parseCost, type Billing, type CostRecord, type RunCost } from '../evidence/cost.js';
 import { writeEvidence } from '../evidence/folder.js';
 import { runModel } from '../review/level.js';
 import { scrubSecrets } from '../evidence/scrub.js';
@@ -150,14 +150,24 @@ export async function costRecord(argv: string[]): Promise<number> {
   const adapter = getAdapter(cfg.harness);
   // The workflow writes the run result under RUNNER_TEMP, which on GitHub's runners is not the system temp directory.
   const runnerTemp = process.env['RUNNER_TEMP'];
-  const text = readFromFile(from, join(folder.root, '..'), runnerTemp ? [runnerTemp] : []);
+  let text = '';
+  let unreadable: unknown;
+  try {
+    text = readFromFile(from, join(folder.root, '..'), runnerTemp ? [runnerTemp] : []);
+  } catch (e) {
+    // With --stage a run without output is still a run: it is listed (below) before the refusal.
+    if (stage === undefined) throw e;
+    unreadable = e;
+  }
   process.stderr.write(describeRun(text));
   const run = adapter.parseRun(text);
   const reports = adapter.costReporting;
-  // A failed run was still billed: when it states its cost, that is added before the run is refused.
-  if (run.isError && !(reports && run.costUsd !== null)) throw new Blocked('run result is an error; cost not recorded');
-  // A harness without cost reporting (Copilot) records 0 and reported:false; summing keeps reported:false unless some run reported.
-  if (reports && run.costUsd === null) throw new Blocked('run result has no cost; cost not recorded');
+  // A failed run was still billed: when it states its cost, that is added before the run is refused. With --stage a
+  // run that states none is added too (costUsd null), so that the total is never shown as complete without it.
+  const refused = run.isError && !(reports && run.costUsd !== null) ? 'run result is an error; cost not recorded'
+    // A harness without cost reporting (Copilot) records 0 and reported:false; summing keeps reported:false unless some run reported.
+    : reports && run.costUsd === null ? 'run result has no cost; cost not recorded' : null;
+  if (refused !== null && stage === undefined) throw new Blocked(refused);
   let prior: CostRecord | null = null;
   const costPath = join(folder.root, 'cost.json');
   if (existsSync(costPath)) {
@@ -169,7 +179,14 @@ export async function costRecord(argv: string[]): Promise<number> {
     }
   }
   const model = stage === undefined ? null : (runModel(cfg, cfg.harness, stage, tier) ?? null);
-  const next = addRuns(prior, [{ stage: stage ?? '', model, costUsd: reports ? run.costUsd : null }], reports);
+  // Who is billed is the sign-in the agent has in zforge.yaml (the output of a CI run does not say).
+  const auth = cfg.agents.find((a) => a.harness === cfg.harness)?.auth;
+  const billing: Billing | undefined = !reports || auth === undefined ? undefined : auth === 'claude-licence' ? 'licence' : 'api';
+  const entry: RunCost = {
+    stage: stage ?? '', model, costUsd: reports ? run.costUsd : null,
+    ...(run.tokens === null ? {} : { tokens: run.tokens }), ...(billing === undefined ? {} : { billing }), ...(run.isError ? { failed: true } : {}),
+  };
+  const next = addRuns(prior, [entry], reports);
   // Without --stage the cost is added to the total only, and a list that is there stays as it is.
   if (stage === undefined) {
     delete next.runs;
@@ -177,6 +194,8 @@ export async function costRecord(argv: string[]): Promise<number> {
   }
   const total = next.costUsd;
   writeEvidence(folder, 'cost.json', JSON.stringify(next), secretValuesFrom());
+  if (unreadable !== undefined) throw unreadable;
+  if (refused !== null) throw new Blocked(refused);
   if (run.isError) throw new Blocked(`run result is an error; its cost was recorded (total ${total} USD)`);
   process.stdout.write(`${total}\n`);
   return 0;

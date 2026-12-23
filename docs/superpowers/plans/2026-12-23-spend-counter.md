@@ -4,11 +4,11 @@ Design: `docs/superpowers/specs/2026-12-23-spend-counter-design.md`. Tests first
 
 ### Task 1: record (`src/evidence/cost.ts`, `src/harness/*`, `src/cli/facts.ts`)
 
-- [ ] `cost.ts` types: `Tokens { input, cacheWrite, cacheRead, output }` (non-negative safe integers), `Billing = 'api' | 'licence'`,
+- [x] `cost.ts` types: `Tokens { input, cacheWrite, cacheRead, output }` (non-negative safe integers), `Billing = 'api' | 'licence'`,
   `RunCost` gains optional `tokens`, `billing`, `failed`. `parseCost` checks them when present ('cost.json is corrupt' otherwise).
-- [ ] `extractTokens(result)`: sum of `modelUsage`; null when absent, empty or malformed. `extractCost`: null for the zeroed crash result (decision 5).
-- [ ] `parseRun` also returns `tokens` and `billing` (from the stream's `init` event: `api`, `licence`, or null; Copilot: both null).
-- [ ] `cost record`: writes tokens, billing (config `auth`) and `failed`. With `--stage`, a run that states no cost (also: empty or unreadable
+- [x] `extractTokens(result)`: sum of `modelUsage`; null when absent, empty or malformed. `extractCost`: null for the zeroed crash result (decision 5).
+- [x] `parseRun` also returns `tokens` and `billing` (from the stream's `init` event: `api`, `licence`, or null; Copilot: both null).
+- [x] `cost record`: writes tokens, billing (config `auth`) and `failed`. With `--stage`, a run that states no cost (also: empty or unreadable
   output) is added with `costUsd: null`, then refused as today. Without `--stage` nothing changes.
 
 ### Task 2: show on the pull request (`src/evidence/spend.ts` new, `src/cli/pr-body.ts`, `src/cli/facts.ts`, `src/ci/script.ts`)

@@ -1,4 +1,5 @@
 import type { AgentEntry, ZforgeConfig, Harness } from '../config/schema.js';
+import type { Billing, Tokens } from '../evidence/cost.js';
 
 export interface InstallFile { path: string; content: string }
 
@@ -53,7 +54,11 @@ export interface HarnessAdapter {
   /** Shell lines the CI workflow runs before the harness step (install, version check); may depend on the config. */
   ciSetup?: string[] | ((config: ZforgeConfig) => string[]);
   headless(prompt: string, opts: HeadlessOpts): { command: string; args: string[]; env: Record<string, string> };
-  parseRun(stdout: string): { costUsd: number | null; raw: string; isError: boolean };
+  /**
+   * `tokens` and `billing` are null when the output does not say. `env`: the environment the agent process got; it
+   * tells a licence from a cloud provider or another token where the output says neither.
+   */
+  parseRun(stdout: string, env?: NodeJS.ProcessEnv): { costUsd: number | null; tokens: Tokens | null; billing: Billing | null; raw: string; isError: boolean };
   /**
    * Local runs only: given one stdout line, the assistant text it carries, or null (a tool call, a system event, a line
    * that is not JSON). Absent: the harness's output is shown raw.

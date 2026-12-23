@@ -156,7 +156,21 @@ describe('parseRun', () => {
     expect(adapter.parseRun(fx('claude-run-real-error.json'))).toMatchObject({ costUsd: 0, isError: true });
   });
   it('unparseable', () => {
-    expect(adapter.parseRun('not json')).toMatchObject({ costUsd: null, isError: true });
+    expect(adapter.parseRun('not json')).toMatchObject({ costUsd: null, tokens: null, billing: null, isError: true });
+  });
+  const init = (apiKeySource: unknown): string => JSON.stringify({ type: 'system', subtype: 'init', apiKeySource });
+  const result = JSON.stringify({ type: 'result', is_error: false, total_cost_usd: 0.5, modelUsage: { m: { inputTokens: 1, outputTokens: 2, cacheReadInputTokens: 3, cacheCreationInputTokens: 4 } } });
+  it('reads the tokens and, from the init event, who is billed', () => {
+    expect(adapter.parseRun(`${init('ANTHROPIC_API_KEY')}\n${result}\n`)).toMatchObject({ costUsd: 0.5, tokens: { input: 1, cacheWrite: 4, cacheRead: 3, output: 2 }, billing: 'api' });
+    expect(adapter.parseRun(`${init('none')}\n${result}\n`)).toMatchObject({ billing: 'licence' });
+    expect(adapter.parseRun(result)).toMatchObject({ billing: null });
+    expect(adapter.parseRun(`${init(7)}\n${result}`)).toMatchObject({ billing: null });
+    // A run that was cut off has no result line: the init event still says who is billed.
+    expect(adapter.parseRun(`${init('none')}\n{"type":"assistant"`)).toMatchObject({ costUsd: null, billing: 'licence', isError: true });
+  });
+  it.each([['CLAUDE_CODE_USE_BEDROCK'], ['CLAUDE_CODE_USE_VERTEX'], ['CLAUDE_CODE_USE_FOUNDRY'], ['ANTHROPIC_AUTH_TOKEN'], ['ANTHROPIC_BASE_URL']])('apiKeySource none with %s set is api', (name) => {
+    expect(adapter.parseRun(`${init('none')}\n${result}`, { [name]: '1' })).toMatchObject({ billing: 'api' });
+    expect(adapter.parseRun(`${init('none')}\n${result}`, { [name]: '' })).toMatchObject({ billing: 'licence' });
   });
 });
 

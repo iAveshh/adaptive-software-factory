@@ -1,4 +1,4 @@
-import { extractCost } from '../evidence/cost.js';
+import { extractCost, extractTokens, type Billing } from '../evidence/cost.js';
 import type { CiAuth, HarnessAdapter, HeadlessOpts, InstallFile } from './types.js';
 
 /** Fixed path convention for the zforge CLI inside a client repo (built in a later task). */
@@ -224,17 +224,18 @@ export const claudeCodeAdapter: HarnessAdapter = {
     return texts.length > 0 ? texts.join('\n') : null;
   },
 
-  parseRun(stdout) {
+  parseRun(stdout, env = {}) {
+    const billing = billingOf(stdout, env);
     let json: unknown;
     try {
       json = JSON.parse(stdout);
     } catch {
       // A local run streams one JSON object per line; the last `result` line is the run's outcome.
       json = lastResultLine(stdout);
-      if (json === undefined) return { costUsd: null, raw: stdout, isError: true };
+      if (json === undefined) return { costUsd: null, tokens: null, billing, raw: stdout, isError: true };
     }
     const isError = typeof json === 'object' && json !== null && (json as Record<string, unknown>)['is_error'] === true;
-    return { costUsd: extractCost(json), raw: stdout, isError };
+    return { costUsd: extractCost(json), tokens: extractTokens(json), billing, raw: stdout, isError };
   },
 
   runFailure(stdout) {
@@ -274,6 +275,33 @@ export const claudeCodeAdapter: HarnessAdapter = {
     ] satisfies InstallFile[];
   },
 };
+
+/**
+ * With one of these set, `apiKeySource` is `none` although an API is billed (seen on 2.1.357, where it is also `none`
+ * for a licence and for CLAUDE_CODE_OAUTH_TOKEN).
+ */
+const API_WITHOUT_KEY = ['CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL'];
+
+/** Who is billed, from the stream's `init` event (only a streamed run has one); null when there is none. */
+function billingOf(stdout: string, env: NodeJS.ProcessEnv): Billing | null {
+  for (const line of stdout.split('\n')) {
+    let v: unknown;
+    try {
+      v = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (typeof v !== 'object' || v === null) continue;
+    const o = v as Record<string, unknown>;
+    if (o['type'] !== 'system' || o['subtype'] !== 'init') continue;
+    const source = o['apiKeySource'];
+    if (typeof source !== 'string' || source === '') return null;
+    if (source !== 'none') return 'api';
+    // `0` and `false` switch a provider off: that is not money charged.
+    return API_WITHOUT_KEY.some((n) => !['', '0', 'false'].includes(env[n] ?? '')) ? 'api' : 'licence';
+  }
+  return null;
+}
 
 /** The last stdout line that is a JSON object of `type` `result`, or undefined. */
 function lastResultLine(stdout: string): unknown {
