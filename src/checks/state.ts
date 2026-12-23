@@ -19,6 +19,8 @@ export type RequiredCheck = string | { name: string; app?: number | undefined };
 export const CI_FIX_ROUNDS = 2;
 
 const PASS_CONCLUSIONS = new Set(['success', 'neutral', 'skipped']);
+/** The conclusion of a failure this module derived from a skip: the check itself did not run. */
+const SKIPPED_AFTER_FAILURE = 'skipped after a failure';
 
 export function fromCheckRun(r: { id: number; name: string; status: string; conclusion: string | null; started_at?: string | null; completed_at?: string | null; app?: { id?: number } | null; check_suite?: { id?: number } | null }): CheckReport {
   const at = r.completed_at ?? r.started_at ?? '';
@@ -47,15 +49,18 @@ function judgeSkips(reports: readonly CheckReport[]): CheckReport[] {
     if (r.conclusion !== 'skipped') return r;
     if (broken.has(r.suiteId)) {
       const id = broken.get(r.suiteId);
-      return { ...r, result: 'fail', conclusion: 'skipped after a failure', ...(id !== undefined ? { checkRunId: id } : {}) };
+      return { ...r, result: 'fail', conclusion: SKIPPED_AFTER_FAILURE, ...(id !== undefined ? { checkRunId: id } : {}) };
     }
     return running.has(r.suiteId) ? { ...r, result: 'pending', conclusion: 'skipped beside a pending run' } : r;
   });
 }
 
 const RANK: Record<CheckResult, number> = { fail: 3, pending: 2, pass: 1 };
-/** A skip ranks below a real pass, so the worst report of a commit is a skip only when there is nothing else. */
-const rank = (r: CheckReport): number => (r.conclusion === 'skipped' ? 0 : RANK[r.result]);
+/**
+ * A skip ranks below a real pass, so the worst report of a commit is a skip only when there is nothing else. A failure
+ * derived from a skip ranks below a real failure, so a real one on the same commit is the one reported.
+ */
+const rank = (r: CheckReport): number => (r.conclusion === 'skipped' ? 0 : r.conclusion === SKIPPED_AFTER_FAILURE ? 2.5 : RANK[r.result]);
 
 /** How far ahead of the reading clock a report's date may be (clock skew between GitHub and the runner). */
 export const CLOCK_SKEW_MS = 60_000;
@@ -95,7 +100,9 @@ export interface CiCommitReports extends CiCommit { reports: readonly CheckRepor
  * green run says nothing new about the code. A commit without the marker (a person's, also an empty one) clears a failure
  * as before. The marker is read from the commit message, so a commit the builder agent pushes itself, with no trailer, counts
  * as ordinary. A factory commit's own failure counts, and its pass or pending report counts only when no older commit has a report.
- * A skip (nothing ran) never clears an older failure either, on any commit: it counts only when no older commit has a report.
+ * A skip (nothing ran) never clears an older failure of the check itself, on any commit: it counts only when no older commit
+ * has a report. The one exception: a failure that only came from a skip ('skipped after a failure') is cleared by a clean
+ * skip (nothing failed or running in its suite) on a newer commit without the marker.
  */
 export function ciReport(required: readonly RequiredCheck[] | null, commits: readonly CiCommitReports[], now: Date = new Date()): CiReport {
   if (required === null || required.length === 0) return { state: 'unknown', checks: [] };
@@ -106,13 +113,16 @@ export function ciReport(required: readonly RequiredCheck[] | null, commits: rea
     const make = (c: CiCommitReports, w: CheckReport): CiCheck => ({ name, result: w.result, conclusion: w.conclusion, commit: c.sha, ...(w.checkRunId !== undefined ? { checkRunId: w.checkRunId } : {}) });
     let weak: CiCheck | undefined;
     let skip: CiCheck | undefined;
+    let cleanSkip = false;
     for (const c of read) {
       const w = worstOnCommit(c.reports.filter((r) => r.name === name), app, now);
       if (w === undefined) continue;
       if (w.conclusion === 'skipped') {
         skip ??= make(c, w);
+        cleanSkip ||= c.factory !== true;
         continue;
       }
+      if (w.conclusion === SKIPPED_AFTER_FAILURE && cleanSkip) continue;
       if (c.factory === true && w.result !== 'fail') {
         weak ??= make(c, w);
         continue;
