@@ -13,14 +13,14 @@ The agents are Claude Code and Copilot. Cursor stays deferred. OpenCode support 
 | Area | What was seen |
 |---|---|
 | Claude Code with an API key | tickets from issue to sandbox deploy and merge, including a high-risk change, a stale approval, the guard that stops before the agent and the rewind of a protected-file change (`acceptance/phase1-results.md`, `acceptance/ci-agent-trial.md`) |
-| Claude Code with a licence in CI | whole tickets, with a CI fix round (`acceptance/cloud-local.md`, R6) and a model changed by one line (`acceptance/front-door.md`, FD2) |
+| Claude Code with a licence in CI | one ticket from start to merge, with the model changed by one line on the way (`acceptance/front-door.md`, FD2); another up to the deploy approval, with one CI fix round (`acceptance/cloud-local.md`, R6) |
 | Claude Code with OpenRouter | the early stages of one run only |
 | Local runs | tickets from issue to merge on a member's login, on Linux and on Windows, with no AI secret in the workflow (`acceptance/phase1-results.md`, rows L1 to L7; `acceptance/cloud-local.md`) |
 | Deploy approval | `label` many times; `environment` with a required reviewer once, on a public repository |
 | AI review | rounds posted as one review, findings fixed and re-checked, `/decide` answers, refused edited comments, a browser screenshot, the override label, a licence round on Windows (`acceptance/ai-review.md`, 10 of 12 round 3 rows) |
 | Trusted copy | a CLI changed during a run is not run; all eight rows pass (`acceptance/trusted-copy.md`) |
 | Network limits | the rows on a real runner pass, except where noted below (`acceptance/network-limits.md`) |
-| Your CI in the loop | checks read and counted, fix rounds, the deploy refused after a check turned red, a required check from classic protection and from a ruleset (`acceptance/cloud-local.md`) |
+| Your CI in the loop | checks read and counted, fix rounds, the deploy refused after a check turned red, a required check from classic protection; one from a ruleset, read with a person's token only (`acceptance/cloud-local.md`) |
 | Outside services | Testcontainers, local service containers with `environments` and `needs`, a service in the project's own CI (`acceptance/cloud-local.md`) |
 | Languages | Python, Go, Rust, Java and .NET set up on GitHub's runner; one whole ticket on a Python project (`acceptance/portability.md`) |
 | A project's own `.github` | a Conventional Commits title, the project's pull request template, Dependabot leaving `zforge.yml` alone |
@@ -55,6 +55,12 @@ The known-bug set has planted bugs in a toy app, so it is easier than real work.
 | AI review: a `/dismiss`, a second look that has a finding to check, `reviewer-changed-files`, a pending-review reply, `/decide` without write access or empty, a reopened finding, a self-restart, an approval before green, `levelByTier` with two levels, `/zforge` after a failed app start | tested offline or partly seen; no run yet |
 | Known-bug set: a full pass with the licence, level `max`, second look on | costs money; not run |
 | Your CI: required checks on a private repository | needs a private repository |
+| Your CI: required checks from a ruleset, read with the job token | not run |
+| Your CI: a `skipped` required check beside a failed job | tested offline only |
+| An approval that holds until the deploy with "dismiss stale approvals" on | not run |
+| Refusal of a `zforge` label from someone without write access | tested offline only |
+| `/zforge` running the reviewer again after the "port in use" pause | not run |
+| Jira rows a free site could still show: the health check, a scoped token with `jira.cloudId`, a company-managed project, a moved ticket, a parent in another project, text from the real editor (`acceptance/jira.md`) | not run |
 | Network limits: IPv6 | the hosted runner has no IPv6 route |
 | Status app: each element of the cards, the AI review cards, the Jira card, Claude Desktop chat, VS Code | not tried |
 | Jira: project permissions, issue security, a service account, paid rate limits | a free Jira site cannot show them |
@@ -70,6 +76,7 @@ The known-bug set has planted bugs in a toy app, so it is easier than real work.
 - A local run posts no "spec ready" notice on a Jira ticket. CI mode does.
 - On Windows, a process left behind by the app, the install or the agent can survive if it names neither the run folder nor the ready port.
 - Redaction has small gaps: a command killed while writing a secret records the part already written, and two error texts are cut after only a partial scrub (`describeRun` in `src/cli/facts.ts`, the GitHub client).
+- With network limits on, the limited account can still read the workflow's step scripts by name (AN4, `acceptance/network-limits.md:61`).
 - The generated workflow is large. GitHub refuses a workflow over 500 KB, and the renderer refuses to produce one.
 
 ## What is tested offline
@@ -149,7 +156,7 @@ The design spec (`superpowers/specs/2026-12-09-adaptive-software-factory-design.
 - With `openrouter-key` or `openai-compatible`, `GH_TOKEN` can reach the third-party model provider.
 - `claude-licence` and `copilot-licence` make one person's licence pay for every run.
 - A third-party registry entry not reviewed again within 180 days fails `third-party check`, which blocks install and `validate-config`.
-- Local runs are only as trustworthy as the member's machine. There is no sandbox, so use a container. Code the agent writes and runs can use the member's `gh` login and add approval labels as that member. Use `deploy.approval: environment`. See [local runs](guides/local-runs.md).
+- Local runs are only as trustworthy as the member's machine. There is no sandbox, so use a container. Code the agent writes and runs can use the member's `gh` login and add approval labels as that member. A container does not stop this. Use `deploy.approval: environment`. See [local runs](guides/local-runs.md).
 - Rule matching in both agents is partly unverified (table above). The workflow guard is the backstop.
 
 ## History

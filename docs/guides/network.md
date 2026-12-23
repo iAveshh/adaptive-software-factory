@@ -18,6 +18,19 @@ A new install with a TypeScript or JavaScript project writes `mode: report`. Oth
 
 ## Turn it on
 
+1. Run `zforge settings set network.mode report`. It opens a pull request with `zforge.yaml` and the new workflow.
+2. Merge the pull request.
+3. Run a change, then read the `Network:` line in its pull request description.
+4. Refuse unlisted hosts, and name the hosts your tests need:
+
+   ```bash
+   zforge settings set network.mode enforce network.tests api.example.com
+   ```
+
+5. Merge that pull request too.
+
+To edit by hand instead:
+
 1. Add this to `zforge.yaml`:
 
    ```yaml
@@ -27,12 +40,10 @@ A new install with a TypeScript or JavaScript project writes `mode: report`. Oth
      tests: []
    ```
 
-2. [Install again](set-up-by-hand.md). You see a changed `.github/workflows/zforge.yml`.
-3. Commit both files and merge the pull request.
-4. Run a change, then read the `Network:` line in its pull request description.
-5. Add the hosts you expect. Then set `mode: enforce`, install again and merge.
+2. Run `zforge install --target .` ([Set up by hand](set-up-by-hand.md)). You see a changed `.github/workflows/zforge.yml`.
+3. Commit every file the install wrote (`zforge.yaml`, `.github/workflows/zforge.yml` and the files in `.zforge/`) and merge the pull request.
 
-You also install again after any change to a list.
+You install again after every change to the mode or a list.
 
 ## Add hosts
 

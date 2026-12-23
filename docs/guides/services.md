@@ -31,20 +31,20 @@ thirdParty:
   - name: image:postgres
     version: sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea
     license: PostgreSQL
-    reviewedAt: "2026-12-20"
+    reviewedAt: "<the day you reviewed it, YYYY-MM-DD>"
     source: https://github.com/postgres/postgres/blob/master/COPYRIGHT
 ```
 
 1. Keep your existing `thirdParty` entries and add this one to the list.
 2. Run `node .zforge/zforge.mjs validate-config`. You see `ok`.
-3. [Install again](set-up-by-hand.md). The workflow now holds the service.
-4. Commit `zforge.yaml` and `.github/workflows/zforge.yml` together, and merge the pull request.
+3. Run `zforge install --target .` ([Set up by hand](set-up-by-hand.md)). The workflow now holds the service.
+4. Commit every file the install wrote (`zforge.yaml`, `.github/workflows/zforge.yml` and the files in `.zforge/`) and merge the pull request.
 
-If the two files disagree, every run stops and asks you to re-run the install. The deploy job runs your tests again, so it starts the services too.
+If `zforge.yaml` and the workflow disagree, every run stops and asks you to re-run the install. The deploy job runs your tests again, so it starts the services too.
 
 Your tests read `ZFORGE_DB_URL`, `ZFORGE_DB_HOST` and `ZFORGE_DB_PORT`. The pattern is `ZFORGE_<RESOURCE>_<OUTPUT>`, in upper case, with `-` as `_`.
 
-A pack is a recipe for one kind of service. zforge ships four:
+A pack is a recipe for one kind of service. zforge ships four. After the install, `.zforge/packs/<pack>/README.md` describes each one.
 
 | Pack | Service | Variables for a resource called `x` |
 |---|---|---|
@@ -75,7 +75,8 @@ environments:
 
 1. Run `zforge profile add local-only --target .`. You see two lines to paste.
 2. Paste them under `environments:` and write your `needs`.
-3. Install again. Commit `zforge-packs/profiles/local-only.yaml`, `zforge.yaml` and the workflow together.
+3. Run `zforge install --target .` again.
+4. Commit every file the install wrote (`zforge.yaml`, `.github/workflows/zforge.yml` and the files in `.zforge/`), and `zforge-packs/profiles/local-only.yaml`. Merge the pull request.
 
 A need has only a `type`, and a name in both `needs` and `resources` is refused. With `--owner`, the install adds a CODEOWNERS rule for `zforge.yaml` and `zforge-packs/`.
 

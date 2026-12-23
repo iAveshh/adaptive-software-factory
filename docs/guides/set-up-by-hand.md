@@ -52,11 +52,19 @@ If you cannot install globally, clone the zenith-forge repository and run `npm c
    The harness is the agent program. For Copilot, read [Use GitHub Copilot](copilot.md) first. `--owner` can be `@user` or `@org/team`. You should see a list of files marked `written`, some warnings, and `next:` lines that name the secret to set.
 3. Open `zforge.yaml` and resolve each `# TODO`:
    - `stack.testCommand`, and `buildCommand` and `installCommand` if you need them. Each must be one plain command, without `; | & $ < > ( ) * ,` or backticks. Together, test and build must cover all your required CI checks, including lint and format. Anything the install command writes must be committed or in `.gitignore`.
-   - `deploy.command`. To have no deploy, set `gates.medium` and `gates.high` to `["spec", "plan"]`.
+   - `deploy.command`. To have no deploy, remove the deploy gate:
+
+     ```yaml
+     gates:
+       medium: [spec, plan]
+       high: [spec, plan]
+     ```
+
    - `reviewers`: the GitHub logins that approve high-risk changes.
    - `tiers.rules`: replace the example path with your risky folders.
-4. Check the file: `node .zforge/zforge.mjs validate-config`. You should see `ok`.
-5. Commit, push, open a pull request and merge it. zforge reads its settings only from the default branch.
+4. Run `zforge install --target .` again. The commands, the deploy environment and `deploy.secrets` are written into the workflow. You should see `written .github/workflows/zforge.yml` if you changed one of them. `validate-config` does not notice when you skip this step.
+5. Check the file: `node .zforge/zforge.mjs validate-config`. You should see `ok`.
+6. Commit, push, open a pull request and merge it. zforge reads its settings only from the default branch.
 
 All settings are listed in [Settings](../settings.md).
 

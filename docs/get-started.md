@@ -4,7 +4,7 @@ At the end of this page, zforge is set up in your project and an AI agent's firs
 
 A few words first. A **ticket** is a GitHub issue that asks for one change. The **spec** says what will be built, and the **plan** says how. A **gate** is a point where zforge waits for a person. You approve a gate with a **pull request label**, a label you add to the pull request.
 
-`zforge setup` is new: it has been tested offline only. See [status](status.md).
+zenith-forge is early. Earlier versions ran whole tickets on real GitHub; version 2.0.0 has not yet. `zforge setup` and Copilot have been tested offline only. See [status](status.md).
 
 ## Before you start
 
@@ -12,6 +12,7 @@ A few words first. A **ticket** is a GitHub issue that asks for one change. The 
 - Write access to it. Admin access too, or an admin who runs one command for you.
 - [Node 22](https://nodejs.org) or later, git and the [GitHub CLI](https://cli.github.com).
 - An Anthropic API key or a Claude subscription.
+- Claude Code on your computer, only for a subscription token (answer `2` below) or for runs on your own computer (answer `3`).
 
 A private repository on a free, Pro or Team plan may not offer two protections. One is a rule that protects the main branch. The other is required reviewers for a deploy. Read [security](security.md) before you accept that.
 
@@ -42,14 +43,16 @@ zforge setup
 |---|---|
 | `Use these commands? [Y/n]` (install, tests, build it found) | Enter, if they are right |
 | `Command that runs all its tests:` (none found) | your test command, such as `npm test` |
+| `Command that installs its dependencies first (press Enter for none):` | your install command, such as `npm ci`, or Enter |
 | `Type 1, 2 or 3 [1]:` who runs the agents | `1` for an API key, `2` for one person's subscription, `3` for each member's own computer |
 | `Type the command that deploys, or press Enter for no:` | Enter, for a first try |
 | `Have a person approve every change in them? [Y/n]` (risky folders) | Enter |
 | `Their logins [you]:` who approves | your GitHub login, or a teammate's |
+| `Their GitHub login (press Enter for nobody):` (answer `3` with risky folders) | someone else's login: you cannot approve your own pull request |
 
 For answer `2`, run `claude setup-token` in another terminal first. You paste that token later.
 
-A test command must be one plain command, without `;`, `|`, `&`, `$` or redirects. If your project has no tests yet, type `true`. Every change then counts as tested.
+A test command must be one plain command, without `;`, `|`, `&`, `$` or redirects. If your project has no tests yet, type `true`. Every change then counts as tested, so zforge has no proof that the change works. Add a real test command soon: `zforge settings set stack.testCommand '<command>'`.
 
 5. Read the list under `I will change these GitHub settings with your login`. It holds labels, secrets and similar settings. zforge only adds.
 6. At `Make these changes and open the pull request with zforge's files? [y/N]`, type `y`.
@@ -60,10 +63,10 @@ A test command must be one plain command, without `;`, `|`, `&`, `$` or redirect
 ## Merge the setup
 
 1. Open the pull request. Read `zforge.yaml`. The other new files belong to zforge.
-2. Merge it. If your branch already requires code-owner approval, you cannot approve your own pull request. Ask a second code owner.
+2. Merge it. If your branch already requires an approval, ask someone else: you cannot approve your own pull request.
 3. Run `zforge setup` again. It lists what is still missing, such as the branch rule. If it asks `Go ahead? [y/N]`, type `y`.
 4. You see `zforge is set up` and the address for your first ticket.
-5. Run `zforge check`. Each line should say `ok`. For any other line, run the fix printed under it.
+5. Run `zforge check`. Each line should say `ok`. Fix every `missing` line that is not marked optional. `unknown` means your login or plan could not read it.
 
 ## Your first ticket
 
@@ -80,15 +83,17 @@ Acceptance criteria:
 2. The body holds the version from package.json.
 ```
 
-3. Add the label `zforge` and submit. A workflow run starts in the Actions tab. If you chose answer `3`, run `zforge run --issue <number>` in your clone instead.
+3. Add the label `zforge` and submit. A workflow run starts in the Actions tab.
+
+   **Answer `3` only:** run `git pull` first. No agent runs on GitHub, so run `zforge run --issue <number>` again after each approval. Run it too whenever zforge comments that a stage is ready for a local run. See [local runs](guides/local-runs.md).
 4. Wait for a pull request from zforge. An agent step takes minutes, and one agent run stops after 20 minutes at most.
 5. Read `spec.md` in `zforge-evidence/issue-<number>/` on that pull request.
 6. Add the label `zforge:spec-approved` to the **pull request**, not the issue. A review approval does not count.
 7. Wait for the comment `Plan drafted`. Read `plan.md`, then add `zforge:plan-approved`. A low-risk change skips this gate.
 8. Wait. The agent builds and verifies, and zforge runs your tests itself.
 9. With Claude Code, an AI reviewer then comments on the pull request. It loops with the builder until it posts `AI review: approved`. If it asks for a decision, see [daily use](daily-use.md).
-10. Wait for `Change verified`. A high-risk change or a deploy asks you for one more step, and the comment says which.
-11. Read the diff and merge. The merge closes the issue.
+10. Wait for `Change verified`, or `High-risk change verified`. A high-risk change or a deploy asks you for one more step, and the comment says which.
+11. Read the diff. If GitHub asks for a review, approve the pull request. Then merge. After a deploy, approve once more. The merge closes the issue.
 
 ## If your own checks do not start
 

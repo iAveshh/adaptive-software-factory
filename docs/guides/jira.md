@@ -12,13 +12,10 @@ A ticket is the description of the work. Approvals still happen on the GitHub pu
 
 ## Set it up
 
-1. Add this to `zforge.yaml`, with your project key and site:
+1. Run this with your project key and site. It opens a pull request with `zforge.yaml`, the new workflow and `.zforge/jira-ticket-template.md`.
 
-   ```yaml
-   jira:
-     projectKey: ABC
-     tickets: true
-     site: example.atlassian.net
+   ```bash
+   zforge settings set jira.projectKey ABC jira.tickets true jira.site example.atlassian.net
    ```
 
 2. Store the account's token. The command asks for the value:
@@ -33,8 +30,16 @@ A ticket is the description of the work. Approvals still happen on the GitHub pu
    gh secret set JIRA_EMAIL --repo <owner>/<repo>
    ```
 
-4. [Install again](set-up-by-hand.md). You see `.zforge/jira-ticket-template.md` and a changed workflow.
-5. Commit the files and merge the pull request.
+4. Merge the pull request.
+
+To edit by hand instead, add this to `zforge.yaml`. Then run `zforge install --target .` ([Set up by hand](set-up-by-hand.md)), commit every file it wrote, and merge.
+
+```yaml
+jira:
+  projectKey: ABC
+  tickets: true
+  site: example.atlassian.net
+```
 
 ## Start a change
 

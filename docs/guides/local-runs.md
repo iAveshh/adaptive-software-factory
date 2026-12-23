@@ -16,18 +16,22 @@ Read [the limits](#limits) first. The agent runs with your access.
 
 ## Allow local runs
 
-1. Add the agents members may use to `zforge.yaml`:
+A harness is the agent program: `claude-code` or `copilot`.
 
-   ```yaml
-   localHarnesses: [claude-code]
+1. Name the agents members may use. The command opens a pull request with `zforge.yaml` and the new files.
+
+   ```bash
+   zforge settings set localHarnesses claude-code
    ```
 
-   A harness is the agent program: `claude-code` or `copilot`.
-
-2. [Install again](set-up-by-hand.md), then merge the pull request.
+2. Merge the pull request.
 3. Create the label once: `gh label create zforge:local --repo <owner>/<repo>`.
 
-To run everything locally, also set `agents: []`. CI then never starts an agent.
+To run everything locally, CI must have no agent. The command cannot set this, so edit by hand:
+
+1. Set `agents: []` in `zforge.yaml`.
+2. Run `zforge install --target .` ([Set up by hand](set-up-by-hand.md)).
+3. Commit every file the install wrote (`zforge.yaml`, `.github/workflows/zforge.yml` and the files in `.zforge/`) and merge the pull request.
 
 ## Run a change
 
@@ -37,7 +41,7 @@ To run everything locally, also set `agents: []`. CI then never starts an agent.
    zforge run --issue 12
    ```
 
-2. You see the agent's progress. zforge then pushes the branch `zforge/issue-12`. After the spec it opens the pull request.
+2. You see the agent's progress. zforge then pushes the branch `zforge/issue-12`. After the spec it opens the pull request. `zforge run` puts the label `zforge:local` on the change itself.
 3. Read the result. Approve on the pull request with `zforge:spec-approved` or `zforge:plan-approved`.
 4. Run `zforge run --issue 12` again for the next stage.
 
@@ -128,6 +132,8 @@ During a review, do not open the app's port or the run folder with other program
 ## Limits
 
 - There is no sandbox. The agent has your access, and a process it leaves behind can act later. Run `zforge run` in a container or a virtual machine.
+- Limit which hosts that container can reach.
+- zforge cannot see what the agent's code changed elsewhere on your computer, such as your shell profile or other repositories.
 - Rules that stop the agent from using `gh` or `git push` bind only its own tool calls. Code it writes and runs through your test command runs as you. It can push, and it can add approval labels in your name.
 - So for low and medium risk changes, the gates rest on you alone. Set `deploy.approval: environment`. High risk changes still need a second reviewer.
 - A container does not stop that, because `zforge run` needs your GitHub credentials inside it.

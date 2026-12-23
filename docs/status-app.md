@@ -46,7 +46,7 @@ VS Code, in `.vscode/mcp.json`:
 }
 ```
 
-Claude Code (untested: it may show the plain-text answers instead of cards):
+Claude Code in a terminal (untested: it may show the plain-text answers instead of cards). The Claude Code tab of the desktop app has shown cards.
 
 ```
 claude mcp add zforge-status -- node /abs/path/dist/zforge-status.mjs --repo owner/name

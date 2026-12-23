@@ -8,6 +8,16 @@ Turn it on when your CI checks things that zforge does not run. It works with Gi
 
 ## Turn it on
 
+1. Run this with your own check names. It opens a pull request with `zforge.yaml` and the new workflow.
+
+   ```bash
+   zforge settings set ci.enabled true ci.requiredChecks '["build","test"]'
+   ```
+
+2. Merge the pull request.
+
+To edit by hand instead:
+
 1. Add this to `zforge.yaml`, with your own check names:
 
    ```yaml
@@ -17,9 +27,9 @@ Turn it on when your CI checks things that zforge does not run. It works with Gi
      waitMinutes: 10
    ```
 
-2. [Install again](set-up-by-hand.md), so the workflow may read checks. You see a changed `.github/workflows/zforge.yml`.
+2. Run `zforge install --target .`, so the workflow may read checks ([Set up by hand](set-up-by-hand.md)). You see a changed `.github/workflows/zforge.yml`.
 3. Run `node .zforge/zforge.mjs validate-config`. You see `ok`, plus warnings about risky workflows of yours.
-4. Commit both files and merge the pull request.
+4. Commit every file the install wrote (`zforge.yaml`, `.github/workflows/zforge.yml` and the files in `.zforge/`) and merge the pull request.
 
 ## Name your required checks
 
@@ -49,7 +59,8 @@ zforge posts a comment that says what is missing.
 |---|---|
 | the checks have not started | Start your CI as above |
 | the checks have not finished | Wait, then comment `/zforge` |
-| your CI failed, no more fix rounds | Comment `/zforge fix <what to do>`, or push a fix |
+| This run has too little time left to fix it | Comment `/zforge`. The next run starts the fix round |
+| zforge does not try again by itself (no fix rounds left) | Comment `/zforge fix <what to do>`, or push a fix |
 | the checks could not be read | Set `requiredChecks`, then comment `/zforge` |
 
 Re-running a failed check on the same commit does not clear it. zforge takes the worst result for a name on a commit. Push a new commit.

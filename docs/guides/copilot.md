@@ -12,7 +12,7 @@ Copilot support is early: it is tested offline only, and has not run against a r
 
 ## Set up a project
 
-1. Do the steps of [Set up zforge by hand](set-up-by-hand.md) with this install command:
+1. Follow [Set up zforge by hand](set-up-by-hand.md) up to the install command, and use this one instead:
 
    ```bash
    zforge install --harness copilot --target . --client "<project name>" --owner @<org>/<team>
@@ -20,9 +20,8 @@ Copilot support is early: it is tested offline only, and has not run against a r
 
    The default sign-in is `copilot-licence`. Add `--auth copilot-org` to bill your organisation.
 2. In `zforge.yaml`, replace `version: "TODO-pin-the-version"` with the exact Copilot CLI version you tested, such as `1.2.3`. No ranges and no `v`.
-3. Run `zforge install --target .` again, so the workflow gets that version. Until then `validate-config` fails and no run works.
+3. Then go on with that page at `# TODO`: fill in the rest, install again, check with `validate-config`, commit and merge. The second install writes your version into the workflow.
 4. Set the sign-in secret. See [Choose how the agent signs in](sign-in.md).
-5. Commit, open a pull request and merge it.
 
 The token for `copilot-licence` must have NO repository permissions beyond Copilot Requests. The agent can read it. With write access to issues or pull requests, the agent could add an approval label as you, and zforge would accept it. Use a token made only for zforge, and replace it from time to time.
 
@@ -33,6 +32,10 @@ zforge settings set 'agents[0].harness' copilot 'agents[0].auth' copilot-licence
 ```
 
 It opens one pull request with the settings and the new files. Set the Copilot secret before you merge.
+
+The command turns AI review and network limits off, because neither works with Copilot. `validate-config` refuses them when they are on.
+
+A `model` or `agents[0].model` that you set is passed to Copilot too. Set one that Copilot offers, or run `zforge settings unset model`.
 
 ## What you get
 
@@ -50,7 +53,7 @@ It opens one pull request with the settings and the new files. Set the Copilot s
 zforge no longer supports OpenCode, another agent program. A `zforge.yaml` that names it makes the install, `validate-config` and the workflow fail.
 
 1. On a branch, replace `opencode` in `agents` and `localHarnesses` with `claude-code` or `copilot`.
-2. Set the matching secret.
+2. Set a matching `auth` too, and `version` for Copilot. Then set the matching secret.
 3. Run `zforge install --harness <claude-code or copilot> --target .` and commit the result.
 4. Merge the pull request.
 5. When nobody uses OpenCode locally any more, delete `opencode.json`, `opencode.jsonc` and `.opencode/` in a reviewed pull request. The install leaves them, and the agent cannot change them.

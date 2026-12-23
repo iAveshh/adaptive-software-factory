@@ -104,18 +104,18 @@ All real runs so far were made before the rename.
 
 ### The name zenith-forge
 
-Asked on 2026-12-22, decided on 2026-12-23: this repository is renamed to zenith-forge and every part to `zforge`. The code is renamed; the repository and our own projects follow. Design: `docs/superpowers/specs/2026-12-23-zenith-forge-rename-design.md`.
+Asked on 2026-12-22, decided on 2026-12-23: this repository is renamed to zenith-forge and every part to `zforge`. The code and the repository are renamed. The trial and bench repositories still have their old names and installs; they come last. Design: `docs/superpowers/specs/2026-12-23-zenith-forge-rename-design.md`.
 
 ### Docs
 
-The docs rewrite is written on its branch and waits for the owner's merge. It carries out "Reminder: bring the zforge docs up to date once everything works" in the plan.
+The docs rewrite is written on its branch and waits for the owner's merge. It carries out the docs reminder (added 2026-12-21) in the plan `superpowers/plans/2026-12-13-close-decisions-and-real-system-checks.md`.
 
 ### Still to build or fix
 
 - A local run posts no "spec ready" notice on a Jira ticket.
 - A second user account for untrusted code would close the last gap of the trusted copy: a process that outlives its run could swap a file between the check and its use.
 - Known-bug set: fix four case faults, and decide how a pull request line that names a wrong test is rated (`acceptance/review-bench-results.md`, "Next").
-- When you change `src/ci/script.ts`, watch the workflow size. GitHub refuses a file over 500 KB, and the renderer and a test hold the same limit.
+- When you change `src/ci/script.ts`, watch the workflow size. GitHub refuses a file over 500 KB and the renderer refuses to make one. Our tests stop at 460,000 bytes. Do not raise that limit.
 
 ### Before a first client
 
@@ -166,7 +166,10 @@ From the owner. They still apply.
 
 **Secrets and money**
 - The owner stores secrets with `gh secret set`. No key goes into a chat, a file or a command line.
-- Prefer a small model (Haiku) for test runs. Sonnet 5.6 is allowed on the licence and for API trials (owner, 2026-12-21: zforge's models are Sonnet 5.6 and Haiku 5.5; it was Sonnet 5.5 before). Total API spend for trials stays under 40 USD. Say the expected cost before a run. **Owner decision of 2026-12-21** ("dont worry about cost, use claude API as well as licence.. both should be tested and work properly e2e"): this lifts the 40 USD cap for the AI reviewer's first real runs and the passes of the known-bug set. Every paid pass still needs an explicit ceiling (`REVIEW_BENCH_CEILING_USD`), and the expected cost is still said before a run. Both ways of paying (the API key in CI, the licence in a local run) are to be tested end to end.
+- Every paid pass has an explicit ceiling (`REVIEW_BENCH_CEILING_USD` for the known-bug set).
+- Say the expected cost before a run.
+- Sonnet 5.6 builds. Opus 5.6 plans, tests and reviews. The reviewer is never the builder.
+- Test both ways of paying end to end: the API key in CI and the licence in a local run.
 
 **Honesty of results**
 - Record a result only if you saw it. An empty cell stays empty. "Not testable" needs a reason and is never a pass.

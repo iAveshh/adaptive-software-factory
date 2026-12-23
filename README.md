@@ -20,6 +20,8 @@ You need:
 npm install -g https://github.com/iAveshh/zenith-forge/releases/download/v2.0.0/zenith-forge-2.0.0.tgz
 ```
 
+To check the download first, see [set up by hand](docs/guides/set-up-by-hand.md).
+
 2. Go into a clone of your project and run:
 
 ```bash
@@ -53,7 +55,7 @@ More: [Daily use](docs/daily-use.md).
 
 ## Status
 
-zenith-forge is early. `zforge setup` has been tested offline only, and so has Copilot. [What has been tried for real](docs/status.md).
+zenith-forge is early. Earlier versions ran whole tickets on real GitHub; version 2.0.0 has not yet. `zforge setup` and Copilot have been tested offline only. [What has been tried for real](docs/status.md).
 
 ## Limits and safety
 

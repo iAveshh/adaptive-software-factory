@@ -4,6 +4,8 @@ This page shows who does what from ticket to merge, and what zforge protects on 
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/architecture-dark.svg"><img src="images/architecture-light.svg" alt="The zforge command changes zforge.yaml in your repository through a pull request. A ticket moves between three lanes. You write it, approve the spec and plan, and merge. AI agents write the spec, plan and code, verify it and review it. zforge, which is plain code, picks each step, runs your tests, guards its files, records everything and deploys only verified code." width="100%"></picture>
 
+Dashed circles are steps that not every ticket has. A low-risk change also skips the plan approval.
+
 ## The command and the settings file
 
 You use the `zforge` command to set up, check, change settings and update. Your settings live in one file in your repository, `zforge.yaml`. Changes to files arrive as a pull request that you merge.
@@ -36,7 +38,7 @@ zforge is plain code, not AI. It runs as workflow steps around the agents.
 
 - **Picks the next step** from the records and your approvals.
 - **Runs your tests itself.** What the agent says about them does not count.
-- **Guards its own files.** If an agent changes them, the branch is rewound and the run fails.
+- **Guards its own files.** If an agent changes them, the branch is rewound and the run fails. (In a run on a member's computer, nothing is pushed instead.)
 - **Records every step.**
 - **Deploys verified code only,** and only before the merge.
 
@@ -108,7 +110,7 @@ These are covered by offline tests. Only some have been seen on real GitHub: see
 | The agent run fails or builds nothing | not counted as built |
 | Spec, plan or ticket changes after approval | the approval no longer counts |
 | A bot or a person without write access approves | ignored |
-| The agent changes the workflow, settings or its own rules | the branch is rewound and a comment says why |
+| The agent changes the workflow, settings or its own rules | the branch is rewound and a comment says why. (In a run on a member's computer, nothing is pushed instead.) |
 | Code is pushed after verification | verified again before any deploy |
 | Code is pushed while a deploy waits | the deploy is refused |
 | The default branch moves | zforge merges it in before planning, building or verifying |
@@ -123,6 +125,7 @@ These are covered by offline tests. Only some have been seen on real GitHub: see
 - It never merges.
 - GitHub only: no GitLab, Bitbucket or Azure DevOps.
 - No production release flow. It deploys the pull request's branch to a staging or sandbox place.
+- Ruby is not supported yet. TypeScript or JavaScript, Python, Go, Rust, Java (Maven) and .NET work. Whole tickets have run on TypeScript and Python only: see [status](status.md).
 - No OpenCode (removed). Cursor is not supported.
 - No switch to a second agent when one fails.
 - No rule that a second person must approve a spec or plan.

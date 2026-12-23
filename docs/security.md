@@ -20,7 +20,8 @@ The files in `zforge-evidence/` are records, not gates. The agent must write som
 - **It must not** change the workflow, `.zforge/`, `.claude/`, `zforge.yaml`, CODEOWNERS or the other protected files. With Claude Code its tools deny edits to the main ones. After each run zforge checks them all, and rewinds the branch if they changed.
 - **It must not** merge or approve. Its tools deny merging, and approvals from bots do not count. Only branch protection stops a push to your default branch.
 - **It holds** the model credential and the job's GitHub token in its environment, and may be able to read them.
-- **Copilot** restricts the agent less than Claude Code: it cannot deny edits by path.
+- **Copilot** restricts the agent less than Claude Code: it cannot deny edits by path. Use it only on runners that are new for every job, with a token made only for this.
+- The check after each run looks only at the end state of the branch, not at each commit.
 
 The agent's instruction files in subfolders, and `CLAUDE.local.md`, are not protected. Your project's build and test files (such as `package.json`) are not either. Read changes to them in the diff.
 
@@ -28,18 +29,26 @@ The agent's instruction files in subfolders, and `CLAUDE.local.md`, are not prot
 
 The tests, install scripts and deploy command are code the agent can change. They run as the same user as the workflow. So they can read tokens, fake a test result, and may leave a process behind.
 
-This means `deploy.secrets` do reach agent-authored code during the deploy step. Unless network limits are on, install scripts on GitHub's runners also have `sudo`. They can then replace system programs within a job.
+This means `deploy.secrets` do reach agent-authored code during the deploy step.
+
+On GitHub's runners this code also has `sudo`, so it can replace system programs within a job. Network limits take `sudo` away from the agent and from the install, test, build and format commands. They do not take it away from the deploy command or the AI reviewer.
+
+zforge masks secrets in the saved test output, but only whole values. Part of a secret, or an encoded one, is not masked, and `test-output.txt` is committed.
 
 ### Network limits
 
-New Claude Code projects start with `network.mode: report`. It refuses no host and only reports. `enforce` refuses hosts that are not listed. Neither limits the AI reviewer or the deploy command. What the agent can read can still leave through the hosts it is allowed. See [network limits](guides/network.md).
+New Claude Code projects in TypeScript or JavaScript start with `network.mode: report`. Every other project starts with no network limit until you add one.
+
+`report` refuses no host and only reports. `enforce` refuses hosts that are not listed. Neither limits the AI reviewer or the deploy command. What the agent can read can still leave through the hosts it is allowed. With network limits on, the limited account can still read the workflow's step scripts by name. See [network limits](guides/network.md).
 
 ## What you must set on GitHub
 
-`zforge setup` adds most of these. Check them with `zforge check`.
+`zforge setup` adds a rule that requires a pull request, blocks force pushes and dismisses old approvals. It does not require your CI checks. It asks for code-owner review only when a team of two or more owns zforge's files. If only one person can write, it requires no approval.
+
+`zforge check` does not report missing required checks or people who may bypass the rule. Check those yourself.
 
 1. [Protect the default branch](guides/set-up-by-hand.md#protect-the-default-branch): require pull requests with code-owner review, require your checks, block direct pushes, admins included. This is required, because the agent is allowed to push its branch.
-2. Turn on "dismiss stale approvals", so an early approval does not cover later code. Not yet tried on GitHub: on a high-risk deploy, zforge's own commit may dismiss the reviewer's approval.
+2. Turn on "dismiss stale approvals", so an early approval does not cover later code. A deploy adds a commit, which dismisses the approval, so approve once more before you merge.
 3. Keep the CODEOWNERS entries that zforge adds for its protected files.
 4. For deploys, use a GitHub environment with required reviewers. Check yourself whether self-review and admin bypass are prevented; zforge only checks that a reviewer rule exists.
 5. Use one dedicated, low-limit model credential, and narrow deploy credentials.
@@ -72,13 +81,17 @@ The "verified" record is a line in a commit message. Someone with push access, o
 
 ### AI review
 
-The reviewer starts your app, which is the change's own code. It runs as the same user as the reviewer and may read the model credential. Use low-limit credentials, and never point it at a real service. With network limits on, the app is separated; this is not yet tried on a real runner.
+The reviewer starts your app, which is the change's own code. It runs as the same user as the reviewer and may read the model credential. Use low-limit credentials, and never point it at a real service. With network limits on, the app runs as a separate account. This was tried on a real runner, but not yet in a whole review.
 
 The reviewer is an agent. Its verdict does not replace your review.
 
 ### Runs on a member's computer
 
 `zforge run` has no sandbox. The agent's own tools cannot run `gh` or push. But code it writes and runs through an allowed command uses your `gh` login and git credentials. It can add approval labels as you, and a container does not stop that. Low and medium risk then rest on that member alone. Use `deploy.approval: environment`, and a second reviewer for high risk.
+
+Still run it in a container or a virtual machine: that limits what else on your computer it can reach.
+
+When a check fails in a local run, zforge pushes nothing and rewinds nothing.
 
 ### Things to watch
 

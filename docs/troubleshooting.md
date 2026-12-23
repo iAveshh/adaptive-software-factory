@@ -19,11 +19,11 @@ Start here: run `zforge check` in your clone. It changes nothing and prints the 
 | `Your login is not an admin` | an admin runs `zforge setup` after the merge |
 | `your organisation does not allow it` | an organisation owner turns on "Allow GitHub Actions to create and approve pull requests" |
 | `GitHub does not take required reviewers for environment` | your plan has none, or a reviewer cannot read the repository; see [deploy](guides/deploy.md) |
-| `its plan does not offer one for private repositories` | there is no branch rule on this plan; see [security](security.md) |
+| `GitHub plan does not offer one for private repositories` | there is no branch rule on this plan; see [security](security.md) |
 
 ## Nothing happens after you label a ticket
 
-- The comment says the `zforge` label was added by someone without write access. A person with write access removes it and adds it again.
+- The comment says the `zforge` label was added by someone without write access. A person with write access must remove the label and add it again. Custom organisation roles and logins with `_` (Enterprise Managed Users) are refused even with write access.
 - No pull request appears. Turn on **Settings, Actions, General, Allow GitHub Actions to create and approve pull requests**, then add the label again.
 - The log says `secret ... is empty`. Set it with `gh secret set <name> --repo <owner>/<repo>`.
 - No run starts at all. Check that the setup pull request is merged.
@@ -59,7 +59,7 @@ You see `the agent modified protected files or git state`. The agent changed `.z
 3. If it was, make it on your default branch through a reviewed pull request. Then comment `/zforge`, or add the label `zforge` again.
 4. If it was not, fix the ticket that led the agent there. Delete any stray branch and start again.
 
-If the comment says `REWIND FAILED`, treat the branch as untrusted and check it by hand. If it says other refs changed protected paths, a person or the agent pushed them. zforge did not touch them; check them yourself.
+If the comment says `the automatic rewind FAILED`, treat the branch as untrusted and check it by hand. Earlier approvals no longer count, so approve again. If it says other refs changed protected paths, a person or the agent pushed them. zforge did not touch them; check them yourself.
 
 ## Your CI shows no checks
 

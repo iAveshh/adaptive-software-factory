@@ -78,6 +78,11 @@ Merge the pull request it opens. With Claude Code each run reads the model just 
 
 A more specific setting wins: `agents[0].model`, `localModel`, `aiReview.model` and `aiReview.levels.*.model`. Remove it if `model` should apply.
 
+With Sonnet 5.6:
+
+- As the main model, `advisor.model` must be Sonnet 5.6, Opus 5 or later, or Fable 5 or later. Else Claude Code goes on without an advisor.
+- On a Claude Enterprise plan, an admin must turn Sonnet 5.6 on.
+
 ## Change the sign-in
 
 Change related settings in one command:
@@ -86,7 +91,7 @@ Change related settings in one command:
 zforge settings set 'agents[0].auth' claude-licence
 ```
 
-It opens a pull request with `zforge.yaml` and the new workflow. Then set the new secret. If you edit `zforge.yaml` by hand, run `zforge install --target .` and commit the result. Until then, the jobs that run an agent stop and ask for a new install.
+It opens a pull request with `zforge.yaml` and the new workflow. Set the new secret before you merge. If you edit `zforge.yaml` by hand, run `zforge install --target .` and commit the result. Until then, the jobs that run an agent stop and ask for a new install.
 
 ## Keys sent to other providers
 

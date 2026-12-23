@@ -4,7 +4,7 @@ A second agent reviews each change before you do. It reads the diff against the 
 
 The spec is the approved description of what to build. A gate is a point where zforge waits for a person.
 
-The AI review is on by default when your agents are Claude Code, both in CI and on members' computers. It is not available with Copilot.
+The AI review is on by default when your agents are Claude Code, both in CI and on members' computers. It is not available with Copilot. Adding `copilot` to `localHarnesses` turns the review off when you did not set `aiReview.enabled`. When it is `true`, `validate-config` refuses `copilot`.
 
 ## What happens in a review
 
@@ -38,7 +38,7 @@ A plain reply is not recorded. The latest valid answer wins. An edited comment i
 
 ## Close a false alarm
 
-1. Write a new pull request comment, not a thread reply: `/dismiss <id> <reason>`. Put one finding in each comment.
+1. Write a new pull request comment, not a thread reply: `/dismiss <id> <reason>`. Put one finding in each comment. You need write access.
 2. With a CI agent, zforge only records it. If this turns the review green, comment `/zforge` to continue.
 
 A dismissal cannot be undone. You cannot dismiss a decision, or a finding that zforge itself raised. For those, use the override label below.
@@ -52,17 +52,26 @@ The review stops and posts one comment when it makes no progress:
 - the same finding, a low one too, stays open for 5 rounds
 - a fix run changed no code and replied to nothing
 - the reviewer's output was incomplete, or the app could not be started
+- the reviewer could not check an acceptance criterion
+
+For a criterion it could not check, check it yourself and add the override label below. Or make the criterion checkable and comment `/zforge`, so the reviewer runs again.
 
 Then do one of these:
 
 1. Push a fix.
 2. Comment `/zforge`, so the builder or reviewer tries once more. If the app failed to start, fix the cause first.
 3. Close a finding with `/dismiss`.
-4. Add the label `zforge:ai-review-override`. It accepts the review for the current code only. A new push needs it again.
+4. Add the label `zforge:ai-review-override`. You need write access. It accepts the review for the current code only. A new push needs it again.
 
 ## Settings worth changing
 
-Settings live in `zforge.yaml` on the default branch.
+Settings live in `zforge.yaml` on the default branch. Change one with a command, then merge the pull request it opens:
+
+```bash
+zforge settings set aiReview.level max
+```
+
+To edit by hand instead, change `zforge.yaml`:
 
 ```yaml
 aiReview:
@@ -87,9 +96,17 @@ A failing `e2e.command` does not stop the review. The reviewer reads the output 
 
 The second look is one more short run that checks each new high or medium finding. It closes the ones it cannot confirm and shows why.
 
-After you change `enabled`, `levelByTier`, `secondLook.enabled`, `e2e.start`, `e2e.use` or `e2e.command`, install again. See [Set up by hand](set-up-by-hand.md). `level` and `levels` apply from the next run.
+After you change `enabled`, `levelByTier`, `secondLook.enabled`, `e2e.start`, `e2e.use` or `e2e.command` by hand, run `zforge install --target .` and commit the result. See [Set up by hand](set-up-by-hand.md). `zforge settings set` does this for you. `level` and `levels` apply from the next run.
 
 ### Let the reviewer try your app
+
+Run this with your own start command and address, then merge the pull request:
+
+```bash
+zforge settings set aiReview.e2e.start 'npm run start:test' aiReview.e2e.ready http://localhost:3000/health aiReview.e2e.use '["api"]'
+```
+
+The same settings in `zforge.yaml`:
 
 ```yaml
 aiReview:
