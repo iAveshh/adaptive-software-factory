@@ -274,11 +274,16 @@ function plan(program) {
   noLink('.factory');
   const m = manifest();
   checkUnedited(m, tracked);
+  // The install writes into these; an old hook or block that git does not hold would stay beside the new one.
+  const local = [SETTINGS, ...BLOCK_FILES].filter((p) => there(p) && !tracked.has(p));
+  if (local.length > 0) stop(`not in git, so its old hooks or block cannot be replaced; commit it, or move it away: ${local.join(', ')}`);
   if (!tracked.has(CONFIG)) stop(`${CONFIG} is not there or not in git`);
   const remove = [...new Set([...Object.keys(m.files), CLI, MANIFEST])].filter((p) => tracked.has(p));
 
   const moves = FOLDERS.filter(([from]) => there(from));
-  for (const [from] of moves) walk(from);
+  // `git mv` takes ignored files along, and under the new name the way back (`git clean`) deletes them.
+  const untracked = moves.flatMap(([from]) => walk(from)).filter((p) => !tracked.has(p));
+  if (untracked.length > 0) stop(`git does not track these files in a folder that moves; move them elsewhere, then run this again:\n${untracked.map((p) => `  ${p}`).join('\n')}`);
   const taken = ['zforge.yaml', '.zforge', '.github/workflows/zforge.yml', ...FOLDERS.map(([, to]) => to), ...remove.filter((p) => !p.startsWith('.factory/')).map((p) => p.replace(/factory/g, 'zforge')).filter((p) => p.includes('zforge'))];
   const used = [...new Set(taken)].filter((p) => {
     noLink(p);
@@ -330,6 +335,10 @@ function plan(program) {
     const profile = `factory-packs/profiles/${env.profile}.yaml`;
     if (!tracked.has(profile) || sha256(git('cat-file', 'blob', `HEAD:${profile}`)) !== env.profileSha256) {
       stop(`${profile} does not match environments.profileSha256`);
+    }
+    // The install reads the file of the work tree.
+    if (sha256(read(profile)) !== env.profileSha256) {
+      stop(`${profile} in your checkout does not match environments.profileSha256, though git's copy does (line endings): set core.autocrlf to false and check out again`);
     }
   }
 
@@ -433,6 +442,7 @@ function main(argv) {
     changing = true;
     apply(program, p);
     left();
+    if (there('factory-work')) say('\nfactory-work/ holds the local runs of the old program, and git may show it as untracked now: delete or rename it.');
     say('\nNothing is committed or pushed. All changes are staged: read them with `git diff --cached -M`.');
     return 0;
   } catch (e) {

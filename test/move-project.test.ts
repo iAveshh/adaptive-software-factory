@@ -209,6 +209,41 @@ describe('move-project stops before the first change', () => {
     expect(readFileSync(outside, 'utf8')).toBe('.factory/\n');
   });
 
+  /** Every file outside .git with its bytes, ignored ones too: `git status` does not show those. */
+  const contents = (dir: string): [string, string][] => files(dir).sort().map((f) => [f, readFileSync(join(dir, f)).toString('base64')]);
+
+  it.each(['factory-evidence/issue-1/run.log', 'factory-packs/profiles/run.log'])('on a file git does not track in a folder it moves: %s', (rel) => {
+    const dir = project((d) => write(d, '.gitignore', `${read(d, '.gitignore')}*.log\n`));
+    write(dir, rel, 'only on this computer\n');
+    const before = contents(dir);
+    stops(dir, new RegExp(rel.replaceAll('.', '\\.')));
+    expect(contents(dir)).toEqual(before);
+  });
+
+  it('on a profile that the checkout gave other line endings', () => {
+    const dir = project();
+    const profile = 'factory-packs/profiles/local-only.yaml';
+    git(dir, 'config', 'core.autocrlf', 'true');
+    unlinkSync(join(dir, profile));
+    git(dir, '-c', 'core.autocrlf=true', 'checkout', '--', profile);
+    expect(read(dir, profile)).toContain('\r\n');
+    const before = contents(dir);
+    stops(dir, /local-only\.yaml.*core\.autocrlf.*false.*check out again/);
+    expect(contents(dir)).toEqual(before);
+  });
+
+  it.each(['.claude/settings.json', 'AGENTS.md', 'CLAUDE.md', '.github/CODEOWNERS', '.prettierignore'])('on a file with our hooks or block that git does not track: %s', (rel) => {
+    const dir = project((d) => {
+      if (!existsSync(join(d, rel))) write(d, rel, 'mine\n');
+      // The first commit of project() is made after this: an ignored file stays out of it.
+      write(d, '.gitignore', `${read(d, '.gitignore')}/${rel}\n`);
+    });
+    expect(git(dir, 'ls-files', '--', rel)).toBe('');
+    const before = contents(dir);
+    stops(dir, new RegExp(`not in git.*${rel.replaceAll('.', '\\.')}`, 's'));
+    expect(contents(dir)).toEqual(before);
+  });
+
   it('in a folder that is not the top of a clone', () => {
     const dir = project();
     const r = move(join(dir, 'src'));
@@ -240,6 +275,16 @@ describe('move-project', () => {
     symlinkSync(join(dirname(program), 'zforge-member.mjs'), command);
     const r = move(project(), command);
     expect(r.status, r.out).toBe(0);
+  });
+
+  it('says to delete or rename a local factory-work/, which git no longer ignores', () => {
+    const dir = project((d) => write(d, '.gitignore', `${read(d, '.gitignore')}factory-work/\n`));
+    write(dir, 'factory-work/run/notes.txt', 'local\n');
+    const r = move(dir);
+    expect(r.status, r.out).toBe(0);
+    expect(r.out.match(/^factory-work\/.*delete or rename it.*$/gm)).toHaveLength(1);
+    expect(status(dir)).toContain('?? factory-work/run/notes.txt');
+    expect(read(dir, 'factory-work/run/notes.txt')).toBe('local\n');
   });
 
   it('says how to go back when the install fails after the changes, and that works', () => {
