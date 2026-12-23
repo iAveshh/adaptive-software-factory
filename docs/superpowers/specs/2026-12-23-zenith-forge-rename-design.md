@@ -1,6 +1,6 @@
 # Design: the name zenith-forge and its own repository
 
-Written 2026-12-23 against `main` at 9cb54ed. **Waits for the owner's answers (section 9) and approval. Nothing is renamed or created before that.**
+Written 2026-12-23 against `main` at 9cb54ed. The owner's answers are in section 9. **Nothing is renamed before the owner approves this design.**
 Plan: `docs/superpowers/plans/2026-12-23-zenith-forge-rename.md`.
 
 ## 1. What the owner asked, and what is decided
@@ -70,11 +70,11 @@ One rule for each kind of place, so a script can do it and a test can hold it:
 | "factory PR 37" and "(#37)" in docs and commits | still right | GitHub links "#37" in old commits to the new repository's number 37 | the docs name commits and pull requests that only the old one has |
 | Work for the owner | one rename | create, make public, settings, secrets | the same |
 
-**Recommended: A.** It gives the name that was asked for and loses nothing. The owner's words were "a new repository", so it is a question (section 9), not our decision.
+**Chosen by the owner on 2026-12-23: A.** It gives the name that was asked for and loses nothing. B and C stay here as a record.
 
 What we know about A: GitHub redirects issues, stars, clones, fetches and pushes after a rename, not Pages sites or calls to an action hosted in the repository; we have neither. `gh attestation verify --repo` compares with the repository name written in the signature, so 1.3.0 and 1.4.0 were signed under the old name and may no longer verify. Nobody needs that: every project moves to 2.0.0. **Not tested:** whether the tag rule, immutable releases and the Claude app's access survive; Task 5 checks each.
 
-**With B or C** these change:
+**With B or C** (not chosen) these would change:
 
 - A cloud session can create the repository only as private. The owner makes it public (passkey).
 - Push `main` only. Never push the old `v*` tags: each one starts the release workflow there.
@@ -135,12 +135,12 @@ Z3 and Z7 need credit on the API account. Without it they stay open and are name
 
 We did not trace each of the 44, and the pipeline tests were not run on the copy. The plan does both.
 
-## 9. Questions for the owner
+## 9. The owner's answers (2026-12-23, decision cards)
 
-1. Rename the present repository, a new one with all commits, or a new one with a fresh start? **Recommended: rename.** This also answers visibility: it stays public, because the release download needs that.
-2. Rename the trial and bench repositories too? **Recommended:** the three in use (`zforge-trial-pastebin`, `zforge-trial-python`, `zforge-bench`), last; leave the three old acceptance ones.
-3. Which version number? **Recommended: 2.0.0.**
-4. Support the old names for a while? **Recommended: no.**
+1. **Repository:** rename the present one (way A). It stays public and keeps commits, issues, pull requests, releases and settings.
+2. **Other repositories:** rename the three in use, last: `zforge-trial-pastebin`, `zforge-trial-python`, `zforge-bench`. The three old acceptance ones keep their names.
+3. **Version:** 2.0.0.
+4. **Old names:** not supported; our own projects move with the one-time script.
 
 ## 10. Our own calls, open to correction
 
