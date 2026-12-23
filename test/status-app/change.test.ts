@@ -306,6 +306,18 @@ describe('readChange', () => {
     expect(v.costUsd).toBeNull();
   });
 
+  it('gives the tokens and spend of cost.json, and none when nothing was reported', async () => {
+    const ref = `?ref=${HEAD16}`;
+    const read = async (cost: string) => readChange(fake({ [`/contents/zforge-evidence/issue-15/cost.json${ref}`]: file(cost) }), REPO, pr16, await config());
+    const run = { stage: 'build', model: null, costUsd: 0.5, billing: 'api', tokens: { input: 1, cacheWrite: 2, cacheRead: 3, output: 4 } };
+    const v = await read(JSON.stringify({ costUsd: 0.5, runs: [run] }));
+    expect(v.spend?.rows.map((r) => [r.agent, r.newInput.sum, r.cached.sum, r.output.sum, r.costUsd.sum])).toEqual([['Build', 3, 3, 4, 0.5]]);
+    for (const none of ['{"costUsd":0,"runs":[{"stage":"build","model":null,"costUsd":null}]}', '{"costUsd":"x"}']) {
+      const n = await read(none);
+      expect([n.spend, n.costUsd], none).toEqual([null, null]);
+    }
+  });
+
   it('reads a verdict after "Reviewer verdict" and a failed test result', async () => {
     const ref = `?ref=${HEAD16}`;
     const v = await readChange(

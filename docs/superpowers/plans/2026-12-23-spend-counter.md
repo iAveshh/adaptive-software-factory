@@ -30,8 +30,8 @@ Design: `docs/superpowers/specs/2026-12-23-spend-counter-design.md`. Tests first
 
 ### Task 4: status app (`src/status-app/*`)
 
-- [ ] `ChangeView.spend` (null when not reported). The card's cost row and `changeText` say the billing; the one-change screen has the table.
-- [ ] `Health` gains totals per agent for the merged changes of the last 14 days, in the text and on the board. Labels say "at API prices".
+- [x] `ChangeView.spend` (null when not reported). The card's cost row and `changeText` say the billing; the one-change screen has the table.
+- [x] `Health` gains totals per agent for the merged changes of the last 14 days, in the text and on the board. Labels say "at API prices".
 
 ### Task 5: docs and checks
 

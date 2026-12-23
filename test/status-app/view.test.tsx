@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { summarize } from '../../src/evidence/spend.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { options } from 'preact';
 import type { PollResult } from '../../src/status-app/store.js';
@@ -56,11 +57,18 @@ describe('status view', () => {
     expect(hd).toContain('1 failed');
   });
 
+  it('the one-change screen has the table of tokens and spend for each agent', async () => {
+    const spend = summarize({ costUsd: 0.5, runs: [{ stage: 'build', model: null, costUsd: 0.5, billing: 'api', tokens: { input: 1, cacheWrite: 1199, cacheRead: 2000, output: 30 } }] });
+    await start({ screen: 'change', data: { screen: 'change', change: change(16, { spend }), cursor: null }, cursor: null });
+    expect(q('[data-cost]')[0]?.textContent).toBe('about $0.50 by API key');
+    expect(q('[data-spend] tbody tr').map((r) => [...r.children].map((c) => c.textContent).join('|'))).toEqual(['Build|1|1.2k|2.0k|30|$0.50', 'Total|1|1.2k|2.0k|30|$0.50']);
+  });
+
   it('five figures in order, each with a trend line', async () => {
     await start(board());
     const kpis = q('.kpi');
     expect(kpis.map((e) => e.dataset['tile'])).toEqual(['merged', 'lead', 'waiting', 'clean', 'spend']);
-    expect(kpis.map((e) => e.querySelector('.kpi-n')?.textContent)).toEqual(['merged', 'ticket → merge', 'waiting on people', 'merged without a failed run', 'spend']);
+    expect(kpis.map((e) => e.querySelector('.kpi-n')?.textContent)).toEqual(['merged', 'ticket → merge', 'waiting on people', 'merged without a failed run', 'spend at API prices']);
     for (const k of kpis) expect(k.querySelector('svg path')).not.toBeNull();
     expect(q('[data-tile="merged"] [data-value]')[0]?.textContent).toBe('11');
     expect(q('[data-tile="lead"] [data-value]')[0]?.textContent).toBe('1d 4h');

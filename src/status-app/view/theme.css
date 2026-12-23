@@ -985,6 +985,15 @@ code {
 .c[data-state="accepted"],
 .c[data-state="decided"] { opacity: 0.6; }
 
+.spend { overflow-x: auto; }
+.spend table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.spend th,
+.spend td { padding: 2px var(--s2); text-align: right; white-space: nowrap; font-weight: 400; }
+.spend thead th { opacity: 0.6; }
+.spend th:first-child { text-align: left; }
+.spend .spend-total th,
+.spend .spend-total td { font-weight: 600; }
+
 .c .top {
   display: flex;
   align-items: center;

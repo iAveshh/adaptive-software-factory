@@ -1,6 +1,8 @@
 import { approvalsFromEvents, isBotLogin, labelEventsFromRest, REVOKE_MARKER, type RestLabelEvent, type RestReview, WORKFLOW_BOT } from '../github/client.js';
 import type { ChangeView, PullSummary, RawComment, RawCommit, RawRun } from './change.js';
-import { costOf, evidence as evidenceFile, fromRepo, later, MARKERS, newestMarked, notFound } from './change.js';
+import { costOf, costRecordOf, evidence as evidenceFile, fromRepo, later, MARKERS, newestMarked, notFound, spendOf } from './change.js';
+import type { CostRecord } from '../evidence/cost.js';
+import type { Spend } from '../evidence/spend.js';
 import type { ReadClient } from './github.js';
 import { GithubReadError, isRateLimitError } from './github.js';
 import { checksLocalCommit, pair, type Row, ROWS, rowOfRun, type Span } from './timeline.js';
@@ -21,6 +23,8 @@ export interface ClosedChange {
   mergedAt: string | null;
   ticketAt: string;
   costUsd: number | null;
+  /** The change's cost.json; null (or absent) without a readable one. */
+  cost?: CostRecord | null;
   waits: { kind: ApprovalKind; from: string; to: string }[];
   agentRuns: { from: string; to: string }[];
   /** The AI review's last round at the head; null (or absent) when there is no review record. */
@@ -62,6 +66,8 @@ export interface Health {
   /** Median agent duration per row; 3 minutes when fewer than 3 samples. The review row only with the AI reviewer on. */
   medianStageMs: Record<Exclude<Row, 'review'>, number> & { review?: number };
   costTotal: number;
+  /** Tokens and spend for each agent over the merged changes of the window; absent when nothing was reported. */
+  spend?: Spend;
   costPerChange: number | null;
   costMissing: number;
   splitLeftOut: number;
@@ -152,6 +158,7 @@ async function readOne(c: ReadClient, repo: string, pr: PullSummary, aiReview: b
     mergedAt: pr.merged_at,
     ticketAt: issueData?.data?.created_at ?? pr.created_at,
     costUsd: costOf(cost),
+    cost: costRecordOf(cost),
     waits,
     agentRuns,
     extraRuns: extraRunsOf(evidence, id),
@@ -209,6 +216,12 @@ export async function readClosed(c: ReadClient, repo: string, since: string, o: 
     }
   }
   return { changes, leftOut };
+}
+
+/** The agents' totals over these changes' records, read as one. */
+function spendOver(inWindow: ClosedChange[]): Spend | null {
+  const records = inWindow.flatMap((c) => (c.cost == null ? [] : [c.cost]));
+  return spendOf(records.length === 0 ? null : { costUsd: records.reduce((s, r) => s + r.costUsd, 0), runs: records.flatMap((r) => r.runs ?? []) });
 }
 
 const sum = (spans: Span[]): number => spans.reduce((s, x) => s + Math.max(0, t(x.to) - t(x.from)), 0);
@@ -273,6 +286,7 @@ export function computeHealth(closed: ClosedChange[], open: ChangeView[], now: n
   const prior = mergedIn(closed, now - WINDOW);
   const enoughHistory = inWindow.length >= MIN_MERGED;
   const today = figures(inWindow);
+  const agents = spendOver(inWindow);
   const before = figures(prior);
 
   const split = inWindow.filter((c) => c.waits.length > 0 && c.agentRuns.length > 0);
@@ -305,6 +319,7 @@ export function computeHealth(closed: ClosedChange[], open: ChangeView[], now: n
     waitingShare: today.waitingShare,
     cleanShare: today.cleanShare,
     ...(ai ? { avgReviewRounds: today.reviewRounds } : {}),
+    ...(agents === null ? {} : { spend: agents }),
     approvalWaits: enoughHistory ? approvalWaits(inWindow) : [],
     extraRuns: enoughHistory ? extraRuns(inWindow) : null,
     trends: {

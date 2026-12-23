@@ -127,23 +127,41 @@ export function spendText(text: string): { line: string; table: string } {
   }
 }
 
+/** The dollar part, also where there are tokens and no dollar figure. */
+export const costText = (s: Spend): string => (s.total.costUsd.none ? 'no dollar figure' : moneyText(s));
+
+/** The three token columns as one figure. */
+function allTokens(r: SpendRow): Figure {
+  const columns = [r.newInput, r.cached, r.output];
+  const all = figure(columns.map((f) => (f.none ? null : f.sum)));
+  return { ...all, unknown: all.unknown || columns.some((f) => f.unknown) };
+}
+
+/** One agent as a phrase: `Build: 2 runs (1 failed), 257.8k+ tokens, $1.00+`. */
+export function rowText(r: SpendRow): string {
+  const tokens = allTokens(r);
+  const parts = [
+    ...(r.runs === null ? [] : [`${runsText(r.runs)}${r.failed > 0 ? ` (${r.failed} failed)` : ''}`]),
+    ...(tokens.none ? [] : [`${cell(tokens, shortCount)} tokens`]),
+    ...(r.costUsd.none ? [] : [cell(r.costUsd, dollars)]),
+  ];
+  return `${r.agent}: ${parts.join(', ')}`;
+}
+
 /** The one line: dollars by billing, tokens and runs. */
 export function spendLine(s: Spend): string {
   const runs = s.total.runs ?? 0;
   if (nothingReported(s)) return `Spend: not reported by the agent${runs === 0 ? '' : ` (${runsText(runs)})`}`;
   const t = s.total;
-  const figures = [t.newInput, t.cached, t.output];
-  const tokens = figure(figures.map((f) => (f.none ? null : f.sum)));
-  const partial = tokens.unknown || figures.some((f) => f.unknown);
+  const tokens = allTokens(t);
   const agentRuns = `${runs} agent run${runs === 1 ? '' : 's'}`;
   const used = tokens.none
     ? (runs === 0 ? [] : [agentRuns])
-    : [`${partial ? 'at least ' : ''}${shortCount(tokens.sum)} tokens${runs === 0 ? '' : ` in ${agentRuns}`}`];
-  const money = t.costUsd.none ? 'no dollar figure' : moneyText(s);
-  return `Spend: ${[money, ...used, ...(s.noFigure === 0 ? [] : [`${runsText(s.noFigure)} gave no figure`])].join('; ')}`;
+    : [`${tokens.unknown ? 'at least ' : ''}${shortCount(tokens.sum)} tokens${runs === 0 ? '' : ` in ${agentRuns}`}`];
+  return `Spend: ${[costText(s), ...used, ...(s.noFigure === 0 ? [] : [`${runsText(s.noFigure)} gave no figure`])].join('; ')}`;
 }
 
-const cell = (f: Figure, format: (n: number) => string): string => (f.none ? '—' : `${format(f.sum)}${f.unknown ? '+' : ''}`);
+export const cell = (f: Figure, format: (n: number) => string): string => (f.none ? '—' : `${format(f.sum)}${f.unknown ? '+' : ''}`);
 
 /** One row per agent and a total row, as markdown; '' when there is nothing to tabulate. */
 export function spendTable(s: Spend): string {

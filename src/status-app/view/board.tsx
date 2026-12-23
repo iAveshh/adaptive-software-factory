@@ -4,7 +4,7 @@ import type { Health } from '../health.js';
 import { ageText, changesText, extraRunsText } from '../text.js';
 import type { Row } from '../timeline.js';
 import { countUp, stopCount } from './motion.js';
-import { DecisionStrip, Empty, FlipList, ReviewPanel } from './screens.js';
+import { DecisionStrip, Empty, FlipList, ReviewPanel, SpendTable } from './screens.js';
 import { aiApproved, currentRow, laneRows, Pill, rowStatus, SevBadges, StageBar, StatusIcon, Timeline, timerText, type Tone } from './timeline.js';
 
 export { barFill, rowStatus } from './timeline.js';
@@ -140,7 +140,7 @@ function Kpis(p: { h: Health; aiReview: boolean }) {
         delta={e ? delta(waiting, h.prior.waitingShare, pts, true) : null} />
       <Kpi id="clean" label="merged without a failed run" value={clean === null ? '—' : pct(clean)} n={clean} fmt={pct} enough={e} points={h.trends.cleanShare}
         delta={e ? delta(clean, h.prior.cleanShare, pts, false) : null} />
-      <Kpi id="spend" label="spend" value={usd(h.costTotal)} n={h.costTotal} fmt={usd} enough={e} points={h.trends.spend} plain
+      <Kpi id="spend" label="spend at API prices" value={usd(h.costTotal)} n={h.costTotal} fmt={usd} enough={e} points={h.trends.spend} plain
         delta={{ text: h.costPerChange === null ? 'none reported' : `${usd(h.costPerChange)}/change`, better: null }} />
       {p.aiReview ? (
         <Kpi id="rounds" label="AI review · avg rounds" value={h.avgReviewRounds == null ? '—' : rounds(h.avgReviewRounds)} n={h.avgReviewRounds ?? null} fmt={rounds}
@@ -335,6 +335,7 @@ export function Board(p: BoardProps) {
       <section class="screen board">
         {h === null ? <p class="note">Loading the 14-day figures…</p> : <Kpis h={h} aiReview={ai} />}
         {h === null ? null : <Waits h={h} />}
+        {h?.spend ? <SpendTable title="By agent · merged in the last 14 days, at API prices" spend={h.spend} /> : null}
         <DecisionStrip list={rows} reviewText={p.reviewText} />
         <Lane list={rows} />
         <div class="inflight">
