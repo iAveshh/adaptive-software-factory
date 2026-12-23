@@ -1330,6 +1330,7 @@ cp factory-work/changed-files.txt "$DIR/changed-copy"
 if [ -w factory.yaml ] || [ -w .factory ]; then echo writable > "$DIR/ro"; else echo read-only > "$DIR/ro"; fi
 echo "\${FACTORY_PLAYWRIGHT_DIR:-none}" > "$DIR/pw"
 env | cut -d= -f1 | sort > "$DIR/rev-env"
+echo "\${CLAUDE_CODE_MAX_OUTPUT_TOKENS:-none}" > "$DIR/rev-cap"
 echo '{"findings":[{"id":"f1","severity":"high","file":"code.txt","title":"t","body":"b"}]}' > factory-work/review/findings.json
 echo '{"passed":1,"failed":0}' > factory-work/review/e2e.json
 echo '# e2e' > factory-work/review/e2e.md
@@ -1419,6 +1420,7 @@ printf png > factory-work/e2e/review-e2e-1.png`;
     // The second look's run: the stub's case runs first and ends with exit, so it prints its own result line.
     const SECOND_LOCAL = `case "$*" in *factory-second-look*)
 cp factory-work/review/second-look-input.json "$DIR/sl-input"
+echo "\${CLAUDE_CODE_MAX_OUTPUT_TOKENS:-none}" > "$DIR/sl-cap"
 env | cut -d= -f1 | sort > "$DIR/sl-env"
 mkdir -p factory-work/review/data
 echo '{"verdicts":[{"id":"f1","verdict":"rejected","reason":"not there"}]}' > factory-work/review/data/second-look.json
@@ -1455,8 +1457,11 @@ exit \${SL_EXIT:-0} ;; esac
     it('ai-review, second look on: the second look gets the reviewer\'s environment without the e2e log and the playwright directory', async () => {
       const s = scenario('ai-second-look-env', SECOND_LOCAL + REVIEWER, { yaml: SL_YAML });
       await verifiedBranch(s);
-      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app([]));
+      // The member's own limit does not reach the reviewer: the factory's replaces it, in both runs.
+      const r = await run(s, { env: { ...s.env, CLAUDE_CODE_MAX_OUTPUT_TOKENS: '64000' } }, fakeGh({ pr: 7, events: approved }), app([]));
       expect(r.code, r.err).toBe(0);
+      expect(readFileSync(join(s.dir, 'rev-cap'), 'utf8')).toBe('32000\n');
+      expect(readFileSync(join(s.dir, 'sl-cap'), 'utf8')).toBe('32000\n');
       const rev = readFileSync(join(s.dir, 'rev-env'), 'utf8').split('\n');
       const sl = readFileSync(join(s.dir, 'sl-env'), 'utf8').split('\n');
       expect(rev).toContain('FACTORY_REVIEW_LOG');

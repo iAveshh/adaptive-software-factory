@@ -20,6 +20,14 @@ export const CLAUDE_CODE_VERSION = '2.1.354';
 const MIN_VERSION = '2.1.300';
 
 /**
+ * The reviewer's limit on one answer, in tokens. The model sometimes writes one answer without end. At Claude Code's own limit
+ * (128000 per request with claude-sonnet-5-6, 2.1.354) that takes about 9.5 minutes, and a second one uses up the review's 20
+ * (trial run 51182983055). At 32000 it ends after about 140 s, Claude Code tells the model to go on, and the review finishes
+ * (run 51189009755). acceptance/trusted-copy.md has the figures.
+ */
+export const REVIEW_MAX_OUTPUT_TOKENS = '32000';
+
+/**
  * Shell line failing the job when `claude --version` is below the minimum. A small inline numeric compare in
  * `node -e` (the bundled CLI is not available at install time); fails closed on unparseable output.
  */
@@ -195,6 +203,7 @@ export const claudeCodeAdapter: HarnessAdapter = {
     // The documented switches for the same: no /loop or cron, no background tasks.
     const env: Record<string, string> = { CLAUDE_CODE_DISABLE_CRON: '1', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' };
     if (!opts.advisorEnabled) env['CLAUDE_CODE_DISABLE_ADVISOR_TOOL'] = '1';
+    if (opts.reviewer) env['CLAUDE_CODE_MAX_OUTPUT_TOKENS'] = REVIEW_MAX_OUTPUT_TOKENS;
     return { command: 'claude', args, env };
   },
 

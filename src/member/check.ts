@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { commandsFingerprint, signInFingerprint } from '../ci/sign-in.js';
 import { PRELUDE_PATH } from '../ci/script.js';
-import { deployPlaceholder, needs, plain, shellArg, shownProblem } from '../cli/settings.js';
+import { deployPlaceholder, needs, plain, shellArg, shownProblem, type Need } from '../cli/settings.js';
 import { validateConfigProblems } from '../cli/stage.js';
 import { ConfigError, parseConfig } from '../config/load.js';
 import { hasCiAgent, type FactoryConfig } from '../config/schema.js';
@@ -15,6 +15,7 @@ import { compareVersions } from '../harness/index.js';
 import { CODEOWNERS_PATHS, onlyRefsDiffer, PROTECTED_OWNED_PATHS } from '../install/install.js';
 import { catalogEntry } from '../settings/edit.js';
 import { FACTORY_VERSION } from '../version.js';
+import { ownRule, ruleName } from './github-setup.js';
 import { trustedFile, type Project, type Runner } from './project.js';
 
 export type Mark = 'ok' | 'missing' | 'warning' | 'unknown';
@@ -28,9 +29,10 @@ export const WORKFLOW = '.github/workflows/factory.yml';
 export const RELEASES = 'https://github.com/iAveshh/adaptive-software-factory/releases/download';
 /** The first release with `settings set` and `update`. */
 export const FIRST_WITH_COMMANDS = '1.2.0';
+/** The branch of the pull request of `factory setup`. */
+export const SETUP_BRANCH = 'factory-setup/install';
 /** For a project whose install record cannot be read, which `factory update` refuses. */
 const REINSTALL = 'in a clone of the project: factory install --target . (then commit what it changes)';
-export const INSTALL = 'in a clone of the project: factory install --target . --harness claude-code --client <name> --owner @<you>';
 const ANOTHER = 'your factory is another version';
 const OTHER_VERSION = `${ANOTHER} than the project's`;
 
@@ -243,7 +245,7 @@ function settingsOf(p: Project, yaml: string, other: boolean, now: Date, set: (n
     return { cfg: undefined, lines: e.message.split('\n').slice(1).map((l) => problem(`factory.yaml: ${shownProblem(l.replace(/^\s*-\s*/, ''))}`)) };
   }
   const lines = validateConfigProblems(cfg, now).map((x) => problem(shownProblem(x)));
-  if (deployPlaceholder(cfg) && Object.values(cfg.gates).some((g) => g.includes('deploy'))) {
+  if (deployPlaceholder(cfg)) {
     lines.push({ group: 'Settings', mark: 'missing', what: 'deploy.command is still the placeholder, and a gate deploys', fix: set('deploy.command', "'<the command that deploys>'", `write the command that deploys in factory.yaml on ${p.defaultBranch}`), stopsRuns: true });
   }
   const named = cfg.codeHost.defaultBranch;
@@ -253,24 +255,38 @@ function settingsOf(p: Project, yaml: string, other: boolean, now: Date, set: (n
   return { cfg, lines: lines.length > 0 ? lines : [{ group: 'Settings', mark: 'ok', what: 'factory.yaml is valid' }] };
 }
 
-/** The agent's secret under Sign-in, everything else `needs` knows under GitHub. */
-async function needLines(p: Project, cfg: FactoryConfig | undefined, gh: GhCliClient, take: () => Why): Promise<CheckLine[]> {
+/** Whether `factory setup` makes what is missing: it only adds, and makes no environment with nobody to approve. */
+async function setupMakes(n: Need, cfg: FactoryConfig, gh: GhCliClient): Promise<boolean> {
+  if (n.kind === 'environment') return n.reviewed === true && cfg.reviewers.length > 0;
+  if (n.kind !== 'secret' || n.environment === undefined) return true;
+  if (!Object.values(cfg.gates).some((g) => g.includes('deploy'))) return false;
+  return cfg.deploy.approval !== 'environment' || cfg.reviewers.length > 0 || (await gh.environmentState(n.environment)).state !== 'missing';
+}
+
+/**
+ * The agent's secret under Sign-in, everything else `needs` knows under GitHub. `setup`: the command that makes what
+ * is missing, for an admin.
+ */
+async function needLines(p: Project, cfg: FactoryConfig | undefined, gh: GhCliClient, take: () => Why, repository: Awaited<ReturnType<GhCliClient['repository']>>, setup: string | undefined): Promise<CheckLine[]> {
   if (cfg === undefined) {
     return [
       { group: 'Sign-in', mark: 'unknown', what: "the agent's secret: not checked until factory.yaml can be read" },
       { group: 'GitHub', mark: 'unknown', what: 'secrets, labels, environment and Actions settings: not checked until factory.yaml can be read' },
     ];
   }
-  const repository = await gh.repository();
   const lines: CheckLine[] = hasCiAgent(cfg) ? [] : [{ group: 'Sign-in', mark: 'ok', what: 'no agent runs in CI, so no secret is needed' }];
   // Unknown owner: as for an organisation, whose secrets may come from a list that was not read.
   for (const n of needs(cfg, p.repo, repository?.organisation !== false)) {
     const group = n.signIn === true ? 'Sign-in' : 'GitHub';
     take();
-    const { status, note } = await n.check(gh).catch(() => ({ status: 'could not check (needs admin access)' as const, note: undefined }));
+    const { status, note, how } = await n.check(gh).catch(() => ({ status: 'could not check (needs admin access)' as const, note: undefined, how: undefined }));
     const what = `${n.what}${note ?? ''}`;
     if (status === 'ok') lines.push({ group, mark: 'ok', what: n.signIn === true ? `${what} (only its name can be checked)` : what });
-    else if (status === 'missing') lines.push({ group, mark: 'missing', what: n.optional === true ? `${what} (optional)` : what, fix: n.how, ...(n.optional === true ? {} : { stopsRuns: true }) });
+    else if (status === 'missing') {
+      // A note: it is there, in another case or without reviewers, and setup changes nothing that is there.
+      const repaired = repository?.admin === true && setup !== undefined && note === undefined && await setupMakes(n, cfg, gh);
+      lines.push({ group, mark: 'missing', what: n.optional === true ? `${what} (optional)` : what, fix: repaired ? setup : how ?? n.how, ...(n.optional === true ? {} : { stopsRuns: true }) });
+    }
     else lines.push(unread(group, what, take()));
   }
   return lines;
@@ -316,10 +332,10 @@ async function factoryOwners(read: Read): Promise<{ path: string; one: string[];
 /** At most three, then how many more. */
 const named = (paths: string[]): string => `${paths.slice(0, 3).join(', ')}${paths.length > 3 ? ` and ${paths.length - 3} more` : ''}`;
 
-async function branchLines(p: Project, gh: GhCliClient, take: () => Why, files: Why, read: Read | undefined, factory: Command): Promise<CheckLine[]> {
+async function branchLines(p: Project, run: Runner, gh: GhCliClient, take: () => Why, files: Why, read: Read | undefined, factory: Command, setup: string | undefined): Promise<CheckLine[]> {
   const b = p.defaultBranch;
-  const fix = `turn it on at https://github.com/${p.repo}/settings/branches`;
-  const line = (state: Tri, why: Why, yes: string, no: string, whether: string): CheckLine => {
+  const page = `turn it on at https://github.com/${p.repo}/settings/branches`;
+  const line = (state: Tri, why: Why, yes: string, no: string, whether: string, fix = page): CheckLine => {
     if (state === 'yes') return { group: 'GitHub', mark: 'ok', what: yes };
     if (state === 'no') return { group: 'GitHub', mark: 'warning', what: no, fix };
     return unread('GitHub', whether, why);
@@ -331,12 +347,22 @@ async function branchLines(p: Project, gh: GhCliClient, take: () => Why, files: 
     (): Tri => unreadable,
   );
   const staleWhy = take();
-  const approval = await gh.approvalRules(b).catch(() => ({ required: unreadable, codeOwners: unreadable }));
+  const approval = await gh.approvalRules(b).catch(() => ({ pullRequest: unreadable, required: unreadable, codeOwners: unreadable }));
   const why = take();
-  const lines = [
-    line(stale, staleWhy, `${b} dismisses stale pull request approvals`, `approvals stay valid after new commits on ${b}`, `whether ${b} dismisses stale pull request approvals`),
-    line(approval.required, why, `${b} requires a pull request with approval`, `no pull request with approval is required on ${b}`, `whether a pull request with approval is required on ${b}`),
-  ];
+  // Where no rule requires a pull request, setup adds one that also dismisses stale approvals. It changes none that is there.
+  const off = approval.pullRequest === 'no' && await ownRule(run, p.repo, b) === true;
+  const fix = off ? `the rule "${ruleName(b)}" is there but requires no pull request (it may be off): turn it on at https://github.com/${p.repo}/settings/rules`
+    : approval.pullRequest === 'no' ? setup : undefined;
+  const lines = [line(stale, staleWhy, `${b} dismisses stale pull request approvals`, `approvals stay valid after new commits on ${b}`, `whether ${b} dismisses stale pull request approvals`, fix)];
+  const required = line(approval.required, why, `${b} requires a pull request with approval`, `no pull request with approval is required on ${b}`, `whether a pull request with approval is required on ${b}`, fix);
+  // 0 approvals: what `factory setup` makes when one person can write, who could not approve their own pull request.
+  if (approval.pullRequest !== 'yes' || approval.required === 'yes') lines.push(required);
+  else {
+    // With code-owner review somebody else may have to approve: that is said by the code-owner lines.
+    const nobody = approval.required === 'no' && approval.codeOwners !== 'yes';
+    lines.push({ group: 'GitHub', mark: 'ok', what: `${b} requires a pull request${nobody ? ', with no approval: nobody else has to approve a change' : ''}` });
+    if (approval.required !== 'no') lines.push(required);
+  }
   if (approval.codeOwners === 'unreadable') lines.push(unread('GitHub', `whether a code owner's approval is required on ${b}`, why));
   if (approval.codeOwners === 'yes') {
     const whose = 'who owns the factory files in CODEOWNERS';
@@ -377,24 +403,47 @@ async function changeLines(p: Project, gh: GhCliClient, take: () => Why, factory
 
 const clean = (l: CheckLine): CheckLine => ({ ...l, what: plain(l.what), ...(l.fix === undefined ? {} : { fix: plain(l.fix) }) });
 
+/** The open pull request of `factory setup`; undefined when there is none or it cannot be read. */
+async function setupPull(p: Project, run: Runner): Promise<{ number: number; url: string } | undefined> {
+  const r = await run('gh', ['api', `repos/${p.repo}/pulls?state=open&head=${p.repo.split('/')[0]}:${SETUP_BRANCH}`]);
+  try {
+    const [pull] = JSON.parse(r.stdout) as { number?: unknown; html_url?: unknown }[];
+    return r.exitCode === 0 && typeof pull?.number === 'number' && typeof pull.html_url === 'string' ? { number: pull.number, url: pull.html_url } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** `repoGiven`: check was given --repo, so the factory commands it names need it too. */
 export async function inspect(p: Project, run: Runner, now: Date, own: string | null = ownCliHash(), repoGiven = false): Promise<{ lines: CheckLine[]; projectVersion: string | null }> {
   const factory: Command = (rest) => `factory ${rest}${repoGiven ? ` --repo ${p.repo}` : ''}`;
   const watch = watched(run);
   const gh = new GhCliClient(watch.run, p.repo);
   const i = await installed(p, watch.run).catch(() => undefined);
-  if (i === 'none') return { lines: [{ group: 'Files', mark: 'missing', what: 'the factory is not installed', fix: INSTALL, stopsRuns: true }], projectVersion: null };
+  if (i === 'none') {
+    const open = await setupPull(p, watch.run);
+    const line = (what: string, fix: string): CheckLine => ({ group: 'Files', mark: 'missing', what, fix, stopsRuns: true });
+    return {
+      lines: [open === undefined
+        ? line('the factory is not installed', factory('setup'))
+        : line(`the factory is not installed: pull request #${open.number} sets it up and is not merged`, `read factory.yaml in ${plain(open.url)} and merge it, then run ${factory('setup')}`)],
+      projectVersion: null,
+    };
+  }
   const files = watch.take();
   const m = i?.manifest;
   const settings = i === undefined
     ? { cfg: undefined, lines: [{ group: 'Settings', mark: 'unknown', what: 'factory.yaml: not checked, the files could not be read', ...(files === 'admin' ? { admin: true as const } : {}) } as const] }
     : settingsOf(p, i.yaml, m === undefined || m.factoryVersion !== FACTORY_VERSION || m.cliSha256 !== own, now,
       (name, value, byHand) => (settable(name, m, own) ? factory(`settings set ${shellArg(name)} ${value}`) : byHand), factory);
+  // Only an admin changes GitHub with setup, which also refuses a project without its workflow.
+  const repository = await gh.repository();
+  const setup = i?.files.get(WORKFLOW) === undefined ? undefined : factory('setup');
   const lines: CheckLine[] = [
     ...(i === undefined ? [unread('Files', files === 'admin' ? `the files of ${p.defaultBranch} could not be read` : `the files of ${p.defaultBranch}`, files)] : fileLines(p, i, settings.cfg, own, factory)),
     ...settings.lines,
-    ...await needLines(p, settings.cfg, gh, watch.take),
-    ...await branchLines(p, gh, watch.take, files, i?.read, factory),
+    ...await needLines(p, settings.cfg, gh, watch.take, repository, setup),
+    ...await branchLines(p, watch.run, gh, watch.take, files, i?.read, factory, repository?.admin === true ? setup : undefined),
     ...await changeLines(p, gh, watch.take, factory),
   ];
   lines.sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group));

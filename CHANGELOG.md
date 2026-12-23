@@ -11,6 +11,20 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 - The `clientCi` setting and `factory client-ci read` were removed. They never changed a run. If `factory.yaml` has `clientCi`, delete it before you update, and use `ci.enabled` and `ci.requiredChecks`: the new version refuses the file.
 
+## 1.3.0 (2026-12-22)
+
+- `factory setup` sets the factory up in a project: a few questions, one pull request, and the GitHub labels, secret, environment and settings it needs. It asks before it changes GitHub, only adds, and you run it again after the merge to finish.
+- `factory check` names `factory setup` for what it repairs: a project without the factory, and for an admin the missing labels, secrets, environment, Actions switch and branch rule.
+- For a label that is there in another case, `check` and `settings` say to rename it, not to create it.
+- `docker run -u 1000:1000` in a command is no longer hidden as if it held a password.
+- `factory settings set` takes one word for a setting with a list, explains how to give several values, and says on the terminal when a change can lower a protection. `factory settings` shows the third-party entries as one line (`--all` shows them).
+
+### Needs your attention
+
+- A project on an older version keeps working. `factory update` moves it to 1.3.0 with a pull request.
+- If you have an older package: it has no `setup`. Install 1.3.0 once, `npm install -g https://github.com/iAveshh/adaptive-software-factory/releases/download/v1.3.0/factory-1.3.0.tgz`.
+- `factory setup` was tested offline only, with a stand-in for GitHub. Read its list of changes before you accept it.
+
 ## 1.2.0 (2026-12-22)
 
 - `factory update` moves a project to a newer factory version with one pull request. It shows what is new and what needs your attention, asks before it downloads a release, and checks the release's sha256 and GitHub attestation. A factory file that was edited by hand is left alone and named; `--replace <file>` overwrites it. It also gives the dependency entries of `factory.yaml` that are still as the last install recorded them, with no comment at the date, the release's version and review date.

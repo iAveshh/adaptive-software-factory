@@ -444,6 +444,13 @@ describe('factory settings', () => {
     expect(attention).toContain('deploy.command: still the scaffold placeholder');
   });
 
+  it('says nothing about the placeholder deploy command when no gate deploys', async () => {
+    const r = await run({ ...minimal(), deploy: { adapter: 'command', command: 'echo "TODO: set the deploy command" && exit 1', environment: 'staging' }, gates: { low: [], medium: [], high: [] } });
+    expect(r.out).not.toContain('still the scaffold placeholder');
+    expect(r.out).toContain('  deploy.command: not used: no deploy\n');
+    expect(r.out).not.toContain('TODO');
+  });
+
   it('still prints the file and each error when factory.yaml is not valid', async () => {
     const r = await run({ ...minimal(), stack: { language: 'go' }, extra: 1 });
     expect(r.rc).toBe(1);
@@ -547,6 +554,7 @@ describe('factory settings', () => {
     it.each([
       ['a secret', 'repos/o/r/actions/secrets?per_page=100', names(), 'missing: secret ANTHROPIC_API_KEY'],
       ['a label', 'repos/o/r/labels/factory', fail('404'), 'missing: label factory '],
+      ['a label in another case', 'repos/o/r/labels/factory', ok({ name: 'Factory' }), 'missing: label factory (there is one in another case, which the factory does not accept: rename it at https://github.com/o/r/labels)'],
       ['the environment', 'repos/o/r/environments/staging', fail('404'), 'missing: environment staging'],
       ['the required reviewers', 'repos/o/r/environments/staging', ok({ protection_rules: [] }), 'missing: environment staging (it has no required reviewers'],
       ['the pull request permission', 'repos/o/r/actions/permissions/workflow', ok({ can_approve_pull_request_reviews: false }), 'missing: "Allow GitHub Actions'],
@@ -555,6 +563,13 @@ describe('factory settings', () => {
       const r = await run(config(), '--remote', '--repo', 'o/r');
       expect(r.out).toContain(line);
       expect(r.rc).toBe(1);
+    });
+
+    it('tells to rename a label in another case, not to create it', async () => {
+      stubGh(put('repos/o/r/labels/factory', ok({ name: 'Factory' })));
+      const r = await run(config(), '--remote', '--repo', 'o/r');
+      expect(r.out).toContain('->  rename it to factory at https://github.com/o/r/labels');
+      expect(r.out).not.toContain('gh label create factory --repo');
     });
 
     it.each(['403', '404'])('says "could not check", never "missing", when GitHub answers %s', async (status) => {
@@ -635,5 +650,25 @@ describe('factory settings', () => {
 
   it('is not a command the agent or the reviewer may run', () => {
     expect([...AGENT_CLI_SUBCOMMANDS, ...REVIEWER_CLI_SUBCOMMANDS]).not.toContain('settings');
+  });
+});
+
+describe('factory settings: newcomer 14, the third-party entries', () => {
+  it('shows one line with the count, and --all shows them', async () => {
+    const d = mkdtempSync(join(tmpdir(), 'factory-settings-'));
+    const file = join(d, 'factory.yaml');
+    const entry = (name: string): Obj => ({ name, version: '1.0.0', license: 'MIT', reviewedAt: '2026-12-09', source: 'https://example.com' });
+    writeFileSync(file, stringify({ ...minimal(), thirdParty: [entry('a'), entry('b'), entry('c')] }));
+    let out = '';
+    vi.spyOn(process.stdout, 'write').mockImplementation((s: unknown) => ((out += String(s)), true));
+    await main(['settings', '--config', file]);
+    const short = out;
+    out = '';
+    await main(['settings', '--config', file, '--all']);
+    vi.restoreAllMocks();
+    rmSync(d, { recursive: true, force: true });
+    expect(short).toContain('  thirdParty: 3 entries (--all shows them)\n');
+    expect(short).not.toContain('thirdParty[');
+    expect(out).toContain('  thirdParty[2].name: "c"\n');
   });
 });

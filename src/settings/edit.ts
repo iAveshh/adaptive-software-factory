@@ -65,6 +65,12 @@ function wantsString(s: Schema | undefined): boolean {
   return def.type === 'string' || def.type === 'enum';
 }
 
+/** Whether the setting at this path takes a list of texts. */
+export function listOfStrings(path: string): boolean {
+  const def = unwrap(schemaAt(segmentsOf(path) ?? []))?.def;
+  return def?.type === 'array' && wantsString(def.element);
+}
+
 /** The value a person typed, as the schema wants it at this path: a string as it is, anything else as YAML. */
 export function readValue(path: string, typed: string): unknown {
   if (wantsString(schemaAt(segmentsOf(path) ?? []))) return typed;

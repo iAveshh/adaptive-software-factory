@@ -194,6 +194,7 @@ describe('factory harness-args', () => {
     const second = JSON.parse(r.out) as { command: string; args: string[]; env: unknown };
     expect(second.command).toBe(review.command);
     expect(second.env).toEqual(review.env);
+    expect(review.env).toMatchObject({ CLAUDE_CODE_MAX_OUTPUT_TOKENS: '32000' });
     const i = second.args.indexOf('--max-budget-usd');
     expect(second.args[i + 1]).toBe('5');
     expect(second.args.map((x, k) => (k === i + 1 ? '' : x))).toEqual(review.args.map((x, k) => (k === i + 1 ? '' : x)));
