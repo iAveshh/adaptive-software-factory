@@ -1,5 +1,6 @@
 // The GitHub settings a project needs for `zforge setup`: what is missing, and making it. It only adds: what is
 // there is never changed or deleted. A secret's value goes from the member's terminal to gh, never through here.
+import { DOCS } from '../docs-url.js';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FullRunner, OnTerminal } from '../cli/runner.js';
@@ -160,7 +161,7 @@ function environmentChange(repo: string, name: string, reviewers: string[], secr
       if (ids.length === 0 && [403, 404, 422].includes(r.status)) {
         // A plan without environments may refuse it on every run, so it stops nothing else.
         const set = secrets.map((s) => `gh secret set ${s} --repo ${repo}`).join(' and ');
-        throw new Forbidden(`GitHub did not make it: ${r.message} (${r.status}). If the repository's plan has no environments, deploy.secrets can only be repository secrets there (docs/onboarding.md, "Deploy approval"): ${set}`);
+        throw new Forbidden(`GitHub did not make it: ${r.message} (${r.status}). If the repository's plan has no environments, deploy.secrets can only be repository secrets there (${DOCS}/guides/deploy.md#approve-a-deploy): ${set}`);
       }
       if (ids.length === 0 || r.status !== 422) throw githubSaid(r);
       const left = (await gh.environmentState(name)).state === 'ok' ? `. It left the environment there without reviewers: ${link}` : '';

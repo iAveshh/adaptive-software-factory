@@ -204,7 +204,7 @@ describe('ci with environments: the client\'s CI needs the same services', () =>
   it('warns when ci is on and environments has a local resource or a need', () => {
     const w = ciEnvironmentWarnings(mk({ ci: { enabled: true }, environments: env }));
     expect(w).toHaveLength(1);
-    expect(w[0]).toContain('your own CI must provide the same services (onboarding, Recipe 2), or tests that need them fail there');
+    expect(w[0]).toContain('your own CI must provide the same services (https://github.com/iAveshh/zenith-forge/blob/main/docs/guides/services.md#services-in-your-own-ci), or tests that need them fail there');
     expect(ciEnvironmentWarnings(mk({ ci: { enabled: true }, environments: { profile: 'owner', profileSha256: 'a'.repeat(64), needs: { cache: { type: 'redis' } } } }))).toHaveLength(1);
   });
   it('says nothing with ci off, no environments, or none of them local', () => {

@@ -20,11 +20,14 @@ The owner asked for this on 2026-12-21. Do it only when all of the following hol
 - the open pull requests on the factory repository are merged or closed;
 - the rename to zenith-forge is done (next section, steps 1 to 7), so the docs are written once, with the new name.
 
+**State (2026-12-24):** the owner approved doing the docs update now, with a new page structure and picture. It is planned in `docs/superpowers/plans/2026-12-24-docs-and-onboarding.md` and done on that plan's branch. Not all conditions above held: real-GitHub rows are still open, and `docs/status.md` lists them. Merging needs the owner's yes.
+
 Steps:
 
-- [ ] **Step 1:** Read the code on `main` and the results files in `acceptance/` first; where a doc and the code disagree, the code wins.
-- [ ] **Step 2:** Update each of these to match what was built and seen: `README.md`, `docs/onboarding.md` (including "On Windows" with the steps from the licence run of 2026-12-21), `docs/status.md`, `docs/handoff.md`, `docs/cli.md`, `docs/workflow.md`, the config reference (the `factory.yaml` sections in `docs/onboarding.md`), the cloud and outside-services docs (`docs/onboarding.md` "Outside services" and "Local services", the cloud designs under `docs/superpowers/specs/`), and the AI reviewer docs (`docs/onboarding.md` "AI review", `acceptance/ai-review.md`, `acceptance/review-bench-results.md`).
-- [ ] **Step 3:** Remove or mark as done every "not yet seen", "not built" or "behind" note that is no longer true, and keep a short list of what is still untested and why.
+- [x] **Step 1:** Read the code on `main` and the results files in `acceptance/` first; where a doc and the code disagree, the code wins.
+- [x] **Step 2:** Update each of these to match what was built and seen: `README.md`, `docs/onboarding.md` (including "On Windows" with the steps from the licence run of 2026-12-21), `docs/status.md`, `docs/handoff.md`, `docs/cli.md`, `docs/workflow.md`, the config reference (the `factory.yaml` sections in `docs/onboarding.md`), the cloud and outside-services docs (`docs/onboarding.md` "Outside services" and "Local services", the cloud designs under `docs/superpowers/specs/`), and the AI reviewer docs (`docs/onboarding.md` "AI review", `acceptance/ai-review.md`, `acceptance/review-bench-results.md`).
+  Note (2026-12-24): the user pages and maintainer pages were done; the cloud designs and the files under `acceptance/` were not rewritten.
+- [x] **Step 3:** Remove or mark as done every "not yet seen", "not built" or "behind" note that is no longer true, and keep a short list of what is still untested and why.
 - [ ] **Step 4:** Have a different agent review the docs against the code, then open one docs pull request; the owner merges.
 
 ## To do later: a new repository and the name zenith-forge (owner, 2026-12-22)

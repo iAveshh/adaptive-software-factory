@@ -577,16 +577,18 @@ describe('docs stay honest', () => {
     expect(st).not.toMatch(/\b\d+ (tests|test files)\b/);
     expect(st).toContain('## Deviations from the spec');
   });
-  it('B6: onboarding lists every PROTECTED_OWNED_PATHS entry for CODEOWNERS', async () => {
+  it('B6: the set-up guide lists every PROTECTED_OWNED_PATHS entry for CODEOWNERS', async () => {
     const { PROTECTED_OWNED_PATHS } = await import('../src/install/install.js');
-    const ob = doc('docs/onboarding.md');
+    const ob = doc('docs/guides/set-up-by-hand.md');
     for (const p of PROTECTED_OWNED_PATHS) expect(ob, p).toContain(`\`${p}\``);
   });
   it('A5d/B3: no doc claims a non-forgeable evidence gate; stale approvals are described by the trusted commit date', () => {
-    for (const p of ['docs/cli.md', 'docs/workflow.md', 'docs/onboarding.md', 'docs/status.md']) expect(doc(p), p).not.toMatch(/non-forgeable/i);
+    const guides = readdirSync('docs/guides').map((f) => `docs/guides/${f}`);
+    const pages = ['README.md', 'docs/cli.md', 'docs/workflow.md', 'docs/onboarding.md', 'docs/status.md', 'docs/get-started.md', 'docs/daily-use.md', 'docs/how-it-works.md', 'docs/security.md', ...guides];
+    for (const p of pages) expect(doc(p), p).not.toMatch(/non-forgeable/i);
     expect(doc('docs/workflow.md')).toContain('## Evidence records versus security gates');
     expect(doc('docs/workflow.md')).toMatch(/TRUSTED timestamp/);
-    expect(doc('docs/onboarding.md')).toMatch(/trusted persisted commit date/);
+    expect(doc('docs/daily-use.md')).toMatch(/trusted persisted commit date/);
   });
   it('A (wave 2): the trusted test run is documented as a quality control, not a security gate, with its honest limits', () => {
     for (const p of ['docs/workflow.md', 'docs/status.md', 'docs/cli.md', 'README.md']) {
@@ -603,13 +605,13 @@ describe('docs stay honest', () => {
     expect(wfd).toMatch(/passwordless `sudo`, so they CAN overwrite system binaries/);
     expect(wfd).not.toMatch(/still cannot plant/);
   });
-  it('B4: onboarding covers the PR-creation setting, GITHUB_TOKEN not triggering CI, and deploy secrets', () => {
-    const ob = doc('docs/onboarding.md');
+  it('B4: the guides cover the PR-creation setting, GITHUB_TOKEN not triggering CI, and deploy secrets', () => {
+    const ob = doc('docs/guides/set-up-by-hand.md');
     expect(ob).toContain('Allow GitHub Actions to create and approve pull requests');
     expect(ob).toMatch(/do NOT trigger the client's own CI/);
     expect(ob).toMatch(/RECOMMENDED: \(a\)/);
     expect(ob).toContain('deploy.secrets');
-    expect(ob).toMatch(/NO repository permissions beyond Copilot Requests/);
+    for (const p of ['docs/guides/sign-in.md', 'docs/guides/copilot.md']) expect(doc(p), p).toMatch(/NO repository permissions beyond Copilot Requests/);
   });
 });
 
@@ -647,7 +649,7 @@ describe('B1 the 180-day rule is clock-injectable and committed fixtures never d
 describe('B2 README, decisions and spec status', () => {
   it('README links the docs and acceptance; decisions.md has every ruling and the owner decisions; spec status updated', () => {
     const rd = readFileSync(resolve('README.md'), 'utf8');
-    for (const l of ['docs/onboarding.md', 'docs/workflow.md', 'docs/cli.md', 'docs/status.md', 'acceptance/', 'npm run bundle', 'npm test']) expect(rd, l).toContain(l);
+    for (const l of ['docs/get-started.md', 'docs/guides/set-up-by-hand.md', 'docs/workflow.md', 'docs/cli.md', 'docs/status.md', 'acceptance/', 'npm run bundle', 'npm test']) expect(rd, l).toContain(l);
     const dec = readFileSync(resolve('docs/decisions.md'), 'utf8');
     for (const k of ['Approach C', 'API key', 'TypeScript', 'Cursor adapter DEFERRED', '~/.local', 'Cost']) expect(dec, k).toContain(k);
     expect((dec.match(/^\d+\. /gm) ?? []).length).toBeGreaterThanOrEqual(30);
@@ -684,6 +686,6 @@ describe('B6 hygiene', () => {
     expect(readFileSync(resolve('sample-app/zforge.yaml'), 'utf8')).not.toContain('TODO');
   });
   it('no skill or doc says deploy happens after merge', () => {
-    for (const p of ['core/skills/zforge-deploy/SKILL.md', 'docs/onboarding.md', 'docs/workflow.md']) expect(readFileSync(resolve(p), 'utf8'), p).not.toMatch(/merged zforge change/i);
+    for (const p of ['core/skills/zforge-deploy/SKILL.md', 'docs/guides/deploy.md', 'docs/guides/set-up-by-hand.md', 'docs/workflow.md']) expect(readFileSync(resolve(p), 'utf8'), p).not.toMatch(/merged zforge change/i);
   });
 });
