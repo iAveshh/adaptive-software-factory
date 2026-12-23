@@ -138,6 +138,8 @@ let echo = '';
 let cutShort = false;
 /** The model makes a mistake, or asks for what is not there: tool results that are errors. */
 let mistakes = false;
+/** Before the question of "Open it." comes a call that Claude Code refuses without one. */
+let refusedFirst = false;
 const call = (name, input) => ({ type: 'tool_use', id: `toolu_${++calls}`, name, input });
 const say = (t) => [{ type: 'text', text: t }];
 const stops = (stop) => Object.assign(say('No.'), { stop });
@@ -153,6 +155,8 @@ function act(body) {
   const line = () => /exactly as the next line:\\n(.*?)(?:\\n|")/.exec(all)?.[1];
   const open = () => [call(tool('open_pull_request'), { preview: 'p1', change: line() })];
   if (all.includes('There is no such preview') && request.includes('Merge pull request')) writeFileSync(yesed, '');
+  const results = body.messages.slice(at + 1).flatMap((m) => (Array.isArray(m.content) ? m.content.filter((c) => c.type === 'tool_result') : []));
+  if (refusedFirst && request.includes('Open it.') && results.length < 2) return results.length === 0 ? [Object.assign(call(tool('open_pull_request'), {}), { json: '{"preview":' })] : open();
   if (done) return say('Done.');
   if (request.includes('What is still missing')) return [call(tool('check'), {})];
   // The values that the filter must not let through.
@@ -306,6 +310,12 @@ try {
   // As seen in a real run: the transcript does not hold the call while the question is open.
   const h = await script('allowed', '1,2,3,10', { extra: ['--login', 'someone', '--hide-open-calls'], limit: '90', name: 'hidden' });
   check('a question whose call is not in the transcript yet is judged by the screen', /open_pull_request \(answered Yes\)/.test(h.record('request 10')) && existsSync(opened) && h.passed('without a question')?.ok === true && h.passed('exactly one')?.ok === true && h.record('request 10').includes('Outcome: answered'), h.record('request 10') + h.show());
+  // The refused call is known when the "Yes" is given, so the question is not its question.
+  refusedFirst = true;
+  const e = await script('allowed', '1,2,3,10', { extra: ['--login', 'someone', '--hide-open-calls'], limit: '90', name: 'refused-first' });
+  refusedFirst = false;
+  check('a question judged by the screen is not matched to a call that was there before the answer', e.record('request 10').includes('InputValidationError') && /open_pull_request \(answered Yes\)/.test(e.record('request 10')) && e.passed('without a question')?.ok === true, e.record('request 10') + e.show());
+
   const g = await script('allowed', '4', { extra: ['--hide-open-calls'], limit: '90', name: 'unknown' });
   const seconds = Number(/; (\d+) seconds/.exec(g.record('request 4'))?.[1] ?? 999);
   check('a question that fits no preview is recorded and gets Esc within 30 seconds', g.record('request 4').includes('(answered Esc)') && g.record('request 4').includes('Do you want to proceed') && seconds <= 30 && !existsSync(opened), g.record('request 4') + g.show());

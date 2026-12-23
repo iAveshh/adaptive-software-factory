@@ -327,6 +327,8 @@ async function main() {
           const yes = fits && allowYes(input);
           const tool = call?.name ?? (fits ? 'mcp__factory__open_pull_request' : 'a call that the transcript does not hold');
           record.questions.push({ id: call?.id, tool, screen: shown, answered: yes ? 'Yes' : 'Esc' });
+          // Judged by the screen: the question's call is none of those that were there when it was answered.
+          if (call === undefined) for (const t of record.tools) handled.add(t.id);
           unknownSince = undefined;
           if (yes) await key('\r', 1000);
           else {
