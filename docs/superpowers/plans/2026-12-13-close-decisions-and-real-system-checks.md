@@ -368,7 +368,7 @@ Four commands (`setup`, `check`, `settings`, `update`) and an assistant hide the
 - [x] Short test before batch 3: one shared reusable workflow. Answered from eight renders, not run on GitHub: no (reasons in the batch 3 plan)
 - [x] Batch 3: `factory update` and `factory settings set` (plan: `docs/superpowers/plans/2026-12-22-front-door-update-and-set.md`; merged, factory PR 40, 2026-12-22; rows FU1 to FU6 not run)
 - [x] Batch 4: `factory setup` (plan: `docs/superpowers/plans/2026-12-22-front-door-setup.md`; merged, factory PR 43, 2026-12-23; tested offline only, rows FS1 to FS5 not run)
-- [ ] Batch 5: the assistant (plan: `docs/superpowers/plans/2026-12-23-front-door-assistant.md`; built, not merged, 2026-12-23; rows FA1 to FA6 not run; no release of 1.4.0 before FA1, FA3, FA4 and FA5 pass, or the owner accepts the gap in words)
+- [x] Batch 5: the assistant (plan: `docs/superpowers/plans/2026-12-23-front-door-assistant.md`; merged, factory PR 45, 2026-12-23; rows FA1 to FA6 not run; no release of 1.4.0 before FA1, FA3, FA4 and FA5 pass, or the owner accepts the gap in words)
 - [ ] Real GitHub rows with the API key and the licence, and a set-up by someone new to the factory
 
 It starts after the portability work and the `.github` install fixes are merged.
