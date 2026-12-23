@@ -325,7 +325,7 @@ export async function settingsCmd(argv: string[]): Promise<number> {
       const r = await needLines(list, gh);
       failed ||= r.failed;
       // `factory settings` of the member's program, which has `factory check` to look.
-      const member = gh === undefined && process.env['FACTORY_FROM_MEMBER'] === '1';
+      const member = gh === undefined && process.env['FACTORY_HANDED_MEMBER'] === '1';
       if (member && r.lines.length > 0) out.push('  Not checked here, so these may be in place already; `factory check` looks on GitHub:');
       out.push(...r.lines);
       if (gh === undefined && !member) out.push('  To check these on GitHub: node .factory/factory.mjs settings --remote --repo ' + (given ?? '<owner>/<repo>'));

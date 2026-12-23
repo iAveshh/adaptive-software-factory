@@ -76,11 +76,11 @@ async function settings(argv: string[], cwd: string, run: Runner): Promise<numbe
   }
   const extra = ['--config', config];
   if (argv.includes('--remote') && !argv.some(isRepo)) extra.push('--repo', await originRepo(root, run));
-  process.env['FACTORY_FROM_MEMBER'] = '1';
+  process.env['FACTORY_HANDED_MEMBER'] = '1';
   try {
     return await main([...argv, ...extra]);
   } finally {
-    delete process.env['FACTORY_FROM_MEMBER'];
+    delete process.env['FACTORY_HANDED_MEMBER'];
   }
 }
 
