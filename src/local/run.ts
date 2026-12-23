@@ -21,6 +21,7 @@ import { compareVersions, getAdapter, localVersionOk, REVIEWER_HARNESSES } from 
 import { modelNeeds } from '../harness/model-needs.js';
 import type { HarnessAdapter } from '../harness/types.js';
 import { cleanLine, createProgressWriter, pruneProgress } from './progress.js';
+import { pendingSpend } from './spend.js';
 import { projectCommandsText, stagePrompt, type CommandNoteKind } from './prompt.js';
 import { dropCheckpoint } from '../checkpoints/checkpoints.js';
 import { commandDone, pendingCommand, type PendingResult } from '../github/command.js';
@@ -1073,10 +1074,20 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       if (left) err(left);
     };
     let result: Awaited<ReturnType<SpawnHarness>>;
-    // The second look (local): its verdicts and its cost; its own result never reaches the Stop below.
+    // The second look (local): its verdicts; its own result never reaches the Stop below.
     let verdicts: unknown[] | undefined;
-    let secondRun: { costUsd: number | null } | null = null;
     let secondSignalled = false;
+    // What the agent runs used: written as each run ends, on the branch with the next push.
+    const spend = pendingSpend({ repo: o.repo, change: id, env, warn: err });
+    const countRun = (r: Awaited<ReturnType<SpawnHarness>>, runEnv: NodeJS.ProcessEnv, runStage: string, runModelName: string | undefined): void => {
+      if (r.exitCode === 127 && r.stdout.startsWith('spawn failed: ')) return; // no agent ran
+      const p = adapter.parseRun(r.stdout, runEnv);
+      spend.add({
+        stage: runStage, model: runModelName ?? null, costUsd: adapter.costReporting ? p.costUsd : null,
+        ...(p.tokens === null ? {} : { tokens: p.tokens }), ...(p.billing === null ? {} : { billing: p.billing }),
+        ...(r.exitCode !== 0 || r.timedOut || r.signalled === true || p.isError ? { failed: true } : {}),
+      });
+    };
     try {
       if (reviewing) {
         unlock = makeReadOnly(path, REVIEW_READ_ONLY);
@@ -1117,6 +1128,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         if (facts !== '') h = buildCommand(`${prompt} ${facts}`);
       }
       result = await (d.spawnHarness ?? spawnStreaming)(h.command, h.args, { cwd: path, env: harnessEnv, timeoutMs: minutes * 60_000, ...(onLine === undefined ? {} : { onLine }) });
+      countRun(result, harnessEnv, stage, model);
       if (reviewing && config.aiReview.secondLook?.enabled === true && !result.signalled && !result.timedOut && result.exitCode === 0 && !adapter.parseRun(result.stdout).isError) {
         // Still under the read-only lock: the app is stopped once, here (the finally does not stop it again).
         if (appPid !== null) {
@@ -1148,8 +1160,8 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
             // Its stream goes through the same handler (readable lines, not raw stream-json); the verdicts are read from its stdout and its file only.
             const second = await (d.spawnHarness ?? spawnStreaming)(sh.command, sh.args, { cwd: path, env: slEnv, timeoutMs: 600_000, ...(onLine === undefined ? {} : { onLine }) });
             secondSignalled = second.signalled === true;
+            countRun(second, slEnv, 'second-look', secondModel);
             const sr = adapter.parseRun(second.stdout);
-            secondRun = { costUsd: adapter.costReporting ? sr.costUsd : null };
             if (second.exitCode !== 0 || second.timedOut || sr.isError) out('The second look did not finish; every finding stands.');
             else verdicts = readSecondLook(path) ?? undefined;
           }
@@ -1237,10 +1249,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       }
     }
     try {
-      recordRun(evidence, { harness: adapter.id, version: version.found!, model: model ?? null }, [
-        { stage, model: model ?? null, costUsd: adapter.costReporting ? run.costUsd : null },
-        ...(secondRun === null ? [] : [{ stage: 'second-look', model: secondModel ?? null, costUsd: secondRun.costUsd }]),
-      ]);
+      recordRun(evidence, { harness: adapter.id, version: version.found!, model: model ?? null }, spend.take());
     } catch (e) {
       throw new Stop(`${firstLine(e)}; nothing was pushed; ${kept}`);
     }
@@ -1284,6 +1293,8 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       if (/rejected|non-fast-forward|fetch first|stale info/.test(m)) throw new Stop(`Someone else pushed to ${branch} while this ran; nothing was overwritten. Run again.`);
       throw new Stop(`git push failed: ${firstLine(e)}; ${kept}`);
     }
+    // The runs are on the branch now.
+    spend.settle();
     // After a command: the replies in the threads a fix was given, or the note that a redraft changed nothing (CI's cmd_done).
     if (command !== null && pr !== null) {
       const pushed = (await hw(['rev-parse', 'HEAD'])).trim();

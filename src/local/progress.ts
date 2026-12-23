@@ -29,17 +29,20 @@ const RUNNING_STALE_MS = 120_000;
 const ENDED_KEEP_MS = 24 * 3600_000;
 
 /**
- * `<state>/zforge/runs/<owner>__<repo>`, lower-cased (GitHub slugs are case-insensitive, so `Acme/WebApp` and
+ * `<state>/zforge/<kind>/<owner>__<repo>`, lower-cased (GitHub slugs are case-insensitive, so `Acme/WebApp` and
  * `acme/webapp` share one folder); the slug must be exactly `owner/name` with no `..` or other separator.
  */
-export function progressDir(repo: string, env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string {
+export function stateDir(kind: 'runs' | 'spend', repo: string, env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string {
   const parts = repo.split('/');
   if (parts.length !== 2 || parts.some((p) => p === '' || p.includes('..') || p.includes('\\') || p.includes('\0'))) {
     throw new Error(`invalid repository slug: ${JSON.stringify(repo)}`);
   }
   const state = env.XDG_STATE_HOME || join(home, '.local', 'state');
-  return join(state, 'zforge', 'runs', parts.join('__').toLowerCase());
+  return join(state, 'zforge', kind, parts.join('__').toLowerCase());
 }
+
+/** The folder of the progress files (stateDir). */
+export const progressDir = (repo: string, env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string => stateDir('runs', repo, env, home);
 
 // CSI: ESC [ params intermediates final-letter; OSC: ESC ] ... terminated by BEL or ESC \.
 // eslint-disable-next-line no-control-regex

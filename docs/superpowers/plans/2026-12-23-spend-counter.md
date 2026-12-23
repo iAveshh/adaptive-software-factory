@@ -24,9 +24,9 @@ Design: `docs/superpowers/specs/2026-12-23-spend-counter-design.md`. Tests first
 
 ### Task 3: local runs (`src/local/run.ts`, `src/local/run-steps.ts`, `src/local/spend.ts` new)
 
-- [ ] Every agent run that started ends in exactly one place: `cost.json` of the pushed commit, or the pending file (failed, timed out, interrupted, refused
+- [x] Every agent run that started ends in exactly one place: `cost.json` of the pushed commit, or the pending file (failed, timed out, interrupted, refused
   or not pushed; the second look too). Pending runs join the next `recordRun`; they leave the file only after the push succeeded.
-- [ ] Billing as in decision 4. A pending file that cannot be read or written is a warning, never a stop.
+- [x] Billing as in decision 4. A pending file that cannot be read or written is a warning, never a stop.
 
 ### Task 4: status app (`src/status-app/*`)
 
