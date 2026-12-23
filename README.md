@@ -13,7 +13,7 @@ You need:
 **1. Install the factory** on your computer, once:
 
 ```bash
-npm install -g https://github.com/iAveshh/adaptive-software-factory/releases/download/v1.3.0/factory-1.3.0.tgz
+npm install -g https://github.com/iAveshh/adaptive-software-factory/releases/download/v1.4.0/factory-1.4.0.tgz
 ```
 
 This gives the `factory` command. The [releases page](https://github.com/iAveshh/adaptive-software-factory/releases) shows the newest version. How to check the download first: [`docs/onboarding.md`](docs/onboarding.md#from-a-release). This page describes the `main` branch, which can be ahead of the newest release: `CHANGELOG.md` says what each version has.
@@ -40,7 +40,7 @@ factory settings                       # the settings; change one: factory setti
 factory update                         # move to a newer factory version, with a pull request
 ```
 
-**Or just type `factory` and ask** (from version 1.4.0, not released yet). In a clone of your project, the assistant answers in plain words, for example:
+**Or just type `factory` and ask** (from version 1.4.0). In a clone of your project, the assistant answers in plain words, for example:
 
 - "what is missing?"
 - "why is change 31 stuck?"

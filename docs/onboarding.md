@@ -20,7 +20,7 @@ The way in is the release package, which gives the `factory` command ([From a re
 
 ## Ask the assistant
 
-From version 1.4.0, which is not released yet: type `factory` without a command, in a terminal, in a clone of your project. The project must have the factory, `gh` must be signed in, and you need Claude Code 2.1.248 or later, signed in. It starts your own Claude Code, so it runs as you and your sign-in pays for it.
+From version 1.4.0: type `factory` without a command, in a terminal, in a clone of your project. The project must have the factory, `gh` must be signed in, and you need Claude Code 2.1.248 or later, signed in. It starts your own Claude Code, so it runs as you and your sign-in pays for it.
 
 Ask in your own words, for example:
 

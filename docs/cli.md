@@ -6,7 +6,7 @@ Entry (source): `node --import tsx src/cli.ts <subcommand> [flags]`. Installed f
 
 ## `factory` without a command: the assistant (the member's program only)
 
-From version 1.4.0, not released yet. `factory [--repo <owner>/<name>] [--model <model>]`, in a terminal, in a clone of the project, starts your own Claude Code (2.1.248 or later) with fixed limits, three tools that read files and the factory's tool server. You ask in plain words, for example "what is missing?", "why is change 31 stuck?" or "use Sonnet 5.6 for reviews". Without a terminal it prints the help.
+From version 1.4.0. `factory [--repo <owner>/<name>] [--model <model>]`, in a terminal, in a clone of the project, starts your own Claude Code (2.1.248 or later) with fixed limits, three tools that read files and the factory's tool server. You ask in plain words, for example "what is missing?", "why is change 31 stuck?" or "use Sonnet 5.6 for reviews". Without a terminal it prints the help.
 
 - `--repo <owner>/<name>`: must be the repository of `origin`. A fork is used only when named. `--model <model>`: the model, also with `[1m]` at its end; your own Claude Code settings are not loaded.
 - What it can do, cannot do and can read: [docs/onboarding.md](onboarding.md#ask-the-assistant). A pull request is opened only after a question that names the change, and a person merges it.

@@ -42,7 +42,7 @@ What the script does not show:
 
 FA2 to FA5 passed on 2026-12-23 (run 2 below). FA1 and FA6 are not run.
 
-No release of 1.4.0 before FA1, FA3, FA4 and FA5 pass (design, section 7), or the owner accepts the gap in words.
+The design (section 7) asked for no release of 1.4.0 before FA1, FA3, FA4 and FA5 pass, or the owner accepts the gap in words. The owner accepted on 2026-12-23 (decision card "Merge, then release 1.4.0") that 1.4.0 is released with row FA1 (API key: no credit) open and named as open; FA6 (Windows) is open too.
 
 | Row | What | Passes when | Seen |
 |---|---|---|---|
