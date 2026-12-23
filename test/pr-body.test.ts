@@ -575,3 +575,22 @@ describe('network line in the facts block', () => {
     }
   });
 });
+
+describe('buildPrText spend', () => {
+  const tokens = { input: 1, cacheWrite: 1199, cacheRead: 2000, output: 30 };
+  const cost = JSON.stringify({ costUsd: 0.5, runs: [{ stage: 'build', model: '@everyone <b>', costUsd: 0.5, tokens, billing: 'licence' }] });
+  const body = (files: Record<string, string | null>): string => buildPrText({ id: ID, evidenceDir: folder(files), numstat: NUMSTAT, config: mk(), secrets: [] }).body;
+
+  it('puts the line in the facts block and the table right after it, also in the not-ready text', () => {
+    for (const pr of [PR, null]) {
+      const b = body({ 'cost.json': cost, 'pr.md': pr });
+      expect(b).toContain('Spend: worth about $0.50 at API prices, on a Claude licence (not an API charge); 3.2k tokens in 1 agent run\nTier: medium\nEvidence: zforge-evidence/issue-19/\n\n| Agent | Runs |');
+      expect(b).toContain('| Build | 1 | 1.2k | 2.0k | 30 | $0.50 |\n| **Total** | 1 | 1.2k | 2.0k | 30 | **$0.50** |');
+      expect(b).not.toMatch(/everyone|<b>/);
+    }
+  });
+  it('says a corrupt file is unknown, and no file gives no line', () => {
+    expect(body({ 'cost.json': '{"costUsd":"@all"}' })).toContain('Spend: unknown (cost.json could not be read)\nTier:');
+    expect(body({})).not.toContain('Spend:');
+  });
+});

@@ -1,0 +1,157 @@
+/**
+ * What a change's agent runs used, from cost.json, and the text that shows it (the pull request, `cost show`, the status
+ * app). Pure. Only numbers and the names below come out: cost.json can be written by a push, so no text of it is ever
+ * shown. A figure with an unknown part is marked, and licence use is never called money that was charged.
+ */
+import { parseCost, type Billing, type CostRecord, type RunCost } from './cost.js';
+
+/** A sum of the known figures: `unknown` when a part is missing from it, `none` when there is no known part at all. */
+export interface Figure { sum: number; unknown: boolean; none: boolean }
+
+export interface SpendRow {
+  agent: string;
+  /** Null for "Earlier runs": their number is not known. */
+  runs: number | null;
+  failed: number;
+  /** input + cache writes. */
+  newInput: Figure;
+  cached: Figure;
+  output: Figure;
+  costUsd: Figure;
+}
+
+export interface Spend {
+  rows: SpendRow[];
+  total: SpendRow;
+  /** The dollar figures by who was billed; `unrecorded`: older runs, and runs whose billing is not known. */
+  by: Record<Billing | 'unrecorded', number>;
+  /** Runs that gave no dollar figure. */
+  noFigure: number;
+}
+
+/** Stage to agent, in the order of the stages. */
+const AGENTS: readonly (readonly [string, string])[] = [
+  ['draft-spec', 'Spec'], ['draft-plan', 'Plan'], ['build', 'Build'], ['verify', 'Verify'], ['ai-review', 'AI review'], ['second-look', 'Second look'],
+  ['ai-fix', 'AI review fixes'], ['ci-fix', 'CI fixes'], ['deploy', 'Deploy check'],
+];
+const OTHER = 'Other';
+const EARLIER = 'Earlier runs';
+/** Less than this between the total and the runs is rounding, not a run that is missing from the list. */
+const ROUNDING = 0.001;
+
+/** The sum of `parts` (null: unknown). A sum that leaves the safe numbers is unknown, never nonsense. */
+function figure(parts: readonly (number | null)[]): Figure {
+  let sum = 0;
+  let unknown = false;
+  let none = true;
+  for (const p of parts) {
+    if (p === null || !(sum + p <= Number.MAX_SAFE_INTEGER)) {
+      unknown = true;
+      continue;
+    }
+    sum += p;
+    none = false;
+  }
+  return { sum, unknown, none };
+}
+
+function row(agent: string, runs: readonly RunCost[]): SpendRow {
+  const token = (f: (t: NonNullable<RunCost['tokens']>) => number): Figure => figure(runs.map((r) => (r.tokens === undefined ? null : f(r.tokens))));
+  return {
+    agent, runs: runs.length, failed: runs.filter((r) => r.failed === true).length,
+    newInput: token((t) => t.input + t.cacheWrite), cached: token((t) => t.cacheRead), output: token((t) => t.output),
+    costUsd: figure(runs.map((r) => r.costUsd)),
+  };
+}
+
+export function summarize(record: CostRecord): Spend {
+  const runs = record.runs ?? [];
+  const agentOf = (stage: string): string => AGENTS.find(([s]) => s === stage)?.[1] ?? OTHER;
+  const names = [...AGENTS.map(([, n]) => n), OTHER];
+  const rows = names.map((n) => row(n, runs.filter((r) => agentOf(r.stage) === n))).filter((r) => r.runs !== 0);
+  const listed = figure(runs.map((r) => r.costUsd)).sum;
+  const earlier = record.costUsd - listed > ROUNDING ? record.costUsd - listed : 0;
+  const unknown: Figure = { sum: 0, unknown: true, none: true };
+  if (earlier > 0) rows.push({ agent: EARLIER, runs: null, failed: 0, newInput: unknown, cached: unknown, output: unknown, costUsd: figure([earlier]) });
+  const total = row('Total', runs);
+  if (earlier > 0) {
+    for (const k of ['newInput', 'cached', 'output'] as const) total[k] = { ...total[k], unknown: true };
+    total.costUsd = { ...figure([total.costUsd.sum, earlier]), unknown: total.costUsd.unknown, none: false };
+  }
+  const of = (b: Billing | undefined): number => figure(runs.filter((r) => r.billing === b).map((r) => r.costUsd)).sum;
+  return { rows, total, by: { api: of('api'), licence: of('licence'), unrecorded: of(undefined) + earlier }, noFigure: runs.filter((r) => r.costUsd === null).length };
+}
+
+/** `950`, `41.2k`, `1.2M`. */
+export function shortCount(n: number): string {
+  if (n < 1000) return String(n);
+  if (n < 999_950) return `${(n / 1000).toFixed(1)}k`;
+  return n < 999_950_000 ? `${(n / 1e6).toFixed(1)}M` : `${(n / 1e9).toFixed(1)}B`;
+}
+
+export const dollars = (n: number): string => `$${n.toFixed(2)}`;
+
+const runsText = (n: number): string => `${n} run${n === 1 ? '' : 's'}`;
+
+/** No run gave a dollar figure or a token count (Copilot). */
+export function nothingReported(s: Spend): boolean {
+  const t = s.total;
+  return t.costUsd.sum === 0 && t.costUsd.none && t.newInput.none && t.cached.none && t.output.none;
+}
+
+/** The dollar part of the line: who paid what. */
+export function moneyText(s: Spend): string {
+  const about = s.noFigure > 0 ? 'at least' : 'about';
+  const parts: string[] = [];
+  const has = (b: Billing | 'unrecorded'): boolean => s.by[b] > 0;
+  if (has('api')) parts.push(`${about} ${dollars(s.by.api)} by API key`);
+  if (has('licence')) {
+    parts.push(parts.length === 0 && !has('unrecorded')
+      ? `worth ${about} ${dollars(s.by.licence)} at API prices, on a Claude licence (not an API charge)`
+      : `use of a Claude licence worth ${about} ${dollars(s.by.licence)} at API prices`);
+  }
+  if (has('unrecorded')) parts.push(`${about} ${dollars(s.by.unrecorded)} at API prices (billing not recorded)`);
+  return parts.length === 0 ? `${about} ${dollars(0)} at API prices` : parts.join(', plus ');
+}
+
+/** The line shown where cost.json cannot be read. */
+export const SPEND_UNREADABLE = 'Spend: unknown (cost.json could not be read)';
+
+/** The line and the table of a cost.json's text. */
+export function spendText(text: string): { line: string; table: string } {
+  try {
+    const s = summarize(parseCost(text));
+    return { line: spendLine(s), table: spendTable(s) };
+  } catch {
+    return { line: SPEND_UNREADABLE, table: '' };
+  }
+}
+
+/** The one line: dollars by billing, tokens and runs. */
+export function spendLine(s: Spend): string {
+  const runs = s.total.runs ?? 0;
+  if (nothingReported(s)) return `Spend: not reported by the agent${runs === 0 ? '' : ` (${runsText(runs)})`}`;
+  const t = s.total;
+  const figures = [t.newInput, t.cached, t.output];
+  const tokens = figure(figures.map((f) => (f.none ? null : f.sum)));
+  const partial = tokens.unknown || figures.some((f) => f.unknown);
+  const agentRuns = `${runs} agent run${runs === 1 ? '' : 's'}`;
+  const used = tokens.none
+    ? (runs === 0 ? [] : [agentRuns])
+    : [`${partial ? 'at least ' : ''}${shortCount(tokens.sum)} tokens${runs === 0 ? '' : ` in ${agentRuns}`}`];
+  const money = t.costUsd.none ? 'no dollar figure' : moneyText(s);
+  return `Spend: ${[money, ...used, ...(s.noFigure === 0 ? [] : [`${runsText(s.noFigure)} gave no figure`])].join('; ')}`;
+}
+
+const cell = (f: Figure, format: (n: number) => string): string => (f.none ? '—' : `${format(f.sum)}${f.unknown ? '+' : ''}`);
+
+/** One row per agent and a total row, as markdown; '' when there is nothing to tabulate. */
+export function spendTable(s: Spend): string {
+  if (nothingReported(s) || s.rows.length === 0) return '';
+  const line = (r: SpendRow, total: boolean): string => {
+    const bold = (x: string): string => (total ? `**${x}**` : x);
+    const runs = r.runs === null ? '—' : `${r.runs}${r.failed > 0 && !total ? ` (${r.failed} failed)` : ''}`;
+    return `| ${[bold(r.agent), runs, cell(r.newInput, shortCount), cell(r.cached, shortCount), cell(r.output, shortCount), bold(cell(r.costUsd, dollars))].join(' | ')} |`;
+  };
+  return ['| Agent | Runs | New input | Cached input | Output | At API prices |', '|---|---:|---:|---:|---:|---:|', ...s.rows.map((r) => line(r, false)), line(s.total, true)].join('\n');
+}

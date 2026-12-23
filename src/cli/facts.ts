@@ -1,12 +1,13 @@
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { addRuns, parseCost, type Billing, type CostRecord, type RunCost } from '../evidence/cost.js';
 import { writeEvidence } from '../evidence/folder.js';
+import { SPEND_UNREADABLE, spendText } from '../evidence/spend.js';
 import { runModel } from '../review/level.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { getAdapter } from '../harness/index.js';
-import { readFromFile } from './input.js';
+import { MAX_INPUT, readFromFile } from './input.js';
 import { spawnRunner } from './runner.js';
 import { raiseOnly } from '../risk/tier.js';
 import { deriveFacts, later, type FactsInput } from '../gates/facts.js';
@@ -198,5 +199,20 @@ export async function costRecord(argv: string[]): Promise<number> {
   if (refused !== null) throw new Blocked(refused);
   if (run.isError) throw new Blocked(`run result is an error; its cost was recorded (total ${total} USD)`);
   process.stdout.write(`${total}\n`);
+  return 0;
+}
+
+/** `zforge cost show --change <id>`: the one spend line of a change's cost.json; nothing when there is no record. */
+export async function costShow(argv: string[]): Promise<number> {
+  const v = parse(argv, { ...COMMON_OPTS });
+  const path = join(folderFor(v).root, 'cost.json');
+  let st;
+  try {
+    st = lstatSync(path);
+  } catch {
+    return 0;
+  }
+  // Only a plain file is read: a link could point anywhere.
+  process.stdout.write(`${st.isFile() && st.size <= MAX_INPUT ? spendText(readFileSync(path, 'utf8')).line : SPEND_UNREADABLE}\n`);
   return 0;
 }

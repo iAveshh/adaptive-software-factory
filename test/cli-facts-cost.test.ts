@@ -794,6 +794,15 @@ describe('cost record', () => {
       expect(rec('t3', 'no-such-file.json').code).toBe(1);
       expect(existsSync(ev('t3', 'cost.json'))).toBe(false);
     });
+    it('cost show prints the spend line, and nothing without a record', () => {
+      init('s1');
+      const show = () => run(['cost', 'show', '--change', 's1']);
+      expect(show()).toMatchObject({ code: 0, out: '' });
+      expect(record('s1', 'build').code).toBe(0);
+      expect(show()).toMatchObject({ code: 0, out: 'Spend: about $0.01 by API key; 1 agent run\n' });
+      writeFileSync(ev('s1', 'cost.json'), '{"costUsd":"@all"}');
+      expect(show()).toMatchObject({ code: 0, out: 'Spend: unknown (cost.json could not be read)\n' });
+    });
     it('a run of a harness without cost reporting is listed with no cost', () => {
       writeFileSync(join(dir, 'zforge.yaml'), readFileSync(FIXTURE, 'utf8').replace('harness: claude-code', 'harness: copilot\nharnessVersion: 1.2.3'));
       writeFileSync(join(dir, 'c.jsonl'), '{"type":"assistant.message","content":"ok"}\n');

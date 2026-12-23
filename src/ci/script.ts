@@ -4181,7 +4181,10 @@ if ! persist_evidence deploy ""; then
   comment "Zforge: the deploy ran (exit $DRC) but deploy.json could not be persisted. See the workflow logs."
   exit 1
 fi
-if [ "$DRC" -eq 0 ]; then comment "Zforge: deployed (see zforge-evidence/$ID/deploy.json)."; else comment "Zforge: the deploy failed (exit $DRC); see zforge-evidence/$ID/deploy.json."; fi
+# The pull request's description was built before the deploy: the spend with the deploy agent goes here. Only a line: a
+# failure here changes nothing about the deploy.
+SPEND="$(tcli cost show --change "$ID" --config "$ZFORGE_CONFIG" 2> /dev/null || true)"
+if [ "$DRC" -eq 0 ]; then comment "Zforge: deployed (see zforge-evidence/$ID/deploy.json).\${SPEND:+ $SPEND}"; else comment "Zforge: the deploy failed (exit $DRC); see zforge-evidence/$ID/deploy.json.\${SPEND:+ $SPEND}"; fi
 exit "$DRC"
 `;
 }

@@ -13,13 +13,13 @@ Design: `docs/superpowers/specs/2026-12-23-spend-counter-design.md`. Tests first
 
 ### Task 2: show on the pull request (`src/evidence/spend.ts` new, `src/cli/pr-body.ts`, `src/cli/facts.ts`, `src/ci/script.ts`)
 
-- [ ] `spend.ts`, pure: `summarize(record): Spend` (per agent in stage order, total, cost by billing, runs without a figure, and the part of
+- [x] `spend.ts`, pure: `summarize(record): Spend` (per agent in stage order, total, cost by billing, runs without a figure, and the part of
   `costUsd` that no run explains, shown as the row "Earlier runs"), `spendLine(s)`, `spendTable(s)`, `shortCount(n)` (`950`, `41.2k`, `1.2M`).
   Agents: draft-spec Spec, draft-plan Plan, build Build, verify Verify, ai-review AI review, second-look Second look, ai-fix AI review fixes,
   ci-fix CI fixes, deploy Deploy check, anything else Other.
-- [ ] `PR_SOURCES` gains `cost.json`; `buildPrText` adds the line to the facts block and the table right after the block, also in the not-ready text.
+- [x] `PR_SOURCES` gains `cost.json`; `buildPrText` adds the line to the facts block and the table right after the block, also in the not-ready text.
   A corrupt file: `Spend: unknown (cost.json could not be read)`.
-- [ ] `cost show --change <id>` prints the line (nothing when there is no record). The deploy job's "deployed" and "deploy failed" comments end with it;
+- [x] `cost show --change <id>` prints the line (nothing when there is no record). The deploy job's "deployed" and "deploy failed" comments end with it;
   a failure of the command never changes the deploy's outcome.
 
 ### Task 3: local runs (`src/local/run.ts`, `src/local/run-steps.ts`, `src/local/spend.ts` new)
