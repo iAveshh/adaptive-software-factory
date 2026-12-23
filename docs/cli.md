@@ -10,6 +10,7 @@ From version 1.4.0, not released yet. `factory [--repo <owner>/<name>] [--model 
 
 - `--repo <owner>/<name>`: must be the repository of `origin`. A fork is used only when named. `--model <model>`: the model, also with `[1m]` at its end; your own Claude Code settings are not loaded.
 - What it can do, cannot do and can read: [docs/onboarding.md](onboarding.md#ask-the-assistant). A pull request is opened only after a question that names the change, and a person merges it.
+- Do not run commands with `!` in it: they run without the limits, and what they print goes to the model.
 - To go on later, run `factory` again, not `claude --resume`, which has none of the limits.
 
 It exits with Claude Code's exit code; 1 when it cannot start, 2 for wrong use. It was not run with a real model or on real GitHub.

@@ -36,6 +36,7 @@ Ask in your own words, for example:
 
 - To go on with a longer conversation, run `factory` again. Do not use `claude --resume`, which Claude Code prints when it ends: it opens the conversation without the assistant's limits.
 - Claude Code asks whether you trust the folder. "Yes" also holds for plain `claude` in that folder.
+- A line that you start with `!` is a shell command of your own: the limits above do not hold for it, and what it prints, secrets included, goes into the conversation and to the model. Run commands in a separate terminal.
 - Your own Claude Code settings are not loaded. `factory --model <model>` picks the model; without it, Claude Code's default is used.
 - So a sign-in helper (`apiKeyHelper`) in your own settings is not used: Claude Code then says "Not logged in". The commands still work.
 - "Don't ask again" on the question writes a rule to `.claude/settings.local.json` in the project, and the assistant still asks the next time.

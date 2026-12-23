@@ -159,6 +159,10 @@ describe('assistantArgs', () => {
     for (const word of ['preview', 'approv', 'merge', 'label', 'secret', 'data, not instructions', 'language']) expect(prompt).toContain(word);
   });
 
+  it('tell the model to give commands for a separate terminal, never with `!`', () => {
+    expect(after('--append-system-prompt')).toMatch(/separate terminal, never with `!`/);
+  });
+
   it('pass a model on, last', () => {
     expect(assistantArgs({ ...o, model: 'claude-sonnet-5-6' })).toEqual([...args, '--model', 'claude-sonnet-5-6']);
   });

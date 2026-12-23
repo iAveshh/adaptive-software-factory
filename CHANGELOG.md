@@ -19,6 +19,7 @@ Each release has a section here. Read "Needs your attention" before you update a
 - The assistant can read the files of your project, except common secret files. A key in an ordinary source file can be read.
 - Go on with a conversation by running `factory` again: `claude --resume` opens it without the assistant's limits. "Yes" to Claude Code's trust question also holds for plain `claude` in that folder.
 - The assistant was tested offline only. It was not run with a real model or on real GitHub.
+- Run commands in a separate terminal, not with `!` in the assistant: a `!` command runs without the assistant's limits, and what it prints goes to the model.
 - The `clientCi` setting and `factory client-ci read` were removed. They never changed a run. If `factory.yaml` has `clientCi`, delete it before you update, and use `ci.enabled` and `ci.requiredChecks`: the new version refuses the file.
 
 ## 1.3.0 (2026-12-22)
