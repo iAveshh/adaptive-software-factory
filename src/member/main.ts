@@ -123,8 +123,8 @@ export async function memberMain(argv: string[], deps: Partial<Omit<Deps, 'run'>
     return 2;
   };
   try {
-    // Two subcommands that start with the name of a command.
-    if (command === 'update' && (rest[0] === 'plan' || rest[0] === 'done')) return await main(argv);
+    // Subcommands that start with the name of a command.
+    if (command === 'update' && (SUBCOMMANDS as readonly string[]).includes(`update ${rest[0]}`)) return await main(argv);
     const showHelp = (all: boolean): number => {
       process.stdout.write(help(all));
       return 0;
