@@ -1,0 +1,84 @@
+import { describe, expect, it } from 'vitest';
+import { summarize } from '../../src/evidence/spend.js';
+import type { RunCost } from '../../src/evidence/cost.js';
+import type { MergedChange } from '../../src/status-app/health.js';
+import { agentRow, filterChanges, NO_FILTERS, rankBySpend, spendItems, stateOf, type Filters } from '../../src/status-app/view/controls.js';
+import { change, iso, MIN, NOW } from './view-fixtures.js';
+
+const DAY = 24 * 3600_000;
+const run = (stage: string, costUsd: number | null): RunCost => ({ stage, model: null, costUsd });
+const spendOf = (...runs: RunCost[]) => summarize({ costUsd: runs.reduce((a, r) => a + (r.costUsd ?? 0), 0), runs });
+const spent = (usd: number) => ({ costUsd: usd, spend: spendOf(run('build', usd)) });
+
+const list = [
+  change(17, { title: 'Block holidays', status: 'failed', stage: 'build', waitingSince: null, owner: 'asha', current: { kind: 'failed', since: iso(30 * MIN) }, ...spent(1) }),
+  change(18, { title: 'Team calendar', status: 'agent', stage: 'build', waitingSince: null, owner: 'ravi', current: { kind: 'agent-ci', since: iso(5 * MIN) }, ...spent(3) }),
+  change(19, { title: 'Export CSV', stage: 'await-plan-approval', owner: 'asha', current: { kind: 'waiting', since: iso(90 * MIN) }, costUsd: null, spend: null }),
+  change(20, { title: 'Half-day holidays', stage: 'await-deploy-approval', owner: 'ravi', current: { kind: 'waiting', since: iso(10 * MIN) }, ...spent(2) }),
+];
+const prs = (f: Partial<Filters>) => filterChanges(list, { ...NO_FILTERS, ...f }).map((v) => v.pr);
+
+describe('filterChanges', () => {
+  it('names the state each count filters by', () => {
+    expect(list.map(stateOf)).toEqual(['failed', 'working', 'waiting', 'waiting']);
+    expect(stateOf(change(1, { status: 'done', stage: 'done' }))).toBeNull();
+  });
+  it('filters by state, text, owner and stage, alone and together', () => {
+    expect(prs({ state: 'waiting' })).toEqual([19, 20]);
+    expect(prs({ state: 'failed' })).toEqual([17]);
+    expect(prs({ owner: 'asha' })).toEqual([19, 17]);
+    expect(prs({ stage: 'build' })).toEqual([17, 18]);
+    expect(prs({ owner: 'ravi', state: 'waiting' })).toEqual([20]);
+    expect(prs({ stage: 'build', text: 'calendar' })).toEqual([18]);
+    expect(prs({ state: 'working', owner: 'asha' })).toEqual([]);
+  });
+  it('searches the title, the number and the id, whatever the case', () => {
+    expect(prs({ text: 'HOLIDAYS' })).toEqual([20, 17]);
+    expect(prs({ text: '#17' })).toEqual([17]);
+    expect(prs({ text: ' 17 ' })).toEqual([17]);
+    expect(prs({ text: 'issue-18' })).toEqual([18]);
+  });
+  it('sorts: needs people first, highest spend (unknown last), longest in this state, newest', () => {
+    expect(prs({})).toEqual([19, 20, 17, 18]);
+    expect(prs({ sort: 'spend' })).toEqual([18, 20, 17, 19]);
+    expect(prs({ sort: 'longest' })).toEqual([19, 17, 20, 18]);
+    expect(prs({ sort: 'newest' })).toEqual([20, 19, 18, 17]);
+  });
+});
+
+const merged = (pr: number, ago: number, usd: number | null): MergedChange => ({
+  pr, title: `m${pr}`, url: `https://github.com/o/r/pull/${pr}`, owner: 'meera', mergedAt: new Date(NOW - ago).toISOString(),
+  costUsd: usd, spend: usd === null ? null : spendOf(run('verify', usd)),
+});
+const done = [merged(9, DAY, 5), merged(8, 10 * DAY, null), merged(7, 20 * DAY, 4), merged(20, 2 * DAY, 2.5)];
+const items = (scope: 'all' | 'open' | 'merged', days: 7 | 14 | 28 = 14) => spendItems(list, done, { scope, days, now: NOW }).map((i) => i.pr).sort((a, b) => a - b);
+
+describe('spendItems', () => {
+  it('takes open and merged changes by scope and days since the merge', () => {
+    expect(items('open')).toEqual([17, 18, 19]);
+    expect(items('merged', 7)).toEqual([9, 20]);
+    expect(items('merged', 14)).toEqual([8, 9, 20]);
+    expect(items('merged', 28)).toEqual([7, 8, 9, 20]);
+    expect(items('all', 7)).toEqual([9, 17, 18, 19, 20]);
+  });
+  it('counts a pull request in both lists once, as merged', () => {
+    const twenty = spendItems(list, done, { scope: 'all', days: 14, now: NOW }).filter((i) => i.pr === 20);
+    expect(twenty).toHaveLength(1);
+    expect(twenty[0]).toMatchObject({ open: null, costUsd: 2.5, owner: 'meera' });
+    expect(spendItems(list, done, { scope: 'open', days: 14, now: NOW }).some((i) => i.pr === 20)).toBe(false);
+  });
+  it('agentRow gives an agent’s row, or the total; null without one', () => {
+    const [a] = spendItems(list, [], { scope: 'open', days: 14, now: NOW });
+    expect(agentRow(a!, 'Build')?.costUsd.sum).toBe(1);
+    expect(agentRow(a!, null)?.agent).toBe('Total');
+    expect(agentRow(a!, 'Verify')).toBeNull();
+    expect(agentRow({ ...a!, spend: null }, null)).toBeNull();
+  });
+  it('rankBySpend: highest first, unknown last; with an agent only those that have it', () => {
+    const all = spendItems(list, done, { scope: 'all', days: 28, now: NOW });
+    expect(rankBySpend(all, null).map((i) => i.pr)).toEqual([9, 7, 18, 20, 17, 19, 8]);
+    expect(rankBySpend(all, 'Verify').map((i) => i.pr)).toEqual([9, 7, 20]);
+    const noFigure = { ...all[0]!, pr: 30, spend: spendOf(run('verify', null)), costUsd: null };
+    expect(rankBySpend([noFigure, ...all], 'Verify').map((i) => i.pr)).toEqual([9, 7, 20, 30]);
+  });
+});
