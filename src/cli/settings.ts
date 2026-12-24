@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { parse as parseYaml } from 'yaml';
 import { ConfigError, parseConfig } from '../config/load.js';
-import { agentSecretName, hasCiAgent, JIRA_EMAIL_SECRET, JIRA_SECRET, type ZforgeConfig, type Gate } from '../config/schema.js';
+import { agentSecretName, APP_KEY_SECRET, hasCiAgent, JIRA_EMAIL_SECRET, JIRA_SECRET, type ZforgeConfig, type Gate } from '../config/schema.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import type { GhCliClient } from '../github/client.js';
 import { SETTING_GROUPS, SETTINGS, settingsMarkdown, type Setting } from '../settings/catalog.js';
@@ -151,6 +151,8 @@ export interface Need {
   /** The command or page that provides it. */
   how: string;
   optional?: true;
+  /** A missing one stops no run, and `zforge setup` does not ask for it: its own command makes it. */
+  keepsRunning?: true;
   /** The agent's own secret. */
   signIn?: true;
   /** Reads GitHub (--remote). `note` is added after the name. */
@@ -212,6 +214,17 @@ export function needs(cfg: ZforgeConfig, repo: string, organisation: boolean): N
     if (cfg.jira.email === undefined) secret(JIRA_EMAIL_SECRET);
   }
   for (const name of cfg.deploy.secrets) secret(name, environment);
+  const app = cfg.github?.app;
+  if (app?.enabled === true) {
+    out.push({
+      kind: 'secret',
+      name: APP_KEY_SECRET,
+      what: `secret ${APP_KEY_SECRET}`,
+      how: `zforge identity --key-file <file.pem> --client-id ${app.clientId}`,
+      keepsRunning: true,
+      check: (gh) => findSecret(gh, organisation, APP_KEY_SECRET),
+    });
+  }
 
   label('zforge');
   if (inGates('spec')) label('zforge:spec-approved');
@@ -263,7 +276,7 @@ async function needLines(list: Need[], gh: GhCliClient | undefined): Promise<{ l
     }
     const { status, note, how } = await n.check(gh);
     const optional = n.optional === true && status === 'missing' ? ' (optional)' : '';
-    if (status === 'missing' && optional === '') failed = true;
+    if (status === 'missing' && optional === '' && n.keepsRunning !== true) failed = true;
     lines.push(`  ${status}${optional}: ${n.what}${note ?? ''}${status === 'ok' ? '' : `  ->  ${how ?? n.how}`}`);
   }
   return { lines, failed };

@@ -9,8 +9,8 @@ import { PRELUDE_PATH } from '../ci/script.js';
 import { deployPlaceholder, needs, plain, shellArg, shownProblem, type Need } from '../cli/settings.js';
 import { validateConfigProblems } from '../cli/stage.js';
 import { ConfigError, parseConfig } from '../config/load.js';
-import { hasCiAgent, type ZforgeConfig } from '../config/schema.js';
-import { GhCliClient, inParallel, type Tri } from '../github/client.js';
+import { appLogin, hasCiAgent, type ZforgeConfig } from '../config/schema.js';
+import { GhCliClient, inParallel, isNotFound, type Tri } from '../github/client.js';
 import { compareVersions } from '../harness/index.js';
 import { CODEOWNERS_PATHS, onlyRefsDiffer, PROTECTED_OWNED_PATHS } from '../install/install.js';
 import { catalogEntry } from '../settings/edit.js';
@@ -254,6 +254,7 @@ function settingsOf(p: Project, yaml: string, other: boolean, now: Date, set: (n
 /** Whether `zforge setup` makes what is missing: it only adds, and makes no environment with nobody to approve. */
 async function setupMakes(n: Need, cfg: ZforgeConfig, gh: GhCliClient): Promise<boolean> {
   if (n.kind === 'environment') return n.reviewed === true && cfg.reviewers.length > 0;
+  if (n.keepsRunning === true) return false;
   if (n.kind !== 'secret' || n.environment === undefined) return true;
   if (!Object.values(cfg.gates).some((g) => g.includes('deploy'))) return false;
   return cfg.deploy.approval !== 'environment' || cfg.reviewers.length > 0 || (await gh.environmentState(n.environment)).state !== 'missing';
@@ -281,11 +282,32 @@ async function needLines(p: Project, cfg: ZforgeConfig | undefined, gh: GhCliCli
     else if (status === 'missing') {
       // A note: it is there, in another case or without reviewers, and setup changes nothing that is there.
       const repaired = repository?.admin === true && setup !== undefined && note === undefined && await setupMakes(n, cfg, gh);
-      lines.push({ group, mark: 'missing', what: n.optional === true ? `${what} (optional)` : what, fix: repaired ? setup : how ?? n.how, ...(n.optional === true ? {} : { stopsRuns: true }) });
+      lines.push({ group, mark: 'missing', what: n.optional === true ? `${what} (optional)` : what, fix: repaired ? setup : how ?? n.how, ...(n.optional === true || n.keepsRunning === true ? {} : { stopsRuns: true }) });
     }
     else lines.push(unread(group, what, take()));
   }
   return lines;
+}
+
+/** Whether the App of `github.app` still has the user id that zforge knows it by. */
+async function appLines(cfg: ZforgeConfig | undefined, run: Runner, take: () => Why): Promise<CheckLine[]> {
+  const app = cfg?.github?.app;
+  if (cfg === undefined || app?.enabled !== true) return [];
+  const login = appLogin(cfg)!;
+  const line = (mark: Mark, what: string): CheckLine => ({ group: 'GitHub', mark, what, ...(mark === 'ok' ? {} : { fix: `zforge identity --key-file <file.pem> --client-id ${app.clientId}` }) });
+  take();
+  const r = await run('gh', ['api', `users/${login}`]);
+  if (r.exitCode !== 0 && isNotFound(r.stdout)) return [line('warning', `GitHub has no user ${login} (github.app.botId is ${app.botId}): was the App renamed or deleted?`)];
+  let id: unknown;
+  try {
+    id = (JSON.parse(r.stdout) as { id?: unknown }).id;
+  } catch {
+    id = undefined;
+  }
+  if (r.exitCode !== 0 || typeof id !== 'number') return [unread('GitHub', `the user ${login}`, take())];
+  return [id === app.botId
+    ? line('ok', `the App posts as ${login} (user ${id})`)
+    : line('warning', `${login} is user ${id} on GitHub, and github.app.botId is ${app.botId}, so zforge does not know its posts as its own`)];
 }
 
 /** Whether a CODEOWNERS pattern covers the path. */
@@ -439,6 +461,7 @@ export async function inspect(p: Project, run: Runner, now: Date, own: string | 
     ...(i === undefined ? [unread('Files', files === 'admin' ? `the files of ${p.defaultBranch} could not be read` : `the files of ${p.defaultBranch}`, files)] : fileLines(p, i, settings.cfg, own, zforge)),
     ...settings.lines,
     ...await needLines(p, settings.cfg, gh, watch.take, repository, setup),
+    ...await appLines(settings.cfg, watch.run, watch.take),
     ...await branchLines(p, watch.run, gh, watch.take, files, i?.read, zforge, repository?.admin === true ? setup : undefined),
     ...await changeLines(p, gh, watch.take, zforge),
   ];
