@@ -29,6 +29,7 @@ import { ghClient } from './stage.js';
 import type { ReviewClient } from '../github/client.js';
 import { nextReadTo, PostedLog, postDecideNotes, postPaused, postReview, postWaiting, readDecide } from '../review/post.js';
 import { dismissReply, readDismissals } from '../review/dismiss.js';
+import { signed } from '../github/signature.js';
 import { TRUSTED_FINDING_IDS } from '../review/prompt-facts.js';
 import { dispatchArgs, shouldRestart, type JobOutcome } from '../review/restart.js';
 import { STAGES, type Stage } from '../gates/gates.js';
@@ -492,8 +493,9 @@ export async function reviewAnswers(argv: string[], gh?: ReviewClient): Promise<
   writeEvidence(folder, REVIEW_RECORD, JSON.stringify(read.rec, null, 2), secrets);
   const log = postedLog(folder, v);
   for (const o of read.outcomes) {
-    const body = dismissReply(o, read.rec);
-    if (body === null) continue;
+    const reply = dismissReply(o, read.rec);
+    if (reply === null) continue;
+    const body = signed(reply);
     try {
       log.issueComment(await api().postComment(pr, body), body);
     } catch (e) {

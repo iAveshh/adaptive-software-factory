@@ -88,7 +88,7 @@ describe('headless', () => {
     expect(r.args.slice(0, 6)).toEqual(['-p', prompt, '--output-format', 'json', '--permission-mode', 'dontAsk']);
     expect(r.args).not.toContain('--bare');
     const allowed = r.args[r.args.indexOf('--allowedTools') + 1]!;
-    for (const t of ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash(git status *)', 'Bash(git commit *)', 'Bash(git push origin HEAD)', 'Bash(gh pr create *)', 'Bash(gh pr comment *)', 'Bash(node .zforge/zforge.mjs evidence write *)', 'Bash(node .zforge/zforge.mjs checkpoint check *)', 'Bash(npm test *)']) {
+    for (const t of ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash(git status *)', 'Bash(git commit *)', 'Bash(git push origin HEAD)', 'Bash(gh pr view *)', 'Bash(node .zforge/zforge.mjs evidence write *)', 'Bash(node .zforge/zforge.mjs checkpoint check *)', 'Bash(npm test *)']) {
       expect(allowed.split(',')).toContain(t);
     }
     for (const bad of ['git push --force', 'Bash(git *)', 'Bash(gh *)', 'gh pr merge', 'gh api', 'gh secret', 'git reset', 'git config']) {
@@ -103,7 +103,7 @@ describe('headless', () => {
   it('default allowedTools is exactly the narrow list', () => {
     const r = adapter.headless('p', { cwd: '/x', advisorEnabled: true });
     expect(r.args[r.args.indexOf('--allowedTools') + 1]).toBe(
-      'Read,Edit,Write,Glob,Grep,Bash(git status *),Bash(git diff *),Bash(git log *),Bash(git show *),Bash(git add *),Bash(git commit *),Bash(git checkout *),Bash(git switch *),Bash(git branch *),Bash(git push origin HEAD),Bash(gh pr create *),Bash(gh pr view *),Bash(gh pr checks *),Bash(gh pr comment *),Bash(gh pr edit *),Bash(node .zforge/zforge.mjs evidence write *),Bash(node .zforge/zforge.mjs evidence verify *),Bash(node .zforge/zforge.mjs checkpoint record *),Bash(node .zforge/zforge.mjs checkpoint check *)',
+      'Read,Edit,Write,Glob,Grep,Bash(git status *),Bash(git diff *),Bash(git log *),Bash(git show *),Bash(git add *),Bash(git commit *),Bash(git checkout *),Bash(git switch *),Bash(git branch *),Bash(git push origin HEAD),Bash(gh pr view *),Bash(gh pr checks *),Bash(node .zforge/zforge.mjs evidence write *),Bash(node .zforge/zforge.mjs evidence verify *),Bash(node .zforge/zforge.mjs checkpoint record *),Bash(node .zforge/zforge.mjs checkpoint check *)',
     );
   });
   it('default disallowedTools is exactly the protected-path deny list (one comma-joined element)', () => {

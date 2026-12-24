@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { isResume } from './command.js';
+import { signed } from './signature.js';
 import { isGateRecord, WORKFLOW_BOT } from './identity.js';
 import type { RelationsClient, RelIssue } from './relations.js';
 
@@ -543,21 +544,21 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
     // zforge never approves or requests changes, whatever the caller passes.
     if (r.event !== 'COMMENT') throw new Error(`refusing to submit a ${String(r.event)} review: zforge only comments`);
     if (!/^[0-9a-f]{40}$/.test(r.commitId)) throw new Error('createReview: commitId must be a full commit sha');
-    return postedId(await this.ghPost(`repos/${this.repo}/pulls/${pr}/reviews`, { commit_id: r.commitId, event: 'COMMENT', body: r.body, comments: r.comments }));
+    return postedId(await this.ghPost(`repos/${this.repo}/pulls/${pr}/reviews`, { commit_id: r.commitId, event: 'COMMENT', body: signed(r.body), comments: r.comments.map((c) => ({ ...c, body: signed(c.body) })) }));
   }
 
   async createFileComment(pr: number, c: { commitId: string; path: string; body: string }): Promise<number> {
     if (!/^[0-9a-f]{40}$/.test(c.commitId)) throw new Error('createFileComment: commitId must be a full commit sha');
-    return postedId(await this.ghPost(`repos/${this.repo}/pulls/${pr}/comments`, { commit_id: c.commitId, path: c.path, body: c.body, subject_type: 'file' }));
+    return postedId(await this.ghPost(`repos/${this.repo}/pulls/${pr}/comments`, { commit_id: c.commitId, path: c.path, body: signed(c.body), subject_type: 'file' }));
   }
 
   async postComment(pr: number, body: string): Promise<number> {
-    return postedId(await this.ghPost(`repos/${this.repo}/issues/${pr}/comments`, { body }));
+    return postedId(await this.ghPost(`repos/${this.repo}/issues/${pr}/comments`, { body: signed(body) }));
   }
 
   async updateComment(commentId: number, body: string): Promise<void> {
     if (!Number.isSafeInteger(commentId) || commentId <= 0) throw new Error('invalid comment id');
-    await this.ghPost(`repos/${this.repo}/issues/comments/${commentId}`, { body }, 'PATCH');
+    await this.ghPost(`repos/${this.repo}/issues/comments/${commentId}`, { body: signed(body) }, 'PATCH');
   }
 
   async listReviewComments(pr: number): Promise<ReviewComment[]> {
@@ -655,11 +656,11 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
 
   async replyToReviewComment(pr: number, commentId: number, body: string): Promise<number> {
     if (!Number.isInteger(commentId) || commentId <= 0) throw new Error('invalid review comment id');
-    return postedId(await this.ghPost(`repos/${this.repo}/pulls/${pr}/comments/${commentId}/replies`, { body }));
+    return postedId(await this.ghPost(`repos/${this.repo}/pulls/${pr}/comments/${commentId}/replies`, { body: signed(body) }));
   }
 
   async comment(pr: number, body: string): Promise<void> {
-    await this.gh(['pr', 'comment', String(pr), '--repo', this.repo, '--body', body]);
+    await this.gh(['pr', 'comment', String(pr), '--repo', this.repo, '--body', signed(body)]);
   }
 
   async addLabel(n: number, label: string): Promise<void> {

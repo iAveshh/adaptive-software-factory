@@ -18,6 +18,7 @@ import { loadConfig } from '../src/config/load.js';
 import { freshFixture, withoutAiOff } from './helpers/fresh-fixture.js';
 import { alive } from './helpers/process.js';
 import { jiraClient } from '../src/jira/client.js';
+import { SIGNATURE } from '../src/github/signature.js';
 import { fakeJira, jiraIssueBody } from './helpers/fake-jira.js';
 
 const ID = 'issue-1';
@@ -364,7 +365,7 @@ describe('zforge run', () => {
     // No pr.md yet: the fallback title and body, with the measured facts.
     expect(create).toMatch(/--title Zforge change issue-1 --body-file \S+$/);
     const prBody = readFileSync(join(s.dir, 'pr-body'), 'utf8');
-    expect(prBody.startsWith('Zforge change issue-1 for #1. Tier: medium. Evidence: zforge-evidence/issue-1/.\n\nThe description is not ready yet (pr.md missing or incomplete).\n')).toBe(true);
+    expect(prBody.startsWith(SIGNATURE + '\n\nZforge change issue-1 for #1. Tier: medium. Evidence: zforge-evidence/issue-1/.\n\nThe description is not ready yet (pr.md missing or incomplete).\n')).toBe(true);
     const meta = JSON.parse(s.remoteFile(BR, `zforge-evidence/${ID}/meta.json`)!);
     // A local run has no network limit: the record says so, so the facts never claim one (network design, "Local runs").
     expect(meta.localRun).toEqual({ harness: 'claude-code', version: '2.1.319', model: null, network: 'none' });

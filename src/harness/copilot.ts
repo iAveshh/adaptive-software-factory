@@ -28,8 +28,8 @@ const BASE_ALLOWED = [
   'shell(git status:*)', 'shell(git diff:*)', 'shell(git log:*)', 'shell(git show:*)',
   'shell(git add:*)', 'shell(git commit:*)', 'shell(git checkout:*)', 'shell(git switch:*)',
   'shell(git branch:*)', 'shell(git push origin HEAD)',
-  'shell(gh pr create:*)', 'shell(gh pr view:*)', 'shell(gh pr checks:*)',
-  'shell(gh pr comment:*)', 'shell(gh pr edit:*)',
+  // No gh pr comment, edit or create: the agent writes zforge-work/say.md and trusted code posts it.
+  'shell(gh pr view:*)', 'shell(gh pr checks:*)',
   ...AGENT_CLI_SUBCOMMANDS.map((s) => `shell(${ZFORGE_CLI} ${s}:*)`),
 ];
 

@@ -69,5 +69,6 @@ export const SUBCOMMANDS = [
   'net own',
   'settings',
   'usage-limit',
+  'agent-summary',
 ] as const;
 export type Subcommand = (typeof SUBCOMMANDS)[number];

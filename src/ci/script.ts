@@ -10,6 +10,7 @@ import { CI_RESULTS_NOTE, COMMAND_NOTES, envNote, FORMAT_NOTE, projectCommandsTe
 import { PR_SOURCES } from '../cli/pr-body.js';
 import { SECOND_LOOK_NOTE } from '../review/second-look.js';
 import { BOT_EMAIL, BOT_NAME } from '../bot.js';
+import { SIGNATURE } from '../github/signature.js';
 import { createHash } from 'node:crypto';
 import { NET_FUNCTIONS, NET_KEEP_DIR } from './net-shell.js';
 import type { StartStep } from '../env/resolve.js';
@@ -149,9 +150,13 @@ const TRAP = `COMMENTED=""
 # Posts $1 on the pull request; before it exists, on the ticket issue (change id issue-<n>) with a marker, so the reason a
 # run stopped is not only in the log. The same trusted text either way. comment() and the fallback below use it.
 post_why() {
-  if [ -n "\${PR:-}" ]; then gh pr comment "$PR" --body "$1"
+  if [ -n "\${PR:-}" ]; then gh pr comment "$PR" --body "$1
+
+${SIGNATURE}"
   elif [ -n "\${ISSUE:-}" ]; then gh issue comment "$ISSUE" --body "<!-- zforge:stopped -->
-$1"; fi
+$1
+
+${SIGNATURE}"; fi
 }
 LOCKED=""
 REWIND_PENDING=""
@@ -361,7 +366,9 @@ if [ -z "$PRELUDE_OK" ] || ! ${CLI} sign-in-check --config "$RUNNER_TEMP/zforge.
     N="$(gh pr view "$PR_NUMBER" --json comments --jq "[.comments[].body | select(contains(\\"$MARK\\"))] | length" || echo 0)"
     if [ "\${N:-0}" = 0 ]; then
       gh pr comment "$PR_NUMBER" --body "$MARK
-Zforge stopped: zforge was installed again on $DEFAULT_BRANCH with other commands or another zforge version, and this run still had the workflow from before that. Nothing was run. A person with write access comments /zforge to go on (such a run takes the workflow of $DEFAULT_BRANCH). If this stop comes back, merge $DEFAULT_BRANCH into this branch once: \\\`gh pr update-branch $PR_NUMBER\\\`; on a branch that is up to date, run the zforge install again." > /dev/null || echo "::warning::could not post the comment"
+Zforge stopped: zforge was installed again on $DEFAULT_BRANCH with other commands or another zforge version, and this run still had the workflow from before that. Nothing was run. A person with write access comments /zforge to go on (such a run takes the workflow of $DEFAULT_BRANCH). If this stop comes back, merge $DEFAULT_BRANCH into this branch once: \\\`gh pr update-branch $PR_NUMBER\\\`; on a branch that is up to date, run the zforge install again.
+
+${SIGNATURE}" > /dev/null || echo "::warning::could not post the comment"
     fi
   fi
   exit 1
@@ -488,6 +495,7 @@ if [ "$EVENT_NAME" = issues ]; then
     if [ "$ST" != stop ] || [ ! -s "$G/s" ]; then
       printf '%s\n' '<!-- zforge:stopped -->' 'Zforge stopped: the \`zforge\` label was added by someone, who does not have write access to this repository, or the check could not be made. The agent was not run. A person with write access removes the label and adds it again.' > "$G/s"
     fi
+    printf '\\n%s\\n' '${SIGNATURE}' >> "$G/s"
     gh issue comment "$ISSUE_NUMBER" --body-file "$G/s" > /dev/null || echo "::warning::could not post the comment"
     skip "the zforge label on #$ISSUE_NUMBER was not added by a person with write access"
   fi
@@ -500,6 +508,7 @@ if [ "$EVENT_NAME" = issues ]; then
     printf '%s\n' '<!-- zforge:stopped -->' "Zforge stopped: this ticket was already delivered (zforge-evidence/$ID/ is on $DEFAULT_BRANCH). Adding the zforge label again does not run it again, and the agent was not run. For more work, open a follow-up ticket (it can be a sub-issue of the same parent)." > "$G/c"
   fi
   if [ "$GR" = stop ]; then
+    printf '\\n%s\\n' '${SIGNATURE}' >> "$G/c"
     gh issue comment "$ISSUE_NUMBER" --body-file "$G/c" > /dev/null || echo "::warning::could not post the comment"
     skip "ticket #$ISSUE_NUMBER was already delivered or its pull request was closed"
   fi
@@ -623,7 +632,7 @@ if [[ "$ZFORGE_CHANGE_ID" =~ ^${jiraKey}-[1-9][0-9]{0,9}$ ]] && { grep -qx ZFORG
     LAST="$(gh api "repos/$GITHUB_REPOSITORY/issues/$ZFORGE_PR/comments?per_page=100" --jq '[.[] | select(.user.login == "github-actions[bot]" or .user.id == '"$APP"')] | last | .body // ""' 2> /dev/null)" || LAST=""
     case "$LAST" in
       *"<!-- zforge:jira-stop $R -->"*) ;;
-      *) printf '%s\\n' "<!-- zforge:jira-stop $R -->" "Zforge stopped: the Jira ticket $ZFORGE_CHANGE_ID does not let the run go on: $WHY. Nothing is checked against it, and the agent was not run. Comment /zforge to try again." > "$T/c"
+      *) printf '%s\\n' "<!-- zforge:jira-stop $R -->" "Zforge stopped: the Jira ticket $ZFORGE_CHANGE_ID does not let the run go on: $WHY. Nothing is checked against it, and the agent was not run. Comment /zforge to try again." '' '${SIGNATURE}' > "$T/c"
          gh pr comment "$ZFORGE_PR" --repo "$GITHUB_REPOSITORY" --body-file "$T/c" > /dev/null || echo "::warning::could not post the comment" ;;
     esac
   fi
@@ -730,7 +739,9 @@ export const EARLY_FAILURE_SCRIPT = `N="\${PR_NUMBER:-$ISSUE_NUMBER}"
 [ -n "$N" ] || N="$(gh pr list --head "zforge/$GATE_CHANGE" --json number,isCrossRepository --jq 'map(select(.isCrossRepository|not))[0].number')"
 if [[ "$N" =~ ^[0-9]+$ ]]; then
   gh issue comment "$N" --body "<!-- zforge:stopped -->
-Zforge stopped before it reached this change: a step that prepares the job failed ($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID). This job started no agent and no deploy. Comment /zforge to try again (no pull request yet: add the label zforge to the ticket again)."
+Zforge stopped before it reached this change: a step that prepares the job failed ($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID). This job started no agent and no deploy. Comment /zforge to try again (no pull request yet: add the label zforge to the ticket again).
+
+${SIGNATURE}"
 fi
 `;
 
@@ -2626,6 +2637,33 @@ work_open() {
     return 1
   fi
 }
+# The agent's own comment: it writes zforge-work/say.md and trusted code posts it. say_take copies it after the agent has
+# ended and before work_close; only a small regular file (no link, no pipe) is read.
+say_take() {
+  local f=zforge-work/say.md copy="$RUNS/say-$ITER.md"
+  SAY=""
+  if [ ! -e "$f" ] && [ ! -L "$f" ]; then return 0; fi
+  rm -f -- "$copy"
+  if [ -L zforge-work ] || [ -L "$f" ] || [ ! -f "$f" ] || [ "$(stat -c %h -- "$f" 2> /dev/null)" != 1 ] \\
+    || ! dd if="$f" of="$copy" iflag=nofollow,nonblock bs=512 count=40 status=none 2> /dev/null || [ "$(wc -c < "$copy")" -gt 20000 ]; then
+    echo "::warning::zforge-work/say.md was not posted: it must be a regular file of at most 20,000 bytes"
+    return 0
+  fi
+  SAY="$copy"
+}
+# Posts it: on the pull request, before there is one on the ticket. The trusted CLI makes the text harmless. Never fails.
+say_post() {
+  [ -n "$SAY" ] || return 0
+  local out="$SAY.post"
+  rm -f -- "$out"
+  if ! tcli agent-summary --from "$SAY" --out "$out"; then
+    echo "::warning::zforge-work/say.md was not posted: it could not be prepared"
+  elif [ -s "$out" ]; then
+    if [ -n "\${PR:-}" ]; then gh pr comment "$PR" --body-file "$out" > /dev/null || echo "::warning::could not post the agent's summary"
+    elif [ -n "\${ISSUE:-}" ]; then gh issue comment "$ISSUE" --body-file "$out" > /dev/null || echo "::warning::could not post the agent's summary"; fi
+  fi
+  SAY=""
+}
 # The comment for a run that stopped at a usage limit (nothing for any other failure); $@: more options.
 limit_comment() {
   tcli usage-limit --from "$result" --stage "$stage" \${PR:+--pr "$PR"} --run-id "$GITHUB_RUN_ID" --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --config "$ZFORGE_CONFIG" "$@"
@@ -2658,6 +2696,7 @@ limit_free() {
 ${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv, appNet, net)}${KEEP_UNPUSHED}run_harness() {
   local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid pok attempt why built raced tell again began ran
   FIX_LOST=""
+  SAY=""
   # Set when this run stopped at a usage limit of the account: the comment to post, and whether its claim was taken back.
   LIMIT_TEXT=""
   LIMIT_FREED=""
@@ -2715,6 +2754,7 @@ ${rv === null ? `  ${net ? '"\${AGENT_CMD[@]}" setsid -w' : 'setsid'} timeout -k
   set -e
   ran=$((SECONDS - began))
 ${net ? '  net_agent_end "$stage" || viol=1\n' : ''}  kill_session "$pid" || viol=1
+  if [ "$stage" != ai-review ]; then say_take; fi
 ${rv === null || rv.secondLook !== true ? '' : `  tools_dirty\n  rf_restore || true\n  if [ "$stage" = ai-review ] && [ "$rc" -eq 0 ] && [ "$viol" -eq 0 ] && node -e '${outputCheck()}' "$result" 2> /dev/null; then second_look || viol=1; fi\n`}${rv === null ? '' : '  if [ "$stage" = ai-review ] || [ "$stage" = ai-fix ]; then review_take "$stage" || viol=1; fi\n'}  work_close || viol=1
   tools_dirty
   # The agent's writes to GITHUB_ENV / GITHUB_PATH / GITHUB_OUTPUT never reach a later step.
@@ -2723,6 +2763,7 @@ ${rv === null || rv.secondLook !== true ? '' : `  tools_dirty\n  rf_restore || t
   # A failed re-read leaves no trusted CLI: nothing below runs it, and the run is rewound.
   extract_trusted || viol=1
   records_restore || viol=1
+  say_post
 ${net ? '  net_agent_report "$stage"\n' : ''}${rv === null ? '' : '  if [ "$stage" = ai-review ] && [ "$viol" -eq 0 ]; then review_check || viol=1; fi\n'}${appNet ? '  if [ "$stage" = ai-review ] && [ "$viol" -eq 0 ]; then net_review_report; fi\n' : ''}  if [ "$rc" -ne 0 ]; then bad=1; fi
   # Claude: one JSON object. Copilot: JSONL (undocumented schema). Bad: no JSON object at all, or an error marker.
   if ! node -e '${outputCheck()}' "$result" 2> /dev/null; then bad=1; fi
@@ -3024,7 +3065,9 @@ Branch tip: $tip."
         COMMENTED=1
         gh issue comment "$ISSUE" --body "$LOCAL_MARK
 $text
-Branch tip: $tip." > /dev/null || echo "::warning::could not post the issue comment"
+Branch tip: $tip.
+
+${SIGNATURE}" > /dev/null || echo "::warning::could not post the issue comment"
       fi
     fi
   fi
@@ -3579,7 +3622,9 @@ open_pr() {
   local own
   own="$(own_sha)" || return 1
   [ -n "$own" ] || return 0
-  local t="Zforge change $ID" b=(--body "Zforge change $ID\${ISSUE:+ for #$ISSUE}. Tier: $TIER. Evidence: zforge-evidence/$ID/.")
+  local t="Zforge change $ID" b=(--body "${SIGNATURE}
+
+Zforge change $ID\${ISSUE:+ for #$ISSUE}. Tier: $TIER. Evidence: zforge-evidence/$ID/.")
   if pr_text; then t="$(cat "$PRT/t")" && b=(--body-file "$PRT/b"); fi
   gh pr create --head "zforge/$ID" --base "$DEFAULT_BRANCH" --title "$t" "\${b[@]}" > /dev/null || return 1
   PR="$(${prOfHead('"zforge/$ID"')})"
