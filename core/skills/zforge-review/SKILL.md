@@ -90,6 +90,7 @@ For each problem, before you write it down:
 Do not report:
 
 - a problem that was there before this change, unless the change exposes it or breaks it;
+- a test count or a commit id in the pull request description that is out of date (zforge shows the measured facts above the text);
 - style that a formatter or a linter covers;
 - "could be cleaner", or any other matter of taste;
 - a guess about code you did not read.

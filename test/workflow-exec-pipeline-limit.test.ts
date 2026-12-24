@@ -2,6 +2,7 @@
 // prints the result Claude Code gives at the limit (docs/superpowers/specs/2026-12-24-usage-limit-stops-design.md).
 import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { usePipelineBundle, COMMENT, ISSUE, LABELED, comments, pipeline, sh, toVerified } from './helpers/workflow-exec-pipeline.js';
 import type { Obj, Pipe } from './helpers/workflow-exec-pipeline.js';
 
@@ -152,5 +153,78 @@ describe('a run stopped by the usage limit', { timeout: 600_000 }, () => {
     expect(j.rc, j.out).not.toBe(0);
     expect(comments(p).join('\n')).toContain('Zforge-Usage-Limit');
     expect(messages(p)).not.toContain('Zforge-Usage-Limit: command 5');
+  });
+});
+
+describe('a failed agent run says why on the change', { timeout: 600_000 }, () => {
+  const MAX: NodeJS.ProcessEnv = { ERROR_FIXTURE: resolve('test/fixtures/claude-run-max-turns.json') };
+  const STEPS = 'the agent reached its limit of steps before it finished.';
+  const FINE = ' As far as zforge knows, nothing is wrong with the change itself.';
+  const one = (p: Pipe): string => {
+    expect(failedComments(p)).toHaveLength(1);
+    return failedComments(p)[0]!;
+  };
+
+  it('step limit on a pull request: a fixed sentence and /zforge, none of the agent\'s text', () => {
+    const p = pipeline('why-steps');
+    const j = toVerified(p, { AGENT_ERROR_AT: 'verify', ...MAX });
+    expect(j.rc, j.out).not.toBe(0);
+    expect(one(p)).toMatch(/^Zforge run failed at stage verify \(iteration [0-9]+\): /);
+    expect(one(p)).toContain(`${STEPS}${FINE} Comment /zforge to try the stage again. See `);
+    expect(all(p).join('\n')).not.toContain('AGENT-TEXT');
+  });
+
+  it('another failure: the same comment as before, plus /zforge', () => {
+    const p = pipeline('why-other');
+    const j = toVerified(p, { AGENT_ERROR_AT: 'verify' });
+    expect(j.rc, j.out).not.toBe(0);
+    expect(one(p)).toMatch(/^Zforge run failed at stage verify \(iteration [0-9]+\)\. Comment \/zforge to try the stage again\. See \S+\/actions\/runs\/[0-9]+$/);
+  });
+
+  it('before the pull request a /zforge comment starts nothing, so the comment names the label', () => {
+    const p = pipeline('why-nopr');
+    const j = p.job('run', ISSUE, { AGENT_ERROR_AT: 'draft-spec', ...MAX });
+    expect(j.rc, j.out).not.toBe(0);
+    expect(one(p)).toContain(`${STEPS}${FINE} To try the stage again, remove the zforge label from this issue and add it again. See `);
+    expect(one(p)).not.toContain('Comment /zforge');
+  });
+
+  it('a /zforge command that failed: only its own comment says what to comment', () => {
+    const p = pipeline('why-command');
+    expect(p.job('run', ISSUE).rc).toBe(0);
+    const at = new Date().toISOString();
+    p.setGh((s) => {
+      s.commentLog = s.commentLog || [];
+      s.commentLog.push({ id: 1000, body: '/zforge revise make the spec shorter', user: { login: 'alice', type: 'User' }, created_at: at, updated_at: at });
+      s.commandBody = '/zforge revise make the spec shorter';
+    });
+    const j = p.job('run', COMMENT, { AGENT_ERROR_AT: 'draft-spec', ...MAX });
+    expect(j.rc, j.out).not.toBe(0);
+    expect(one(p)).toContain(`${STEPS}${FINE} See `);
+    expect(one(p)).not.toContain('to try the stage again');
+    expect(comments(p).filter((c) => c.includes('<!-- zforge:command-failed 1000 -->'))).toHaveLength(1);
+  });
+
+  it('step limit with failing tests: nothing says that the change is fine', () => {
+    const p = pipeline('why-tests');
+    const j = toVerified(p, { AGENT_ERROR_AT: 'verify', AGENT_ERROR_BREAKS: '1', ...MAX });
+    expect(j.rc, j.out).not.toBe(0);
+    expect(one(p)).toContain(`${STEPS} Comment /zforge to try the stage again. See `);
+    expect(one(p)).not.toContain('nothing is wrong');
+  });
+
+  it('stopped by the wall clock: a fixed sentence with the minutes', () => {
+    const p = pipeline('why-clock');
+    // The run is taken to have lasted as long as the deadline (HARNESS_TIMEOUT).
+    const j = toVerified(p, { AGENT_EXIT_AT: 'verify' }, (r) => r.replace('ran=$((SECONDS - began))', 'ran=$HARNESS_TIMEOUT'));
+    expect(j.rc, j.out).not.toBe(0);
+    expect(one(p)).toContain('): the agent was stopped after 20 minutes, before it finished. Comment /zforge to try the stage again. See ');
+  });
+
+  it.each(['124', '137'])('exit %s before the deadline is not called a timeout', (code) => {
+    const p = pipeline(`why-early-${code}`);
+    const j = toVerified(p, { AGENT_EXIT_AT: 'verify', AGENT_EXIT: code });
+    expect(j.rc, j.out).not.toBe(0);
+    expect(one(p)).toMatch(/\(iteration [0-9]+\)\. Comment \/zforge to try/);
   });
 });

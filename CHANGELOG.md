@@ -10,6 +10,10 @@ Each release has a section here. Read "Needs your attention" before you update a
 - With `deploy.approval: environment`, an extra run no longer asks for a second deploy approval of the same code: a new job, `deploy-check`, finds the request that already waits, and the deploy job is skipped. Both were seen working on real GitHub.
 - The status app's board keeps its look and adds spend: dollars on every change, the total in flight, the spend of each agent, and a Spend view for open and merged changes. A figure opens the merged changes behind it, a stage of a change opens its runs, waits and agents, a decision opens its details, and a View menu picks the sections, compact rows and light or dark. It only shows and filters; it changes nothing on GitHub. The app is not in the release package: build it again from a clone (`npm run bundle`).
 - The status app follows a renamed repository. Before, started with the old name, it showed no changes and no error. It is in the app only: build it again from a clone.
+- A builder's run of Claude Code now stops after 120 steps instead of 60: the `verify` stage could need more than 60 with Haiku and failed for that. The AI reviewer and the second look keep 60. The other limits of a run stay: 20 minutes and a cost cap of 10 US dollars.
+- Fixed: where the agent's account could not write the runner's state folder, the stop check told the agent about that (`EACCES`) instead of the missing checkpoint, and the agent gave up. It now says what is missing.
+- The `verify` skill no longer sends the agent to `/security-review`, which zforge's runs refuse: the agent reads the diff itself, and a refused command does not stop it. The pull request text carries no test counts or commit ids, and the AI reviewer raises no finding for one that is out of date.
+- The comment of a failed run says how to try again: comment `/zforge`, or before the pull request exists remove the label `zforge` from the issue and add it again. When the agent reached its limit of steps (120 for a builder's run) or was stopped after 20 minutes, it says so. After a failed CI fix round it names `/zforge fix <what to do>`.
 
 ### Needs your attention
 
