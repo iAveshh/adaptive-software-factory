@@ -12,9 +12,10 @@ The board shows spend as one 14-day tile and a table by agent. What one pull req
 - Every pull request on the card shows its dollars and tokens where it is listed. Opening it shows each agent's part.
 - Spend adds up both ways: by agent, and by pull request, open and merged. Picking an agent shows its spend per pull request.
 - The person controls the view: filter, search, sort, period, theme.
-- Calm look: white or dark grey, thin lines, square boxes, one bar colour, orange only for "a person is needed".
+- The look and feel of the original card (see Look).
+- Depth: every figure, stage, decision and agent opens to what is behind it.
 
-Not goals: acting on GitHub from the card (the app stays read-only; asked of the owner apart from this); more than one repository in one card; spend limits; spend by person.
+Not goals: acting on GitHub from the card (the owner chose "Show and filter only"); more than one repository in one card; spend limits; spend by person.
 
 ## Approaches
 
@@ -24,32 +25,41 @@ Not goals: acting on GitHub from the card (the app stays read-only; asked of the
 
 ## The board
 
-Changed after the owner saw the draft: "this is only spends, the original card also had decisions call out etc.. i want a combination of both". So the first screen holds everything the original board had, with spend beside it. Two tabs: **Overview** and **Spend**.
+Two rounds of the owner's feedback decide this section. On a draft that put spend first: "this is only spends, the original card also had decisions call out etc.. i want a combination of both". On the combined card, whose look had drifted: "the card design is slightly off, check the original card design from the handoff.. use the same look and feel, feature wise what you showed is good, see if we can further improve that, i want control and depth". Asked if the card may act on GitHub, the owner chose "Show and filter only".
 
-**Header:** repository; "last 14 days"; a theme switch ("Light" or "Dark", names what a click gives). The card follows the host's theme until the person switches; the choice is kept in `localStorage` when that works and wins over the host from then on.
+### Look
 
-**Overview**, top to bottom:
+The original's: `assets/status-app/tpm-board.html` (right side), `live-board.html`, `ai-review-cards.html`, and the built board at commit `14a7acc`. Its palettes, host colours, radii, spacing, type sizes and monospace figures come back as they were in that commit's `theme.css`: blue agent, purple AI review, amber waiting on a person, orange decision, red failed, green done. Separate rounded tiles, uppercase section labels, one-line rows, green chips for merged changes. What is new uses the same parts. What the original cut off at 760 px (tile labels, the state's timer) must fit.
 
-1. *Counts*, buttons that filter the list below; a second click clears: waiting on people (tone `y`), waiting on a decision (`o`), agents working (`b`), in AI review (`p`), failed (`r`). The decision and AI review counts only with the AI reviewer on; when they go away, a filter by one of them clears. The same groups as the original header.
-2. *Decision needed*, one call-out per decision that waits: the pull request, the question itself, who is asked, how long it has waited, "answer with /decide" and Reply on GitHub. More than three: the rest behind "Show all".
-3. *The 14-day figures* with their lines and the change against the 14 days before: merged, ticket to merge, waiting on people, merged without a failed run, spend, AI review rounds. The spend figure opens the Spend tab on the same changes (merged, 14 days) and moves the focus to that tab. Under the figures, when closed changes could not be read: "N closed changes could not be read and are not counted."
-4. *Where everything is right now*, the stage lane: a column per stage with its count and each change as a chip in its state's colour with a mark: ● waiting on a person, ◆ decision, ○ agent working, ↻ AI review, ✕ failed. The legend shows the marks, and a chip's label says its number, title and state in words. A column's head filters the list to that stage; a chip opens that change in the list and scrolls to it, clearing filters that hide it.
-5. *In flight*, with the number of changes and what they have used so far. Search, person and sort (needs people first, highest spend, longest in this state, newest). A row has the title, owner, state and live timer, review badges, stage bar, dollars and tokens. An open row has the stage timeline with the agent's latest line, tests and review verdict, spend by agent, the buttons, and the AI review comments panel. When a filter leaves nothing it says so and offers "Clear filters", which moves the focus to the search box.
-6. *Spend by agent*, the changes merged in the last 14 days (as the spend figure above it): a line per agent (see *Agent lines* below); "By pull request" opens the Spend tab.
-7. *Waits and extra runs*: the median wait at each approval, extra agent runs.
-8. *Recently merged*: number, title, ticket-to-merge time, and dollars once the merged changes have arrived.
+### Header
 
-Toasts, sliding rows and the live timers stay as they were.
+Line one: repository, a two-part switch **Board | Spend**, at the right **View** and "live · updated 5s ago" (or paused). Line two: the original's pills, now buttons that filter the list: working, waiting on people, in review, waiting on a decision, failed; pressed has a brighter border and fill; a second click clears. The review and decision pills only with the AI reviewer on.
 
-**Spend:** All, Open or Merged; 7, 14 or 28 days (days since the merge; open changes always count under All and Open). The total, tokens, number of changes, average per change, and the billing words of `costText`. Under All and Merged it also says how many closed changes could not be read. Then a line per agent; an agent is a button that limits the list below to its spend. Then the changes, highest first, each opening to its agents and an Open PR button. A change without a figure is listed last as "not reported".
+**View** opens a small panel in the card: a checkbox for each section (figures, waits, decisions, stage lane, in flight, spend by agent, recently merged), "Compact rows" (no owner and stage bar), the theme (same as the app, light, dark) and "Reset". Decisions cannot be hidden while one waits: the checkbox says so. Kept in `localStorage` (`zforge-status-view`, `zforge-status-theme`), together with the sort; a value that does not parse is ignored.
 
-Nothing the original board showed is left out.
+### Board, top to bottom (the original's order)
 
-**Agent lines**, wherever spend is shown by agent: a header, then Agent, bar, Runs, New input, Cached, Output, At API prices. At 520 px or less the columns between the bar and the dollars give way to a second line under the agent's name ("2 runs · 1.3M tokens"). With no tokens recorded the columns show "—" and that line says "tokens not recorded".
+1. **Figures**, one row of tiles (three per row under 660 px, two under 480): Merged · 14d, Ticket → merge, Waiting on people, No failed run, Spend · 14d, Review rounds. Each is a button that opens its **drill-down** under the row, one at a time, listing the merged changes of the 14 days behind the figure:
+   - merged: newest first; ticket → merge: slowest first, with the time; waiting on people: longest first, with the wait at each approval; no failed run: those that had a failed run, with their extra runs; spend: highest first; review rounds: most first.
+   - A line opens the merged change's detail (below). Without enough history the tile still opens, as the list is known.
+2. **Median wait at each approval** and extra agent runs, as in the original.
+3. **Decision needed**: the original's orange box, one line per decision (diamond, pull request, question, how long, who is asked, "answer with /decide", Reply on GitHub), and "Details", which opens the finding's text, its `file:line` and people's comments in place. More than three: "Show all".
+4. **Where everything is right now**: the lane with the original's legend. A column head filters by stage, a chip opens its change in the list.
+5. **In flight**: count and spend so far, then search, person, sort. A row on one line: status icon, number and title, open finding badges (zeros left out), owner, stage bar, state and timer, dollars. The state in a row is short ("plan approval · 2h 14m", "build · agent 6m01s", "decision · 48m"); its full words are the tooltip and accessible name.
+6. **Spend by agent**, merged in the last 14 days: bars in the style of the stage timeline, runs, tokens, dollars; an agent opens the Spend view with it picked.
+7. **Recently merged**: the original's green chips, `#57 · 5h · $1.32`; a chip opens the merged change's detail under them.
 
-**Review text:** the tool that opens the board, the waiting or the in-flight screen gives the card a cursor but no review text. The card asks for every open change's text on its first successful poll (`reviewText` on `zforge_poll`), which comes at once when a change has the AI reviewer on. No model-visible answer carries it.
+### An open change
 
-**Other screens:** a chip shows its dollars, and opens to the same detail as a row. The one-change screen keeps its card and its token table.
+The stage timeline, as in the original, and now also the way into depth: each stage line ends with the dollars of its agents. A click on a line opens it: every agent run (start, length), every wait (from, length, who approved), and each agent of the stage with runs, new input, cached input, output and dollars. Agents belong to stages so: Spec; Plan; Build and Requested fixes; Verify and CI fixes; AI review, Second look and AI review fixes; Deploy check. "Other" and "Earlier runs" get a line of their own after the stages. A total line closes it, with the billing words. Then the agent's latest line, tests and review verdict, the buttons, and the AI review panel, where a finding opens to its full text.
+
+### A merged change's detail
+
+Ticket to merge time, the wait at each approval, extra runs, failed run or not, review rounds, spend by agent (the same columns), Open PR.
+
+### Spend view
+
+As built: scope, period, total, by agent, by change, in the original's look. A picked agent adds one line: runs, failed runs, dollars per run, share of the total.
 
 ## Rules for the figures
 
@@ -59,9 +69,13 @@ Nothing the original board showed is left out.
 - Merged changes reach the card only through `zforge_poll` (app-only), with an own version so that they are sent only when they changed. They stay out of the model-visible answers, which would grow with every merge. For the model, `zforge_overview`'s text lists the five merged changes with the highest spend.
 - Titles are untrusted text: rendered as text only. Links go through the existing allow-list.
 
+## Other screens
+
+A chip is the original's one-line chip with its dollars at the end, and opens to the same detail as a row. The one-change screen keeps its card and its token table.
+
 ## Colours
 
-Own palettes, no host colours (a person's theme switch must not mix with the host's). Fonts still follow the host. From the Tredence palette, darkened where text needs 4.5:1. The values are in the draft's `:root` blocks. Every state has a shape or words besides its colour.
+The original's own palettes, and the host's colours when it gives them. With a theme picked in View that is not the host's, only our own colours are used, so the two never mix.
 
 ## Limits
 

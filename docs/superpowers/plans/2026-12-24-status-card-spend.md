@@ -120,3 +120,19 @@ Replaces what Tasks 4 and 5 built for the Changes and Trends tabs. The spec's se
 
 - [ ] Bring back the lane tests of `git show 1f9bc54:test/status-app/view.test.tsx` with the new hooks. New tests: every section of the overview is on the first screen in the spec's order; each count and stage filter; a chip click opens a row that a filter hid; several decisions, each with its question and wait; four decisions show three and a button; the spend tile opens the tab; a poll keeps filters and the open row; without the AI reviewer no decision and review counts, five lane columns; a missing health shows the lane and rows with one loading line.
 - [ ] See them fail, implement, see them pass, check with screenshots, commit.
+
+### Task 8: The original look, with more control and depth
+
+The spec's sections "The board" to "Colours" were rewritten after the owner's second feedback and decide; they replace the look of Task 5 and the board layout of Task 7.
+
+**Files:** `src/status-app/health.ts` (data), `src/status-app/view/*` (split new parts into files of their own: `figures.tsx`, `view-menu.tsx`, `merged.tsx`), `theme.css`, docs, changelog, acceptance rows, tests.
+
+**Interfaces:**
+- `MergedChange` gains `leadMs: number; waits: Partial<Record<ApprovalKind, number>>` (sum per approval)`; failedRun: boolean; extraRuns: number | null; reviewRounds: number | null`, from what `ClosedChange` holds.
+- `controls.ts`: `drillDown(tile: 'merged' | 'lead' | 'waiting' | 'clean' | 'spend' | 'rounds', merged, now): MergedChange[]`; `stageSpend(v: ChangeView): { byRow: Map<Row, SpendRow[]>; rest: SpendRow[] }`; `shortStatus(v): string`.
+- `view/prefs.ts`: `loadPrefs(): Prefs`, `savePrefs(p)`, `DEFAULT_PREFS`; `Prefs { hidden: Section[]; compact: boolean; sort: Sort }`; unknown values dropped, storage that throws ignored.
+- Hooks: `[data-pill]` buttons with `aria-pressed` (they replace `[data-count]`), `[data-tab="overview|spend"]`, `[data-tile]` buttons with `aria-expanded`, `[data-drill]`, `[data-action="view"]`, `[data-view-panel]`, `[data-section]` checkboxes, `[data-theme-pick="app|light|dark"]`, `[data-stage-line]` with `aria-expanded`, `[data-stage-detail]`, `[data-action="decision-details"]`, `[data-merged-detail]`, `[data-pick-agent]`.
+
+- [ ] Start from `git show 14a7acc:src/status-app/view/theme.css` and restyle what is new with its parts. The theme test checks our own palettes' contrast and that host colours are used only when no theme is picked.
+- [ ] Tests first for each new behaviour in the spec, and for: a stage with no agent figure (no `$0.00`), old evidence without tokens, a poll that keeps every open drill-down and removes one whose change is gone, a stored preference that is damaged, Escape closing the View panel and returning focus.
+- [ ] Compare with the original at 760 px side by side, both themes, before calling it done. Commit.
