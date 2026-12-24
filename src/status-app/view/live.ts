@@ -57,6 +57,7 @@ export function toastsFrom(
       else if (r?.green === true && v.current.kind === 'waiting' && !(was.review?.green === true && was.current.kind === 'waiting')) out.push(`#${v.pr} AI approved · waiting on you`);
       else if (v.status === 'waiting' && was.status !== 'waiting') out.push(`#${v.pr} waiting on you`);
     }
+    if (v.status === 'limited' && was.status !== 'limited') out.push(`#${v.pr} paused at the usage limit`);
     if (v.status === 'failed' && was.status !== 'failed') out.push(`#${v.pr} failed`);
   }
   for (const pr of removed) if (prev.has(pr)) out.push(`#${pr} ${merged(pr) ? 'merged' : 'closed'}`);

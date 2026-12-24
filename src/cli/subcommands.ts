@@ -61,5 +61,6 @@ export const SUBCOMMANDS = [
   'net line',
   'net own',
   'settings',
+  'usage-limit',
 ] as const;
 export type Subcommand = (typeof SUBCOMMANDS)[number];

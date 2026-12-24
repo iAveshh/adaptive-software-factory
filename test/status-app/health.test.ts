@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { limitComment } from '../../src/harness/usage-limit.js';
 import type { ChangeView } from '../../src/status-app/change.js';
 import type { PullSummary } from '../../src/status-app/change.js';
 import type { ReadClient } from '../../src/status-app/github.js';
@@ -341,6 +342,18 @@ describe('readClosed (recorded trial repository)', () => {
     if (p === '/contents/zforge-evidence/issue-15/cost.json?ref=' + pr16.head.sha) return rec('contents_zforge-evidence_issue-15_cost.json_ref_f3393a6293cc67c2c58a8e7aad2002d95b61428a');
     throw new GithubReadError(404, `404 ${p}`);
   };
+  it('a run that paused at a usage limit is not a failed run', async () => {
+    const runs = rec('actions_workflows_zforge.yml_runs_branch_zforge_2Fissue-15_per_page_20') as { workflow_runs: any[] };
+    const failed = { ...runs.workflow_runs.find((r) => r.id === 49399023789), conclusion: 'failure' };
+    const body = limitComment({ limit: { name: null, resets: null }, licence: true, stage: 'build', pr: 16, runId: String(failed.id), runUrl: 'u' });
+    const serving = (comments: unknown[]): ReadClient => {
+      const data = (path: string) => (path.includes('/comments') ? comments : path.includes('/runs?') ? { workflow_runs: [failed] } : serve(path));
+      return { get: async <T>(path: string) => ({ status: 200 as const, data: data(path) as T, changed: true }), getAll: async <T>(path: string) => data(path) as T[], rateLimited: () => null };
+    };
+    const of = async (comments: unknown[]) => (await readClosed(serving(comments), REPO, '2026-12-01T00:00:00Z')).changes[0]!.failedRun;
+    expect(await of([])).toBe(true);
+    expect(await of([{ id: 1, body, created_at: failed.updated_at, user: { login: 'github-actions[bot]' } }])).toBe(false);
+  });
   it('takes the link from the pull request and the owner from the ticket, else from the pull request', async () => {
     const first = (await readClosed(client, REPO, '2026-12-01T00:00:00Z')).changes[0]!;
     expect(first.url).toBe(pr16.html_url);

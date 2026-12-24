@@ -884,7 +884,7 @@ echo fixed > app.txt && git add app.txt && git commit -qm fix`;
     sh(s.work, `git switch -q -c ${BR} && mkdir -p zforge-evidence/${ID} && echo '{"zforgeVersion":"0","harness":null,"auth":null,"tier":"medium","gates":["spec","plan","deploy"]}' > zforge-evidence/${ID}/meta.json && echo '# Spec' > zforge-evidence/${ID}/spec.md && git add -A && git commit -qm spec && git push -q origin ${BR} && git switch -q main && git branch -q -D ${BR}`);
     const r = await run(s, {}, fakeGh({ pr: 7, prComments: [{ id: 501, login: 'alice', at: '2099-01-01T00:00:00Z', updatedAt: '2099-01-01T00:00:00Z', body: '/zforge revise x' }] }));
     expect(r.code).toBe(1);
-    expect(r.err).toContain('Zforge-Command-Handled line');
+    expect(r.err).toContain('Zforge-Command-Handled or Zforge-Usage-Limit line');
     const fix = fakeGh({ pr: 7, prComments: [{ id: 502, login: 'alice', at: '2099-01-01T00:00:00Z', updatedAt: '2099-01-01T00:00:00Z', body: '/zforge fix' }] });
     const early = scenario('fix-early', 'true');
     const f = await run(early, {}, fix);
@@ -2311,4 +2311,96 @@ describe('zforge run: jira.projectKey and a ticket without a Jira id', () => {
     await run(u, {}, gh);
     expect(u.ran()).toBe(true);
   }, 120_000);
+});
+
+describe('zforge run stopped by the usage limit', () => {
+  const LIMIT = readFileSync(new URL('./fixtures/claude-run-usage-limit.json', import.meta.url), 'utf8').trim();
+  /** The first agent run stops at the limit (after `before`), the next one runs `then`. */
+  const limitOnce = (then: string, before = ''): string => `if [ ! -e "$DIR/limited" ]; then
+touch "$DIR/limited"
+${before}
+cat <<'JSON'
+{"type":"system","subtype":"init","apiKeySource":"none"}
+${LIMIT}
+JSON
+exit 1
+fi
+${then}`;
+  const specBranch = (s: Scn): void => void sh(s.work, `git switch -q -c ${BR} && mkdir -p zforge-evidence/${ID} && echo '{"zforgeVersion":"0","harness":null,"auth":null,"tier":"medium","gates":["spec","plan","deploy"]}' > zforge-evidence/${ID}/meta.json && printf '%s' '${GOOD_SPEC}' > zforge-evidence/${ID}/spec.md && git add -A && git commit -qm spec && git push -q origin ${BR} && git switch -q main && git branch -q -D ${BR}`);
+
+  it('says when the limit resets, pushes nothing, and the same command runs again', async () => {
+    const s = scenario('limit', limitOnce(DRAFT_SPEC));
+    // The licence sign-in: nothing in the environment names an API (the stream then says who is billed).
+    for (const k of Object.keys(s.env)) if (/^(CLAUDE_CODE_USE_|ANTHROPIC_)/.test(k)) delete s.env[k];
+    const r = await run(s);
+    expect(r.code).toBe(1);
+    expect(r.err).toBe('the draft-spec run stopped: the Claude licence reached its 5-hour limit, which resets at 3:20am (UTC). The limit is what stopped it, not this change. Nothing was pushed. Run the same command again after the reset.\n');
+    expect(s.remoteTip(BR)).toBeNull();
+    expect(s.worktrees()).toEqual([]);
+    const again = await run(s);
+    expect(again.code, again.err).toBe(0);
+  }, 60_000);
+
+  it('gives a claimed command back, so the same command answers it after the reset', async () => {
+    const redraft = `node .zforge/zforge.mjs evidence write --change ${ID} --name spec.md <<'SPEC' > /dev/null
+${GOOD_SPEC.replace('## Problem', '## Problem\nRevised.')}SPEC`;
+    const s = scenario('limit-revise', limitOnce(redraft));
+    specBranch(s);
+    const gh = fakeGh({ pr: 7, prComments: [{ id: 501, login: 'alice', at: '2099-01-01T00:00:00Z', updatedAt: '2099-01-01T00:00:00Z', body: '/zforge revise x' }] });
+    const r = await run(s, {}, gh);
+    expect(r.code).toBe(1);
+    expect(s.lastCommitMessage(BR)).toBe('zforge: usage limit for issue-1\n\nZforge-Usage-Limit: command 501');
+    expect(gh.bodies.filter((b) => b.includes('command-failed'))).toEqual([]);
+    const again = await run(s, {}, gh);
+    expect(again.code, again.err).toBe(0);
+    expect(again.out).toContain('Answering /zforge revise (comment 501) on #7: stage draft-spec.');
+    expect(s.remoteFile(BR, `zforge-evidence/${ID}/spec.md`)).toContain('Revised.');
+  }, 60_000);
+
+  it('keeps the worktree when the agent had committed, never pushes its commits, and says how to clear it', async () => {
+    const s = scenario('limit-commit', limitOnce(DRAFT_SPEC, 'echo x > app.txt && git add app.txt && git commit -qm partial'));
+    specBranch(s);
+    const gh = fakeGh({ pr: 7, prComments: [{ id: 501, login: 'alice', at: '2099-01-01T00:00:00Z', updatedAt: '2099-01-01T00:00:00Z', body: '/zforge revise x' }] });
+    const r = await run(s, {}, gh);
+    expect(r.code).toBe(1);
+    const wt = join(s.tmp, s.worktrees()[0]!);
+    expect(r.err).toContain(`Run the same command again after the reset. The worktree holds work that was not pushed: copy what you want to keep first. Then remove the kept worktree (git worktree remove --force "${wt}") and your local branch (git branch -D ${BR}).`);
+    expect(sh(s.dir, `git --git-dir="${s.origin}" log --format=%s "refs/heads/${BR}"`)).not.toContain('partial');
+    expect(s.lastCommitMessage(BR)).toContain('Zforge-Usage-Limit: command 501');
+  }, 60_000);
+
+  it.each([
+    ['an uncommitted source file', 'echo x > new.js'],
+    ['a changed tracked file', 'echo x >> zforge.yaml.note && git add zforge.yaml.note'],
+    ['a draft in the evidence folder', `mkdir -p zforge-evidence/${ID} && echo half > zforge-evidence/${ID}/spec.md`],
+  ])('keeps the worktree with %s, and the next run works once it is removed', async (_name, work) => {
+    const s = scenario('limit-dirty', limitOnce(DRAFT_SPEC, work));
+    const r = await run(s);
+    expect(r.code).toBe(1);
+    expect(s.worktrees()).toHaveLength(1);
+    const wt = join(s.tmp, s.worktrees()[0]!);
+    expect(r.err).toContain(`Run the same command again after the reset. The worktree holds work that was not pushed: copy what you want to keep first. Then remove the kept worktree (git worktree remove --force "${wt}").\n`);
+    expect(r.err).not.toContain('git branch -D');
+    expect(s.remoteTip(BR)).toBeNull();
+    sh(s.work, `git worktree remove --force "${wt}"`);
+    const again = await run(s);
+    expect(again.code, again.err).toBe(0);
+  }, 60_000);
+
+  it('removes the worktree when the only files are under zforge-work/ or are ignored', async () => {
+    const s = scenario('limit-ignored', limitOnce(DRAFT_SPEC, `mkdir -p zforge-work out && echo x > zforge-work/draft.md && printf '*\\n' > out/.gitignore && echo x > out/built.js`));
+    const r = await run(s);
+    expect(r.code).toBe(1);
+    expect(s.worktrees()).toEqual([]);
+    expect(r.err).not.toContain('worktree');
+  }, 60_000);
+
+  it('an agent commit with a Zforge-Usage-Limit line is refused', async () => {
+    const s = scenario('limit-forged', `${DRAFT_SPEC}
+git commit -q --allow-empty -m 'note' -m 'Zforge-Usage-Limit: command 5'`);
+    const r = await run(s);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('Zforge-Usage-Limit line; nothing was pushed');
+    expect(s.remoteTip(BR)).toBeNull();
+  }, 60_000);
 });

@@ -251,6 +251,23 @@ export const claudeCodeAdapter: HarnessAdapter = {
     return parts.length > 0 ? parts.join(': ') : null;
   },
 
+  usageLimit(stdout) {
+    let json: unknown;
+    try {
+      json = JSON.parse(stdout);
+    } catch {
+      json = lastResultLine(stdout);
+    }
+    if (typeof json !== 'object' || json === null) return null;
+    const o = json as Record<string, unknown>;
+    if (o['is_error'] !== true) return null;
+    const text = typeof o['result'] === 'string' ? o['result'] : '';
+    // The field first: the wording can change. The text for a version that has no field.
+    if (o['api_error'] !== 'usage_limit_reached' && !LIMIT_TEXT.test(text)) return null;
+    const name = LIMIT_NAME.exec(text)?.[1] ?? null;
+    return { name: name === 'usage' ? null : name, resets: LIMIT_RESETS.exec(text)?.[1] ?? null };
+  },
+
   installFiles(core, config) {
     const settings: Record<string, unknown> = {
       hooks: {
@@ -275,6 +292,12 @@ export const claudeCodeAdapter: HarnessAdapter = {
     ] satisfies InstallFile[];
   },
 };
+
+// Claude Code 2.1.354 at a limit: "You've hit your 5-hour limit · resets 3:20am (UTC)". An API key's ordinary 429 and
+// "Credit balance is too low" are no usage limit and match neither.
+const LIMIT_TEXT = /^You['’]ve hit your .{0,40}?limit\b/;
+const LIMIT_NAME = /^You['’]ve hit your ([A-Za-z0-9][A-Za-z0-9 -]{0,30}) limit\b/;
+const LIMIT_RESETS = /· resets ((?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2}, (?:\d{4}, )?)?\d{1,2}(?::\d{2})?(?:am|pm) \([A-Za-z0-9_+:/-]{1,40}\))/;
 
 /**
  * With one of these set, `apiKeySource` is `none` although an API is billed (seen on 2.1.357, where it is also `none`

@@ -55,6 +55,15 @@ describe('trusted format step (stack.formatCommand)', { timeout: 600_000 }, () =
     expect(existsSync(join(j3.ws, 'src/new.js'))).toBe(false);
     expect(readFileSync(join(j3.ws, 'test.js'), 'utf8')).not.toContain('// formatted');
   });
+  it('a verify run that stopped and then got a format commit says it did not finish, not that it reviewed the code', () => {
+    const p = pipeline('fmtlatefail', { format: true });
+    mode(p, 'late');
+    const j3 = toVerified(p, { AGENT_EXIT_FAIL_AT: 'verify' });
+    expect(j3.rc, j3.out).not.toBe(0);
+    expect(formatCommits(p)).toHaveLength(1);
+    expect(comments(p)).toContainEqual('Zforge: the verification of stage verify was not recorded: the verify agent run did not finish.');
+    expect(comments(p).join('\n')).not.toContain('after the verify run reviewed the code');
+  });
   it('a failing formatter gives a warning and no commit; the run goes on with the unformatted code', () => {
     const p = pipeline('fmtfail', { format: true });
     mode(p, 'fail');

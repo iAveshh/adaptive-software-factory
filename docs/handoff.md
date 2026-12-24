@@ -116,7 +116,7 @@ The docs rewrite is merged (PR 57). It carries out the docs reminder (added 2026
 
 ### Still to build or fix
 
-- The open points T1 to T13 of the team trial (`acceptance/team-trial.md`). Start with T1 (a clear message at the usage limit) and T3 (a merge order).
+- The open points T1 to T13 of the team trial (`acceptance/team-trial.md`). T1 (a clear message at the usage limit) is built and waits for its merge and the next release; T3 (a merge order) is next.
 - A local run posts no "spec ready" notice on a Jira ticket.
 - `zforge setup`: repair what a new user stumbles over (`acceptance/zenith-forge.md`, "What a new user stumbles over").
 - A second user account for untrusted code would close the last gap of the trusted copy: a process that outlives its run could swap a file between the check and its use.

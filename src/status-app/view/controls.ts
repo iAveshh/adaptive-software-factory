@@ -185,6 +185,8 @@ export function shortStatus(v: ChangeView): string {
       return SHORT_WAIT[v.stage] ?? 'waiting';
     case 'waiting-local':
       return 'local run';
+    case 'limited':
+      return 'paused · usage limit';
     case 'failed':
       return `${row} failed`;
     case 'done':

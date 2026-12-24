@@ -46,6 +46,7 @@ Start here: run `zforge check` in your clone. It changes nothing and prints the 
 | `stage ... did not advance after a run` | read the run log, correct the ticket or spec, comment `/zforge` |
 | `iteration cap reached` | comment `/zforge` |
 | `Zforge run failed at stage ...` | open the linked run, then comment `/zforge` |
+| `Zforge paused at stage ...: the Claude licence reached its ... limit` | your change is not at fault. Wait for the reset time in the comment, then comment `/zforge` (before the pull request exists: remove the label `zforge` from the issue and add it again) |
 | `verification of stage verify was not recorded` | follow the reason given; often failing tests or a new push |
 | `AI review paused after round ...` | the comment lists the ways on; see [AI review](guides/ai-review.md) |
 | `nothing was deployed` | add required reviewers to the environment, or see [deploy](guides/deploy.md) |

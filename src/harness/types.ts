@@ -43,6 +43,14 @@ export interface CiAuth {
   advisor: boolean;
 }
 
+/** A usage limit of the account that stopped a run. Both parts go into a comment, so each matches a strict pattern or is null. */
+export interface UsageLimit {
+  /** `5-hour`, `weekly`, a model name; null when the output does not say. */
+  name: string | null;
+  /** When the limit resets, `3:20am (UTC)` or `Dec 27, 6:11am (UTC)`; null when the output does not say. */
+  resets: string | null;
+}
+
 export interface HarnessAdapter {
   id: Harness;
   advisor: 'native' | 'fallback';
@@ -74,5 +82,7 @@ export interface HarnessAdapter {
    * caller cleans it before showing it); null when the output does not say.
    */
   runFailure?(stdout: string): string | null;
+  /** The usage limit a failed run stopped at, from its output; null when it stopped for another reason. Absent: never. */
+  usageLimit?(stdout: string): UsageLimit | null;
   installFiles(core: CoreBundle, config: ZforgeConfig): InstallFile[];
 }

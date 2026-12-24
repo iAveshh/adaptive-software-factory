@@ -99,11 +99,12 @@ export function withLocal(v: ChangeView, r: ProgressRecord | undefined, now: num
   const updatedAt = isoTime(r.updatedAt);
   if (startedAt === null || updatedAt === null) return v;
   if (r.state === 'running') {
-    // Only a change GitHub has an agent stage (or a failed run) for can be running locally; one waiting on a person,
+    // Only a change GitHub has an agent stage (or a failed or paused run) for can be running locally; one waiting on a person,
     // or done, keeps its status.
-    if (v.status !== 'agent' && v.status !== 'failed') return v;
+    if (v.status !== 'agent' && v.status !== 'failed' && v.status !== 'limited') return v;
+    const { limit: _, ...rest } = v;
     return {
-      ...v,
+      ...rest,
       status: 'agent',
       current: { kind: 'agent-local', since: startedAt },
       timeline: v.timeline.map((e) => (e.state === 'current' ? { ...e, local: true } : e)),
