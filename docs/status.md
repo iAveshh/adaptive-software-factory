@@ -2,9 +2,9 @@
 
 Up to 1.4.0 the product was called adaptive-software-factory and its command `factory`; this page uses the new name throughout.
 
-This page says what was seen on real GitHub, what is untested and why, and what is proven only offline. It describes `main` at 8c1a24b (version 2.0.0). **New to this project?** Start with [`handoff.md`](handoff.md).
+This page says what was seen on real GitHub, what is untested and why, and what is proven only offline. It describes `main` at 0807028 (version 2.0.1). **New to this project?** Start with [`handoff.md`](handoff.md).
 
-**Read this first:** the runs below were made before the rename. For 2.0.0 the release itself, the move of two of our repositories and `zforge check` are seen (`acceptance/zenith-forge.md`); no ticket is recorded yet. The details of each run are in the files under `acceptance/`.
+**Read this first:** the runs below were made before the rename. For 2.0.0 and 2.0.1 the releases themselves, the move of two of our repositories and `zforge check` are seen (`acceptance/zenith-forge.md`); no ticket is recorded yet. The details of each run are in the files under `acceptance/`.
 
 The agents are Claude Code and Copilot. Cursor stays deferred. OpenCode support was removed on 2026-12-16 ([`decisions.md`](decisions.md)).
 
@@ -27,7 +27,7 @@ The agents are Claude Code and Copilot. Cursor stays deferred. OpenCode support 
 | Trusted format | `stack.formatCommand` formatted a change's files |
 | Jira | tickets started by dispatch and reported on, with a CI agent and in a local run (`acceptance/jira.md`) |
 | Status app | cards in the Claude Code tab of the desktop app (`acceptance/status-app.md`) |
-| Releases | 1.3.0, 1.4.0 and 2.0.0 published and checked, also on Windows |
+| Releases | 1.3.0, 1.4.0, 2.0.0 and 2.0.1 published and checked, also on Windows |
 | `zforge` commands | `settings set` and part of `update` on the trial repository (FU1 to FU4), `check` on Windows (FC4) |
 | Assistant | rows FA2 to FA6 passed with a real model and the licence, on Linux and Windows (`acceptance/assistant.md`) |
 | Scheduled health job | GitHub started it once, late, and it passed |
