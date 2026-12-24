@@ -196,7 +196,7 @@ async function identity(s: Scene, args: string[] = []): Promise<{ code: number; 
 
 /** The key went to one call, on standard input, and shows up nowhere else. */
 function keyOnlyOnInput(s: Scene, r: { out: string; err: string }, stored = 1): void {
-  expect(s.calls.filter((c) => c.input !== undefined).map((c) => [c.cmd, ...c.args, c.input])).toEqual(Array(stored).fill(['gh', 'secret', 'set', 'ZFORGE_APP_PRIVATE_KEY', '--repo', 'o/r', PEM]));
+  expect(s.calls.filter((c) => c.input !== undefined).map((c) => [c.cmd, ...c.args, c.input])).toEqual(Array(stored).fill(['gh', 'secret', 'set', 'ZFORGE_GITHUB_APP_KEY', '--repo', 'o/r', PEM]));
   for (const c of s.calls) expect(c.args.join(' ')).not.toContain(PART);
   expect(`${r.out}${r.err}`).not.toContain(PART);
 }
@@ -217,7 +217,7 @@ describe('zforge identity', () => {
     expect(steps).toEqual([
       'open the local page',
       'POST /app-manifests/thecode/conversions',
-      'gh secret set ZFORGE_APP_PRIVATE_KEY --repo o/r',
+      'gh secret set ZFORGE_GITHUB_APP_KEY --repo o/r',
       'open https://github.com/apps/zforge-o-1/installations/new',
       'GET /repos/o/r/installation',
       'GET /repos/o/r/installation',
@@ -293,7 +293,7 @@ describe('zforge identity', () => {
     expect(r, r.err).toMatchObject({ code: 0 });
     expect(s.pages).toEqual([]);
     expect(s.log).toContain('GET /app');
-    expect(s.log.indexOf('GET /app')).toBeLessThan(s.log.indexOf('gh secret set ZFORGE_APP_PRIVATE_KEY --repo o/r'));
+    expect(s.log.indexOf('GET /app')).toBeLessThan(s.log.indexOf('gh secret set ZFORGE_GITHUB_APP_KEY --repo o/r'));
     expect(s.proposed()['github']).toEqual({ app: { enabled: true, ...APP } });
     keyOnlyOnInput(s, r);
   });

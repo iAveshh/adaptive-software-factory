@@ -624,7 +624,7 @@ describe('github.app', () => {
     const c = load(undefined, null);
     expect('github' in c).toBe(false);
     expect(appLogin(c)).toBeUndefined();
-    expect(APP_KEY_SECRET).toBe('ZFORGE_APP_PRIVATE_KEY');
+    expect(APP_KEY_SECRET).toBe('ZFORGE_GITHUB_APP_KEY');
   });
 
   it.each([
@@ -652,7 +652,7 @@ describe('github.app', () => {
   });
 
   it('deploy.secrets may not hold the App key', () => {
-    expect(() => load(undefined, null, (o) => { sub(o, 'deploy').secrets = [APP_KEY_SECRET]; })).toThrow(/deploy\.secrets may not include ZFORGE_APP_PRIVATE_KEY/);
+    expect(() => load(undefined, null, (o) => { sub(o, 'deploy').secrets = [APP_KEY_SECRET]; })).toThrow(/deploy\.secrets may not include ZFORGE_GITHUB_APP_KEY/);
   });
 
   it('the agent may not take the App key as its endpoint secret', () => {
@@ -661,6 +661,6 @@ describe('github.app', () => {
       delete o.harnessVersion;
       o.agents = [{ harness: 'copilot', auth: 'openai-compatible', version: '1.2.3', model: 'm', baseUrl: 'https://llm.example.com/v1', secret: APP_KEY_SECRET }];
       o.aiReview = { enabled: false };
-    })).toThrow(/ZFORGE_APP_PRIVATE_KEY/);
+    })).toThrow(/ZFORGE_GITHUB_APP_KEY/);
   });
 });

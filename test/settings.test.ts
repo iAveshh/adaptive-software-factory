@@ -547,10 +547,10 @@ describe('zforge settings', () => {
       stubGh(good());
       const cfg = { ...config(), network: { mode: 'report' }, github: { app: { slug: 'zforge-o', clientId: 'Iv23liAbCdEf', botId: 1 } } };
       const r = await run(cfg, '--remote', '--repo', 'o/r');
-      expect(r.out).toContain('missing: secret ZFORGE_APP_PRIVATE_KEY  ->  zforge identity --key-file <file.pem> --client-id Iv23liAbCdEf');
+      expect(r.out).toContain('missing: secret ZFORGE_GITHUB_APP_KEY  ->  zforge identity --key-file <file.pem> --client-id Iv23liAbCdEf');
       expect(r.rc, r.out).toBe(0);
-      expect((await run(cfg)).out).toContain('secret ZFORGE_APP_PRIVATE_KEY  ->  zforge identity');
-      expect((await run({ ...cfg, github: { app: { ...cfg.github.app, enabled: false } } })).out).not.toContain('ZFORGE_APP_PRIVATE_KEY');
+      expect((await run(cfg)).out).toContain('secret ZFORGE_GITHUB_APP_KEY  ->  zforge identity');
+      expect((await run({ ...cfg, github: { app: { ...cfg.github.app, enabled: false } } })).out).not.toContain('ZFORGE_GITHUB_APP_KEY');
     });
 
     it('marks everything ok, only reads, never shows a value and exits 0', async () => {

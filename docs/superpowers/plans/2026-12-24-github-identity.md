@@ -14,7 +14,7 @@
 
 ## Global constraints
 
-- Secret name: `ZFORGE_APP_PRIVATE_KEY`. Voice token variable: `ZFORGE_VOICE_TOKEN`. Default App name: `zforge-<owner>`, at most 34 characters.
+- Secret name: `ZFORGE_GITHUB_APP_KEY`. Voice token variable: `ZFORGE_GITHUB_VOICE_TOKEN`. Default App name: `zforge-<owner>`, at most 34 characters.
 - App rights: `pull_requests: write`, `issues: write`, `contents: read`. No webhook, `public: false`.
 - The key is never written to disk, printed, or put on a command line.
 - `github.app` needs `network.mode` `report` or `enforce`.
@@ -39,9 +39,9 @@
 
 **Files:** `src/config/schema.ts`, `src/settings/catalog.ts`, `docs/settings.md` (generated, see how `test/settings.test.ts` checks it), `test/config.test.ts`.
 
-**Produces:** `config.github?.app?: { enabled: boolean; slug: string; clientId: string; botId: number }`, `APP_KEY_SECRET = 'ZFORGE_APP_PRIVATE_KEY'`, `appLogin(config): string | undefined` (`<slug>[bot]`).
+**Produces:** `config.github?.app?: { enabled: boolean; slug: string; clientId: string; botId: number }`, `APP_KEY_SECRET = 'ZFORGE_GITHUB_APP_KEY'`, `appLogin(config): string | undefined` (`<slug>[bot]`).
 
-- [ ] Failing tests: a full entry parses and `enabled` defaults to true; slug must match `^[a-z0-9](?:[a-z0-9-]{0,33})$`, clientId `^[A-Za-z0-9._]{5,64}$`, botId a positive safe integer; an unknown key is refused; with `enabled: true` and `network.mode` absent or `off` the error names both ways out (`zforge settings set network.mode report`, or remove `github.app`); `enabled: false` needs no network mode; `deploy.secrets` may not hold `ZFORGE_APP_PRIVATE_KEY`; a config without `github` parses to the same object as before.
+- [ ] Failing tests: a full entry parses and `enabled` defaults to true; slug must match `^[a-z0-9](?:[a-z0-9-]{0,33})$`, clientId `^[A-Za-z0-9._]{5,64}$`, botId a positive safe integer; an unknown key is refused; with `enabled: true` and `network.mode` absent or `off` the error names both ways out (`zforge settings set network.mode report`, or remove `github.app`); `enabled: false` needs no network mode; `deploy.secrets` may not hold `ZFORGE_GITHUB_APP_KEY`; a config without `github` parses to the same object as before.
 - [ ] Run them, see them fail; build; see them pass. Catalog entries for the four settings, group as the neighbours. Commit.
 
 ### A2: the registration with GitHub
@@ -83,7 +83,7 @@ export async function identity(argv: string[], cwd: string, run: FullRunner, dep
 
 Steps of the command, in this order: options; project and admin right (as `setup` checks it); `network.mode` on, else stop before anything is made and say the command that switches it on; stop when `github.app` is there already, unless `--key-file` is given; register, or read the key file; store the secret; print the install address and wait until `installedOn` (every 5 s, at most 15 minutes); read the bot's id with `gh api users/<slug>[bot]`; `changeSettings` with the four names; print the settings page and the logo's address (`docs/images/zforge-logo.png` at the release's tag) as the last step for the person.
 
-The secret goes to `gh secret set ZFORGE_APP_PRIVATE_KEY --repo <repo>` on standard input. `FullRunner` has no input today: add an optional fourth argument `input?: string` to it, and keep it out of any error text.
+The secret goes to `gh secret set ZFORGE_GITHUB_APP_KEY --repo <repo>` on standard input. `FullRunner` has no input today: add an optional fourth argument `input?: string` to it, and keep it out of any error text.
 
 - [ ] Failing tests: the order above, seen in the calls; the pem is in the input of one call and in no argument, output or error, also when `gh` fails; network off, no admin right, an App already there: nothing is registered; `--key-file` with a file that is no RSA private key is refused before any call, and `--key-file` and `--client-id` need each other; the slug written is GitHub's, not the name asked for; no installation after the wait: exit 1, says that the key is stored and how to go on, opens no pull request; Ctrl+C on the page: exit 130 and "nothing was changed"; `zforge --help` lists the command.
 - [ ] Build, pass, commit.

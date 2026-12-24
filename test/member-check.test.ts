@@ -538,24 +538,24 @@ describe('zforge check: the App of github.app', () => {
     const yaml = healthy['zforge.yaml']!;
     return { 'zforge.yaml': `${yaml}\n${/^network:/m.test(yaml) ? '' : 'network:\n  mode: report\n  deps: [registry.npmjs.org]\n'}${APP}${more}` };
   };
-  const stored: [RegExp, unknown] = [/^actions\/secrets/, [{ total_count: 2, secrets: [{ name: 'ANTHROPIC_API_KEY' }, { name: 'ZFORGE_APP_PRIVATE_KEY' }] }]];
+  const stored: [RegExp, unknown] = [/^actions\/secrets/, [{ total_count: 2, secrets: [{ name: 'ANTHROPIC_API_KEY' }, { name: 'ZFORGE_GITHUB_APP_KEY' }] }]];
   const bot: [RegExp, unknown] = [/^users\/zforge-o\[bot\]$/, { id: 4242, type: 'Bot' }];
   const ADMIN: [RegExp, unknown] = [/^$/, { default_branch: 'main', owner: { type: 'User' }, permissions: { admin: true } }];
-  const aboutApp = (lines: CheckLine[]): CheckLine[] => lines.filter((l) => /ZFORGE_APP|zforge-o/.test(l.what));
+  const aboutApp = (lines: CheckLine[]): CheckLine[] => lines.filter((l) => /ZFORGE_GITHUB_APP|zforge-o/.test(l.what));
   const fix = 'zforge identity --key-file <file.pem> --client-id Iv23liAbCdEf';
 
   it('with the secret and the same bot id, both are ok', async () => {
     const lines = await check(hub(withApp(), [stored, bot]));
     expect(lines.filter((l) => l.group === 'Settings')).toEqual([{ group: 'Settings', mark: 'ok', what: 'zforge.yaml is valid' }]);
     expect(aboutApp(lines)).toEqual([
-      { group: 'GitHub', mark: 'ok', what: 'secret ZFORGE_APP_PRIVATE_KEY' },
+      { group: 'GitHub', mark: 'ok', what: 'secret ZFORGE_GITHUB_APP_KEY' },
       { group: 'GitHub', mark: 'ok', what: 'the App posts as zforge-o[bot] (user 4242)' },
     ]);
   });
 
   it('a missing secret is a line with the way out, also for an admin, and stops no run', async () => {
     const lines = await check(hub(withApp(), [ADMIN, bot]));
-    expect(notOk(aboutApp(lines))).toEqual([{ group: 'GitHub', mark: 'missing', what: 'secret ZFORGE_APP_PRIVATE_KEY', fix }]);
+    expect(notOk(aboutApp(lines))).toEqual([{ group: 'GitHub', mark: 'missing', what: 'secret ZFORGE_GITHUB_APP_KEY', fix }]);
     expect(exitCode(aboutApp(lines))).toBe(0);
   });
 

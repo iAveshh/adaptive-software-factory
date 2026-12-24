@@ -46,7 +46,7 @@ The description of a pull request opens with a small logo and **zforge**. Every 
 A person runs `zforge identity` in the project, signed in with `gh`:
 
 1. It opens a local page with one button. GitHub shows the prepared form: name `zforge-<owner>` (they may change it, for example to `zforge` if it is free), private to that account, no webhook, and these repository rights: pull requests write, issues write, contents read.
-2. The person presses "Create". The command receives the App's key and stores it as the repository secret `ZFORGE_APP_PRIVATE_KEY` through `gh secret set`, from memory to standard input. It never writes the key to disk and never prints it, and drops the client secret and webhook secret that come with it. The local page listens on 127.0.0.1 only and accepts one answer, with the random `state` it sent.
+2. The person presses "Create". The command receives the App's key and stores it as the repository secret `ZFORGE_GITHUB_APP_KEY` through `gh secret set`, from memory to standard input. It never writes the key to disk and never prints it, and drops the client secret and webhook secret that come with it. The local page listens on 127.0.0.1 only and accepts one answer, with the random `state` it sent.
 3. It opens the App's install page (the person chooses the repositories) and its settings page for the logo, with the path of the PNG.
 4. It writes `github.app` to `zforge.yaml` and opens a pull request with the new workflow, as `zforge settings` does.
 
@@ -67,7 +67,7 @@ github:
 
 ### 3. In the workflow
 
-In the `run` job, after the trusted config step and before any repository code, the official action `actions/create-github-app-token` (pinned like the others) makes a token limited to this repository and the three rights. Only this step is given the key. The `deploy` job gets no key and no voice token, because the project's deploy command runs there as the trusted account. The token becomes a second token, `ZFORGE_VOICE_TOKEN`:
+In the `run` job, after the trusted config step and before any repository code, the official action `actions/create-github-app-token` (pinned like the others) makes a token limited to this repository and the three rights. Only this step is given the key. The `deploy` job gets no key and no voice token, because the project's deploy command runs there as the trusted account. The token becomes a second token, `ZFORGE_GITHUB_VOICE_TOKEN`:
 
 | Call | Token | If the voice token fails |
 |---|---|---|

@@ -27,7 +27,7 @@ describe('environments in zforge.yaml', () => {
     for (const n of ['ticket', 'state', 'change', 'config']) expect(messages(parse({ resources: { [n]: { local: { pack: 'container@1' } } } })).join()).toContain('reserved');
   });
   it('refuses resource and need names whose first - segment is reserved (forwardedEnv drops ZFORGE_TICKET_*)', () => {
-    for (const n of ['ticket-db', 'status-api', 'env-x', 'app', 'app-db']) {
+    for (const n of ['ticket-db', 'status-api', 'env-x', 'github', 'github-db']) {
       expect(messages(parse({ resources: { [n]: { local: { pack: 'container@1' } } } })).join(), n).toContain('reserved');
       expect(messages(parse({ profile: 'p', profileSha256: 'a'.repeat(64), needs: { [n]: { type: 'postgres' } } })).join(), n).toContain('reserved');
     }
@@ -41,6 +41,9 @@ describe('environments in zforge.yaml', () => {
   });
   it('envVarName upper-cases and turns - into _', () => {
     expect(envVarName('worker-vm', 'host')).toBe('ZFORGE_WORKER_VM_HOST');
+  });
+  it('a resource called app is allowed: zforge has no ZFORGE_APP_* variable', () => {
+    expect(messages(parse({ resources: { app: { local: { pack: 'container@1' } } } }))).toEqual([]);
   });
   it('every ZFORGE_<A>_<B> variable zforge itself uses starts with a reserved name', () => {
     const src = execFileSync('grep', ['-rhoE', 'ZFORGE_[A-Z0-9]+_[A-Z0-9_]+', 'src', '--include=*.ts', '--include=*.tsx', '--exclude-dir=env'], { encoding: 'utf8' });

@@ -25,7 +25,7 @@ export const JIRA_SECRET = 'JIRA_API_TOKEN';
 /** The repository secret that holds zforge's Jira e-mail when jira.email is not set (a public repository keeps it out of zforge.yaml). */
 export const JIRA_EMAIL_SECRET = 'JIRA_EMAIL';
 /** The repository secret that holds the private key of the project's own GitHub App (github.app). */
-export const APP_KEY_SECRET = 'ZFORGE_APP_PRIVATE_KEY';
+export const APP_KEY_SECRET = 'ZFORGE_GITHUB_APP_KEY';
 /** The Jira issue link type whose inward links block a ticket, when jira.blocksLinkType is not set. */
 export const JIRA_BLOCKS_DEFAULT = 'Blocks';
 

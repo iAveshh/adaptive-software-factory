@@ -252,7 +252,7 @@ The command asks for the value; never put it on the command line. You only need 
 | `COPILOT_GITHUB_TOKEN` | `auth: copilot-licence` | `gh secret set COPILOT_GITHUB_TOKEN --repo <owner>/<repo>` |
 | `JIRA_API_TOKEN` | `jira.tickets: true` | `gh secret set JIRA_API_TOKEN --repo <owner>/<repo>` |
 | `JIRA_EMAIL` | `jira.tickets: true` without `jira.email` | `gh secret set JIRA_EMAIL --repo <owner>/<repo>` |
-| `ZFORGE_APP_PRIVATE_KEY` | `github.app` is set and not `enabled: false` (optional: without it zforge posts as `github-actions`) | `zforge identity` |
+| `ZFORGE_GITHUB_APP_KEY` | `github.app` is set and not `enabled: false` (optional: without it zforge posts as `github-actions`) | `zforge identity` |
 | the name in `agents[].secret` | `auth: openai-compatible` | `gh secret set <NAME> --repo <owner>/<repo>` |
 | each name in `deploy.secrets` | your deploy command needs it | `gh secret set <NAME> --env <environment> --repo <owner>/<repo>` |
 
