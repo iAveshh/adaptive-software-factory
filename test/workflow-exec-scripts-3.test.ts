@@ -207,7 +207,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
   // A person's own push of a protected path while an agent runs must not throw the run away; the agent's does.
   const Z = '0'.repeat(40);
   const EVIL = `git switch -q -c evil; ${WF}; git push -q origin evil`;
-  const ACTIVITY = (login: string, type: string): string => `printf '[{"before":"${Z}","after":"%s","timestamp":"%s","actor":{"login":"${login}","type":"${type}"}}]' "$(git rev-parse HEAD)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$LOG.activity"`;
+  const ACTIVITY = (login: string, type: string): string => `printf '[{"before":"${Z}","after":"%s","timestamp":"%s","activity_type":"push","actor":{"login":"${login}","type":"${type}"}}]' "$(git rev-parse HEAD)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$LOG.activity"`;
   const comments = (s: ReturnType<typeof scenario>): string[] => logOf(s).split('\n').filter((l) => / gh (pr|issue) comment /.test(l));
 
   it('(F1-viii) a branch with protected changes that only a person pushed is a notice, and the run goes on', () => {
@@ -239,13 +239,20 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     const fn = /^person_pushed\(\) \{\n[\s\S]*?\n\}\n/m.exec(PRELUDE_CORE)![0];
     const dir = mkdtempSync(join(root, 'pushed-'));
     const [A, B, C] = ['a', 'b', 'c'].map((x) => x.repeat(40)) as [string, string, string];
-    const e = (before: string, after: string, type = 'User', timestamp = '2026-02-02T00:00:00Z', login = 'amy') => ({ before, after, timestamp, actor: { login, type } });
+    const e = (before: string, after: string, type = 'User', timestamp = '2026-02-02T00:00:00Z', login = 'amy', activity_type = 'push') => ({ before, after, timestamp, activity_type, actor: { login, type } });
     const OLD = '2026-01-01T00:00:00Z';
     const run = (activity: unknown, old = A, sha = C, env: NodeJS.ProcessEnv = {}): number | null => {
       writeFileSync(join(dir, 'a.json'), JSON.stringify(activity));
       return spawnSync('bash', ['-c', `set -uo pipefail\ngh() { cat "${dir}/a.json"; }\nGITHUB_REPOSITORY=o/r RUN_SINCE=2026-02-01T00:00:00Z\n${fn}person_pushed refs/heads/x "${old}" "${sha}"`], { encoding: 'utf8', env: { ...process.env, ZFORGE_CREDENTIAL_ENV: '', ...env } }).status;
     };
     expect(run([e(B, C), e(A, B)])).toBe(0);
+    const kind = (activity_type: string, before = A, after = C) => ({ ...e(before, after), activity_type });
+    expect(run([kind('force_push')])).toBe(0);
+    expect(run([kind('branch_creation', Z)], '')).toBe(0);
+    // A person's merge can carry the agent's commits.
+    expect(run([kind('pr_merge')])).toBe(1);
+    expect(run([kind('merge_queue_merge')])).toBe(1);
+    expect(run([e(B, C), kind('pr_merge', A, B)])).toBe(1);
     expect(run([e(Z, C)], '')).toBe(0);
     // The bot's push from before the run does not count.
     expect(run([e(A, C), e(Z, A, 'Bot', OLD)])).toBe(0);
@@ -261,6 +268,8 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     expect(run(Array.from({ length: 100 }, () => e(A, C)))).toBe(1);
     expect(run({ message: 'Not Found' })).toBe(1);
     expect(run([e(A, C)], A, C, { ZFORGE_CREDENTIAL_ENV: 'COPILOT_GITHUB_TOKEN' })).toBe(1);
+    // openai-compatible: the key may be a GitHub token in a form zforge does not know.
+    expect(run([e(A, C)], A, C, { ZFORGE_OWN_KEY: '1' })).toBe(1);
   });
   it('(F1-vii) an unreadable remote after the run fails closed with a comment', () => {
     const s = scenario('lsfail', 'fake', FROM_CLONE('git switch -q -c evil; echo x > y.txt; git add y.txt; git commit -qm e; git push -q origin evil') + '; touch "$LOG.fail"; cat "$FIXTURE"',
@@ -271,7 +280,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     expect(s.run('run')).not.toBe(0);
     // The rewind cannot read the remote either: one comment, the durable revocation, with the reason and the way on.
     expect(comments(s)).toHaveLength(1);
-    expect(logOf(s)).toMatch(/Zforge stopped: could not read the remote refs after the run.*Review the branch and approve again\. Comment \/zforge to try the stage again\./);
+    expect(logOf(s)).toMatch(/Zforge stopped: could not read the remote refs after the run.*Review the branch and approve again\. After that, comment \/zforge to try the stage again\./);
   });
   it('(F1-iv) a non-zforge branch that gains a workflow is reported, never rewritten', () => {
     const s = scenario('release', 'fake', FROM_CLONE(`git switch -q release; ${WF}; git push -q origin release`) + '; cat "$FIXTURE"',

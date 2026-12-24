@@ -2344,16 +2344,17 @@ in_history() {
 }
 # 0 when only people pushed to branch $1 since the run began and one of those pushes led to $3 ($2: the tip before, empty
 # for a new branch); sets PUSHED_BY. GitHub's activity log says who pushed. Anything unclear is 1 (the ref is reported).
+# Only pushes and new branches count: a person's merge can carry the agent's commits.
 # The agent can push only with the job's token, as github-actions[bot]. A sign-in that hands it a person's GitHub token
-# (copilot-licence, or any secret that is one) gets no relief.
+# (copilot-licence, or any secret that is one) gets no relief, and neither does openai-compatible (ZFORGE_OWN_KEY).
 person_pushed() {
   local json v=""
   PUSHED_BY=""
-  [ -n "\${RUN_SINCE:-}" ] && [ "\${ZFORGE_CREDENTIAL_ENV:-}" != COPILOT_GITHUB_TOKEN ] || return 1
+  [ -n "\${RUN_SINCE:-}" ] && [ "\${ZFORGE_CREDENTIAL_ENV:-}" != COPILOT_GITHUB_TOKEN ] && [ -z "\${ZFORGE_OWN_KEY:-}" ] || return 1
   [ -z "\${ZFORGE_CREDENTIAL_ENV:-}" ] || v="\${!ZFORGE_CREDENTIAL_ENV:-}"
   case "$v" in ghp_* | gho_* | ghu_* | ghs_* | github_pat_*) return 1 ;; esac
   json="$(gh api -X GET "repos/$GITHUB_REPOSITORY/activity" -f "ref=$1" -F per_page=100 < /dev/null 2> /dev/null)" || return 1
-  PUSHED_BY="$(printf '%s' "$json" | node -e 'const [since,old,sha]=process.argv.slice(1);const a=JSON.parse(require("fs").readFileSync(0,"utf8"));const w=a.filter((e)=>!(e.timestamp<since));const full=a.length>=100&&!(a[a.length-1].timestamp<since);const ok=!full&&w.some((e)=>e.after===sha)&&w.some((e)=>e.before===old)&&w.every((e,i)=>(i===w.length-1||e.before===w[i+1].after)&&e.actor&&e.actor.type==="User"&&/^[A-Za-z0-9_-]+$/.test(e.actor.login));if(!ok)process.exit(1);process.stdout.write([...new Set(w.map((e)=>e.actor.login))].join(", "))' \\
+  PUSHED_BY="$(printf '%s' "$json" | node -e 'const [since,old,sha]=process.argv.slice(1);const a=JSON.parse(require("fs").readFileSync(0,"utf8"));const w=a.filter((e)=>!(e.timestamp<since));const full=a.length>=100&&!(a[a.length-1].timestamp<since);const ok=!full&&w.some((e)=>e.after===sha)&&w.some((e)=>e.before===old)&&w.every((e,i)=>(i===w.length-1||e.before===w[i+1].after)&&["push","force_push","branch_creation"].includes(e.activity_type)&&e.actor&&e.actor.type==="User"&&/^[A-Za-z0-9_-]+$/.test(e.actor.login));if(!ok)process.exit(1);process.stdout.write([...new Set(w.map((e)=>e.actor.login))].join(", "))' \\
     "$RUN_SINCE" "\${2:-0000000000000000000000000000000000000000}" "$3" 2> /dev/null)" || return 1
 }
 # REPORT-ONLY for every ref except the run's own zforge/<id> branch: this workflow never deletes or rewrites any
@@ -2556,14 +2557,17 @@ try_again() {
 rewind_unpersisted() {
   [ -n "$REWIND_PENDING" ] || return 0
   REWIND_PENDING=""
-  local why="\${STOP_WHY:-$1}"
+  local why="\${STOP_WHY:-$1}" again
   STOP_WHY=""
   echo "::error::$1; rewinding zforge/$ID to its pre-run state"
   if rewind; then
     comment "Zforge stopped: $why. The branch was rewound to its state before this run. Dropped commits: \${REWIND_DROPPED:-none} (restore by hand any that were human work).$(try_again)"
   else
     echo "::error::REWIND FAILED"
-    revoke_comment "$why, and the automatic rewind FAILED (nothing was forced). Treat the branch as untrusted and review it manually" "$(try_again)"
+    # Look at the branch first: nobody should simply try again.
+    again="$(try_again)"
+    again="\${again# }"
+    revoke_comment "$why, and the automatic rewind FAILED (nothing was forced). Treat the branch as untrusted and review it manually" "\${again:+ After that, \${again,}}"
   fi
 }
 # Persist lost a lease race against a concurrent push (possibly a human's): never force over it. Fail closed on

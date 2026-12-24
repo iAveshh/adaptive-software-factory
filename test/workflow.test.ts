@@ -218,7 +218,7 @@ describe('sign-in (agents[0] through adapter.ciAuth)', () => {
     },
     {
       name: 'copilot / openai-compatible', agent: { harness: 'copilot', auth: 'openai-compatible', model: 'gpt-x', baseUrl: 'https://llm.example.com/v1', secret: 'LLM_API_KEY' },
-      env: { COPILOT_PROVIDER_BASE_URL: 'https://llm.example.com/v1', COPILOT_PROVIDER_API_KEY: S('LLM_API_KEY'), COPILOT_MODEL: 'gpt-x', COPILOT_AUTO_UPDATE: 'false' },
+      env: { COPILOT_PROVIDER_BASE_URL: 'https://llm.example.com/v1', COPILOT_PROVIDER_API_KEY: S('LLM_API_KEY'), COPILOT_MODEL: 'gpt-x', COPILOT_AUTO_UPDATE: 'false', ZFORGE_OWN_KEY: '1' },
       secret: 'LLM_API_KEY', perms: {},
     },
   ];
@@ -1521,9 +1521,9 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (merge line, fifth review: remote_check compares the protected files with git diff): with the prelude's
     // sha256 masked, the six renders without the line are byte for byte d4cef26's.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'f97b8b31188a354c4ad2aba18f9d25fa8440c546839ff6ffe0482184615f439d'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '3a273c734198882d5bebc8ce262d501a4e44aa18cacbf7951dc2755bac4df096'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '5bcba42514c635132573e499daeabe552a24caf28ca58df1f5ab691d3365eee0'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '0fe39b50f8b6de4f67f57c2f9816830da4416870e966ecb4c628ec30f3283599'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '471ee0080bb9eaf859ac781ebcfa26ad3a50d521e2a4aeddab468c202bb4afd9'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'c511e24dd948f62c6486d90f1c3961daf5f603b7df31f6b22c99b96cd34dfd8e'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1656,9 +1656,9 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (merge line, fifth review: remote_check compares the protected files with git diff): with the prelude's
     // sha256 masked, the six renders without the line are byte for byte d4cef26's.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '34170f334baa97c9776c4cf6d1797760634e9330a588f542d91739c66eaf8a61'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '462f407d6e57bddfa63573c5f85a405035903ac460dedc90513d737169605034'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '7806b46a9a3547bf18880e8f99a57238234738d52f49c315b39cd74fe34bccba'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'd44d4781d9460cbf9c22ed85005a40969ff584d11dac23af064e2c300375e3c0'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'b9782bac34f83b290f145e12ddf37568e8bdaa9cc991a2839a44e3ae47f4f365'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '6261f6e4d3815036e44b033ec1bdcd2257a2c4e28b35f19e16d5d608eb3dcede'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
