@@ -88,7 +88,7 @@ describe('zforge setup: the documents', () => {
     ['a link', '[a](no-such.md)'],
     ['a reference link', '[r]: no-such.md'],
     ['the src of a picture', '<img src="docs/no-such.svg" alt="">'],
-    ['the srcset of a picture', '<picture><source srcset="docs/images/architecture-dark.svg 1x, docs/no-such.svg 2x"></picture>'],
+    ['the srcset of a picture', '<picture><source srcset="docs/images/architecture-light.svg 1x, docs/no-such.svg 2x"></picture>'],
     ['an href', '<a href="no-such.md">a</a>'],
   ])('a broken page address is seen: %s', (_, text) => {
     expect(() => page('README.md', text)).toThrow(/no-such/);

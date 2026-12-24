@@ -2,7 +2,7 @@
 
 This page shows who does what from ticket to merge, and what zforge protects on the way.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="images/architecture-dark.svg"><img src="images/architecture-light.svg" alt="The zforge command changes zforge.yaml in your repository through a pull request. A ticket moves between three lanes. You write it, approve the spec and plan, and merge. AI agents write the spec, plan and code, verify it and review it. zforge, which is plain code, picks each step, runs your tests, guards its files, records everything and deploys only verified code." width="100%"></picture>
+<img src="images/architecture-light.svg" alt="The zforge command changes zforge.yaml in your repository through a pull request. A ticket moves between three lanes. You write it, approve the spec and plan, and merge. AI agents write the spec, plan and code, verify it and review it. zforge, which is plain code, picks each step, runs your tests, guards its files, records everything and deploys only verified code." width="100%">
 
 Dashed circles are steps that not every ticket has. A low-risk change also skips the plan approval.
 

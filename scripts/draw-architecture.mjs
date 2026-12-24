@@ -1,4 +1,5 @@
-// Draws the architecture picture: docs/images/architecture-light.svg and architecture-dark.svg.
+// Draws the architecture picture: docs/images/architecture-light.svg.
+// One white picture for every reader, on dark pages too: the background is part of it.
 //
 // The fonts and icons are not dependencies of this repository. Install them for one run,
 // from the repository root (package.json stays as it is):
@@ -43,7 +44,6 @@ const fonts = { r: poppins(400), b: poppins(500), h: poppins(600), m: poppins(60
 
 const THEMES = {
   light: { bg: '#ffffff', ink: '#1c1c1d', mute: '#6b6b6d', line: '#e6e7e8', front: '#f8f8f8', you: '#ffffff', youInk: '#1c1c1d', youMute: '#6b6b6d', hot: '#fe5000', tint: '#fff7f3', second: '#004e42', ai: '#fcfcfc', node: '#ffffff', edge: '#c7c7c7', zf: '#f8f8f8', chip: '#ffffff', icon: '#404041' },
-  dark: { bg: '#0d1117', ink: '#e6e7e8', mute: '#a3a5a8', line: '#2b2f35', front: '#161a20', you: '#0d1117', youInk: '#e6e7e8', youMute: '#a3a5a8', hot: '#f58220', tint: '#241a14', second: '#6dcdb8', ai: '#11151b', node: '#1a1f26', edge: '#454a51', zf: '#161a20', chip: '#1f242b', icon: '#d2d4d6' },
 };
 
 const W = 1000;
