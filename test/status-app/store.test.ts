@@ -500,6 +500,140 @@ describe('store', () => {
   });
 });
 
+describe('a renamed repository', () => {
+  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(T0); });
+  afterEach(() => vi.useRealTimers());
+
+  /** GitHub after a rename: every read by an earlier name is redirected, and heads and links carry the name now. */
+  function world(first: unknown = 'o/new') {
+    const st = { fullName: first, paths: [] as string[], open: [15, 16], closed: [9], head: 'o/new' };
+    const changeReads: string[] = [];
+    const closedReads: string[] = [];
+    const progress: Record<string, ProgressRecord[]> = {};
+    const progressReads: string[] = [];
+    const client: ReadClient = {
+      async get<T>(path: string) {
+        st.paths.push(path);
+        const data = path === '/user' ? { login: 'me' }
+          : /^\/repos\/[^/]+\/[^/]+$/.test(path) ? { default_branch: 'main', full_name: st.fullName }
+          : path.includes('/branches/') ? { commit: { sha: 'a' } } : {};
+        return { status: 200 as const, data: data as T, changed: true };
+      },
+      async getAll<T>(path: string) {
+        st.paths.push(path);
+        return st.open.map((n) => ({ number: n, head: { ref: `zforge/issue-${n}`, repo: { full_name: st.head } }, updated_at: 'u' })) as unknown as T[];
+      },
+      rateLimited: () => null,
+    };
+    const s = createStore({
+      client,
+      repo: 'o/old',
+      deps: {
+        readConfig: async () => cfg,
+        readChange: async (_c, r, p) => {
+          changeReads.push(`${r}#${p.number}`);
+          const view = { pr: p.number, id: `issue-${p.number}`, status: 'agent', url: `https://github.com/${st.head}/pull/${p.number}`, timeline: [], current: { kind: 'waiting-local', since: null } } as unknown as ChangeView;
+          return { view, reviewText: null };
+        },
+        readClosed: async (_c, r) => {
+          closedReads.push(r);
+          // As the real read: only pull requests whose head is in the repository asked for.
+          const mine = r.toLowerCase() === st.head.toLowerCase();
+          return {
+            changes: mine ? st.closed.map((pr) => ({ pr, title: `m${pr}`, url: '', owner: 'me', failedRun: false, stageMs: {}, mergedAt: new Date(T0 - 3600_000).toISOString(), ticketAt: new Date(T0 - 7200_000).toISOString(), costUsd: 1, waits: [], agentRuns: [] })) : [],
+            leftOut: 0,
+          };
+        },
+        readProgress: (r) => (progressReads.push(r), progress[r.toLowerCase()] ?? []),
+      },
+    });
+    return { s, st, changeReads, closedReads, progress, progressReads };
+  }
+
+  it('started under the old name: open and merged changes show, and every read and the snapshot use the new name', async () => {
+    const { s, st, changeReads, closedReads } = world();
+    const r = await s.poll(null);
+    expect(r.changed.map((c) => c.pr)).toEqual([15, 16]);
+    expect(r.merged?.map((m) => m.pr)).toEqual([9]);
+    expect(s.snapshot()).toMatchObject({ repo: 'o/new', error: null });
+    expect(st.paths.filter((p) => p.startsWith('/repos/o/old'))).toEqual(['/repos/o/old']);
+    expect(changeReads).toEqual(['o/new#15', 'o/new#16']);
+    expect(closedReads).toEqual(['o/new']);
+    s.stop();
+  });
+
+  it('follows a rename between two reads once the closed changes are due, keeping each change once', async () => {
+    const { s, st, changeReads, closedReads } = world('o/old');
+    st.head = 'o/old';
+    const a = await s.poll(null);
+    s.stop();
+    expect(s.snapshot()).toMatchObject({ repo: 'o/old' });
+    st.fullName = st.head = 'o/new';
+    vi.setSystemTime(T0 + 10 * 60_000);
+    await s.refresh();
+    const b = await s.poll(a.cursor);
+    expect(s.snapshot()).toMatchObject({ repo: 'o/new', error: null });
+    expect(s.snapshot()!.open.map((c) => c.pr)).toEqual([15, 16]);
+    expect(b.removed).toEqual([]);
+    // Read again under the new name, so their links carry it.
+    expect(changeReads.slice(2)).toEqual(['o/new#15', 'o/new#16']);
+    expect(b.changed.map((c) => c.url)).toEqual(['https://github.com/o/new/pull/15', 'https://github.com/o/new/pull/16']);
+    expect(closedReads).toEqual(['o/old', 'o/new']);
+    expect(b.health).toBeDefined();
+    s.stop();
+  });
+
+  it('a rename seen before the closed changes are due by time removes no change', async () => {
+    const { s, st } = world('o/old');
+    st.head = 'o/old';
+    const a = await s.poll(null);
+    s.stop();
+    st.fullName = st.head = 'o/new';
+    await s.refresh();
+    const b = await s.poll(a.cursor);
+    expect(b.removed).toEqual([]);
+    expect(s.snapshot()).toMatchObject({ repo: 'o/new' });
+    expect(s.snapshot()!.open.map((c) => c.pr)).toEqual([15, 16]);
+    s.stop();
+  });
+
+  it('a failed re-read of the repository is reported as at the first load, and the changes read stay', async () => {
+    const { s, st } = world();
+    await s.refresh();
+    Object.defineProperty(st, 'fullName', { get: () => { throw new GithubReadError(404, 'x'); } });
+    vi.setSystemTime(T0 + 10 * 60_000);
+    const snap = await s.refresh();
+    expect(snap.error).toBe('Cannot read o/new: check the token has read access (HTTP 404)');
+    expect(snap.open.map((c) => c.pr)).toEqual([15, 16]);
+  });
+
+  it('finds progress under the old name and the new one, the newest record of a change only', async () => {
+    const { s, progress } = world();
+    progress['o/old'] = [rec({ change: 'issue-15', latestLine: 'old name' }), rec({ change: 'issue-16', latestLine: 'stale', updatedAt: '2026-12-14T11:58:30Z' })];
+    progress['o/new'] = [rec({ change: 'issue-16', latestLine: 'newer' })];
+    const r = await s.poll(null);
+    expect(r.lines).toEqual({ 15: 'old name', 16: 'newer' });
+    s.stop();
+  });
+
+  it('reads the progress of a name that differs only in case once', async () => {
+    const { s, st, progressReads } = world('O/Old');
+    st.head = 'o/old';
+    await s.refresh();
+    expect(progressReads).toEqual(['O/Old']);
+    expect(s.snapshot()).toMatchObject({ repo: 'O/Old' });
+  });
+
+  it.each([undefined, null, 7, '', 'new', 'o/new/x', 'o/..', 'o/new?x=1'])('keeps the given name when full_name is %j', async (fullName) => {
+    const { s, st } = world(null);
+    st.fullName = fullName;
+    st.head = 'o/old';
+    const snap = await s.refresh();
+    expect(snap).toMatchObject({ repo: 'o/old', error: null });
+    expect(snap.open.map((c) => c.pr)).toEqual([15, 16]);
+  });
+});
+
 const rec = (o: Partial<ProgressRecord>): ProgressRecord => ({
   v: 1, change: 'issue-15', stage: 'build', startedAt: '2026-12-14T11:58:00Z', updatedAt: '2026-12-14T11:59:00Z', pid: 1, state: 'running', latestLine: null, ...o,
 });
