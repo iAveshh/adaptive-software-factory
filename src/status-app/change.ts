@@ -1,4 +1,5 @@
 import { isJiraChange } from '../change-id.js';
+import { REVIEW_RUN_JOB_MINUTES } from '../ci/timeouts.js';
 import { parseCost, type CostRecord } from '../evidence/cost.js';
 import { nothingReported, summarize, totalOf, type Spend } from '../evidence/spend.js';
 import { ConfigError, parseConfig } from '../config/load.js';
@@ -17,6 +18,7 @@ import {
   type RestReview,
   WORKFLOW_BOT,
 } from '../github/client.js';
+import { parseCommand } from '../github/command.js';
 import type { UsageLimit } from '../harness/types.js';
 import { fingerprint, type Finding, type Severity } from '../review/findings.js';
 import type { ReviewLevel } from '../review/level.js';
@@ -270,40 +272,70 @@ export interface Stop {
 }
 
 const LIMIT_COMMENT = /^<!-- zforge:usage-limit \d+ -->/;
-/** The workflow's own comment for a failed run (src/ci/script.ts). */
-const RUN_FAILED = 'Zforge run failed at stage';
-const ZFORGE_COMMAND = /^\/zforge\b/;
+/** The hidden marker lines some of the workflow's comments start with. */
+const MARKER_LINES = /^(?:<!-- zforge:[^\n]*-->\r?\n)+/;
+/** How the workflow's comments start when a run ended without success and a person has to act (src/ci, src/git, src/github). */
+const RUN_FAILED = [
+  'Zforge run failed',
+  'Zforge stopped',
+  'Zforge iteration cap reached',
+  'Zforge: the run for the `/zforge',
+  'Zforge: the deploy failed',
+  'Zforge: the deploy ran',
+];
+/** The fallback text of a second stop at a usage limit, which has no marker (src/ci/script.ts). */
+const PAUSED_UNMARKED = 'Zforge paused at stage';
+/** The workflow's comments that show a run got as far as a gate, or to a merge conflict. */
+const MOVED_ON = [...Object.values(MARKERS), '<!-- zforge:conflict-help'];
 /** Who the workflow starts a run for (src/ci/workflow.ts). */
 const MAY_RUN: ReadonlySet<string> = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
+/** A command with nothing to show for it counts no longer than the longest run job, plus a little for its start. */
+const COMMAND_MS = (REVIEW_RUN_JOB_MINUTES + 10) * 60_000;
 
 /**
  * What the comments say about an open change after a run paused at a usage limit; null when something later moved it
  * on. GitHub lists a run started by a comment under the default branch, so `runs` (the branch's runs by a person,
  * newest first) never has a `/zforge` run: only the comments tell what happened to it.
  */
-export function stopOf(comments: RawComment[], runs: RawRun[], newestCommit: string | null): Stop | null {
+export function stopOf(comments: RawComment[], runs: RawRun[], newestCommit: string | null, now: number): Stop | null {
   const byTime = comments.filter((m) => !Number.isNaN(Date.parse(m.created_at))).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
   const stop = byTime.filter((m) => m.user?.login === WORKFLOW_BOT && LIMIT_COMMENT.test(m.body ?? '')).pop();
   if (stop === undefined) return null;
   const stopped = Date.parse(stop.created_at);
-  // A listed run under way, or one started since, says more than any comment.
-  if (['in_progress', 'queued', 'waiting'].includes(runs[0]?.status ?? '')) return null;
-  if (runs.some((r) => Date.parse(r.run_started_at ?? '') > stopped)) return null;
+  // A listed run under way, or one started since, says more than any comment. A skipped or cancelled one says nothing:
+  // any label, or an outsider's line comment, starts a skipped run.
+  const real = runs.filter((r) => r.conclusion !== 'skipped' && r.conclusion !== 'cancelled');
+  if (['in_progress', 'queued', 'waiting'].includes(real[0]?.status ?? '')) return null;
+  if (real.some((r) => Date.parse(r.run_started_at ?? '') > stopped)) return null;
 
-  /** The newest comment after the stop that changes what it says. */
-  let next: Omit<Stop, 'limit'> | null = null;
+  const paused: Stop = { status: 'limited', since: stop.created_at, limit: limitIn(stop.body!) };
+  /** The newest comment after the stop that changes what it says; `moved` when a run got to a gate. */
+  let next: Stop | 'moved' | null = null;
+  let commanded = false;
   for (const m of byTime) {
     if (Date.parse(m.created_at) <= stopped) continue;
     const login = m.user?.login ?? '';
-    if (login === WORKFLOW_BOT && m.body?.startsWith(RUN_FAILED)) next = { status: 'failed', since: m.created_at };
-    else if (!isBotLogin(login) && MAY_RUN.has(m.author_association ?? '') && ZFORGE_COMMAND.test(m.body ?? '')) next = { status: 'agent', since: m.created_at };
+    const body = m.body ?? '';
+    const since = m.created_at;
+    if (login === WORKFLOW_BOT) {
+      const text = body.replace(MARKER_LINES, '');
+      if (RUN_FAILED.some((start) => text.startsWith(start))) next = { status: 'failed', since, limit: null };
+      else if (text.startsWith(PAUSED_UNMARKED)) next = { status: 'limited', since, limit: { name: null, resets: null } };
+      else if (commanded && MOVED_ON.some((mark) => body.includes(mark))) next = 'moved';
+    } else if (!isBotLogin(login) && MAY_RUN.has(m.author_association ?? '') && (parseCommand(body)?.kind ?? 'unknown') !== 'unknown') {
+      commanded = true;
+      next = { status: 'agent', since, limit: null };
+    }
   }
+  if (next === 'moved') return null;
 
   // A failing run pushes its evidence before it comments, so a failure is moved on only by a commit after its comment.
   // The 2 minutes: zforge's own commits are pushed around its comments, with times from the runner's clock.
-  const from = next?.status === 'failed' ? Date.parse(next.since) : stopped;
+  const from = Date.parse(next?.since ?? stop.created_at);
   if (newestCommit !== null && Date.parse(newestCommit) > from + GRACE) return null;
-  return next === null ? { status: 'limited', since: stop.created_at, limit: limitIn(stop.body!) } : { ...next, limit: null };
+  // A run that was cancelled or timed out, or ended with no commit and no comment: a person has to act again.
+  if (next?.status === 'agent' && now - from > COMMAND_MS) return paused;
+  return next ?? paused;
 }
 
 const VERDICT = /^(APPROVE|CONCERNS|BLOCK\w*|REJECT\w*)/i;
@@ -407,7 +439,8 @@ export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSum
   const run = personRuns[0];
   const newestCommit = commits.length > 0 ? commits[commits.length - 1].at : null;
   const closed = pr.state === 'closed' || pr.merged_at !== null;
-  const stop = closed ? null : stopOf(comments, personRuns, newestCommit);
+  // Nothing is left to stop once the facts say done.
+  const stop = closed || stage === 'done' ? null : stopOf(comments, personRuns, newestCommit, now);
   if (closed) {
     // A closed or merged change is finished: no run can make it failed or at work.
     status = 'done';

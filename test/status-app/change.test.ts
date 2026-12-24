@@ -272,7 +272,8 @@ describe('readChange', () => {
     const stop = limitComment({ limit: { name: 'weekly', resets: null }, licence: true, stage: 'draft-spec', pr: 16, runId: '999', runUrl: 'u' });
     const bot = (body: string, min: number) => ({ id: min, body, created_at: after(min), user: { login: 'github-actions[bot]' } });
     const said = (min: number) => ({ id: min, body: '/zforge', created_at: after(min), user: { login: 'ann' }, author_association: 'OWNER' });
-    const read = (...comments: object[]) => at('81953e3', { [RUNS16]: { workflow_runs: [] }, '/issues/16/comments': comments });
+    const read = async (...comments: object[]) =>
+      readChange(fake({ '/pulls/16/commits': upTo('81953e3'), '/issues/16/events': eventsBefore(after(0)), [RUNS16]: { workflow_runs: [] }, '/issues/16/comments': comments }), REPO, open16, await config(), Date.parse(after(40)));
     const paused = await read(bot(stop, 10));
     expect(paused).toMatchObject({ status: 'limited', limit: { name: 'weekly', resets: null }, waitingSince: null, current: { kind: 'limited', since: after(10) } });
     const working = await read(bot(stop, 10), said(20));
@@ -282,6 +283,28 @@ describe('readChange', () => {
     const failed = await read(bot(stop, 10), said(20), bot('Zforge run failed at stage draft-spec (iteration 1). See u', 30));
     expect(failed).toMatchObject({ status: 'failed', current: { kind: 'failed', since: after(30) } });
     expect('limit' in failed).toBe(false);
+  });
+
+  it('after a pause, a /zforge that left nothing behind reads paused again in the end', async () => {
+    const newest = Date.parse(parseCommits(upTo('81953e3')).at(-1)!.at);
+    const after = (min: number) => new Date(newest + min * 60_000).toISOString();
+    const stop = limitComment({ limit: { name: 'weekly', resets: null }, licence: true, stage: 'draft-spec', pr: 16, runId: '999', runUrl: 'u' });
+    const comments = [
+      { id: 1, body: stop, created_at: after(10), user: { login: 'github-actions[bot]' } },
+      { id: 2, body: '/zforge', created_at: after(20), user: { login: 'ann' }, author_association: 'OWNER' },
+    ];
+    const skipped = runsWith({ conclusion: 'skipped', run_started_at: after(30), updated_at: after(31) });
+    const v = await readChange(fake({ '/pulls/16/commits': upTo('81953e3'), [RUNS16]: skipped, '/issues/16/comments': comments }), REPO, open16, await config(), Date.parse(after(200)));
+    expect(v).toMatchObject({ status: 'limited', limit: { name: 'weekly', resets: null }, current: { kind: 'limited', since: after(10) } });
+  });
+
+  it('a change that is done by the facts is not stopped by an old pause', async () => {
+    const stop = limitComment({ limit: { name: 'weekly', resets: null }, licence: true, stage: 'verify', pr: 16, runId: '999', runUrl: 'u' });
+    // Later than every commit of the recorded change.
+    const comments = [{ id: 1, body: stop, created_at: '2026-12-20T00:00:00Z', user: { login: 'github-actions[bot]' } }];
+    const v = await readChange(fake({ [RUNS16]: { workflow_runs: [] }, '/issues/16/comments': comments }), REPO, open16, await config());
+    expect(v).toMatchObject({ stage: 'done', status: 'done' });
+    expect('limit' in v).toBe(false);
   });
 
   it('a bot-triggered failed run newer than the last commit is ignored', async () => {

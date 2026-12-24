@@ -63,7 +63,7 @@ describe('stopOf', () => {
   const command = (min: number, over: Partial<RawComment> = {}) =>
     comment('/zforge', { created_at: at(min), user: { login: 'ann' }, author_association: 'MEMBER', ...over });
   const listed = (start: number, over: Partial<RawRun> = {}): RawRun => ({ ...run, run_started_at: at(start), updated_at: at(start + 5), ...over });
-  const of = (comments: RawComment[], runs: RawRun[] = [], commit: string | null = at(0)) => stopOf(comments, runs, commit);
+  const of = (comments: RawComment[], runs: RawRun[] = [], commit: string | null = at(0), now = at(15)) => stopOf(comments, runs, commit, Date.parse(now));
 
   it('the newest limit comment by the workflow is the state, since its time', () => {
     expect(of([stop(4)], [listed(0)])).toEqual({ status: 'limited', since: at(4), limit });
@@ -81,7 +81,7 @@ describe('stopOf', () => {
   it('a commit more than 2 minutes newer moved the change on', () => {
     expect(of([stop(4)], [], at(6))).toEqual({ status: 'limited', since: at(4), limit });
     expect(of([stop(4)], [], at(7))).toBeNull();
-    expect(of([stop(4), command(5)], [], at(7))).toBeNull();
+    expect(of([stop(4), command(5)], [], at(8))).toBeNull();
     expect(of([stop(4)], [], null)).not.toBeNull();
   });
   it('a later "run failed" comment by the workflow is failed, since its time', () => {
@@ -110,6 +110,69 @@ describe('stopOf', () => {
   it('of a failure and a command, the later one wins', () => {
     expect(of([stop(4), failed(9), command(12)])?.status).toBe('agent');
     expect(of([failed(12), stop(4), command(9)])?.status).toBe('failed');
+  });
+
+  const said = (body: string, min = 9, login = BOT) => comment(body, { created_at: at(min), user: { login } });
+  it('every ending the workflow comments on without success is failed', () => {
+    for (const body of [
+      'Zforge run failed at stage build (iteration 1). See u',
+      'Zforge run failed; see workflow logs.',
+      '<!-- zforge:stopped -->\nZforge run failed; see workflow logs.',
+      '<!-- zforge:stopped -->\nZforge stopped before it reached this change: a step that prepares the job failed (u).',
+      'Zforge stopped: protected files differ from the default branch. The agent was not run.',
+      '<!-- zforge:revoke-approvals -->\nZforge stopped: the branch was rewound. Approvals: removed.',
+      '<!-- zforge:update-refused a b -->\n<!-- zforge:command-handled 7 -->\nZforge stopped: zforge/x was not updated.',
+      '<!-- zforge:jira-stop unread -->\r\nZforge stopped: the Jira ticket A-1 does not let the run go on.',
+      'Zforge iteration cap reached; re-trigger to continue.',
+      '<!-- zforge:command-failed 7 -->\nZforge: the run for the `/zforge fix` (comment 7) failed (see the workflow logs).',
+      'Zforge: the deploy failed (exit 1); see zforge-evidence/x/deploy.json.',
+      'Zforge: the deploy ran (exit 0) but deploy.json could not be persisted. See the workflow logs.',
+    ]) {
+      expect(of([stop(4), said(body)]), body).toEqual({ status: 'failed', since: at(9), limit: null });
+      expect(of([stop(4), said(body, 9, 'mallory')])?.status, body).toBe('limited');
+    }
+    for (const body of [
+      'see: Zforge stopped: x',
+      '<!-- other -->\nZforge stopped: x',
+      'Zforge: deployed (see zforge-evidence/x/deploy.json).',
+      'Zforge: the verification of stage verify was not recorded: the tests failed.',
+      'Zforge: a concurrent push to zforge/x raced the evidence persist.',
+    ]) expect(of([stop(4), said(body)])?.status, body).toBe('limited');
+  });
+  it('a second pause the workflow could not mark is paused, with no name or reset', () => {
+    const body = 'Zforge paused at stage build: the usage limit was reached. See u';
+    expect(of([stop(4), command(5), said(body)])).toEqual({ status: 'limited', since: at(9), limit: { name: null, resets: null } });
+  });
+  it('a /zforge with nothing to show for it stops being the agent after the longest run job', () => {
+    expect(of([stop(4), command(9)], [], at(0), at(9 + 100))?.status).toBe('agent');
+    expect(of([stop(4), command(9)], [], at(0), at(9 + 101))).toEqual({ status: 'limited', since: at(4), limit });
+    expect(of([stop(4), failed(5), command(9)], [], at(0), at(200))).toEqual({ status: 'limited', since: at(4), limit });
+    // A failure stays a failure.
+    expect(of([stop(4), command(9), failed(12)], [], at(0), at(500))?.status).toBe('failed');
+  });
+  it('a gate or conflict comment by the workflow after the command ends the state', () => {
+    for (const mark of ['<!-- zforge:await-review -->', '<!-- zforge:await-deploy-approval -->', '<!-- zforge:await-ci abc running -->', '<!-- zforge:conflict-help a b -->']) {
+      expect(of([stop(4), command(5), said(`${mark}\ntext`)]), mark).toBeNull();
+      expect(of([stop(4), command(5), said(`${mark}\ntext`, 9, 'mallory')])?.status, mark).toBe('agent');
+      // Without a command after the pause, it says nothing about the pause.
+      expect(of([stop(4), said(`${mark}\ntext`)])?.status, mark).toBe('limited');
+      expect(of([stop(4), command(5), said(`${mark}\ntext`), command(12)])?.status, mark).toBe('agent');
+    }
+  });
+  it('only a command the workflow starts a run for counts', () => {
+    for (const body of ['/zforge', '/zforge revise more', '/zforge fix', '/zforge update']) expect(of([stop(4), command(9, { body })])?.status, body).toBe('agent');
+    for (const body of ['/zforge foo', '/zforge Fix', '/zforged']) expect(of([stop(4), command(9, { body })])?.status, body).toBe('limited');
+  });
+  it('a skipped or cancelled listed run does not hide the pause', () => {
+    for (const conclusion of ['skipped', 'cancelled']) {
+      expect(of([stop(4)], [listed(6, { conclusion })])?.status).toBe('limited');
+      expect(of([stop(4)], [listed(8, { conclusion }), listed(6, { conclusion: 'success' })])).toBeNull();
+      expect(of([stop(4)], [listed(8, { conclusion }), listed(0, { status: 'in_progress', conclusion: null })])).toBeNull();
+    }
+  });
+  it('the agent is compared with its command, not with the pause', () => {
+    expect(of([stop(10), command(20), failed(36), command(40)], [], at(35), at(45))).toEqual({ status: 'agent', since: at(40), limit: null });
+    expect(of([stop(10), command(20)], [], at(23), at(25))).toBeNull();
   });
 });
 
