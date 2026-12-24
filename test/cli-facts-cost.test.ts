@@ -794,12 +794,28 @@ describe('cost record', () => {
       expect(rec('t3', 'no-such-file.json').code).toBe(1);
       expect(existsSync(ev('t3', 'cost.json'))).toBe(false);
     });
+    it('--agent lists the run under that name, with the model of --stage', () => {
+      init('a1');
+      config('    model: claude-agent', '  level: max\n  levels:\n    max:\n      model: claude-max\n');
+      expect(record('a1', 'ai-fix', ['--agent', 'human-fix']).code).toBe(0);
+      expect(record('a1', 'ai-review', ['--agent', 'ci-fix']).code).toBe(0);
+      expect(file('a1').runs!.map((r) => [r.stage, r.model])).toEqual([['human-fix', 'claude-agent'], ['ci-fix', 'claude-max']]);
+    });
+    it('refuses --agent without --stage, or one that is no name', () => {
+      init('a2');
+      for (const argv of [['--agent', 'ci-fix'], ['--stage', 'ai-fix', '--agent', 'CI fix']]) {
+        const r = run(['cost', 'record', '--change', 'a2', '--from', OK_RUN, ...argv]);
+        expect(r.code, argv.join(' ')).not.toBe(0);
+        expect(r.err).toContain('--agent');
+      }
+      expect(existsSync(ev('a2', 'cost.json'))).toBe(false);
+    });
     it('cost show prints the spend line, and nothing without a record', () => {
       init('s1');
       const show = () => run(['cost', 'show', '--change', 's1']);
       expect(show()).toMatchObject({ code: 0, out: '' });
       expect(record('s1', 'build').code).toBe(0);
-      expect(show()).toMatchObject({ code: 0, out: 'Spend: about $0.01 by API key; 1 agent run\n' });
+      expect(show()).toMatchObject({ code: 0, out: expect.stringMatching(/^Spend: about \$0\.01 by API key; tokens not recorded; 1 agent run\n\n\| Agent \|[\s\S]*\| \*\*Total\*\* \| 1 \|.*\n$/) });
       writeFileSync(ev('s1', 'cost.json'), '{"costUsd":"@all"}');
       expect(show()).toMatchObject({ code: 0, out: 'Spend: unknown (cost.json could not be read)\n' });
     });

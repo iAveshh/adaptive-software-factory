@@ -27,17 +27,29 @@ export interface Spend {
   by: Record<Billing | 'unrecorded', number>;
   /** Runs that gave no dollar figure. */
   noFigure: number;
+  /** False for a harness that reports no costs (cost.json says `reported: false`). */
+  reported: boolean;
 }
 
 /** Stage to agent, in the order of the stages. */
 const AGENTS: readonly (readonly [string, string])[] = [
   ['draft-spec', 'Spec'], ['draft-plan', 'Plan'], ['build', 'Build'], ['verify', 'Verify'], ['ai-review', 'AI review'], ['second-look', 'Second look'],
-  ['ai-fix', 'AI review fixes'], ['ci-fix', 'CI fixes'], ['deploy', 'Deploy check'],
+  ['ai-fix', 'AI review fixes'], ['human-fix', 'Requested fixes'], ['ci-fix', 'CI fixes'], ['deploy', 'Deploy check'],
 ];
 const OTHER = 'Other';
 const EARLIER = 'Earlier runs';
 /** Less than this between the total and the runs is rounding, not a run that is missing from the list. */
 const ROUNDING = 0.001;
+/** A dollar figure above this is damage, not spend. */
+export const TOO_MUCH = 1e9;
+
+/** The record's total, or the sum of its runs when the total is clearly below it. Throws for a damaged figure. */
+export function totalOf(record: CostRecord): number {
+  const listed = (record.runs ?? []).reduce((s, r) => s + (r.costUsd ?? 0), 0);
+  // Every figure is 0 or more, so a run above the limit puts the sum above it too.
+  if (record.costUsd > TOO_MUCH || listed > TOO_MUCH) throw new Error('cost.json is damaged');
+  return listed - record.costUsd > ROUNDING ? listed : record.costUsd;
+}
 
 /** The sum of `parts` (null: unknown). A sum that leaves the safe numbers is unknown, never nonsense. */
 function figure(parts: readonly (number | null)[]): Figure {
@@ -68,9 +80,10 @@ export function summarize(record: CostRecord): Spend {
   const runs = record.runs ?? [];
   const agentOf = (stage: string): string => AGENTS.find(([s]) => s === stage)?.[1] ?? OTHER;
   const names = [...AGENTS.map(([, n]) => n), OTHER];
+  const recorded = totalOf(record);
   const rows = names.map((n) => row(n, runs.filter((r) => agentOf(r.stage) === n))).filter((r) => r.runs !== 0);
   const listed = figure(runs.map((r) => r.costUsd)).sum;
-  const earlier = record.costUsd - listed > ROUNDING ? record.costUsd - listed : 0;
+  const earlier = recorded - listed > ROUNDING ? recorded - listed : 0;
   const unknown: Figure = { sum: 0, unknown: true, none: true };
   if (earlier > 0) rows.push({ agent: EARLIER, runs: null, failed: 0, newInput: unknown, cached: unknown, output: unknown, costUsd: figure([earlier]) });
   const total = row('Total', runs);
@@ -79,7 +92,7 @@ export function summarize(record: CostRecord): Spend {
     total.costUsd = { ...figure([total.costUsd.sum, earlier]), unknown: total.costUsd.unknown, none: false };
   }
   const of = (b: Billing | undefined): number => figure(runs.filter((r) => r.billing === b).map((r) => r.costUsd)).sum;
-  return { rows, total, by: { api: of('api'), licence: of('licence'), unrecorded: of(undefined) + earlier }, noFigure: runs.filter((r) => r.costUsd === null).length };
+  return { rows, total, by: { api: of('api'), licence: of('licence'), unrecorded: of(undefined) + earlier }, noFigure: runs.filter((r) => r.costUsd === null).length, reported: record.reported !== false };
 }
 
 /** `950`, `41.2k`, `1.2M`. */
@@ -93,7 +106,7 @@ export const dollars = (n: number): string => `$${n.toFixed(2)}`;
 
 const runsText = (n: number): string => `${n} run${n === 1 ? '' : 's'}`;
 
-/** No run gave a dollar figure or a token count (Copilot). */
+/** No run gave a dollar figure or a token count. */
 export function nothingReported(s: Spend): boolean {
   const t = s.total;
   return t.costUsd.sum === 0 && t.costUsd.none && t.newInput.none && t.cached.none && t.output.none;
@@ -107,7 +120,7 @@ export function moneyText(s: Spend): string {
   if (has('api')) parts.push(`${about} ${dollars(s.by.api)} by API key`);
   if (has('licence')) {
     parts.push(parts.length === 0 && !has('unrecorded')
-      ? `worth ${about} ${dollars(s.by.licence)} at API prices, on a Claude licence (not an API charge)`
+      ? `worth ${about} ${dollars(s.by.licence)} at API prices, on a Claude licence (an estimate, not a bill)`
       : `use of a Claude licence worth ${about} ${dollars(s.by.licence)} at API prices`);
   }
   if (has('unrecorded')) parts.push(`${about} ${dollars(s.by.unrecorded)} at API prices (billing not recorded)`);
@@ -127,8 +140,16 @@ export function spendText(text: string): { line: string; table: string } {
   }
 }
 
-/** The dollar part, also where there are tokens and no dollar figure. */
-export const costText = (s: Spend): string => (s.total.costUsd.none ? 'no dollar figure' : moneyText(s));
+const noFigureText = (s: Spend): string => `${runsText(s.noFigure)} gave no figure`;
+
+/** A harness that reports costs, and nothing came: unknown, which is not "not reported". */
+const unknownText = (s: Spend): string => (s.noFigure === 0 ? 'unknown' : `unknown; ${noFigureText(s)}`);
+
+/** The dollar part, also where there is no dollar figure. */
+export function costText(s: Spend): string {
+  if (!s.total.costUsd.none) return moneyText(s);
+  return s.reported && nothingReported(s) ? unknownText(s) : 'no dollar figure';
+}
 
 /** The three token columns as one figure. */
 function allTokens(r: SpendRow): Figure {
@@ -151,14 +172,14 @@ export function rowText(r: SpendRow): string {
 /** The one line: dollars by billing, tokens and runs. */
 export function spendLine(s: Spend): string {
   const runs = s.total.runs ?? 0;
-  if (nothingReported(s)) return `Spend: not reported by the agent${runs === 0 ? '' : ` (${runsText(runs)})`}`;
+  if (nothingReported(s)) return s.reported ? `Spend: ${unknownText(s)}` : `Spend: not reported by the agent${runs === 0 ? '' : ` (${runsText(runs)})`}`;
   const t = s.total;
   const tokens = allTokens(t);
   const agentRuns = `${runs} agent run${runs === 1 ? '' : 's'}`;
   const used = tokens.none
-    ? (runs === 0 ? [] : [agentRuns])
+    ? [...(t.costUsd.none ? [] : ['tokens not recorded']), ...(runs === 0 ? [] : [agentRuns])]
     : [`${tokens.unknown ? 'at least ' : ''}${shortCount(tokens.sum)} tokens${runs === 0 ? '' : ` in ${agentRuns}`}`];
-  return `Spend: ${[costText(s), ...used, ...(s.noFigure === 0 ? [] : [`${runsText(s.noFigure)} gave no figure`])].join('; ')}`;
+  return `Spend: ${[costText(s), ...used, ...(s.noFigure === 0 ? [] : [noFigureText(s)])].join('; ')}`;
 }
 
 export const cell = (f: Figure, format: (n: number) => string): string => (f.none ? '—' : `${format(f.sum)}${f.unknown ? '+' : ''}`);

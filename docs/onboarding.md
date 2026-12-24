@@ -749,9 +749,16 @@ Commit everything on a branch and open a PR that the code owner reviews; merge i
 
 ### What a change used
 
-The pull request description has a `Spend:` line and a table with one row for each agent: tokens (new input, cached input, output) and dollars. The deploy comment repeats the line with the deploy agent in it. The status app and the assistant show the same. Nothing has to be set up.
+The pull request description has a `Spend:` line and a table with one row for each agent: tokens (new input, cached input, output) and dollars. The deploy comment repeats the line and the table with the deploy agent in them. The status app and the assistant show the same. Nothing has to be set up.
 
-The dollars are Claude Code's estimate at API prices. With an API key that is about what you pay. With a Claude licence nothing is charged per run: the line says "worth about" and "not an API charge". "At least" means a run gave no figure (it failed or was stopped). Copilot reports no figures.
+The dollars are Claude Code's estimate at API prices. With an API key that is about what you pay. With a Claude licence nothing is charged per run: the line says "worth about" and "an estimate, not a bill". "At least" means a run gave no figure (it failed or was stopped). Copilot reports no figures.
+
+The total can be low without saying "at least" in two cases:
+
+- A local run failed or was not pushed. Its figures stay on that member's machine until their next pushed run of the change.
+- A CI run whose branch was rewound. Its entry went with the rest of its evidence.
+
+A local run is listed as licence use unless the environment shows an API (an API key, a `CLAUDE_CODE_USE_*` variable, `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_BASE_URL`). zforge does not see a provider that is set only in a settings file, so such a run is listed as licence use too.
 
 ### Commands on the pull request
 

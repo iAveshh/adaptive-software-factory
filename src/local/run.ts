@@ -1128,7 +1128,8 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         if (facts !== '') h = buildCommand(`${prompt} ${facts}`);
       }
       result = await (d.spawnHarness ?? spawnStreaming)(h.command, h.args, { cwd: path, env: harnessEnv, timeoutMs: minutes * 60_000, ...(onLine === undefined ? {} : { onLine }) });
-      countRun(result, harnessEnv, stage, model);
+      // A person's /zforge fix is listed as requested; with the failed checks it is the CI fix round (which never runs here by itself).
+      countRun(result, harnessEnv, ciResults ? 'ci-fix' : humanFix ? 'human-fix' : stage, model);
       if (reviewing && config.aiReview.secondLook?.enabled === true && !result.signalled && !result.timedOut && result.exitCode === 0 && !adapter.parseRun(result.stdout).isError) {
         // Still under the read-only lock: the app is stopped once, here (the finally does not stop it again).
         if (appPid !== null) {
@@ -1289,9 +1290,14 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     try {
       await hw(['push', '--quiet', '--no-verify', 'origin', `refs/heads/${branch}:refs/heads/${branch}`]);
     } catch (e) {
-      const m = String((e as Error).message);
-      if (/rejected|non-fast-forward|fetch first|stale info/.test(m)) throw new Stop(`Someone else pushed to ${branch} while this ran; nothing was overwritten. Run again.`);
-      throw new Stop(`git push failed: ${firstLine(e)}; ${kept}`);
+      // A push can reach GitHub and still report an error: the remote tip, read once, says whether it did.
+      const mine = (await hw(['rev-parse', `refs/heads/${branch}`]).catch(() => '')).trim();
+      if (mine === '' || (await remoteTip(hw, branch).catch(() => null)) !== mine) {
+        const m = String((e as Error).message);
+        if (/rejected|non-fast-forward|fetch first|stale info/.test(m)) throw new Stop(`Someone else pushed to ${branch} while this ran; nothing was overwritten. Run again.`);
+        throw new Stop(`git push failed: ${firstLine(e)}; ${kept}`);
+      }
+      err(`warning: git push reported an error (${firstLine(e)}), but ${branch} on GitHub has this run's commit; going on`);
     }
     // The runs are on the branch now.
     spend.settle();

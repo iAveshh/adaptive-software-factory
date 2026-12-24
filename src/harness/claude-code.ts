@@ -277,10 +277,11 @@ export const claudeCodeAdapter: HarnessAdapter = {
 };
 
 /**
- * With one of these set, `apiKeySource` is `none` although an API is billed (seen on 2.1.357, where it is also `none`
- * for a licence and for CLAUDE_CODE_OAUTH_TOKEN).
+ * With a provider switch (CLAUDE_CODE_USE_BEDROCK, _VERTEX, _FOUNDRY or any other CLAUDE_CODE_USE_*) or one of these set,
+ * `apiKeySource` is `none` although an API may be billed (seen on 2.1.357, where it is also `none` for a licence and for
+ * CLAUDE_CODE_OAUTH_TOKEN).
  */
-const API_WITHOUT_KEY = ['CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL'];
+const billsAnApi = (name: string): boolean => name.startsWith('CLAUDE_CODE_USE_') || name === 'ANTHROPIC_AUTH_TOKEN' || name === 'ANTHROPIC_BASE_URL';
 
 /** Who is billed, from the stream's `init` event (only a streamed run has one); null when there is none. */
 function billingOf(stdout: string, env: NodeJS.ProcessEnv): Billing | null {
@@ -298,7 +299,7 @@ function billingOf(stdout: string, env: NodeJS.ProcessEnv): Billing | null {
     if (typeof source !== 'string' || source === '') return null;
     if (source !== 'none') return 'api';
     // `0` and `false` switch a provider off: that is not money charged.
-    return API_WITHOUT_KEY.some((n) => !['', '0', 'false'].includes(env[n] ?? '')) ? 'api' : 'licence';
+    return Object.keys(env).some((n) => billsAnApi(n) && !['', '0', 'false'].includes(env[n] ?? '')) ? 'api' : 'licence';
   }
   return null;
 }

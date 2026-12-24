@@ -4,8 +4,9 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 ## Unreleased
 
-- Each pull request shows the tokens and dollars of each agent and in total; the deploy comment repeats the line. The dollars are Claude Code's estimate at API prices, and licence use is not called a charge.
+- Each pull request shows the tokens and dollars of each agent and in total; the deploy comment repeats the line and the table. The dollars are Claude Code's estimate at API prices, and licence use is not called a charge.
 - The status app shows the same for one change, and for each agent over the last 14 days.
+- CI fix rounds and fixes a person asked for have their own rows, apart from AI review fixes.
 - A run that fails, times out or is stopped is now listed, and a total with a missing figure says "at least". A local run that pushes nothing keeps its figures on your machine for the next pushed run of that change.
 
 ### Needs your attention

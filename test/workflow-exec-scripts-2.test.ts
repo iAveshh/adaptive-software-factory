@@ -188,6 +188,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     expect(log).toMatch(new RegExp(`cli command done --repo o/r --pr 42 --kind fix --comment 78 --commit ${fixed} --changed yes --threads \\S+/threads\\.json`));
     expect(log).not.toContain('cli review replies');
     expect(log).not.toContain('cli review fix-noop');
+    expect(log).toMatch(/cli cost record .* --stage ai-fix( --tier \S+)? --agent human-fix\n/);
   });
   it('a checkpoints.json that cannot be read stops a verify run before the agent, and the comment names the file', () => {
     const broken = `${WITH_SPEC('', true)} && git switch -q zforge/issue-1 && echo '{broken' > zforge-evidence/issue-1/checkpoints.json && git add -A && git commit -qm broken && git push -q origin zforge/issue-1 && git switch -q main && git branch -q -D zforge/issue-1`;

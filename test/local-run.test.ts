@@ -304,6 +304,28 @@ ${DRAFT_SPEC}`);
     expect(pendingRuns(s)).toEqual([]);
   }, 120_000);
 
+  it('a push that reached GitHub but reported an error is taken as done, and the runs are counted once', async () => {
+    const s = scenario('spend-push-landed', DRAFT_SPEC);
+    let first = true;
+    const gh = fakeGh();
+    const r = await run(s, {}, gh, {
+      git: (cwd, env) => async (args) => {
+        const out = await gitRunner(cwd, env ?? s.env)(args);
+        if (args.includes('push') && first) {
+          first = false;
+          throw new Error('remote hung up');
+        }
+        return out;
+      },
+    });
+    expect(r.code, r.err).toBe(0);
+    expect(r.err).toContain('warning: git push reported an error');
+    expect(r.out).toContain('Pushed draft-spec');
+    expect(gh.calls).toContain('addLabel 7 zforge:local');
+    expect(cost(s)).toEqual({ costUsd: 0.25, runs: [RUN] });
+    expect(pendingRuns(s)).toEqual([]);
+  }, 60_000);
+
   it('says licence or api from the init event and the environment the agent gets', async () => {
     const init = `echo '{"type":"system","subtype":"init","apiKeySource":"none"}'\n${DRAFT_SPEC}`;
     for (const [name, extra, billing] of [['licence', {}, 'licence'], ['bedrock', { CLAUDE_CODE_USE_BEDROCK: '1' }, 'api']] as const) {
@@ -844,6 +866,7 @@ echo fixed > app.txt && git add app.txt && git commit -qm fix`;
     expect(fixed).not.toBe(s.remoteTip(BR));
     expect(gh.bodies.find((b) => b.includes('<!-- zforge:command-answered 601 -->'))).toContain(`the commit that followed it is ${fixed}`);
     expect(s.remoteFile(BR, `zforge-evidence/${ID}/review-fix-empty.json`)).toBeNull();
+    expect((JSON.parse(s.remoteFile(BR, `zforge-evidence/${ID}/cost.json`)!) as { runs: { stage: string }[] }).runs.map((x) => x.stage)).toEqual(['human-fix']);
   }, 60_000);
 
   it('B1: zforge run claims the command before the agent; a run that then fails says once to comment it again', async () => {
@@ -2034,6 +2057,7 @@ exit \${SL_EXIT:-0} ;; esac
         expect(file).not.toContain('RAW LOG SECRET');
         expect(prompt(s)).toContain('zforge-work/ci-results.md lists them');
         expect(prompt(s)).toContain('Stage: ai-fix.');
+        expect((JSON.parse(s.remoteFile(BR, `zforge-evidence/${ID}/cost.json`)!) as { runs: { stage: string }[] }).runs.map((x) => x.stage)).toEqual(['ci-fix']);
         expect(statSync(join(s.dir, 'ci-copy')).size).toBeGreaterThan(0);
       }, 60_000);
 

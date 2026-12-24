@@ -130,6 +130,10 @@ function Kpis(p: { h: Health; aiReview: boolean }) {
   const waiting = known(h.waitingShare);
   const clean = known(h.cleanShare);
   const mergedDelta = h.merged - h.mergedPrior;
+  // A merged change without a full figure: the spend figures are lower bounds.
+  const plus = h.costPartial > 0 ? '+' : '';
+  const spent = (x: number) => `${usd(x)}${plus}`;
+  const without = plus === '' ? '' : ` · ${h.costPartial} without a full figure`;
   return (
     <div class={p.aiReview ? 'kpis six' : 'kpis'}>
       <Kpi id="merged" label="merged" value={String(h.merged)} n={h.merged} fmt={whole} enough={e} points={h.trends.merged}
@@ -140,8 +144,8 @@ function Kpis(p: { h: Health; aiReview: boolean }) {
         delta={e ? delta(waiting, h.prior.waitingShare, pts, true) : null} />
       <Kpi id="clean" label="merged without a failed run" value={clean === null ? '—' : pct(clean)} n={clean} fmt={pct} enough={e} points={h.trends.cleanShare}
         delta={e ? delta(clean, h.prior.cleanShare, pts, false) : null} />
-      <Kpi id="spend" label="spend at API prices" value={usd(h.costTotal)} n={h.costTotal} fmt={usd} enough={e} points={h.trends.spend} plain
-        delta={{ text: h.costPerChange === null ? 'none reported' : `${usd(h.costPerChange)}/change`, better: null }} />
+      <Kpi id="spend" label="spend at API prices" value={spent(h.costTotal)} n={h.costTotal} fmt={spent} enough={e} points={h.trends.spend} plain
+        delta={{ text: `${h.costPerChange === null ? 'none reported' : `${spent(h.costPerChange)}/change`}${without}`, better: null }} />
       {p.aiReview ? (
         <Kpi id="rounds" label="AI review · avg rounds" value={h.avgReviewRounds == null ? '—' : rounds(h.avgReviewRounds)} n={h.avgReviewRounds ?? null} fmt={rounds}
           enough={e} points={h.trends.reviewRounds ?? []} delta={null} />

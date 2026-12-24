@@ -16,7 +16,7 @@ const view = (o: Partial<ChangeView> = {}): ChangeView => ({
 });
 const health = (o: Partial<Health> = {}): Health => ({
   windowDays: 14, merged: 0, mergedPrior: 0, medianTicketToMergeMs: null, waitingShare: null, costTotal: 0,
-  costPerChange: null, costMissing: 0, splitLeftOut: 0, closedLeftOut: 0, enoughHistory: false, cleanShare: null, avgReviewRounds: null, approvalWaits: [], extraRuns: null,
+  costPerChange: null, costMissing: 0, costPartial: 0, splitLeftOut: 0, closedLeftOut: 0, enoughHistory: false, cleanShare: null, avgReviewRounds: null, approvalWaits: [], extraRuns: null,
   trends: { merged: [], leadMs: [], waitingShare: [], cleanShare: [], spend: [], reviewRounds: [] }, prior: { leadMs: null, waitingShare: null, cleanShare: null }, recent: [],
   medianStageMs: { spec: 180_000, plan: 180_000, build: 180_000, verify: 180_000, review: 180_000, deploy: 180_000 }, ...o,
 });
@@ -45,9 +45,14 @@ describe('text answers', () => {
     expect(changeText(view({ status: 'done' }), NOW).split('\n')[0]).toMatch(/ — done$/);
   });
   const spend = summarize({ costUsd: 1.4, runs: [{ stage: 'build', model: null, costUsd: 1.4, billing: 'licence', tokens: { input: 1, cacheWrite: 1199, cacheRead: 2000, output: 30 } }] });
+  it('changeText of a run that gave no figure says unknown', () => {
+    const t = changeText(view({ costUsd: null, spend: summarize({ costUsd: 0, runs: [{ stage: 'build', model: null, costUsd: null }] }) }), NOW);
+    expect(t).toContain(' · unknown; 1 run gave no figure · ');
+    expect(t).not.toContain('not reported');
+  });
   it('changeText says who is billed and lists each agent', () => {
     const t = changeText(view({ spend }), NOW).split('\n');
-    expect(t[1]).toContain(' · worth about $1.40 at API prices, on a Claude licence (not an API charge) · ');
+    expect(t[1]).toContain(' · worth about $1.40 at API prices, on a Claude licence (an estimate, not a bill) · ');
     expect(t.slice(2)).toEqual(['| Agent | Runs | New input | Cached input | Output | At API prices |', '|---|---:|---:|---:|---:|---:|', '| Build | 1 | 1.2k | 2.0k | 30 | $1.40 |', '| **Total** | 1 | 1.2k | 2.0k | 30 | **$1.40** |']);
     expect(waitingText([{ ...view({ spend }), mine: true }], NOW)).not.toContain('| Agent |');
   });
@@ -96,6 +101,12 @@ describe('text answers', () => {
       '#3 Broken — failed',
     ]);
     expect(full).not.toContain('tests passed');
+  });
+  it('overviewText says "at least" and how many changes gave no full figure', () => {
+    const t = overviewText(snap({ health: health({ merged: 5, medianTicketToMergeMs: 3600_000, enoughHistory: true, costTotal: 1.234, costPerChange: 0.247, costPartial: 2 }) }));
+    expect(t).toContain('- spend: at least $1.23 at API prices (at least $0.247 per change); 2 changes gave no full figure');
+    const few = overviewText(snap({ health: health({ merged: 1, costTotal: 0, costPartial: 1 }) }));
+    expect(few).toContain('Last 14 days: 1 merged, at least $0.00 at API prices; 1 change gave no full figure; not enough history yet');
   });
   it('overviewText leaves out approvals without data and says when extra runs could not be counted', () => {
     const t = overviewText(snap({ health: health({ merged: 5, medianTicketToMergeMs: 3600_000, enoughHistory: true }) }));

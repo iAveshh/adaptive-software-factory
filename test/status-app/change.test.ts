@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { GithubReadError, type ReadClient } from '../../src/status-app/github.js';
-import { readChange, readChangeAndText, readConfig, type PullSummary } from '../../src/status-app/change.js';
+import { costOf, costRecordOf, readChange, readChangeAndText, readConfig, spendOf, type PullSummary } from '../../src/status-app/change.js';
 import { ConfigError } from '../../src/config/load.js';
 import { factsFromCommits, parseCommits, verifiedCodeOf } from '../../src/status-app/trailers.js';
 import type { ZforgeConfig } from '../../src/config/schema.js';
@@ -312,7 +312,10 @@ describe('readChange', () => {
     const run = { stage: 'build', model: null, costUsd: 0.5, billing: 'api', tokens: { input: 1, cacheWrite: 2, cacheRead: 3, output: 4 } };
     const v = await read(JSON.stringify({ costUsd: 0.5, runs: [run] }));
     expect(v.spend?.rows.map((r) => [r.agent, r.newInput.sum, r.cached.sum, r.output.sum, r.costUsd.sum])).toEqual([['Build', 3, 3, 4, 0.5]]);
-    for (const none of ['{"costUsd":0,"runs":[{"stage":"build","model":null,"costUsd":null}]}', '{"costUsd":"x"}']) {
+    // A harness that reports costs and gave none: unknown, not "not reported".
+    const lost = await read('{"costUsd":0,"runs":[{"stage":"build","model":null,"costUsd":null}]}');
+    expect([lost.spend?.noFigure, lost.costUsd]).toEqual([1, null]);
+    for (const none of ['{"costUsd":0,"reported":false,"runs":[{"stage":"build","model":null,"costUsd":null}]}', '{"costUsd":"x"}']) {
       const n = await read(none);
       expect([n.spend, n.costUsd], none).toEqual([null, null]);
     }
@@ -653,5 +656,23 @@ describe('the Jira ticket of a change', () => {
 
   it('a GitHub-issue change has no ticket field (the view is as before)', async () => {
     expect('ticket' in (await at(commits16[commits16.length - 1]!.sha.slice(0, 7)))).toBe(false);
+  });
+});
+
+describe('cost.json figures', () => {
+  const runs = [{ stage: 'build', model: null, costUsd: 1 }, { stage: 'verify', model: null, costUsd: 0.5 }];
+  it('a damaged figure reads as none', () => {
+    expect(costOf({ costUsd: 2e9 })).toBeNull();
+    expect(costOf({ costUsd: 1, runs: [{ stage: 'build', model: null, costUsd: 2e9 }] })).toBeNull();
+    expect(costRecordOf({ costUsd: 2e9 })).toBeNull();
+  });
+  it('a total below the sum of its runs reads as the sum', () => {
+    expect(costOf({ costUsd: 0.1, runs })).toBe(1.5);
+    expect(costOf({ costUsd: 1.5000001, runs })).toBe(1.5000001);
+  });
+  it('a run of a harness that reports costs and gave none is unknown, not "not reported"', () => {
+    const none = [{ stage: 'build', model: null, costUsd: null }];
+    expect(spendOf({ costUsd: 0, runs: none })?.noFigure).toBe(1);
+    expect(spendOf({ costUsd: 0, reported: false, runs: none })).toBeNull();
   });
 });

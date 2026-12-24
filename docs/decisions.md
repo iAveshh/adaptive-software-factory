@@ -376,7 +376,7 @@ A client gets this with a fresh install. The agent gets no new right.
 Asked by the owner; decided by Claude. Design: `docs/superpowers/specs/2026-12-23-spend-counter-design.md`. The merge needs the owner's yes.
 
 1. **One counter:** `cost.json` is extended with `tokens`, `billing` and `failed` for each run. Cost if wrong: an older zforge ignores the new keys.
-2. **The dollar figure is Claude Code's estimate at API prices,** also for a licence, where the text says it is not a charge. Cost if wrong: the estimate differs from the bill.
+2. **The dollar figure is Claude Code's estimate at API prices,** also for a licence, where the text says it is an estimate, not a bill. Cost if wrong: the estimate differs from the bill.
 3. **A run without a figure is listed, not left out,** and the total then says "at least".
 4. **A failed local run keeps its figures on the member's machine** until that member's next pushed run of the change. Cost if wrong: they are never counted if there is none.
 5. **No setting and no budget.** Limits that stop a run were not asked for.

@@ -9,7 +9,7 @@ The app is built and tested offline. The live board is merged. The AI review car
 - An overview of open `zforge/*` changes, ordered by what needs you most.
 - A list of changes waiting for a human.
 - One card per change: stage, checks, gates, cost. The cost says who was billed (an API key, or a Claude licence, whose figure is not a charge). The one-change screen and `zforge_change` add tokens and spend for each agent.
-- Tokens and spend for each agent over the changes merged in the last 14 days. Every dollar figure is at API prices.
+- Tokens and spend for each agent over the changes merged in the last 14 days. Every dollar figure is at API prices. When a merged change has no readable cost, or a run without a figure, the 14-day total says "at least" (`+` on the tile) and how many such changes there are.
 - Health figures for the last 14 days. The merged count and the cost always show. The median ticket-to-merge time and the waiting share need 3 merged changes in the window.
 - The waiting share is the share of tracked time spent waiting on people, against the time the agent's runs took (waits ÷ (waits + agent runs)). It is not a share of lead time.
 - The median wait at each approval (spec, plan, review, deploy), with how many merged changes it covers. These are the same waits the waiting share adds up. For the spec and the plan, the wait runs from the latest draft (or the latest revocation of approvals) to the approval after it. For the review and the deploy, it runs from zforge's request comment to the approval after it, and a change that waited there more than once counts once, with the sum. An approval with no data is left out, never shown as zero.

@@ -458,6 +458,8 @@ exec "${join(bin, 'gh-stub')}" "$@"
         // After the round the next stage is computed again (a person's fix settings are reset, so await-ci is a plain wait).
         expect(log.lastIndexOf('cli next-stage')).toBeGreaterThan(log.indexOf('SAW-CI-RESULTS'));
         expect(log).toMatch(/cli gate .* --kind ci /);
+        // The fix round's spend is listed under its own name (CI_FIX_RUN still has its value when cost record runs).
+        expect(log).toMatch(/cli cost record .* --stage ai-fix( --tier \S+)? --agent ci-fix\n/);
       });
 
       it("(CI2) a person's /zforge fix at await-ci gives the builder ci-results.md as well", () => {
@@ -471,6 +473,7 @@ exec "${join(bin, 'gh-stub')}" "$@"
         expect(log).toMatch(/cli ci results --repo o\/r --commits [0-9a-f]{40}:f --out /);
         expect(log).toContain('SAW-CI-RESULTS');
         expect(log).toContain('Stage: ai-fix');
+        expect(log).toMatch(/cli cost record .* --stage ai-fix( --tier \S+)? --agent human-fix\n/);
       });
     });
 

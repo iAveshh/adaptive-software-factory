@@ -57,6 +57,12 @@ describe('status view', () => {
     expect(hd).toContain('1 failed');
   });
 
+  it('the spend tile marks a total with a change that gave no full figure', async () => {
+    await start(board({ ...health(), costPartial: 2 }));
+    expect(q('[data-tile="spend"] [data-value]')[0]?.textContent).toBe('$0.94+');
+    expect(q('[data-tile="spend"] [data-delta]')[0]?.textContent).toBe('$0.09+/change · 2 without a full figure');
+  });
+
   it('the one-change screen has the table of tokens and spend for each agent', async () => {
     const spend = summarize({ costUsd: 0.5, runs: [{ stage: 'build', model: null, costUsd: 0.5, billing: 'api', tokens: { input: 1, cacheWrite: 1199, cacheRead: 2000, output: 30 } }] });
     await start({ screen: 'change', data: { screen: 'change', change: change(16, { spend }), cursor: null }, cursor: null });

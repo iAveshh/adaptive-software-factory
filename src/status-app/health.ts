@@ -2,7 +2,7 @@ import { approvalsFromEvents, isBotLogin, labelEventsFromRest, REVOKE_MARKER, ty
 import type { ChangeView, PullSummary, RawComment, RawCommit, RawRun } from './change.js';
 import { costOf, costRecordOf, evidence as evidenceFile, fromRepo, later, MARKERS, newestMarked, notFound, spendOf } from './change.js';
 import type { CostRecord } from '../evidence/cost.js';
-import type { Spend } from '../evidence/spend.js';
+import { totalOf, type Spend } from '../evidence/spend.js';
 import type { ReadClient } from './github.js';
 import { GithubReadError, isRateLimitError } from './github.js';
 import { checksLocalCommit, pair, type Row, ROWS, rowOfRun, type Span } from './timeline.js';
@@ -70,6 +70,8 @@ export interface Health {
   spend?: Spend;
   costPerChange: number | null;
   costMissing: number;
+  /** Merged changes without a full figure (no readable cost, or a run without one): the totals are then "at least". */
+  costPartial: number;
   splitLeftOut: number;
   /** Closed zforge changes left out of every figure because they could not be read (refused, gone or malformed). */
   closedLeftOut: number;
@@ -218,10 +220,19 @@ export async function readClosed(c: ReadClient, repo: string, since: string, o: 
   return { changes, leftOut };
 }
 
-/** The agents' totals over these changes' records, read as one. */
-function spendOver(inWindow: ClosedChange[]): Spend | null {
+const partial = (c: ClosedChange): boolean => c.costUsd === null || (c.cost?.runs ?? []).some((r) => r.costUsd === null);
+
+/** The agents' totals over these changes' records, read as one; `missing` changes without a full figure mark the total. */
+function spendOver(inWindow: ClosedChange[], missing: number): Spend | null {
   const records = inWindow.flatMap((c) => (c.cost == null ? [] : [c.cost]));
-  return spendOf(records.length === 0 ? null : { costUsd: records.reduce((s, r) => s + r.costUsd, 0), runs: records.flatMap((r) => r.runs ?? []) });
+  const spend = spendOf(records.length === 0 ? null : {
+    // Each record's own total first: one that is below its runs must not hide another's earlier runs.
+    costUsd: records.reduce((s, r) => s + totalOf(r), 0),
+    runs: records.flatMap((r) => r.runs ?? []),
+    ...(records.every((r) => r.reported === false) ? { reported: false as const } : {}),
+  });
+  if (spend === null || missing === 0) return spend;
+  return { ...spend, noFigure: Math.max(spend.noFigure, missing), total: { ...spend.total, costUsd: { ...spend.total.costUsd, unknown: true } } };
 }
 
 const sum = (spans: Span[]): number => spans.reduce((s, x) => s + Math.max(0, t(x.to) - t(x.from)), 0);
@@ -286,7 +297,8 @@ export function computeHealth(closed: ClosedChange[], open: ChangeView[], now: n
   const prior = mergedIn(closed, now - WINDOW);
   const enoughHistory = inWindow.length >= MIN_MERGED;
   const today = figures(inWindow);
-  const agents = spendOver(inWindow);
+  const costPartial = inWindow.filter(partial).length;
+  const agents = spendOver(inWindow, costPartial);
   const before = figures(prior);
 
   const split = inWindow.filter((c) => c.waits.length > 0 && c.agentRuns.length > 0);
@@ -336,6 +348,7 @@ export function computeHealth(closed: ClosedChange[], open: ChangeView[], now: n
     costTotal,
     costPerChange: costs.length > 0 ? costTotal / costs.length : null,
     costMissing: inWindow.length - costs.length,
+    costPartial,
     splitLeftOut: inWindow.length - split.length,
     closedLeftOut,
     enoughHistory,

@@ -140,11 +140,14 @@ function describeRun(text: string): string {
 }
 
 export async function costRecord(argv: string[]): Promise<number> {
-  const v = parse(argv, { ...COMMON_OPTS, from: { type: 'string' }, stage: { type: 'string' }, tier: { type: 'string' } });
+  const v = parse(argv, { ...COMMON_OPTS, from: { type: 'string' }, stage: { type: 'string' }, agent: { type: 'string' }, tier: { type: 'string' } });
   const folder = folderFor(v);
   const from = required(v, 'from');
   const stage = typeof v['stage'] === 'string' ? v['stage'] : undefined;
   if (stage !== undefined && !/^[a-z][a-z-]{0,39}$/.test(stage)) throw new UsageError(`--stage must be a stage name, not ${JSON.stringify(stage)}`);
+  // The name the run is listed under, when it is not the stage's own (the model is still the stage's).
+  const agent = typeof v['agent'] === 'string' ? v['agent'] : undefined;
+  if (agent !== undefined && (stage === undefined || !/^[a-z][a-z-]{0,39}$/.test(agent))) throw new UsageError(`--agent needs --stage and must be a name like a stage name, not ${JSON.stringify(agent)}`);
   const tier = tierFlag(v['tier']);
   requireInitialised(folder);
   const cfg = config(v);
@@ -184,7 +187,7 @@ export async function costRecord(argv: string[]): Promise<number> {
   const auth = cfg.agents.find((a) => a.harness === cfg.harness)?.auth;
   const billing: Billing | undefined = !reports || auth === undefined ? undefined : auth === 'claude-licence' ? 'licence' : 'api';
   const entry: RunCost = {
-    stage: stage ?? '', model, costUsd: reports ? run.costUsd : null,
+    stage: agent ?? stage ?? '', model, costUsd: reports ? run.costUsd : null,
     ...(run.tokens === null ? {} : { tokens: run.tokens }), ...(billing === undefined ? {} : { billing }), ...(run.isError ? { failed: true } : {}),
   };
   const next = addRuns(prior, [entry], reports);
@@ -202,7 +205,7 @@ export async function costRecord(argv: string[]): Promise<number> {
   return 0;
 }
 
-/** `zforge cost show --change <id>`: the one spend line of a change's cost.json; nothing when there is no record. */
+/** `zforge cost show --change <id>`: the spend line of a change's cost.json and the table; nothing when there is no record. */
 export async function costShow(argv: string[]): Promise<number> {
   const v = parse(argv, { ...COMMON_OPTS });
   const path = join(folderFor(v).root, 'cost.json');
@@ -213,6 +216,7 @@ export async function costShow(argv: string[]): Promise<number> {
     return 0;
   }
   // Only a plain file is read: a link could point anywhere.
-  process.stdout.write(`${st.isFile() && st.size <= MAX_INPUT ? spendText(readFileSync(path, 'utf8')).line : SPEND_UNREADABLE}\n`);
+  const { line, table } = st.isFile() && st.size <= MAX_INPUT ? spendText(readFileSync(path, 'utf8')) : { line: SPEND_UNREADABLE, table: '' };
+  process.stdout.write(table === '' ? `${line}\n` : `${line}\n\n${table}\n`);
   return 0;
 }

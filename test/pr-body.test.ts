@@ -584,7 +584,7 @@ describe('buildPrText spend', () => {
   it('puts the line in the facts block and the table right after it, also in the not-ready text', () => {
     for (const pr of [PR, null]) {
       const b = body({ 'cost.json': cost, 'pr.md': pr });
-      expect(b).toContain('Spend: worth about $0.50 at API prices, on a Claude licence (not an API charge); 3.2k tokens in 1 agent run\nTier: medium\nEvidence: zforge-evidence/issue-19/\n\n| Agent | Runs |');
+      expect(b).toContain('Spend: worth about $0.50 at API prices, on a Claude licence (an estimate, not a bill); 3.2k tokens in 1 agent run\nTier: medium\nEvidence: zforge-evidence/issue-19/\n\n| Agent | Runs |');
       expect(b).toContain('| Build | 1 | 1.2k | 2.0k | 30 | $0.50 |\n| **Total** | 1 | 1.2k | 2.0k | 30 | **$0.50** |');
       expect(b).not.toMatch(/everyone|<b>/);
     }

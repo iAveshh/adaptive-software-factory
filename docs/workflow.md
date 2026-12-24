@@ -284,15 +284,15 @@ Symlinks: a tree with a symlink that resolves into `zforge-evidence/` (chains an
 
 ## Tokens and spend
 
-No setting; it is always on. `cost.json` holds every agent run of a change (`cost record` in CI, `zforge run` locally). zforge shows it:
+No setting; it is always on. `cost.json` holds every agent run of a change (`cost record` in CI, `zforge run` locally). A CI fix round and a person's `/zforge fix` run as the stage `ai-fix` but are listed as `ci-fix` and `human-fix` (`cost record --agent`; a local `/zforge fix` that got the failed checks is `ci-fix`). zforge shows it:
 
 - On the pull request: one `Spend:` line in the facts block, then a table with one row for each agent and a total. zforge builds both from numbers and its own agent names; no text of `cost.json` reaches the description. An unknown figure is `—`, and a sum with an unknown part has a `+` after it.
-- After a deploy: the "deployed" (or "deploy failed") comment ends with the line, because the description was built before the deploy agent ran. A failure of that line never changes the outcome of the deploy.
+- After a deploy: the "deployed" (or "deploy failed") comment carries the line and the table after its own sentence, because the description was built before the deploy agent ran. A failure there never changes the outcome of the deploy.
 - In the status app: see `docs/status-app.md`.
 
-The dollar figure is Claude Code's own estimate at API prices. With a Claude licence it is what the use would be worth, not a charge. A local run takes who is billed from Claude Code's `init` event (`apiKeySource`): anything but `none` is an API key; `none` is an API when a cloud provider or another token is set in the environment (`CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`), else a licence. Copilot reports no figures.
+The dollar figure is Claude Code's own estimate at API prices. With a Claude licence it is what the use would be worth, not a charge. A local run takes who is billed from Claude Code's `init` event (`apiKeySource`): anything but `none` is an API key; `none` is an API when a cloud provider or another token is set in the environment (any `CLAUDE_CODE_USE_*` that is switched on, `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_BASE_URL`), else a licence. A provider set only in a settings file is not seen. Copilot reports no figures.
 
-A local run that fails, times out, is interrupted, is refused or is not pushed pushes nothing. Its figures are kept on the member's machine (`<state>/zforge/spend/<owner>__<repo>/<change-id>.jsonl`, `<state>` as for the progress files) and join `cost.json` at that member's next pushed run of the change. So they are counted only after such a run, by the same member on the same machine.
+A local run that fails, times out, is interrupted, is refused or is not pushed pushes nothing. Its figures are kept on the member's machine (`<state>/zforge/spend/<owner>__<repo>/<change-id>.jsonl`, `<state>` as for the progress files) and join `cost.json` at that member's next pushed run of the change. So they are counted only after such a run, by the same member on the same machine. A push that reports an error although its commit reached the branch counts as done.
 
 ## Stale approvals
 

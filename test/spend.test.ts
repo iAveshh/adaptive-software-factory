@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RunCost } from '../src/evidence/cost.js';
-import { shortCount, spendLine, spendTable, summarize } from '../src/evidence/spend.js';
+import { SPEND_UNREADABLE, shortCount, spendLine, spendTable, spendText, summarize, totalOf } from '../src/evidence/spend.js';
 
 const tokens = { input: 1200, cacheWrite: 40_000, cacheRead: 210_500, output: 6100 };
 const run = (stage: string, costUsd: number | null, more: Partial<RunCost> = {}): RunCost => ({ stage, model: null, costUsd, tokens, billing: 'api', ...more });
@@ -17,11 +17,11 @@ describe('spend line', () => {
     expect(spendLine(spend([run('draft-spec', 0.3), run('build', 1.1)]))).toBe('Spend: about $1.40 by API key; 515.6k tokens in 2 agent runs');
   });
   it('never calls licence use a charge', () => {
-    expect(spendLine(spend([run('build', 1.4, { billing: 'licence' })]))).toBe('Spend: worth about $1.40 at API prices, on a Claude licence (not an API charge); 257.8k tokens in 1 agent run');
+    expect(spendLine(spend([run('build', 1.4, { billing: 'licence' })]))).toBe('Spend: worth about $1.40 at API prices, on a Claude licence (an estimate, not a bill); 257.8k tokens in 1 agent run');
   });
   it('splits a change billed both ways, and names billing that was not recorded', () => {
     expect(spendLine(spend([run('build', 0.8), run('verify', 0.6, { billing: 'licence' })]))).toMatch(/^Spend: about \$0\.80 by API key, plus use of a Claude licence worth about \$0\.60 at API prices; /);
-    expect(spendLine(summarize({ costUsd: 1.4 }))).toBe('Spend: about $1.40 at API prices (billing not recorded)');
+    expect(spendLine(summarize({ costUsd: 1.4 }))).toBe('Spend: about $1.40 at API prices (billing not recorded); tokens not recorded');
     expect(spendLine(spend([run('build', 1.4, { billing: undefined })]))).toMatch(/^Spend: about \$1\.40 at API prices \(billing not recorded\); /);
   });
   it('says "at least" and how many runs gave no figure', () => {
@@ -32,6 +32,40 @@ describe('spend line', () => {
     const s = summarize({ costUsd: 0, reported: false, runs: [none(), none(), none()] });
     expect(spendLine(s)).toBe('Spend: not reported by the agent (3 runs)');
     expect(spendTable(s)).toBe('');
+  });
+});
+
+describe('runs without figures', () => {
+  const none = (stage = 'build'): RunCost => ({ stage, model: null, costUsd: null });
+  it('a harness that reports costs and gave no figure is unknown, not "not reported"', () => {
+    expect(spendLine(summarize({ costUsd: 0, runs: [none()] }))).toBe('Spend: unknown; 1 run gave no figure');
+    expect(spendLine(summarize({ costUsd: 0, runs: [none(), none()] }))).toBe('Spend: unknown; 2 runs gave no figure');
+    expect(spendLine(summarize({ costUsd: 0, reported: false, runs: [none()] }))).toBe('Spend: not reported by the agent (1 run)');
+  });
+  it('says that tokens were not recorded when there is a dollar figure and no run has any', () => {
+    expect(spendLine(spend([run('build', 1.4, { tokens: undefined })]))).toBe('Spend: about $1.40 by API key; tokens not recorded; 1 agent run');
+  });
+});
+
+describe('damaged figures', () => {
+  it('a total or a run above 1e9 USD is unreadable', () => {
+    expect(() => summarize({ costUsd: 2e9 })).toThrow();
+    expect(() => spend([run('build', 2e9)], 1)).toThrow();
+    expect(() => spend([run('build', 6e8), run('build', 6e8)], 1)).toThrow();
+    expect(spendText('{"costUsd":1e300}')).toEqual({ line: SPEND_UNREADABLE, table: '' });
+  });
+  it('a total below the sum of its runs shows the sum', () => {
+    const record = { costUsd: 0.1, runs: [run('build', 1), run('verify', 0.5)] };
+    expect(totalOf(record)).toBe(1.5);
+    expect(totalOf({ costUsd: 1.4999999, runs: record.runs })).toBe(1.4999999);
+    expect(spendTable(summarize(record))).toContain('**$1.50**');
+  });
+});
+
+describe('agent names', () => {
+  it("a person's requested fix and a CI fix have rows of their own", () => {
+    const rows = spend([run('human-fix', 1), run('ci-fix', 1), run('ai-fix', 1)]).rows.map((r) => r.agent);
+    expect(rows).toEqual(['AI review fixes', 'Requested fixes', 'CI fixes']);
   });
 });
 
