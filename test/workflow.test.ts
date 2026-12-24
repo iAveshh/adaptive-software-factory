@@ -1521,9 +1521,9 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (merge line, fifth review: remote_check compares the protected files with git diff): with the prelude's
     // sha256 masked, the six renders without the line are byte for byte d4cef26's.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '62ee38c933380d65bd70cf52edff3df57e7d81e6feacb2516d85b43018561343'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'e93e2f3123927976e1371f3fdf82e397279d2b73f9a3eacdc27c8827b39c0223'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'a7b7b2b5c08e9238b46e6b8d70baa5d380cfa3cdfdcb61b1595486d6ac01532f'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'f97b8b31188a354c4ad2aba18f9d25fa8440c546839ff6ffe0482184615f439d'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '3a273c734198882d5bebc8ce262d501a4e44aa18cacbf7951dc2755bac4df096'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '5bcba42514c635132573e499daeabe552a24caf28ca58df1f5ab691d3365eee0'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1656,9 +1656,9 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (merge line, fifth review: remote_check compares the protected files with git diff): with the prelude's
     // sha256 masked, the six renders without the line are byte for byte d4cef26's.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '20de09e3e5735031677fa49efc3c66ff1cbd9a8a4f0c23a6a9cde8ddfafbba86'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'b7af2e8479de636d3800eef1a1afd1c6a551b489ca063435efbe5048017c916b'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '4ed3f86c5bf96f5e0f64377ca428f0778ba23f32ef219037d822adce6ab1d180'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '34170f334baa97c9776c4cf6d1797760634e9330a588f542d91739c66eaf8a61'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '462f407d6e57bddfa63573c5f85a405035903ac460dedc90513d737169605034'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '7806b46a9a3547bf18880e8f99a57238234738d52f49c315b39cd74fe34bccba'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2171,10 +2171,10 @@ describe('off render pin (Batch B, network limits)', () => {
   // `review waiting` takes --local); render diff checked.
   // Re-pinned 2026-12-24 (failure comment, third round): three lines of the failure comment in each copy; render diff checked.
   const PINNED: Record<string, string> = {
-    'anthropic-key': '56116d56e6b79baa26838e41fae37a87afbe30b5dc4b74def0bc5dec668c7024',
-    'claude-licence': '2ab1afcbde2e50249f9f0d4eebd5b10237ef0b3773ffec394e4d20a4c3017484',
-    'openrouter-key': '354ba4bf69421847db6f9db3dd2075d5e69410e775505fad978263d3fc23e5fe',
-    'copilot-licence': '0d23e3d0cb3555bafb9278fe6ccd1bd2dc173869b3d2ff7c6cdc574f3702dd1f',
+    'anthropic-key': 'a1d7530b69b3b94e5517f447f1ed81cba82fce859c684f8ccfc94620f5bf3aa0',
+    'claude-licence': 'f3655ae4ca450c1280151133addcf8d088abce22a8e58ff2a3bf3ac16434051d',
+    'openrouter-key': '29ac2909116d3e32942171a08b8b0b5c22ba2f0d55d2ddb83e502dbce596c270',
+    'copilot-licence': '4ea6d199bab02805e8ee295226833c2bf6d873f57e245ac674baadc658a80468',
   };
   // Re-pinned 2026-12-24 (the builder's runs get 120 steps), here and above: only `--max-turns 60` became 120 on the builder's
   // command line in the claude-code renders (render diff against the commit before checked). copilot-licence did not move.
@@ -2216,7 +2216,8 @@ describe('off render pin (Batch B, network limits)', () => {
   // failed verify run records nothing, and a refused agent commit line includes Zforge-Usage-Limit (render diff against the commit
   // before checked: only those lines, and the prelude's ci_rounds).
     // Re-pinned 2026-12-24 (GitHub identity B2): the zforge line at the end of each shell comment, and say_take and say_post.
-it('off render, prelude hash aside, is the render before Batch B', () => {
+  // Re-pinned 2026-12-24 (wave 2 repairs): only the prelude's sha256, net_try's retry pattern and run_harness's `again` line, now try_again, moved (render diff against the commit before checked).
+  it('off render, prelude hash aside, is the render before Batch B', () => {
     for (const [name, c, h] of kinds) expect(pinOf(c, h), name).toBe(PINNED[name]);
   });
 });
@@ -3150,7 +3151,7 @@ describe('the merge line in the workflow', () => {
     // Re-pinned 2026-12-24 (merge line, fourth review: line_verified, NEEDS_VERIFY, resolve_unchecked; render diff checked).
     // Re-pinned 2026-12-24 (merge line, fifth review: line_verified only from this job's own tests, always written; render diff checked).
     const text = renderWorkflow(zforgeConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } }), adapter);
-    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('ced211e121db4327c024425db3d555463e482ff3f6582faf45c568b47800dce5');
+    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('c062ce5fbdb7344e7baabf6a083156f7f67e886ca580a0fa4f8a2df32ddb0ff3');
   });
 
   it('on: every script parses, and the widest render stays under 460,000 bytes', () => {

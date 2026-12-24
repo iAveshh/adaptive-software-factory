@@ -4,6 +4,9 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 ## Unreleased
 
+- Fixed: a finished run could be rewound with `fatal: shallow file has changed since we read it`, because git's background maintenance ran in the trusted copy of the repository. It is off there now, and a read that meets this error is tried again.
+- A branch of your own that changes a protected path no longer stops a running change, when GitHub's activity log shows that only people pushed it during the run. The job log gets a notice. Tags, pushes by the agent or an app, an unreadable log and `auth: copilot-licence` still stop the run.
+- A run stopped by the check after the agent now gets one comment instead of two, and it says how to try again.
 - **zforge says who it is.** Every pull request description starts, and every comment and review ends, with a small logo and **zforge**. It is built and tested against stand-ins only.
 - **zforge's own name and logo on GitHub** (optional, `github.app`). `zforge identity` makes a GitHub App of your own, and zforge then opens pull requests, comments, reviews and commits as it. It needs `network.mode` `report` or `enforce`. Not seen on real GitHub yet. See [the guide](docs/guides/identity.md).
 - The agent no longer comments with `gh`. `gh pr comment`, `gh pr edit` and `gh pr create` left its allowed commands. It writes `zforge-work/say.md`, and zforge posts it as "Agent summary", with mentions and hidden markers made harmless. `zforge run` prints it on your terminal instead.
