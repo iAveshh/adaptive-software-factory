@@ -26,6 +26,7 @@ import { jiraCheck, jiraReport } from './jira.js';
 import { ciResultsCmd, ciWaitCmd } from './ci.js';
 import { netLine, netOwn, netProxy, netReport, netSelfcheck } from './net.js';
 import { settingsCmd } from './settings.js';
+import { usageLimitCmd } from './usage-limit.js';
 
 type Handler = (argv: string[]) => Promise<number>;
 
@@ -93,6 +94,7 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'net line': netLine,
   'net own': netOwn,
   settings: settingsCmd,
+  'usage-limit': usageLimitCmd,
 };
 
 export async function main(argv: string[]): Promise<number> {
