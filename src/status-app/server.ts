@@ -99,7 +99,7 @@ export function createStatusServer(o: { store: Store; viewHtml: string }): McpSe
       if ('text' in l) return result(l.text);
       const s = l.snapshot;
       const list = waitingFor(s.open, s.login, s.reviewers, Date.now());
-      return result(waitingText(list), {
+      return result(waitingText(list, Date.now(), s.open.filter((c) => c.status === 'limited').length), {
         screen: 'waiting',
         list,
         snapshot: status(s),

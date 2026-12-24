@@ -1,6 +1,6 @@
 import { addRows, type SpendRow } from '../../evidence/spend.js';
 import type { ChangeView } from '../change.js';
-import { ageText } from '../text.js';
+import { ageText, limitText } from '../text.js';
 import type { Row, Span, TimelineEntry } from '../timeline.js';
 import { stageSpend } from './controls.js';
 import { reducedMotion } from './motion.js';
@@ -111,6 +111,9 @@ export function rowStatus(v: ChangeView): { text: string; tone: Tone } {
       return { text: `${WAITING_ON[v.stage] ?? 'waiting on a person'}${v.approvers === undefined ? '' : ' by a reviewer'}`, tone: 'y' };
     case 'waiting-local':
       return { text: 'waiting for a local run', tone: 'y' };
+    case 'limited':
+      // Amber as a wait: a person comments /zforge after the reset.
+      return { text: limitText(v), tone: 'y' };
     case 'failed':
       return { text: `${row} failed`, tone: 'r' };
     case 'done':
@@ -137,12 +140,15 @@ export function clock(ms: number): string {
 /** An agent (the builder or the AI reviewer) is at work on the change. */
 const agentAtWork = (v: ChangeView): boolean => v.current.kind === 'agent-ci' || v.current.kind === 'agent-local' || v.current.kind === 'ai-review';
 
+/** The timer says how long ago a run stopped, not how long it has waited. */
+const stopped = (v: ChangeView): boolean => v.current.kind === 'failed' || v.current.kind === 'limited';
+
 /** The timer after the status words: time in the current state; `running` for an agent with no known start. */
 export function timerText(v: ChangeView, now: number): string {
   const ms = elapsed(v.current.since, now);
   if (ms === null) return agentAtWork(v) ? 'running' : '';
   if (v.current.kind === 'done') return '';
-  return v.current.kind === 'failed' ? `${clock(ms)} ago` : clock(ms);
+  return stopped(v) ? `${clock(ms)} ago` : clock(ms);
 }
 
 /** Where a span ends: an open one at the card's clock, not at the time the server read it. */
@@ -226,7 +232,7 @@ export function rowTimer(v: ChangeView, now: number): { agent: boolean; timer: s
   const ms = elapsed(v.current.since, now);
   if (ms === null) return { agent, timer: agent ? 'running' : '' };
   if (v.current.kind === 'done') return { agent, timer: '' };
-  return { agent, timer: agent ? clock(ms) : v.current.kind === 'failed' ? `${waitText(ms)} ago` : waitText(ms) };
+  return { agent, timer: agent ? clock(ms) : stopped(v) ? `${waitText(ms)} ago` : waitText(ms) };
 }
 
 const MARK: Record<string, string> = { done: '✓', b: '◌', p: '◌', y: '●', o: '◆', r: '✕' };

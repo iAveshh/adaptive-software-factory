@@ -24,7 +24,7 @@ zforge's own estimate is about 162 USD at API prices for 52 changes, with a midd
 
 | No. | What happened | Example |
 |---|---|---|
-| T1 | A run that stops at the licence's usage limit only says "failed". Nothing says when to try again, and nothing starts again by itself | 15 runs on 13 tickets |
+| T1 | A run that stops at the licence's usage limit only says "failed". Nothing says when to try again, and nothing starts again by itself. Built after 2.1.0: the comment names the limit, the reset time and the next step, and the stop costs nothing (`docs/superpowers/specs/2026-12-24-usage-limit-stops-design.md`). Still open: starting again by itself, which the owner has not asked for | 15 runs on 13 tickets |
 | T2 | Each change is checked alone. Several changes that passed did not work together | the list page got wider than a phone |
 | T3 | Changes to the same page conflict, and there is no merge order. zforge names the files in conflict, and a person solves them | 17 finished changes at once |
 | T4 | Two open changes can both add a migration with the same number | three changes added `002_` |

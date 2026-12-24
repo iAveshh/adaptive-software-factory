@@ -31,8 +31,8 @@ export function waitingFor(changes: ChangeView[], login: string, reviewers: stri
   return sortWaiting(items, now).map(({ v, mine }) => ({ ...v, mine }));
 }
 
-/** Waiting on a person, or for a member's local run: amber on the board. */
-const waits = (v: ChangeView): boolean => v.status === 'waiting' || v.current.kind === 'waiting-local';
+/** Waiting on a person (an approval, or `/zforge` after a usage limit) or for a member's local run: amber on the board. */
+const waits = (v: ChangeView): boolean => v.status === 'waiting' || v.status === 'limited' || v.current.kind === 'waiting-local';
 
 /**
  * The in-flight order of changes already marked yours or not: yours and waiting (on a person or a local run) first,

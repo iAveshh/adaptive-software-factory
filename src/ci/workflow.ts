@@ -11,6 +11,7 @@ import type { ResolvedEnv } from '../env/resolve.js';
 import { hasLocalResources } from '../env/schema.js';
 import { stackCommandPrefixes } from './prefixes.js';
 import { commandsFingerprint, signInFingerprint } from './sign-in.js';
+import { REVIEW_RUN_JOB_MINUTES, RUN_JOB_MINUTES } from './timeouts.js';
 
 export { stackCommandPrefixes };
 
@@ -647,7 +648,7 @@ function renderDoc(config: ZforgeConfig, adapter: HarnessAdapter, ship: (script:
         ...servicesBlock(),
         'runs-on': 'ubuntu-latest',
         // With the reviewer a job runs review-loop stages for up to AI_TIME_BUDGET (30 minutes), plus one run and its tests.
-        'timeout-minutes': ai === null ? 60 : 90,
+        'timeout-minutes': ai === null ? RUN_JOB_MINUTES : REVIEW_RUN_JOB_MINUTES,
         // code: the CODE SIG of the verified tip (set with stage=deploy); the deploy job deploys only that code.
         // ai_stage, iterations, out_of_time, change: set when the loop stopped inside an open AI review round (restart).
         outputs: {

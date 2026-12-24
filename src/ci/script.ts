@@ -1646,17 +1646,27 @@ ci_commits() {
 ci_rounds() {
   CI_ROUNDS="$(fgit log --format=%B refs/remotes/tip --not "$BASE_SHA" 2> /dev/null | grep -Ec '^Zforge-Ci-Fix: [0-9a-f]{64}$' || true)"
   [[ "$CI_ROUNDS" =~ ^[0-9]{1,6}$ ]] || CI_ROUNDS=2
+  # A claim whose run stopped at a usage limit does not count (limit_free names it).
+  local freed c
+  freed="$(fgit log --format=%B refs/remotes/tip --not "$BASE_SHA" 2> /dev/null | sed -n -E 's/^Zforge-Usage-Limit: ci-fix ([0-9a-f]{40})$/\\1/p' | sort -u | tr '\\n' ' ' || true)"
+  for c in $freed; do
+    if [ "$CI_ROUNDS" -gt 0 ] && fgit log -1 --format=%B "$c" 2> /dev/null | grep -Eq '^Zforge-Ci-Fix: [0-9a-f]{64}$'; then CI_ROUNDS=$((CI_ROUNDS - 1)); fi
+  done
   if [ "$CI_ROUNDS" -gt 99 ]; then CI_ROUNDS=99; fi
   # A round that ran on this very code and left it unchanged is not repeated by the next event. Its proof is the builder's
   # evidence commit after the claim (the first "ai-fix" one; later ones belong to later runs) with the same code. A claim
   # without one never got its builder run or its evidence, also when other commits came after it: that round is retried.
-  local hit c
+  # With another claim between them, that evidence is the later claim's, which is judged by its own pass. With the claim
+  # of a /zforge fix between them (its trusted Command-Handled line), it is that command's run, not this claim's.
+  local hit
   if [[ "$TIP_CODE" =~ ^[0-9a-f]{64}$ ]]; then
     while IFS= read -r hit; do
       [ -n "$hit" ] || continue
+      [[ " $freed " != *" $hit "* ]] || continue
       c=""
       IFS= read -r c < <(fgit log --topo-order --reverse --format=%H --grep="^zforge: evidence for $ID (ai-fix)\\$" "$hit..refs/remotes/tip" --not "$BASE_SHA" 2> /dev/null || true) || true
-      if [ -n "$c" ] && [ "$(code_sig "$c")" = "$TIP_CODE" ]; then CI_ROUNDS=2; break; fi
+      [ -n "$c" ] && [ -z "$(fgit log -E --format=%H --grep='^Zforge-Ci-Fix: [0-9a-f]{64}$' --grep='^Zforge-Command-Handled: fix [1-9][0-9]*$' "$hit..$c" --not "$BASE_SHA" 2> /dev/null || true)" ] || continue
+      if [ "$(code_sig "$c")" = "$TIP_CODE" ]; then CI_ROUNDS=2; break; fi
     done < <(fgit log --format=%H --grep="^Zforge-Ci-Fix: $TIP_CODE\\$" refs/remotes/tip --not "$BASE_SHA" 2> /dev/null || true)
   fi
   if [ -n "\${LOCAL_MODE:-}" ]; then CI_ROUNDS=2; fi
@@ -1776,10 +1786,10 @@ persist_evidence() {
       PERSIST_FORGED=1
       vcode=none
     fi
-    # I2: a commit pushed during an agent run that carries a Zforge-Command-Handled or Zforge-Ticket-Sig line (only
+    # I2: a commit pushed during an agent run that carries a Zforge-Command-Handled, -Ticket-Sig or -Usage-Limit line (only
     # zforge writes them; zforge run refuses them too) fails the persist, and the run is rewound.
-    if [ -z "\${LOCAL_MODE:-}" ] && grep -Eq '^Zforge-(Command-Handled|Ticket-Sig):' <<< "\${n:-}"; then
-      echo "::error::a commit pushed during the run carries a Zforge-Command-Handled or Zforge-Ticket-Sig line"
+    if [ -z "\${LOCAL_MODE:-}" ] && grep -Eq '^Zforge-(Command-Handled|Ticket-Sig|Usage-Limit):' <<< "\${n:-}"; then
+      echo "::error::a commit pushed during the run carries a Zforge-Command-Handled, Zforge-Ticket-Sig or Zforge-Usage-Limit line"
       PERSIST_HANDLED=1
       return 1
     fi
@@ -2594,9 +2604,41 @@ work_open() {
     return 1
   fi
 }
+# The comment for a run that stopped at a usage limit (nothing for any other failure); $@: more options.
+limit_comment() {
+  tcli usage-limit --from "$result" --stage "$stage" \${PR:+--pr "$PR"} --run-id "$GITHUB_RUN_ID" --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --config "$ZFORGE_CONFIG" "$@"
+}
+# A comment a usage limit makes pointless goes to the log only: the limit's own comment says what to do.
+side_comment() {
+  if [ -z "$LIMIT_TEXT" ]; then comment "$1"; else echo "zforge: not posted, the run stopped at a usage limit: \${1//::/ }"; fi
+}
+# A stop at a usage limit costs nothing: a trusted commit on the remote tip (its tree, pushed with a lease, as cmd_claim
+# does it) names the claim of this run, a CI fix round or a person's /zforge command, which then does not count.
+limit_free() {
+  local line tip commit
+  if [ -n "\${CI_FIX_RUN:-}" ]; then
+    [[ "\${CI_CLAIM:-}" =~ ^[0-9a-f]{40}$ ]] || return 1
+    line="ci-fix $CI_CLAIM"
+  elif [[ "\${CMD:-}" =~ ^(revise-spec|revise-plan|fix)\\ ([0-9]{1,19})$ ]]; then
+    line="command \${BASH_REMATCH[2]}"
+  else
+    return 0
+  fi
+  fresh_repo
+  tip="$(own_sha)" || return 1
+  fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/zforge/$ID:refs/remotes/tip" || return 1
+  [ "$(fgit rev-parse refs/remotes/tip)" = "$tip" ] || return 1
+  commit="$(printf 'zforge: usage limit for %s\\n\\nZforge-Usage-Limit: %s\\n' "$ID" "$line" | GIT_AUTHOR_NAME=${BOT_NAME} GIT_AUTHOR_EMAIL=${BOT_EMAIL} \\
+    GIT_COMMITTER_NAME=${BOT_NAME} GIT_COMMITTER_EMAIL=${BOT_EMAIL} fgit commit-tree "$tip^{tree}" -p "$tip")" || return 1
+  fgit push -q --force-with-lease="refs/heads/zforge/$ID:$tip" "$ORIGIN_URL" "$commit:refs/heads/zforge/$ID" || return 1
+  LIMIT_FREED=1
+}
 ${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv, appNet, net)}${KEEP_UNPUSHED}run_harness() {
-  local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid pok attempt why built raced
+  local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid pok attempt why built raced tell
   FIX_LOST=""
+  # Set when this run stopped at a usage limit of the account: the comment to post, and whether its claim was taken back.
+  LIMIT_TEXT=""
+  LIMIT_FREED=""
   result="$RUNS/run-$ITER-$stage.json"
   LAST_RESULT="$result"
   if [ -n "\${LOCAL_MODE:-}" ]; then
@@ -2673,7 +2715,9 @@ ${net ? '  net_agent_report "$stage"\n' : ''}${rv === null ? '' : '  if [ "$stag
       echo "::warning::cost record refused the failed run (its message says whether the cost was recorded); the failure stands"
     fi
   fi
-${rv === null || rv.secondLook !== true ? '' : '  if [ -n "$SL_RESULT" ] && [ -n "$TDIR" ]; then tcli cost record --change "$ID" --from "$SL_RESULT" --config "$ZFORGE_CONFIG" --stage second-look' + costTier + ' || echo "::warning::the cost of the second look could not be recorded"; fi\n'}  if [ "$viol" -ne 0 ]; then
+${rv === null || rv.secondLook !== true ? '' : '  if [ -n "$SL_RESULT" ] && [ -n "$TDIR" ]; then tcli cost record --change "$ID" --from "$SL_RESULT" --config "$ZFORGE_CONFIG" --stage second-look' + costTier + ' || echo "::warning::the cost of the second look could not be recorded"; fi\n'}  # A usage limit is no fault of the change: the trusted CLI reads it from the result and gives the one comment.
+  if [ "$bad" -ne 0 ] && [ "$viol" -eq 0 ] && [ -n "$TDIR" ]; then LIMIT_TEXT="$(limit_comment)" || LIMIT_TEXT=""; fi
+  if [ "$viol" -ne 0 ]; then
     rewind_unpersisted "the agent run could not be contained"
     return 1
   fi
@@ -2701,7 +2745,7 @@ ${format ? `  # Set only by this run's own format step (a skipped step must not 
       SYNC_FAILED=1
       echo "::warning::the work tree could not be brought to the pushed code"
     elif [ -n "$DISCARDED" ]; then
-      comment "Zforge: before the trusted tests of stage $stage the work tree was brought to the code pushed to zforge/$ID. These uncommitted, unpushed or untracked files were discarded (push them if they were meant to be part of the change): $DISCARDED"
+      side_comment "Zforge: before the trusted tests of stage $stage the work tree was brought to the code pushed to zforge/$ID. These uncommitted, unpushed or untracked files were discarded (push them if they were meant to be part of the change): $DISCARDED"
     fi
     # A saved test result is what marks a change as built: a build run that failed, or left no code on the branch,
     # gets none, so the next run builds again instead of verifying nothing.
@@ -2729,6 +2773,8 @@ ${format ? `    # The formatter could have rewritten the trusted copy. No new on
       TESTS_FAILED=1
       echo "::warning::tests failed or produced no result; recorded in test-result.json"
     fi
+    # A verify run that did not finish reviewed nothing: its passing tests alone record no verification.
+    if [ "$stage" = verify ] && [ "$bad" -ne 0 ]; then TESTED_SIG=""; fi
   fi
   # A branch created by this run is compared with BASE_SHA, so everything the agent pushed is named in the trailer.
   # A lease lost to a concurrent push is retried ON TOP of the new tip (never forcing): the trusted commit then names
@@ -2765,7 +2811,7 @@ ${rv === null ? '' : `  if [ -n "$REVIEW_SUM" ] && [ "$( { sha256sum < "$EV/ai-r
     if [ -n "$PERSIST_LEASE_FAIL" ]; then
       concurrent_push_stop "$stage"
     elif [ -n "\${PERSIST_HANDLED:-}" ]; then
-      rewind_unpersisted "a commit pushed during the run carries a Zforge-Command-Handled or Zforge-Ticket-Sig line, which only zforge's own commits may carry"
+      rewind_unpersisted "a commit pushed during the run carries a Zforge-Command-Handled, Zforge-Ticket-Sig or Zforge-Usage-Limit line, which only zforge's own commits may carry"
     else
       rewind_unpersisted "could not persist the evidence of stage $stage"
     fi
@@ -2783,17 +2829,28 @@ ${rv === null ? '' : `  if [ -n "$REVIEW_SUM" ] && [ "$( { sha256sum < "$EV/ai-r
     comment "Zforge: the verification record of stage $stage was cleared: $FORGED_WHY."
   fi
   if [ "$stage" = verify ] && [ "\${PERSIST_VCODE:-none}" = none ]; then
-    ${format ? `if [ -n "$FMT_COMMITTED" ]; then why="zforge's format step committed formatting changes after the verify run reviewed the code, so that review does not cover them; verify runs again on the formatted code"
+    # Only a reason that is the stop itself goes to the log after a usage limit; every other one is a comment.
+    tell=comment
+    ${format ? `if [ -n "$FMT_COMMITTED" ] && [ "$bad" -eq 0 ]; then why="zforge's format step committed formatting changes after the verify run reviewed the code, so that review does not cover them; verify runs again on the formatted code"
     el` : ''}if [ -n "\${DEPS_STALE:-}" ]; then why="$DEFAULT_BRANCH was merged in this job and stack.installCommand failed afterwards, so the tests ran on the dependencies of the earlier code"
     elif [ -n "\${PERSIST_FORGED:-}" ]; then why="$FORGED_WHY"
     elif [ -n "\${LINKS_BAD:-}" ]; then why="the tree has a symlink that resolves into zforge-evidence/, or a symlink inside it ($LINKS_BAD); remove it (code must not reach the evidence folder) and push again"
     elif [ -n "$TESTS_FAILED" ]; then why="the trusted tests failed (see zforge-evidence/$ID/test-output.txt)"
+    elif [ -z "$SYNC_FAILED" ] && [ "$bad" -ne 0 ]; then why="the verify agent run did not finish"; tell=side_comment
     elif [ -n "$SYNC_FAILED" ] || [ -z "$TESTED_SIG" ]; then why="the work tree could not be brought to, or compared with, the code pushed to zforge/$ID"
     else why="code was pushed during the verify run, so the tested code is no longer the code on zforge/$ID; comment /zforge to verify the new code"; fi
-    comment "Zforge: the verification of stage verify was not recorded: $why."
+    "$tell" "Zforge: the verification of stage verify was not recorded: $why."
   fi
   if [ "$bad" -ne 0 ]; then
-    comment "Zforge run failed at stage $stage (iteration $ITER). See $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+    if [ -z "$LIMIT_TEXT" ]; then
+      comment "Zforge run failed at stage $stage (iteration $ITER). See $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+    else
+      if ! limit_free; then
+        echo "::warning::the stop could not be left uncounted (the branch moved or the push was refused)"
+        LIMIT_TEXT="$(limit_comment --counted 2> /dev/null)" || LIMIT_TEXT="Zforge paused at stage $stage: the usage limit was reached. See $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+      fi
+      comment "$LIMIT_TEXT"
+    fi
     return 1
   fi
 }
@@ -3865,7 +3922,7 @@ ${jiraId ? `  # jira.projectKey: a spec needs the ticket's Jira id, so a ticket 
     continue
   fi
   if ! run_harness "$STAGE" "$SKILL"; then
-    if [ -n "$CMD" ]; then cmd_failed; fi
+    if [ -n "$CMD" ] && [ -z "$LIMIT_FREED" ]; then cmd_failed; fi
     FAILED=1
     break
   fi
@@ -3977,6 +4034,8 @@ ci_claim() {
   commit="$(printf 'zforge: ci fix for %s\\n\\nZforge-Ci-Fix: %s\\n' "$ID" "$TIP_CODE" | GIT_AUTHOR_NAME=${BOT_NAME} GIT_AUTHOR_EMAIL=${BOT_EMAIL} \\
     GIT_COMMITTER_NAME=${BOT_NAME} GIT_COMMITTER_EMAIL=${BOT_EMAIL} fgit commit-tree "$tip^{tree}" -p "$tip")" || return 1
   fgit push -q --force-with-lease="refs/heads/zforge/$ID:$tip" "$ORIGIN_URL" "$commit:refs/heads/zforge/$ID" || return 1
+  # limit_free names it when the round stops at a usage limit.
+  CI_CLAIM="$commit"
   tgit fetch -q --no-tags "$FR" "$commit" || return 1
   tgit update-ref "refs/remotes/origin/zforge/$ID" "$commit" || return 1
   tgit reset -q --mixed "$commit" || return 1

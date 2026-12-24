@@ -4,14 +4,16 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 ## Unreleased
 
+- A run that stops at the Claude usage limit now says so on the pull request: which limit, when it resets (when Claude Code says), that the limit is what stopped it, not the change, and to comment `/zforge` after the reset. The stop uses up no CI fix round and no `/zforge revise` or `/zforge fix`. Local runs and Jira say the same. The status app shows such a change as `paused · usage limit` in amber, with the reset time when known: it counts with "waiting on people", not as failed, and not as a failed run in the figures.
+- Fixed: a `verify` run that stopped or failed still recorded the code as verified when the tests passed. It records nothing now, and the next run verifies again.
 - When the AI review waits for a decision, zforge now says so in one comment with the open questions and how to answer them, and mentions the people who asked.
-- With `deploy.approval: environment`, an extra run no longer asks for a second deploy approval of the same code: a new job, `deploy-check`, finds the request that already waits, and the deploy job is skipped. Neither is seen on real GitHub yet.
+- With `deploy.approval: environment`, an extra run no longer asks for a second deploy approval of the same code: a new job, `deploy-check`, finds the request that already waits, and the deploy job is skipped. Both were seen working on real GitHub.
 - The status app's board keeps its look and adds spend: dollars on every change, the total in flight, the spend of each agent, and a Spend view for open and merged changes. A figure opens the merged changes behind it, a stage of a change opens its runs, waits and agents, a decision opens its details, and a View menu picks the sections, compact rows and light or dark. It only shows and filters; it changes nothing on GitHub. The app is not in the release package: build it again from a clone (`npm run bundle`).
 - The status app follows a renamed repository. Before, started with the old name, it showed no changes and no error. It is in the app only: build it again from a clone.
 
 ### Needs your attention
 
-- This changes the workflow file. After you merge the update, run `zforge update --open-changes`. A change of `deploy.approval` now changes the workflow file too: `zforge settings set` writes it again.
+- This changes the workflow file: run `zforge update`, and after you merge it `zforge update --open-changes`. A change of `deploy.approval` now changes the workflow file too: `zforge settings set` writes it again.
 
 ## 2.1.0 (2026-12-24)
 

@@ -81,6 +81,15 @@ describe('trailers', () => {
     expect(wasVerified(log)).toBe(false);
     expect(wasVerified(`Zforge-Verified-Code: ${'a'.repeat(64)}`)).toBe(true);
   });
+  // The guards break lines only at \n, so the reader must too: an agent's "x\rZforge-..." line passes them.
+  it.each([['\\r', '\r'], ['U+2028', '\u2028'], ['U+2029', '\u2029']])('breaks lines only at a newline, never at %s', (_name, sep) => {
+    const handled = 'Zforge-Command-Handled: fix 13\n';
+    expect(handledFromLog(`${handled}note\n\nx${sep}Zforge-Usage-Limit: command 13\n`)).toEqual([{ kind: 'fix', id: 13 }]);
+    expect(handledFromLog(`${handled}Zforge-Usage-Limit: command 13${sep}x\n`)).toEqual([{ kind: 'fix', id: 13 }]);
+    expect(handledFromLog(`x${sep}Zforge-Command-Handled: fix 14\nZforge-Command-Handled: fix 15${sep}x\n`)).toEqual([]);
+    expect(wasVerified(`x${sep}Zforge-Verified-Code: ${'a'.repeat(64)}\n`)).toBe(false);
+    expect(wasVerified(`Zforge-Verified-Code: ${'a'.repeat(64)}${sep}x\n`)).toBe(false);
+  });
 });
 
 const ic = (id: number, login: string, body: string, at: string, more: Partial<IssueComment> = {}): IssueComment => ({ id, login, body, at, updatedAt: at, ...more });
@@ -389,5 +398,19 @@ describe('m8: a command on a closed or merged pull request', () => {
     expect(gh.posted[0]).toContain('this pull request is closed or merged');
     const open = { ...client({ comments: [ic(40, 'alice', '/zforge fix the typo', '2026-12-17T10:00:00Z')] }), prOpen: async () => true };
     expect((await pendingCommand(open, { pr: 7, issue: 1, changeId: 'issue-1', log: '', stage: 'done', facts: F })).line).toBe('fix 40');
+  });
+});
+
+describe('handledFromLog after a stop at the usage limit', () => {
+  const claim = 'Zforge-Command-Handled: revise-spec 7\n';
+  const back = 'Zforge-Usage-Limit: command 7\n';
+  it('a command given back is open again, also after more than one stop', () => {
+    expect(handledFromLog(claim + back)).toEqual([]);
+    expect(handledFromLog(claim + back + claim + back)).toEqual([]);
+    expect(handledFromLog(claim + back + claim)).toHaveLength(2);
+  });
+  it('gives back only the command it names', () => {
+    expect(handledFromLog(`${claim}Zforge-Command-Handled: fix 8\n${back}`)).toEqual([{ kind: 'fix', id: 8 }]);
+    expect(handledFromLog(`${claim}Zforge-Usage-Limit: ci-fix ${'a'.repeat(40)}\n`)).toHaveLength(1);
   });
 });

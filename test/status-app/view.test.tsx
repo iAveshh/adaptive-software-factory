@@ -72,6 +72,27 @@ describe('status view', () => {
     expect(counts().slice(0, 3)).toEqual(['3 working', '2 waiting on people', '1 failed']);
   });
 
+  it('a change paused at a usage limit counts with waiting on people, not failed, and wears an amber badge', async () => {
+    const paused = change(17, { status: 'limited', stage: 'build', waitingSince: null, current: { kind: 'limited', since: iso(4 * MIN) }, limit: { name: null, resets: '3:20am (UTC)' } });
+    await start(inFlight([{ v: paused }]));
+    await click('[data-chips] .chip');
+    expect(q('.chip [data-status]')[0]?.textContent).toBe('paused · usage limit · resets 3:20am (UTC) · 4m00s ago');
+    expect(q('.chip')[0]?.dataset['tone']).toBe('y');
+  });
+
+  it.each([
+    ['Dec 27, 6:11am (UTC)', 'resets Dec 27, 6:11am (UTC), then comment /zforge'],
+    [null, 'comment /zforge after the reset'],
+  ])('an opened paused change keeps the reset (%s) out of the badge and in the waiting fact', async (resets, words) => {
+    const paused = change(17, { status: 'limited', stage: 'build', waitingSince: null, current: { kind: 'limited', since: iso(4 * MIN) }, limit: { name: 'weekly', resets } });
+    await start(changeScreen(paused));
+    expect(q('[data-card] [data-badge]')[0]?.textContent).toBe('PAUSED · USAGE LIMIT');
+    const fact = q('[data-card] [data-resume]')[0];
+    expect(fact?.previousElementSibling?.textContent).toBe('waiting');
+    expect(fact?.textContent).toBe(words);
+    expect(fact?.className).toBe('tone-wait');
+  });
+
   it('the spend tile marks a total with a change that gave no full figure', async () => {
     await start(board({ ...health(), costPartial: 2 }));
     expect(q('[data-tile="spend"] [data-value]')[0]?.textContent).toBe('$0.94+');

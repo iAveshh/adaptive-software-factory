@@ -1185,7 +1185,8 @@ button.tl-row:focus-visible { outline-offset: -2px; }
   border-radius: var(--r-sm);
 }
 
-.badge[data-tone="waiting"] { --tone: var(--wait); --tone-fg: var(--wait-fg); }
+.badge[data-tone="waiting"],
+.badge[data-tone="limited"] { --tone: var(--wait); --tone-fg: var(--wait-fg); }
 .badge[data-tone="failed"] { --tone: var(--bad); --tone-fg: var(--bad-fg); }
 .badge[data-tone="done"] { --tone: var(--ok); --tone-fg: var(--ok-fg); }
 
@@ -1256,6 +1257,11 @@ button.tl-row:focus-visible { outline-offset: -2px; }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* What to do about a usage limit is read in full. */
+.kv dd[data-resume] {
+  white-space: normal;
 }
 
 .acts {

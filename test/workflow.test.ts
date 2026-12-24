@@ -1497,15 +1497,17 @@ describe('AI review in the workflow', () => {
     // the trusted copy): with the prelude's sha256 masked, these renders are byte for byte main's (checked for these six configs).
     // PATH check (empty entries, hops through writable places under /run): with the prelude's sha256 masked, the six renders are
     // byte for byte those of the commit before.
+    // Re-pinned 2026-12-24 (ci_rounds leaves out the evidence of a later /zforge fix): with the prelude's sha256 masked, all six
+    // renders are byte for byte those of the commit before.
     // Re-pinned 2026-12-24 (T8): ai_wait posts the waiting comment at await-decision; the render diff is that block only.
     // Re-pinned 2026-12-24 (T9): the job deploy-check, and the deploy job's needs and if, are new (render diff checked).
     // Re-pinned 2026-12-24 (review fixes of T8 and T9): deploy-check passes the default branch (and, in the AI renders,
     // `review waiting` takes --local); render diff checked.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '54286225cb5e5b04f2dd1e96628fa135755c9f2622c8070820b55bc7f6583536'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'ffdd450ed9f3f2941cc814a6848aa2546150509f7c25dccc2b24f18a2792b185'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '83a664d78aec3abd5e637f97518d11af1f8aa0123f8dc1fedaa94ff14dc8e312'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '0cf05cfc05fba42f90fdd71cfe0ff416c4cacb7cf934c4ac5cf1d77b3afe39d6'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '35ced65db6f49146af74f3fbb1fe5378b5a3f93db912581a8ebe799897db42eb'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '8251444fab5796c3a397b9dfe08d0f2b766435cce0eeb27586c6e9988c83e7d1'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1625,14 +1627,16 @@ describe('AI review in the workflow', () => {
     // the trusted copy): with the prelude's sha256 masked, these renders are byte for byte main's (checked for these six configs).
     // PATH check (empty entries, hops through writable places under /run): with the prelude's sha256 masked, the six renders are
     // byte for byte those of the commit before.
+    // Re-pinned 2026-12-24 (ci_rounds leaves out the evidence of a later /zforge fix): with the prelude's sha256 masked, all six
+    // renders are byte for byte those of the commit before.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     // Re-pinned 2026-12-24 (T9): the job deploy-check, and the deploy job's needs and if, are new (render diff checked).
     // Re-pinned 2026-12-24 (review fixes of T8 and T9): deploy-check passes the default branch (and, in the AI renders,
     // `review waiting` takes --local); render diff checked.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'f288bd54f69a7e425f5afecba022bbe1178fb372eff19425c629abcc95d6eed1'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '98b60d2976f0b0494b2300bd796858847328a109e4189984b56dd57dbb842e71'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '1edd3fad87c46c8960dbcf8352cd3ff6e8c1f16b0ab4c3017a6d3dfba3db3dff'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '27ef894359e442acc886b1d2ce5d00d54ebdaea7792487bcf135c8003d07d23f'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '3d2caf0c0b5e0c218a66c16800444a5f2bcd52786bc2d579fdb8df76a3b820b8'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'bef4f2d7e3162c244f97642df6a66f0f4b7346c05dd7e06e674b57224fbf43e8'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2127,6 +2131,8 @@ describe('off render pin (Batch B, network limits)', () => {
   // changed with the /dismiss run (ZFORGE_DISMISS_RUN, the dismiss-run block, ai_answers). The copilot value did not move.
   // Re-pinned 2026-12-22 (merge of any-project-by-config, PR 27): the render is the word-level three-way merge of both sides' renders
   // against their merge base (checked for every config, and for the prelude): stack environments plus the CI model read at run time.
+  // Re-pinned 2026-12-24 (usage limit review): all of these moved only by ci_rounds (a later claim's evidence is not an
+  // earlier claim's) and by which verification reasons stay comments, checked by diffing the old and new renders.
   const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
   const kinds: [string, Record<string, unknown>, 'claude-code' | 'copilot'][] = [
     ['anthropic-key', { ...base, harness: 'claude-code' }, 'claude-code'],
@@ -2140,10 +2146,10 @@ describe('off render pin (Batch B, network limits)', () => {
   // Re-pinned 2026-12-24 (review fixes of T8 and T9): deploy-check passes the default branch (and, in the AI renders,
   // `review waiting` takes --local); render diff checked.
   const PINNED: Record<string, string> = {
-    'anthropic-key': '851feca036624aea1adcf74d018b51c2086cbcb9e6803cf2cc093f3eac98145c',
-    'claude-licence': '1a670e5efd90663e33b2098d684873993ab607c4193fe27f18bf0aa589889530',
-    'openrouter-key': '42d176cf7bf1bd263eaade2746f556e0fb15e34b0c7d5ab661aac5d05385953a',
-    'copilot-licence': 'e97462aa111344b6a5f7957dbd8ad328d69b71391ed7a7c6fd7c7e16a404fad7',
+    'anthropic-key': '9868b17301496704f959dd1bab5cdc3ee0be56659e7a38e04476151ea3a5838e',
+    'claude-licence': 'c2ad8de2bb0df86515c58674c1f37170a24cc4c32917ce587ce85b8d0bd2696b',
+    'openrouter-key': '384a8fe1c7096e6b272fd4bd2f8533fe79bb3802d4dfb4ee9143127fbe1e8f22',
+    'copilot-licence': '7ae03ac0568f838470383a9a9cdf70b5cebfcbaedae2093c33f2803e57b0ab8a',
   };
   const pinOf = (c: Record<string, unknown>, h: 'claude-code' | 'copilot'): string =>
     createHash('sha256').update(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h)).split(PRELUDE_SHA256).join('PRELUDE')).digest('hex');
@@ -2175,6 +2181,9 @@ describe('off render pin (Batch B, network limits)', () => {
   // to the render of the commit before, the only differences are "the" put back (or left out at a line wrap) by hand.
   // Re-pinned for the spend counter's review fixes (2026-12-23), here and above: run_harness passes --agent for a CI fix round and a
   // person's fix, and the deploy comment carries the table (render diff against the commit before checked: only those lines).
+  // Re-pinned for usage limit stops (2026-12-24), here and above: run_harness learned limit_comment, side_comment and limit_free, a
+  // failed verify run records nothing, and a refused agent commit line includes Zforge-Usage-Limit (render diff against the commit
+  // before checked: only those lines, and the prelude's ci_rounds).
   it('off render, prelude hash aside, is the render before Batch B', () => {
     for (const [name, c, h] of kinds) expect(pinOf(c, h), name).toBe(PINNED[name]);
   });
