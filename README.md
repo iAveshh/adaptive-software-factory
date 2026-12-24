@@ -4,7 +4,7 @@ You write a ticket (a GitHub issue that says what you want). An AI coding agent 
 
 It runs on GitHub Actions in your own repository. The command you install is called `zforge`.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-dark.svg"><img src="docs/images/architecture-light.svg" alt="How zenith-forge works. The zforge command sets up and changes one file, zforge.yaml, in your GitHub repository, through a pull request you merge. You write a ticket. An AI agent writes the spec and you approve it. It writes the plan and you approve it. It builds, verifies and reviews the change. A high-risk change also needs a named reviewer, and a deploy, if you set one up, needs your approval. You merge. zforge, plain code and not AI, picks each next step, runs your tests, guards its own files, records every step and deploys only verified code." width="100%"></picture>
+<img src="docs/images/architecture-light.svg" alt="How zenith-forge works. The zforge command sets up and changes one file, zforge.yaml, in your GitHub repository, through a pull request you merge. You write a ticket. An AI agent writes the spec and you approve it. It writes the plan and you approve it. It builds, verifies and reviews the change. A high-risk change also needs a named reviewer, and a deploy, if you set one up, needs your approval. You merge. zforge, plain code and not AI, picks each next step, runs your tests, guards its own files, records every step and deploys only verified code." width="100%">
 
 ## Set it up
 
