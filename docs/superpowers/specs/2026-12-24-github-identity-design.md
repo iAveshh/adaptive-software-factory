@@ -63,7 +63,7 @@ github:
 
 **The App needs `network.mode: report` or `enforce`.** Only then do the building agent, the installs and the tests run under accounts of their own, which cannot read the trusted step's variables or use `sudo`. `validate-config` refuses `github.app` without it. New TypeScript and JavaScript projects start with `report`. A project that cannot switch it on (Copilot, tests that need Docker) keeps the zforge line only.
 
-`zforge check` says whether the secret, the App's installation and the name fit.
+`zforge check` reports the secret and the bot user; the person's `gh` login cannot read the App's installation, so a missing installation is reported by the workflow's warning.
 
 ### 3. In the workflow
 

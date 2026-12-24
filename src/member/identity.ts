@@ -9,12 +9,13 @@ import { resolve, win32 } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { findOnPath, type FullRunner } from '../cli/runner.js';
+import { GhCliClient } from '../github/client.js';
 import { plain } from '../cli/settings.js';
-import { APP_KEY_SECRET } from '../config/schema.js';
+import { APP_KEY_SECRET, type ZforgeConfig } from '../config/schema.js';
 import { compareVersions } from '../harness/index.js';
 import { ZFORGE_VERSION } from '../version.js';
 import { appOf, installedOn } from './app-api.js';
-import { defaultAppName, MAX_APP_NAME, registerApp } from './app-registration.js';
+import { AppMade, appsPage, defaultAppName, MAX_APP_NAME, registerApp } from './app-registration.js';
 import { Stopped } from './ask.js';
 import { ownCli, ownCliHash } from './check.js';
 import { api, findProject, ProjectError, validRepo, type Project } from './project.js';
@@ -76,6 +77,9 @@ function readKey(file: string): string {
 
 interface Options { name?: string; repo?: string; 'key-file'?: string; 'client-id'?: string }
 
+/** For a command the person is to run: --repo when this one was given it. */
+const repoOption = (p: Project, o: Options): string => (o.repo === undefined ? '' : ` --repo ${p.repo}`);
+
 function options(argv: string[]): Options | undefined {
   let v: Options;
   try {
@@ -90,8 +94,19 @@ function options(argv: string[]): Options | undefined {
   return v;
 }
 
+/** The key is used with api.github.com by Node itself, which, unlike gh, does not take a proxy from the environment. */
+async function reachable(request: typeof fetch): Promise<void> {
+  try {
+    await request('https://api.github.com/', { headers: { 'user-agent': 'zforge' }, signal: AbortSignal.timeout(10_000) });
+  } catch {
+    // Only where this Node has the switch.
+    const how = process.allowedNodeEnvironmentFlags.has('--use-env-proxy') ? ' If HTTPS_PROXY names your proxy, you can also set NODE_USE_ENV_PROXY=1 and run this again.' : '';
+    throw new ProjectError(`https://api.github.com/ does not answer: this computer reaches GitHub only through gh, perhaps because of a proxy, and zforge identity needs to reach it itself. Run this command on a computer with direct access.${how} Nothing was changed`);
+  }
+}
+
 /** Everything that would stop the command later is looked at before anything is made. */
-async function ready(p: Project, o: Options, run: FullRunner, deps: IdentityDeps): Promise<{ organisation: boolean }> {
+async function ready(p: Project, o: Options, run: FullRunner, deps: IdentityDeps): Promise<{ organisation: boolean; app: NonNullable<ZforgeConfig['github']>['app'] }> {
   const info = await api(`repos/${p.repo}`, p.repo, run) as { owner?: { type?: unknown }; permissions?: { admin?: unknown } } | undefined;
   if (info?.permissions?.admin !== true) throw new ProjectError(`your login is no admin of ${p.repo}, which storing the App's key needs: ask an admin to run zforge identity. Nothing was changed`);
   const { yaml, manifest } = await installedZforge(p, run);
@@ -105,9 +120,18 @@ async function ready(p: Project, o: Options, run: FullRunner, deps: IdentityDeps
     throw new ProjectError('zforge needs the network limit on for a name of its own: run `zforge settings set network.mode report`, merge its pull request, then run this again. Nothing was changed');
   }
   if (cfg.github?.app !== undefined && o['key-file'] === undefined) {
-    throw new ProjectError(`zforge.yaml names the App ${cfg.github.app.slug} already. To store a key of it: zforge identity --key-file <file.pem> --client-id ${cfg.github.app.clientId}. Nothing was changed`);
+    throw new ProjectError(`zforge.yaml names the App ${cfg.github.app.slug} already. To store a key of it: zforge identity --key-file <file.pem> --client-id ${cfg.github.app.clientId}${repoOption(p, o)}. Nothing was changed`);
   }
-  return { organisation: info.owner?.type === 'Organization' };
+  if (o['key-file'] === undefined) {
+    // A run whose pull request is not merged yet has stored a key: another App would be one too many.
+    const names = await new GhCliClient(run, p.repo).repoSecretNames();
+    if (names === null) throw new ProjectError(`could not list the secrets of ${p.repo}, so it is not known whether an App's key is stored already: try again. Nothing was changed`);
+    if (names.includes(APP_KEY_SECRET)) {
+      throw new ProjectError(`${p.repo} has the secret ${APP_KEY_SECRET} already, so an App was made for it. To go on with that App, make a private key on its settings page, then run: zforge identity --key-file <file.pem> --client-id <id>${repoOption(p, o)}. To start afresh, delete the secret (gh secret delete ${APP_KEY_SECRET} --repo ${p.repo}), and the old App. Nothing was changed`);
+    }
+  }
+  await reachable(deps.fetch ?? fetch);
+  return { organisation: info.owner?.type === 'Organization', app: cfg.github?.app };
 }
 
 /** `zforge identity`; undefined for wrong use. */
@@ -119,8 +143,10 @@ export async function identity(argv: string[], cwd: string, run: FullRunner, dep
   const given = keyFile === undefined ? undefined : readKey(resolve(cwd, keyFile));
   const p = await findProject({ cwd, run, ...(o.repo === undefined ? {} : { repo: o.repo }) });
   if (p.fork === true && o.repo === undefined) throw new ProjectError(`${p.repo} is a fork: run this in a clone of the project it was forked from, or pass --repo ${p.repo}`);
-  const { organisation } = await ready(p, o, run, deps);
+  const { organisation, app } = await ready(p, o, run, deps);
   const owner = p.repo.split('/')[0]!;
+  const ours = (account: string): boolean => account.toLowerCase() === owner.toLowerCase();
+  const elsewhere = (slug: string, account: string): string => `the App ${slug} is of the account ${account}, but the repository ${p.repo} is of ${owner}`;
   const request = deps.fetch ?? fetch;
   const open = deps.open ?? openBrowser;
   const now = deps.now ?? Date.now;
@@ -133,29 +159,40 @@ export async function identity(argv: string[], cwd: string, run: FullRunner, dep
   let settingsUrl: string;
   try {
     let pem: string;
+    let appOwner: string;
     if (given === undefined) {
       try {
-        ({ slug, clientId, pem, settingsUrl } = await registerApp(
+        ({ slug, clientId, pem, owner: appOwner, settingsUrl } = await registerApp(
           { owner, organisation, name: o.name ?? defaultAppName(owner) },
           { fetch: request, open, say: (line) => void say(line), signal: stop.signal },
         ));
       } catch (e) {
-        if (stop.signal.aborted) throw new Stopped();
+        if (stop.signal.aborted && !(e instanceof AppMade)) throw new Stopped();
         throw e;
       }
+      if (!ours(appOwner)) throw new ProjectError(`${elsewhere(slug, appOwner)}, so its key was not stored. Delete it (${appsPage({ owner: appOwner, organisation: false })} for a personal account, ${appsPage({ owner: appOwner, organisation: true })} for an organisation), then run this again signed in on github.com as one who can make Apps for ${owner}`);
       say(`GitHub made the App ${slug} (client id ${clientId}).`);
     } else {
       clientId = o['client-id']!;
       pem = given;
       try {
-        ({ slug } = await appOf(clientId, pem, request));
+        ({ slug, owner: appOwner } = await appOf(clientId, pem, request));
       } catch (e) {
         throw new ProjectError(`GitHub does not take this key for the client id ${clientId} (${(e as Error).message}): nothing was changed`);
       }
-      settingsUrl = `https://github.com/${organisation ? `organizations/${owner}/` : ''}settings/apps/${slug}`;
+      if (!ours(appOwner)) throw new ProjectError(`${elsewhere(slug, appOwner)}: zforge takes only an App of ${owner}. If ${slug} was made by mistake, delete it on the GitHub Apps page of ${appOwner}. Nothing was changed`);
+      settingsUrl = `${appsPage({ owner, organisation })}/${slug}`;
+      // The key of another App takes the place of the one in use: not before that App can work.
+      if (app !== undefined && app.clientId !== clientId) {
+        const install = `https://github.com/apps/${slug}/installations/new`;
+        const installed = await installedOn(p.repo, clientId, pem, request).catch((e: Error) => {
+          throw new ProjectError(`could not see whether the App ${slug} is installed on ${p.repo} (${e.message}): nothing was changed`);
+        });
+        if (!installed) throw new ProjectError(`the App ${slug} is not installed on ${p.repo}: install it at ${install}, then run this again; nothing was changed`);
+      }
       if (stop.signal.aborted) throw new Stopped();
     }
-    const again = `zforge identity --key-file <file.pem> --client-id ${clientId}${o.repo === undefined ? '' : ` --repo ${p.repo}`}`;
+    const again = `zforge identity --key-file <file.pem> --client-id ${clientId}${repoOption(p, o)}`;
     const goOn = `To go on, make a private key on ${settingsUrl} (GitHub downloads a .pem file), then run: ${again}`;
 
     // What gh says is not repeated: it was given the key.
@@ -195,14 +232,15 @@ export async function identity(argv: string[], cwd: string, run: FullRunner, dep
     unhook();
   }
 
-  const settings = { enabled: 'true', slug, clientId, botId: String(botId) };
+  // Switched off stays switched off: a new key is no wish to switch it on.
+  const settings = { enabled: String(app?.enabled ?? true), slug, clientId, botId: String(botId) };
   const words = Object.entries(settings).flatMap(([name, value]) => [`github.app.${name}`, value]);
   say('');
   let code: number;
   try {
     code = await changeSettings([...words, '--repo', p.repo], false, { cwd, run, ...(deps.host === undefined ? {} : { host: deps.host }), ...(deps.cli === undefined ? {} : { cli: deps.cli }), ...(deps.registry === undefined ? {} : { registry: deps.registry }) });
   } catch (e) {
-    throw new ProjectError(`${(e as Error).message}. The key is stored and the App is installed: after correcting this, run: zforge settings set ${words.join(' ')}`);
+    throw new ProjectError(`${(e as Error).message}. The key is stored and the App is installed: after correcting this, run: zforge settings set ${words.join(' ')}${repoOption(p, o)}`);
   }
   if (code !== 0) return code;
   say(`\nOne step is left for you, because GitHub takes a logo only by hand: download ${LOGO} and upload it on ${settingsUrl} under "Display information".`);

@@ -3,8 +3,10 @@
 // The key stays in memory: it is never written to disk or printed, and no error holds a word of GitHub's answer.
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type ServerResponse } from 'node:http';
+import { finished } from 'node:stream';
+import { setTimeout as delay } from 'node:timers/promises';
 
-export interface RegisteredApp { slug: string; clientId: string; pem: string; settingsUrl: string }
+export interface RegisteredApp { slug: string; clientId: string; pem: string; owner: string; settingsUrl: string }
 export interface RegistrationDeps { fetch: typeof fetch; open(url: string): void; say(line: string): void; timeoutMs?: number; signal?: AbortSignal }
 
 const HOMEPAGE = 'https://github.com/iAveshh/zenith-forge';
@@ -13,8 +15,15 @@ export const MAX_APP_NAME = 34;
 const CODE = /^[A-Za-z0-9_-]{1,100}$/;
 const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,33})$/;
 const CLIENT_ID = /^[A-Za-z0-9._]{5,64}$/;
+/** The name of an account. */
+export const LOGIN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
 const WAIT_MS = 10 * 60_000;
 const ASK_MS = 30_000;
+/** How long the browser may take to get the last page before its connection is closed. */
+const PAGE_MS = 2_000;
+
+/** GitHub made the App, but its key is not here: unlike a stop before that, something was changed. */
+export class AppMade extends Error {}
 
 /** What the App is to be: three rights, private to its owner, and no webhook or events. */
 export function manifestOf(o: { name: string; redirectUrl: string }): Record<string, unknown> {
@@ -34,22 +43,25 @@ const escape = (s: string): string => s.replace(/[&<>"']/g, (c) => `&#${c.charCo
 
 const same = (a: string, b: string): boolean => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
-function page(res: ServerResponse, status: number, body: string, done?: () => void): void {
+function page(res: ServerResponse, status: number, body: string): void {
   res.writeHead(status, {
     'content-type': 'text/html; charset=utf-8',
     'cache-control': 'no-store',
     'content-security-policy': "default-src 'none'; form-action https://github.com; base-uri 'none'; frame-ancestors 'none'",
     connection: 'close',
   });
-  res.end(`<!doctype html><meta charset="utf-8"><title>zforge</title>${body}`, done);
+  res.end(`<!doctype html><meta charset="utf-8"><title>zforge</title>${body}`);
 }
 
-/** The new App for this code. Only its slug, client id and key are read. */
+/** Where the Apps of an account or organisation are listed, and deleted. */
+export const appsPage = (o: { owner: string; organisation: boolean }): string => (o.organisation ? `https://github.com/organizations/${o.owner}/settings/apps` : 'https://github.com/settings/apps');
+
+/** The new App for this code. Only its slug, client id, key and owner are read. */
 async function convert(code: string, o: { owner: string; organisation: boolean }, d: RegistrationDeps): Promise<RegisteredApp> {
-  const apps = o.organisation ? `https://github.com/organizations/${o.owner}/settings/apps` : 'https://github.com/settings/apps';
-  const failed = (why: string): Error => new Error(`GitHub did not hand over the new App (${why}). If it is listed at ${apps}, delete it there, then run this again`);
+  const apps = appsPage(o);
+  const failed = (why: string): Error => new AppMade(`GitHub did not hand over the new App (${why}). If it is listed at ${apps}, delete it there, then run this again`);
   let status: number;
-  let answer: { slug?: unknown; client_id?: unknown; pem?: unknown };
+  let answer: { slug?: unknown; client_id?: unknown; pem?: unknown; owner?: { login?: unknown } | null };
   try {
     const signals = [AbortSignal.timeout(ASK_MS), ...(d.signal === undefined ? [] : [d.signal])];
     const r = await d.fetch(`https://api.github.com/app-manifests/${code}/conversions`, {
@@ -64,11 +76,12 @@ async function convert(code: string, o: { owner: string; organisation: boolean }
     throw failed('no answer that could be read');
   }
   const { slug, client_id: clientId, pem } = answer ?? {};
+  const owner = answer?.owner?.login;
   if (status !== 201) throw failed(`answer ${status}`);
-  if (typeof slug !== 'string' || !SLUG.test(slug) || typeof clientId !== 'string' || !CLIENT_ID.test(clientId) || typeof pem !== 'string' || !pem.startsWith('-----BEGIN ')) {
+  if (typeof slug !== 'string' || !SLUG.test(slug) || typeof clientId !== 'string' || !CLIENT_ID.test(clientId) || typeof pem !== 'string' || !pem.startsWith('-----BEGIN ') || typeof owner !== 'string' || !LOGIN.test(owner)) {
     throw failed('an answer of another shape');
   }
-  return { slug, clientId, pem, settingsUrl: `${apps}/${slug}` };
+  return { slug, clientId, pem, owner, settingsUrl: `${apps}/${slug}` };
 }
 
 /**
@@ -85,10 +98,19 @@ export async function registerApp(o: { owner: string; organisation: boolean; nam
   let used = false;
   let end!: (result: RegisteredApp | Error) => void;
   const ended = new Promise<RegisteredApp | Error>((resolve) => (end = resolve));
+  /** Settles when the last page has gone out, or its connection is gone. */
+  let shown: Promise<unknown> = Promise.resolve();
+  let timer: NodeJS.Timeout | undefined;
 
   const server = createServer((req, res) => {
     if (req.headers.host !== host) return page(res, 400, '<p>Refused.</p>');
-    const url = new URL(req.url ?? '/', `http://${host}`);
+    let url: URL;
+    try {
+      // `//` alone has no host to it.
+      url = new URL(req.url ?? '/', `http://${host}`);
+    } catch {
+      return page(res, 400, '<p>Refused.</p>');
+    }
     if (req.method === 'GET' && url.pathname === path) {
       const manifest = JSON.stringify(manifestOf({ name: o.name, redirectUrl: `http://${host}/created` }));
       return page(res, 200, `<h1>zforge</h1><p>GitHub shows you the App ${escape(o.name)} before it is made.</p>`
@@ -98,14 +120,25 @@ export async function registerApp(o: { owner: string; organisation: boolean; nam
     const code = url.searchParams.get('code') ?? '';
     if (used || !same(url.searchParams.get('state') ?? '', state) || !CODE.test(code)) return page(res, 400, '<p>Refused.</p>');
     used = true;
+    // The App exists from here on: its key is waited for as long as the request for it takes.
+    clearTimeout(timer);
+    // Also settles for a browser that has gone away.
+    const sent = new Promise((resolve) => finished(res, resolve));
+    const last = (result: RegisteredApp | Error, status: number, body: string): void => {
+      shown = sent;
+      page(res, status, body);
+      end(result);
+    };
     void convert(code, o, d).then(
-      (app) => page(res, 200, '<p>The App is made. Go back to your terminal.</p>', () => end(app)),
-      (e: Error) => page(res, 502, '<p>That did not work. Your terminal says why.</p>', () => end(e)),
+      (app) => last(app, 200, '<p>The App is made. Go back to your terminal.</p>'),
+      (e: Error) => last(e, 502, '<p>That did not work. Your terminal says why.</p>'),
     );
   });
 
-  const stop = (): void => end(stopped());
-  const timer = setTimeout(() => end(new Error("no answer from GitHub's page in time: nothing was changed")), d.timeoutMs ?? WAIT_MS);
+  const stop = (): void => end(used
+    ? new AppMade(`GitHub made the App ${o.name} (or the name you gave it there), but this was stopped before its key was here. Delete it on the GitHub Apps page, ${appsPage(o)}, then run this again`)
+    : stopped());
+  timer = setTimeout(() => end(new Error("no answer from GitHub's page in time: nothing was changed")), d.timeoutMs ?? WAIT_MS);
   d.signal?.addEventListener('abort', stop, { once: true });
   try {
     await new Promise<void>((resolve, reject) => {
@@ -123,6 +156,9 @@ export async function registerApp(o: { owner: string; organisation: boolean; nam
     clearTimeout(timer);
     d.signal?.removeEventListener('abort', stop);
     server.close();
+    const cap = new AbortController();
+    await Promise.race([shown, delay(PAGE_MS, undefined, { signal: cap.signal }).catch(() => {})]);
+    cap.abort();
     server.closeAllConnections();
   }
 }

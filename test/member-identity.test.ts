@@ -63,6 +63,12 @@ interface Options {
   /** GitHub does not take the key. */
   badKey?: boolean;
   botMissing?: boolean;
+  /** The account GitHub says the App is of. */
+  appOwner?: string;
+  /** The repository's secrets; null: they cannot be listed. */
+  secrets?: string[] | null;
+  /** api.github.com does not answer Node. */
+  unreachable?: boolean;
   manifest?: (m: { zforgeVersion: string; cliSha256: string }) => void;
 }
 
@@ -116,6 +122,11 @@ function scene(o: Options = {}) {
     }
     if (args[1] === `users/${slug}[bot]`) return o.botMissing === true ? reply({ message: 'Not Found', status: '404' }, 1) : reply({ id: 4242, type: 'Bot' });
     const rest = args[1]!.replace(/^repos\/o\/r\/?/, '');
+    if (rest.startsWith('actions/secrets')) {
+      if (o.secrets === null) return reply({ message: 'Forbidden', status: '403' }, 1);
+      const names = o.secrets ?? ['ANTHROPIC_API_KEY'];
+      return reply([{ total_count: names.length, secrets: names.map((name) => ({ name })) }]);
+    }
     if (rest === '') return reply({ default_branch: 'main', permissions: { admin: o.admin ?? true, push: true }, owner: { type: o.owner ?? 'User' } });
     if (rest === 'branches/main') return reply({ commit: { sha: gitOrigin('rev-parse', 'refs/heads/main').toString().trim() } });
     if (rest.startsWith('pulls?')) return reply([]);
@@ -131,12 +142,17 @@ function scene(o: Options = {}) {
     const path = String(url).replace('https://api.github.com', '');
     log.push(`${init?.method ?? 'GET'} ${path}`);
     const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status });
-    if (path.startsWith('/app-manifests/')) return json({ slug, client_id: CLIENT_ID, pem: PEM, html_url: `https://github.com/apps/${slug}` }, 201);
+    if (path === '/') {
+      if (o.unreachable === true) throw new TypeError('fetch failed');
+      return json({});
+    }
+    const owner = { login: o.appOwner ?? 'O' };
+    if (path.startsWith('/app-manifests/')) return json({ slug, client_id: CLIENT_ID, pem: PEM, owner, html_url: `https://github.com/apps/${slug}` }, 201);
     const auth = (init?.headers as Record<string, string>)['authorization']!;
     const [head, body, signature] = auth.replace('Bearer ', '').split('.') as [string, string, string];
     expect(verify('RSA-SHA256', Buffer.from(`${head}.${body}`), rsa.publicKey, Buffer.from(signature, 'base64url'))).toBe(true);
     if (o.badKey === true) return json({ message: 'A JSON web token could not be decoded' }, 401);
-    if (path === '/app') return json({ slug, html_url: `https://github.com/apps/${slug}` });
+    if (path === '/app') return json({ slug, owner, html_url: `https://github.com/apps/${slug}` });
     if (path === '/repos/o/r/installation') return looks++ < (o.notInstalled ?? 1) ? json({ message: 'Not Found' }, 404) : json({ id: 1 });
     return json({}, 404);
   }) as typeof fetch;
@@ -213,8 +229,9 @@ describe('zforge identity', () => {
     const s = scene({ slug: 'zforge-o-1', notInstalled: 2 });
     const r = await identity(s);
     expect(r, r.err).toMatchObject({ code: 0, err: '' });
-    const steps = s.log.filter((l) => !/^gh api repos\/o\/r($|\/(git|branches|pulls\?))/.test(l));
+    const steps = s.log.filter((l) => !/^gh api repos\/o\/r($|\/(git|branches|pulls\?|actions))/.test(l));
     expect(steps).toEqual([
+      'GET /',
       'open the local page',
       'POST /app-manifests/thecode/conversions',
       'gh secret set ZFORGE_GITHUB_APP_KEY --repo o/r',
@@ -375,6 +392,111 @@ describe('zforge identity', () => {
     expect(s.branches()).toEqual(['main']);
   });
 
+  it('Ctrl+C after GitHub made the App: it says so and where to delete it', async () => {
+    const s = scene();
+    const given = s.deps.fetch!;
+    s.deps.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      if (!String(url).includes('/app-manifests/')) return given(url, init);
+      s.stop();
+      throw new Error('aborted');
+    }) as typeof fetch;
+    const r = await identity(s);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('made the App');
+    expect(r.err).toContain('https://github.com/settings/apps');
+    expect(r.err).not.toContain('nothing was changed');
+    expect(s.calls.filter((c) => c.args[0] === 'secret')).toEqual([]);
+  });
+
+  it.each([[[] as string[]], [['--key-file']]])('when api.github.com does not answer, nothing is made (%j)', async (how) => {
+    const s = scene({ unreachable: true });
+    const r = await identity(s, how.length === 0 ? [] : ['--key-file', s.keyFile(PEM), '--client-id', CLIENT_ID]);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('only through gh');
+    expect(r.err).toContain('proxy');
+    expect(r.err).toContain('direct access');
+    expect(s.log.filter((l) => !l.startsWith('gh api repos/'))).toEqual(['GET /']);
+    expect(s.branches()).toEqual(['main']);
+  });
+
+  it('a new App of another account: its key is not stored, and it says which to delete', async () => {
+    const s = scene({ appOwner: 'mallory' });
+    const r = await identity(s);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('the App zforge-o is of the account mallory');
+    expect(r.err).toContain('the repository o/r is of o');
+    expect(r.err).toContain('Delete it (https://github.com/settings/apps');
+    expect(s.calls.filter((c) => c.args[0] === 'secret')).toEqual([]);
+    expect(s.branches()).toEqual(['main']);
+  });
+
+  it('--key-file with the App of another account: nothing is stored', async () => {
+    const s = scene({ appOwner: 'mallory' });
+    const r = await identity(s, ['--key-file', s.keyFile(PEM), '--client-id', CLIENT_ID]);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('the App zforge-o is of the account mallory');
+    expect(r.err).toContain('the repository o/r is of o');
+    expect(s.calls.filter((c) => c.args[0] === 'secret')).toEqual([]);
+    expect(s.branches()).toEqual(['main']);
+  });
+
+  it('with the secret there already no second App is made', async () => {
+    const s = scene({ secrets: ['ZFORGE_GITHUB_APP_KEY'] });
+    const r = await identity(s);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('--key-file');
+    expect(r.err).toContain('gh secret delete ZFORGE_GITHUB_APP_KEY --repo o/r');
+    nothingMade(s);
+  });
+
+  it('when the secrets cannot be listed no App is made', async () => {
+    const s = scene({ secrets: null });
+    const r = await identity(s);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('secrets');
+    nothingMade(s);
+  });
+
+  it('--key-file goes on with the secret there', async () => {
+    const s = scene({ secrets: ['ZFORGE_GITHUB_APP_KEY'] });
+    const r = await identity(s, ['--key-file', s.keyFile(PEM), '--client-id', CLIENT_ID]);
+    expect(r.code, r.err).toBe(0);
+    keyOnlyOnInput(s, r);
+  });
+
+  it('when the settings cannot be changed, the command to run carries --repo as it was given', async () => {
+    const s = scene();
+    s.deps.host = pathToFileURL(join(s.dir, 'nowhere')).href;
+    const r = await identity(s, ['--repo', 'o/r']);
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/zforge settings set github\.app\.enabled true .*github\.app\.botId 4242 --repo o\/r/);
+  });
+
+  it.each(['true', 'false'])('--key-file keeps enabled: %s', async (enabled) => {
+    const s = scene({ app: { ...APP, slug: 'old-name', enabled: enabled === 'true' } });
+    const r = await identity(s, ['--key-file', s.keyFile(PEM), '--client-id', CLIENT_ID]);
+    expect(r.code, r.err).toBe(0);
+    expect(s.proposed()['github']['app']).toMatchObject({ slug: 'zforge-o', enabled: enabled === 'true' });
+  });
+
+  it('--key-file for another App that is not installed: the key is not stored', async () => {
+    const s = scene({ app: { ...APP, clientId: 'Iv23liOTHER' }, notInstalled: Infinity });
+    const r = await identity(s, ['--key-file', s.keyFile(PEM), '--client-id', CLIENT_ID]);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('https://github.com/apps/zforge-o/installations/new');
+    expect(r.err).toContain('nothing was changed');
+    expect(s.calls.filter((c) => c.args[0] === 'secret')).toEqual([]);
+    expect(s.branches()).toEqual(['main']);
+  });
+
+  it('--key-file for another App that is installed: looked at first, then stored', async () => {
+    const s = scene({ app: { ...APP, clientId: 'Iv23liOTHER' }, notInstalled: 0 });
+    const r = await identity(s, ['--key-file', s.keyFile(PEM), '--client-id', CLIENT_ID]);
+    expect(r.code, r.err).toBe(0);
+    expect(s.log.indexOf('GET /repos/o/r/installation')).toBeLessThan(s.log.indexOf('gh secret set ZFORGE_GITHUB_APP_KEY --repo o/r'));
+    keyOnlyOnInput(s, r);
+  });
+
   it('zforge --help lists the command', async () => {
     let out = '';
     vi.spyOn(process.stdout, 'write').mockImplementation((x) => ((out += String(x)), true));
@@ -401,7 +523,7 @@ describe('the calls with the App\'s key', () => {
     await expect(installedOn('o/r', CLIENT_ID, PEM, answers(404, {}))).resolves.toBe(false);
     await expect(installedOn('o/r', CLIENT_ID, PEM, answers(500, { message: 'BODY' }))).rejects.toThrow(/^GitHub answered 500$/);
     await expect(appOf(CLIENT_ID, PEM, answers(401, { message: 'BODY' }))).rejects.toThrow(/^GitHub answered 401$/);
-    await expect(appOf(CLIENT_ID, PEM, answers(200, { slug: 'a', html_url: 'https://github.com/apps/a' }))).resolves.toEqual({ slug: 'a', htmlUrl: 'https://github.com/apps/a' });
+    await expect(appOf(CLIENT_ID, PEM, answers(200, { slug: 'a', html_url: 'https://github.com/apps/a', owner: { login: 'o' } }))).resolves.toEqual({ slug: 'a', htmlUrl: 'https://github.com/apps/a', owner: 'o' });
   });
 });
 

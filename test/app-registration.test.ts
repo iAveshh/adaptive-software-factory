@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { defaultAppName, manifestOf, registerApp, type RegistrationDeps } from '../src/member/app-registration.js';
 
 const PEM = '-----BEGIN RSA PRIVATE KEY-----\nSECRETSECRETSECRET\n-----END RSA PRIVATE KEY-----\n';
-const MADE = { id: 7, slug: 'zforge-acme-1', client_id: 'Iv23liAbCdEf', pem: PEM, html_url: 'https://github.com/apps/zforge-acme-1', client_secret: 'CLIENTSECRET', webhook_secret: null };
+const MADE = { id: 7, slug: 'zforge-acme-1', client_id: 'Iv23liAbCdEf', pem: PEM, html_url: 'https://github.com/apps/zforge-acme-1', client_secret: 'CLIENTSECRET', webhook_secret: null, owner: { login: 'acme' } };
 const ME = { owner: 'acme', organisation: false, name: 'zforge-acme' };
 
 interface Run {
@@ -76,7 +76,7 @@ describe('the manifest and the name', () => {
 });
 
 describe('registerApp', () => {
-  it('serves the form, takes the answer and gives what GitHub made, reading only four fields', async () => {
+  it('serves the form, takes the answer and gives what GitHub made, reading only what it needs', async () => {
     const run = await begin();
     expect(run.url.hostname).toBe('127.0.0.1');
     expect(run.url.pathname).toMatch(/^\/[0-9a-f]{64}$/);
@@ -91,7 +91,7 @@ describe('registerApp', () => {
     const r = await created(run, 'abc_-123', f.action.searchParams.get('state'));
     expect(r.status).toBe(200);
     expect(await r.text()).not.toContain('SECRET');
-    await expect(run.result).resolves.toEqual({ slug: 'zforge-acme-1', clientId: 'Iv23liAbCdEf', pem: PEM, settingsUrl: 'https://github.com/settings/apps/zforge-acme-1' });
+    await expect(run.result).resolves.toEqual({ slug: 'zforge-acme-1', clientId: 'Iv23liAbCdEf', pem: PEM, owner: 'acme', settingsUrl: 'https://github.com/settings/apps/zforge-acme-1' });
     expect(run.calls.map((c) => [c.init?.method, c.url])).toEqual([['POST', 'https://api.github.com/app-manifests/abc_-123/conversions']]);
     expect(run.said.join('\n')).not.toContain('SECRET');
     expect(run.said.join('\n')).toContain(run.url.href);
@@ -196,11 +196,71 @@ describe('registerApp', () => {
     await closed(run);
   });
 
+  it('a target that cannot be read answers 400, and the page still works', async () => {
+    const run = await begin();
+    const status = await new Promise<number>((resolve, reject) => {
+      request({ host: '127.0.0.1', port: run.url.port, path: '//' }, (r) => { r.resume(); resolve(r.statusCode!); }).on('error', reject).end();
+    });
+    expect(status).toBe(400);
+    await created(run, 'c', await stateOf(run));
+    await run.result;
+  });
+
+  /** An answer of GitHub that the test gives when it wants to. */
+  function held() {
+    let asked!: () => void;
+    const fetched = new Promise<void>((resolve) => (asked = resolve));
+    let give!: () => void;
+    const answer = (): Promise<Response> => new Promise<Response>((resolve) => { give = () => resolve(new Response(JSON.stringify(MADE), { status: 201 })); asked(); });
+    return { answer, fetched, give: () => give() };
+  }
+
+  it('the key is kept when the browser goes away while GitHub is asked', async () => {
+    const h = held();
+    const run = await begin({ answer: h.answer, deps: { timeoutMs: 3_000 } });
+    const state = await stateOf(run);
+    const browser = request({ host: '127.0.0.1', port: run.url.port, path: `/created?code=c&state=${state}` });
+    browser.on('error', () => {});
+    browser.end();
+    await h.fetched;
+    browser.destroy();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    h.give();
+    await expect(run.result).resolves.toMatchObject({ pem: PEM });
+    await closed(run);
+  });
+
+  it('once the code is there the wait for the page is over', async () => {
+    const h = held();
+    const run = await begin({ answer: h.answer, deps: { timeoutMs: 300 } });
+    const page = created(run, 'c', await stateOf(run));
+    await h.fetched;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    h.give();
+    await expect(run.result).resolves.toMatchObject({ pem: PEM });
+    expect((await page).status).toBe(200);
+  });
+
+  it('stopped after the code is there, it says that the App was made and where to delete it', async () => {
+    const stop = new AbortController();
+    const h = held();
+    const run = await begin({ answer: h.answer, deps: { signal: stop.signal } });
+    const page = created(run, 'c', await stateOf(run)).catch(() => {});
+    await h.fetched;
+    stop.abort();
+    const why = await run.result.then(() => '', (e: Error) => e.message);
+    expect(why).toContain('made the App zforge-acme');
+    expect(why).toContain('https://github.com/settings/apps');
+    expect(why).not.toContain('nothing was changed');
+    await page;
+  });
+
   it.each([
     ['a refusal', () => new Response(`{"message":"BODY ${'SECRET'}"}`, { status: 422 })],
     ['no JSON', () => new Response('BODY SECRET', { status: 201 })],
     ['no key', () => new Response(JSON.stringify({ ...MADE, pem: 'BODY SECRET' }), { status: 201 })],
     ['a slug of another shape', () => new Response(JSON.stringify({ ...MADE, slug: 'BODY SECRET' }), { status: 201 })],
+    ['no owner', () => new Response(JSON.stringify({ ...MADE, owner: { login: 'BODY SECRET' } }), { status: 201 })],
     ['a failed request', () => Promise.reject(new Error('BODY SECRET'))],
   ])('%s rejects without the answer, and closes the server', async (_name, answer) => {
     const run = await begin({ answer: answer as () => Promise<Response> });
