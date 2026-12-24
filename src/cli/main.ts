@@ -23,6 +23,7 @@ import { SUBCOMMANDS } from './subcommands.js';
 import { commandClassify, commandDoneCmd, commandPending } from './command.js';
 import { updateDone, updatePlan } from './update.js';
 import { jiraCheck, jiraReport } from './jira.js';
+import { lineStepCmd, lineWantedCmd } from './line.js';
 import { ciResultsCmd, ciWaitCmd } from './ci.js';
 import { netLine, netOwn, netProxy, netReport, netSelfcheck } from './net.js';
 import { settingsCmd } from './settings.js';
@@ -83,6 +84,8 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'command done': commandDoneCmd,
   'update plan': updatePlan,
   'update done': updateDone,
+  'line step': (argv: string[]) => lineStepCmd(argv),
+  'line wanted': (argv: string[]) => lineWantedCmd(argv),
   'jira report': (argv: string[]) => jiraReport(argv),
   'jira check': (argv: string[]) => jiraCheck(argv),
   'ci wait': (argv: string[]) => ciWaitCmd(argv),

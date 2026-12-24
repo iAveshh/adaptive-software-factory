@@ -215,8 +215,8 @@ export function fileList(names: string[], max: number): string {
 
 const MAX_FILES = 50;
 
-/** The conflict comment's file list: one name per line, fenced with a backtick run longer than any in them. */
-function fenced(names: string[]): string {
+/** A list of names (the conflict comment's files): one name per line, fenced with a backtick run longer than any in them. */
+export function fenced(names: string[]): string {
   const shown = names.slice(0, MAX_FILES).map((n) => sliceSafe(n.replace(/[\u0000-\u001f\u007f]/g, '?'), 200));
   const longest = Math.max(0, ...shown.flatMap((n) => [...n.matchAll(/`+/g)].map((m) => m[0].length)));
   const fence = '`'.repeat(Math.max(3, longest + 1));

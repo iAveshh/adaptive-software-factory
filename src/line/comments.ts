@@ -1,0 +1,80 @@
+/**
+ * The merge line's comments on a pull request. zforge's own text: numbers, commit ids and fixed sentences; file names
+ * and GitHub's message only in a fence. The first line is the marker each is posted once by.
+ */
+import { inert } from '../checks/results.js';
+import { fenced } from '../git/branch-update.js';
+import { STAGES } from '../gates/gates.js';
+
+const marker = (what: string, key: string | number): string => `<!-- zforge:line-${what} ${key} -->`;
+const short = (sha: string): string => sha.slice(0, 12);
+/** A comment with this marker by the workflow's bot: the merge comment of that id was written too early to count. */
+export const notFinishedMarker = (id: number): string => marker('not-finished', id);
+
+const AGAIN = 'comment `/zforge merge` again';
+
+export function placeComment(o: { id: number; place: number; of: number; defaultBranch: string }): string {
+  return `${marker('place', o.id)}\nZforge: this change is in the merge line, place ${o.place} of ${o.of}. At its turn zforge merges ${o.defaultBranch} in, tests and reviews the result again, and merges the pull request. \`/zforge merge off\` takes it out.`;
+}
+
+export function notFinishedComment(o: { id: number; stage: string }): string {
+  const stage = (STAGES as readonly string[]).includes(o.stage) ? o.stage : 'unknown';
+  return `${notFinishedMarker(o.id)}\nZforge: not finished yet (stage ${stage}). Nothing was put in the merge line: ${AGAIN} when zforge says the change is ready.`;
+}
+
+/** Why a request no longer counts, told once per comment (per branch tip when no comment can be named). */
+export function outComment(o: { why: 'off' | 'edited' | 'fix-after' | 'pushed-after' | 'unreadable'; id?: number; tip: string; changeId: string }): string {
+  const [what, text] = {
+    off: ['off', 'this change was taken out of the merge line.'],
+    edited: ['edited', `the \`/zforge merge\` comment was edited after it was written, so it does not count. ${AGAIN[0]!.toUpperCase()}${AGAIN.slice(1)} as a new comment.`],
+    'fix-after': ['fix', `this change was taken out of the merge line: a \`/zforge fix\` or \`/zforge revise\` came after the request. When it is finished again, ${AGAIN}.`],
+    'pushed-after': ['pushed', `this change was taken out of the merge line: somebody pushed to zforge/${o.changeId} after the \`/zforge merge\` comment, which does not cover that code. Look at it, then ${AGAIN}.`],
+    unreadable: ['unreadable', `nothing was merged: GitHub did not show what is needed to tell that the \`/zforge merge\` comment covers this code (who pushed, and when). ${AGAIN[0]!.toUpperCase()}${AGAIN.slice(1)}.`],
+  }[o.why];
+  return `${marker(what!, o.id ?? o.tip)}\nZforge: ${text}`;
+}
+
+/** The turn's run did not get the change finished with the default branch in it. */
+export function gaveUpComment(o: { token: string; changeId: string; outcome: string; stage: string; defaultBranch: string }): string {
+  const stage = (STAGES as readonly string[]).includes(o.stage) ? o.stage : 'unknown';
+  const why = o.outcome !== 'success' ? `its run ${o.outcome === 'cancelled' ? 'was cancelled' : 'failed'}` : stage === 'done' ? `its run did not take ${o.defaultBranch} in` : `its run stopped at stage ${stage}`;
+  return `${marker('held', o.token)}\nZforge: zforge/${o.changeId} gave up its turn in the merge line: ${why}. The other changes go on. When it is finished again it goes back to its place by itself.`;
+}
+
+export function scopeComment(o: { tip: string; changeId: string; files: string[]; defaultBranch: string }): string {
+  return [
+    marker('scope', o.tip),
+    `Zforge: zforge/${o.changeId} was not merged. Since the \`/zforge merge\` comment, files changed that did not conflict with ${o.defaultBranch}:`,
+    fenced(o.files),
+    `Look at them; when they are right, ${AGAIN}.`,
+  ].join('\n');
+}
+
+export function mergingComment(o: { tip: string; changeId: string; defaultBranch: string; base: string; commits: string[]; solved: string[]; deployed: string | null }): string {
+  const shown = o.commits.slice(0, 20).map(short);
+  const more = o.commits.length - shown.length;
+  return [
+    marker('merging', o.tip),
+    `Zforge: merging zforge/${o.changeId} into ${o.defaultBranch} (commit ${short(o.tip)}, tested with ${o.defaultBranch} at ${short(o.base)}).`,
+    o.commits.length === 0 ? `${o.defaultBranch} had not moved since the request.` : `Merged in since the request: ${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}.`,
+    ...(o.solved.length === 0 ? [] : ['Files with solved conflicts:', fenced(o.solved)]),
+    ...(o.deployed === null || o.deployed === o.tip ? [] : [`The last deploy was of commit ${short(o.deployed)}: it did not have what came after.`]),
+  ].join('\n');
+}
+
+export function refusedMergeComment(o: { tip: string; changeId: string; reason: string }): string {
+  return [
+    marker('refused', o.tip),
+    `Zforge: GitHub did not merge zforge/${o.changeId}. Its answer:`,
+    fenced([inert(o.reason, [], 300)]),
+    `The other changes go on. When that is sorted out, ${AGAIN}.`,
+  ].join('\n');
+}
+
+export function failedMergeComment(o: { tip: string; changeId: string }): string {
+  return `${marker('error', o.tip)}\nZforge: zforge/${o.changeId} could not be checked or merged (see the workflow logs). The other changes go on: ${AGAIN} to retry.`;
+}
+
+export function movedComment(o: { merge: string; defaultBranch: string; base: string }): string {
+  return `${marker('moved', o.merge)}\nZforge: something else was merged into ${o.defaultBranch} in the same moment as this pull request. The merge (commit ${short(o.merge)}) was not tested with it: check ${o.defaultBranch} (tested with it at ${short(o.base)}).`;
+}

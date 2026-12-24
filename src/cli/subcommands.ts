@@ -51,6 +51,8 @@ export const SUBCOMMANDS = [
   'command done',
   'update plan',
   'update done',
+  'line step',
+  'line wanted',
   'jira report',
   'jira check',
   'ci wait',

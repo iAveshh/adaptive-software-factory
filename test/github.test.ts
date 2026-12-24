@@ -31,6 +31,16 @@ describe('GhCliClient', () => {
     await expect(new GhCliClient(fake('[[]]').run, 'o/r').branchActivity('a&b')).rejects.toThrow();
   });
 
+  it('branchPull gives the open pull request of the branch, else the newest closed one; forks do not count', async () => {
+    const p = (number: number, state: string, repo = 'o/r', merged = false) => ({ number, state, merged_at: merged ? '2026-12-24T10:00:00Z' : null, head: { sha: 'a'.repeat(40), repo: { full_name: repo } }, base: { ref: 'main' } });
+    const { run, calls } = fake(JSON.stringify([[p(9, 'open', 'fork/r'), p(3, 'open')], [p(7, 'closed', 'o/r', true)]]));
+    expect(await new GhCliClient(run, 'o/r').branchPull('zforge/issue-1')).toEqual({ number: 3, open: true, merged: false, head: 'a'.repeat(40), base: 'main' });
+    expect(calls[0]!.args).toEqual(['api', 'repos/o/r/pulls?head=o%3Azforge%2Fissue-1&state=all&per_page=100', '--paginate', '--slurp']);
+    expect(await new GhCliClient(fake(JSON.stringify([[p(7, 'closed', 'o/r', true), p(5, 'closed')]])).run, 'o/r').branchPull('zforge/x')).toMatchObject({ number: 7, open: false, merged: true });
+    expect(await new GhCliClient(fake('[[]]').run, 'o/r').branchPull('zforge/x')).toBeNull();
+    await expect(new GhCliClient(fake('', 1).run, 'o/r').branchPull('zforge/x')).rejects.toThrow();
+  });
+
   it('mergeMethods reads what the repository allows, and rejects when it does not say', async () => {
     const { run } = fake(JSON.stringify({ allow_merge_commit: false, allow_squash_merge: true, allow_rebase_merge: false }));
     expect(await new GhCliClient(run, 'o/r').mergeMethods()).toEqual({ merge: false, squash: true, rebase: false });

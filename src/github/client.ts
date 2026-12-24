@@ -238,6 +238,17 @@ export interface BranchPush {
 
 export type MergeMethod = 'merge' | 'squash' | 'rebase';
 
+/** The pull request of a branch of this repository: the open one, else the newest closed one. */
+export interface BranchPull {
+  number: number;
+  open: boolean;
+  merged: boolean;
+  /** The head commit. */
+  head: string;
+  /** The branch it goes into. */
+  base: string;
+}
+
 export class RateLimited extends Error {}
 export const isRateLimit = (text: string): boolean => /rate limit/i.test(text);
 const failedRead = (stdout: string, what: string): Error => (isRateLimit(stdout) ? new RateLimited(`rate limit while reading ${what}`) : new Error(`could not read ${what}`));
@@ -296,6 +307,7 @@ export interface Review {
  *   replyToReviewComment: gh api -X POST repos/<repo>/pulls/<n>/comments/<id>/replies --input <private temp file>
  *   branchActivity: gh api repos/<repo>/activity?ref=refs/heads/<branch>&per_page=100 --paginate --slurp   (cursor pages)
  *   mergeMethods: gh api repos/<repo>
+ *   branchPull:   gh api repos/<repo>/pulls?head=<owner>:<branch>&state=all&per_page=100 --paginate --slurp
  *   mergePull:    gh api -X PUT repos/<repo>/pulls/<n>/merge --input <private temp file>
  *   environmentHasReviewers: gh api repos/<repo>/environments/<name>   (name percent-encoded)
  *   addLabel:     gh issue edit <n> --repo <repo> --add-label <label>   (works for pull requests too)
@@ -477,6 +489,21 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
       if (typeof e?.before !== 'string' || typeof e.after !== 'string' || typeof e.timestamp !== 'string') throw new Error('unexpected activity answer');
       return { actor: typeof e.actor?.login === 'string' ? e.actor.login : null, at: e.timestamp, before: e.before, after: e.after };
     });
+  }
+
+  /** Null when this repository's branch has no pull request. */
+  async branchPull(branch: string): Promise<BranchPull | null> {
+    if (!/^[A-Za-z0-9._/-]{1,200}$/.test(branch)) throw new Error('invalid branch');
+    const head = encodeURIComponent(`${this.repo.split('/')[0]}:${branch}`);
+    const out = await this.gh(['api', `repos/${this.repo}/pulls?head=${head}&state=all&per_page=100`, '--paginate', '--slurp']);
+    const all = ((JSON.parse(out) as unknown[]).flat() as Array<{ number?: unknown; state?: unknown; merged_at?: unknown; head?: { sha?: unknown; repo?: { full_name?: unknown } | null } | null; base?: { ref?: unknown } | null }>)
+      .flatMap((p): BranchPull[] => {
+        if (String(p.head?.repo?.full_name).toLowerCase() !== this.repo.toLowerCase()) return [];
+        if (typeof p.number !== 'number' || typeof p.head?.sha !== 'string' || typeof p.base?.ref !== 'string') throw new Error('unexpected pull request answer');
+        return [{ number: p.number, open: p.state === 'open', merged: typeof p.merged_at === 'string', head: p.head.sha, base: p.base.ref }];
+      })
+      .sort((a, b) => Number(b.open) - Number(a.open) || b.number - a.number);
+    return all[0] ?? null;
   }
 
   /** The merge methods the repository allows; rejects when GitHub does not say. */
