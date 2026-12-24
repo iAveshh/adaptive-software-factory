@@ -4,16 +4,22 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 ## Unreleased
 
-- New setting `approvals.reviewersOnly` (default `false`): when `true`, only a login listed in `reviewers` approves a spec or a plan, and another person's approval label gets a comment. The deploy label is not limited. Turning it on, or taking somebody off `reviewers`, also applies to open changes: a reviewer removes and adds both labels again.
+- The status app's board keeps its look and adds spend: dollars on every change, the total in flight, the spend of each agent, and a Spend view for open and merged changes. A figure opens the merged changes behind it, a stage of a change opens its runs, waits and agents, a decision opens its details, and a View menu picks the sections, compact rows and light or dark. It only shows and filters; it changes nothing on GitHub. The app is not in the release package: build it again from a clone (`npm run bundle`).
+- The status app follows a renamed repository. Before, started with the old name, it showed no changes and no error. It is in the app only: build it again from a clone.
+
+## 2.1.0 (2026-12-24)
+
 - Each pull request shows the tokens and dollars of each agent and in total; the deploy comment repeats the line and the table. The dollars are Claude Code's estimate at API prices, and licence use is not called a charge.
-- The status app shows the same for one change, and for each agent over the last 14 days.
+- The status app shows the same for one change, and for each agent over the last 14 days. The app is not part of the package: build it again from a clone.
 - CI fix rounds and fixes a person asked for have their own rows, apart from AI review fixes.
-- A run that fails, times out or is stopped is now listed, and a total with a missing figure says "at least". A local run that pushes nothing keeps its figures on your machine for the next pushed run of that change.
+- A run of an agent that fails or times out is now listed, and a total with a missing figure says "at least". A CI run that is cancelled part-way is not listed. A local run that pushes nothing keeps its figures on your machine for the next pushed run of that change.
+- New setting `approvals.reviewersOnly` (default `false`): when `true`, only a login listed in `reviewers` approves a spec or a plan, and another person's approval label gets a comment. The deploy label is not limited. Turning it on, or taking somebody off `reviewers`, also applies to open changes: a reviewer removes and adds both labels again. It is tested offline only.
 
 ### Needs your attention
 
-- Run `zforge update` to get the spend line on your pull requests.
-- `cost.json` may now hold `tokens`, `billing` and `failed` for a run. Older files stay valid.
+- This release changes the workflow file. After you merge the update, run `zforge update --open-changes`: until then, a run of an open change stops and says so. Verified changes are verified again, and the review and deploy approvals must be given again. Spec and plan approvals stay.
+- Set `approvals.reviewersOnly` only after the update is merged, and install 2.1.0 on each member's computer: 2.0.x refuses a `zforge.yaml` with this setting. `true` needs at least one login in `reviewers`.
+- `cost.json` may now hold `tokens`, `billing` and `failed` for a run. Older files stay valid. In a change that was open before the update, the earlier runs show no tokens.
 
 ## 2.0.1 (2026-12-24)
 

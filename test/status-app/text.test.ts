@@ -9,15 +9,15 @@ import { inFlightOrder } from '../../src/status-app/waiting.js';
 const NOW = Date.parse('2026-12-14T12:12:00Z');
 const view = (o: Partial<ChangeView> = {}): ChangeView => ({
   pr: 16, id: 'issue-15', title: 'Show sensible file sizes for empty and one-byte pastes',
-  url: 'https://github.com/iAveshh/factory-trial-pastebin/pull/16', issue: 15, issueAuthor: 'me',
+  url: 'https://github.com/iAveshh/zforge-trial-pastebin/pull/16', issue: 15, issueAuthor: 'me',
   stage: 'await-deploy-approval', status: 'waiting', waitingSince: '2026-12-14T12:00:00Z',
   tests: 'passed', verdict: 'APPROVE', costUsd: 0.055, deployed: null, tier: 'low', branch: 'zforge/issue-15',
   updatedAt: '2026-12-14T12:00:00Z', timeline: [], current: { kind: 'waiting', since: '2026-12-14T12:00:00Z' }, owner: 'me', ...o,
 });
 const health = (o: Partial<Health> = {}): Health => ({
   windowDays: 14, merged: 0, mergedPrior: 0, medianTicketToMergeMs: null, waitingShare: null, costTotal: 0,
-  costPerChange: null, costMissing: 0, costPartial: 0, splitLeftOut: 0, closedLeftOut: 0, enoughHistory: false, cleanShare: null, avgReviewRounds: null, approvalWaits: [], extraRuns: null,
-  trends: { merged: [], leadMs: [], waitingShare: [], cleanShare: [], spend: [], reviewRounds: [] }, prior: { leadMs: null, waitingShare: null, cleanShare: null }, recent: [],
+  costPerChange: null, costMissing: 0, topSpend: [], costPartial: 0, splitLeftOut: 0, closedLeftOut: 0, enoughHistory: false, cleanShare: null, avgReviewRounds: null, approvalWaits: [], extraRuns: null,
+  trends: { merged: [], leadMs: [], waitingShare: [], cleanShare: [], spend: [], reviewRounds: [] }, prior: { leadMs: null, waitingShare: null, cleanShare: null }, recent: [], recentTotal: 0,
   medianStageMs: { spec: 180_000, plan: 180_000, build: 180_000, verify: 180_000, review: 180_000, deploy: 180_000 }, ...o,
 });
 const snap = (o: Partial<Snapshot> = {}): Snapshot => ({
@@ -26,7 +26,7 @@ const snap = (o: Partial<Snapshot> = {}): Snapshot => ({
 
 describe('text answers', () => {
   it('changeText for a waiting change', () => {
-    expect(changeText(view(), NOW)).toBe('#16 Show sensible file sizes for empty and one-byte pastes — waiting on deploy approval for 12m\ntests passed · review APPROVE · $0.055 · https://github.com/iAveshh/factory-trial-pastebin/pull/16');
+    expect(changeText(view(), NOW)).toBe('#16 Show sensible file sizes for empty and one-byte pastes — waiting on deploy approval for 12m\ntests passed · review APPROVE · $0.055 · https://github.com/iAveshh/zforge-trial-pastebin/pull/16');
   });
   it('state texts', () => {
     expect(changeText(view({ stage: 'await-spec-approval' }), NOW)).toContain('waiting on spec approval for');
@@ -40,9 +40,12 @@ describe('text answers', () => {
   });
   it('non-waiting states and missing cost', () => {
     expect(changeText(view({ status: 'agent', stage: 'implement' as never, costUsd: null, tests: 'unknown' }), NOW)).toBe(
-      '#16 Show sensible file sizes for empty and one-byte pastes — agent working (implement)\ntests unknown · review APPROVE · cost not reported · https://github.com/iAveshh/factory-trial-pastebin/pull/16');
+      '#16 Show sensible file sizes for empty and one-byte pastes — agent working (implement)\ntests unknown · review APPROVE · cost not reported · https://github.com/iAveshh/zforge-trial-pastebin/pull/16');
     expect(changeText(view({ status: 'failed' }), NOW).split('\n')[0]).toMatch(/ — failed$/);
     expect(changeText(view({ status: 'done' }), NOW).split('\n')[0]).toMatch(/ — done$/);
+  });
+  it('a cost of 0 without a run is not a figure', () => {
+    for (const spend of [undefined, null]) expect(changeText(view({ costUsd: 0, spend }), NOW)).toContain(' · cost not reported · ');
   });
   const spend = summarize({ costUsd: 1.4, runs: [{ stage: 'build', model: null, costUsd: 1.4, billing: 'licence', tokens: { input: 1, cacheWrite: 1199, cacheRead: 2000, output: 30 } }] });
   it('changeText of a run that gave no figure says unknown', () => {
@@ -108,8 +111,18 @@ describe('text answers', () => {
     // The average leaves a change without any cost out, so it is no lower bound.
     const missing = overviewText(snap({ health: health({ merged: 5, medianTicketToMergeMs: 3600_000, enoughHistory: true, costTotal: 1.234, costPerChange: 0.247, costPartial: 1, costMissing: 1 }) }));
     expect(missing).toContain('at least $1.23 at API prices (about $0.247 per change)');
-    const few = overviewText(snap({ health: health({ merged: 1, costTotal: 0, costPartial: 1 }) }));
-    expect(few).toContain('Last 14 days: 1 merged, at least $0.00 at API prices; 1 change gave no full figure; not enough history yet');
+    const few = overviewText(snap({ health: health({ merged: 1, costTotal: 0, costPartial: 1, costMissing: 1 }) }));
+    expect(few).toContain('Last 14 days: 1 merged, spend not reported; not enough history yet');
+    const all = overviewText(snap({ health: health({ merged: 5, medianTicketToMergeMs: 3600_000, enoughHistory: true, costTotal: 0, costPerChange: null, costPartial: 5, costMissing: 5 }) }));
+    expect(all).toContain('- spend: not reported');
+    expect(all).not.toContain('$0.00');
+  });
+  it('overviewText lists the merged changes with the highest spend after the agents', () => {
+    const topSpend = [{ pr: 12, title: 'Big one', costUsd: 1.4 }, { pr: 11, title: 'Partial', costUsd: 0.5, partial: true as const }];
+    const lines = overviewText(snap({ health: health({ merged: 2, topSpend }) })).split('\n');
+    const at = lines.indexOf('Highest spend (merged, last 14 days):');
+    expect(lines.slice(at + 1, at + 3)).toEqual(['- #12 Big one: $1.40', '- #11 Partial: $0.50+']);
+    expect(overviewText(snap({ health: health({ merged: 2 }) }))).not.toContain('Highest spend');
   });
   it('overviewText leaves out approvals without data and says when extra runs could not be counted', () => {
     const t = overviewText(snap({ health: health({ merged: 5, medianTicketToMergeMs: 3600_000, enoughHistory: true }) }));

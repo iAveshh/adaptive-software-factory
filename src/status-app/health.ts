@@ -2,7 +2,7 @@ import { approvalsFromEvents, isBotLogin, labelEventsFromRest, REVOKE_MARKER, ty
 import type { ChangeView, PullSummary, RawComment, RawCommit, RawRun } from './change.js';
 import { costOf, costRecordOf, evidence as evidenceFile, fromRepo, later, MARKERS, newestMarked, notFound, spendOf } from './change.js';
 import type { CostRecord } from '../evidence/cost.js';
-import { totalOf, type Spend } from '../evidence/spend.js';
+import { dollarsOf, totalOf, type Spend } from '../evidence/spend.js';
 import type { ReadClient } from './github.js';
 import { GithubReadError, isRateLimitError } from './github.js';
 import { checksLocalCommit, pair, type Row, ROWS, rowOfRun, type Span } from './timeline.js';
@@ -16,6 +16,10 @@ export type ApprovalKind = (typeof APPROVAL_KINDS)[number];
 export interface ClosedChange {
   pr: number;
   title: string;
+  /** The pull request's page. */
+  url: string;
+  /** The ticket's author, else the pull request's. */
+  owner: string | null;
   /** Some completed run a person started ended in failure. */
   failedRun: boolean;
   /** Agent run durations (ms) by the timeline row each run worked on. */
@@ -31,6 +35,26 @@ export interface ClosedChange {
   reviewRounds?: number | null;
   /** Agent runs beyond one per stage (extraRunsOf); null (or absent) when they cannot be counted. */
   extraRuns?: number | null;
+}
+
+/** A merged pull request with what it spent, for the view only: it never reaches a model-visible answer. */
+export interface MergedChange {
+  pr: number;
+  title: string;
+  url: string;
+  owner: string | null;
+  mergedAt: string;
+  costUsd: number | null;
+  spend: Spend | null;
+  /** Ticket to merge. */
+  leadMs: number;
+  /** The time spent at each approval, summed; an approval it did not wait at has no entry. */
+  waits: Partial<Record<ApprovalKind, number>>;
+  failedRun: boolean;
+  /** Null when the runs cannot be counted. */
+  extraRuns: number | null;
+  /** Null without a review record. */
+  reviewRounds: number | null;
 }
 
 export interface Health {
@@ -63,9 +87,13 @@ export interface Health {
   prior: { leadMs: number | null; waitingShare: number | null; cleanShare: number | null };
   /** Merged in the last 7 days, newest first, at most 8. */
   recent: { pr: number; title: string; leadMs: number }[];
+  /** How many merged in the last 7 days, of which `recent` holds the newest. */
+  recentTotal: number;
   /** Median agent duration per row; 3 minutes when fewer than 3 samples. The review row only with the AI reviewer on. */
   medianStageMs: Record<Exclude<Row, 'review'>, number> & { review?: number };
   costTotal: number;
+  /** The window's merged changes with a cost above 0, highest first, at most 5; `partial`: a run of it gave no figure. */
+  topSpend: { pr: number; title: string; costUsd: number; partial?: true }[];
   /** Tokens and spend for each agent over the merged changes of the window; absent when nothing was reported. */
   spend?: Spend;
   costPerChange: number | null;
@@ -82,10 +110,14 @@ const DAY = 24 * 3600_000;
 const WINDOW = 14 * DAY;
 const MIN_MERGED = 3;
 const PAGE = 100;
+/** How many closed changes are read at the same time. */
+const AT_ONCE = 6;
 const DEFAULT_STAGE_MS = 180_000;
 const POINTS = 14;
 const RECENT_DAYS = 7;
 const RECENT_MAX = 8;
+const MERGED_DAYS = 28;
+const TOP_SPEND = 5;
 
 const t = (s: string | null | undefined): number => (s ? Date.parse(s) : NaN);
 const allMarked = (comments: RawComment[], marker: string): string[] =>
@@ -104,7 +136,7 @@ async function readOne(c: ReadClient, repo: string, pr: PullSummary, aiReview: b
     c.getAll<RestReview>(`${base}/pulls/${n}/reviews`),
     c.getAll<RawComment>(`${base}/issues/${n}/comments`),
     c.get<{ workflow_runs?: RawRun[] }>(`${base}/actions/workflows/zforge.yml/runs?branch=${encodeURIComponent(pr.head.ref)}&per_page=${PAGE}`),
-    issue === undefined ? null : c.get<{ created_at?: string }>(`${base}/issues/${issue}`).catch(notFound),
+    issue === undefined ? null : c.get<{ created_at?: string; user?: { login?: string } | null }>(`${base}/issues/${issue}`).catch(notFound),
     c
       .get<{ content?: string; encoding?: string }>(costPath)
       .then(({ data }) => (data?.encoding === 'base64' && typeof data.content === 'string' ? (JSON.parse(Buffer.from(data.content, 'base64').toString('utf8')) as unknown) : undefined))
@@ -158,6 +190,8 @@ async function readOne(c: ReadClient, repo: string, pr: PullSummary, aiReview: b
   return {
     pr: n,
     title: pr.title,
+    url: pr.html_url,
+    owner: issueData?.data?.user?.login ?? pr.user?.login ?? null,
     failedRun: personRuns.some((r) => r.conclusion === 'failure'),
     stageMs,
     mergedAt: pr.merged_at,
@@ -209,21 +243,33 @@ export async function readClosed(c: ReadClient, repo: string, since: string, o: 
     // Sorted by update time: a page that reaches before `since`, or a short one, is the last.
     if (data.length < PAGE || data.some((p) => t(p.updated_at) < t(since))) break;
   }
-  const zforge = prs.filter((p) => p.head.ref.startsWith('zforge/') && fromRepo(p, repo));
-  const changes: ClosedChange[] = [];
+  const zforge = prs.filter((p) => p.head.ref.startsWith('zforge/') && fromRepo(p));
+  // A few at a time, each in its place in the list. The first error that is not "unreadable" stops further reads being
+  // started; no reader rejects, so those under way end before it is thrown.
+  const read: (ClosedChange | undefined)[] = new Array(zforge.length);
+  let next = 0;
   let leftOut = 0;
-  for (const p of zforge) {
-    try {
-      changes.push(await readOne(c, repo, p, o.aiReview === true));
-    } catch (e) {
-      if (!unreadable(c, e)) throw e;
-      leftOut++;
+  let failed: { error: unknown } | undefined;
+  const reader = async (): Promise<void> => {
+    while (failed === undefined && next < zforge.length) {
+      const i = next++;
+      try {
+        read[i] = await readOne(c, repo, zforge[i]!, o.aiReview === true);
+      } catch (e) {
+        if (unreadable(c, e)) leftOut++;
+        else failed ??= { error: e };
+      }
     }
-  }
+  };
+  await Promise.all(Array.from({ length: Math.min(AT_ONCE, zforge.length) }, reader));
+  if (failed !== undefined) throw failed.error;
+  const changes = read.filter((x): x is ClosedChange => x !== undefined);
   return { changes, leftOut };
 }
 
-const partial = (c: ClosedChange): boolean => c.costUsd === null || (c.cost?.runs ?? []).some((r) => r.costUsd === null);
+/** A merged change's dollars, by the rule the card's drill-down uses. */
+const figureOf = (c: ClosedChange): number | null => dollarsOf({ spend: spendOf(c.cost ?? null), costUsd: c.costUsd });
+const partial = (c: ClosedChange): boolean => figureOf(c) === null || (c.cost?.runs ?? []).some((r) => r.costUsd === null);
 
 /** The agents' totals over these changes' records, read as one; `missing` changes without a full figure mark the total. */
 function spendOver(inWindow: ClosedChange[], missing: number): Spend | null {
@@ -235,7 +281,10 @@ function spendOver(inWindow: ClosedChange[], missing: number): Spend | null {
     ...(records.every((r) => r.reported === false) ? { reported: false as const } : {}),
   });
   if (spend === null || missing === 0) return spend;
-  return { ...spend, noFigure: Math.max(spend.noFigure, missing), total: { ...spend.total, costUsd: { ...spend.total.costUsd, unknown: true } } };
+  // As sumSpends marks it: the missing part is missing from the tokens too.
+  const total = { ...spend.total };
+  for (const k of ['newInput', 'cached', 'output', 'costUsd'] as const) total[k] = { ...total[k], unknown: true };
+  return { ...spend, noFigure: Math.max(spend.noFigure, missing), total };
 }
 
 const sum = (spans: Span[]): number => spans.reduce((s, x) => s + Math.max(0, t(x.to) - t(x.from)), 0);
@@ -258,6 +307,37 @@ interface Figures {
 
 const mergedTime = (c: ClosedChange): number => (c.mergedAt === null ? NaN : t(c.mergedAt));
 const mergedIn = (closed: ClosedChange[], end: number): ClosedChange[] => closed.filter((c) => mergedTime(c) > end - WINDOW && mergedTime(c) <= end);
+
+const newestMerged = (a: ClosedChange, b: ClosedChange): number => mergedTime(b) - mergedTime(a) || b.pr - a.pr;
+
+/** The changes merged in the last 28 days, newest first. */
+export function mergedChanges(closed: ClosedChange[], now: number): MergedChange[] {
+  return closed
+    .filter((c) => mergedTime(c) > now - MERGED_DAYS * DAY && mergedTime(c) <= now)
+    .sort(newestMerged)
+    .map((c) => ({
+      pr: c.pr, title: c.title, url: c.url, owner: c.owner, mergedAt: c.mergedAt!, costUsd: c.costUsd, spend: spendOf(c.cost ?? null),
+      leadMs: mergedTime(c) - t(c.ticketAt),
+      waits: waitsByKind(c),
+      failedRun: c.failedRun,
+      extraRuns: c.extraRuns ?? null,
+      reviewRounds: c.reviewRounds ?? null,
+    }));
+}
+
+function waitsByKind(c: ClosedChange): MergedChange['waits'] {
+  return Object.fromEntries(APPROVAL_KINDS.flatMap((kind) => {
+    const spans = c.waits.filter((w) => w.kind === kind);
+    return spans.length === 0 ? [] : [[kind, sum(spans)]];
+  }));
+}
+
+function topSpend(inWindow: ClosedChange[]): Health['topSpend'] {
+  return inWindow
+    .flatMap((c) => (c.costUsd !== null && c.costUsd > 0 ? [{ pr: c.pr, title: c.title, costUsd: c.costUsd, ...(partial(c) ? { partial: true as const } : {}) }] : []))
+    .sort((a, b) => b.costUsd - a.costUsd || b.pr - a.pr)
+    .slice(0, TOP_SPEND);
+}
 
 /** The mean last round of the changes with a review record; null with fewer than 3 of them. */
 function meanRounds(inWindow: ClosedChange[]): number | null {
@@ -305,17 +385,22 @@ export function computeHealth(closed: ClosedChange[], open: ChangeView[], now: n
   const before = figures(prior);
 
   const split = inWindow.filter((c) => c.waits.length > 0 && c.agentRuns.length > 0);
-  const costs = inWindow.map((c) => c.costUsd).filter((x): x is number => x !== null);
+  const costs = inWindow.map(figureOf).filter((x): x is number => x !== null);
   const costTotal = cents(costs.reduce((s, x) => s + x, 0));
 
   const days = Array.from({ length: POINTS }, (_, i) => now - (POINTS - 1 - i) * DAY);
   const points = days.map((end) => figures(mergedIn(closed, end)));
   const gap = (f: (p: Figures) => number | null): (number | null)[] => points.map((p) => (enoughHistory ? f(p) : null));
-  const spend = days.map((end) => (enoughHistory ? cents(inWindow.filter((c) => mergedTime(c) <= end).reduce((s, c) => s + (c.costUsd ?? 0), 0)) : null));
+  // Null, not 0, where the changes merged by then gave no figure at all.
+  const spend = days.map((end) => {
+    const by = inWindow.filter((c) => mergedTime(c) <= end);
+    const known = by.map(figureOf).filter((x): x is number => x !== null);
+    return enoughHistory && (by.length === 0 || known.length > 0) ? cents(known.reduce((s, x) => s + x, 0)) : null;
+  });
 
-  const recent = closed
-    .filter((c) => mergedTime(c) > now - RECENT_DAYS * DAY && mergedTime(c) <= now)
-    .sort((a, b) => mergedTime(b) - mergedTime(a))
+  // In the order of mergedChanges, so the card's full list starts with these.
+  const lastDays = closed.filter((c) => mergedTime(c) > now - RECENT_DAYS * DAY && mergedTime(c) <= now).sort(newestMerged);
+  const recent = lastDays
     .slice(0, RECENT_MAX)
     .map((c) => ({ pr: c.pr, title: c.title, leadMs: mergedTime(c) - t(c.ticketAt) }));
 
@@ -347,8 +432,10 @@ export function computeHealth(closed: ClosedChange[], open: ChangeView[], now: n
     },
     prior: { leadMs: before.leadMs, waitingShare: before.waitingShare, cleanShare: before.cleanShare },
     recent,
+    recentTotal: lastDays.length,
     medianStageMs,
     costTotal,
+    topSpend: topSpend(inWindow),
     costPerChange: costs.length > 0 ? costTotal / costs.length : null,
     costMissing: inWindow.length - costs.length,
     costPartial,

@@ -6,6 +6,7 @@ import type { ChangeView, PullSummary, ReviewText } from '../../src/status-app/c
 import { createReadClient, type Fetch } from '../../src/status-app/github.js';
 import { createStore } from '../../src/status-app/store.js';
 import { createStatusServer, VIEW_URI } from '../../src/status-app/server.js';
+import type { ClosedChange } from '../../src/status-app/health.js';
 import type { ProgressRecord } from '../../src/local/progress.js';
 
 const REPO = 'iAveshh/x';
@@ -13,7 +14,7 @@ const TOKEN = 'tok_secret';
 const cfg = { reviewers: ['iAveshh'], deploy: { approval: 'environment' }, gates: {} } as never;
 
 const pull = (n: number): PullSummary => ({
-  number: n, title: `Change ${n}`, html_url: `https://github.com/${REPO}/pull/${n}`, head: { ref: `zforge/issue-${n}`, sha: 's', repo: { full_name: REPO } },
+  number: n, title: `Change ${n}`, html_url: `https://github.com/${REPO}/pull/${n}`, head: { ref: `zforge/issue-${n}`, sha: 's', repo: { full_name: REPO } }, base: { repo: { full_name: REPO } },
   updated_at: '2026-12-14T11:00:00Z', created_at: '2026-12-14T10:00:00Z', merged_at: null, state: 'open',
 });
 
@@ -28,7 +29,7 @@ const agentView = (p: PullSummary): ChangeView => ({ ...view(p), stage: 'build',
 type Mode = 'ok' | 'empty' | 'no-access' | 'unauthorized';
 
 /** `agent`: the PRs GitHub shows with an agent stage pending (a local run can only lay over those). */
-type Live = { pulls?: PullSummary[]; now?: () => number; setTimer?: typeof setTimeout; progress?: ProgressRecord[]; agent?: number[]; review?: Record<number, { view: Partial<ChangeView>; text: ReviewText }> };
+type Live = { pulls?: PullSummary[]; now?: () => number; setTimer?: typeof setTimeout; progress?: ProgressRecord[]; agent?: number[]; review?: Record<number, { view: Partial<ChangeView>; text: ReviewText }>; closed?: ClosedChange[] };
 
 function setup(mode: Mode, live: Live = {}) {
   const seen: string[] = [];
@@ -58,7 +59,7 @@ function setup(mode: Mode, live: Live = {}) {
         const r = live.review?.[p.number];
         return r === undefined ? { view: base, reviewText: null } : { view: { ...base, ...r.view }, reviewText: r.text };
       },
-      readClosed: async () => ({ changes: [], leftOut: 0 }),
+      readClosed: async () => ({ changes: live.closed ?? [], leftOut: 0 }),
       readConfig: async () => cfg,
       readProgress: () => live.progress ?? [],
     },
@@ -130,6 +131,24 @@ describe('status MCP server', () => {
     expect((results.zforge_poll.structuredContent?.['changed'] as unknown[]).length).toBe(2);
     expect(typeof results.zforge_poll.structuredContent?.['cursor']).toBe('number');
     expect(text(results.zforge_poll)).toBe('2 changed, 0 removed');
+  });
+
+  it('merged changes reach only zforge_poll, which takes a request for them', async () => {
+    const mergedAt = new Date(Date.now() - 3600_000).toISOString();
+    const closed: ClosedChange[] = [{
+      pr: 9, title: 'Merged nine', url: `https://github.com/${REPO}/pull/9`, owner: 'me', failedRun: false, stageMs: {},
+      mergedAt, ticketAt: mergedAt, costUsd: 1.4, waits: [], agentRuns: [],
+    }];
+    const { client } = await connect('ok', { closed });
+    for (const name of ['zforge_overview', 'zforge_in_flight', 'zforge_waiting']) {
+      expect(JSON.stringify(await call(client, name)), name).not.toContain('mergedAt');
+    }
+    expect(text(await call(client, 'zforge_overview'))).toContain('- #9 Merged nine: $1.40');
+    const first = await call(client, 'zforge_poll', { cursor: null });
+    expect(first.structuredContent?.['merged']).toMatchObject([{ pr: 9, mergedAt }]);
+    const cursor = first.structuredContent?.['cursor'] as number;
+    expect((await call(client, 'zforge_poll', { cursor })).structuredContent).not.toHaveProperty('merged');
+    expect((await call(client, 'zforge_poll', { cursor, merged: true })).structuredContent?.['merged']).toMatchObject([{ pr: 9 }]);
   });
 
   it('zforge_change finds a change by id, and answers plainly for an unknown one', async () => {
@@ -291,5 +310,19 @@ describe('status MCP server', () => {
       expect(text(r)).toMatch(/^Cannot read iAveshh\/x: check the token has read access/);
       expect(text(r)).not.toContain('\n');
     }
+  });
+
+  it('zforge_poll sends the review text of unchanged changes when asked; no model-visible result has it', async () => {
+    const SECRET = 'SECRET-FINDING-91c2';
+    const text: ReviewText = { findings: { d1: { id: 'd1', title: SECRET, body: SECRET } }, comments: [{ id: 1, author: 'a', at: '2026-12-14T11:00:00Z', body: SECRET, kind: 'person', url: 'u' }] };
+    const { client } = await connect('ok', { review: { 15: { view: { aiReview: true }, text } } });
+    const overview = await call(client, 'zforge_overview');
+    const visible = [overview, await call(client, 'zforge_in_flight'), await call(client, 'zforge_waiting'), await call(client, 'zforge_change', { pr: 15 })];
+    for (const r of visible) expect(JSON.stringify(r)).not.toContain(SECRET);
+    const cursor = overview.structuredContent?.['cursor'] as number;
+    expect((await call(client, 'zforge_poll', { cursor })).structuredContent?.['reviewText']).toEqual({});
+    const asked = await call(client, 'zforge_poll', { cursor, reviewText: true });
+    expect(asked.structuredContent?.['reviewText']).toEqual({ 15: text });
+    expect(JSON.stringify(asked.content)).not.toContain(SECRET);
   });
 });

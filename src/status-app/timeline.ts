@@ -29,13 +29,15 @@ export type Row = 'spec' | 'plan' | 'build' | 'verify' | 'review' | 'deploy';
 export interface Span {
   from: string;
   to: string;
+  /** Still under way: `to` is only when this was read, so a view measures to its own clock. */
+  open?: true;
 }
 export interface TimelineEntry {
   row: Row;
   state: 'done' | 'current' | 'todo' | 'not-needed';
-  /** The agent's runs on this stage (a running run ends now). */
+  /** The agent's runs on this stage (a running run ends now and is `open`). */
   agent: Span[];
-  /** Waits on the gate after this stage (an open wait ends now). */
+  /** Waits on the gate after this stage (an open wait ends now and is `open`). */
   wait: Span[];
   /** The person whose approval, as the stage machine counts it, let this stage's gate pass; null when none did. */
   approvedBy: string | null;
@@ -196,7 +198,7 @@ export function buildTimeline(i: {
     if (row !== null) agent.get(row)!.push(span);
   }
   if (i.status === 'agent' && curRow !== null && running && valid(running.run_started_at)) {
-    agent.get(curRow)!.push({ from: running.run_started_at, to: nowIso });
+    agent.get(curRow)!.push({ from: running.run_started_at, to: nowIso, open: true });
   }
 
   const humanLabeled = (label: string, by?: string[]): string[] => {
@@ -239,7 +241,7 @@ export function buildTimeline(i: {
     if (state === 'current' && i.status === 'waiting' && i.waitingSince !== null) {
       const since = i.waitingSince;
       // A wait "ended" by an approval that no longer counts (removed or revoked) is still open: the open wait replaces it.
-      wait = [...wait.filter((w) => t(w.to) <= t(since)), { from: since, to: nowIso }];
+      wait = [...wait.filter((w) => t(w.to) <= t(since)), { from: since, to: nowIso, open: true }];
     }
     const spans = agent.get(row)!.sort(byFrom);
     return {

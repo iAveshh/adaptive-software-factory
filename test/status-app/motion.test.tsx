@@ -17,7 +17,6 @@ let unmount: (() => void) | null = null;
 const q = (sel: string) => [...root.querySelectorAll<HTMLElement>(sel)];
 const flush = () => vi.advanceTimersByTimeAsync(0);
 const nextPoll = () => vi.advanceTimersByTimeAsync(5000);
-
 async function start(initial: Initial, polls: PollResult[] = []) {
   unmount?.();
   const bridge = fakeBridge(initial, polls);
@@ -255,6 +254,7 @@ describe('motion', () => {
     await nextPoll();
     await nextPoll();
     // Everything lands at once: final figures, no ghosts.
+    expect(q('[data-ghost]')).toHaveLength(0);
     expect(q('[data-tile="merged"] [data-value]')[0]?.textContent).toBe('21');
     expect(q('[data-ghost]')).toHaveLength(0);
     await start(changeScreen(verifying), [quiet({ changed: [change(16, { stage: 'verify', status: 'failed', waitingSince: null })] })]);
@@ -330,7 +330,7 @@ describe('motion', () => {
     await nextPoll();
     expect(q('[data-badge]')[0]?.textContent).toBe('DECISION');
     expect(q('[data-comments="33"] [data-item]')).toHaveLength(4);
-    await start(inFlight([{ v: reviewing, mine: true }]), [quiet({ changed: [aiChange(33)], reviewText: { 33: reviewText() } })]);
+    await start(inFlight([{ v: reviewing, mine: true }]), [quiet(), quiet({ changed: [aiChange(33)], reviewText: { 33: reviewText() } })]);
     await nextPoll();
     expect(q('.toast').map((e) => e.textContent)).toEqual(['#33 review r2: 0 high, 1 medium, 1 low']);
     await q('[data-pr="33"] .chip')[0]!.click();

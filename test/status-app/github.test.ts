@@ -171,7 +171,7 @@ describe('resolveToken', () => {
 describe('resolveRepo', () => {
   it('resolves the repository from --repo or the origin URL', () => {
     expect(resolveRepo(['--repo', 'a/b'], null)).toBe('a/b');
-    expect(resolveRepo([], 'git@github.com:iAveshh/factory-trial-pastebin.git')).toBe('iAveshh/factory-trial-pastebin');
+    expect(resolveRepo([], 'git@github.com:iAveshh/zforge-trial-pastebin.git')).toBe('iAveshh/zforge-trial-pastebin');
     expect(resolveRepo([], 'https://github.com/o/r')).toBe('o/r');
     expect(resolveRepo([], 'https://github.com/o/r.git\n')).toBe('o/r');
     expect(() => resolveRepo([], 'https://gitlab.com/a/b')).toThrow();

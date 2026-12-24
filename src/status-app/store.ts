@@ -2,7 +2,7 @@ import { ConfigError } from '../config/load.js';
 import type { ZforgeConfig } from '../config/schema.js';
 import { fromRepo, readChangeAndText, readConfig, type ChangeView, type PullSummary, type ReviewText } from './change.js';
 import { GithubReadError, isNetworkError, isRateLimitError, type ReadClient } from './github.js';
-import { computeHealth, readClosed, type ClosedChange, type Health } from './health.js';
+import { computeHealth, mergedChanges, readClosed, type ClosedChange, type Health, type MergedChange } from './health.js';
 import { readProgress, type ProgressRecord } from '../local/progress.js';
 import { ROW_OF_STAGE, ROWS, type Row, type ViewStage } from './timeline.js';
 
@@ -18,10 +18,17 @@ export interface Snapshot {
 }
 
 export interface PollResult {
+  /** The repository's name now (a renamed one changes it), for the card's header. */
+  repo: string;
   cursor: number;
   changed: ChangeView[];
   removed: number[];
   health?: Health;
+  /**
+   * The changes merged in the last 28 days with their spend, for the view only: sent with a null cursor, when they
+   * changed since the cursor, or when asked for, and never before they were read.
+   */
+  merged?: MergedChange[];
   updatedAt: number;
   paused: boolean;
   error: string | null;
@@ -33,6 +40,7 @@ export interface PollResult {
   /**
    * Pull request number to the text of its AI review and pull request comments, for each change in `changed` that has
    * any (a changed change without an entry has none), for the view only: like `lines`, never on a ChangeView.
+   * With `reviewText` asked for, the texts of every open change, changed or not.
    */
   reviewText: Record<number, ReviewText>;
 }
@@ -120,6 +128,9 @@ export function withLocal(v: ChangeView, r: ProgressRecord | undefined, now: num
   return v;
 }
 
+/** `owner/name` as GitHub writes it, safe to put in a request path. */
+const FULL_NAME = /^[A-Za-z0-9_-]+\/(?!\.\.?$)[A-Za-z0-9._-]+$/;
+
 export function createStore(o: {
   client: ReadClient;
   repo: string;
@@ -128,7 +139,9 @@ export function createStore(o: {
   clearTimer?: typeof clearTimeout;
   deps?: Partial<StoreDeps>;
 }) {
-  const { client, repo } = o;
+  const { client } = o;
+  /** The repository's name now: the one given, until GitHub gives another (it redirects reads of a renamed one). */
+  let repo = o.repo;
   const now = o.now ?? Date.now;
   const setTimer = o.setTimer ?? setTimeout;
   const clearTimer = o.clearTimer ?? clearTimeout;
@@ -158,6 +171,8 @@ export function createStore(o: {
   let closedDue = true;
   let health: Health | null = null;
   let healthV = 0;
+  let merged: MergedChange[] | null = null;
+  let mergedV = 0;
   let updatedAt = 0;
   let paused = false;
   let error: string | null = null;
@@ -197,13 +212,21 @@ export function createStore(o: {
    * change whose overlaid view or latest line differs from what was last sent. Reads only local files.
    */
   function overlay(): void {
-    let records: ProgressRecord[];
-    try {
-      records = deps.readProgress(repo);
-    } catch {
-      records = [];
+    // Progress files are stored under the name of the clone's origin, which may still be the one given at start.
+    const names = repo.toLowerCase() === o.repo.toLowerCase() ? [repo] : [repo, o.repo];
+    const byId = new Map<string, ProgressRecord>();
+    for (const name of names) {
+      let records: ProgressRecord[];
+      try {
+        records = deps.readProgress(name);
+      } catch {
+        records = [];
+      }
+      for (const r of records) {
+        const had = byId.get(r.change);
+        if (had === undefined || t(r.updatedAt) > t(had.updatedAt)) byId.set(r.change, r);
+      }
     }
-    const byId = new Map(records.map((r) => [r.change, r]));
     const next = new Map<number, string>();
     for (const [pr, raw] of read) {
       const r = byId.get(raw.id);
@@ -219,10 +242,25 @@ export function createStore(o: {
     textChanged.clear();
   }
 
+  /**
+   * Reads the repository, takes its name from the answer and returns its default branch. After a new name every open
+   * change is read again, so that its links carry it.
+   */
+  async function readRepo(): Promise<string> {
+    const { data } = await client.get<{ default_branch: string; full_name?: unknown }>(`/repos/${repo}`);
+    const name = data.full_name;
+    if (typeof name === 'string' && FULL_NAME.test(name) && name !== repo) {
+      if (name.toLowerCase() !== repo.toLowerCase()) seenUpdated.clear();
+      repo = name;
+    }
+    return data.default_branch;
+  }
+
   /** Reads everything; returns a one-line note naming the changes that could not be read, or null. */
   async function load(): Promise<string | null> {
     if (login === null) login = ((await client.get<{ login?: string }>('/user')).data.login ?? '');
-    if (defaultBranch === null) defaultBranch = (await client.get<{ default_branch: string }>(`/repos/${repo}`)).data.default_branch;
+    const first = defaultBranch === null;
+    defaultBranch ??= await readRepo();
     const head = (await client.get<{ commit?: { sha?: string } }>(`/repos/${repo}/branches/${encodeURIComponent(defaultBranch)}`)).data.commit?.sha ?? null;
     if (cfg === null || head !== headSha) {
       try {
@@ -233,7 +271,7 @@ export function createStore(o: {
       }
       headSha = head;
     }
-    const prs = (await client.getAll<PullSummary>(`/repos/${repo}/pulls?state=open&per_page=100`)).filter((p) => p.head.ref.startsWith('zforge/') && fromRepo(p, repo));
+    const prs = (await client.getAll<PullSummary>(`/repos/${repo}/pulls?state=open&per_page=100`)).filter((p) => p.head.ref.startsWith('zforge/') && fromRepo(p));
     let runs: Run[] = [];
     try {
       runs = (await client.get<{ workflow_runs?: Run[] }>(`/repos/${repo}/actions/workflows/zforge.yml/runs?per_page=20`)).data.workflow_runs ?? [];
@@ -254,6 +292,8 @@ export function createStore(o: {
       closedDue = true;
       healthStale = true;
     }
+    // Whenever the closed changes are due (by time, or a change left), the name is read again first.
+    if (!first && (closedDue || closedAt === null || now() - closedAt >= CLOSED_EVERY_MS)) await readRepo();
     const unreadable: string[] = [];
     for (const p of prs) {
       const run = Math.max(0, ...runs.filter((r) => r.head_branch === p.head.ref).map((r) => t(r.updated_at)));
@@ -292,6 +332,12 @@ export function createStore(o: {
       health = computeHealth(closed, [...read.values()], at, closedLeftOut, { aiReview: cfg.aiReview?.enabled === true });
       healthV = ++version;
       healthStale = false;
+      // `closedAt` is set, so the closed changes were read.
+      const next = mergedChanges(closed, at);
+      if (merged === null || JSON.stringify(merged) !== JSON.stringify(next)) {
+        merged = next;
+        mergedV = ++version;
+      }
     }
     updatedAt = at;
     return unreadable.length === 0 ? null : `Could not read ${unreadable.join('; ')}`;
@@ -350,7 +396,7 @@ export function createStore(o: {
     schedule(g);
   }
 
-  async function poll(cursor: number | null): Promise<PollResult> {
+  async function poll(cursor: number | null, o: { merged?: boolean; reviewText?: boolean } = {}): Promise<PollResult> {
     lastPoll = now();
     if (!looping) {
       looping = true;
@@ -365,15 +411,18 @@ export function createStore(o: {
     const all = cursor === null || cursor > version;
     const changed = [...views.values()].filter((x) => all || x.v > cursor).map((x) => x.view);
     const reviewText: Record<number, ReviewText> = {};
-    for (const v of changed) {
+    // The first answer a card is opened with carries no text: it asks for that of the changes it already has.
+    for (const v of o.reviewText === true ? [...views.values()].map((x) => x.view) : changed) {
       const text = texts.get(v.pr);
       if (text !== undefined) reviewText[v.pr] = text;
     }
     return {
+      repo,
       cursor: version,
       changed,
       removed: all ? [] : removals.filter((r) => r.v > cursor).map((r) => r.pr),
       ...(health !== null && (all || healthV > cursor) ? { health } : {}),
+      ...(merged !== null && (all || o.merged === true || mergedV > cursor) ? { merged } : {}),
       updatedAt,
       paused,
       error,

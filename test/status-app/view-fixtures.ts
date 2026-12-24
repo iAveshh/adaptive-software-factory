@@ -1,13 +1,15 @@
 import { vi } from 'vitest';
+import { summarize } from '../../src/evidence/spend.js';
+import type { RunCost } from '../../src/evidence/cost.js';
 import type { ChangeView, ReviewText } from '../../src/status-app/change.js';
-import type { Health } from '../../src/status-app/health.js';
+import type { Health, MergedChange } from '../../src/status-app/health.js';
 import type { PollResult } from '../../src/status-app/store.js';
 import type { Current, TimelineEntry } from '../../src/status-app/timeline.js';
 import type { Bridge } from '../../src/status-app/view/bridge.js';
 
 /** Shared fixtures for the view tests (view.test.tsx, motion.test.tsx). */
 export const NOW = Date.parse('2026-12-14T12:00:00Z');
-export const REPO = 'iAveshh/factory-trial-pastebin';
+export const REPO = 'iAveshh/zforge-trial-pastebin';
 export const iso = (msAgo: number) => new Date(NOW - msAgo).toISOString();
 export const MIN = 60_000;
 
@@ -42,10 +44,10 @@ const trend = (from: number, step: number) => Array.from({ length: 14 }, (_, i) 
 
 export const health = (over: Partial<Health> = {}): Health => ({
   windowDays: 14, merged: 11, mergedPrior: 8, medianTicketToMergeMs: 28 * 3600_000, waitingShare: 0.62, costTotal: 0.94,
-  costPerChange: 0.09, costMissing: 0, costPartial: 0, splitLeftOut: 0, closedLeftOut: 0, enoughHistory: true,
-  cleanShare: 0.9, avgReviewRounds: 2.3, trends: { merged: trend(3, 0.6), leadMs: trend(40 * 3600_000, -900_000), waitingShare: trend(0.7, -0.006), cleanShare: trend(0.8, 0.008), spend: trend(0.05, 0.07), reviewRounds: trend(2, 0.05) },
+  costPerChange: 0.09, topSpend: [], costMissing: 0, costPartial: 0, splitLeftOut: 0, closedLeftOut: 0, enoughHistory: true,
+  cleanShare: 0.9, trends: { merged: trend(3, 0.6), leadMs: trend(40 * 3600_000, -900_000), waitingShare: trend(0.7, -0.006), cleanShare: trend(0.8, 0.008), spend: trend(0.05, 0.07), reviewRounds: trend(2, 0.05) },
   prior: { leadMs: 34 * 3600_000, waitingShare: 0.67, cleanShare: 0.95 },
-  recent: [{ pr: 12, title: 'Merged change 12', leadMs: 26 * 3600_000 }, { pr: 11, title: 'Merged change 11', leadMs: 5 * 3600_000 }],
+  recent: [{ pr: 12, title: 'Merged change 12', leadMs: 26 * 3600_000 }, { pr: 11, title: 'Merged change 11', leadMs: 5 * 3600_000 }], recentTotal: 2,
   medianStageMs: { spec: 180_000, plan: 180_000, build: 180_000, verify: 180_000, review: 180_000, deploy: 180_000 },
   approvalWaits: [{ kind: 'spec', medianMs: 2 * 3600_000, changes: 9 }, { kind: 'plan', medianMs: 45 * MIN, changes: 8 }, { kind: 'deploy', medianMs: 12 * MIN, changes: 1 }],
   extraRuns: { total: 7, changes: 10 },
@@ -64,7 +66,7 @@ export const snapshot = (h: Health = health(), over: Record<string, unknown> = {
   health: h, updatedAt: NOW - 2 * MIN, paused: false, error: null, ...over,
 });
 
-export const quiet = (over: Partial<PollResult> = {}): PollResult => ({ cursor: 2, changed: [], removed: [], updatedAt: NOW - 2 * MIN, paused: false, error: null, lines: {}, reviewText: {}, ...over });
+export const quiet = (over: Partial<PollResult> = {}): PollResult => ({ repo: REPO, cursor: 2, changed: [], removed: [], updatedAt: NOW - 2 * MIN, paused: false, error: null, lines: {}, reviewText: {}, ...over });
 
 export type Initial = Awaited<ReturnType<Bridge['initial']>>;
 
@@ -73,7 +75,7 @@ export function fakeBridge(initial: Initial, polls: PollResult[] = []) {
   const cbs: ((t: 'light' | 'dark') => void)[] = [];
   return {
     initial: async () => initial,
-    poll: vi.fn(async (_cursor: number | null) => polls.shift() ?? quiet()),
+    poll: vi.fn(async (_cursor: number | null, _o?: { merged?: boolean; reviewText?: boolean }) => polls.shift() ?? quiet()),
     openLink: vi.fn(async (_url: string) => true),
     theme: () => theme,
     onTheme: (cb: (t: 'light' | 'dark') => void) => void cbs.push(cb),
@@ -127,4 +129,22 @@ export const reviewText = (comments: ReviewText['comments'] = []): ReviewText =>
     d1: { id: 'd1', title: 'Expiry limit: spec says 30 days, config allows 90', body: 'b' },
   },
   comments,
+});
+
+/** One agent run; `tokens`: thousands of input tokens, none when 0. */
+export const run = (stage: string, costUsd: number | null, tokens = 100, failed = false): RunCost => ({
+  stage, model: null, costUsd, billing: 'api', ...(failed ? { failed } : {}),
+  ...(tokens === 0 ? {} : { tokens: { input: tokens * 1000, cacheWrite: 0, cacheRead: 0, output: 0 } }),
+});
+
+/** A change's `spend` and `costUsd` from its runs. */
+export const spent = (...runs: RunCost[]) => {
+  const costUsd = runs.reduce((a, r) => a + (r.costUsd ?? 0), 0);
+  return { costUsd: runs.every((r) => r.costUsd === null) ? null : costUsd, spend: summarize({ costUsd, runs }) };
+};
+
+export const mergedChange = (pr: number, daysAgo: number, runs: RunCost[] | null, over: Partial<MergedChange> = {}): MergedChange => ({
+  pr, title: `Merged change ${pr}`, url: `https://github.com/${REPO}/pull/${pr}`, owner: 'meera', mergedAt: iso(daysAgo * 24 * 60 * MIN),
+  leadMs: 5 * 3600_000, waits: {}, failedRun: false, extraRuns: 0, reviewRounds: null,
+  ...(runs === null ? { costUsd: null, spend: null } : spent(...runs)), ...over,
 });

@@ -2,9 +2,9 @@
 
 Up to 1.4.0 the product was called adaptive-software-factory and its command `factory`; this page uses the new name throughout.
 
-This page says what was seen on real GitHub, what is untested and why, and what is proven only offline. It describes `main` at 0807028 (version 2.0.1). **New to this project?** Start with [`handoff.md`](handoff.md).
+This page says what was seen on real GitHub, what is untested and why, and what is proven only offline. It describes `main` at 2992348 (version 2.1.0). **New to this project?** Start with [`handoff.md`](handoff.md).
 
-**Read this first:** the runs below were made before the rename. For version 2.0 the two releases, the move of two of our repositories to 2.0.0, `zforge check` and a `zforge update` from 2.0.0 to 2.0.1 are seen (`acceptance/zenith-forge.md`); no ticket is recorded yet. The details of each run are in the files under `acceptance/`.
+**Read this first:** most runs below were made before the rename. For version 2 the releases, the move of our three repositories to 2.0.0, `zforge check`, a `zforge update` from 2.0.0 to 2.0.1, two tickets from start to merge, one from Jira, and on 2.1.0 the setup of a new repository with its first ticket, are seen; the team trial reports more (`acceptance/zenith-forge.md`). The details of each run are in the files under `acceptance/`.
 
 The agents are Claude Code and Copilot. Cursor stays deferred. OpenCode support was removed on 2026-12-16 ([`decisions.md`](decisions.md)).
 
@@ -14,6 +14,7 @@ The agents are Claude Code and Copilot. Cursor stays deferred. OpenCode support 
 |---|---|
 | Claude Code with an API key | tickets from issue to sandbox deploy and merge, including a high-risk change, a stale approval, the guard that stops before the agent and the rewind of a protected-file change (`acceptance/phase1-results.md`, `acceptance/ci-agent-trial.md`) |
 | Claude Code with a licence in CI | one ticket from start to merge, with the model changed by one line on the way (`acceptance/front-door.md`, FD2); another up to the deploy approval, with one CI fix round (`acceptance/cloud-local.md`, R6) |
+| Many tickets at once | 52 tickets on the licence, 49 merged; one account played three developers and an owner, so nothing about people with different rights (`acceptance/team-trial.md`) |
 | Claude Code with OpenRouter | the early stages of one run only |
 | Local runs | tickets from issue to merge on a member's login, on Linux and on Windows, with no AI secret in the workflow (`acceptance/phase1-results.md`, rows L1 to L7; `acceptance/cloud-local.md`) |
 | Deploy approval | `label` many times; `environment` with a required reviewer once, on a public repository |
@@ -27,8 +28,8 @@ The agents are Claude Code and Copilot. Cursor stays deferred. OpenCode support 
 | Trusted format | `stack.formatCommand` formatted a change's files |
 | Jira | tickets started by dispatch and reported on, with a CI agent and in a local run (`acceptance/jira.md`) |
 | Status app | cards in the Claude Code tab of the desktop app (`acceptance/status-app.md`) |
-| Releases | 1.3.0, 1.4.0, 2.0.0 and 2.0.1 published and checked, also on Windows |
-| `zforge` commands | `settings set` and part of `update` on the trial repository (FU1 to FU4), `check` on Windows (FC4) |
+| Releases | 1.3.0, 1.4.0, 2.0.0, 2.0.1 and 2.1.0 published and checked, also on Windows |
+| `zforge` commands | `settings set` and part of `update` on the trial repository (FU1 to FU4), `check` on Windows (FC4), `setup` on a new private repository and its first ticket, without a terminal (`acceptance/zenith-forge.md`, Z5) |
 | Assistant | rows FA2 to FA6 passed with a real model and the licence, on Linux and Windows (`acceptance/assistant.md`) |
 | Scheduled health job | GitHub started it once, late, and it passed |
 
@@ -46,10 +47,10 @@ The known-bug set has planted bugs in a toy app, so it is easier than real work.
 
 | What | Why |
 |---|---|
-| Whole tickets with zforge 2.0 on real GitHub | the runs since the rename are not written down yet; the pastebin trial is not yet moved |
-| Tokens and spend on the pull request and in the status app | built after 2.0.1; one small ticket with real agents on a Claude licence: tokens and dollars equal to what Claude Code reported, subagents included (trial run 51480328552; GitHub itself was a stand-in). Not seen yet: a pull request on real GitHub, an API key, a whole `zforge run` on a machine, a failed run |
+| Whole tickets with the API key since the rename | not run; the API key account has no credit |
+| Tokens and spend on the pull request and in the status app | built after 2.0.1; one small ticket with real agents on a Claude licence: tokens and dollars equal to what Claude Code reported, subagents included (trial run 51480328552; GitHub itself was a stand-in). Seen on a real pull request with a licence (`zforge-trial-setup` PR 3: spend per agent, 5 runs, 1.02 USD). Not seen yet: these figures in the status app for a real pull request, an API key, a whole `zforge run` on a machine, a failed run |
 | Copilot, every sign-in (`copilot-licence`, `copilot-org`, `openrouter-key`, `openai-compatible`) | no Copilot licence |
-| `zforge setup` against real GitHub (rows FS1 to FS5) | they change repository settings and run on the maintainer's computer |
+| `zforge setup`: its questions and token prompt in a real terminal; rows FS1, FS2 (API key), FS4 and FS5; the rest of FS3 (the secret set by `setup`, a second run that ends cleanly) | seen only without a terminal and with the secret set by hand (`acceptance/zenith-forge.md`, Z5); the rows change repository settings and run on the maintainer's computer |
 | Other front door rows: FD1, FD3 to FD5, FC1 to FC3, FC5, FU5 and FU6 | not run; the API key account has no credit for the API key rows |
 | Assistant with an API key (FA1), on macOS, and on the oldest allowed Claude Code 2.1.248 | no API credit; no such machine or run |
 | Claude Code on OpenRouter past the early stages; a person removing and re-adding the label (scenario h) | OpenRouter credit; not run |
@@ -63,7 +64,7 @@ The known-bug set has planted bugs in a toy app, so it is easier than real work.
 | `/zforge` running the reviewer again after the "port in use" pause | not run |
 | Jira rows a free site could still show: the health check, a scoped token with `jira.cloudId`, a company-managed project, a moved ticket, a parent in another project, text from the real editor (`acceptance/jira.md`) | not run |
 | Network limits: IPv6 | the hosted runner has no IPv6 route |
-| Status app: each element of the cards, the AI review cards, the Jira card, Claude Desktop chat, VS Code | not tried |
+| Status app: each element of the cards, the board with spend (tabs, filters, merged changes, theme switch), the AI review cards, the Jira card, Claude Desktop chat, VS Code | not tried |
 | Jira: project permissions, issue security, a service account, paid rate limits | a free Jira site cannot show them |
 | Features in several pull requests and the `/zforge` commands | partly seen (`acceptance/workflow-gaps.md`) |
 | A whole change in a project whose agent files are links; a project whose own title check judges zforge's title | not run |

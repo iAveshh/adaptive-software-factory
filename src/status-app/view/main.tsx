@@ -1,14 +1,15 @@
 import { render } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ChangeView, ReviewText } from '../change.js';
-import type { Health } from '../health.js';
+import type { Health, MergedChange } from '../health.js';
 import type { PollResult } from '../store.js';
 import { isMine, sortInFlight, sortWaiting } from '../waiting.js';
-import { createAppBridge, type Bridge, type Initial, type Theme } from './bridge.js';
+import { createAppBridge, type Bridge, type Initial, type PollAsk, type Theme } from './bridge.js';
 import { Board } from './board.js';
 import { Chips } from './chips.js';
 import { TOAST_MS, toastsFrom, useNow } from './live.js';
 import { slideIn } from './motion.js';
+import { OpenedContext, useOpenedStore } from './opened.js';
 import { Pill, rowStatus } from './timeline.js';
 import { ChangeScreen, Footer, Header, OpenLink, repoOf } from './screens.js';
 
@@ -27,11 +28,13 @@ export interface Model {
   login: string | null;
   reviewers: readonly string[];
   health: Health | null;
+  /** The changes merged in the last 28 days; null until a poll brings them. */
+  merged: readonly MergedChange[] | null;
   /** The change shown as a card on the change screen. */
   focus: number | null;
   /** Each running local agent's latest line, by PR: view-only text, replaced by every poll. */
   lines: ReadonlyMap<number, string>;
-  /** Each change's AI review and comment text, by PR: view-only untrusted text, kept from the poll that last sent the change. */
+  /** Each change's AI review and comment text, by PR: view-only untrusted text, kept from the poll that last sent it. */
   reviewText: ReadonlyMap<number, ReviewText>;
   /** The change whose stage timeline is open on the board or the chips. */
   open: number | null;
@@ -57,8 +60,19 @@ const isView = (x: unknown): x is ChangeView => isObj(x) && typeof x['pr'] === '
 
 const blank: Model = {
   screen: 'error', repo: null, views: new Map(), gone: new Set(), order: [], mine: new Map(), login: null, reviewers: [],
-  health: null, focus: null, lines: new Map(), reviewText: new Map(), open: null, toasts: [], toastsShown: 0, updatedAt: null, paused: false, error: null, lost: false,
+  health: null, merged: null, focus: null, lines: new Map(), reviewText: new Map(), open: null, toasts: [], toastsShown: 0, updatedAt: null, paused: false, error: null, lost: false,
 };
+
+const THEME_KEY = 'zforge-status-theme';
+/** The theme the person picked before; null without one, or where storage cannot be read. */
+function storedTheme(): Theme | null {
+  try {
+    const t = localStorage.getItem(THEME_KEY);
+    return t === 'light' || t === 'dark' ? t : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Toasts that may wait behind the one on screen. */
 const MAX_PENDING = 3;
@@ -156,17 +170,15 @@ export function applyPoll(m: Model, p: PollResult, full: boolean): Model {
   // A change that newly belongs joins the list; the screen sorts it into place.
   for (const v of p.changed) if (belongs(screen, v) && !order.includes(v.pr)) order.push(v.pr);
   const anyView = [...views.values()][0];
-  const repo = m.repo ?? (anyView === undefined ? null : repoOf(anyView.url));
+  const repo = p.repo ?? m.repo ?? (anyView === undefined ? null : repoOf(anyView.url));
   const lines = new Map(Object.entries(p.lines ?? {}).map(([pr, line]) => [Number(pr), line]));
   // A changed change brings its whole text (none when it has no entry); a removed one takes its text away.
   const reviewText = new Map(full ? [] : m.reviewText);
-  for (const v of p.changed) {
-    const text = p.reviewText?.[v.pr];
-    if (text === undefined) reviewText.delete(v.pr);
-    else reviewText.set(v.pr, text);
-  }
+  for (const v of p.changed) if (p.reviewText?.[v.pr] === undefined) reviewText.delete(v.pr);
+  // Also the texts of changes that did not change, when the poll was asked for them.
+  for (const [pr, text] of Object.entries(p.reviewText ?? {})) reviewText.set(Number(pr), text);
   for (const pr of p.removed) reviewText.delete(pr);
-  return { ...m, screen, repo, views, gone, mine, health, order, lines, reviewText, toasts, updatedAt: p.updatedAt, paused: p.paused, error: p.error, lost: false };
+  return { ...m, screen, repo, views, gone, mine, health, merged: p.merged ?? m.merged, order, lines, reviewText, toasts, updatedAt: p.updatedAt, paused: p.paused, error: p.error, lost: false };
 }
 
 /** The screen's list without changes that left it, in the order they came (the board sorts it itself). */
@@ -193,6 +205,10 @@ interface Actions {
   toggle(pr: number): void;
   /** Shows the full board in place of the chips. */
   board(): void;
+  /** Picks light or dark, or (null) follows the app again, and keeps the choice. */
+  theme(pick: Theme | null): void;
+  /** Polls now, for the merged changes. */
+  needMerged(): void;
 }
 
 /** The toast on screen, over the card's top-right corner (absolutely placed, so the card keeps its height). */
@@ -208,19 +224,24 @@ function Toast(p: { text: string }) {
   );
 }
 
-function App(p: { model: Model | null; on: Actions }) {
+function App(p: { model: Model | null; theme: Theme | null; on: Actions }) {
   // One clock for the whole card: timers and running bars advance every second with no extra polls.
   const now = useNow(1000);
   // The waiting stripe starts moving after the first tick, so nothing moves on first paint.
   const [start] = useState(now);
   const m = p.model;
+  // What is open inside a change goes when the change does (the one-change screen keeps showing its own).
+  const opened = useOpenedStore((pr) => m !== null && m.gone.has(pr) && pr !== m.focus && !m.merged?.some((x) => x.pr === pr));
   if (m === null) return <p class="loading tone-mut">Loading zforge status…</p>;
   const error = m.lost ? LOST : m.error;
   let head = null;
   let body = null;
   if (m.screen === 'board') {
     // The board draws its own header, with live counts.
-    body = <Board repo={m.repo} health={m.health} list={listed(m)} open={m.open} lines={m.lines} reviewText={m.reviewText} now={now} onToggle={p.on.toggle} />;
+    body = (
+      <Board repo={m.repo} health={m.health} merged={m.merged} list={listed(m)} open={m.open} lines={m.lines} reviewText={m.reviewText} now={now}
+        updatedAt={m.updatedAt} paused={m.paused} theme={p.theme} onTheme={p.on.theme} onToggle={p.on.toggle} onNeedMerged={p.on.needMerged} />
+    );
   } else if (m.screen === 'waiting' || m.screen === 'in-flight') {
     // The view objects themselves go to the chips (not copies).
     const items = chipItems(m, now);
@@ -246,12 +267,15 @@ function App(p: { model: Model | null; on: Actions }) {
     if (v !== undefined) body = <ChangeScreen v={v} gone={m.gone.has(m.focus)} line={m.lines.get(m.focus)} text={m.reviewText.get(m.focus)} medianMs={m.health?.medianStageMs ?? null} now={now} />;
   }
   return (
-    <div class="app" data-live={now === start ? undefined : ''}>
-      {head}
-      {body ?? (error === null ? <p class="loading tone-mut">Nothing to show yet.</p> : null)}
-      <Footer updatedAt={m.updatedAt} paused={m.paused} error={error} />
-      {m.toasts[0] === undefined ? null : <Toast key={m.toastsShown} text={m.toasts[0]} />}
-    </div>
+    <OpenedContext.Provider value={opened}>
+      <div class="app" data-live={now === start ? undefined : ''}>
+        {head}
+        {body ?? (error === null ? <p class="loading tone-mut">Nothing to show yet.</p> : null)}
+        {/* The board says how fresh it is in its header. */}
+        <Footer updatedAt={m.screen === 'board' ? null : m.updatedAt} paused={m.paused} error={error} />
+        {m.toasts[0] === undefined ? null : <Toast key={m.toastsShown} text={m.toasts[0]} />}
+      </div>
+    </OpenedContext.Provider>
   );
 }
 
@@ -271,19 +295,28 @@ export function mount(root: HTMLElement, bridge: Bridge, opts: { pollMs?: number
   /** Drops the toast on screen once it has had its 2.5 s. */
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const theme = (t: Theme) => {
-    if (stopped) return;
-    html.dataset['theme'] = t;
-    html.style.colorScheme = t;
+  // The card follows the host's theme until the person picks one; the pick is kept where storage works.
+  let hostTheme = bridge.theme();
+  let ownTheme = storedTheme();
+  /** The next poll comes at once. */
+  let soon = false;
+  /** The first answer had no review text: ask for it until a poll has succeeded. */
+  let wantText = false;
+
+  const applyTheme = () => {
+    html.dataset['theme'] = ownTheme ?? hostTheme;
+    html.style.colorScheme = ownTheme ?? hostTheme;
+    // A pick that differs from the app uses only our own colours, so the two never mix.
+    if (ownTheme !== null && ownTheme !== hostTheme) html.dataset['own'] = '';
+    else delete html.dataset['own'];
   };
-  theme(bridge.theme());
-  bridge.onTheme(theme);
+  applyTheme();
 
   const openLink = (url: string) => bridge.openLink(url);
   const draw = () =>
     render(
       <OpenLink.Provider value={openLink}>
-        <App model={model} on={on} />
+        <App model={model} theme={ownTheme} on={on} />
       </OpenLink.Provider>,
       root,
     );
@@ -298,7 +331,31 @@ export function mount(root: HTMLElement, bridge: Bridge, opts: { pollMs?: number
       }, TOAST_MS);
     }
   };
+  bridge.onTheme((t) => {
+    if (stopped) return;
+    hostTheme = t;
+    applyTheme();
+    draw();
+  });
   const on: Actions = {
+    theme: (pick) => {
+      ownTheme = pick;
+      try {
+        localStorage.setItem(THEME_KEY, pick ?? 'app');
+      } catch {
+        // A sandboxed frame: the pick holds for this view.
+      }
+      applyTheme();
+      draw();
+    },
+    needMerged: () => {
+      // A poll under way (no timer) is followed by another at once.
+      if (timer === null) soon = true;
+      else {
+        clearTimeout(timer);
+        void tick();
+      }
+    },
     toggle: (pr) => model && update({ ...model, open: model.open === pr ? null : pr }),
     board: () => {
       if (model === null) return;
@@ -314,15 +371,22 @@ export function mount(root: HTMLElement, bridge: Bridge, opts: { pollMs?: number
     const asked = askAll ? null : cursor;
     askAll = false;
     try {
-      const p = await bridge.poll(asked);
+      const ask: PollAsk = {
+        ...(model?.screen === 'board' && model.merged === null ? { merged: true } : {}),
+        // A full answer (asked with no cursor) has every text anyway.
+        ...(wantText && asked !== null ? { reviewText: true } : {}),
+      };
+      const p = await (Object.keys(ask).length > 0 ? bridge.poll(asked, ask) : bridge.poll(asked));
       if (stopped || model === null) return;
+      wantText = false;
       cursor = p.cursor;
       update(applyPoll(model, p, asked === null));
     } catch {
       if (stopped || model === null) return;
       update({ ...model, lost: true });
     } finally {
-      if (!stopped) timer = setTimeout(() => void tick(), pollMs);
+      if (!stopped) timer = setTimeout(() => void tick(), soon && model?.merged === null ? 0 : pollMs);
+      soon = false;
     }
   };
 
@@ -334,8 +398,11 @@ export function mount(root: HTMLElement, bridge: Bridge, opts: { pollMs?: number
     if (timer !== null) clearTimeout(timer);
     cursor = from;
     update(next);
+    wantText = from !== null;
     // Polling starts either way: after a failed first answer it asks for everything and may still recover.
-    timer = setTimeout(() => void tick(), pollMs);
+    // With the AI reviewer on, the questions and findings are still to come: poll at once.
+    const textDue = wantText && [...next.views.values()].some((v) => v.aiReview === true);
+    timer = setTimeout(() => void tick(), textDue ? 0 : pollMs);
   };
   const failed = () => first({ ...blank, error: NOT_LOADED }, null);
   timer = setTimeout(failed, INITIAL_MS);

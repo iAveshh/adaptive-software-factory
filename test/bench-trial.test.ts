@@ -102,7 +102,7 @@ describe('what the agent can see (finding: the hold-out must not be reachable)',
     const f = join(d, 'claude');
     writeFileSync(f, `#!/bin/sh\nenv > "${dump}"\nexit 1\n`, { mode: 0o755 });
     const saved = { set: process.env['BENCH_SET'], other: process.env['OPERATOR_ONLY_NAME'] };
-    process.env['BENCH_SET'] = '/operator/factory-bench';
+    process.env['BENCH_SET'] = '/operator/zforge-bench';
     process.env['OPERATOR_ONLY_NAME'] = 'x';
     try {
       runTrial({ ...base(), agentBin: f, env: { BENCH_SHARE_USD: '0.07' } });
@@ -113,7 +113,7 @@ describe('what the agent can see (finding: the hold-out must not be reachable)',
     const seen = Object.fromEntries(readFileSync(dump, 'utf8').split('\n').filter((l) => l.includes('=')).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
     expect(seen['BENCH_SET']).toBeUndefined();
     expect(seen['OPERATOR_ONLY_NAME']).toBeUndefined();
-    expect(readFileSync(dump, 'utf8')).not.toContain('/operator/factory-bench');
+    expect(readFileSync(dump, 'utf8')).not.toContain('/operator/zforge-bench');
     expect(seen['HOME']).toBeTruthy();
     expect(seen['HOME']).not.toBe(process.env['HOME']);
     expect(seen['PATH']).toBeTruthy();

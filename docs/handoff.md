@@ -1,6 +1,6 @@
 # Handoff: zenith-forge
 
-This page brings a new session up to speed: what the project is, where it stands, what is pending and how to work here. It describes `main` at 0807028 (version 2.0.1).
+This page brings a new session up to speed: what the project is, where it stands, what is pending and how to work here. It describes `main` at 2992348 (version 2.1.0).
 
 Where this page and another disagree, trust the code first, then [`status.md`](status.md) and the master plan (`superpowers/plans/2026-12-13-close-decisions-and-real-system-checks.md`, called "the plan" below).
 
@@ -10,7 +10,7 @@ Where this page and another disagree, trust the code first, then [`status.md`](s
 
 - **What:** a delivery pipeline that is installed into a client's GitHub repository. A person writes a ticket. An AI agent writes the spec, the plan, the code and the checks. People approve the steps that matter. The workflow tests and deploys, and a person merges.
 - **Where it stands:** it works on real GitHub with Claude Code, with an API key and with a licence. It has the `zforge` commands, an assistant, Jira tickets, an AI reviewer and local runs. No client uses it yet.
-- **What is next:** finish the rename on our own projects (section 6), then the open rows in [`status.md`](status.md).
+- **What is next:** the open rows in [`status.md`](status.md) and what a new user stumbles over in `zforge setup` (section 6).
 - **Biggest limits:** Copilot has never run against the real service (no licence). Real cloud accounts are put off. Phases 2 and 3 are not started.
 
 ## 2. What we are building, and why
@@ -85,8 +85,8 @@ Everything here is merged into `main`.
 | Jira tickets | start by dispatch, report back on the ticket | [Jira](guides/jira.md) |
 | Your CI in the loop, outside services, network limits | checks of your own CI, service containers, limits on where agents can connect | [your CI](guides/your-ci.md), [services](guides/services.md), [network](guides/network.md) |
 | Any project by configuration | language detection, `stack.tools`, one `model` setting | [settings](settings.md) |
-| Status app | read-only cards | [`status-app.md`](status-app.md) |
-| Tokens and spend | what each agent used, on every pull request and in the status app; checked against real agents on a licence, not yet on a real pull request | [what a change used](daily-use.md#what-a-change-used) |
+| Status app | read-only cards: the changes in flight, spend for each pull request and each agent, 14-day figures; the board with spend (2026-12-24) is not yet seen in a host | [`status-app.md`](status-app.md) |
+| Tokens and spend | what each agent used, on every pull request and in the status app; checked against real agents on a licence, and seen on a real pull request | [what a change used](daily-use.md#what-a-change-used) |
 | Evaluation | a known-bug set for the reviewer and a test-ticket bench | [maintainers](maintainers.md) |
 | Docs rewrite | new user pages, guides and picture | merged 2026-12-23, PR 57 (plan `superpowers/plans/2026-12-24-docs-and-onboarding.md`) |
 
@@ -94,7 +94,7 @@ Everything here is merged into `main`.
 
 Keep these levels apart: seen on real GitHub, tested offline only (against stand-ins for GitHub and the agent), and never run. Never describe the second as the first. The full lists are in [`status.md`](status.md).
 
-All real tickets so far were run before the rename. What ran since then is in `acceptance/zenith-forge.md`.
+Most real tickets were run before the rename. What ran since then is in `acceptance/zenith-forge.md`.
 
 ## 6. What is pending
 
@@ -102,12 +102,13 @@ All real tickets so far were run before the rename. What ran since then is in `a
 
 1. **A Copilot licence**, needed for every Copilot test (`acceptance/phase1b.md`).
 2. **API credit.** The API key account has no credit, so the rows that need the key are open (`acceptance/front-door.md`, `acceptance/assistant.md`).
-3. **Rows that change repository settings** (`zforge setup`, FS1 to FS5) run on the owner's computer.
+3. **The rest of `zforge setup`:** its questions in a real terminal, rows FS1, FS2, FS4 and FS5 and the rest of FS3 (`acceptance/front-door.md`). They change repository settings and run on the owner's computer.
 4. **Real cloud accounts:** put off. It needs a first cloud and a monthly spending limit.
+5. **Two real developer accounts and API credit** for the second round of the team trial (`acceptance/team-trial.md`, "Not covered").
 
 ### The name zenith-forge
 
-Asked on 2026-12-22, decided on 2026-12-23: this repository is renamed to zenith-forge and every part to `zforge`. The code and the repository are renamed. Releases 2.0.0 and 2.0.1 are published. The Python trial and the bench are moved to 2.0.0; the pastebin trial waits for its PR 160. The three repositories get their new names last. Rows: `acceptance/zenith-forge.md`; plan: `docs/superpowers/plans/2026-12-23-zenith-forge-rename.md`, tasks 6 and 7. Design: `docs/superpowers/specs/2026-12-23-zenith-forge-rename-design.md`.
+The rename is done: this repository, every part of the product, our projects and the names of the trial and bench repositories (releases 2.0.0 to 2.1.0). Open: rows Z3 and Z7 in `acceptance/zenith-forge.md` need API credit. The plan `docs/superpowers/plans/2026-12-23-zenith-forge-rename.md` also lists what is left on the owner's computer. Design: `docs/superpowers/specs/2026-12-23-zenith-forge-rename-design.md`.
 
 ### Docs
 
@@ -115,7 +116,9 @@ The docs rewrite is merged (PR 57). It carries out the docs reminder (added 2026
 
 ### Still to build or fix
 
+- The open points T1 to T13 of the team trial (`acceptance/team-trial.md`). Start with T1 (a clear message at the usage limit) and T3 (a merge order).
 - A local run posts no "spec ready" notice on a Jira ticket.
+- `zforge setup`: repair what a new user stumbles over (`acceptance/zenith-forge.md`, "What a new user stumbles over").
 - A second user account for untrusted code would close the last gap of the trusted copy: a process that outlives its run could swap a file between the check and its use.
 - Known-bug set: fix four case faults, and decide how a pull request line that names a wrong test is rated (`acceptance/review-bench-results.md`, "Next").
 - When you change `src/ci/script.ts`, watch the workflow size. GitHub refuses a file over 500 KB and the renderer refuses to make one. Our tests stop at 460,000 bytes. Do not raise that limit.
@@ -130,6 +133,7 @@ The docs rewrite is merged (PR 57). It carries out the docs reminder (added 2026
 ### Parked on purpose
 
 - **Lessons** (the agent writes one lesson per change, later agents read it). Built on the branch `lessons`, not merged. Parked because ticket text could influence later agents, and no need was shown. Look again when a client project shows the same mistake twice (item 6 of the plan).
+- **The status card as a web page.** Designed, not built (owner, 2026-12-24); see "To do later: the status card as a web page" in the plan. Open: who may see it, as a Pages site is public outside Enterprise Cloud.
 - **Cursor** support, a fallback to a second agent, and a required second approver.
 - The builder disputing a high or medium finding of the reviewer (`decisions.md`).
 
@@ -187,14 +191,15 @@ From the owner. They still apply.
 | Repository | Visibility | What it is for |
 |---|---|---|
 | `iAveshh/zenith-forge` | public | zforge; default branch `main` |
-| `iAveshh/factory-trial-pastebin` | public | the trial: a copy of a real app with branch protection and its own CI; default branch `goshujin` |
-| `iAveshh/factory-trial-python` | private | a whole ticket on a Python project |
-| `iAveshh/factory-bench` | private | the test-ticket set |
+| `iAveshh/zforge-trial-pastebin` | public | the trial: a copy of a real app with branch protection and its own CI; default branch `goshujin` |
+| `iAveshh/zforge-trial-python` | private | a whole ticket on a Python project |
+| `iAveshh/zforge-bench` | private | the test-ticket set |
+| `iAveshh/zforge-trial-setup` | private | a project set up from nothing with `zforge setup` |
 | `iAveshh/factory-acceptance-env` | public | tests of the GitHub environment approval |
 | `iAveshh/factory-acceptance` | private | early acceptance runs |
 | `iAveshh/factory-acceptance-opencode` | private | history only |
 
-The trial and bench repositories still have their old installs and names. Do not create a repository under zforge's old name: that would end GitHub's redirect from the old address.
+The three acceptance repositories keep their old names. Do not create a repository under zforge's old name: that would end GitHub's redirect from the old address.
 
 A cloud session starts from GitHub. It does not have the owner's local branches, work logs, logins or the status app's desktop setup, and may not reach every repository. Local runs and the status app need a person's own computer.
 
@@ -233,6 +238,6 @@ Also: [`cli.md`](cli.md) (every command), `superpowers/specs/` (designs), `accep
 - 2026-12-20 to 21: Jira tickets, AI reviewer hardening, the known-bug set, network limits, outside services and your CI in the loop.
 - 2026-12-22 to 23: the `zforge` commands and releases 1.3.0 and 1.4.0, any project by configuration, the trusted copy.
 - 2026-12-23: renamed to zenith-forge, version 2.0.0.
-- 2026-12-24: version 2.0.1, deploys work again with the network limit on.
+- 2026-12-24: version 2.0.1, deploys work again with the network limit on; version 2.1.0, spend for each pull request and `approvals.reviewersOnly`.
 
 Pull requests and test results for each step are in git, the plan and the files under `superpowers/`.

@@ -36,6 +36,13 @@ The owner asked for this on 2026-12-22: once the other work is closed, create a 
 
 **State (2026-12-23):** the owner chose to plan it now. Design: `docs/superpowers/specs/2026-12-23-zenith-forge-rename-design.md`; plan: `docs/superpowers/plans/2026-12-23-zenith-forge-rename.md`. The owner answered the questions the same day (rename the present repository, no new one; rename the three trial and bench repositories in use; first version 2.0.0; no support for the old names) and approved the start. The code and the repository are renamed and release 2.0.0 is published (tasks 1 to 5 of the plan); our own projects are being moved (tasks 6 and 7, rows in `acceptance/zenith-forge.md`). Where they and this section differ, they are newer: the names were read again at 9cb54ed, versions 1.3.0 and 1.4.0 are published from the present repository, the move of installed projects is a one-time script instead of a bridge release, and the six questions below became four (visibility is part of the first; "tag" is read as in the design, section 3).
 
+**State (2026-12-24):** done. Our projects are moved and the trial and bench repositories are renamed. Open: rows Z3 and Z7 of `acceptance/zenith-forge.md`, which need API credit.
+
+**To do later (owner, 2026-12-24):** the two tests that need an API key, once the account has credit. About 2 to 3 USD together, an estimate.
+
+- [ ] One ticket from label to merge with `ANTHROPIC_API_KEY` (row Z3).
+- [ ] One talk with the assistant with the API key (row Z7).
+
 **When it starts:** the other open work in this plan and the handoff is closed, no factory pull request is open, and no change is running on an installed repository. These do not hold it up: the docs update (it comes after), the "before a first client" list, Phases 2 and 3, and items the owner put off (real cloud accounts) or parked. That is our reading; confirm it at the start.
 
 **Order with the docs update:** rename first, then the reminder above, so the docs are rewritten once, with the new name. Do both before a first client installs the factory: today only our own trial repositories have it, so the names can change without supporting the old ones.
@@ -84,14 +91,14 @@ The table applies that rule. Take the list again from the code when the work sta
 
 ### Steps
 
-- [ ] **Step 1:** Settle the questions below with the owner; list the names again from the code (done 2026-12-23); write a design and a plan of its own (written, answered and approved 2026-12-23).
-- [ ] **Step 2 (owner):** Create the new repository, and set what does not come with the code: access for the Claude app, Actions settings, branch rule on `main`, the `v*` tag rule and immutable releases, secrets, labels. Scan the history for secrets before anything is public.
-- [ ] **Step 3:** Rename in the code, tests first, with one constant for the name where the code allows it, and a test that fails when an old name comes back outside the history files.
-- [ ] **Step 4:** Build the move for installed projects (old files, blocks and hooks out, new ones in, settings kept) and test it on a copy of a trial repository.
-- [ ] **Step 5:** Full test suite with all pipeline tests, then the first release from the new repository, installed and checked from its published file.
-- [ ] **Step 6:** Move the trial repositories. Run one whole ticket on real GitHub with the API key, one with the licence, and one Jira ticket.
-- [ ] **Step 7:** Last release or notice in the old repository, then archive it (its releases and links stay readable).
-- [ ] **Step 8:** The docs update (reminder above), with the new name.
+- [x] **Step 1:** Settle the questions below with the owner; list the names again from the code (done 2026-12-23); write a design and a plan of its own (written, answered and approved 2026-12-23).
+- [ ] **Step 2 (owner):** Create the new repository, and set what does not come with the code: access for the Claude app, Actions settings, branch rule on `main`, the `v*` tag rule and immutable releases, secrets, labels. Scan the history for secrets before anything is public. Not needed: the present repository was renamed.
+- [x] **Step 3:** Rename in the code, tests first, with one constant for the name where the code allows it, and a test that fails when an old name comes back outside the history files.
+- [x] **Step 4:** Build the move for installed projects (old files, blocks and hooks out, new ones in, settings kept) and test it on a copy of a trial repository.
+- [x] **Step 5:** Full test suite with all pipeline tests, then the first release from the new repository, installed and checked from its published file.
+- [ ] **Step 6:** Move the trial repositories. Run one whole ticket on real GitHub with the API key, one with the licence, and one Jira ticket. Open: the API key ticket (the others are done).
+- [ ] **Step 7:** Last release or notice in the old repository, then archive it (its releases and links stay readable). Not needed: the present repository was renamed.
+- [x] **Step 8:** The docs update (reminder above), with the new name.
 
 A different agent reviews each step; the owner merges.
 
@@ -103,6 +110,38 @@ A different agent reviews each step; the owner merges.
 4. **"Tag":** read here as the labels, the comment markers and the release files. Version tags stay `v<number>`. Do the numbers go on from 1.x or start again?
 5. **Visibility:** is the new repository public, as the current one is, or private? Release downloads and who can update depend on it.
 6. **Old names:** support them for a while? Recommended: no, as long as no client has the factory.
+
+## To do later: the status card as a web page (owner, 2026-12-24)
+
+The owner asked if the status card can run in GitHub and decided on 2026-12-24: "skip github for now, but add the webpage design in master plan.. will work on this later". So this is a design only. Nothing is built, and nothing waits for it.
+
+**Why:** the card (`docs/status-app.md`) shows only inside a chat app, on a PC where someone built and registered it. A page needs a browser and a link.
+
+**What it is:** the same board, with its look, drill-downs, filters, View menu and Spend view, for one repository. It is a snapshot: the header says when it was made ("as of 14:43"), not "live". It only shows and filters, as the card does.
+
+**How it works:**
+
+1. A workflow in the client's repository runs when a `zforge/*` pull request or its labels change, after a zforge run, on a schedule as a safety net, and by hand. Runs for the same repository replace each other, so a burst of events gives one page. The workflow and the program always come from the default branch, never from the pull request, because an agent wrote what is there. So the start is `workflow_run`, the schedule, by hand, or `pull_request_target` without a checkout of the pull request.
+2. It reads GitHub with the job's own read-only token and the code the status app has now (`createStore`, `computeHealth`, `mergedChanges` in `src/status-app/`). No agent runs, so it costs no Claude usage.
+3. It writes one self-contained HTML file: the view the status app bundles, plus the data as JSON. The view already gets its data through a small interface (`Bridge` in `src/status-app/view/bridge.ts`); the page brings its own, which answers from the JSON and never polls. The view was looked at in a browser with sample data (`acceptance/status-app.md`); the page's own `Bridge` is not built. The view imports `@modelcontextprotocol/ext-apps`: leave it out of the page, or confirm its licence first (`docs/status-app.md`).
+4. It publishes the file with GitHub's own Pages actions. Nothing is committed to the repository. A repository has one Pages site: where the client already uses it, this page would replace it, so the workflow must refuse there, or the client picks C or D.
+
+**To build:** a program that writes the page (`zforge` has none today), the page's `Bridge`, the "as of" wording in place of "live", the workflow, and an opt-in setting that is off by default. The running agents' latest lines and local runs stay out: they exist only on the PC that runs them.
+
+**Rules to keep:** titles, findings and comments stay plain text, also inside the JSON (`</script>` and the like escaped), with a content security policy that allows no outside request. The job that reads has no write access; only the publish job may write to Pages (for option C: write issues). An unknown figure is never shown as 0.
+
+**The open question: who can see it.** GitHub can limit a Pages site to people with read access to the repository only for an organization on GitHub Enterprise Cloud, for a private or internal repository it owns ([GitHub's page](https://docs.github.com/en/enterprise-cloud@latest/pages/getting-started-with-github-pages/about-privately-published-github-pages-sites), read 2026-12-24). On the owner's plan the page would be open to anyone, also for a private repository: spend, pull-request titles, people's names, findings and comments. On GitHub Free, a private repository has no Pages site at all.
+
+| Option | Look and filters | Who sees it |
+|---|---|---|
+| A. Pages site, limited | all | people with read access; needs an organization on Enterprise Cloud |
+| B. Pages site, open | all | anyone; fits a public repository, and could leave out spend, findings and comments |
+| C. Pinned issue that the workflow rewrites | tables and links only, no filters | people who can read the repository |
+| D. The HTML file as a workflow artifact | all, after a download | signed-in people who can read the repository, until the artifact expires (90 days unless set otherwise) |
+
+Recommended when the work starts: B for public repositories with spend, findings and comments left out unless the client turns them on, A for clients who have Enterprise Cloud, and C where the page must stay private without it.
+
+**Questions for the owner when the work starts:** who the page is for (the team, a manager, a client), which of the options, what happens where the repository already has a Pages site, and whether one page should show several repositories (the card shows one).
 
 ## Any project by configuration alone (2026-12-22)
 
@@ -244,7 +283,7 @@ Jira questions answered by the owner (2026-12-19): Jira Cloud only; only a GitHu
 | Trial install | two tickets from issue to merge on a public copy of a real app (`docs/superpowers/plans/2026-12-14-trial-install.md`) |
 | Trial fixes seen on GitHub | agent runs end on their own; deploy command gets its own config folder; the pre-deploy reviewer no longer holds over files on the default branch (D12) |
 | Test secrets | every stored key deleted from the four test repositories |
-| Status app (MCP App, 2026-12-14) | built and merged (bfd3c9a): live cards for one repository, Dense look, motion; read-only; offline-tested. Seen in the Claude Code tab of the desktop app: the health card and a change card render, Open PR opens GitHub (`acceptance/status-app.md`) |
+| Status app (MCP App, 2026-12-14) | built and merged (bfd3c9a): live cards for one repository, motion; read-only; offline-tested. The board with spend for each pull request and each agent (spec `../specs/2026-12-24-status-card-spend-design.md`) replaced the Dense board on 2026-12-24: offline-tested, not yet seen in a host. Seen in the Claude Code tab of the desktop app: the health card and a change card render, Open PR opens GitHub (`acceptance/status-app.md`) |
 | Local runs (12-10 design, build step 3) | built and merged (b479c33): `node .factory/factory.mjs run <id>` on the member's own login; CI does the trusted part with no AI credential; `agents: []` plus `localHarnesses` for a team with no AI credential in GitHub |
 | Local runs on real GitHub | issue 19 on the trial repository went from ticket to merge with every agent stage on the owner's login and no AI secret referenced by the workflow (correction 2026-12-15: an `ANTHROPIC_API_KEY` secret from the first install, set 2026-12-14, was still stored in the repository; the workflow has had no `secrets.` reference since c1c1d76); CI ran tests, recorded verified code and deployed with no agent. Rows L1, L2, L3 passed (`acceptance/phase1-results.md`) |
 | Local-run findings T17 to T19 | fixed and merged (f10c726): the installer and docs name the `factory:local` label; `localModel` and `run --model` choose the local model (the trial repository now uses `claude-haiku-5-5`); docs say a locally run change needs another code owner |
@@ -271,7 +310,7 @@ Every test that calls a model now needs its key stored again first.
 | Local runs row L7: a change labelled `factory:local` gets an empty credential in the CI agent step | done, 2026-12-19, trial issue 69 (run 50424049965, CI agent on): `ANTHROPIC_API_KEY` empty in the harness step, no agent, one local-run comment |
 | Local runs on Copilot (OpenCode, with its push denial `oc-config-content`: no longer applies: OpenCode support removed (2026-12-16)) | a licence, and a local install of the Copilot CLI |
 | Documentation standard with Jira configured | a trial ticket with `jira.projectKey` set (without Jira: done, issues 23 and 24 on 2026-12-15) |
-| Status app: element-by-element checks of the board and chips cards (rows, timers, agent line, toasts, recently merged), light and dark, after scrolling away, reduced motion; Claude Desktop chat and VS Code not tried | the owner, with a change moving while a card is open; each host once |
+| Status app: element-by-element checks of the board and chips cards (counts, tabs, filters, rows, spend, timers, agent line, toasts, recently merged, theme switch), light and dark, after scrolling away, reduced motion; Claude Desktop chat and VS Code not tried | the owner, with a change moving while a card is open; each host once |
 | AI reviewer paths not yet seen: a decision answered by a thread reply, a reopened finding, a self-restart, an approval before green, the reviewer refused for another origin, the AI review status cards, `/factory` at a pause. Seen on 2026-12-19: browser screenshots (Playwright 1.65.2), the override label, a pause ended by a push (`acceptance/ai-review.md`) | a trial ticket with `aiReview` on |
 | Trusted format step (T14) on GitHub, with the AI reviewer on | done, 2026-12-19, trial PR 63: a verify run made one format commit, its verification was not recorded, and verify ran again on the formatted code |
 | The full test suite in one go | split: the suite (about 10 to 16 minutes) beside the pipeline file in five parts (about 26 minutes); `.superpowers/sdd/2026-12-17-workflow-gaps/split-pipeline.cjs` |
