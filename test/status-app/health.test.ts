@@ -322,7 +322,7 @@ describe('spend of merged changes', () => {
 });
 
 describe('readClosed (recorded trial repository)', () => {
-  const REPO = 'iAveshh/factory-trial-pastebin';
+  const REPO = 'iAveshh/zforge-trial-pastebin';
   const DIR = 'test/fixtures/status-app';
   const rec = (f: string): any => JSON.parse(readFileSync(`${DIR}/${f}.json`, 'utf8'));
   const pr16 = rec('pulls_16') as PullSummary;

@@ -22,7 +22,7 @@ describe('outside services: recipes and runbook', () => {
   it('the runbook has the Testcontainers row for the trial repository, with its result', () => {
     const book = readFileSync('acceptance/cloud-local.md', 'utf8');
     expect(book).toContain('EXECUTED 2026-12-21');
-    expect(book).toMatch(/\| E0-1 \|[^\n]*Testcontainers[^\n]*factory-trial-pastebin[^\n]*\*\*Pass\*\*/);
+    expect(book).toMatch(/\| E0-1 \|[^\n]*Testcontainers[^\n]*trial-pastebin[^\n]*\*\*Pass\*\*/);
   });
 });
 

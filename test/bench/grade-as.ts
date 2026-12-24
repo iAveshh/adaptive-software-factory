@@ -1,5 +1,5 @@
 // Runs the tip's own commands as another account (CI: bench-grade), while the grader, the hidden files' copy and the results
-// stay with the runner's user. Test support, never bundled. The launcher is `bench-as.sh` of factory-bench (allow-list
+// stay with the runner's user. Test support, never bundled. The launcher is `bench-as.sh` of zforge-bench (allow-list
 // environment, no secret); this file only builds the `sudo` calls and never gives the account the results folder.
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import { renameSync, rmSync, writeFileSync } from 'node:fs';

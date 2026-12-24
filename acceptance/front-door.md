@@ -39,7 +39,7 @@ Batch 4 (`factory setup`), plan `docs/superpowers/plans/2026-12-22-front-door-se
 |---|---|---|---|
 | FS1 | `setup` on a new private repository, API key | pull request, labels, switch and secret are there; after the merge the second run finishes | not run |
 | FS2 | the first ticket there | reaches a merged change | not run |
-| FS3 | `setup` with the licence on another repository, and its first ticket | the same | not run |
+| FS3 | `setup` with the licence on another repository, and its first ticket | the same | in part, see Z5 in `zenith-forge.md` |
 | FS4 | deploy with an environment on a plan without reviewers | the `label` question comes before the list; if GitHub made anything before refusing, it is named. With a deploy secret and a plan without environments: a refused environment is named, `deploy.secrets` can only be repository secrets there, and the rest is made | not run |
 | FS5 | `setup` on the trial repository | nothing existing is changed | not run |
 

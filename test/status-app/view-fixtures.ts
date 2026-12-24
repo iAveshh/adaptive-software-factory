@@ -9,7 +9,7 @@ import type { Bridge } from '../../src/status-app/view/bridge.js';
 
 /** Shared fixtures for the view tests (view.test.tsx, motion.test.tsx). */
 export const NOW = Date.parse('2026-12-14T12:00:00Z');
-export const REPO = 'iAveshh/factory-trial-pastebin';
+export const REPO = 'iAveshh/zforge-trial-pastebin';
 export const iso = (msAgo: number) => new Date(NOW - msAgo).toISOString();
 export const MIN = 60_000;
 

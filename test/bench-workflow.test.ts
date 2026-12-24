@@ -1,5 +1,5 @@
-// Row T5 (the part that needs no runner): the shape of factory-bench's .github/workflows/bench.yml. The file lives in the
-// factory-bench checkout, never in this repository; the tests are skipped where it is not there. What only a real runner can
+// Row T5 (the part that needs no runner): the shape of zforge-bench's .github/workflows/bench.yml. The file lives in the
+// zforge-bench checkout, never in this repository; the tests are skipped where it is not there. What only a real runner can
 // show (the accounts, the rules, the proxy, the model host) is NOT covered here: see acceptance/test-ticket-set.md, T5.
 import { spawnSync } from 'node:child_process';
 import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 
-const FILE = process.env['BENCH_WORKFLOW'] ?? '/home/user/factory-bench/.github/workflows/bench.yml';
+const FILE = process.env['BENCH_WORKFLOW'] ?? '/home/user/zforge-bench/.github/workflows/bench.yml';
 const present = existsSync(FILE);
 type Step = { name?: string; uses?: string; if?: string; env?: Record<string, string>; run?: string; with?: Record<string, unknown> };
 type Job = { needs?: string; 'timeout-minutes'?: number; permissions?: Record<string, string>; steps: Step[] };

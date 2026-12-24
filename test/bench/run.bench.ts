@@ -1,12 +1,12 @@
 // The bench runner: `npm run bench` (vitest with vitest.bench.config.ts). It is not part of `npm test`.
 // Inputs come from the environment:
-//   BENCH_SET      path of a factory-bench checkout (tickets/, seeds/, ...)
+//   BENCH_SET      path of a zforge-bench checkout (tickets/, seeds/, ...)
 //   BENCH_TICKETS  comma-separated ticket ids
 //   BENCH_TRIALS   trials per ticket
 //   BENCH_MODEL    model name, recorded with each trial
 //   BENCH_CEILING_USD  spend ceiling of the whole pass
 //   BENCH_OUT      folder for the results
-// Optional (the CI job `run` of factory-bench's bench.yml sets them; see `saveRun`):
+// Optional (the CI job `run` of zforge-bench's bench.yml sets them; see `saveRun`):
 //   BENCH_ZFORGE_COMMIT, BENCH_HARNESS_VERSION   recorded in each trial's run.json for the grade job
 //   HTTPS_PROXY, HTTP_PROXY, NO_PROXY             passed to the agent jobs by name and value (the account's only way out)
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';

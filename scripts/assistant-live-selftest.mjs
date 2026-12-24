@@ -252,7 +252,7 @@ check('Yes only for the one pending call whose change the question shows',
 check('a quoted value that goes on after the change is refused', !mayYes(question(`${CHANGE}"; x: "1`), [one]) && !mayYes(question(CHANGE).replace(`${CHANGE}"`, `${CHANGE}" and more`), [one]));
 // The screen of a real run, which shows a long value without quotes, as a block.
 const real = readFileSync(join(root, 'test/fixtures/assistant-question-block.txt'), 'utf8');
-const LONG = 'CAN LOWER A PROTECTION: iAveshh/factory-trial-pastebin: agents[0].model: "claude-sonnet-5-6" -> "claude-opus-5-6"; localModel: "claude-sonnet-5-6" -> "claude-opus-5-6"; advisor.model: "claude-haiku-5-5" -> "claude-opus-5-6" (also changes the model of the AI reviewer)';
+const LONG = 'CAN LOWER A PROTECTION: iAveshh/zforge-trial-pastebin: agents[0].model: "claude-sonnet-5-6" -> "claude-opus-5-6"; localModel: "claude-sonnet-5-6" -> "claude-opus-5-6"; advisor.model: "claude-haiku-5-5" -> "claude-opus-5-6" (also changes the model of the AI reviewer)';
 const long = { ...one, input: { preview: 'p1', change: LONG } };
 check('a real question with the value as a block is answered Yes', asksOnScreen(real) && mayYes(real, [long]) && showsChange(real, LONG)
   && showsChange(real.replace('\n preview: "p1"', '').replace('reviewer)\n', 'reviewer)\n preview: "p1"\n'), LONG));
