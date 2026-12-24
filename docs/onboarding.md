@@ -758,7 +758,7 @@ The total can be low without saying "at least" in two cases:
 - A local run failed or was not pushed. Its figures stay on that member's machine until their next pushed run of the change.
 - A CI run whose branch was rewound. Its entry went with the rest of its evidence.
 
-A local run is listed as licence use unless the environment shows an API (an API key, a `CLAUDE_CODE_USE_*` variable, `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_BASE_URL`). zforge does not see a provider that is set only in a settings file, so such a run is listed as licence use too.
+A local run is listed as licence use unless the environment shows an API (an API key, a cloud provider such as `CLAUDE_CODE_USE_BEDROCK`, `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_BASE_URL`). zforge does not see a provider that is set only in a settings file, so such a run is listed as licence use too.
 
 ### Commands on the pull request
 

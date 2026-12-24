@@ -29,8 +29,8 @@ agent that started them (Claude Code's own figures already include them).
    for a licence, "worth about $X at API prices", never "spent".
 4. **Billing.** CI: the `auth` of the agent in `zforge.yaml` (`claude-licence`: licence; else api). Local: what Claude Code
    says in its `init` event (`apiKeySource`: anything but `none` is api). With `none`: api when a cloud provider or another
-   token is set in the environment (any `CLAUDE_CODE_USE_*` that is switched on, such as `_BEDROCK`, `_VERTEX` or
-   `_FOUNDRY`, or `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_BASE_URL`), else licence. A provider set only in a settings file
+   token is set in the environment (`CLAUDE_CODE_USE_BEDROCK` and the other known providers,
+   `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_BASE_URL`), unknown with a `CLAUDE_CODE_USE_*` switch zforge does not know, else licence. A provider set only in a settings file
    is not seen. No `init` event: unknown. Unknown is said as unknown.
 5. **A run that states no cost is still a run.** With `--stage`, `cost record` adds it with `costUsd: null` (and still
    refuses it, exit 1). An error result of subtype `error_during_execution` with cost 0 is unknown too: Claude Code zeroes the

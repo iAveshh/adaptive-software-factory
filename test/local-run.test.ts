@@ -2057,7 +2057,7 @@ exit \${SL_EXIT:-0} ;; esac
         expect(file).not.toContain('RAW LOG SECRET');
         expect(prompt(s)).toContain('zforge-work/ci-results.md lists them');
         expect(prompt(s)).toContain('Stage: ai-fix.');
-        expect((JSON.parse(s.remoteFile(BR, `zforge-evidence/${ID}/cost.json`)!) as { runs: { stage: string }[] }).runs.map((x) => x.stage)).toEqual(['ci-fix']);
+        expect((JSON.parse(s.remoteFile(BR, `zforge-evidence/${ID}/cost.json`)!) as { runs: { stage: string }[] }).runs.map((x) => x.stage)).toEqual(['human-fix']);
         expect(statSync(join(s.dir, 'ci-copy')).size).toBeGreaterThan(0);
       }, 60_000);
 

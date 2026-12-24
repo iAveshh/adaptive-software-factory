@@ -168,9 +168,13 @@ describe('parseRun', () => {
     // A run that was cut off has no result line: the init event still says who is billed.
     expect(adapter.parseRun(`${init('none')}\n{"type":"assistant"`)).toMatchObject({ costUsd: null, billing: 'licence', isError: true });
   });
-  it.each([['CLAUDE_CODE_USE_SOME_NEW_PROVIDER'], ['CLAUDE_CODE_USE_BEDROCK'], ['CLAUDE_CODE_USE_VERTEX'], ['CLAUDE_CODE_USE_FOUNDRY'], ['ANTHROPIC_AUTH_TOKEN'], ['ANTHROPIC_BASE_URL']])('apiKeySource none with %s set is api', (name) => {
+  it.each([['CLAUDE_CODE_USE_GATEWAY'], ['CLAUDE_CODE_USE_BEDROCK'], ['CLAUDE_CODE_USE_VERTEX'], ['CLAUDE_CODE_USE_FOUNDRY'], ['ANTHROPIC_AUTH_TOKEN'], ['ANTHROPIC_BASE_URL']])('apiKeySource none with %s set is api', (name) => {
     expect(adapter.parseRun(`${init('none')}\n${result}`, { [name]: '1' })).toMatchObject({ billing: 'api' });
     expect(adapter.parseRun(`${init('none')}\n${result}`, { [name]: '' })).toMatchObject({ billing: 'licence' });
+  });
+  it('a CLAUDE_CODE_USE_ switch that is no provider changes nothing; one zforge does not know is unknown', () => {
+    expect(adapter.parseRun(`${init('none')}\n${result}`, { CLAUDE_CODE_USE_POWERSHELL_TOOL: '1' })).toMatchObject({ billing: 'licence' });
+    expect(adapter.parseRun(`${init('none')}\n${result}`, { CLAUDE_CODE_USE_SOME_NEW_PROVIDER: '1' })).toMatchObject({ billing: null });
   });
 });
 
