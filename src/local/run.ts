@@ -20,6 +20,7 @@ import { WORKFLOW_BOT, type ChecksClient, type CommandRunner, type LocalGithubCl
 import { changedComment, changeSummary, deliveredStop, parentUnreadStop, readTicket, recordHasParent, snapshotRecord, TICKET_HEADER, ticketFile, ticketName, type TicketSnapshot } from '../github/ticket.js';
 import { compareVersions, getAdapter, localVersionOk, REVIEWER_HARNESSES } from '../harness/index.js';
 import { modelNeeds } from '../harness/model-needs.js';
+import { limitLine } from '../harness/usage-limit.js';
 import type { HarnessAdapter } from '../harness/types.js';
 import { cleanLine, createProgressWriter, pruneProgress } from './progress.js';
 import { pendingSpend } from './spend.js';
@@ -1234,8 +1235,28 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     const owned = stage === 'ai-fix' && !humanFix ? CI_OWNED : [...CI_OWNED, REPLIES_INPUT, FIX_EMPTY];
     const ciRecords = (await hw(['diff', '--name-only', '-z', '--no-renames', '--diff-filter=ACDMT', start, 'HEAD', '--', ...owned.map((n) => `zforge-evidence/${id}/${n}`)])).split('\0').filter(Boolean).sort();
     if (ciRecords.length > 0) throw new Stop(`the agent changed records only CI may write: ${ciRecords.join(', ')}; nothing was pushed; ${kept}`);
-    const run = adapter.parseRun(result.stdout);
+    const run = adapter.parseRun(result.stdout, harnessEnv);
     if (result.exitCode !== 0 || run.isError) {
+      // A usage limit is no fault of the change: say when to go on, and give a claimed command back.
+      const limit = adapter.usageLimit?.(result.stdout) ?? null;
+      if (limit !== null) {
+        if (claim !== null) {
+          // A commit of its own on the claimed tip (its tree, never the agent's commits), pushed as a fast-forward.
+          try {
+            const line = `Zforge-Usage-Limit: command ${claim.id}`;
+            const back = (await hw(['commit-tree', `${start}^{tree}`, '-p', start, '-m', `zforge: usage limit for ${id}`, '-m', line])).trim();
+            await hw(['push', '--quiet', '--no-verify', 'origin', `${back}:refs/heads/${branch}`]);
+            claimDone = true;
+          } catch (e) {
+            err(`warning: the /zforge command could not be given back: ${firstLine(e)}; comment it again`);
+          }
+        }
+        // Without commits of the agent nothing is worth keeping, and a kept worktree would block the next run.
+        const committed = (await hw(['rev-parse', 'HEAD'])).trim() !== (await hw(['rev-parse', `${start}^{commit}`])).trim();
+        keepWorktree = o.keep || committed;
+        const clear = !keepWorktree ? '' : ` First remove the kept worktree (git worktree remove --force ${path})${committed ? ` and your local branch (git branch -D ${branch})` : ''}.`;
+        throw new Stop(`the ${stage} run stopped: ${limitLine({ limit, licence: run.billing === 'licence' })}. Nothing was pushed. Run the same command again after the reset.${clear}`);
+      }
       const raw = adapter.runFailure?.(result.stdout) ?? null;
       const why = raw === null ? null : cleanLine(raw);
       if (why !== null) out(`The agent's result: ${why}`);
