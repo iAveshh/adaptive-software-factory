@@ -4,7 +4,7 @@ Up to 1.4.0 the product was called adaptive-software-factory and its command `fa
 
 This page says what was seen on real GitHub, what is untested and why, and what is proven only offline. It describes `main` at 8424c74 (version 2.1.0). **New to this project?** Start with [`handoff.md`](handoff.md).
 
-**Read this first:** the runs below were made before the rename. For version 2 the releases, the move of our three repositories to 2.0.0, `zforge check`, a `zforge update` from 2.0.0 to 2.0.1, and two tickets from start to merge, one from Jira, are seen (`acceptance/zenith-forge.md`). The details of each run are in the files under `acceptance/`.
+**Read this first:** the runs below were made before the rename. For version 2 the releases, the move of our three repositories to 2.0.0, `zforge check`, a `zforge update` from 2.0.0 to 2.0.1, and two tickets from start to merge, one from Jira, are seen; the team trial reports more (`acceptance/zenith-forge.md`). The details of each run are in the files under `acceptance/`.
 
 The agents are Claude Code and Copilot. Cursor stays deferred. OpenCode support was removed on 2026-12-16 ([`decisions.md`](decisions.md)).
 
@@ -46,7 +46,7 @@ The known-bug set has planted bugs in a toy app, so it is easier than real work.
 
 | What | Why |
 |---|---|
-| Whole tickets with zforge 2.0 on real GitHub | the runs since the rename are not written down yet; the pastebin trial is not yet moved |
+| Whole tickets with zforge 2.1.0, or with the API key | not run yet; the API key account has no credit |
 | Tokens and spend on the pull request and in the status app | built after 2.0.1; one small ticket with real agents on a Claude licence: tokens and dollars equal to what Claude Code reported, subagents included (trial run 51480328552; GitHub itself was a stand-in). Not seen yet: a pull request on real GitHub, an API key, a whole `zforge run` on a machine, a failed run |
 | Copilot, every sign-in (`copilot-licence`, `copilot-org`, `openrouter-key`, `openai-compatible`) | no Copilot licence |
 | `zforge setup` against real GitHub (rows FS1 to FS5) | they change repository settings and run on the maintainer's computer |

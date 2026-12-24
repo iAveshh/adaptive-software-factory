@@ -94,7 +94,7 @@ Everything here is merged into `main`.
 
 Keep these levels apart: seen on real GitHub, tested offline only (against stand-ins for GitHub and the agent), and never run. Never describe the second as the first. The full lists are in [`status.md`](status.md).
 
-All real tickets so far were run before the rename. What ran since then is in `acceptance/zenith-forge.md`.
+Most real tickets were run before the rename. What ran since then is in `acceptance/zenith-forge.md`.
 
 ## 6. What is pending
 
