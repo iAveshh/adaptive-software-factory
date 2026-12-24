@@ -145,7 +145,7 @@ function Kpis(p: { h: Health; aiReview: boolean }) {
       <Kpi id="clean" label="merged without a failed run" value={clean === null ? '—' : pct(clean)} n={clean} fmt={pct} enough={e} points={h.trends.cleanShare}
         delta={e ? delta(clean, h.prior.cleanShare, pts, false) : null} />
       <Kpi id="spend" label="spend at API prices" value={spent(h.costTotal)} n={h.costTotal} fmt={spent} enough={e} points={h.trends.spend} plain
-        delta={{ text: `${h.costPerChange === null ? 'none reported' : `${spent(h.costPerChange)}/change`}${without}`, better: null }} />
+        delta={{ text: `${h.costPerChange === null ? 'none reported' : `${h.costMissing === 0 ? spent(h.costPerChange) : `about ${usd(h.costPerChange)}`}/change`}${without}`, better: null }} />
       {p.aiReview ? (
         <Kpi id="rounds" label="AI review · avg rounds" value={h.avgReviewRounds == null ? '—' : rounds(h.avgReviewRounds)} n={h.avgReviewRounds ?? null} fmt={rounds}
           enough={e} points={h.trends.reviewRounds ?? []} delta={null} />

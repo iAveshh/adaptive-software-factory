@@ -110,7 +110,7 @@ export function overviewText(s: Snapshot, now: number = Date.now()): string {
       ...(h.approvalWaits.length === 0 ? [] : [`- median wait at each approval: ${h.approvalWaits.map((w) => `${w.kind} ${ageText(w.medianMs)} (${changesText(w.changes)})`).join(', ')}`]),
       `- merged without a failed run: ${h.cleanShare === null ? 'not measured' : pct(h.cleanShare)}`,
       `- extra agent runs: ${extraRunsText(h.extraRuns)}`,
-      `- spend: ${cost} at API prices${h.costPerChange === null ? '' : ` (${least}$${h.costPerChange.toFixed(3)} per change)`}${without}`,
+      `- spend: ${cost} at API prices${h.costPerChange === null ? '' : ` (${h.costMissing === 0 ? least : 'about '}$${h.costPerChange.toFixed(3)} per change)`}${without}`,
     );
   }
   if (h.spend) out.push(`By agent, at API prices (merged, last 14 days):`, ...h.spend.rows.map((r) => `- ${rowText(r)}`));

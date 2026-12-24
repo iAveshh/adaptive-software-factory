@@ -41,7 +41,7 @@ const EARLIER = 'Earlier runs';
 /** Less than this between the total and the runs is rounding, not a run that is missing from the list. */
 const ROUNDING = 0.001;
 /** A dollar figure above this is damage, not spend. */
-export const TOO_MUCH = 1e9;
+const TOO_MUCH = 1e9;
 
 /** The record's total, or the sum of its runs when the total is clearly below it. Throws for a damaged figure. */
 export function totalOf(record: CostRecord): number {
@@ -189,7 +189,7 @@ export function spendTable(s: Spend): string {
   if (nothingReported(s) || s.rows.length === 0) return '';
   const line = (r: SpendRow, total: boolean): string => {
     const bold = (x: string): string => (total ? `**${x}**` : x);
-    const runs = r.runs === null ? '—' : `${r.runs}${r.failed > 0 && !total ? ` (${r.failed} failed)` : ''}`;
+    const runs = r.runs === null || (total && r.runs === 0) ? '—' : `${r.runs}${r.failed > 0 && !total ? ` (${r.failed} failed)` : ''}`;
     return `| ${[bold(r.agent), runs, cell(r.newInput, shortCount), cell(r.cached, shortCount), cell(r.output, shortCount), bold(cell(r.costUsd, dollars))].join(' | ')} |`;
   };
   return ['| Agent | Runs | New input | Cached input | Output | At API prices |', '|---|---:|---:|---:|---:|---:|', ...s.rows.map((r) => line(r, false)), line(s.total, true)].join('\n');

@@ -1,6 +1,6 @@
 import { isJiraChange } from '../change-id.js';
 import { parseCost, type CostRecord } from '../evidence/cost.js';
-import { nothingReported, summarize, TOO_MUCH, totalOf, type Spend } from '../evidence/spend.js';
+import { nothingReported, summarize, totalOf, type Spend } from '../evidence/spend.js';
 import { ConfigError, parseConfig } from '../config/load.js';
 import type { ZforgeConfig, Tier } from '../config/schema.js';
 import { AI_REVIEW_OVERRIDE, aiReviewFactsOf } from '../gates/facts.js';
@@ -172,14 +172,8 @@ export function costOf(cost: unknown): number | null {
   // Runs that all gave no figure add up to 0, which is not what they cost.
   if (c?.costUsd === 0 && Array.isArray(c.runs) && c.runs.length > 0 && c.runs.every((r) => (r as { costUsd?: unknown } | null)?.costUsd === null)) return null;
   if (typeof c?.costUsd !== 'number') return null;
-  let record: CostRecord;
   try {
-    record = parseCost(JSON.stringify(cost));
-  } catch {
-    return c.costUsd <= TOO_MUCH ? c.costUsd : null;
-  }
-  try {
-    return totalOf(record);
+    return totalOf(parseCost(JSON.stringify(cost)));
   } catch {
     return null;
   }

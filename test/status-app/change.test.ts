@@ -662,6 +662,8 @@ describe('the Jira ticket of a change', () => {
 describe('cost.json figures', () => {
   const runs = [{ stage: 'build', model: null, costUsd: 1 }, { stage: 'verify', model: null, costUsd: 0.5 }];
   it('a damaged figure reads as none', () => {
+    // A shape zforge does not read is no figure, as on the pull request.
+    expect(costOf({ costUsd: 7, runs: [{}] })).toBeNull();
     expect(costOf({ costUsd: 2e9 })).toBeNull();
     expect(costOf({ costUsd: 1, runs: [{ stage: 'build', model: null, costUsd: 2e9 }] })).toBeNull();
     expect(costRecordOf({ costUsd: 2e9 })).toBeNull();

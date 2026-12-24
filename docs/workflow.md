@@ -284,7 +284,7 @@ Symlinks: a tree with a symlink that resolves into `zforge-evidence/` (chains an
 
 ## Tokens and spend
 
-No setting; it is always on. `cost.json` holds every agent run of a change (`cost record` in CI, `zforge run` locally). A CI fix round and a person's `/zforge fix` run as the stage `ai-fix` but are listed as `ci-fix` and `human-fix` (`cost record --agent`; a local `/zforge fix` that got the failed checks is `ci-fix`). zforge shows it:
+No setting; it is always on. `cost.json` holds every agent run of a change (`cost record` in CI, `zforge run` locally). A CI fix round and a person's `/zforge fix` run as the stage `ai-fix` but are listed as `ci-fix` and `human-fix` (`cost record --agent`). zforge shows it:
 
 - On the pull request: one `Spend:` line in the facts block, then a table with one row for each agent and a total. zforge builds both from numbers and its own agent names; no text of `cost.json` reaches the description. An unknown figure is `—`, and a sum with an unknown part has a `+` after it.
 - After a deploy: the "deployed" (or "deploy failed") comment carries the line and the table after its own sentence, because the description was built before the deploy agent ran. A failure there never changes the outcome of the deploy.

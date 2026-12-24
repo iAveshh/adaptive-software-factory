@@ -62,8 +62,7 @@ price table of our own (goes stale, and Claude Code has one).
 - A run without a figure: `at least $1.40 ...`, and `1 run gave no figure`. No figure at all: `Spend: unknown; 1 run gave no figure`.
 - A dollar figure and no tokens: `tokens not recorded`.
 - A CI fix round is listed as "CI fixes" and a person's `/zforge fix` as "Requested fixes" (`cost record --agent`), apart
-  from "AI review fixes"; the model is still the one of the stage `ai-fix`. In a local run, a `/zforge fix` that got the
-  failed CI checks is listed as "CI fixes"; in CI every person's fix is "Requested fixes".
+  from "AI review fixes"; the model is still the one of the stage `ai-fix`. The same in CI and in a local run.
 - The 14 days in the status app: a merged change with no readable cost or with a run without a figure makes the total
   "at least" (`+` on the tile), with the number of such changes.
 - Nothing reported (Copilot): `Spend: not reported by the agent (3 runs)`. No `cost.json`: no line.

@@ -105,6 +105,9 @@ describe('text answers', () => {
   it('overviewText says "at least" and how many changes gave no full figure', () => {
     const t = overviewText(snap({ health: health({ merged: 5, medianTicketToMergeMs: 3600_000, enoughHistory: true, costTotal: 1.234, costPerChange: 0.247, costPartial: 2 }) }));
     expect(t).toContain('- spend: at least $1.23 at API prices (at least $0.247 per change); 2 changes gave no full figure');
+    // The average leaves a change without any cost out, so it is no lower bound.
+    const missing = overviewText(snap({ health: health({ merged: 5, medianTicketToMergeMs: 3600_000, enoughHistory: true, costTotal: 1.234, costPerChange: 0.247, costPartial: 1, costMissing: 1 }) }));
+    expect(missing).toContain('at least $1.23 at API prices (about $0.247 per change)');
     const few = overviewText(snap({ health: health({ merged: 1, costTotal: 0, costPartial: 1 }) }));
     expect(few).toContain('Last 14 days: 1 merged, at least $0.00 at API prices; 1 change gave no full figure; not enough history yet');
   });

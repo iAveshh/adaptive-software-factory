@@ -1128,7 +1128,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         if (facts !== '') h = buildCommand(`${prompt} ${facts}`);
       }
       result = await (d.spawnHarness ?? spawnStreaming)(h.command, h.args, { cwd: path, env: harnessEnv, timeoutMs: minutes * 60_000, ...(onLine === undefined ? {} : { onLine }) });
-      // A person's /zforge fix is listed as requested; with the failed checks it is the CI fix round (which never runs here by itself).
+      // A person's /zforge fix is listed as requested, as in CI (the CI fix round never runs here).
       countRun(result, harnessEnv, humanFix ? 'human-fix' : stage, model);
       if (reviewing && config.aiReview.secondLook?.enabled === true && !result.signalled && !result.timedOut && result.exitCode === 0 && !adapter.parseRun(result.stdout).isError) {
         // Still under the read-only lock: the app is stopped once, here (the finally does not stop it again).
