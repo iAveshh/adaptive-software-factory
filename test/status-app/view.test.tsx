@@ -32,7 +32,6 @@ async function start(initial: Initial, polls: PollResult[] = []) {
   return bridge;
 }
 
-const trends = () => click('[data-tab="trends"]');
 const spendTab = () => click('[data-tab="spend"]');
 const prsIn = (sel: string) => q(`${sel} > li[data-pr]:not([data-ghost])`).map((e) => e.dataset['pr']);
 const rows = () => prsIn('[data-rows]');
@@ -75,7 +74,6 @@ describe('status view', () => {
 
   it('the spend tile marks a total with a change that gave no full figure', async () => {
     await start(board({ ...health(), costPartial: 2 }));
-    await trends();
     expect(q('[data-tile="spend"] [data-value]')[0]?.textContent).toBe('$0.94+');
     expect(q('[data-tile="spend"] [data-delta]')[0]?.textContent).toBe('$0.09+/change · 2 without a full figure');
   });
@@ -89,7 +87,6 @@ describe('status view', () => {
 
   it('five figures in order, each with a trend line', async () => {
     await start(board());
-    await trends();
     const kpis = q('.kpi');
     expect(kpis.map((e) => e.dataset['tile'])).toEqual(['merged', 'lead', 'waiting', 'clean', 'spend']);
     expect(kpis.map((e) => e.querySelector('.kpi-n')?.textContent)).toEqual(['merged', 'ticket → merge', 'waiting on people', 'merged without a failed run', 'spend at API prices']);
@@ -104,7 +101,6 @@ describe('status view', () => {
 
   it('figure changes compare with the prior window, green when better, spend uncoloured', async () => {
     await start(board());
-    await trends();
     const d = (id: string) => q(`[data-tile="${id}"] [data-delta]`)[0];
     expect(d('merged')?.textContent).toBe('+3');
     expect(d('merged')?.className).toContain('tone-ok');
@@ -120,7 +116,6 @@ describe('status view', () => {
 
   it('the board shows the median wait at each approval that has data, and the extra agent runs with what they are', async () => {
     await start(board());
-    await trends();
     expect(q('[data-approvals] [data-kind]').map((e) => [e.dataset['kind'], e.textContent])).toEqual([
       ['spec', 'spec 2h · 9 changes'], ['plan', 'plan 45m · 8 changes'], ['deploy', 'deploy 12m · 1 change'],
     ]);
@@ -129,26 +124,22 @@ describe('status view', () => {
 
   it('no approval data: no waits list; uncounted runs say so; without enough history neither shows', async () => {
     await start(board(health({ approvalWaits: [], extraRuns: null })));
-    await trends();
     expect(q('[data-approvals]')).toHaveLength(0);
     expect(q('[data-extra-runs]')[0]?.textContent).toBe('Extra agent runs: not measured (the evidence commits could not be counted).');
     unmount?.();
     await start(board(health({ enoughHistory: false, approvalWaits: [], extraRuns: null })));
-    await trends();
     expect(q('.kpi')).toHaveLength(5);
     expect(q('[data-approvals], [data-extra-runs]')).toHaveLength(0);
   });
 
   it('a trend gap breaks the line', async () => {
     await start(board());
-    await trends();
     const lines = q('[data-tile="merged"] svg path[data-line]');
     expect(lines).toHaveLength(2);
   });
 
   it('without enough history each figure says so, with no trend line', async () => {
     await start(board(health({ enoughHistory: false, merged: 2, medianTicketToMergeMs: null, waitingShare: null })));
-    await trends();
     expect(q('.kpi')).toHaveLength(5);
     for (const k of q('.kpi')) {
       expect(k.querySelector('svg path')).toBeNull();
@@ -163,25 +154,60 @@ describe('status view', () => {
     expect(q('.kpi').length).toBe(0);
   });
 
-  it('the stage filter lists the changes at that stage', async () => {
+  it('the stage lane puts each open change in the column of its current row', async () => {
     await start(board());
-    const where = async (stage: string) => {
-      await type('[data-control="stage"]', stage);
-      return rows();
-    };
-    expect([...q('[data-control="stage"] option')].map((o) => (o as HTMLOptionElement).value)).toEqual(['', 'spec', 'plan', 'build', 'verify', 'deploy']);
-    expect(await where('spec')).toEqual(['19']);
-    expect(await where('plan')).toEqual(['15']);
-    expect(await where('build')).toEqual(['17', '18']);
-    expect(await where('verify')).toEqual(['21', '20']);
-    expect(await where('deploy')).toEqual([]);
-    expect(await where('')).toHaveLength(6);
-    expect(q('[data-lane]')).toHaveLength(0);
-    expect(q('[data-rows] li[data-pr="17"]')[0]?.dataset['tone']).toBe('r');
-    expect(q('[data-rows] li[data-pr="18"]')[0]?.dataset['tone']).toBe('b');
+    const cols = q('[data-lane] [data-col]');
+    expect(cols.map((c) => c.dataset['col'])).toEqual(['spec', 'plan', 'build', 'verify', 'deploy']);
+    const where = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>('[data-tok]')].map((t) => t.dataset['tok']);
+    expect(cols.map(where)).toEqual([['19'], ['15'], ['17', '18'], ['21', '20'], []]); // in board order
+    expect(cols.map((c) => c.querySelector('[data-stage]')?.textContent)).toEqual(['spec1', 'plan1', 'build2', 'verify2', 'deploy']);
+    expect(q('[data-tok="17"]')[0]?.dataset['tone']).toBe('r');
+    expect(q('[data-tok="18"]')[0]?.dataset['tone']).toBe('b');
+    expect(q('[data-tok="15"]')[0]?.dataset['tone']).toBe('y');
+    expect(q('[data-lane-legend]')[0]?.textContent).toBe('teal = agent working · orange = waiting on a person · red = failed');
   });
 
-  it('with the AI reviewer on, the stage filter and stage bars gain a review stage; off, they keep five', async () => {
+  it('a column head lists the changes at that stage, and a second click clears it', async () => {
+    await start(board());
+    const head = (stage: string) => q(`[data-stage="${stage}"]`)[0]!;
+    await click('[data-stage="build"]');
+    expect(rows()).toEqual(['17', '18']);
+    expect(head('build').getAttribute('aria-pressed')).toBe('true');
+    await click('[data-stage="verify"]');
+    expect(rows()).toEqual(['21', '20']);
+    expect(head('build').getAttribute('aria-pressed')).toBe('false');
+    await click('[data-stage="verify"]');
+    expect(rows()).toHaveLength(6);
+    await click('[data-stage="deploy"]');
+    expect(rows()).toEqual([]);
+    await click('[data-action="clear"]');
+    expect(rows()).toHaveLength(6);
+  });
+
+  it('a chip in the lane opens its change in the list and scrolls to it, clearing only the filters that hide it', async () => {
+    const scrolled: (string | undefined)[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push((this as HTMLElement).dataset['pr']);
+    };
+    try {
+      await start(board());
+      await click('[data-count="waiting"]');
+      await type('[data-control="search"]', 'change', 'input');
+      await click('[data-tok="17"]'); // failed: the count filter hides it, the search does not
+      expect(q('li[data-pr="17"] .row')[0]?.getAttribute('aria-expanded')).toBe('true');
+      expect(q('li[data-pr="17"] .timeline')).toHaveLength(1);
+      expect(q('[data-count="waiting"]')[0]?.getAttribute('aria-pressed')).toBe('false');
+      expect((q('[data-control="search"]')[0] as HTMLInputElement).value).toBe('change');
+      expect(scrolled).toEqual(['17']);
+      await click('[data-tok="17"]'); // already open: stays open
+      expect(q('li[data-pr="17"] .timeline')).toHaveLength(1);
+      expect(scrolled).toEqual(['17', '17']);
+    } finally {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+
+  it('with the AI reviewer on, the lane and stage bars gain a review column; off, they keep five', async () => {
     const rows6: TimelineEntry['row'][] = ['spec', 'plan', 'build', 'verify', 'review', 'deploy'];
     const tl = rows6.map((row, i): TimelineEntry => ({ row, state: i < 4 ? 'done' : i === 4 ? 'current' : 'todo', agent: [], wait: [], approvedBy: null, local: false }));
     const reviewing = change(30, { stage: 'ai-review', status: 'agent', waitingSince: null, aiReview: true, timeline: tl, current: { kind: 'ai-review', since: iso(MIN) } });
@@ -189,8 +215,10 @@ describe('status view', () => {
     const bars = q('.segs').map((b) => b.querySelectorAll('.sg').length);
     expect(bars).toContain(6);
     expect(bars).toContain(5);
-    expect(q('[data-control="stage"] option').map((o) => (o as HTMLOptionElement).value)).toEqual(['', ...rows6]);
-    await type('[data-control="stage"]', 'review');
+    expect(q('[data-lane] [data-col]').map((c) => c.dataset['col'])).toEqual(rows6);
+    expect(q('[data-lane] [data-col="review"] [data-tok]').map((t) => t.dataset['tok'])).toEqual(['30']);
+    expect(q('[data-count]').map((e) => e.dataset['count'])).toEqual(['waiting', 'decision', 'working', 'review', 'failed']);
+    await click('[data-count="review"]');
     expect(rows()).toEqual(['30']);
   });
 
@@ -215,8 +243,7 @@ describe('status view', () => {
 
   it('recently merged lists the recent changes with their ticket-to-merge time', async () => {
     await start(board());
-    await trends();
-    expect(q('[data-recent] [data-pr]').map((e) => e.textContent)).toEqual(['#12 · 1d 2h', '#11 · 5h']);
+    expect(q('[data-recent] [data-pr]').map((e) => e.textContent)).toEqual(['#12Merged change 121d 2h', '#11Merged change 115h']);
   });
 
   it('in flight: one chip per change in list order; a click opens its timeline, another closes it', async () => {
@@ -247,7 +274,6 @@ describe('status view', () => {
     await vi.advanceTimersByTimeAsync(5000);
     // Switched without figures: the next poll asks for everything, so they arrive.
     expect(bridge.poll).toHaveBeenLastCalledWith(null, { merged: true });
-    await trends();
     expect(q('.kpi')).toHaveLength(5);
   });
 
@@ -420,7 +446,6 @@ describe('status view', () => {
     await start(board(), [quiet({ error: 'GitHub said 403: no access to deployments' })]);
     await vi.advanceTimersByTimeAsync(5000);
     expect(q('[data-error]')[0]?.textContent).toContain('no access to deployments');
-    await trends();
     expect(q('.kpi').length).toBe(5);
   });
 
@@ -478,7 +503,6 @@ describe('status view', () => {
     ]);
     expect(q('[data-error]')[0]?.textContent).toContain('Cannot reach GitHub');
     await vi.advanceTimersByTimeAsync(5000);
-    await trends();
     expect(q('.kpi').length).toBe(5);
     expect(text()).toContain(REPO);
     expect(q('[data-error]').length).toBe(0);
@@ -798,18 +822,17 @@ describe('AI review on the cards', () => {
     ]);
     const strip = () => q('[data-decisions] [data-decision]');
     expect(strip().map((e) => e.dataset['decision'])).toEqual(['33']);
-    expect(strip()[0]?.textContent).toContain('Decision needed on #33');
+    expect(strip()[0]?.textContent).toContain('Decision needed');
+    expect(strip()[0]?.textContent).toContain('#33 Change 33');
     expect(strip()[0]?.textContent).toContain('asked of @me');
     expect(strip()[0]?.textContent).toContain('answer with /decide');
     await vi.advanceTimersByTimeAsync(5000);
     expect(strip()[0]?.textContent).toContain('Expiry limit: spec says 30 days, config allows 90');
-    expect(counts()[0]).toBe('3waiting on people');
+    expect(counts().slice(0, 2)).toEqual(['2waiting on people', '1waiting on a decision']);
     expect(q('[data-rows] li[data-pr="33"]')[0]?.dataset['tone']).toBe('o');
-    await trends();
     expect(q('.kpi').map((e) => e.dataset['tile'])).toEqual(['merged', 'lead', 'waiting', 'clean', 'spend', 'rounds']);
     expect(q('[data-tile="rounds"] .kpi-n')[0]?.textContent).toBe('AI review · avg rounds');
     expect(q('[data-tile="rounds"] [data-value]')[0]?.textContent).toBe('2.3');
-    await click('[data-tab="changes"]');
     await vi.advanceTimersByTimeAsync(5000);
     expect(q('[data-decisions]')).toHaveLength(0);
   });
@@ -821,7 +844,6 @@ describe('AI review on the cards', () => {
     unmount?.();
     await start(board());
     expect(q('[data-decisions]')).toHaveLength(0);
-    await trends();
     expect(q('.kpi')).toHaveLength(5);
     expect(q('[data-tile="rounds"]')).toHaveLength(0);
   });
@@ -951,27 +973,11 @@ describe('the board: counts, tabs and theme', () => {
     expect(q('[data-count="working"]')[0]?.getAttribute('aria-pressed')).toBe('false');
   });
 
-  it('a count pressed on another tab opens Changes with its filter', async () => {
+  it('the spend tile opens the Spend tab; no other figure is a button', async () => {
     await start(board());
-    await trends();
-    await click('[data-count="failed"]');
-    expect(q('[data-tab="changes"]')[0]?.getAttribute('aria-selected')).toBe('true');
-    expect(rows()).toEqual(['17']);
-  });
-
-  it('the spend count is open changes plus 14 days of merged ones, whatever the period, and opens the Spend tab', async () => {
-    await spendBoard(paid().filter((v) => v.pr === 15 || v.pr === 17));
-    const spend = () => q('[data-count="spend"]')[0]?.textContent;
-    expect(spend()).toBe('$7.86+spend, 14 days'); // 0.36 + 1 + 2.5 + 4, and #8 gave no figure
-    await click('[data-count="spend"]');
+    expect(q('.kpi').filter((e) => e.tagName === 'BUTTON').map((e) => e.dataset['tile'])).toEqual(['spend']);
+    await click('[data-tile="spend"]');
     expect(q('[data-tab="spend"]')[0]?.getAttribute('aria-selected')).toBe('true');
-    await click('[data-days="28"]');
-    expect(spend()).toBe('$7.86+spend, 14 days');
-  });
-
-  it('the spend count shows no figure until the merged changes are there', async () => {
-    await start(board(health(), { open: paid() }));
-    expect(q('[data-count="spend"]')[0]?.textContent).toBe('…spend, 14 days');
   });
 
   it('asks for the merged changes while the board is without them, and at once when the Spend tab opens', async () => {
@@ -983,7 +989,7 @@ describe('the board: counts, tabs and theme', () => {
     expect(bridge.poll).toHaveBeenLastCalledWith(2, { merged: true });
     await vi.advanceTimersByTimeAsync(5000);
     expect(bridge.poll).toHaveBeenLastCalledWith(3);
-    await click('[data-tab="changes"]');
+    await click('[data-tab="overview"]');
     await spendTab();
     expect(bridge.poll).toHaveBeenCalledTimes(3);
   });
@@ -995,16 +1001,17 @@ describe('the board: counts, tabs and theme', () => {
       q('[role="tab"][aria-selected="true"]')[0]!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
       await flush();
     };
-    expect(selected()).toBe('changes');
+    expect(selected()).toBe('overview');
     await press('ArrowRight');
     expect(selected()).toBe('spend');
     expect(document.activeElement?.getAttribute('data-tab')).toBe('spend');
-    await press('ArrowLeft');
-    await press('ArrowLeft');
-    expect(selected()).toBe('trends');
     await press('ArrowRight');
-    expect(selected()).toBe('changes');
-    expect(q('[role="tab"]').map((t) => t.tabIndex)).toEqual([0, -1, -1]);
+    expect(selected()).toBe('overview');
+    await press('ArrowLeft');
+    expect(selected()).toBe('spend');
+    await press('ArrowLeft');
+    expect(selected()).toBe('overview');
+    expect(q('[role="tab"]').map((t) => t.tabIndex)).toEqual([0, -1]);
   });
 
   it('the theme switch names what a click gives, wins over the host, and is kept', async () => {
@@ -1040,11 +1047,11 @@ describe('the board: counts, tabs and theme', () => {
   it('a board without open changes still shows the tabs when older merged changes are there', async () => {
     await start(board(health({ merged: 0, mergedPrior: 0, enoughHistory: false }), { open: [] }), [quiet({ merged: [mergedChange(6, 20, [run('build', 8)])] })]);
     await vi.advanceTimersByTimeAsync(5000);
-    expect(q('[role="tab"]')).toHaveLength(3);
+    expect(q('[role="tab"]')).toHaveLength(2);
   });
 });
 
-describe('the Changes tab', () => {
+describe('the overview list', () => {
   it('search, person and sort narrow and order the rows', async () => {
     await start(board(health(), { open: paid() }));
     await type('[data-control="search"]', 'holid', 'input');
@@ -1138,6 +1145,124 @@ describe('the Changes tab', () => {
     expect(text()).toContain('<b>m</b>');
     expect(q('[data-spend-list] .title b')).toHaveLength(0);
     expect(root.querySelector('img')).toBeNull();
+  });
+});
+
+describe('the overview', () => {
+  const decided = (pr: number, ago: number) => aiChange(pr, { current: { kind: 'waiting-decision', since: iso(ago) } });
+  const sections = () => q('[role="tabpanel"] > [data-section]').map((e) => e.dataset['section']);
+
+  it('has everything on the first screen, in this order', async () => {
+    await start(board(health({ spend: spent(run('build', 1)).spend }), { open: [...paid(), aiChange(33)] }));
+    expect(q('[data-board-head]')[0]?.textContent).toContain('last 14 days');
+    expect(q('[role="tab"]').map((t) => t.textContent)).toEqual(['Overview', 'Spend']);
+    expect(sections()).toEqual(['counts', 'decisions', 'figures', 'lane', 'flight', 'agents', 'waits', 'recent', 'dollars']);
+    expect(q('[role="tabpanel"] > [data-section] > h2').map((h) => h.parentElement?.dataset['section'])).toEqual(['figures', 'lane', 'flight', 'agents', 'waits', 'recent']);
+    expect(q('.kpi').map((e) => e.dataset['tile'])).toEqual(['merged', 'lead', 'waiting', 'clean', 'spend', 'rounds']);
+    expect(q('[data-section="dollars"]')[0]?.textContent).toBe('Dollars are Claude Code\'s estimate at API prices. On a Claude licence they are not a bill.');
+  });
+
+  it('each count filters the list to its state', async () => {
+    const reviewing = aiChange(34, { stage: 'ai-review', status: 'agent', waitingSince: null, current: { kind: 'ai-review', since: iso(MIN) } });
+    await start(board(health(), { open: [...snapshot().open, aiChange(33), reviewing] }));
+    expect(counts()).toEqual(['2waiting on people', '1waiting on a decision', '3agents working', '1in AI review', '1failed']);
+    const listed = async (state: string) => {
+      await click(`[data-count="${state}"]`);
+      return rows();
+    };
+    expect(await listed('decision')).toEqual(['33']);
+    expect(await listed('review')).toEqual(['34']);
+    expect(await listed('waiting')).toEqual(['21', '15']);
+  });
+
+  it('without the AI reviewer there are no decision and review counts, and five lane columns', async () => {
+    await start(board());
+    expect(q('[data-count]').map((e) => e.dataset['count'])).toEqual(['waiting', 'working', 'failed']);
+    expect(q('[data-lane] [data-col]')).toHaveLength(5);
+    expect(q('[data-section="decisions"]')).toHaveLength(0);
+  });
+
+  it('several decisions each show their question and how long they have waited, live', async () => {
+    await start(board(health(), { open: [decided(33, 48 * MIN), decided(36, 5 * MIN)] }), [
+      quiet({ changed: [decided(33, 48 * MIN), decided(36, 5 * MIN)], reviewText: { 33: reviewText(), 36: { findings: { d1: { id: 'd1', title: 'Keep the old export?', body: '' } }, comments: [] } } }),
+    ]);
+    await vi.advanceTimersByTimeAsync(5000);
+    const calls = q('[data-decision]');
+    expect(calls.map((e) => e.dataset['decision'])).toEqual(['33', '36']);
+    expect(calls[0]?.textContent).toContain('Expiry limit: spec says 30 days, config allows 90');
+    expect(calls[0]?.textContent).toContain('Change 33');
+    expect(calls[0]?.textContent).toContain('asked of @me');
+    expect(calls[0]?.textContent).toContain('waiting 48m05s');
+    expect(calls[0]?.textContent).toContain('answer with /decide');
+    expect(calls[1]?.textContent).toContain('Keep the old export?');
+    expect(calls[1]?.textContent).toContain('waiting 5m05s');
+    expect(q('[data-action="all-decisions"]')).toHaveLength(0);
+  });
+
+  it('a change with two questions has a call-out for each', async () => {
+    const two = review(33, { counts: { high: 0, medium: 0, low: 0, decision: 2 }, items: [
+      { key: 'd1', severity: 'decision', file: 'a.ts', state: 'waiting', round: 1, url: prUrl(33, 'd1') },
+      { key: 'd2', severity: 'decision', file: 'b.ts', state: 'waiting', round: 1, url: prUrl(33, 'd2') },
+    ] });
+    await start(board(health(), { open: [aiChange(33, { review: two })] }));
+    expect(q('[data-decision]')).toHaveLength(2);
+  });
+
+  it('four decisions show three and a button for the rest', async () => {
+    await start(board(health(), { open: [33, 34, 35, 36].map((pr, i) => decided(pr, (50 - i) * MIN)) }));
+    expect(q('[data-decision]')).toHaveLength(3);
+    expect(q('[data-action="all-decisions"]')[0]?.textContent).toBe('Show all 4');
+    await click('[data-action="all-decisions"]');
+    expect(q('[data-decision]')).toHaveLength(4);
+    await click('[data-action="all-decisions"]');
+    expect(q('[data-decision]')).toHaveLength(3);
+  });
+
+  it('In flight says what the open changes have used', async () => {
+    await start(board(health(), { open: paid().filter((v) => v.pr === 15 || v.pr === 17) }));
+    expect(q('[data-section="flight"] h2')[0]?.textContent).toBe('In flight 2$1.36 so far');
+    unmount?.();
+    await start(board(health(), { open: paid() }));
+    expect(q('[data-flight-total]')[0]?.textContent).toBe('$1.36+ so far');
+    unmount?.();
+    await start(board(health(), { open: [change(15, { costUsd: null, spend: null })] }));
+    expect(q('[data-flight-total]')[0]?.textContent).toBe('spend not reported');
+  });
+
+  it('spend by agent covers the last 14 days, and "By pull request" opens the Spend tab', async () => {
+    await start(board(health({ spend: spent(run('build', 2), run('verify', 0.5)).spend })));
+    expect(q('[data-agents-14] [data-agent-row]').map((r) => r.getAttribute('data-agent-row'))).toEqual(['Build', 'Verify', 'Total']);
+    expect(q('[data-agents-14] button[data-agent]')).toHaveLength(0);
+    await click('[data-action="spend"]');
+    expect(q('[data-tab="spend"]')[0]?.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('recently merged adds dollars from the merged changes once they are there', async () => {
+    await start(board(), [quiet({ merged: [mergedChange(12, 1, [run('build', 2)]), mergedChange(11, 2, null)] })]);
+    expect(q('[data-recent] [data-money]')).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(q('[data-recent] [data-pr="12"]')[0]?.textContent).toBe('#12Merged change 121d 2h$2.00');
+    expect(q('[data-recent] [data-pr="11"]')[0]?.textContent).toBe('#11Merged change 115hnot reported');
+  });
+
+  it('a poll keeps the stage filter and the open row', async () => {
+    await start(board(), [quiet({ changed: [change(17, { status: 'failed', stage: 'build', waitingSince: null, title: 'Change 17 renamed' })] })]);
+    await click('[data-stage="build"]');
+    await click('li[data-pr="17"] .row');
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(rows()).toEqual(['17', '18']);
+    expect(q('[data-stage="build"]')[0]?.getAttribute('aria-pressed')).toBe('true');
+    expect(q('li[data-pr="17"] .timeline')).toHaveLength(1);
+    expect(text()).toContain('Change 17 renamed');
+  });
+
+  it('without the 14-day figures the lane and rows show, with one loading line', async () => {
+    await start(inFlight(snapshot().open.map((v) => ({ v }))));
+    await click('[data-action="board"]');
+    expect(q('[data-lane] [data-col]')).toHaveLength(5);
+    expect(rows()).toHaveLength(6);
+    expect(text().match(/Loading/g)).toHaveLength(1);
+    expect(sections()).toEqual(['counts', 'figures', 'lane', 'flight', 'dollars']);
   });
 });
 

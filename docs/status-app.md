@@ -56,23 +56,27 @@ Restart the host after you change its config.
 
 ## What it shows
 
-The full board has, from the top:
+The full board has a header (the repository, "last 14 days" and a theme switch) and two tabs, **Overview** and **Spend**. The arrow keys move between them. The card follows the host's theme until you switch; your choice is then kept, where the host lets the card store it. The card uses its own colours, not the host's. Orange means a person is needed.
 
-- The repository and a theme switch. The card follows the host's theme until you switch; your choice is then kept, where the host lets the card store it. The card uses its own colours, not the host's. Orange means a person is needed.
-- Four counts: waiting on people, agents working, failed, and spend. Press one of the first three to list only those changes, and press it again to list all. The spend count is the open changes plus those merged in the last 14 days, and opens the Spend tab. It shows `…` until the merged changes have arrived.
-- Three tabs: Changes, Spend and Trends. The arrow keys move between them.
+**Overview** has, from the top:
 
-**Changes** lists the open `zforge/*` changes. You can search the title, number or id, pick a person or a stage, and sort: needs people first (the usual order), highest spend, longest in this state, or newest. When nothing matches, "Clear filters" brings the list back. A row shows the title, owner, state and time, AI review counts, a stage bar, and the dollars and tokens. Open a row for the stage timeline, tests and review verdict, spend by agent, the buttons Open PR, Diff, Evidence (and the Jira ticket), and the AI review panel. Decisions that wait for an answer are listed above.
+1. Counts: waiting on people, waiting on a decision, agents working, in AI review, and failed. The decision and AI review counts show only with `aiReview` on. Press one to list only those changes, and press it again to list all.
+2. One call-out for each decision that waits: the question, the change, who is asked, how long it has waited, and "Reply on GitHub". A decision is answered with `/decide`. More than three: the rest are behind "Show all".
+3. The figures for the last 14 days, against the 14 days before (below). The spend figure opens the Spend tab.
+4. Where everything is right now: a column for each stage with its changes. Press a column's head to list only that stage. Press a change to open it in the list; a filter that would hide it is cleared.
+5. In flight: the open `zforge/*` changes, their number and what they have used so far. You can search the title, number or id, pick a person, and sort: needs people first (the usual order), highest spend, longest in this state, or newest. When nothing matches, "Clear filters" brings the list back. A row shows the title, owner, state and time, AI review counts, a stage bar, and the dollars and tokens. Open a row for the stage timeline, tests and review verdict, spend by agent, the buttons Open PR, Diff, Evidence (and the Jira ticket), and the AI review panel.
+6. Spend by agent for the changes merged in the last 14 days. "By pull request" opens the Spend tab.
+7. The median wait at each approval, and the extra agent runs.
+8. The changes merged in the last 7 days, with their ticket-to-merge time and, once the merged changes have arrived, their dollars.
 
 **Spend** shows open changes, merged ones, or both, for those merged in the last 7, 14 or 28 days (open changes always count). It gives the total, tokens, the number of changes, the average for each, and who was billed. Below are one bar for each agent and then the changes, highest first. Press an agent to see what it cost on each change. Open a change for its agents and an Open PR button. A change without a figure is listed last as "not reported" or "unknown".
 
-**Trends** has the health figures for the last 14 days, with their trend lines:
+About the figures:
 
 - The merged count and the cost always show. The median ticket-to-merge time and the waiting share need 3 merged changes in the window.
 - The waiting share is the share of tracked time spent waiting on people, against the time the agent's runs took (waits ÷ (waits + agent runs)). It is not a share of lead time.
 - The median wait at each approval (spec, plan, review, deploy), with how many merged changes it covers. These are the same waits the waiting share adds up. For the spec and the plan, the wait runs from the latest draft (or the latest revocation of approvals) to the approval after it. For the review and the deploy, it runs from zforge's request comment to the approval after it, and a change that waited there more than once counts once, with the sum. An approval with no data is left out, never shown as zero.
 - The extra agent runs the merged changes needed, with how many changes were counted. An extra run is a stage run again after its first run, or any fix run (`ai-fix`, for the AI review or for `/zforge fix`). They are counted from the evidence commits on the pull request. zforge's own records (ticket, baseline, decisions, updates, the deploy step) and CI's check of a local run are not extra runs.
-- The changes merged in the last 7 days.
 
 Every dollar figure is Claude Code's estimate at API prices. On a Claude licence it is not a bill. An unknown figure is never shown as zero: a total with a missing part ends in `+`, and its words say "at least". A run made before the spend counter has dollars but no tokens ("tokens not recorded").
 
@@ -98,13 +102,13 @@ For a local run, `zforge run` writes a progress file at `$XDG_STATE_HOME/zforge/
 
 With `aiReview` on, the change card also shows the AI review:
 
-- a review stage on the stage bar, and a diamond mark on a decision that waits;
+- a review stage on the stage bar and in the stage columns, and a diamond mark on a decision that waits;
 - the counts of open findings by severity and the round number;
 - a comments panel for the change (the findings as posted on the pull request, switching with the change you pick);
-- a decision strip listing the decisions waiting for an answer, with the words "answer with /decide". A decision is answered only with `/decide`: a reply in its thread that starts with `/decide <answer>`, or a new comment `/decide <id> <answer>`. A plain reply is not an answer. The button "Reply on GitHub" only opens the comment; the app writes nothing;
+- a call-out for each decision waiting for an answer, with the words "answer with /decide". A decision is answered only with `/decide`: a reply in its thread that starts with `/decide <answer>`, or a new comment `/decide <id> <answer>`. A plain reply is not an answer. The button "Reply on GitHub" only opens the comment; the app writes nothing;
 - the review level next to the round (`level max`), only when the record has one (`aiReview.level`, `aiReview.levels` or `aiReview.levelByTier` is set; it is the level the change got, the tier is not shown);
 - the state `not confirmed` for a finding the second look did not confirm (only with `aiReview.secondLook`);
-- on the Trends tab, an `AI review · avg rounds` figure for the last 14 days.
+- on the Overview, an `AI review · avg rounds` figure for the last 14 days.
 - The AI approval shown here comes from the review record (`green` for the tip's code), never from the text of a pull request comment: an approved comment zforge later marks as superseded (`<!-- zforge:ai-review-approved-superseded <n> -->`) cannot count.
 
 With `aiReview` off the cards look as they did before. The text of findings and comments reaches the card only; it never reaches the model or the plain-text fallback.

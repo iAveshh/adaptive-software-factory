@@ -21,6 +21,8 @@ const prs = (f: Partial<Filters>) => filterChanges(list, { ...NO_FILTERS, ...f }
 describe('filterChanges', () => {
   it('names the state each count filters by', () => {
     expect(list.map(stateOf)).toEqual(['failed', 'working', 'waiting', 'waiting']);
+    expect(stateOf(change(1, { current: { kind: 'waiting-decision', since: null }, aiReview: true }))).toBe('decision');
+    expect(stateOf(change(1, { status: 'agent', stage: 'ai-review', current: { kind: 'ai-review', since: null }, aiReview: true }))).toBe('review');
     expect(stateOf(change(1, { status: 'done', stage: 'done' }))).toBeNull();
   });
   it('filters by state, text, owner and stage, alone and together', () => {

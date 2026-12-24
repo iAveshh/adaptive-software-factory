@@ -1,14 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { cell, dollars, sumSpends } from '../../evidence/spend.js';
+import { cell, costText, dollars, sumSpends, type Spend } from '../../evidence/spend.js';
 import type { ChangeView, ReviewText } from '../change.js';
 import type { Health, MergedChange } from '../health.js';
 import { ageText, changesText, extraRunsText } from '../text.js';
 import type { Row } from '../timeline.js';
 import { countUp, stopCount } from './motion.js';
-import { filterChanges, NO_FILTERS, spendItems, stateOf, type Filters, type Sort, type StateFilter } from './controls.js';
+import { filterChanges, NO_FILTERS, revealing, spendItems, stateOf, type Filters, type Sort, type StateFilter } from './controls.js';
 import { ChangeDetail, DecisionStrip, Empty, FlipList } from './screens.js';
-import { Money, moneyOf, SpendTab, type SpendView } from './spend.js';
-import { aiApproved, rowStatus, SevBadges, StageBar, StatusIcon, stagesOf, timerText } from './timeline.js';
+import { AgentBars, Money, moneyOf, SpendTab, type SpendView } from './spend.js';
+import { aiApproved, currentRow, rowStatus, SevBadges, StageBar, StatusIcon, stagesOf, timerText } from './timeline.js';
 
 export { barFill, rowStatus } from './timeline.js';
 
@@ -75,6 +75,8 @@ export function Kpi(p: {
   plain?: boolean;
   points: readonly (number | null)[];
   enough: boolean;
+  /** Makes the tile a button. */
+  onOpen?(): void;
 }) {
   const value = useRef<HTMLDivElement | null>(null);
   const prev = useRef<number | null>(null);
@@ -94,10 +96,10 @@ export function Kpi(p: {
     };
   }, []);
   const tone = p.plain || p.delta?.better !== true ? 'mut' : 'ok';
-  return (
-    <div class="kpi" data-tile={p.id}>
-      <div class="kpi-n">{p.label}</div>
-      <div class="kpi-v">
+  const body = (
+    <>
+      <span class="kpi-n">{p.label}</span>
+      <span class="kpi-v">
         <span ref={value} class="num" data-value="">
           {p.value}
         </span>
@@ -106,15 +108,24 @@ export function Kpi(p: {
             {p.delta.text}
           </span>
         ) : null}
-      </div>
-      {p.enough ? <Spark points={p.points} tone={tone === 'ok' ? 'ok' : 'run'} /> : <p class="kpi-none">not enough history yet</p>}
+      </span>
+      {p.enough ? <Spark points={p.points} tone={tone === 'ok' ? 'ok' : 'run'} /> : <span class="kpi-none">not enough history yet</span>}
+    </>
+  );
+  return p.onOpen ? (
+    <button type="button" class="kpi" data-tile={p.id} title="Open the Spend tab" onClick={p.onOpen}>
+      {body}
+    </button>
+  ) : (
+    <div class="kpi" data-tile={p.id}>
+      {body}
     </div>
   );
 }
 
 const rounds = (x: number) => x.toFixed(1);
 
-function Kpis(p: { h: Health; aiReview: boolean }) {
+function Kpis(p: { h: Health; aiReview: boolean; onSpend(): void }) {
   const { h } = p;
   const e = h.enoughHistory;
   const known = (x: number | null) => (e ? x : null);
@@ -136,7 +147,7 @@ function Kpis(p: { h: Health; aiReview: boolean }) {
         delta={e ? delta(waiting, h.prior.waitingShare, pts, true) : null} />
       <Kpi id="clean" label="merged without a failed run" value={clean === null ? '—' : pct(clean)} n={clean} fmt={pct} enough={e} points={h.trends.cleanShare}
         delta={e ? delta(clean, h.prior.cleanShare, pts, false) : null} />
-      <Kpi id="spend" label="spend at API prices" value={spent(h.costTotal)} n={h.costTotal} fmt={spent} enough={e} points={h.trends.spend} plain
+      <Kpi id="spend" label="spend at API prices" value={spent(h.costTotal)} n={h.costTotal} fmt={spent} enough={e} points={h.trends.spend} plain onOpen={p.onSpend}
         delta={{ text: `${h.costPerChange === null ? 'none reported' : `${h.costMissing === 0 ? spent(h.costPerChange) : `about ${usd(h.costPerChange)}`}/change`}${without}`, better: null }} />
       {p.aiReview ? (
         <Kpi id="rounds" label="AI review · avg rounds" value={h.avgReviewRounds == null ? '—' : rounds(h.avgReviewRounds)} n={h.avgReviewRounds ?? null} fmt={rounds}
@@ -151,22 +162,87 @@ function Waits(p: { h: Health }) {
   const { h } = p;
   if (!h.enoughHistory) return null;
   return (
-    <div class="waits">
+    <div class="sec" data-section="waits">
+      <h2 class="sub">
+        Waits and extra runs {h.approvalWaits.length > 0 ? <span class="hint">median wait at each approval</span> : null}
+      </h2>
       {h.approvalWaits.length === 0 ? null : (
-        <div data-approvals="">
-          <h2 class="sub">Median wait at each approval</h2>
-          <div class="merged">
-            {h.approvalWaits.map((w) => (
-              <span key={w.kind} class="w num" data-kind={w.kind}>
-                {w.kind} <b>{ageText(w.medianMs)}</b> · {changesText(w.changes)}
-              </span>
-            ))}
-          </div>
+        <div class="merged" data-approvals="">
+          {h.approvalWaits.map((w) => (
+            <span key={w.kind} class="w num" data-kind={w.kind}>
+              {w.kind} <b>{ageText(w.medianMs)}</b> · {changesText(w.changes)}
+            </span>
+          ))}
         </div>
       )}
       <p class="note" data-extra-runs="">
         Extra agent runs: {extraRunsText(h.extraRuns)}.
       </p>
+    </div>
+  );
+}
+
+const LEGEND_AI = 'teal = agent working or AI review · orange = waiting on a person or a decision · red = failed';
+const LEGEND = 'teal = agent working · orange = waiting on a person · red = failed';
+
+/** One column per stage with each open change as a chip where it sits now; a head filters the list, a chip opens. */
+function Lane(p: { list: readonly ChangeView[]; stage: Row | null; onStage(stage: Row): void; onPick(v: ChangeView): void }) {
+  const rows = stagesOf(p.list);
+  return (
+    <div class="sec" data-section="lane">
+      <h2 class="sub">Where everything is right now</h2>
+      <div class="lane" data-lane="" data-n={rows.length === 6 ? '6' : undefined}>
+        {rows.map((r) => {
+          const here = p.list.filter((v) => currentRow(v) === r);
+          return (
+            <div key={r} class="lane-col" data-col={r}>
+              <button type="button" class="lane-h" data-stage={r} aria-pressed={p.stage === r} onClick={() => p.onStage(r)}>
+                <span>{r}</span>
+                <b class="num">{here.length > 0 ? here.length : ''}</b>
+              </button>
+              <div class="toks">
+                {here.map((v) => (
+                  <button key={v.pr} type="button" class="tok num" data-tok={String(v.pr)} data-tone={rowStatus(v).tone} title={`#${v.pr} ${v.title} · ${rowStatus(v).text}`}
+                    onClick={() => p.onPick(v)}>
+                    #{v.pr}
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <p class="note" data-lane-legend="">
+        {rows.length === 6 ? LEGEND_AI : LEGEND}
+      </p>
+    </div>
+  );
+}
+
+/** What the open changes have used so far: a lower bound (`+`) when one of them gave no full figure. */
+function usedSoFar(list: readonly ChangeView[]): string {
+  const total = sumSpends(list.map((v) => v.spend ?? null))?.total.costUsd;
+  return total && !total.none ? `${cell(total, dollars)} so far` : 'spend not reported';
+}
+
+/** The merged changes' spend by agent over the figures' 14 days, with the way to the Spend tab. */
+function Agents(p: { spend: Spend | null | undefined; onSpend(): void }) {
+  return (
+    <div class="sec" data-section="agents" data-agents-14="">
+      <h2 class="sub">
+        Spend by agent <span class="hint">merged in the last 14 days</span>
+        <button type="button" class="link sub-r" data-action="spend" onClick={p.onSpend}>
+          By pull request →
+        </button>
+      </h2>
+      {p.spend && p.spend.rows.length > 0 ? (
+        <>
+          <AgentBars spend={p.spend} />
+          <p class="note">{costText(p.spend)}</p>
+        </>
+      ) : (
+        <p class="note">No figures by agent.</p>
+      )}
     </div>
   );
 }
@@ -222,33 +298,49 @@ export function Rows(p: RowsProps) {
   );
 }
 
-/** Changes merged in the last 7 days, each with its ticket-to-merge time. */
-export function Recent(p: { recent: Health['recent'] }) {
+/** Changes merged in the last 7 days, each with its ticket-to-merge time and, once the merged changes are there, its dollars. */
+function Recent(p: { recent: Health['recent']; merged: readonly MergedChange[] | null }) {
   return (
-    <div class="recent" data-recent="">
-      <h2 class="sub">Recently merged · last 7 days</h2>
+    <div class="sec" data-section="recent" data-recent="">
+      <h2 class="sub">
+        Recently merged <span class="hint">last 7 days · ticket to merge</span>
+      </h2>
       {p.recent.length === 0 ? (
         <p class="note">Nothing merged in the last 7 days.</p>
       ) : (
-        <div class="merged">
-          {p.recent.map((r) => (
-            <span key={r.pr} class="m num" data-pr={String(r.pr)} title={r.title}>
-              #{r.pr} · {ageText(r.leadMs)}
-            </span>
-          ))}
-        </div>
+        <ul class="done">
+          {p.recent.map((r) => {
+            const m = p.merged?.find((x) => x.pr === r.pr);
+            return (
+              <li key={r.pr} data-pr={String(r.pr)}>
+                <span class="id num">#{r.pr}</span>
+                <span class="title" title={r.title}>
+                  {r.title}
+                </span>
+                <span class="num tone-mut">{ageText(r.leadMs)}</span>
+                <span class="num done-usd" {...(m ? { 'data-money': '' } : {})}>
+                  {m ? moneyOf(m.spend, m.costUsd).usd : ''}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
       )}
     </div>
   );
 }
 
-const TABS = [['changes', 'Changes'], ['spend', 'Spend'], ['trends', 'Trends']] as const;
+const TABS = [['overview', 'Overview'], ['spend', 'Spend']] as const;
 type Tab = (typeof TABS)[number][0];
 const SORTS: readonly (readonly [Sort, string])[] = [['people', 'Needs people first'], ['spend', 'Highest spend'], ['longest', 'Longest in this state'], ['newest', 'Newest']];
-const COUNTS: readonly (readonly [StateFilter, string])[] = [['waiting', 'waiting on people'], ['working', 'agents working'], ['failed', 'failed']];
+/** The header counts of the original board; the last value marks those only the AI reviewer has. */
+const COUNTS: readonly (readonly [StateFilter, string, boolean])[] = [
+  ['waiting', 'waiting on people', false], ['decision', 'waiting on a decision', true], ['working', 'agents working', false],
+  ['review', 'in AI review', true], ['failed', 'failed', false],
+];
 
-/** The search box and the person, stage and sort pickers of the Changes tab. */
-function Controls(p: { filters: Filters; owners: readonly string[]; stages: readonly Row[]; onChange(change: Partial<Filters>): void }) {
+/** The search box and the person and sort pickers of the list. */
+function Controls(p: { filters: Filters; owners: readonly string[]; onChange(change: Partial<Filters>): void }) {
   const f = p.filters;
   const value = (e: Event): string => (e.currentTarget as HTMLInputElement | HTMLSelectElement).value;
   return (
@@ -259,14 +351,6 @@ function Controls(p: { filters: Filters; owners: readonly string[]; stages: read
         {p.owners.map((o) => (
           <option key={o} value={o}>
             {o}
-          </option>
-        ))}
-      </select>
-      <select data-control="stage" aria-label="Stage" value={f.stage ?? ''} onChange={(e) => p.onChange({ stage: (value(e) || null) as Row | null })}>
-        <option value="">All stages</option>
-        {p.stages.map((r) => (
-          <option key={r} value={r}>
-            {r}
           </option>
         ))}
       </select>
@@ -302,14 +386,19 @@ export interface BoardProps {
 }
 
 /**
- * The repository and theme switch, four counts that filter (or open the spend), and three tabs: the open changes, their
- * spend with the merged ones, and the 14-day figures. What is picked here is local, so a poll keeps it.
+ * The repository and theme switch, then two tabs. The overview holds, in order: counts that filter the list, the
+ * decisions that wait, the 14-day figures, the stage lane, the open changes, spend by agent, the waits and what was
+ * merged. The Spend tab adds spend up over open and merged changes. What is picked here is local, so a poll keeps it.
  */
 export function Board(p: BoardProps) {
-  const [tab, setTab] = useState<Tab>('changes');
+  const [tab, setTab] = useState<Tab>('overview');
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   const [spendView, setSpendView] = useState<SpendView>({ scope: 'all', days: 14, agent: null, open: null });
   const h = p.health;
+  const nav = useRef<HTMLElement | null>(null);
+  /** The row a lane chip asked for, until it is on screen. */
+  const wanted = useRef<number | null>(null);
+  const lists = useRef<HTMLDivElement | null>(null);
 
   const owners = [...new Set(p.list.flatMap((v) => (v.owner === null ? [] : [v.owner])))].sort();
   const stages = stagesOf(p.list);
@@ -320,12 +409,20 @@ export function Board(p: BoardProps) {
   useLayoutEffect(() => {
     if (owner !== filters.owner || stage !== filters.stage) setFilters({ ...filters, owner, stage });
   }, [owner, stage]);
+  useLayoutEffect(() => {
+    const row = wanted.current === null ? null : lists.current?.querySelector<HTMLElement>(`li[data-pr="${wanted.current}"]:not([data-ghost])`);
+    if (!row) return;
+    wanted.current = null;
+    row.scrollIntoView?.({ block: 'nearest' });
+    row.querySelector<HTMLElement>('.row')?.focus({ preventScroll: true });
+  });
 
   const head = (
     <header class="hd" data-board-head="">
       <b class="hd-t" title={p.repo ?? 'Zforge'}>
         {p.repo ?? 'Zforge'}
       </b>
+      <span class="tone-mut">last 14 days</span>
       <button type="button" class="link hd-r" data-action="theme" onClick={p.onTheme}>
         {p.theme === 'dark' ? 'Light' : 'Dark'}
       </button>
@@ -344,6 +441,11 @@ export function Board(p: BoardProps) {
     setTab(t);
     if (t === 'spend' && p.merged === null) p.onNeedMerged();
   };
+  /** From further down the overview: the Spend tab starts at the tabs. */
+  const toSpend = () => {
+    openTab('spend');
+    nav.current?.scrollIntoView?.({ block: 'nearest' });
+  };
   const onKey = (e: KeyboardEvent) => {
     const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
     if (step === 0) return;
@@ -353,37 +455,20 @@ export function Board(p: BoardProps) {
     (e.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-tab="${next}"]`)?.focus();
   };
 
+  const ai = p.list.some((v) => v.aiReview === true);
   const states = p.list.map(stateOf);
-  const items14 = spendItems(p.list, p.merged ?? [], { scope: 'all', days: 14, now: p.now });
-  const total14 = sumSpends(items14.map((i) => i.spend))?.total.costUsd;
-  const spent14 = p.merged === null ? '…' : total14 && !total14.none ? cell(total14, dollars) : items14.length === 0 ? '—' : 'unknown';
-
   const all = filterChanges(p.list, NO_FILTERS);
   const shown = filterChanges(p.list, picked);
+  const pick = (v: ChangeView) => {
+    wanted.current = v.pr;
+    // A new object even with nothing to clear, so the effect runs when the row is already open.
+    setFilters(revealing(v, picked));
+    if (p.open !== v.pr) p.onToggle(v.pr);
+  };
   return (
     <>
       {head}
-      <div class="counts">
-        {COUNTS.map(([state, label]) => {
-          const n = states.filter((s) => s === state).length;
-          return (
-            <button key={state} type="button" data-count={state} data-zero={n === 0 ? '' : undefined}
-              aria-pressed={tab === 'changes' && filters.state === state}
-              onClick={() => {
-                setFilters({ ...picked, state: tab === 'changes' && filters.state === state ? null : state });
-                openTab('changes');
-              }}>
-              <b class="num">{n}</b>
-              <span>{label}</span>
-            </button>
-          );
-        })}
-        <button type="button" data-count="spend" aria-pressed={tab === 'spend'} onClick={() => openTab('spend')}>
-          <b class="num">{spent14}</b>
-          <span>spend, 14 days</span>
-        </button>
-      </div>
-      <nav class="tabs" role="tablist" onKeyDown={onKey}>
+      <nav ref={nav} class="tabs" role="tablist" onKeyDown={onKey}>
         {TABS.map(([t, label]) => (
           <button key={t} type="button" role="tab" data-tab={t} aria-selected={tab === t} tabIndex={tab === t ? 0 : -1} onClick={() => openTab(t)}>
             {label}
@@ -391,24 +476,58 @@ export function Board(p: BoardProps) {
         ))}
       </nav>
       <section class="screen board" role="tabpanel" key={tab}>
-        {tab === 'changes' ? (
+        {tab === 'overview' ? (
           <>
-            <DecisionStrip list={all} reviewText={p.reviewText} />
-            <Controls filters={picked} owners={owners} stages={stages} onChange={(c) => setFilters({ ...picked, ...c })} />
-            {/* The list stays mounted when empty, so the last row can still fade out. */}
-            <Rows list={shown} open={p.open} lines={p.lines} reviewText={p.reviewText} medianMs={h?.medianStageMs ?? null} now={p.now} onToggle={p.onToggle} />
-            {p.list.length === 0 ? <p class="note">Nothing is in flight.</p> : null}
-            {p.list.length > 0 && shown.length === 0 ? (
-              <p class="note">
-                Nothing matches.{' '}
-                <button type="button" class="link" data-action="clear" onClick={() => setFilters({ ...NO_FILTERS, sort: filters.sort })}>
-                  Clear filters
-                </button>
-              </p>
-            ) : null}
-            <p class="note">Dollars are Claude Code's estimate at API prices. On a Claude licence they are not a bill.</p>
+            <div class="sec counts" data-section="counts">
+              {COUNTS.filter(([, , aiOnly]) => ai || !aiOnly).map(([state, label]) => {
+                const n = states.filter((s) => s === state).length;
+                return (
+                  <button key={state} type="button" data-count={state} data-zero={n === 0 ? '' : undefined} aria-pressed={filters.state === state}
+                    onClick={() => setFilters({ ...picked, state: filters.state === state ? null : state })}>
+                    <b class="num">{n}</b>
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <DecisionStrip list={all} reviewText={p.reviewText} now={p.now} />
+            <div class="sec" data-section="figures">
+              <h2 class="sub">
+                The last 14 days <span class="hint">against the 14 days before</span>
+              </h2>
+              {h === null ? <p class="note">Loading the 14-day figures…</p> : <Kpis h={h} aiReview={ai} onSpend={toSpend} />}
+            </div>
+            <Lane list={all} stage={stage} onStage={(r) => setFilters({ ...picked, stage: stage === r ? null : r })} onPick={pick} />
+            <div ref={lists} class="sec" data-section="flight">
+              <h2 class="sub">
+                In flight <span class="num tone-mut">{p.list.length}</span>
+                {p.list.length > 0 ? (
+                  <span class="num sub-r hint" data-flight-total="">
+                    {usedSoFar(p.list)}
+                  </span>
+                ) : null}
+              </h2>
+              <Controls filters={picked} owners={owners} onChange={(c) => setFilters({ ...picked, ...c })} />
+              {/* The list stays mounted when empty, so the last row can still fade out. */}
+              <Rows list={shown} open={p.open} lines={p.lines} reviewText={p.reviewText} medianMs={h?.medianStageMs ?? null} now={p.now} onToggle={p.onToggle} />
+              {p.list.length === 0 ? <p class="note">Nothing is in flight.</p> : null}
+              {p.list.length > 0 && shown.length === 0 ? (
+                <p class="note">
+                  Nothing matches.{' '}
+                  <button type="button" class="link" data-action="clear" onClick={() => setFilters({ ...NO_FILTERS, sort: filters.sort })}>
+                    Clear filters
+                  </button>
+                </p>
+              ) : null}
+            </div>
+            {h === null ? null : <Agents spend={h.spend} onSpend={toSpend} />}
+            {h === null ? null : <Waits h={h} />}
+            {h === null ? null : <Recent recent={h.recent} merged={p.merged} />}
+            <p class="sec note" data-section="dollars">
+              Dollars are Claude Code's estimate at API prices. On a Claude licence they are not a bill.
+            </p>
           </>
-        ) : tab === 'spend' ? (
+        ) : (
           <SpendTab
             items={spendItems(p.list, p.merged ?? [], { scope: spendView.scope, days: spendView.days, now: p.now })}
             loading={p.merged === null && spendView.scope !== 'open'}
@@ -416,14 +535,6 @@ export function Board(p: BoardProps) {
             now={p.now}
             onView={(c) => setSpendView((v) => ({ ...v, ...c }))}
           />
-        ) : h === null ? (
-          <p class="note">Loading the 14-day figures…</p>
-        ) : (
-          <>
-            <Kpis h={h} aiReview={p.list.some((v) => v.aiReview === true)} />
-            <Waits h={h} />
-            <Recent recent={h.recent} />
-          </>
         )}
       </section>
     </>

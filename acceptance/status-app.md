@@ -50,12 +50,15 @@ Built 2026-12-24 (spec `docs/superpowers/specs/2026-12-24-status-card-spend-desi
 
 | Check | Result |
 |---|---|
-| Board shows the four counts and the three tabs | |
-| A count filters the list, and a second click clears it | |
-| Search, person, stage and sort work | |
+| Overview shows counts, decisions, figures, stage columns, open changes, spend by agent, waits and recently merged | |
+| A count or a stage column filters the list, and a second click clears it | |
+| A change pressed in a stage column opens in the list and scrolls into view | |
+| A decision call-out shows the question and the wait, and Reply opens GitHub | |
+| Search, person and sort work | |
 | A row shows dollars and tokens, and opens to spend by agent | |
 | Spend tab: total, scope, period, an agent, a merged change opened | |
-| Merged changes and the spend count arrive within a few seconds | |
+| Merged changes arrive within a few seconds (Spend tab, dollars in recently merged) | |
+| The spend figure and "By pull request" open the Spend tab | |
 | Figures match the pull request's spend table | |
 | Theme switch works, and is kept after the card is opened again | |
 | Tab, filters and open row stay when the data refreshes | |

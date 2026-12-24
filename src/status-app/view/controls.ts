@@ -5,12 +5,13 @@ import type { MergedChange } from '../health.js';
 import type { Row } from '../timeline.js';
 import { currentRow, rowStatus, type Tone } from './timeline.js';
 
-export type StateFilter = 'waiting' | 'working' | 'failed';
+/** One per tone a count shows: y, o, b, p, r. */
+export type StateFilter = 'waiting' | 'decision' | 'working' | 'review' | 'failed';
 export type Sort = 'people' | 'spend' | 'longest' | 'newest';
 export interface Filters { state: StateFilter | null; text: string; owner: string | null; stage: Row | null; sort: Sort }
 export const NO_FILTERS: Filters = { state: null, text: '', owner: null, stage: null, sort: 'people' };
 
-const STATE_OF: Record<Tone, StateFilter | null> = { o: 'waiting', y: 'waiting', b: 'working', p: 'working', r: 'failed', g: null, m: null };
+const STATE_OF: Record<Tone, StateFilter | null> = { o: 'decision', y: 'waiting', b: 'working', p: 'review', r: 'failed', g: null, m: null };
 export const stateOf = (v: ChangeView): StateFilter | null => STATE_OF[rowStatus(v).tone];
 
 /** The known dollars: the spend's total, else the cost figure; null when there is none. */
@@ -47,6 +48,18 @@ export function filterChanges(list: readonly ChangeView[], f: Filters): ChangeVi
         (text === '' || `#${v.pr} ${v.title} ${v.id}`.toLowerCase().includes(text)),
     )
     .sort(ORDER[f.sort]);
+}
+
+/** `f` without the filters that would hide `v`; the rest stay as they are. */
+export function revealing(v: ChangeView, f: Filters): Filters {
+  const hides = (one: Partial<Filters>): boolean => filterChanges([v], { ...NO_FILTERS, ...one }).length === 0;
+  return {
+    ...f,
+    state: hides({ state: f.state }) ? null : f.state,
+    text: hides({ text: f.text }) ? '' : f.text,
+    owner: hides({ owner: f.owner }) ? null : f.owner,
+    stage: hides({ stage: f.stage }) ? null : f.stage,
+  };
 }
 
 /** A pull request in the Spend tab: open (`open` set) or merged (`mergedAt` set). */

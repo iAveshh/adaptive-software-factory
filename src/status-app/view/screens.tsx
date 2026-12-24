@@ -4,7 +4,7 @@ import { cell, costText, dollars, shortCount, type Spend, type SpendRow, runsCel
 import type { ChangeView, ReviewComment, ReviewText } from '../change.js';
 import type { Row } from '../timeline.js';
 import { ageText } from '../text.js';
-import { roundsText, ROW_OF_STAGE, rowsOf, SevBadges, Timeline } from './timeline.js';
+import { clock, elapsed, roundsText, ROW_OF_STAGE, rowsOf, SevBadges, Timeline } from './timeline.js';
 import { AgentBars } from './spend.js';
 import { captureGhosts, captureRects, crossFade, fillSegment, flip, pulse } from './motion.js';
 
@@ -483,30 +483,55 @@ export function ReviewPanel(p: { v: ChangeView; text: ReviewText | undefined }) 
   );
 }
 
-/** The board's strip of changes with a decision waiting on a person: one line each, with a reply button. */
-export function DecisionStrip(p: { list: readonly ChangeView[]; reviewText: ReadonlyMap<number, ReviewText> }) {
+/** Decisions shown before "Show all". */
+const FIRST_DECISIONS = 3;
+
+/**
+ * One call-out for each decision that waits on a person: the question, the change, who is asked, how long it has
+ * waited, and a reply button. More than three: the rest wait behind "Show all".
+ */
+export function DecisionStrip(p: { list: readonly ChangeView[]; reviewText: ReadonlyMap<number, ReviewText>; now: number }) {
   const { go, refused } = useGo();
-  const waiting = p.list.filter((v) => v.aiReview === true && (v.review?.counts.decision ?? 0) > 0);
-  if (waiting.length === 0) return null;
+  const [all, setAll] = useState(false);
+  const calls = p.list
+    .filter((v) => v.aiReview === true && (v.review?.counts.decision ?? 0) > 0)
+    .flatMap((v) => {
+      const items = v.review?.items.filter((i) => i.severity === 'decision' && i.state === 'waiting') ?? [];
+      return (items.length > 0 ? items : [undefined]).map((item) => ({ v, item }));
+    });
+  if (calls.length === 0) return null;
   return (
-    <div class="attn" data-decisions="">
-      {waiting.map((v) => {
-        const item = v.review?.items.find((i) => i.severity === 'decision' && i.state === 'waiting');
+    <div class="sec calls" data-section="decisions" data-decisions="">
+      {(all ? calls : calls.slice(0, FIRST_DECISIONS)).map(({ v, item }) => {
         const title = item === undefined ? undefined : p.reviewText.get(v.pr)?.findings[item.key]?.title;
+        const waited = v.current.kind === 'waiting-decision' ? elapsed(v.current.since, p.now) : null;
         return (
-          <p key={v.pr} class="attn-l" data-decision={String(v.pr)}>
-            <span class="attn-d">◆</span> <b>Decision needed</b> on <span class="num">#{v.pr}</span>
-            {title !== undefined && title !== '' ? <span class="attn-t"> · {title}</span> : null}
-            {v.owner !== null ? <span class="tone-mut"> · asked of @{v.owner}</span> : null}
-            <span class="tone-mut"> · answer with /decide</span>
-            {item?.url !== undefined ? (
-              <button type="button" class="btn pri" data-action="reply" onClick={go(item.url)}>
-                Reply on GitHub ↗
-              </button>
-            ) : null}
-          </p>
+          <div key={`${v.pr} ${item?.key ?? ''}`} class="attn" data-decision={String(v.pr)}>
+            <p class="attn-h">
+              <span class="attn-d">◆ Decision needed</span>
+              {waited === null ? null : <span class="attn-w num">waiting {clock(waited)}</span>}
+            </p>
+            {title !== undefined && title !== '' ? <p class="attn-t">{title}</p> : null}
+            <p class="attn-m">
+              <span class="num">#{v.pr}</span> {v.title}
+              {v.owner !== null ? <> · asked of @{v.owner}</> : null}
+            </p>
+            <p class="attn-a">
+              {item?.url !== undefined ? (
+                <button type="button" class="btn pri" data-action="reply" onClick={go(item.url)}>
+                  Reply on GitHub ↗
+                </button>
+              ) : null}
+              <span class="attn-m">answer with /decide</span>
+            </p>
+          </div>
         );
       })}
+      {calls.length > FIRST_DECISIONS ? (
+        <button type="button" class="link" data-action="all-decisions" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? 'Show fewer' : `Show all ${calls.length}`}
+        </button>
+      ) : null}
       <Fallback url={refused} />
     </div>
   );

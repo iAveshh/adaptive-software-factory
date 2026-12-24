@@ -17,11 +17,6 @@ let unmount: (() => void) | null = null;
 const q = (sel: string) => [...root.querySelectorAll<HTMLElement>(sel)];
 const flush = () => vi.advanceTimersByTimeAsync(0);
 const nextPoll = () => vi.advanceTimersByTimeAsync(5000);
-const trends = async () => {
-  q('[data-tab="trends"]')[0]!.click();
-  await flush();
-};
-
 async function start(initial: Initial, polls: PollResult[] = []) {
   unmount?.();
   const bridge = fakeBridge(initial, polls);
@@ -122,7 +117,6 @@ describe('motion', () => {
 
   it('figures count up from the old value to the new one over 600 ms', async () => {
     await start(board(), [quiet({ health: health({ merged: 21 }) })]);
-    await trends();
     const merged = () => q('[data-tile="merged"] [data-value]')[0]?.textContent;
     expect(merged()).toBe('11');
     await nextPoll();
@@ -141,7 +135,6 @@ describe('motion', () => {
     const bridge = fakeBridge(board(), [quiet({ health: health({ waitingShare: 0.9 }) }), quiet({ health: health({ waitingShare: null }) })]);
     unmount = mount(root, bridge, { pollMs: 300 });
     await flush();
-    await trends();
     const waiting = () => q('[data-tile="waiting"] [data-value]')[0]?.textContent;
     await vi.advanceTimersByTimeAsync(300); // first poll: 62% → 90% starts counting
     await vi.advanceTimersByTimeAsync(100);
@@ -154,7 +147,6 @@ describe('motion', () => {
 
   it('a count stops when its tile unmounts', async () => {
     await start(board(), [quiet({ health: health({ merged: 21 }) })]);
-    await trends();
     await nextPoll();
     await vi.advanceTimersByTimeAsync(100);
     const el = q('[data-tile="merged"] [data-value]')[0]!;
@@ -172,7 +164,6 @@ describe('motion', () => {
     const bridge = fakeBridge(board(), [quiet({ health: health({ merged: 21 }) }), quiet({ health: health({ merged: 31 }) })]);
     unmount = mount(root, bridge, { pollMs: 100 });
     await flush();
-    await trends();
     const merged = () => Number(q('[data-tile="merged"] [data-value]')[0]?.textContent);
     await vi.advanceTimersByTimeAsync(100); // 11 → 21 starts
     await vi.advanceTimersByTimeAsync(90);
@@ -264,7 +255,6 @@ describe('motion', () => {
     await nextPoll();
     // Everything lands at once: final figures, no ghosts.
     expect(q('[data-ghost]')).toHaveLength(0);
-    await trends();
     expect(q('[data-tile="merged"] [data-value]')[0]?.textContent).toBe('21');
     expect(q('[data-ghost]')).toHaveLength(0);
     await start(changeScreen(verifying), [quiet({ changed: [change(16, { stage: 'verify', status: 'failed', waitingSince: null })] })]);
