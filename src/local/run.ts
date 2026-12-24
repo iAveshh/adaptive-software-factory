@@ -1260,7 +1260,9 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         const committed = (await hw(['rev-parse', 'HEAD'])).trim() !== (await hw(['rev-parse', `${start}^{commit}`])).trim();
         const work = committed || stateBefore === null || await workState().then((s) => s !== stateBefore, () => true);
         keepWorktree = o.keep || work;
-        const clear = !keepWorktree ? '' : ` First remove the kept worktree (git worktree remove --force ${path})${committed ? ` and your local branch (git branch -D ${branch})` : ''}.${work ? ' The worktree holds work that was not pushed: copy what you want to keep first.' : ''}`;
+        // Copy first: the commands that follow delete the work. The path is quoted: it may hold a space.
+        const copy = work ? ' The worktree holds work that was not pushed: copy what you want to keep first. Then' : ' First';
+        const clear = !keepWorktree ? '' : `${copy} remove the kept worktree (git worktree remove --force "${path}")${committed ? ` and your local branch (git branch -D ${branch})` : ''}.`;
         throw new Stop(`the ${stage} run stopped: ${limitLine({ limit, licence: run.billing === 'licence' })}. Nothing was pushed. Run the same command again after the reset.${clear}`);
       }
       const raw = adapter.runFailure?.(result.stdout) ?? null;

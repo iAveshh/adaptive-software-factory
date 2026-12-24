@@ -1641,7 +1641,8 @@ ci_rounds() {
   # A round that ran on this very code and left it unchanged is not repeated by the next event. Its proof is the builder's
   # evidence commit after the claim (the first "ai-fix" one; later ones belong to later runs) with the same code. A claim
   # without one never got its builder run or its evidence, also when other commits came after it: that round is retried.
-  # With another claim between them, that evidence is the later claim's, which is judged by its own pass.
+  # With another claim between them, that evidence is the later claim's, which is judged by its own pass. With the claim
+  # of a /zforge fix between them (its trusted Command-Handled line), it is that command's run, not this claim's.
   local hit
   if [[ "$TIP_CODE" =~ ^[0-9a-f]{64}$ ]]; then
     while IFS= read -r hit; do
@@ -1649,7 +1650,7 @@ ci_rounds() {
       [[ " $freed " != *" $hit "* ]] || continue
       c=""
       IFS= read -r c < <(fgit log --topo-order --reverse --format=%H --grep="^zforge: evidence for $ID (ai-fix)\\$" "$hit..refs/remotes/tip" --not "$BASE_SHA" 2> /dev/null || true) || true
-      [ -n "$c" ] && [ -z "$(fgit log -E --format=%H --grep='^Zforge-Ci-Fix: [0-9a-f]{64}$' "$hit..$c" --not "$BASE_SHA" 2> /dev/null || true)" ] || continue
+      [ -n "$c" ] && [ -z "$(fgit log -E --format=%H --grep='^Zforge-Ci-Fix: [0-9a-f]{64}$' --grep='^Zforge-Command-Handled: fix [1-9][0-9]*$' "$hit..$c" --not "$BASE_SHA" 2> /dev/null || true)" ] || continue
       if [ "$(code_sig "$c")" = "$TIP_CODE" ]; then CI_ROUNDS=2; break; fi
     done < <(fgit log --format=%H --grep="^Zforge-Ci-Fix: $TIP_CODE\\$" refs/remotes/tip --not "$BASE_SHA" 2> /dev/null || true)
   fi
@@ -2815,7 +2816,7 @@ ${rv === null ? '' : `  if [ -n "$REVIEW_SUM" ] && [ "$( { sha256sum < "$EV/ai-r
   if [ "$stage" = verify ] && [ "\${PERSIST_VCODE:-none}" = none ]; then
     # Only a reason that is the stop itself goes to the log after a usage limit; every other one is a comment.
     tell=comment
-    ${format ? `if [ -n "$FMT_COMMITTED" ]; then why="zforge's format step committed formatting changes after the verify run reviewed the code, so that review does not cover them; verify runs again on the formatted code"
+    ${format ? `if [ -n "$FMT_COMMITTED" ] && [ "$bad" -eq 0 ]; then why="zforge's format step committed formatting changes after the verify run reviewed the code, so that review does not cover them; verify runs again on the formatted code"
     el` : ''}if [ -n "\${DEPS_STALE:-}" ]; then why="$DEFAULT_BRANCH was merged in this job and stack.installCommand failed afterwards, so the tests ran on the dependencies of the earlier code"
     elif [ -n "\${PERSIST_FORGED:-}" ]; then why="$FORGED_WHY"
     elif [ -n "\${LINKS_BAD:-}" ]; then why="the tree has a symlink that resolves into zforge-evidence/, or a symlink inside it ($LINKS_BAD); remove it (code must not reach the evidence folder) and push again"

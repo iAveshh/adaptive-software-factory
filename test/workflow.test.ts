@@ -1497,11 +1497,13 @@ describe('AI review in the workflow', () => {
     // the trusted copy): with the prelude's sha256 masked, these renders are byte for byte main's (checked for these six configs).
     // PATH check (empty entries, hops through writable places under /run): with the prelude's sha256 masked, the six renders are
     // byte for byte those of the commit before.
+    // Re-pinned 2026-12-24 (ci_rounds leaves out the evidence of a later /zforge fix): with the prelude's sha256 masked, all six
+    // renders are byte for byte those of the commit before.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'e4ef5aa2d8542ac2c203fdfc64cad05b799c17f34da818045a10bc28bef03058'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '7d3b766a6c4f4d02e5a9d9d78525270cfd7b444160357b201788fa440bddfbdc'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'eff5a9462867a95e74d3c25d54f46c11245afb2a35a7a24ab9cb31792e66bbdb'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'fec09e12bbf62b4279757ef2e830b15c9f9d91a715de8bb754f03793474f1822'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '00e79ea1ca06fc205a07bcc6a069a08d7ea4e2630781160d5123ffed9e2de73d'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'b38b062024263636ed48dbd9a488f3cb436b430c4fd11d1b7f18ae2b97beedf1'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1621,11 +1623,13 @@ describe('AI review in the workflow', () => {
     // the trusted copy): with the prelude's sha256 masked, these renders are byte for byte main's (checked for these six configs).
     // PATH check (empty entries, hops through writable places under /run): with the prelude's sha256 masked, the six renders are
     // byte for byte those of the commit before.
+    // Re-pinned 2026-12-24 (ci_rounds leaves out the evidence of a later /zforge fix): with the prelude's sha256 masked, all six
+    // renders are byte for byte those of the commit before.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'ce8fc95328bede7e27b220372f71a4e5cef72a5ecc76729b80fcf05655ec85bf'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'c7f2640b6924130d947f43705713d094a935413ffcebaf3b7893a19125313025'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '5697fc551eda1ec9fc1a7e9347ce2b3f7a5e5317c4ce31d10d61699072bf1ca4'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'c022bead0a7594047a764169d2f68e7763e6433533ec4b233b168697800f113c'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'ce14de175470afc780431b075c05cbbf937ccde2c0b5e7d7fce9d35f3fe02b2d'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'f125081c775d3175e621cf3423b239828366bbd59722507ac029c63c01791845'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);

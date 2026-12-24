@@ -251,6 +251,8 @@ if (a[0] === 'api' && a.some((x) => x.includes('.head.repo.full_name'))) { proce
 if (a[0] === 'api' && /^repos\\/o\\/r\\/pulls\\/\\d+$/.test(a[1])) out({ user: { login: S.prCreatedBy === 'workflow' ? 'github-actions[bot]' : 'alice' } });
 if (a[0] === 'api' && /^repos\\/o\\/r\\/pulls\\?head=/.test(a[1])) out([[]]);
 // Item 5 (batch C): the ticket's relations by GraphQL: no parent, no sub-issues, no blockers unless S.relations says so.
+// /zforge fix reads the unresolved review threads: none.
+if (a[0] === 'api' && a[1] === 'graphql' && k.includes('reviewThreads(')) out([{ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } } } } }]);
 if (a[0] === 'api' && a[1] === 'graphql' && k.includes('parent { number title body')) out({ data: { repository: { issue: { parent: (S.relations || {}).parent ?? null } } } });
 if (a[0] === 'api' && a[1] === 'graphql' && k.includes('blockedBy(first: 50)')) out({ data: { repository: { issue: { subIssues: { nodes: [] }, blockedBy: { nodes: (S.relations || {}).blockers ?? [] }, parent: null } } } });
 // The deploy environment's protection rules; envRules null: the API call fails.
