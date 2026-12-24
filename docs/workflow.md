@@ -255,7 +255,7 @@ In both modes `deploy-gate` also refuses when the environment the job was render
 
 - Spec approval: label `zforge:spec-approved`, applied by a human. Also stale when the ticket changed after its snapshot ("Ticket snapshot and requester").
 - Plan approval: label `zforge:plan-approved`, applied by a human.
-- With `approvals.reviewersOnly: true` in `zforge.yaml` (default `false`), a spec or plan label counts only from a login listed in `reviewers`; another label gets one comment (`<!-- zforge:approval-not-counted ... -->`). The deploy label is not limited.
+- With `approvals.reviewersOnly: true` in `zforge.yaml` (default `false`), a spec or plan label counts only from a login listed in `reviewers`; another label gets one comment (`<!-- zforge:approval-not-counted ... -->`). The deploy label is not limited. Turning it on, or taking somebody off `reviewers`, also applies to open changes: a reviewer removes and adds both labels again.
 - High-tier review: an APPROVED pull request review by a login listed in `reviewers` (non-bot; a later changes-requested or dismissal overrides it), then `/zforge` to resume. `validate-config` fails when the high tier is configured and `reviewers` is empty.
 - Deploy: with `deploy.approval: environment` (default) the required-reviewer approval on the protected GitHub environment; with `label` a person adds `zforge:deploy-approved` to the pull request (see "Deploy approval").
 

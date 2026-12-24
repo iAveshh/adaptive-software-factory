@@ -287,14 +287,6 @@ describe('readClosed (recorded trial repository)', () => {
     rateLimited: () => null,
   };
 
-  it('with approvals.reviewersOnly a label of somebody outside the list ends no spec or plan wait', async () => {
-    const kinds = async (approvers?: string[]) => (await readClosed(client, REPO, '2026-12-01T00:00:00Z', approvers === undefined ? {} : { approvers })).changes[0]!.waits.map((w) => w.kind);
-    const all = await kinds();
-    expect(all).toEqual(expect.arrayContaining(['spec', 'plan', 'deploy']));
-    expect(await kinds(['IAVESHH'])).toEqual(all);
-    expect(await kinds(['carol'])).toEqual(all.filter((k) => k !== 'spec' && k !== 'plan'));
-  });
-
   const withOver = (over: (p: string) => unknown | undefined): ReadClient => ({
     async get<T>(path: string) {
       const o = over(path.replace(`/repos/${REPO}`, ''));

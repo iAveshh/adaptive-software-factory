@@ -277,7 +277,7 @@ export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSum
   const approvers = specPlanApprovers(cfg);
   let stage: ChangeView['stage'] = nextStage(
     gates,
-    // As zforge: with approvals.reviewersOnly only a reviewer's label approves a spec or plan.
+    // With approvals.reviewersOnly only a listed login's label shows as an approval. Unlike zforge, write access is not checked here.
     limitApprovals(approvalsFromEvents(labelEvents), approvers),
     [],
     facts,

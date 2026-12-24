@@ -73,6 +73,8 @@ zforge does not require that a second person approves a spec or plan. Whoever wr
 
 The "verified" record is a line in a commit message. Someone with push access, or code holding a job token, can forge it. Another change's job holds such a token and runs agent code. For low and medium risk, only the environment reviewers stand against this. High risk also needs a review of that exact code.
 
+`approvals.reviewersOnly` limits whose label counts; it does not protect an approved spec or plan from someone who can push to the branch, and it does not limit who merges.
+
 ### Credentials
 
 - A personal subscription token stored as a secret pays for every run, whoever opened the ticket. For a team, use an API key.

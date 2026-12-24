@@ -6,7 +6,7 @@
  * per document, code or ticket; the CI agent posts as the same bot and could pre-post a marker: that silences a notice
  * only, never a gate (docs/workflow.md, limits).
  */
-import { approvalsFromEvents, authorisedApprovals, isBotLogin, type IssueComment, type LabelEvent } from './client.js';
+import { APPROVER_ROLES, approvalsFromEvents, isBotLogin, limitApprovals, type IssueComment, type LabelEvent } from './client.js';
 import { approverWords, capital } from '../config/schema.js';
 import { DOCS } from '../docs-url.js';
 import { LOGIN_RE, PEOPLE_MAX } from './ticket.js';
@@ -101,7 +101,8 @@ export interface NotCounted { actor: string; at?: string }
 
 /**
  * With approvals.reviewersOnly: the `gate` label that is on and does not count (the adder is not listed, is a bot or has
- * no write access; the same check as the stage's), or undefined. A label that is not later than `since`, the spec's or
+ * no write access), or undefined. Also undefined when the role of a listed person could not be looked up: the stage does
+ * not count the label then either, but no cause is known to tell. A label that is not later than `since`, the spec's or
  * plan's time, is not about this document (an unreadable time keeps every label, as the stage machine does).
  */
 export async function notCountedApproval(
@@ -111,7 +112,10 @@ export async function notCountedApproval(
   if (a === undefined) return undefined;
   const from = Date.parse(since ?? '');
   if (!Number.isNaN(from) && !(a.at !== undefined && Date.parse(a.at) > from)) return undefined;
-  if ((await authorisedApprovals([a], permission, [], approvers)).length > 0) return undefined;
+  if (limitApprovals([a], approvers).length > 0 && !isBotLogin(a.actor)) {
+    const role = await permission(a.actor).catch(() => null);
+    if (role === null || APPROVER_ROLES.has(role)) return undefined;
+  }
   return a.at === undefined ? { actor: a.actor } : { actor: a.actor, at: a.at };
 }
 
@@ -177,7 +181,7 @@ export async function postGate(gh: GateClient, g: GateInput, warn: (m: string) =
         const { actor, at } = g.notCounted;
         const mark = `<!-- zforge:approval-not-counted ${doc} ${at ?? 'unknown'} -->`;
         if (has(mark)) return 'skipped';
-        const by = isBotLogin(actor) || !LOGIN_RE.test(actor) ? 'a bot' : actor;
+        const by = isBotLogin(actor) ? 'a bot' : LOGIN_RE.test(actor) ? actor : 'somebody whose login zforge does not accept';
         await gh.comment(g.pr, `${mark}\nThe label zforge:${doc}-approved was added by ${by} and does not count: here only ${approverWords(g.approvers)} approves the ${doc} (approvals.reviewersOnly). A reviewer who agrees removes the label and adds it again.`);
         return 'posted';
       };

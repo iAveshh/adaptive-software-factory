@@ -68,6 +68,17 @@ describe('notCountedApproval', () => {
     expect(await who([add('dev', '2026-01-01T00:00:00Z')], 'unknown')).toMatchObject({ actor: 'dev' });
   });
 
+  it('is nothing after a failed permission lookup of a reviewer: no cause was checked', async () => {
+    expect(await who([add('alice')], AT, async () => null)).toBeUndefined();
+    expect(await who([add('alice')], AT, async () => { throw new Error('502'); })).toBeUndefined();
+  });
+
+  it('needs no lookup for somebody outside the list or a bot', async () => {
+    const fail = async () => null;
+    expect(await who([add('dev')], AT, fail)).toMatchObject({ actor: 'dev' });
+    expect(await who([add('renovate[bot]')], AT, fail)).toMatchObject({ actor: 'renovate[bot]' });
+  });
+
   it('agrees with what the gate counts', () => {
     expect(approvalsFromEvents([add('dev')])).toHaveLength(1);
   });
@@ -111,6 +122,14 @@ describe('gate comments', () => {
     expect(f.posted[1]).toContain('zforge:approval-not-counted plan unknown');
     expect(f.posted[1]).toContain('was added by a bot');
     expect(f.posted[1]).not.toContain('@');
+  });
+
+  it('a login zforge does not accept is not called a bot', async () => {
+    const f = fake();
+    await postGate(f.gh, { kind: 'plan-ready', pr: 4, at: 'T1', tier: 'low', requesters: [], approvers: ['alice'], notCounted: { actor: 'jo_corp' } });
+    expect(f.posted[1]).toContain('was added by somebody whose login zforge does not accept and does not count');
+    expect(f.posted[1]).not.toContain('a bot');
+    expect(f.posted[1]).not.toContain('jo_corp');
   });
 
   it('gate input stays valid', () => expect(gateInputProblems({ kind: 'spec-ready', pr: 1, requesters: [], approvers: ['a'] })).toEqual([]));
