@@ -1,10 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-  autoOffComment, bareGit, baseLine, conflictComment, touchesWorkflows, workflowsComment, measure, mergeCommit, mergeProblem, mergeTreeAvailable, refusedComment, updatedComment, updateReason, upToDateComment,
+  autoOffComment, bareGit, baseLine, conflictComment, touchesWorkflows, workflowsComment, measure, mergeCommit, mergeProblem, mergeTreeAvailable, refusedComment, solvable, updatedComment, updateReason, upToDateComment,
 } from '../src/git/branch-update.js';
 import { PROTECTED_PATHS } from '../src/install/install.js';
 
@@ -90,6 +90,53 @@ describe('item 8: measure and merge', () => {
     expect(c).toContain('conflicts in 2 files:\n```text\n');
     expect(c).toContain('stage await-conflict-help');
     expect(c).toContain('`/zforge update`');
+  });
+
+  it('solvable: only text files that conflict in their contents go to the builder', async () => {
+    const git = (): ReturnType<typeof bareGit> => bareGit(bare);
+    const many = (n: number, t: string): Record<string, string> => Object.fromEntries(Array.from({ length: n }, (_, i) => [`src/f${i}.txt`, `${t}\n`]));
+    /** `ours` and `theirs` on two branches from the base, then whether the conflicts may go to the builder. */
+    const ask = async (name: string, ours: Record<string, string | null>, theirs: Record<string, string | null>) => {
+      run(['switch', '-q', '-c', `zforge/${name}`, 'main']);
+      const tip = commit('change', ours);
+      run(['switch', '-q', '-c', `base-${name}`, 'main']);
+      const base = commit('theirs', theirs);
+      run(['switch', '-q', 'main']);
+      fresh();
+      const f = await measure(git(), tip, base, PROTECTED_PATHS);
+      return { conflicts: f.conflicts, kinds: f.kinds, ok: await solvable(git(), f, PROTECTED_PATHS) };
+    };
+    const contents = await ask('a', { 'src/a.ts': 'mine\n', 'src/new.ts': 'mine\n' }, { 'src/a.ts': 'theirs\n', 'src/new.ts': 'theirs\n' });
+    expect(contents.ok).toBe(true);
+    expect(contents.conflicts.sort()).toEqual(['src/a.ts', 'src/new.ts']);
+    expect(contents.kinds).toEqual({ 'src/a.ts': ['CONFLICT (contents)'], 'src/new.ts': ['CONFLICT (contents)'] });
+    expect(await ask('b', { 'src/a.ts': 'mine\n' }, { 'src/a.ts': null })).toMatchObject({ ok: false, kinds: { 'src/a.ts': ['CONFLICT (modify/delete)'] } });
+    expect((await ask('c', { 'src/bin': 'a\0b' }, { 'src/bin': 'a\0c' })).ok).toBe(false);
+    for (const [n, p] of [['d', 'zforge.yaml'], ['e', '.github/workflows/x.yml'], ['f', 'zforge-evidence/issue-9/spec.md']] as const) {
+      expect((await ask(n, { [p]: 'mine\n' }, { [p]: 'theirs\n' })).ok, p).toBe(false);
+    }
+    expect((await ask('g', many(20, 'mine'), many(20, 'theirs'))).ok).toBe(true);
+    expect((await ask('h', many(21, 'mine'), many(21, 'theirs'))).ok).toBe(false);
+    // A clean merge has nothing to solve.
+    expect((await ask('i', { 'src/a.ts': 'mine\n' }, { 'src/b.ts': 'theirs\n' })).ok).toBe(false);
+  });
+
+  it('solvable: a symbolic link is not solved by an agent', async () => {
+    const link = (to: string): void => {
+      symlinkSync(to, join(dir, 'link'));
+      run(['add', '-A']);
+      run(['commit', '-q', '-m', to]);
+    };
+    run(['switch', '-q', '-c', 'zforge/issue-1']);
+    link('src/a.ts');
+    const tip = run(['rev-parse', 'HEAD']);
+    run(['switch', '-q', 'main']);
+    link('src/b.ts');
+    const main = run(['rev-parse', 'HEAD']);
+    fresh();
+    const f = await measure(bareGit(bare), tip, main, PROTECTED_PATHS);
+    expect(f.conflicts).toEqual(['link']);
+    expect(await solvable(bareGit(bare), f, PROTECTED_PATHS)).toBe(false);
   });
 
   it('protected paths: a default branch that changed them is merged in; a branch that changed them itself is refused', async () => {

@@ -77,7 +77,12 @@ export interface BaseFacts {
   tree: string | null;
   /** Files that conflict (empty: merges cleanly). */
   conflicts: string[];
+  /** For each path, the conflict types merge-tree names for it, such as `CONFLICT (contents)`. */
+  kinds: Record<string, string[]>;
   mergeBase: string;
+  /** The two commits measured. */
+  tip: string;
+  base: string;
 }
 
 /** Git 2.38 or later (merge-tree --write-tree), from `git version`; false when it cannot be read. */
@@ -97,17 +102,59 @@ export async function measure(git: RunGit, tip: string, base: string, protectedP
   if (d.code > 1) throw new Error('could not compare the default branch');
   const p = await git(['diff', '--quiet', base, tip, '--', ...protectedPaths]);
   if (p.code > 1) throw new Error('could not compare the protected paths');
-  const facts: BaseFacts = { behind, evidenceOnly: d.code === 0, protectedDiffer: p.code === 1, tree: null, conflicts: [], mergeBase };
+  const facts: BaseFacts = { behind, evidenceOnly: d.code === 0, protectedDiffer: p.code === 1, tree: null, conflicts: [], kinds: {}, mergeBase, tip, base };
   if (behind === 0) return facts;
-  const m = await git(['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', tip, base]);
+  const m = await git(['merge-tree', '--write-tree', '--name-only', '-z', tip, base]);
   if (m.code !== 0 && m.code !== 1) throw new Error(`git merge-tree failed (exit ${m.code}; Git 2.38 or later is needed)`);
   const fields = m.stdout.split('\0');
   const tree = fields[0]!.trim();
   if (!SHA.test(tree)) throw new Error('git merge-tree gave no tree');
   facts.tree = tree;
-  if (m.code === 1) facts.conflicts = [...new Set(fields.slice(1).filter((f) => f !== ''))];
+  if (m.code === 1) {
+    // The conflicting files, an empty field, then messages as: number of paths, the paths, type, text.
+    const end = fields.indexOf('', 1);
+    facts.conflicts = [...new Set(fields.slice(1, end < 0 ? undefined : end))];
+    facts.kinds = conflictKinds(end < 0 ? [] : fields.slice(end + 1));
+  }
   if (m.code === 1 && facts.conflicts.length === 0) facts.conflicts = ['(unknown)'];
   return facts;
+}
+
+function conflictKinds(messages: string[]): Record<string, string[]> {
+  const out = new Map<string, Set<string>>();
+  for (let i = 0; i < messages.length && /^[0-9]+$/.test(messages[i]!); ) {
+    const n = Number(messages[i]);
+    const type = messages[i + 1 + n] ?? '';
+    if (type.startsWith('CONFLICT')) for (const p of messages.slice(i + 1, i + 1 + n)) out.set(p, (out.get(p) ?? new Set()).add(type));
+    i += n + 3;
+  }
+  return Object.fromEntries([...out].map(([p, types]) => [p, [...types]]));
+}
+
+/** The conflicts the builder may solve: how many files at most, and which of merge-tree's types. */
+const SOLVABLE_FILES = 20;
+const SOLVABLE_KINDS = new Set(['CONFLICT (contents)', 'CONFLICT (add/add)']);
+
+/**
+ * Whether the conflicts of `f` may go to the builder: every one only in the contents of a text file that both sides
+ * have as a regular file, at most 20 files, none protected, none under .github/workflows/ or zforge-evidence/.
+ * Anything else, and anything that cannot be read, goes to a person.
+ */
+export async function solvable(git: RunGit, f: BaseFacts, protectedPaths: readonly string[]): Promise<boolean> {
+  if (f.conflicts.length === 0 || f.conflicts.length > SOLVABLE_FILES) return false;
+  if (!Object.values(f.kinds).every((types) => types.every((t) => SOLVABLE_KINDS.has(t)))) return false;
+  const under = (file: string, dir: string): boolean => file === dir || file.startsWith(`${dir}/`);
+  for (const file of f.conflicts) {
+    if (!Object.hasOwn(f.kinds, file) || [...protectedPaths, '.github/workflows', 'zforge-evidence'].some((p) => under(file, p))) return false;
+    for (const commit of [f.tip, f.base]) {
+      const e = /^100(?:644|755) blob ([0-9a-f]{40})\t([^\0]*)\0$/.exec((await git(['--literal-pathspecs', 'ls-tree', '-z', commit, '--', file])).stdout);
+      if (e === null || e[2] !== file) return false;
+      const blob = await git(['cat-file', 'blob', e[1]!]);
+      // As git tells a binary file: a NUL in the first 8,000 bytes.
+      if (blob.code !== 0 || Buffer.from(blob.stdout, 'utf8').subarray(0, 8000).includes(0)) return false;
+    }
+  }
+  return true;
 }
 
 /** The facts block line: `Base: N commits behind <default>; merges cleanly` (or `; conflicts in K files`, or up to date). */

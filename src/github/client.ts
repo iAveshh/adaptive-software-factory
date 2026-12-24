@@ -162,6 +162,18 @@ export interface ReviewClient {
 }
 
 /** The id of the object a REST POST answered with; throws on any other answer. */
+/** Runs `use` with `body` as JSON in a private (0600) file in a new private directory, removed afterwards. */
+async function withInput<T>(body: unknown, use: (file: string) => Promise<T>): Promise<T> {
+  const dir = mkdtempSync(join(tmpdir(), 'zforge-api-'));
+  try {
+    const f = join(dir, 'input.json');
+    writeFileSync(f, JSON.stringify(body), { mode: 0o600, flag: 'wx' });
+    return await use(f);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 /** gh api printed a REST error body whose status is 404. */
 export function isNotFound(stdout: string): boolean {
   try {
@@ -215,6 +227,16 @@ export const REVOKE_MARKER = '<!-- zforge:revoke-approvals -->';
 /** An open pull request; `here`: its branch is in this repository, not in a fork. */
 export interface OpenPull { number: number; branch: string; sha: string; base: string; here: boolean }
 export interface ZforgeChange extends OpenPull { behind: boolean; edited: boolean; deployed: boolean }
+
+/** One entry of a branch's repository activity: who moved it, when, from and to. `actor` null: GitHub names nobody. */
+export interface BranchPush {
+  actor: string | null;
+  at: string;
+  before: string;
+  after: string;
+}
+
+export type MergeMethod = 'merge' | 'squash' | 'rebase';
 
 export class RateLimited extends Error {}
 export const isRateLimit = (text: string): boolean => /rate limit/i.test(text);
@@ -272,6 +294,9 @@ export interface Review {
  *   listReviewThreads: gh api graphql --paginate --slurp -f query=<q> -f owner=<o> -f name=<r> -F number=<n>
  *   resolveThread: gh api graphql -f query=<resolveReviewThread mutation> -f id=<thread id>
  *   replyToReviewComment: gh api -X POST repos/<repo>/pulls/<n>/comments/<id>/replies --input <private temp file>
+ *   branchActivity: gh api repos/<repo>/activity?ref=refs/heads/<branch>&per_page=100 --paginate --slurp   (cursor pages)
+ *   mergeMethods: gh api repos/<repo>
+ *   mergePull:    gh api -X PUT repos/<repo>/pulls/<n>/merge --input <private temp file>
  *   environmentHasReviewers: gh api repos/<repo>/environments/<name>   (name percent-encoded)
  *   addLabel:     gh issue edit <n> --repo <repo> --add-label <label>   (works for pull requests too)
  *   issueText:    gh issue view <n> --repo <repo> --json title,body,author
@@ -438,16 +463,50 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
     return sha;
   }
 
-  /** Runs `gh api -X POST <path> --input <f>` with `body` as JSON in a private (0600) file in a new private directory. */
+  /** Runs `gh api -X POST <path> --input <f>` with `body` as JSON (withInput). */
   private async ghPost(path: string, body: unknown, method: 'POST' | 'PATCH' = 'POST'): Promise<string> {
-    const dir = mkdtempSync(join(tmpdir(), 'zforge-api-'));
+    return withInput(body, (f) => this.gh(['api', '-X', method, path, '--input', f]));
+  }
+
+  /** Every push to the branch, newest first; rejects when any page cannot be read. */
+  async branchActivity(branch: string): Promise<BranchPush[]> {
+    if (!/^[A-Za-z0-9._/-]{1,200}$/.test(branch)) throw new Error('invalid branch');
+    const out = await this.gh(['api', `repos/${this.repo}/activity?ref=refs/heads/${branch}&per_page=100`, '--paginate', '--slurp']);
+    return (JSON.parse(out) as unknown[]).flat().map((x) => {
+      const e = x as { before?: unknown; after?: unknown; timestamp?: unknown; actor?: { login?: unknown } | null } | null;
+      if (typeof e?.before !== 'string' || typeof e.after !== 'string' || typeof e.timestamp !== 'string') throw new Error('unexpected activity answer');
+      return { actor: typeof e.actor?.login === 'string' ? e.actor.login : null, at: e.timestamp, before: e.before, after: e.after };
+    });
+  }
+
+  /** The merge methods the repository allows; rejects when GitHub does not say. */
+  async mergeMethods(): Promise<Record<MergeMethod, boolean>> {
+    const o = JSON.parse(await this.gh(['api', `repos/${this.repo}`])) as { allow_merge_commit?: unknown; allow_squash_merge?: unknown; allow_rebase_merge?: unknown } | null;
+    const [merge, squash, rebase] = [o?.allow_merge_commit, o?.allow_squash_merge, o?.allow_rebase_merge];
+    if (typeof merge !== 'boolean' || typeof squash !== 'boolean' || typeof rebase !== 'boolean') throw new Error('GitHub named no merge methods');
+    return { merge, squash, rebase };
+  }
+
+  /**
+   * Merges the pull request if its head is still `sha`. `merged: false`: GitHub refused (a 4xx answer), with its
+   * message. Any other failure rejects: then nobody knows whether it merged.
+   */
+  async mergePull(pr: number, o: { sha: string; method: MergeMethod }): Promise<{ merged: true; sha: string } | { merged: false; reason: string }> {
+    if (!/^[0-9a-f]{40}$/.test(o.sha)) throw new Error('mergePull: sha must be a full commit sha');
+    const { stdout, exitCode } = await withInput({ sha: o.sha, merge_method: o.method }, (f) => this.run('gh', ['api', '-X', 'PUT', `repos/${this.repo}/pulls/${pr}/merge`, '--input', f]));
+    type Answer = { merged?: unknown; sha?: unknown; message?: unknown; status?: unknown } | null;
+    let body = null as Answer;
     try {
-      const f = join(dir, 'input.json');
-      writeFileSync(f, JSON.stringify(body), { mode: 0o600, flag: 'wx' });
-      return await this.gh(['api', '-X', method, path, '--input', f]);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
+      body = JSON.parse(stdout) as Answer;
+    } catch {
+      /* no answer to read */
     }
+    if (exitCode === 0 && body?.merged === true && typeof body.sha === 'string' && /^[0-9a-f]{40}$/.test(body.sha)) return { merged: true, sha: body.sha };
+    const message = typeof body?.message === 'string' ? body.message : '';
+    if (isRateLimit(message)) throw new RateLimited('rate limit while merging');
+    if (exitCode === 0 || !/^4[0-9]{2}$/.test(String(body?.status))) throw new Error(`no answer to the merge of pull request ${pr} (exit ${exitCode})`);
+    const reason = scrubSecrets(message).replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim().slice(0, 300);
+    return { merged: false, reason: reason.replace(/[\ud800-\udbff]$/, '') };
   }
 
   async createReview(pr: number, r: ReviewSubmission): Promise<number> {

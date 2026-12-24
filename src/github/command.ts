@@ -1,6 +1,6 @@
 /**
  * People commands on a zforge pull request (items 4 and 6 of the workflow gaps; M4 to M7): one strict parser for
- * `/zforge`, `/zforge revise [text]`, `/zforge fix [text]` and `/zforge update`, the "pending command" rule, and the
+ * `/zforge`, `/zforge revise [text]`, `/zforge fix [text]`, `/zforge update` and `/zforge merge [off]`, the "pending command" rule, and the
  * untrusted inputs the redraft and the fix runs read (`feedback.md`, `human-findings.json`). CI (`zforge command`) and a
  * local run (`zforge run`) use these same functions.
  *
@@ -14,7 +14,7 @@ import { LOGIN_RE } from './ticket.js';
 import type { RunFacts, Stage } from '../gates/gates.js';
 
 /** What a comment that starts with `/zforge` asks for (first line only, M4). */
-export type CommandKind = 'resume' | 'revise' | 'fix' | 'update' | 'unknown';
+export type CommandKind = 'resume' | 'revise' | 'fix' | 'update' | 'merge' | 'merge-off' | 'unknown';
 export interface ParsedCommand {
   kind: CommandKind;
   /** The text after the subcommand (first line) and the following lines, trimmed; '' for none. */
@@ -23,8 +23,8 @@ export interface ParsedCommand {
 
 /**
  * The one parser (M4). Null when the body does not start with `/zforge` (the workflow's trigger). The first line is
- * `/zforge`, optionally followed by one word: none is a resume (the bare form), `revise`, `fix` or `update` that
- * command, anything else (another word, `/zforgex`, a capitalised subcommand) an unknown command.
+ * `/zforge`, optionally followed by one word: none is a resume (the bare form), `revise`, `fix`, `update` or `merge`
+ * that command (`merge off` is `merge-off`; nothing else may follow `merge` on the line), anything else (another word, `/zforgex`, a capitalised subcommand) an unknown command.
  */
 export function parseCommand(body: string): ParsedCommand | null {
   const b = body.replace(/\r\n?/g, '\n');
@@ -38,6 +38,10 @@ export function parseCommand(body: string): ParsedCommand | null {
   const text = `${m[2] ?? ''}\n${rest}`.trim();
   if (word === undefined) return { kind: 'resume', text: rest.trim() };
   if (word === 'revise' || word === 'fix' || word === 'update') return { kind: word, text };
+  if (word === 'merge') {
+    const arg = (m[2] ?? '').trim();
+    if (arg === '' || arg === 'off') return { kind: arg === '' ? 'merge' : 'merge-off', text: '' };
+  }
   return { kind: 'unknown', text: '' };
 }
 
@@ -72,6 +76,8 @@ export const COMMANDS_HELP = [
   '- `/zforge revise [what to change]`: redraft the spec or plan that waits for approval, with this comment and the comments since it was drafted;',
   '- `/zforge fix`: after verification, one fix run for the unresolved review threads and change requests of people with write access;',
   '- `/zforge update`: merge the default branch into the change\'s branch now (the code is verified again afterwards).',
+  '- `/zforge merge`: once the change is finished, put it in the merge line: zforge tests it with everything before it and merges it;',
+  '- `/zforge merge off`: take the change out of the merge line.',
 ].join('\n');
 
 /** The kinds of handled commands this change's commits name (`log`: their messages, scoped to the change, M1). */
@@ -487,18 +493,18 @@ export async function commandDone(gh: Pick<CommandClient, 'issueComments' | 'com
 }
 
 /**
- * The comment that triggered a run (`zforge command classify`, M4): resume, revise, fix or update go on to the loop;
+ * The comment that triggered a run (`zforge command classify`, M4): resume, revise, fix, update, merge or merge-off;
  * a comment that is not a `/zforge` command (a `/decide` answer) is `other`; an unknown command gets one comment
- * listing the commands and ends the run; a revise, fix or update of someone without write access is `denied` (no
+ * listing the commands and ends the run; any of those of someone without write access is `denied` (no
  * comment). An unknown command of someone without write access is `denied` too.
  */
-export async function classifyComment(gh: Pick<CommandClient, 'issueComments' | 'permission' | 'comment'>, c: { pr: number; id: number; login: string; body: string; bot: boolean }): Promise<'resume' | 'revise' | 'fix' | 'other' | 'unknown' | 'update' | 'denied'> {
+export async function classifyComment(gh: Pick<CommandClient, 'issueComments' | 'permission' | 'comment'>, c: { pr: number; id: number; login: string; body: string; bot: boolean }): Promise<CommandKind | 'other' | 'denied'> {
   const p = parseCommand(c.body);
   if (p === null) return 'other';
   if (p.kind === 'resume') return 'resume';
   const person = !c.bot && (await personOf((l) => gh.permission(l))(c.login));
   if (!person) return 'denied';
-  if (p.kind === 'revise' || p.kind === 'fix' || p.kind === 'update') return p.kind;
+  if (p.kind !== 'unknown') return p.kind;
   const marker = answeredMarker(c.id);
   if (!(await gh.issueComments(c.pr)).some((x) => x.body.includes(marker))) {
     await gh.comment(c.pr, `${marker}\nZforge: that is not a zforge command (comment ${c.id}); nothing was run.\n\n${COMMANDS_HELP}`);

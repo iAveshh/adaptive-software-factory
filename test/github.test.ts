@@ -18,6 +18,53 @@ function fake(stdout: string, exitCode = 0) {
 const ev = (action: 'labeled' | 'unlabeled', label: string, actor: string): LabelEvent => ({ label, actor, action });
 
 describe('GhCliClient', () => {
+  it('branchActivity reads every page, newest first; a page that fails rejects', async () => {
+    const e = (n: number, actor: { login: string } | null) => ({ before: String(n).repeat(40), after: String(n + 1).repeat(40), timestamp: `2026-12-24T10:00:0${n}Z`, actor });
+    const { run, calls } = fake(JSON.stringify([[e(3, { login: 'alice' })], [e(1, null)]]));
+    expect(await new GhCliClient(run, 'o/r').branchActivity('zforge/issue-1')).toEqual([
+      { actor: 'alice', at: '2026-12-24T10:00:03Z', before: '3'.repeat(40), after: '4'.repeat(40) },
+      { actor: null, at: '2026-12-24T10:00:01Z', before: '1'.repeat(40), after: '2'.repeat(40) },
+    ]);
+    expect(calls[0]!.args).toEqual(['api', 'repos/o/r/activity?ref=refs/heads/zforge/issue-1&per_page=100', '--paginate', '--slurp']);
+    await expect(new GhCliClient(fake(JSON.stringify([[e(3, null)]]), 1).run, 'o/r').branchActivity('zforge/issue-1')).rejects.toThrow();
+    await expect(new GhCliClient(fake(JSON.stringify([[{ timestamp: 'x' }]])).run, 'o/r').branchActivity('zforge/issue-1')).rejects.toThrow();
+    await expect(new GhCliClient(fake('[[]]').run, 'o/r').branchActivity('a&b')).rejects.toThrow();
+  });
+
+  it('mergeMethods reads what the repository allows, and rejects when it does not say', async () => {
+    const { run } = fake(JSON.stringify({ allow_merge_commit: false, allow_squash_merge: true, allow_rebase_merge: false }));
+    expect(await new GhCliClient(run, 'o/r').mergeMethods()).toEqual({ merge: false, squash: true, rebase: false });
+    await expect(new GhCliClient(fake('{}').run, 'o/r').mergeMethods()).rejects.toThrow();
+  });
+
+  it('mergePull merges one commit, and gives the reason of a refusal in one line', async () => {
+    let input: unknown;
+    let answer = { stdout: JSON.stringify({ merged: true, sha: 'b'.repeat(40) }), exitCode: 0 };
+    const calls: string[][] = [];
+    const run: CommandRunner = async (_c, args) => {
+      calls.push(args);
+      input = JSON.parse(readFileSync(args[args.indexOf('--input') + 1]!, 'utf8'));
+      return answer;
+    };
+    const gh = new GhCliClient(run, 'o/r');
+    expect(await gh.mergePull(7, { sha: 'a'.repeat(40), method: 'squash' })).toEqual({ merged: true, sha: 'b'.repeat(40) });
+    expect(calls[0]!.slice(0, 4)).toEqual(['api', '-X', 'PUT', 'repos/o/r/pulls/7/merge']);
+    expect(input).toEqual({ sha: 'a'.repeat(40), merge_method: 'squash' });
+    answer = { stdout: JSON.stringify({ message: `Required status check\n"test" is expected. ${'x'.repeat(400)}`, status: '405' }), exitCode: 1 };
+    const no = await gh.mergePull(7, { sha: 'a'.repeat(40), method: 'merge' });
+    expect(no.merged).toBe(false);
+    expect((no as { reason: string }).reason).toMatch(/^Required status check "test" is expected\. x+$/);
+    expect((no as { reason: string }).reason).toHaveLength(300);
+    // Not an answer about the merge: the caller cannot tell, so it fails.
+    for (const stdout of ['', JSON.stringify({ message: 'Server Error', status: '502' })]) {
+      answer = { stdout, exitCode: 1 };
+      await expect(gh.mergePull(7, { sha: 'a'.repeat(40), method: 'merge' })).rejects.toThrow();
+    }
+    answer = { stdout: JSON.stringify({ message: 'API rate limit exceeded', status: '403' }), exitCode: 1 };
+    await expect(gh.mergePull(7, { sha: 'a'.repeat(40), method: 'merge' })).rejects.toThrow(/rate limit/);
+    await expect(gh.mergePull(7, { sha: 'main', method: 'merge' })).rejects.toThrow();
+  });
+
   it('issueComments gives the update time and the link of each comment', async () => {
     const page = [
       { id: 5, body: '/dismiss h1 x', user: { login: 'alice', type: 'User' }, created_at: '2026-12-20T10:00:00Z', updated_at: '2026-12-20T10:00:00Z', html_url: 'https://github.com/o/r/pull/7#issuecomment-5' },

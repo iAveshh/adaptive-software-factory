@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   classifyComment, commandDone, decide, FEEDBACK_HEADER, feedbackFile, FINDINGS_HEADER, FIX_THREADS_MAX, handledFromLog, humanFindings, isResume, newestCommand,
-  parseCommand, pendingCommand, REVISE_CAP, wasVerified, type CommandClient, type CommandComment, type ReviewBody,
+  COMMANDS_HELP, parseCommand, pendingCommand, REVISE_CAP, wasVerified, type CommandClient, type CommandComment, type ReviewBody,
 } from '../src/github/command.js';
 import { GhCliClient, type IssueComment, type ReviewComment, type ReviewThread } from '../src/github/client.js';
 import type { RunFacts } from '../src/gates/gates.js';
@@ -21,6 +21,14 @@ describe('parseCommand (M4: one strict parser)', () => {
     expect(parseCommand(' /zforge')).toBeNull();
     expect(parseCommand('/decide d1 yes')).toBeNull();
     expect(parseCommand('see /zforge revise')).toBeNull();
+  });
+  it('reads /zforge merge and /zforge merge off, and no other word after merge', () => {
+    expect(parseCommand('/zforge merge')).toEqual({ kind: 'merge', text: '' });
+    expect(parseCommand('/zforge merge off')).toEqual({ kind: 'merge-off', text: '' });
+    expect(parseCommand('/zforge merge\nplease')).toEqual({ kind: 'merge', text: '' });
+    for (const b of ['/zforge merge now', '/zforge Merge', '/zforge merge off now', '/zforge merge Off']) expect(parseCommand(b)?.kind, b).toBe('unknown');
+    expect(COMMANDS_HELP).toContain('`/zforge merge`');
+    expect(COMMANDS_HELP).toContain('`/zforge merge off`');
   });
   it('only the bare form is a resume', () => {
     expect(isResume('/zforge')).toBe(true);
@@ -337,6 +345,14 @@ describe('classifyComment', () => {
     expect(await classifyComment(gh, { pr: 7, id: 60, login: 'alice', body: '/decide d1 yes', bot: false })).toBe('other');
     expect(await classifyComment(gh, { pr: 7, id: 61, login: 'alice', body: '/zforge revise x', bot: false })).toBe('revise');
     expect(gh.posted).toHaveLength(1);
+  });
+  it('merge and merge off need write access', async () => {
+    const gh = client();
+    expect(await classifyComment(gh, { pr: 7, id: 70, login: 'alice', body: '/zforge merge', bot: false })).toBe('merge');
+    expect(await classifyComment(gh, { pr: 7, id: 71, login: 'alice', body: '/zforge merge off', bot: false })).toBe('merge-off');
+    expect(await classifyComment(gh, { pr: 7, id: 72, login: 'tri', body: '/zforge merge', bot: false })).toBe('denied');
+    expect(await classifyComment(gh, { pr: 7, id: 73, login: 'alice', body: '/zforge merge off', bot: true })).toBe('denied');
+    expect(gh.posted).toEqual([]);
   });
 });
 

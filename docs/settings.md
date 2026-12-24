@@ -229,6 +229,7 @@ stack:
 | Setting | What it does | Default | Install again |
 |---|---|---|---|
 | `branchUpdate.auto` | zforge merges the default branch into the branch of a change by itself when it falls behind. | true | no |
+| `mergeLine.enabled` | After a person comments `/zforge merge` on a finished change, zforge lands such changes one after another; `false` leaves every merge to a person. | true | no |
 | `telemetry.optIn` | Reserved: nothing reads it today. | false | no |
 | `thirdParty[].name` | The name of a reviewed third-party component, which `validate-config` checks. Example: `image:postgres`. | not set | no |
 | `thirdParty[].version` | Its exact version. | not set | no |
