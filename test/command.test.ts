@@ -81,6 +81,15 @@ describe('trailers', () => {
     expect(wasVerified(log)).toBe(false);
     expect(wasVerified(`Zforge-Verified-Code: ${'a'.repeat(64)}`)).toBe(true);
   });
+  // The guards break lines only at \n, so the reader must too: an agent's "x\rZforge-..." line passes them.
+  it.each([['\\r', '\r'], ['U+2028', '\u2028'], ['U+2029', '\u2029']])('breaks lines only at a newline, never at %s', (_name, sep) => {
+    const handled = 'Zforge-Command-Handled: fix 13\n';
+    expect(handledFromLog(`${handled}note\n\nx${sep}Zforge-Usage-Limit: command 13\n`)).toEqual([{ kind: 'fix', id: 13 }]);
+    expect(handledFromLog(`${handled}Zforge-Usage-Limit: command 13${sep}x\n`)).toEqual([{ kind: 'fix', id: 13 }]);
+    expect(handledFromLog(`x${sep}Zforge-Command-Handled: fix 14\nZforge-Command-Handled: fix 15${sep}x\n`)).toEqual([]);
+    expect(wasVerified(`x${sep}Zforge-Verified-Code: ${'a'.repeat(64)}\n`)).toBe(false);
+    expect(wasVerified(`Zforge-Verified-Code: ${'a'.repeat(64)}${sep}x\n`)).toBe(false);
+  });
 });
 
 const ic = (id: number, login: string, body: string, at: string, more: Partial<IssueComment> = {}): IssueComment => ({ id, login, body, at, updatedAt: at, ...more });
