@@ -133,6 +133,7 @@ The docs rewrite is merged (PR 57). It carries out the docs reminder (added 2026
 ### Parked on purpose
 
 - **Lessons** (the agent writes one lesson per change, later agents read it). Built on the branch `lessons`, not merged. Parked because ticket text could influence later agents, and no need was shown. Look again when a client project shows the same mistake twice (item 6 of the plan).
+- **The status card as a web page.** Designed, not built (owner, 2026-12-24); see "To do later: the status card as a web page" in the plan. Open: who may see it, as a Pages site is public outside Enterprise Cloud.
 - **Cursor** support, a fallback to a second agent, and a required second approver.
 - The builder disputing a high or medium finding of the reviewer (`decisions.md`).
 
