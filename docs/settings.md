@@ -156,7 +156,7 @@ stack:
 | `deploy.adapter` | How a deploy runs; `command` is the only value. | none (required) | no |
 | `deploy.command` | The command that deploys a verified change. Example: `node scripts/deploy.mjs`. | none (required) | no |
 | `deploy.environment` | The GitHub environment the deploy job runs in. Example: `staging`. | none (required) | yes |
-| `deploy.approval` | Who approves a deploy: the required reviewers of the environment (`environment`), or a person who adds a label (`label`, weaker). | environment | no |
+| `deploy.approval` | Who approves a deploy: the required reviewers of the environment (`environment`), or a person who adds a label (`label`, weaker). | environment | yes |
 | `deploy.secrets` | Names of environment secrets given to the deploy command and never to the agent. Example: `["DEPLOY_TOKEN"]`. | [] | yes |
 | `deploy.timeoutSeconds` | How long the deploy command may run. | 600 | no |
 

@@ -660,6 +660,21 @@ ${CLI} review restart --change "$CHANGE" --stage "$AI_STAGE" --outcome "$JOB_OUT
 `;
 
 /**
+ * Step `check` of the deploy-check job (deploy.approval: environment): `ask=no` when the trusted CLI finds a deploy of
+ * the same change and code already open in an earlier run; else, and on any failure, `ask=yes`. env: GH_TOKEN, CHANGE,
+ * CODE (the run job's verified CODE SIG).
+ */
+export const DEPLOY_CHECK_SCRIPT = `set -euo pipefail
+${TRUSTED_TOOLS}export GH_CONFIG_DIR="$(mktemp -d "$RUNNER_TEMP/gh.XXXXXX")"
+OUT="$(${CLI} deploy-waiting --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --change "$CHANGE" --code "$CODE")" || OUT=""
+printf '%s\\n' "$OUT" | grep '^::' || true
+ASK=yes
+# A failed call leaves OUT empty, so the deploy is asked for.
+if printf '%s\\n' "$OUT" | grep -qx 'ask=no'; then ASK=no; fi
+echo "ask=$ASK" >> "$GITHUB_OUTPUT"
+`;
+
+/**
  * Step `report` of the two jira-report jobs (jira.tickets on): the trusted CLI reconciles the Jira ticket's notices from
  * GitHub state and enumerated job facts only. env: GH_TOKEN, JIRA_API_TOKEN (and JIRA_EMAIL without jira.email), CHANGE (the gate's), JOB (run|deploy),
  * JOB_OUTCOME, RUN_STAGE, JIRA_STOP. It never fails the workflow: a problem is a warning, and the next report tries again.

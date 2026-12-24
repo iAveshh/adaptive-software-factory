@@ -181,7 +181,7 @@ describe('secrets', () => {
         where.push(`${job}:${s['id'] ?? s['name']}`);
       }
     // predeploy and deploy are the trusted deploy-job steps (A5): they read PR labels/events and persist deploy.json.
-    expect(where.sort()).toEqual(['deploy:config', 'deploy:deploy', 'deploy:early', 'deploy:harness', 'deploy:predeploy', 'deploy:resolve', 'deploy:restore', 'deploy:ticket', 'gate:gate', 'run:config', 'run:early', 'run:harness', 'run:resolve', 'run:stale', 'run:ticket']);
+    expect(where.sort()).toEqual(['deploy-check:check', 'deploy-check:config', 'deploy:config', 'deploy:deploy', 'deploy:early', 'deploy:harness', 'deploy:predeploy', 'deploy:resolve', 'deploy:restore', 'deploy:ticket', 'gate:gate', 'run:config', 'run:early', 'run:harness', 'run:resolve', 'run:stale', 'run:ticket']);
   });
   it('renders no secret values', () => {
     expect(renderWorkflow(config, adapter)).not.toMatch(/sk-ant|ghp_/);
@@ -458,8 +458,8 @@ describe('jobs', () => {
 
   it('deploy needs run, is gated on stage output, and uses the protected environment', () => {
     const d = wf['jobs']['deploy'];
-    expect(d['needs']).toEqual(['gate', 'run']);
-    expect(d['if']).toBe("needs.run.outputs.stage == 'deploy'");
+    expect(d['needs']).toEqual(['gate', 'run', 'deploy-check']);
+    expect(d['if']).toBe("!cancelled() && needs.run.result == 'success' && needs.run.outputs.stage == 'deploy' && needs.deploy-check.outputs.ask != 'no'");
     expect(d['environment']).toBe(config.deploy.environment);
     expect(wf['jobs']['run']['outputs']['stage']).toBe('${{ steps.harness.outputs.stage }}');
     expect(render(mk({ deploy: { adapter: 'command', command: 'x', environment: 'sandbox' } }))['jobs']['deploy']['environment']).toBe('sandbox');
@@ -737,7 +737,7 @@ describe('pinned actions', () => {
 describe('no dependency cache', () => {
   it('every setup-node step turns automatic caching off and asks for none', () => {
     const found = Object.values(wf['jobs'] as Obj).flatMap((j: Obj) => (j.steps as Obj[]).filter((s) => String(s['uses']).startsWith('actions/setup-node@')));
-    expect(found).toHaveLength(3);
+    expect(found).toHaveLength(4);
     for (const s of found) expect(s['with']).toEqual({ 'node-version': 22, 'package-manager-cache': false });
     expect(renderWorkflow(config, adapter)).not.toMatch(/actions\/cache@/);
   });
@@ -1498,11 +1498,12 @@ describe('AI review in the workflow', () => {
     // PATH check (empty entries, hops through writable places under /run): with the prelude's sha256 masked, the six renders are
     // byte for byte those of the commit before.
     // Re-pinned 2026-12-24 (T8): ai_wait posts the waiting comment at await-decision; the render diff is that block only.
+    // Re-pinned 2026-12-24 (T9): the job deploy-check, and the deploy job's needs and if, are new (render diff checked).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '6a612be71fcf7b21ad460535e17013bb017bebb4e80affad8fcd0d6a9e5d145c'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '6be9737d291503de97882328b0a0d38791b84c0e45e1841fc7db15a6bbfd454c'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'd34dd86cc8c81816e6a0838b6fb76ee8469030f72abb1502c85af53c85de11c1'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '5660f50f3251a7ab4699df331679329a1fc527941c8c7dafcae7fac4363009c5'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'f7e45bae3debde2459f52c8878ae771dafcbaafb78aa5a9a6976b985743bbab2'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '00292f312c49d6aa431479adea24b54c3816be4976c86a698dee82eabc8bb41f'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1623,10 +1624,11 @@ describe('AI review in the workflow', () => {
     // PATH check (empty entries, hops through writable places under /run): with the prelude's sha256 masked, the six renders are
     // byte for byte those of the commit before.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
+    // Re-pinned 2026-12-24 (T9): the job deploy-check, and the deploy job's needs and if, are new (render diff checked).
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '3b575b7960325eca2f5301f6e49066b2868e534f260e0d934534d6f8b2cbc5a8'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'cb58ae723cc6eff2b7244af0f55a5fb0677c48d5fe48f3ed6f784b72e51fea0f'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '0aec2457ed5b9da39967f051a4a9d427d2c9f1669215b7b8c26e5d70fd79bc8a'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '82629297d52d5263e3d0cd75b6a0b385312f837945b5e79e7534f4e9e60111d9'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'add85685e4913b3c2137cfc8355ae84edd898fd34c47f3c27f2fa0c800bfb7dd'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '478281218123fd261b10fcee261816d4f570d2e726ba24feed31564af0ca6627'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2130,11 +2132,12 @@ describe('off render pin (Batch B, network limits)', () => {
   ];
   // Re-pinned 2026-12-24 (T8): the three claude-code values, by ai_wait's waiting comment block only (render diff checked).
   // copilot-licence (the reviewer off) did not move.
+  // Re-pinned 2026-12-24 (T9): all four, by the job deploy-check and the deploy job's needs and if (render diff checked).
   const PINNED: Record<string, string> = {
-    'anthropic-key': 'd0a7267159e24ace112fbe148f232a1100b3520b618f9c996515def8034d231c',
-    'claude-licence': 'd504c9c46fb51cb32bae9d12d7cb2730614d118591c5c5615927767b8194198b',
-    'openrouter-key': '364485bc5a3fb3f8845e3ed3df07a275fcec2a77550304ba62c0011bf49020da',
-    'copilot-licence': 'd400b7efb2b021cd2de2aea720b290ddec09fe221a8fad80d5c5133653e9da95',
+    'anthropic-key': '3e9e8f5782d3f1061a3c44b6b068ecadc7de0ad5ead0a7f8a595812b61695a87',
+    'claude-licence': '9ccd1cd79ac722eb9f163daff466056722a74fe3081ed03340e5484731553de4',
+    'openrouter-key': '0abef472ca4e6649c48c85cb6fb030c229ab69398e9a4d34a594b6927378b98a',
+    'copilot-licence': 'e71e36055f0e3c6c346ae0444e3fe1c6c83418a294f3f61c5f87cd6b9e3e9259',
   };
   const pinOf = (c: Record<string, unknown>, h: 'claude-code' | 'copilot'): string =>
     createHash('sha256').update(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h)).split(PRELUDE_SHA256).join('PRELUDE')).digest('hex');
@@ -2616,7 +2619,7 @@ describe('network limits in the workflow (Phase 3, Tasks 11 and 12)', () => {
   // $RUNNER_TEMP/zforge-trusted.mjs is one fixed, writable file with no checksum. Every use of it therefore comes before
   // anything that runs code of the pull request or an agent (later steps make their own checked copy).
   it('uses the fixed-path CLI copy only before any step that runs PR code or an agent', () => {
-    const trusted = /^(uses:actions\/(checkout|setup-[a-z]+)|tool-[a-z]+|stack-tools|config|harness-setup|review-tools|env-start|resolve|early|ticket|stale|restart|report|Validate zforge config|Check the Jira token)$/;
+    const trusted = /^(uses:actions\/(checkout|setup-[a-z]+)|tool-[a-z]+|stack-tools|config|harness-setup|review-tools|env-start|resolve|early|ticket|stale|restart|report|check|Validate zforge config|Check the Jira token)$/;
     for (const net of [undefined, NET]) {
       const o = w(net, { ci: { enabled: true }, stack: { ...WIDE.stack, tools: { node: '22', python: '3.12' } } }, true);
       for (const [job, j] of Object.entries(o['jobs'] as Obj)) {
@@ -3024,5 +3027,59 @@ describe('stack.tools in the workflow', () => {
       expect(r.out, k).toContain(`::error::stack.tools: ${k} was not found`);
       expect(r.genv, k).toBe('');
     }
+  });
+});
+
+describe('no second deploy request for the same code (T9)', () => {
+  const job = (w: Obj): Obj => w['jobs']['deploy-check'];
+
+  it('a job of its own, with no agent, no secret and only read rights; the run job keeps its rights', () => {
+    const j = job(wf);
+    expect(j['name']).toBe('deploy-check (${{ needs.gate.outputs.change }} ${{ needs.run.outputs.code }})');
+    expect(j['needs']).toEqual(['gate', 'run']);
+    expect(j['if']).toBe("needs.run.outputs.stage == 'deploy'");
+    expect(j['permissions']).toEqual({ contents: 'read', actions: 'read' });
+    expect(j['timeout-minutes']).toBe(5);
+    expect(j['outputs']).toEqual({ ask: '${{ steps.check.outputs.ask }}' });
+    expect(j['environment']).toBeUndefined();
+    expect(j['concurrency']).toBeUndefined();
+    const list = j['steps'] as Obj[];
+    expect(list.map((s) => s['id'] ?? s['uses'])).toEqual([expect.stringContaining('actions/checkout@'), expect.stringContaining('actions/setup-node@'), 'config', 'check']);
+    expect(list[0]!['with']['ref']).toBe('${{ github.event.repository.default_branch }}');
+    expect(JSON.stringify(j)).not.toContain('secrets.');
+    expect(JSON.stringify(j)).not.toContain('harness');
+    expect(list[3]!['env']).toEqual({ GH_TOKEN: '${{ github.token }}', CHANGE: '${{ needs.gate.outputs.change }}', CODE: '${{ needs.run.outputs.code }}' });
+    expect(wf['jobs']['run']['permissions']).toBeUndefined();
+    expect(wf['permissions']).toEqual({ contents: 'write', 'pull-requests': 'write', issues: 'write' });
+  });
+
+  it('the deploy waits for it and runs also when it failed; only ask=no skips the deploy', () => {
+    const d = wf['jobs']['deploy'];
+    expect(d['needs']).toEqual(['gate', 'run', 'deploy-check']);
+    expect(d['if']).toBe("!cancelled() && needs.run.result == 'success' && needs.run.outputs.stage == 'deploy' && needs.deploy-check.outputs.ask != 'no'");
+  });
+
+  it('with deploy.approval: label there is no such job and the deploy job is as before', () => {
+    const w = render(mk({ deploy: { adapter: 'command', command: 'echo', environment: 'staging', approval: 'label' } }));
+    expect(w['jobs']['deploy-check']).toBeUndefined();
+    expect(w['jobs']['deploy']['needs']).toEqual(['gate', 'run']);
+    expect(w['jobs']['deploy']['if']).toBe("needs.run.outputs.stage == 'deploy'");
+  });
+
+  it('its script says no only when the CLI says ask=no', () => {
+    const script = (job(wf)['steps'] as Obj[])[3]!['run'] as string;
+    const tail = script.slice(script.indexOf('OUT='));
+    const ask = (cli: string): string => {
+      const dir = mkdtempSync(join(tmpdir(), 'deploy-check-'));
+      const out = join(dir, 'out');
+      writeFileSync(out, '');
+      const r = spawnSync('bash', ['-c', `set -euo pipefail\nnode() { ${cli}; }\n${tail}`], { env: { PATH: process.env['PATH']!, GITHUB_OUTPUT: out, RUNNER_TEMP: dir, GITHUB_REPOSITORY: 'o/r', GITHUB_RUN_ID: '1', CHANGE: 'issue-1', CODE: 'a'.repeat(64) }, encoding: 'utf8' });
+      expect(r.status, r.stderr).toBe(0);
+      return readFileSync(out, 'utf8');
+    };
+    expect(ask("printf '::notice::open\\nask=no\\n'")).toBe('ask=no\n');
+    expect(ask('echo ask=yes')).toBe('ask=yes\n');
+    expect(ask('echo ask=no; return 1')).toBe('ask=yes\n');
+    expect(ask('return 1')).toBe('ask=yes\n');
   });
 });
