@@ -17,7 +17,7 @@ You need:
 1. Install zforge on your computer, once. You get the `zforge` command.
 
 ```bash
-npm install -g https://github.com/iAveshh/zenith-forge/releases/download/v2.0.1/zenith-forge-2.0.1.tgz
+npm install -g https://github.com/iAveshh/zenith-forge/releases/download/v2.1.0/zenith-forge-2.1.0.tgz
 ```
 
 To check the download first, see [set up by hand](docs/guides/set-up-by-hand.md).
@@ -60,7 +60,7 @@ As one example, a small trial ticket with an API key cost about 2 US dollars. Wi
 
 ## Status
 
-zenith-forge is early. Earlier versions ran whole tickets on real GitHub; version 2.0 has so far done so in one trial repository. `zforge setup` and Copilot have been tested offline only. [What has been tried for real](docs/status.md).
+zenith-forge is early. Earlier versions ran whole tickets on real GitHub; version 2 has so far done so in two trial repositories. `zforge setup` and Copilot have been tested offline only. [What has been tried for real](docs/status.md).
 
 ## Limits and safety
 
