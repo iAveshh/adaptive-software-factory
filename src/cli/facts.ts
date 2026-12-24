@@ -1,12 +1,13 @@
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { addRuns, parseCost, type CostRecord } from '../evidence/cost.js';
+import { addRuns, parseCost, type Billing, type CostRecord, type RunCost } from '../evidence/cost.js';
 import { writeEvidence } from '../evidence/folder.js';
+import { SPEND_UNREADABLE, spendText } from '../evidence/spend.js';
 import { runModel } from '../review/level.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { getAdapter } from '../harness/index.js';
-import { readFromFile } from './input.js';
+import { MAX_INPUT, readFromFile } from './input.js';
 import { spawnRunner } from './runner.js';
 import { raiseOnly } from '../risk/tier.js';
 import { deriveFacts, later, type FactsInput } from '../gates/facts.js';
@@ -139,25 +140,38 @@ function describeRun(text: string): string {
 }
 
 export async function costRecord(argv: string[]): Promise<number> {
-  const v = parse(argv, { ...COMMON_OPTS, from: { type: 'string' }, stage: { type: 'string' }, tier: { type: 'string' } });
+  const v = parse(argv, { ...COMMON_OPTS, from: { type: 'string' }, stage: { type: 'string' }, agent: { type: 'string' }, tier: { type: 'string' } });
   const folder = folderFor(v);
   const from = required(v, 'from');
   const stage = typeof v['stage'] === 'string' ? v['stage'] : undefined;
   if (stage !== undefined && !/^[a-z][a-z-]{0,39}$/.test(stage)) throw new UsageError(`--stage must be a stage name, not ${JSON.stringify(stage)}`);
+  // The name the run is listed under, when it is not the stage's own (the model is still the stage's).
+  const agent = typeof v['agent'] === 'string' ? v['agent'] : undefined;
+  if (agent !== undefined && (stage === undefined || !/^[a-z][a-z-]{0,39}$/.test(agent))) throw new UsageError(`--agent needs --stage and must be a name like a stage name, not ${JSON.stringify(agent)}`);
   const tier = tierFlag(v['tier']);
   requireInitialised(folder);
   const cfg = config(v);
   const adapter = getAdapter(cfg.harness);
   // The workflow writes the run result under RUNNER_TEMP, which on GitHub's runners is not the system temp directory.
   const runnerTemp = process.env['RUNNER_TEMP'];
-  const text = readFromFile(from, join(folder.root, '..'), runnerTemp ? [runnerTemp] : []);
+  let text = '';
+  let unreadable: unknown;
+  try {
+    text = readFromFile(from, join(folder.root, '..'), runnerTemp ? [runnerTemp] : []);
+  } catch (e) {
+    // With --stage a run without output is still a run: it is listed (below) before the refusal.
+    if (stage === undefined) throw e;
+    unreadable = e;
+  }
   process.stderr.write(describeRun(text));
   const run = adapter.parseRun(text);
   const reports = adapter.costReporting;
-  // A failed run was still billed: when it states its cost, that is added before the run is refused.
-  if (run.isError && !(reports && run.costUsd !== null)) throw new Blocked('run result is an error; cost not recorded');
-  // A harness without cost reporting (Copilot) records 0 and reported:false; summing keeps reported:false unless some run reported.
-  if (reports && run.costUsd === null) throw new Blocked('run result has no cost; cost not recorded');
+  // A failed run was still billed: when it states its cost, that is added before the run is refused. With --stage a
+  // run that states none is added too (costUsd null), so that the total is never shown as complete without it.
+  const refused = run.isError && !(reports && run.costUsd !== null) ? 'run result is an error; cost not recorded'
+    // A harness without cost reporting (Copilot) records 0 and reported:false; summing keeps reported:false unless some run reported.
+    : reports && run.costUsd === null ? 'run result has no cost; cost not recorded' : null;
+  if (refused !== null && stage === undefined) throw new Blocked(refused);
   let prior: CostRecord | null = null;
   const costPath = join(folder.root, 'cost.json');
   if (existsSync(costPath)) {
@@ -169,7 +183,14 @@ export async function costRecord(argv: string[]): Promise<number> {
     }
   }
   const model = stage === undefined ? null : (runModel(cfg, cfg.harness, stage, tier) ?? null);
-  const next = addRuns(prior, [{ stage: stage ?? '', model, costUsd: reports ? run.costUsd : null }], reports);
+  // Who is billed is the sign-in the agent has in zforge.yaml (the output of a CI run does not say).
+  const auth = cfg.agents.find((a) => a.harness === cfg.harness)?.auth;
+  const billing: Billing | undefined = !reports || auth === undefined ? undefined : auth === 'claude-licence' ? 'licence' : 'api';
+  const entry: RunCost = {
+    stage: agent ?? stage ?? '', model, costUsd: reports ? run.costUsd : null,
+    ...(run.tokens === null ? {} : { tokens: run.tokens }), ...(billing === undefined ? {} : { billing }), ...(run.isError ? { failed: true } : {}),
+  };
+  const next = addRuns(prior, [entry], reports);
   // Without --stage the cost is added to the total only, and a list that is there stays as it is.
   if (stage === undefined) {
     delete next.runs;
@@ -177,7 +198,25 @@ export async function costRecord(argv: string[]): Promise<number> {
   }
   const total = next.costUsd;
   writeEvidence(folder, 'cost.json', JSON.stringify(next), secretValuesFrom());
+  if (unreadable !== undefined) throw unreadable;
+  if (refused !== null) throw new Blocked(refused);
   if (run.isError) throw new Blocked(`run result is an error; its cost was recorded (total ${total} USD)`);
   process.stdout.write(`${total}\n`);
+  return 0;
+}
+
+/** `zforge cost show --change <id>`: the spend line of a change's cost.json and the table; nothing when there is no record. */
+export async function costShow(argv: string[]): Promise<number> {
+  const v = parse(argv, { ...COMMON_OPTS });
+  const path = join(folderFor(v).root, 'cost.json');
+  let st;
+  try {
+    st = lstatSync(path);
+  } catch {
+    return 0;
+  }
+  // Only a plain file is read: a link could point anywhere.
+  const { line, table } = st.isFile() && st.size <= MAX_INPUT ? spendText(readFileSync(path, 'utf8')) : { line: SPEND_UNREADABLE, table: '' };
+  process.stdout.write(table === '' ? `${line}\n` : `${line}\n\n${table}\n`);
   return 0;
 }

@@ -168,7 +168,7 @@ Owner decision of 2026-12-21: fix the install's collisions with a project's own 
 | f | Low findings stop blocking the gate | changes a design goal. **Decided by the owner on 2026-12-20: the middle option, a low the builder replied to is closed by the reply (round 2, A).** |
 | g | A reply in a decision's thread counts as the answer only when it starts with `/decide` (PO2 (b) of the second audit) | changes the documented way to answer a decision. **Decided and built (2026-12-21, round 3, B).** |
 
-**Next, no decision needed:** the fix diff between rounds; a per-stage cost split; one automatic retry after a failed reviewer run; lock files out of the review diff; recording who overrode a review. (`reviewer-changed-files` as an id the reviewer owes was done in round 3, A.)
+**Next, no decision needed:** the fix diff between rounds; one automatic retry after a failed reviewer run; lock files out of the review diff; recording who overrode a review. (`reviewer-changed-files` as an id the reviewer owes was done in round 3, A. The per-stage cost split was built on 2026-12-23: tokens and spend for each agent, `docs/superpowers/specs/2026-12-23-spend-counter-design.md`.)
 
 **Next after round 2:**
 

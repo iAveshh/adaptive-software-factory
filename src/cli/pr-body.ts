@@ -18,6 +18,7 @@ import { PROTECTED_PATHS } from '../install/install.js';
 import { spawnRunner } from './runner.js';
 import { isJiraChange, issueNumberOf } from '../change-id.js';
 import { networkFactLine, networkRecordSchema } from '../net/report.js';
+import { spendText } from '../evidence/spend.js';
 import { INTEGRITY_LINE_MAX, integrityLines, testIntegrity, type TestIntegrity } from '../evidence/test-integrity.js';
 
 /** GitHub's limit on a pull request body, in characters. */
@@ -172,7 +173,7 @@ function closer(text: string): string {
 }
 
 /** The evidence files the pull request is built from. */
-export const PR_SOURCES = ['pr.md', 'spec.md', 'meta.json', 'test-result.json', 'baseline.json'] as const;
+export const PR_SOURCES = ['pr.md', 'spec.md', 'meta.json', 'test-result.json', 'baseline.json', 'cost.json'] as const;
 
 /**
  * `files`, when given, are the evidence files' texts (null: absent) and `evidenceDir` is not read: a local run reads
@@ -221,13 +222,18 @@ export function buildPrText(o: {
     ...(o.baseLine === undefined ? [] : [o.baseLine]),
     `Tests: ${tests}`,
   ];
+  // What the agent runs used (numbers and zforge's own names only). No cost.json: no line.
+  const costJson = read('cost.json');
+  const spend = costJson === null ? null : spendText(costJson);
   const after = [
     ...(o.network ?? []),
     ...(baseRed ? [`Base: the tests failed on the branch before this change (exit ${String(base['exitCode'])}), so not every failure is the change's`] : []),
+    ...(spend === null ? [] : [spend.line]),
     `Tier: ${tier}`,
     `Evidence: ${evidence}`,
   ];
-  const block = [clean(before.join('\n')), ...integrity, clean(after.join('\n'))].join('\n');
+  // The table follows the block.
+  const block = [clean(before.join('\n')), ...integrity, clean(after.join('\n')), ...(spend === null || spend.table === '' ? [] : [`\n${spend.table}`])].join('\n');
 
   const conventional = o.config.pullRequest?.titleStyle === 'conventional';
   if (!ready) {

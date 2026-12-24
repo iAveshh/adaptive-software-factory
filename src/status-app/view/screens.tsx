@@ -1,5 +1,6 @@
 import { Component, createContext, createRef, type ComponentChildren, type FunctionComponent } from 'preact';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { cell, costText, dollars, shortCount, type Spend, type SpendRow, runsCell } from '../../evidence/spend.js';
 import type { ChangeView, ReviewComment, ReviewText } from '../change.js';
 import type { Row } from '../timeline.js';
 import { ageText } from '../text.js';
@@ -243,8 +244,8 @@ export function ChangeCard(p: { v: ChangeView; mine?: boolean; gone?: boolean })
           </>
         ) : null}
         <dt>cost</dt>
-        <dd class={v.costUsd === null ? 'tone-mut' : 'num'} data-cost="">
-          {v.costUsd === null ? 'not reported' : `$${v.costUsd.toFixed(3)}`}
+        <dd class={!v.spend && v.costUsd === null ? 'tone-mut' : 'num'} data-cost="">
+          {v.spend ? costText(v.spend) : v.costUsd === null ? 'not reported' : `$${v.costUsd.toFixed(3)}`}
         </dd>
         <dt>waiting</dt>
         <dd class={waitFrom === null ? 'tone-mut' : 'tone-wait'}>{waitFrom === null ? '—' : <Age from={waitFrom} data="waiting" />}</dd>
@@ -288,8 +289,46 @@ export function ChangeScreen(p: {
     <section class="screen">
       <Card v={p.v} gone={p.gone} />
       <Timeline v={p.v} line={p.line} medianMs={p.medianMs} now={p.now} />
+      {p.v.spend ? <SpendTable title="Tokens and spend" spend={p.v.spend} /> : null}
       {p.v.aiReview === true ? <ReviewPanel v={p.v} text={p.text} /> : null}
     </section>
+  );
+}
+
+const SPEND_HEADS = ['Agent', 'Runs', 'New input', 'Cached input', 'Output', 'At API prices'];
+
+/** Tokens and spend, one row per agent and a total row. */
+export function SpendTable(p: { title: string; spend: Spend }) {
+  const row = (r: SpendRow, total: boolean) => (
+    <tr key={r.agent} data-agent={r.agent} class={total ? 'spend-total' : undefined}>
+      <th scope="row">{r.agent}</th>
+      <td>{runsCell(r, total)}</td>
+      <td>{cell(r.newInput, shortCount)}</td>
+      <td>{cell(r.cached, shortCount)}</td>
+      <td>{cell(r.output, shortCount)}</td>
+      <td>{cell(r.costUsd, dollars)}</td>
+    </tr>
+  );
+  return (
+    <div class="spend" data-spend="">
+      <h2 class="sub">{p.title}</h2>
+      <table class="num">
+        <thead>
+          <tr>
+            {SPEND_HEADS.map((h) => (
+              <th key={h} scope="col">
+                {h}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {p.spend.rows.map((r) => row(r, false))}
+          {row(p.spend.total, true)}
+        </tbody>
+      </table>
+      <p class="note">{costText(p.spend)}</p>
+    </div>
   );
 }
 

@@ -379,3 +379,13 @@ Decided by the owner on decision cards. Design: `docs/superpowers/specs/2026-12-
 2. **The two trial repositories in use and the bench get new names too,** last: `zforge-trial-pastebin`, `zforge-trial-python`, `zforge-bench`. The older acceptance repositories keep theirs.
 3. **The first version under the new name is 2.0.0.**
 4. **No support for the old names.** Our own projects are moved with a one-time script.
+
+## 2026-12-23: tokens and spend for each agent and each pull request
+
+Asked by the owner; decided by Claude. Design: `docs/superpowers/specs/2026-12-23-spend-counter-design.md`. The merge needs the owner's yes.
+
+1. **One counter:** `cost.json` is extended with `tokens`, `billing` and `failed` for each run. Cost if wrong: an older zforge ignores the new keys.
+2. **The dollar figure is Claude Code's estimate at API prices,** also for a licence, where the text says it is an estimate, not a bill. Cost if wrong: the estimate differs from the bill.
+3. **A run without a figure is listed, not left out,** and the total then says "at least".
+4. **A failed local run keeps its figures on the member's machine** until that member's next pushed run of the change. Cost if wrong: they are never counted if there is none.
+5. **No setting and no budget.** Limits that stop a run were not asked for.

@@ -478,6 +478,8 @@ if [ -n "\${AGENT_FORGE_COST:-}" ]; then
 fi
 if [ -n "\${AGENT_LINK_WORK:-}" ]; then mkdir -p ../precious && echo keep > ../precious/keep && rm -rf zforge-work && ln -s "$(cd .. && pwd)/precious" zforge-work; fi
 if [ -n "\${AGENT_LOCK_WORK:-}" ]; then mkdir -p zforge-work/d && touch zforge-work/d/f && chmod 500 zforge-work/d; fi
+# A run that is killed before it prints anything.
+if [ "$ZFORGE_STAGE" = "\${AGENT_SILENT_AT:-none}" ]; then exit 1; fi
 cat "$FIXTURE"
 if [ "$ZFORGE_STAGE" = "\${AGENT_EXIT_FAIL_AT:-none}" ]; then exit 1; fi
 `;

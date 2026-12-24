@@ -11,7 +11,7 @@ import { createEvidenceFolder, docStandardOf, writeEvidence } from '../src/evide
 import { verifyEvidence } from '../src/evidence/verify.js';
 import { recordCheckpoint, requiredCheckpointsBefore } from '../src/checkpoints/checkpoints.js';
 import { GOOD_PR, GOOD_SPEC } from './helpers/docs.js';
-import { extractCost } from '../src/evidence/cost.js';
+import { addRuns, extractCost, extractTokens, parseCost } from '../src/evidence/cost.js';
 
 const fixture = JSON.parse(
   readFileSync(new URL('./fixtures/claude-run.json', import.meta.url), 'utf8'),
@@ -194,6 +194,47 @@ describe('extractCost', () => {
       expect(extractCost(v)).toBeNull();
     },
   );
+});
+
+describe('extractTokens', () => {
+  const use = { inputTokens: 1, outputTokens: 2, cacheReadInputTokens: 3, cacheCreationInputTokens: 4, costUSD: 0.1 };
+  it('sums modelUsage over the models', () => {
+    expect(extractTokens({ modelUsage: { a: use, b: use }, usage: { input_tokens: 999 } })).toEqual({ input: 2, cacheWrite: 8, cacheRead: 6, output: 4 });
+  });
+  it.each([
+    [{}], [null], [{ modelUsage: {} }], [{ modelUsage: [] }], [{ modelUsage: 'x' }], [{ modelUsage: { a: null } }],
+    [{ modelUsage: { a: { ...use, inputTokens: -1 } } }], [{ modelUsage: { a: { ...use, outputTokens: 1.5 } } }],
+    [{ modelUsage: { a: { ...use, cacheReadInputTokens: '3' } } }], [{ modelUsage: { a: { inputTokens: 1 } } }],
+    [{ modelUsage: { a: { ...use, inputTokens: Number.MAX_SAFE_INTEGER }, b: use } }],
+    [{ subtype: 'error_during_execution', total_cost_usd: 0, modelUsage: { a: use } }],
+  ])('is null (unknown, never 0) for %j', (v) => {
+    expect(extractTokens(v)).toBeNull();
+  });
+});
+
+describe('cost of a crashed run', () => {
+  it('is unknown when Claude Code zeroed it', () => {
+    expect(extractCost({ subtype: 'error_during_execution', total_cost_usd: 0 })).toBeNull();
+    expect(extractCost({ subtype: 'error_during_execution', total_cost_usd: 0.5 })).toBe(0.5);
+    expect(extractCost({ subtype: 'success', is_error: true, total_cost_usd: 0 })).toBe(0);
+  });
+});
+
+describe('cost.json', () => {
+  const tokens = { input: 1, cacheWrite: 2, cacheRead: 3, output: 4 };
+  const run = { stage: 'build', model: null, costUsd: 1, tokens, billing: 'licence', failed: true };
+  const text = (r: unknown): string => JSON.stringify({ costUsd: 1, runs: [r] });
+  it('keeps tokens, billing and failed, and a file without them stays valid', () => {
+    expect(parseCost(text(run)).runs).toEqual([run]);
+    expect(parseCost(text({ stage: 'build', model: null, costUsd: null })).runs).toHaveLength(1);
+    expect(addRuns(parseCost(text(run)), [{ stage: 'verify', model: null, costUsd: null }], true)).toMatchObject({ costUsd: 1, runs: [run, { stage: 'verify' }] });
+  });
+  it.each([
+    [{ ...run, tokens: null }], [{ ...run, tokens: {} }], [{ ...run, tokens: { ...tokens, input: -1 } }], [{ ...run, tokens: { ...tokens, output: 1.5 } }],
+    [{ ...run, tokens: { ...tokens, output: 1e300 } }], [{ ...run, tokens: { ...tokens, cacheRead: '1' } }], [{ ...run, billing: 'free' }], [{ ...run, failed: 'yes' }],
+  ])('is corrupt with %j', (r) => {
+    expect(() => parseCost(text(r))).toThrow('cost.json is corrupt');
+  });
 });
 
 describe('documentation standard in verification', () => {

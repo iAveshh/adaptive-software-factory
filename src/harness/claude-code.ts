@@ -1,4 +1,4 @@
-import { extractCost } from '../evidence/cost.js';
+import { extractCost, extractTokens, type Billing } from '../evidence/cost.js';
 import type { CiAuth, HarnessAdapter, HeadlessOpts, InstallFile } from './types.js';
 
 /** Fixed path convention for the zforge CLI inside a client repo (built in a later task). */
@@ -224,17 +224,18 @@ export const claudeCodeAdapter: HarnessAdapter = {
     return texts.length > 0 ? texts.join('\n') : null;
   },
 
-  parseRun(stdout) {
+  parseRun(stdout, env = {}) {
+    const billing = billingOf(stdout, env);
     let json: unknown;
     try {
       json = JSON.parse(stdout);
     } catch {
       // A local run streams one JSON object per line; the last `result` line is the run's outcome.
       json = lastResultLine(stdout);
-      if (json === undefined) return { costUsd: null, raw: stdout, isError: true };
+      if (json === undefined) return { costUsd: null, tokens: null, billing, raw: stdout, isError: true };
     }
     const isError = typeof json === 'object' && json !== null && (json as Record<string, unknown>)['is_error'] === true;
-    return { costUsd: extractCost(json), raw: stdout, isError };
+    return { costUsd: extractCost(json), tokens: extractTokens(json), billing, raw: stdout, isError };
   },
 
   runFailure(stdout) {
@@ -274,6 +275,40 @@ export const claudeCodeAdapter: HarnessAdapter = {
     ] satisfies InstallFile[];
   },
 };
+
+/**
+ * With one of these set, `apiKeySource` is `none` although an API is billed (seen on 2.1.357, where it is also `none`
+ * for a licence and for CLAUDE_CODE_OAUTH_TOKEN). The names are those in the 2.1.357 program.
+ */
+const API_WITHOUT_KEY: ReadonlySet<string> = new Set([
+  'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDE_CODE_USE_MANTLE', 'CLAUDE_CODE_USE_GATEWAY',
+  'CLAUDE_CODE_USE_ANTHROPIC_AWS', 'CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL',
+]);
+/** CLAUDE_CODE_USE_* switches that say nothing about who is billed. Any other one is a provider zforge does not know. */
+const NOT_A_PROVIDER = /^CLAUDE_CODE_USE_(?:POWERSHELL_TOOL|NATIVE_FILE_SEARCH|COWORK_PLUGINS|CCR_V\d+)$/;
+
+/** Who is billed, from the stream's `init` event (only a streamed run has one); null when there is none. */
+function billingOf(stdout: string, env: NodeJS.ProcessEnv): Billing | null {
+  for (const line of stdout.split('\n')) {
+    let v: unknown;
+    try {
+      v = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (typeof v !== 'object' || v === null) continue;
+    const o = v as Record<string, unknown>;
+    if (o['type'] !== 'system' || o['subtype'] !== 'init') continue;
+    const source = o['apiKeySource'];
+    if (typeof source !== 'string' || source === '') return null;
+    if (source !== 'none') return 'api';
+    // `0` and `false` switch a provider off: that is not money charged.
+    const on = Object.keys(env).filter((n) => !['', '0', 'false'].includes(env[n] ?? ''));
+    if (on.some((n) => API_WITHOUT_KEY.has(n))) return 'api';
+    return on.some((n) => n.startsWith('CLAUDE_CODE_USE_') && !NOT_A_PROVIDER.test(n)) ? null : 'licence';
+  }
+  return null;
+}
 
 /** The last stdout line that is a JSON object of `type` `result`, or undefined. */
 function lastResultLine(stdout: string): unknown {

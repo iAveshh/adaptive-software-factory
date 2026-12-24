@@ -168,7 +168,7 @@ export const copilotAdapter: HarnessAdapter = {
    */
   parseRun(stdout) {
     const { objects, hasError } = parseJsonLines(stdout);
-    return { costUsd: null, raw: stdout, isError: objects.length === 0 || hasError };
+    return { costUsd: null, tokens: null, billing: null, raw: stdout, isError: objects.length === 0 || hasError };
   },
 
   // The event schema is not verified: until one line gives text, the member sees the raw output.

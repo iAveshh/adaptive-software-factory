@@ -2,7 +2,7 @@ import { agentModelCmd } from './agent-model.js';
 import { ConfigError } from '../config/load.js';
 import { checkpointCheck, checkpointRecord, checkpointDrop } from './checkpoint.js';
 import { Blocked, UsageError } from './context.js';
-import { costRecord, factsCmd } from './facts.js';
+import { costRecord, costShow, factsCmd } from './facts.js';
 import { deployCmd } from './deploy.js';
 import { deployGateCmd } from './deploy-gate.js';
 import { installCmd } from './install.js';
@@ -45,6 +45,7 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'hook pre-deploy': hookPreDeploy,
   facts: factsCmd,
   'cost record': costRecord,
+  'cost show': costShow,
   'third-party check': thirdPartyCheck,
   install: installCmd,
   'profile add': profileAddCmd,

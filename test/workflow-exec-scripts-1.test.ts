@@ -178,7 +178,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     const s = scenario('fresh', 'real', WRITE_SPEC);
     expect(s.run('run')).toBe(0);
     expect(s.out()).toContain('stage await-spec-approval');
-    expect(JSON.parse(readFileSync(join(s.work, 'zforge-evidence/issue-1/cost.json'), 'utf8'))).toEqual({ costUsd: 0.0123, runs: [{ stage: 'draft-spec', model: null, costUsd: 0.0123 }] });
+    expect(JSON.parse(readFileSync(join(s.work, 'zforge-evidence/issue-1/cost.json'), 'utf8'))).toEqual({ costUsd: 0.0123, runs: [{ stage: 'draft-spec', model: null, costUsd: 0.0123, billing: 'api' }] });
     expect(readFileSync(s.env['GITHUB_OUTPUT']!, 'utf8')).not.toContain('stage=deploy');
     expect(logOf(s)).toContain('gh auth setup-git');
   });

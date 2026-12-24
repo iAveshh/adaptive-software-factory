@@ -42,7 +42,7 @@ const trend = (from: number, step: number) => Array.from({ length: 14 }, (_, i) 
 
 export const health = (over: Partial<Health> = {}): Health => ({
   windowDays: 14, merged: 11, mergedPrior: 8, medianTicketToMergeMs: 28 * 3600_000, waitingShare: 0.62, costTotal: 0.94,
-  costPerChange: 0.09, costMissing: 0, splitLeftOut: 0, closedLeftOut: 0, enoughHistory: true,
+  costPerChange: 0.09, costMissing: 0, costPartial: 0, splitLeftOut: 0, closedLeftOut: 0, enoughHistory: true,
   cleanShare: 0.9, avgReviewRounds: 2.3, trends: { merged: trend(3, 0.6), leadMs: trend(40 * 3600_000, -900_000), waitingShare: trend(0.7, -0.006), cleanShare: trend(0.8, 0.008), spend: trend(0.05, 0.07), reviewRounds: trend(2, 0.05) },
   prior: { leadMs: 34 * 3600_000, waitingShare: 0.67, cleanShare: 0.95 },
   recent: [{ pr: 12, title: 'Merged change 12', leadMs: 26 * 3600_000 }, { pr: 11, title: 'Merged change 11', leadMs: 5 * 3600_000 }],

@@ -129,7 +129,7 @@ describe('copilot parseRun', () => {
   });
   it('one JSON line is ok; raw is stdout; cost is always null', () => {
     const out = '{"type":"assistant.message","content":"ok"}\n';
-    expect(adapter.parseRun(out)).toEqual({ costUsd: null, raw: out, isError: false });
+    expect(adapter.parseRun(out)).toEqual({ costUsd: null, tokens: null, billing: null, raw: out, isError: false });
   });
   it('a JSONL stream with non-JSON noise lines still parses', () => {
     const out = 'banner\n{"type":"a"}\n{"type":"b"}\n';

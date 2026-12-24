@@ -14,6 +14,7 @@ export const SUBCOMMANDS = [
   'hook pre-deploy',
   'facts',
   'cost record',
+  'cost show',
   'third-party check',
   'install',
   'profile add',

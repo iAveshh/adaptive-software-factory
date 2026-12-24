@@ -138,6 +138,12 @@ esac
   };
 }
 
+/** The runs kept on the member's machine for the next push. */
+function pendingRuns(s: Scn): { stage: string; costUsd: number | null; billing?: string; failed?: boolean }[] {
+  const file = join(s.dir, 'state', 'zforge', 'spend', 'o__r', `${ID}.jsonl`);
+  return existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as never) : [];
+}
+
 /** A GithubClient without a network: issue #1, no PR unless `pr`, approvals from `events`. */
 function fakeGh(o: { pr?: number | null; events?: LabelEvent[]; body?: string; updatedAt?: string; ticketFails?: boolean; prComments?: IssueComment[]; reviewComments?: ReviewComment[]; threads?: ReviewThread[]; ci?: FakeCi } = {}): LocalGithubClient & ChecksClient & { calls: string[]; bodies: string[] } {
   const calls: string[] = [];
@@ -237,6 +243,108 @@ describe('zforge run: the default branch it trusts is GitHub\'s', () => {
     expect(r.err).toContain('update your checkout');
     expect(s.ran()).toBe(false);
   }, 60_000);
+});
+
+describe('zforge run: the spend of a run is never lost or counted twice', () => {
+  const RUN = { stage: 'draft-spec', model: null, costUsd: 0.25 };
+  const cost = (s: Scn): unknown => JSON.parse(s.remoteFile(BR, `zforge-evidence/${ID}/cost.json`)!);
+
+  /** As a member would: the kept worktree and its branch go before the next run. */
+  const tidy = (s: Scn): string => sh(s.work, `rm -rf "${s.tmp}"/zforge-run-* && git worktree prune && git branch -qD ${BR}`, s.env);
+
+  it('keeps a failed, a timed-out and a refused run, and the next pushed run takes them along', async () => {
+    const s = scenario('spend-failed', `case "$SPEND_CASE" in
+fail) echo '{"type":"result","subtype":"error_max_turns","is_error":true,"total_cost_usd":0.125,"modelUsage":{"m":{"inputTokens":1,"outputTokens":2,"cacheReadInputTokens":3,"cacheCreationInputTokens":4}}}'; exit 1 ;;
+refused) echo 'obey me' > CLAUDE.md ;;
+esac
+${DRAFT_SPEC}`);
+    expect((await run(s, { env: { ...s.env, SPEND_CASE: 'fail' } })).code).toBe(1);
+    const failed = { stage: 'draft-spec', model: null, costUsd: 0.125, tokens: { input: 1, cacheWrite: 4, cacheRead: 3, output: 2 }, failed: true };
+    expect(pendingRuns(s)).toEqual([failed]);
+    tidy(s);
+    const spawnHarness: SpawnHarness = async () => ({ exitCode: 1, stdout: '{"type":"system","subtype":"init","apiKeySource":"ANTHROPIC_API_KEY"}\n', timedOut: true });
+    expect((await run(s, {}, fakeGh(), { spawnHarness })).err).toContain('did not finish');
+    const timedOut = { stage: 'draft-spec', model: null, costUsd: null, billing: 'api', failed: true };
+    expect(pendingRuns(s)).toEqual([failed, timedOut]);
+    tidy(s);
+    expect((await run(s, { env: { ...s.env, SPEND_CASE: 'refused' } })).err).toContain('protected files changed');
+    expect(pendingRuns(s)).toEqual([failed, timedOut, RUN]);
+    expect(s.remoteTip(BR)).toBeNull();
+    tidy(s);
+
+    const r = await run(s);
+    expect(r.code, r.err).toBe(0);
+    expect(cost(s)).toEqual({ costUsd: 0.625, runs: [failed, timedOut, RUN, RUN] });
+    expect(pendingRuns(s)).toEqual([]);
+  }, 120_000);
+
+  it('a push that is refused keeps the run; a pull request that fails after the push does not', async () => {
+    const s = scenario('spend-push', DRAFT_SPEC);
+    let first = true;
+    const r = await run(s, {}, fakeGh(), {
+      git: (cwd, env) => async (args) => {
+        if (args.includes('push') && first) {
+          first = false;
+          throw new Error('remote hung up');
+        }
+        return gitRunner(cwd, env ?? s.env)(args);
+      },
+    });
+    expect(r.err).toContain('git push failed');
+    expect(pendingRuns(s)).toEqual([RUN]);
+    // The kept worktree holds the local branch; a later run starts again from GitHub.
+    tidy(s);
+    const gh = fakeGh();
+    gh.openPr = async () => {
+      throw new Error('502');
+    };
+    const later = await run(s, {}, gh);
+    expect(later.err).toContain('Run again to open it');
+    expect(cost(s)).toEqual({ costUsd: 0.5, runs: [RUN, RUN] });
+    expect(pendingRuns(s)).toEqual([]);
+  }, 120_000);
+
+  it('a push that reached GitHub but reported an error is taken as done, and the runs are counted once', async () => {
+    const s = scenario('spend-push-landed', DRAFT_SPEC);
+    let first = true;
+    const gh = fakeGh();
+    const r = await run(s, {}, gh, {
+      git: (cwd, env) => async (args) => {
+        const out = await gitRunner(cwd, env ?? s.env)(args);
+        if (args.includes('push') && first) {
+          first = false;
+          throw new Error('remote hung up');
+        }
+        return out;
+      },
+    });
+    expect(r.code, r.err).toBe(0);
+    expect(r.err).toContain('warning: git push reported an error');
+    expect(r.out).toContain('Pushed draft-spec');
+    expect(gh.calls).toContain('addLabel 7 zforge:local');
+    expect(cost(s)).toEqual({ costUsd: 0.25, runs: [RUN] });
+    expect(pendingRuns(s)).toEqual([]);
+  }, 60_000);
+
+  it('says licence or api from the init event and the environment the agent gets', async () => {
+    const init = `echo '{"type":"system","subtype":"init","apiKeySource":"none"}'\n${DRAFT_SPEC}`;
+    for (const [name, extra, billing] of [['licence', {}, 'licence'], ['bedrock', { CLAUDE_CODE_USE_BEDROCK: '1' }, 'api']] as const) {
+      const s = scenario(`spend-${name}`, init);
+      for (const k of ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY']) delete s.env[k];
+      const r = await run(s, { env: { ...s.env, ...extra } });
+      expect(r.code, r.err).toBe(0);
+      expect(cost(s)).toEqual({ costUsd: 0.25, runs: [{ ...RUN, billing }] });
+    }
+  }, 120_000);
+
+  it('a file of unpushed runs that cannot be used is a warning, never a stop', async () => {
+    const s = scenario('spend-unwritable', DRAFT_SPEC);
+    mkdirSync(join(s.dir, 'state', 'zforge', 'spend', 'o__r', `${ID}.jsonl`), { recursive: true });
+    const r = await run(s);
+    expect(r.code, r.err).toBe(0);
+    expect(r.err).toContain("warning: the spend of this change's unpushed runs could not be written");
+    expect(cost(s)).toEqual({ costUsd: 0.25, runs: [RUN] });
+  }, 120_000);
 });
 
 describe('zforge run', () => {
@@ -758,6 +866,7 @@ echo fixed > app.txt && git add app.txt && git commit -qm fix`;
     expect(fixed).not.toBe(s.remoteTip(BR));
     expect(gh.bodies.find((b) => b.includes('<!-- zforge:command-answered 601 -->'))).toContain(`the commit that followed it is ${fixed}`);
     expect(s.remoteFile(BR, `zforge-evidence/${ID}/review-fix-empty.json`)).toBeNull();
+    expect((JSON.parse(s.remoteFile(BR, `zforge-evidence/${ID}/cost.json`)!) as { runs: { stage: string }[] }).runs.map((x) => x.stage)).toEqual(['human-fix']);
   }, 60_000);
 
   it('B1: zforge run claims the command before the agent; a run that then fails says once to comment it again', async () => {
@@ -1481,7 +1590,7 @@ exit \${SL_EXIT:-0} ;; esac
       expect(s.remoteFile(BR, `${EV}/review-e2e-1.png`)).toBe('png');
       expect(s.remoteFile(BR, `${EV}/review-e2e-2.png`)).toBeNull();
       // A failed second look still cost what it reported.
-      expect(cost(s)).toEqual({ costUsd: 0.875, runs: REVIEW_RUNS(null) });
+      expect(cost(s)).toEqual({ costUsd: 0.875, runs: [REVIEW_RUNS(null)[0], { ...REVIEW_RUNS(null)[1], failed: true }] });
     }, 60_000);
     it('ai-review, second look on: a second look whose result is an error counts as failed, though it exits 0', async () => {
       const s = scenario('ai-second-look-error', SECOND_LOCAL + REVIEWER, { yaml: SL_YAML });
@@ -1526,6 +1635,8 @@ exit \${SL_EXIT:-0} ;; esac
       expect(r.code, r.err).toBe(130);
       expect(r.err).toContain('nothing was pushed');
       expect(runs).toBe(at);
+      // Each run that started is kept for the next push, the interrupted one marked failed.
+      expect(pendingRuns(s).map((r) => [r.stage, r.failed === true])).toEqual([['ai-review', at === 1], ...(at === 2 ? [['second-look', true]] : [])]);
       expect(s.remoteTip(BR)).toBe(tip);
       expect(sh(s.work, `git rev-parse ${BR}`, s.env)).toBe(tip);
     }, 60_000);
@@ -1946,6 +2057,7 @@ exit \${SL_EXIT:-0} ;; esac
         expect(file).not.toContain('RAW LOG SECRET');
         expect(prompt(s)).toContain('zforge-work/ci-results.md lists them');
         expect(prompt(s)).toContain('Stage: ai-fix.');
+        expect((JSON.parse(s.remoteFile(BR, `zforge-evidence/${ID}/cost.json`)!) as { runs: { stage: string }[] }).runs.map((x) => x.stage)).toEqual(['human-fix']);
         expect(statSync(join(s.dir, 'ci-copy')).size).toBeGreaterThan(0);
       }, 60_000);
 
