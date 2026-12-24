@@ -317,7 +317,7 @@ async function attempt(d: LineDeps, o: { run: RunEnd | null; defaultBranch: stri
       if (!(await contains(d.git, r.tip, base)) || v.tip !== r.tip || v.pull.head !== r.tip) return moved();
       await ensure(d.git, request.codeAt);
       const scope = await turnScope(d.git, { codeAt: request.codeAt, base, tip: r.tip, changeId: change, protectedPaths: o.protectedPaths });
-      if (!scope.ok) return await hold(scopeComment({ ...key, files: scope.extra, defaultBranch: o.defaultBranch }));
+      if (!scope.ok) return await hold(scopeComment({ ...key, files: scope.extra, ...(scope.marked === undefined ? {} : { marked: scope.marked }), defaultBranch: o.defaultBranch }));
       const allowed = await d.gh.mergeMethods();
       // Each is safe (no change holds another open one) but for a rebase after solved conflicts. Null: GitHub did not say.
       let methods = (['merge', 'squash', 'rebase'] as const).filter((m) => allowed[m] !== false);

@@ -1738,14 +1738,14 @@ persist_evidence() {
   fgit cat-file -e "$ref^{commit}" 2> /dev/null || fgit fetch -q --no-tags "$ORIGIN_URL" "$ref" 2> /dev/null || { ref="$base"; lost=1; }
   # The Zforge-Verified-Code trailer (the durable verification record): verify records TESTED_SIG only when its
   # trusted tests passed on a work tree whose code equals the code persisted here; build never records (review.md is
-  # produced at verify); every other stage carries the pre-run record forward only while the code is unchanged.
+  # produced at verify), nor does a solved merge (resolve); every other stage carries the pre-run record forward only while the code is unchanged.
   bsig="$(code_sig "$base")" || return 1
   case "$stage" in
     verify)
       vcode=none
       if [ -n "$TESTED_SIG" ] && [ "$TESTED_SIG" = "$bsig" ]; then vcode="$bsig"; fi
       ;;
-    build) vcode=none ;;
+    build | resolve) vcode=none ;;
     *)
       vcode="$(verified_trailer "$ref")"
       [ "$vcode" = "$bsig" ] || vcode=none
@@ -2737,8 +2737,8 @@ ${rv === null ? '' : `  if [ -n "$REVIEW_SUM" ] && [ "$( { sha256sum < "$EV/ai-r
 `}  pok=0
   raced=""
   PERSIST_SENT=-
-${line ? `  # Only a solved merge is recorded as (resolve): resolve_left takes anything else for unfinished.
-  [ "$stage" != resolve ] || [ -z "\${RESOLVE_FAILED:-}" ] || stage=resolve-failed
+${line ? `  # A failed turn that left the branch as it was keeps the record of its code; a solution, checked or not, never does.
+  [ "$stage" != resolve ] || [ -z "\${RESOLVE_BACK:-}" ] || stage=resolve-failed
 ` : ''}  for attempt in 1 2 3; do
     if persist_evidence "$stage" "\${PRE_REMOTE_TIP:-$BASE_SHA}"; then
       pok=1
@@ -3361,7 +3361,7 @@ review_gate() {
   local old=""
   if [ "$CODE_OK" = yes ] && [[ "$TIP_CODE" =~ ^[0-9a-f]{64}$ ]]; then
     if [ "$STAGE" = done ]; then old="$(deployed_older || true)"; fi
-    gate "$1" --code "$TIP_CODE" --stage "$STAGE" --facts "$FACTS" \${old:+--deployed "$old"}
+    gate "$1" --code "$TIP_CODE" --stage "$STAGE" --facts "$FACTS" \${old:+--deployed "$old"}${line ? ' \${TURN_ON:+--in-turn}' : ''}
   fi
 }
 # A comment of zforge text, then the requester's mentions.
@@ -3736,10 +3736,10 @@ ${line ? LINE_LOCAL_TURN : ''}  if [ -z "$LOCAL_MODE" ] && [ -n "$PR" ] && { [ "
       merged) continue ;;${line ? `
       resolve)
         resolve_turn || { FAILED=1; break; }
-        [ -z "$RESOLVE_FAILED" ] || { DONE=1; break; }
+        [ -z "$RESOLVE_FAILED" ] || { STAGE=await-conflict-help; DONE=1; break; }
         continue
         ;;` : ''}
-      wait) echo "iteration $i: stage await-conflict-help (no agent)"; DONE=1; break ;;
+      wait) echo "iteration $i: stage await-conflict-help (no agent)"; ${line ? 'STAGE=await-conflict-help; ' : ''}DONE=1; break ;;
       stop) FAILED=1; break ;;
     esac
   fi
@@ -3936,6 +3936,7 @@ MERGE_RUN="\${ZFORGE_MERGE_RUN:-}"
 TURN_NOTE=""
 RESOLVING=""
 RESOLVE_FAILED=""
+RESOLVE_BACK=""
 UNSTAMPED=""
 turn_note() {
   TURN_NOTE=""
@@ -3953,7 +3954,7 @@ tree_to() {
 # Text conflicts in a turn: the builder gets the merge with its markers, which only this workspace holds, and pushes the
 # solution. resolve_check looks at it inside run_harness. Sets RESOLVE_FAILED when the turn ends here.
 resolve_turn() {
-  RESOLVE_OLD="$RTIP" RESOLVE_FAILED=""
+  RESOLVE_OLD="$RTIP" RESOLVE_FAILED="" RESOLVE_BACK=""
   echo "stage resolve: the builder solves text conflicts"
   tree_to "$RESOLVE_AT" || return 1
   CMD="" CMD_IN="" HUMAN_FIX=""
@@ -3964,42 +3965,48 @@ resolve_turn() {
   DEPS_STALE=1
   tcli update done --repo "$GITHUB_REPOSITORY" --pr "$PR" --change "$ID" --default-branch "$DEFAULT_BRANCH" --commit "$PERSISTED" --reason turn --behind "$RESOLVE_BEHIND" --verified "$CODE_OK" || echo "::warning::the update comment could not be posted"
 }
-# $1: the run's bad flag. A solution that does not hold is taken off the branch again (never over a person's push).
+# The commit with the markers, from the workspace repository (it was never pushed).
+resolve_marker() { fgit -c uploadpack.allowAnySHA1InWant=true fetch -q --no-tags "$GITDIR" "$RESOLVE_AT"; }
+# $1: the run's bad flag. A solution that does not hold is taken off the branch again: only off exactly the result that
+# was checked (never over a person's push). RESOLVE_BACK: the branch is as it was before the turn.
 resolve_check() {
   local verdict failed=no result
   [ "$1" -eq 0 ] || failed=yes
-  { fetch_tip && base_full; } || return 1
+  if ! { fetch_tip && base_full && resolve_marker; }; then
+    RESOLVE_FAILED=1
+    fresh_repo
+    resolve_marker || true
+    tcli update resolve-check --git-dir "$FR" --marker "$RESOLVE_AT" --tip "$RESOLVE_OLD" --base "$BASE_SHA" --result "$RESOLVE_OLD" --failed unread \\
+      --change "$ID" --default-branch "$DEFAULT_BRANCH" --repo "$GITHUB_REPOSITORY" --pr "$PR" > /dev/null || echo "::warning::the conflict comment could not be posted"
+    return 0
+  fi
   result="$RTIP"
-  fgit -c uploadpack.allowAnySHA1InWant=true fetch -q --no-tags "$GITDIR" "$RESOLVE_AT" || return 1
   verdict="$(tcli update resolve-check --git-dir "$FR" --marker "$RESOLVE_AT" --tip "$RESOLVE_OLD" --base "$BASE_SHA" --result "$result" --failed "$failed" \\
     --change "$ID" --default-branch "$DEFAULT_BRANCH" --repo "$GITHUB_REPOSITORY" --pr "$PR")" || verdict=keep
   [ "$verdict" != ok ] || return 0
   RESOLVE_FAILED=1
   [ "$verdict" = back ] || return 0
-  if [ "$result" != "$RESOLVE_OLD" ]; then
-    rewind || return 1
+  if [ "$result" != "$RESOLVE_OLD" ] && ! fgit push -q --force-with-lease="refs/heads/zforge/$ID:$result" "$ORIGIN_URL" "$RESOLVE_OLD:refs/heads/zforge/$ID"; then
+    comment "<!-- zforge:resolve-kept $RESOLVE_OLD $BASE_SHA -->
+Zforge: the branch zforge/$ID was not put back, because it changed meanwhile or the push was refused: look at it, solve what is left of the merge of $DEFAULT_BRANCH and push."
+    return 0
   fi
-  fetch_tip || return 1
-  tree_to "$RESOLVE_OLD"
+  RESOLVE_BACK=1
+  rm_locks
+  tgit symbolic-ref HEAD "refs/heads/zforge/$ID" || true
+  tree_to "$RESOLVE_OLD" && tgit update-ref "refs/remotes/origin/zforge/$ID" "$RESOLVE_OLD"
 }
-# A merge with conflicts on the branch that no run recorded as solved (the run died after the builder's push). Sets LEFT.
+# A merge with conflicts on the branch whose markers are still in (the run died after the builder's push). Sets LEFT: a
+# person is asked and no agent runs. The branch is never moved.
 resolve_left() {
-  local r before
+  local log r
   LEFT=""
-  tgit log --format=%s HEAD --not "$BASE_SHA" 2> /dev/null | grep -qxF "zforge: merge with conflicts: zforge/$ID" || return 0
+  # Captured first: a grep -q on a pipe ends early and, under pipefail, the writer's SIGPIPE would hide the match.
+  log="$(tgit log --format=%s HEAD --not "$BASE_SHA")" || return 1
+  grep -qxF "zforge: merge with conflicts: zforge/$ID" <<< "$log" || return 0
   { fetch_tip && base_full; } || return 1
   r="$(tcli update resolve-left --git-dir "$FR" --tip "$RTIP" --base "$BASE_SHA" --change "$ID" --default-branch "$DEFAULT_BRANCH" --repo "$GITHUB_REPOSITORY" --pr "$PR")" || return 1
-  case "$r" in
-    none) ;;
-    "back "*)
-      before="\${r#back }"
-      [[ "$before" =~ ^[0-9a-f]{40}$ ]] || return 1
-      fgit push -q --force-with-lease="refs/heads/zforge/$ID:$RTIP" "$ORIGIN_URL" "$before:refs/heads/zforge/$ID" || return 1
-      tree_to "$before" && tgit update-ref "refs/remotes/origin/zforge/$ID" "$before" || return 1
-      LEFT=back
-      ;;
-    *) LEFT=keep ;;
-  esac
+  [ "$r" = none ] || LEFT=keep
 }
 line_wanted() {
   local d
@@ -4037,9 +4044,8 @@ const LINE_HEAD = `  if [ "$i" = 1 ] && [ -n "$MERGE_RUN" ]; then
     case "$(line_wanted)" in "turn "*) TURN_ON=1 ;; esac
   fi
   if [ "$i" = 1 ] && [ -z "$LOCAL_MODE" ] && [ -n "$PR" ]; then
-    resolve_left || { comment "Zforge stopped: zforge/$ID holds an unfinished merge with conflicts that could not be looked at or put back (see the workflow logs). The agent was not run. Comment /zforge to try again."; FAILED=1; break; }
-    [ "$LEFT" != keep ] || { DONE=1; break; }
-    [ "$LEFT" != back ] || continue
+    resolve_left || { comment "Zforge stopped: zforge/$ID holds an unfinished merge with conflicts that could not be looked at (see the workflow logs). The agent was not run. Comment /zforge to try again."; FAILED=1; break; }
+    [ -z "$LEFT" ] || { STAGE=await-conflict-help; DONE=1; break; }
   fi
 `;
 /** A turn of a change that no CI agent runs: a current one is finished as it is; one behind needs the member. */

@@ -1503,11 +1503,14 @@ describe('AI review in the workflow', () => {
     // prelude's sha256 masked, the renders without the line are byte for byte those of the commit before (checked by diff).
     // Re-pinned for the second review of the merge line: evidence_times in the shared prelude keeps TIP_SHA; masked renders
     // unchanged (checked the same way). The three off renders below moved for the same reason.
+    // Re-pinned for the third review of the merge line: persist_evidence in the shared prelude records no verification for a solved
+    // merge (stage resolve); with the prelude's sha256 masked, the six renders without the line are byte for byte those of the
+    // commit before (checked by diff).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' }, mergeLine: { enabled: false } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'b0edd31d94e578bdec48b4f4548f7c2cd7950a715ab20510525ef1e0e84fd87d'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '3e86d0971b74af9d1b78d4521894c0469d04eea8a007b455a5f39914d9f573d9'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '0eb5b04d852ce67d0232d19012995b1eb21a62ccfa003cff989726a8f842c4dc'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '4a11ce1d640ede34bc6d5d0dcb8969318cb5d3080d514bf6925d553d5d5444a0'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '303ae260d4469b76883e26f3239ee56482c0a7ddbb382f0e1e5b9b30e5041433'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'f6d48db1ba976d3071b4b6b5ec79a118ba4ecb54a13636298d131fc91cf06a7d'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1629,9 +1632,9 @@ describe('AI review in the workflow', () => {
     // byte for byte those of the commit before.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' }, mergeLine: { enabled: false } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '4d1cc248092b75a9be8645cb1334f39effc6def7cfacb7404c77197d0d7100cc'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '6abcf5b404f946ec529f3a430d6288546be9137fcf70d931ffdd43640fbacd4b'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '7b99b826961d3c60324071db503e642c5936940c6073ba63aeb3afc3b4445061'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '1324107854da5b7a791c922e6a3f7c61fab5ffe3132d4286da0916b49ba8710b'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '86d8dca9923432d21acbbab5ac9230736aad901c3026ee6010dcc17e5e68c7ed'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'a4a7156a202047e8038969aaabeb24b77f819a663078bb7321cf6dd01bc45191'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -3094,7 +3097,7 @@ describe('the merge line in the workflow', () => {
   // The pins above turn the line off; this one is the default render, line on. Moved only after reading the diff.
   it('on: the default render is pinned', () => {
     const text = renderWorkflow(zforgeConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } }), adapter);
-    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('3f1c21473ac50ca581ffc416a17e97ac8cdf1e2c06756cf60a6a2895690dc553');
+    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('de7fb9a2c6f576c7353e286c613660de6a0bce7375562fa59be7abb1989b72d3');
   });
 
   it('on: every script parses, and the widest render stays under 460,000 bytes', () => {

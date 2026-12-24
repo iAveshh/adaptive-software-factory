@@ -1,9 +1,10 @@
 /**
  * The merge line's second rule, checked right before a merge: what zforge added to a change during its turns. The
  * default branch is merged into the branch as it was at the request (`git merge-tree`); the tip may differ from that
- * result only in the files that conflicted and in this change's evidence. Anything else needs a person's eyes.
+ * result only in the files that conflicted and in this change's evidence, and no conflicting file may still hold a
+ * conflict line neither side has. Anything else needs a person's eyes.
  */
-import type { RunGit } from '../git/branch-update.js';
+import { linesOf, newMarkerLines, type RunGit } from '../git/branch-update.js';
 
 const SHA = /^[0-9a-f]{40}$/;
 
@@ -15,12 +16,13 @@ const names = async (git: RunGit, args: string[]): Promise<string[]> => {
 
 /**
  * `codeAt`: the tip when the request was written; `base`: the default branch tip the change is about to land on.
- * `solved`: the conflicting files the tip changed. `extra`: files that must not differ. Rejects when git cannot tell.
+ * `solved`: the conflicting files the tip changed. `extra`: files that must not differ, or (also in `marked`) that still
+ * hold a conflict line. Rejects when git cannot tell.
  */
 export async function turnScope(
   git: RunGit,
   o: { codeAt: string; base: string; tip: string; changeId: string; protectedPaths: readonly string[] },
-): Promise<{ ok: true; solved: string[] } | { ok: false; extra: string[] }> {
+): Promise<{ ok: true; solved: string[] } | { ok: false; extra: string[]; marked?: string[] }> {
   if (![o.codeAt, o.base, o.tip].every((s) => SHA.test(s))) throw new Error('codeAt, base and tip must be full commit ids');
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(o.changeId)) throw new Error('invalid change id');
   const m = await git(['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', o.codeAt, o.base]);
@@ -31,6 +33,11 @@ export async function turnScope(
   const changed = (await names(git, [tree, o.tip])).filter((n) => !n.startsWith(own));
   // Protected files are the default branch's, conflict or not.
   const guarded = await names(git, [o.base, o.tip, '--', ...o.protectedPaths]);
-  const extra = [...new Set([...changed.filter((n) => !conflicts.has(n)), ...guarded])].sort();
-  return extra.length > 0 ? { ok: false, extra } : { ok: true, solved: changed.sort() };
+  const marked: string[] = [];
+  for (const file of conflicts) {
+    if (newMarkerLines(await linesOf(git, o.tip, file), await linesOf(git, o.codeAt, file), await linesOf(git, o.base, file))) marked.push(file);
+  }
+  const extra = [...new Set([...changed.filter((n) => !conflicts.has(n)), ...guarded, ...marked])].sort();
+  if (extra.length === 0) return { ok: true, solved: changed.sort() };
+  return { ok: false, extra, ...(marked.length > 0 ? { marked: marked.sort() } : {}) };
 }

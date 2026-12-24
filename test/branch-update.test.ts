@@ -290,16 +290,47 @@ describe('merge line: conflicts the builder solves', () => {
     expect(await check(without)).toContain('does not contain');
   });
 
-  it('unfinishedMerge: a pushed merge with conflicts counts as finished only after zforge recorded it', async () => {
+  it('resolveProblem: only what builds on the marked merge, without another merge', async () => {
+    const c = await conflict();
+    const check = (result: string) => resolveProblem(c.git, { marker: c.marker, tip: c.tip, base: c.base, result, files: c.files, changeId: 'issue-1' });
+    const push = (x: string): string => (run(['push', '-q', '-f', bare, `${x}:refs/heads/m`]), x);
+    const good = c.done(c.good);
+    const tree = run(['rev-parse', `${good}^{tree}`]);
+    run(['switch', '-q', 'main']);
+    const foreign = commit('foreign', { 'f.txt': 'f\n' });
+    expect(await check(push(run(['commit-tree', tree, '-p', good, '-p', foreign, '-m', 'merge'])))).toContain('added a merge commit');
+    // Both sides are contained, the marked merge is not.
+    expect(await check(push(run(['commit-tree', tree, '-p', c.tip, '-p', c.base, '-m', 'own merge'])))).toContain('does not build on');
+  });
+
+  it('resolveProblem: a conflict line or a file mode that neither side had', async () => {
+    const c = await conflict();
+    const check = (result: string) => resolveProblem(c.git, { marker: c.marker, tip: c.tip, base: c.base, result, files: c.files, changeId: 'issue-1' });
+    for (const left of ['<<<<<<< HEAD\nmine\ntheirs\n', 'mine\ntheirs\n>>>>>>> theirs\n']) {
+      expect(await check(c.done({ ...c.good, 'page.txt': left })), left).toContain('conflict markers are left in');
+    }
+    c.done(c.good);
+    run(['update-index', '--chmod=+x', 'page.txt']);
+    run(['commit', '-q', '-m', 'mode']);
+    const mode = run(['rev-parse', 'HEAD']);
+    run(['push', '-q', '-f', bare, `${mode}:refs/heads/r`]);
+    expect(await check(mode)).toContain('file mode');
+    run(['reset', '-q', '--hard']);
+  });
+
+  it('unfinishedMerge: a marker merge whose conflict lines are still in the files', async () => {
     const c = await conflict();
     const pushed = c.done({ 'other-work.txt': 'x\n' });
     const at = (tip: string) => unfinishedMerge(c.git, { tip, base: c.base, changeId: 'issue-1' });
     expect(await at(c.tip)).toBeNull();
-    expect(await at(pushed)).toEqual({ marker: c.marker, before: c.tip, files: c.files });
-    run(['switch', '-q', '--detach', c.done(c.good)]);
-    const recorded = commit('zforge: evidence for issue-1 (resolve)', { 'zforge-evidence/issue-1/cost.json': '{}' });
-    run(['push', '-q', '-f', bare, `${recorded}:refs/heads/r`]);
-    expect(await at(recorded)).toBeNull();
+    expect(await at(pushed)).toEqual({ marker: c.marker, files: c.files });
+    // A commit that is no merge and only carries the subject names nothing.
+    run(['switch', '-q', '--detach', c.tip]);
+    const named = commit('zforge: merge with conflicts: zforge/issue-1', { 'n.txt': 'n\n' });
+    run(['push', '-q', '-f', bare, `${named}:refs/heads/n`]);
+    expect(await at(named)).toBeNull();
+    // The conflict lines are gone: the ordinary stages verify the tip.
+    expect(await at(c.done(c.good))).toBeNull();
     // Merged into the default branch since: no longer this change's business.
     expect(await unfinishedMerge(c.git, { tip: pushed, base: pushed, changeId: 'issue-1' })).toBeNull();
   });

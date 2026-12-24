@@ -46,6 +46,8 @@ export interface GateInput {
   overridden?: boolean;
   /** review-ready at done: the merge line is on, so the comment names `/zforge merge`. */
   mergeLine?: boolean;
+  /** review-ready during the change's turn in the merge line: its request counts, so none is asked for. */
+  inTurn?: boolean;
   /** spec-ready / plan-ready with approvals.reviewersOnly: who alone approves; and the label that does not count. */
   approvers?: string[];
   notCounted?: NotCounted;
@@ -205,7 +207,9 @@ export async function postGate(gh: GateClient, g: GateInput, warn: (m: string) =
             ? `It is ready for review and merge. The deployed code is older: commit ${g.deployed.slice(0, 12)} was deployed, and the code changed after that (a fix, or a merge of the default branch). A change deploys once, so the code verified here is not deployed. If a fix made after the deploy must be deployed, open a follow-up ticket.`
           : 'Nothing else waits on zforge: it is ready for review and merge.';
       const over = g.overridden === true ? ' The AI review did not approve this code: a person overrode it with the label zforge:ai-review-override (the history of this pull request shows who), so its open findings still stand. They are in its last comment.' : '';
-      const line = g.stage === 'done' && g.mergeLine === true ? ' Comment `/zforge merge` and zforge merges it in its turn, tested with everything merged before it; you can also merge it yourself.' : '';
+      const line = g.stage !== 'done' || g.mergeLine !== true ? '' : g.inTurn === true
+        ? ' You need not comment again: it is in the merge line, and zforge goes on with its turn.'
+        : ' Comment `/zforge merge` and zforge merges it in its turn, tested with everything merged before it; you can also merge it yourself.';
       return post(`${key}\nChange verified (code ${g.code ?? 'unknown'}). ${next}${line}${over}${failed}`);
     }
     case 'await-review': {

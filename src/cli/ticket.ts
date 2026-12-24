@@ -339,7 +339,7 @@ export async function gateCmd(argv: string[]): Promise<number> {
     kind: { type: 'string' }, repo: { type: 'string' }, pr: { type: 'string' }, requesters: { type: 'string' }, at: { type: 'string' }, tier: { type: 'string' },
     code: { type: 'string' }, stage: { type: 'string' }, facts: { type: 'string' }, id: { type: 'string' }, from: { type: 'string' }, sig: { type: 'string' },
     record: { type: 'string' }, planned: { type: 'boolean' }, doc: { type: 'string' }, deployed: { type: 'string' },
-    commits: { type: 'string' }, rounds: { type: 'string' }, waited: { type: 'string' }, local: { type: 'boolean' }, 'no-time': { type: 'boolean' },
+    commits: { type: 'string' }, rounds: { type: 'string' }, waited: { type: 'string' }, local: { type: 'boolean' }, 'no-time': { type: 'boolean' }, 'in-turn': { type: 'boolean' },
   });
   const kind = required(v, 'kind') as GateKind;
   if (!GATE_KINDS.includes(kind)) throw new UsageError(`--kind must be one of ${GATE_KINDS.join(', ')}`);
@@ -354,6 +354,7 @@ export async function gateCmd(argv: string[]): Promise<number> {
     g.deployApproval = cfg.deploy.approval;
   }
   if (kind === 'review-ready' && str('config') !== undefined) g.mergeLine = config(v).mergeLine.enabled;
+  if (v['in-turn'] === true) g.inTurn = true;
   if (kind === 'ci') {
     // The checks are read again here, so the comment says what is true now; green on this read posts nothing.
     const cfg = config(v);

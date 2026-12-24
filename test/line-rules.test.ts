@@ -154,6 +154,20 @@ describe('turnScope: what zforge added during a turn', () => {
     rmSync(bare, { recursive: true, force: true });
   });
 
+  it('a conflicting file that still holds a conflict line neither side has is refused', async () => {
+    const codeAt = commit({ 'page.txt': '>>>>>>> an example\nmine\n' });
+    on('main');
+    const base = commit({ 'page.txt': '>>>>>>> an example\ntheirs\n' });
+    on('zforge/issue-1');
+    // A marker line that a side already shows is the change's own text.
+    const good = mergeMain({ 'page.txt': '>>>>>>> an example\nmine\ntheirs\n' });
+    expect(await scope(codeAt, base, good)).toEqual({ ok: true, solved: ['page.txt'] });
+    for (const left of [`<<<<<<< ${codeAt}\nmine\ntheirs\n`, `mine\ntheirs\n>>>>>>> ${base}\n`]) {
+      const bad = commit({ 'page.txt': left });
+      expect(await scope(codeAt, base, bad), left).toEqual({ ok: false, extra: ['page.txt'], marked: ['page.txt'] });
+    }
+  });
+
   it('a clean merge with only evidence of this change on top', async () => {
     const codeAt = commit({ 'mine.txt': 'm\n' });
     on('main');

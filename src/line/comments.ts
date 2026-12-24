@@ -46,10 +46,12 @@ export function gaveUpComment(o: { token: string; changeId: string; outcome: str
   return `${marker('held', o.token)}\nZforge: zforge/${o.changeId} gave up its turn in the merge line: ${why}. The other changes go on. When it is finished again it goes back to its place by itself.`;
 }
 
-export function scopeComment(o: { id: number; tip: string; changeId: string; files: string[]; defaultBranch: string }): string {
+export function scopeComment(o: { id: number; tip: string; changeId: string; files: string[]; marked?: string[]; defaultBranch: string }): string {
   return [
     marker('scope', `${o.tip} ${o.id}`),
-    `Zforge: zforge/${o.changeId} was not merged. Since the \`/zforge merge\` comment, files changed that did not conflict with ${o.defaultBranch}:`,
+    o.marked === undefined
+      ? `Zforge: zforge/${o.changeId} was not merged. Since the \`/zforge merge\` comment, files changed that did not conflict with ${o.defaultBranch}:`
+      : `Zforge: zforge/${o.changeId} was not merged. Conflict markers are left in, or files changed that did not conflict with ${o.defaultBranch}:`,
     fenced(o.files),
     `Look at them; when they are right, ${AGAIN}.`,
   ].join('\n');

@@ -19,10 +19,11 @@ Design: `docs/superpowers/specs/2026-12-24-merge-line-design.md`. Rows to run on
 | ML-11 | The builder fails without a push: branch untouched, spend recorded | |
 | ML-12 | A binary conflict runs no builder | |
 | ML-13 | A person pushes while the builder resolves: their commit stays | |
-| ML-14 | A merge with markers left by a dead run is put back first | |
+| ML-14 | A merge with markers left by a dead run: the branch is not moved, a person is asked, no agent runs | |
 | ML-15 | An AI review that hands over to a new run keeps its turn | |
 | ML-16 | Client checks that never start: the turn is held, the next starts | |
 | ML-17 | A closed pull request's dispatched turn opens no new pull request | |
+| ML-18 | The default branch got a direct commit to the conflicting file and the builder keeps its own side: verify runs before the merge | |
 
 ## To confirm on real GitHub
 

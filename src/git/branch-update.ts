@@ -316,10 +316,18 @@ async function parentsOf(git: RunGit, commit: string): Promise<[string, string]>
 }
 
 /** The lines of a regular file of `commit`; null when it has no such file. */
-async function linesOf(git: RunGit, commit: string, file: string): Promise<string[] | null> {
+export async function linesOf(git: RunGit, commit: string, file: string): Promise<string[] | null> {
   const e = /^100(?:644|755) blob ([0-9a-f]{40})\t/.exec((await git(['--literal-pathspecs', 'ls-tree', '-z', commit, '--', file])).stdout);
   return e === null ? null : (await ok(git, ['cat-file', 'blob', e[1]!])).split('\n').map((l) => l.replace(/\r$/, ''));
 }
+
+/** Whether `lines` has a line a conflict block starts or ends with that neither side has. */
+export function newMarkerLines(lines: string[] | null, one: string[] | null, two: string[] | null): boolean {
+  const had = new Set([...(one ?? []), ...(two ?? [])]);
+  return (lines ?? []).some((l) => (l.startsWith('<<<<<<< ') || l.startsWith('>>>>>>> ')) && !had.has(l));
+}
+
+const modeOf = async (git: RunGit, commit: string, file: string): Promise<string> => (await ok(git, ['--literal-pathspecs', 'ls-tree', '-z', commit, '--', file])).slice(0, 6);
 
 /**
  * The files where a conflict block of `marker` is left in `result`, or that are gone. The start and end lines are
@@ -341,32 +349,51 @@ export async function unsolved(git: RunGit, o: { marker: string; result: string;
 /** Why what the builder pushed (`result`) does not solve the merge `marker`, or null. */
 export async function resolveProblem(git: RunGit, o: { marker: string; tip: string; base: string; result: string; files: string[]; changeId: string }): Promise<string | null> {
   if (o.result === o.tip) return 'the builder pushed no solution';
+  const contains = async (commit: string): Promise<boolean> => {
+    const r = await git(['merge-base', '--is-ancestor', commit, o.result]);
+    if (r.code > 1) throw new Error('git merge-base failed');
+    return r.code === 0;
+  };
   for (const side of [o.tip, o.base]) {
-    if ((await git(['merge-base', '--is-ancestor', side, o.result])).code !== 0) return 'what the builder pushed does not contain both sides of the merge';
+    if (!(await contains(side))) return 'what the builder pushed does not contain both sides of the merge';
   }
-  const left = await unsolved(git, o);
-  if (left.length > 0) return `conflict markers are left in, or the file is gone: ${fileList(left, 10)}`;
+  if (!(await contains(o.marker))) return 'what the builder pushed does not build on the merge it was given';
+  if ((await ok(git, ['rev-list', '--min-parents=2', `${o.marker}..${o.result}`])).trim() !== '') return 'the builder added a merge commit';
+  const left = new Set(await unsolved(git, o));
+  const modes: string[] = [];
+  for (const file of o.files) {
+    if (left.has(file)) continue;
+    if (newMarkerLines(await linesOf(git, o.result, file), await linesOf(git, o.tip, file), await linesOf(git, o.base, file))) left.add(file);
+    const mode = await modeOf(git, o.result, file);
+    if (mode !== (await modeOf(git, o.tip, file)) && mode !== (await modeOf(git, o.base, file))) modes.push(file);
+  }
+  if (left.size > 0) return `conflict markers are left in, or the file is gone: ${fileList([...left], 10)}`;
+  if (modes.length > 0) return `the builder changed the file mode of: ${fileList(modes, 10)}`;
   const own = `zforge-evidence/${o.changeId}/`;
   const other = (await ok(git, ['diff', '--name-only', '-z', '--no-renames', o.marker, o.result])).split('\0').filter((n) => n !== '' && !n.startsWith(own) && !o.files.includes(n));
   return other.length > 0 ? `the builder changed files that did not conflict: ${fileList(other, 10)}` : null;
 }
 
 /**
- * A merge with conflicts that reached the branch and that no run recorded as solved (the run died after the builder
- * pushed). `before`: the branch before it.
+ * A marker merge of zforge on the change's own commits whose conflict lines are still in the tip's files (a run died
+ * after the builder pushed). A commit that only carries its subject can only stop the change that holds it.
  */
-export async function unfinishedMerge(git: RunGit, o: { tip: string; base: string; changeId: string }): Promise<{ marker: string; before: string; files: string[] } | null> {
+export async function unfinishedMerge(git: RunGit, o: { tip: string; base: string; changeId: string }): Promise<{ marker: string; files: string[] } | null> {
   const log = (await ok(git, ['log', '--format=%H%x09%s', o.tip, '--not', o.base])).split('\n').map((l) => l.split('\t') as [string, string]);
-  const at = log.findIndex(([, s]) => s === markerSubject(o.changeId));
-  if (at < 0) return null;
-  const marker = log[at]![0];
-  for (const [c, s] of log.slice(0, at)) {
-    if (s === `zforge: evidence for ${o.changeId} (resolve)` && (await git(['merge-base', '--is-ancestor', marker, c])).code === 0) return null;
+  for (const [marker, subject] of log) {
+    if (subject !== markerSubject(o.changeId)) continue;
+    const [, one = '', two = ''] = (await ok(git, ['rev-list', '--parents', '-n', '1', marker])).trim().split(' ');
+    if (!SHA.test(one) || !SHA.test(two)) continue;
+    const m = await git(['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', one, two]);
+    if (m.code !== 1) continue;
+    const files: string[] = [];
+    for (const file of m.stdout.split('\0').slice(1).filter(Boolean)) {
+      const lines = await linesOf(git, o.tip, file);
+      if (lines?.includes(`<<<<<<< ${one}`) || lines?.includes(`>>>>>>> ${two}`)) files.push(file);
+    }
+    if (files.length > 0) return { marker, files };
   }
-  const [before, base] = await parentsOf(git, marker);
-  const m = await git(['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', before, base]);
-  if (m.code !== 1) return null;
-  return { marker, before, files: m.stdout.split('\0').slice(1).filter(Boolean) };
+  return null;
 }
 
 /** A change id as zforge makes them (an issue or a Jira key): nothing else is named to an agent. */

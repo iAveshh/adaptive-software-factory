@@ -144,12 +144,19 @@ Then the ordinary stages up to `done`. The prompts of verify and AI review name 
 - The trusted CLI commits the merge **with its conflict markers** (parents: tip and default branch). The marker lines carry both commit ids (`<<<<<<< <tip>`, `>>>>>>> <default branch commit>`), so a marker that a document shows itself is told apart. It is **not pushed**: only the runner's
   checkout moves to it. The builder gets `zforge-work/conflicts.md` (untrusted header) with the files and the specs of both sides,
   and the task: keep what both changes do; when they contradict each other, change nothing and say so. It commits and pushes as in a build.
-- Afterwards trusted code checks the pushed tip: it contains both parents, no conflict block that the merge wrote is left (compared with the
-  exact marker lines, so a document that shows markers is no problem), and only the conflicting files differ from the merge.
-- Any check fails: when something was pushed, the branch is put back to the tip before the run with the existing rewind (lease, and never over a
-  person's push). The conflict comment asks a person and the turn ends. A run that dies has pushed nothing or an unfinished
-  merge; the next run's check puts it back the same way.
-- A merge with conflicts that a dead run left on the branch is found and put back at the next run (`update resolve-left`), never over a person's push. If a person pushed, it stays and zforge asks them.
+- Afterwards trusted code checks the pushed tip: it contains both parents, it builds on the commit with the markers and adds no merge commit,
+  no conflict block that the merge wrote is left (compared with the exact marker lines, so a document that shows markers is no problem), no
+  conflicting file has a `<<<<<<< ` or `>>>>>>> ` line or a file mode that neither side had, and only the conflicting files differ from the merge.
+- Any check fails: when something was pushed, the branch is put back to the tip before the run, with a lease on exactly the result that was
+  checked. A lost lease (a person pushed) keeps the branch and asks. A branch that cannot be read after the run is kept, and a person is asked.
+- A solution never carries the verification of the earlier code (`resolve` records none, also when the code is the same as before): verify and
+  tests run again. A turn that failed and left the branch as it was (`resolve-failed`) keeps the record.
+- A turn that ends over conflicts reports `await-conflict-help`, so the line does not merge it. As a second lock, `turnScope` refuses when a
+  conflicting file at the tip still has a `<<<<<<< ` or `>>>>>>> ` line that neither side has.
+- **A later run never moves the branch back.** When the change's own commits hold zforge's merge with conflicts and its conflict lines are
+  still in the tip's files (a run died after the builder's push), the run posts a comment, reports `await-conflict-help` and runs no agent
+  (`update resolve-left`). Otherwise nothing is special: the ordinary stages verify the tip. A commit that imitates the subject can only stop
+  its own change.
 - The agent gets no new right.
 
 ## Limits, said openly

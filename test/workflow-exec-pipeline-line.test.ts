@@ -115,6 +115,7 @@ describe('the merge line in the workflow', { timeout: 900_000 }, () => {
     expect(second.line).toContain('issue-2: it is its turn');
     expect(dispatched(p)).toEqual([{ change: 'issue-2', turn: expect.stringMatching(/^[0-9a-f]{32}$/) }]);
     const agents = agentRuns(p);
+    const asked = bodies(p, 2, 'Change verified').length;
     const t = turn(p);
     ok(t.run);
     expect(t.run.out).toContain('stage verify');
@@ -123,6 +124,11 @@ describe('the merge line in the workflow', { timeout: 900_000 }, () => {
     expect(t.run.stage).toBe('');
     expect(t.line).toContain('issue-2: merged');
     expect(onMain(p, 'src/two.js')).toBe(true);
+    // The request already counts: the ready comment of the turn does not ask for it again.
+    const ready = bodies(p, 2, 'Change verified').slice(asked);
+    expect(ready).toHaveLength(1);
+    expect(ready[0]).not.toContain('Comment `/zforge merge`');
+    expect(ready[0]).toContain('it is in the merge line');
     // The trusted tests of the turn saw the first one's file.
     expect(readFileSync(join(p.dir, 'TESTED_SRC'), 'utf8').trim().split('\n').at(-1)).toBe('["one.js","two.js"]');
     expect(lineState(p)).toEqual({ turn: null, entries: {} });
@@ -291,19 +297,6 @@ describe('the merge line in the workflow', { timeout: 900_000 }, () => {
     expect(t.line).toContain('issue-2: taken out (pushed-after)');
   });
 
-  it('a dead run left conflict markers and a person pushed since: their commit stays and a person is asked', () => {
-    const p = conflicting('line-left-person');
-    tick();
-    sh(p.dir, `git clone -q -b ${branchOf(2)} "${p.origin}" left && cd left && git config user.email b@b && git config user.name bot && ! git merge -q origin/main >/dev/null 2>&1 && git add -A && git commit -qm "zforge: merge with conflicts: zforge/issue-2" && git push -q origin HEAD && echo mine > person.txt && git add person.txt && git commit -qm person && PUSHER=alice git push -q origin HEAD`);
-    const tip = tipOfBranch(p, 2);
-    const t = turn(p);
-    ok(t.run);
-    expect(bodies(p, 2, 'zforge:resolve-left')[0]).toContain('was not put back');
-    expect(git(p, `show ${branchOf(2)}:person.txt`)).toBe('mine');
-    expect(sh(p.dir, `git --git-dir="${p.origin}" merge-base --is-ancestor ${tip} ${branchOf(2)} && echo kept`)).toBe('kept');
-    expect(resolveRuns(p)).toBe(0);
-  });
-
   it.each([
     ['--marker "$RESOLVE_AT"', `--marker ${'0'.repeat(39)}1`],
     ['--tip "$RESOLVE_OLD"', `--tip ${'0'.repeat(39)}1`],
@@ -313,7 +306,7 @@ describe('the merge line in the workflow', { timeout: 900_000 }, () => {
     const event = { EVENT_NAME: 'workflow_dispatch', GITHUB_EVENT_NAME: 'workflow_dispatch', DISPATCH_CHANGE: d.change, INPUT_TURN: d.turn };
     const run = p.job('run', event, {}, (r) => {
       expect(r).toContain(from);
-      return r.replace(from, () => to);
+      return r.replaceAll(from, () => to);
     });
     ok(run);
     const comment = bodies(p, 2, 'zforge:resolve-help');
@@ -345,22 +338,138 @@ describe('the merge line in the workflow', { timeout: 900_000 }, () => {
     expect(agentRuns(p)).toBe(agents);
     expect(tipOf(p, 2)).toBe(tip);
     expect(bodies(p, 2, 'zforge:conflict-help')).toHaveLength(1);
+    expect(p.runOut['line_stage']).toBe('await-conflict-help');
     expect(t.line).toContain('issue-2: gave up its turn');
   });
 
-  it('a merge with conflicts that a dead run left on the branch is put back before anything else', () => {
-    const p = conflicting('line-left');
-    const tip = tipOf(p, 2);
+  const clone = (p: Pipe, n: number, dir: string): string => `git clone -q -b ${branchOf(n)} "${p.origin}" ${dir} && cd ${dir} && git config user.email b@b && git config user.name bot`;
+  /** What a run leaves that dies right after the builder pushed: the marked merge as zforge writes it (markers labelled with the commit ids). */
+  const LEFT = 'git fetch -q origin && A="$(git rev-parse HEAD)" && B="$(git rev-parse origin/main)" && T="$(git merge-tree --write-tree "$A" "$B" | head -n 1)" && git reset -q --hard "$(git commit-tree "$T" -p "$A" -p "$B" -m "zforge: merge with conflicts: zforge/issue-$N")" && git push -q origin HEAD';
+  const leave = (p: Pipe, n: number, before = 'true'): void => void sh(p.dir, `${clone(p, n, 'left')} && ${before} && N=${n} && ${LEFT}`);
+
+  it.each([
+    ['nothing since', 'true'],
+    ['a person pushed since', 'echo mine > person.txt && git add person.txt && git commit -qm person && PUSHER=alice git push -q origin HEAD'],
+  ])('a merge with conflicts that a dead run left on the branch, %s: never moved back, a person is asked, no agent', (_, after) => {
+    const p = conflicting(`line-left-${after.length}`);
     tick();
-    // What a run leaves that dies right after the builder pushed: the marked merge, pushed with the job token.
-    sh(p.dir, `git clone -q -b ${branchOf(2)} "${p.origin}" left && cd left && git config user.email b@b && git config user.name bot && ! git merge -q origin/main >/dev/null 2>&1 && git add -A && git commit -qm "zforge: merge with conflicts: zforge/issue-2" && git push -q origin HEAD`);
-    expect(tipOf(p, 2)).not.toBe(tip);
+    sh(p.dir, `${clone(p, 2, 'left')} && N=2 && ${LEFT} && ${after}`);
+    const tip = tipOfBranch(p, 2);
+    const agents = agentRuns(p);
     const t = turn(p);
     ok(t.run);
-    expect(bodies(p, 2, 'zforge:resolve-left')).toHaveLength(1);
-    expect(resolveRuns(p)).toBe(1);
-    expect(t.line).toContain('issue-2: merged');
-    expect(git(p, 'show main:src/page.js').split('\n')).toEqual(['// two', '// one']);
+    const comment = bodies(p, 2, 'zforge:resolve-left');
+    expect(comment, t.run.out).toHaveLength(1);
+    expect(comment[0]).toContain('src/page.js');
+    expect(tipOfBranch(p, 2)).toBe(tip);
+    expect(agentRuns(p)).toBe(agents);
+    expect(p.runOut['line_stage']).toBe('await-conflict-help');
+    expect(onMain(p, 'src/page.js') && git(p, 'show main:src/page.js')).toBe('// one');
+  });
+
+  it('a long log does not hide a merge with conflicts that was left on the branch', () => {
+    const p = conflicting('line-left-long');
+    tick();
+    // More than a pipe holds, behind the merge: a reader that stops at the first match breaks the writer's pipe.
+    writeFileSync(join(p.dir, 'long'), 'x'.repeat(400_000));
+    leave(p, 2, 'git commit -q --allow-empty -F ../long && git push -q origin HEAD');
+    const agents = agentRuns(p);
+    const t = turn(p);
+    ok(t.run);
+    expect(bodies(p, 2, 'zforge:resolve-left'), t.run.out.slice(-3000)).toHaveLength(1);
+    expect(agentRuns(p)).toBe(agents);
+  });
+
+  /** A person's commit straight on main that writes `file`. */
+  const onMainNow = (p: Pipe, file: string, text: string): void => void sh(p.dir, `rm -rf direct && git clone -q -b main "${p.origin}" direct && cd direct && git config user.email h@h && git config user.name human && mkdir -p "$(dirname ${file})" && echo '${text}' > ${file} && git add ${file} && git commit -qm direct && PUSHER=alice git push -q origin HEAD`);
+
+  it('a forged verification below a commit with the subject of a marker merge never reaches deploy without verify', () => {
+    const p = pipeline('line-forged');
+    finish(p, 1, 'page.js', { content: '// one' });
+    onMainNow(p, 'src/page.js', '// main');
+    tick();
+    // What an agent pushes (untested code, a forged line, then the merge), and the record zforge puts on top of them.
+    sh(p.dir, `${clone(p, 1, 'forge')} && echo '// untested' > src/page.js && git commit -qam x && git push -q origin HEAD`);
+    const sig = p.codeSig(tipOfBranch(p, 1));
+    sh(p.dir, `cd forge && git commit -q --allow-empty -m "$(printf 'y\\n\\nZforge-Verified-Code: %s' ${sig})" && git push -q origin HEAD && git merge -q --no-ff -s ours -m "zforge: merge with conflicts: zforge/issue-1" origin/main && git commit -q --allow-empty -m "$(printf 'zforge: evidence for issue-1 (build)\\n\\nZforge-Verified-Code: none')" && git push -q origin HEAD`);
+    const run = ok(p.job('run', { EVENT_NAME: 'pull_request', PR_NUMBER: '5', PR_HEAD_REF: branchOf(1) }));
+    expect(run.out).toMatch(/iteration 1: tier \w+ stage verify/);
+  });
+
+  it('main got a direct commit to the conflicting file and the builder keeps its own side: verified again before any merge', () => {
+    const p = pipeline('line-mine');
+    finish(p, 1, 'page.js', { content: '// one' });
+    onMainNow(p, 'src/page.js', '// main');
+    ok(command(p, 1, '/zforge merge').run);
+    const agents = agentRuns(p);
+    const t = turn(p, { AGENT_RESOLVE: 'mine' });
+    ok(t.run);
+    expect(t.run.out).toContain('stage resolve');
+    expect(t.run.out).toContain('stage verify');
+    expect(agentRuns(p)).toBe(agents + 2);
+    expect(t.line).toContain('issue-1: merged');
+  });
+
+  const AFTER_VERDICT = '[ "$verdict" != ok ] || return 0';
+  const patch = (from: string, to: (from: string) => string) => (run: string): string => {
+    expect(run).toContain(from);
+    return run.replace(from, () => to(from));
+  };
+  function turnWith(p: Pipe, mutate: (run: string) => string, extra: NodeJS.ProcessEnv): { run: ReturnType<Pipe['job']>; line: string } {
+    const d = dispatched(p).at(-1)!;
+    const event = { EVENT_NAME: 'workflow_dispatch', GITHUB_EVENT_NAME: 'workflow_dispatch', DISPATCH_CHANGE: d.change, INPUT_TURN: d.turn };
+    const run = p.job('run', event, { AGENT_FILE: 'src/unused.js', ...extra }, mutate);
+    return { run, line: ok(p.job('line', event)).out };
+  }
+
+  it('markers pushed while the activity list lags: the change is not merged', () => {
+    const p = conflicting('line-lag');
+    const lag = (run: string): string => patch(AFTER_VERDICT, (f) => `cp "$RUNNER_TEMP/act" "$ORIGIN_PATH.activity"\n  ${f}`)(
+      patch('  verdict="$(tcli update resolve-check', (f) => `  cp "$ORIGIN_PATH.activity" "$RUNNER_TEMP/act"; sed -i '$d' "$ORIGIN_PATH.activity"\n${f}`)(run));
+    const t = turnWith(p, lag, { AGENT_RESOLVE: 'markers' });
+    ok(t.run);
+    expect(git(p, 'show main:src/page.js')).toBe('// one');
+    expect(p.runOut['line_stage']).toBe('await-conflict-help');
+    expect(t.line).toContain('issue-2: gave up its turn');
+  });
+
+  it('a person pushes between the check and the put-back: their commit stays and a person is asked', () => {
+    const p = conflicting('line-person-late');
+    const hook = join(p.dir, 'push.sh');
+    writeFileSync(hook, `cd "${p.dir}" && git clone -q -b ${branchOf(2)} "${p.origin}" late && cd late && git config user.email h@h && git config user.name human && echo mine > person.txt && git add person.txt && git commit -qm person && PUSHER=alice git push -q origin HEAD\n`);
+    const t = turnWith(p, patch(AFTER_VERDICT, (f) => `bash "${hook}"\n  ${f}`), { AGENT_RESOLVE: 'markers' });
+    expect(git(p, `ls-tree --name-only ${branchOf(2)} -- person.txt`), t.run.out).toBe('person.txt');
+    expect(bodies(p, 2, 'was not put back'), t.run.out).toHaveLength(1);
+    expect(onMain(p, 'person.txt')).toBe(false);
+  });
+
+  it('the branch cannot be read after the builder ran: a person is asked, no protected-file violation', () => {
+    const p = conflicting('line-unread');
+    const t = turnWith(p, patch('resolve_check "$bad" || viol=1;', (f) => `ORIGIN_SAVE="$ORIGIN_URL"; ORIGIN_URL=/nonexistent; ${f} ORIGIN_URL="$ORIGIN_SAVE";`), {});
+    ok(t.run);
+    expect(bodies(p, 2, 'zforge:resolve-help'), t.run.out).toHaveLength(1);
+    expect(bodies(p, 2, 'zforge:resolve-help')[0]).toContain('src/page.js');
+    expect(bodies(p, 2, 'could not be contained')).toEqual([]);
+    expect(p.runOut['line_stage']).toBe('await-conflict-help');
+    expect(t.line).toContain('issue-2: gave up its turn');
+  });
+
+  it('a /dismiss run of a change with a left merge starts no agent', () => {
+    const p = pipeline('line-left-dismiss', { aiReview: true });
+    ok(p.job('run', { EVENT_NAME: 'issues', ISSUE_NUMBER: '1', SENDER_LOGIN: 'alice' }));
+    approve(p, 1, 'spec');
+    ok(p.job('run', { EVENT_NAME: 'pull_request', PR_NUMBER: '5', PR_HEAD_REF: branchOf(1) }));
+    approve(p, 1, 'plan');
+    onMainNow(p, 'src/page.js', '// main');
+    leave(p, 1, 'mkdir -p src && echo "// mine" > src/page.js && git add src/page.js && git commit -qm mine && git push -q origin HEAD');
+    // main takes its commit back: nothing conflicts any more, so only the leftover stands in the way of the build.
+    onMainNow(p, 'src/page.js', '');
+    sh(p.dir, 'cd direct && git rm -q src/page.js && git commit -qm back && PUSHER=alice git push -q origin HEAD');
+    const before = { agents: agentRuns(p), tip: tipOfBranch(p, 1) };
+    const event = { EVENT_NAME: 'issue_comment', ISSUE_NUMBER: '5', COMMENT_ID: String(say(p, 1, '/dismiss h1 no')) };
+    const run = p.job('run', event, {}, patch('FAILED=0\nDONE=0\n', (f) => `ZFORGE_DISMISS_RUN=true\nDISMISS_RUN=1\n${f}`));
+    expect(agentRuns(p), run.out).toBe(before.agents);
+    expect(tipOfBranch(p, 1)).toBe(before.tip);
   });
 
   it('a person pushes right before the description is updated and asks again: the pushed file does not reach main', () => {

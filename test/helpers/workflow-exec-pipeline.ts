@@ -491,6 +491,7 @@ case "$ZFORGE_STAGE" in
     case "\${AGENT_RESOLVE:-both}" in
       markers) git commit -q --allow-empty -m "fix: left as it is" ;;
       nothing) ;;
+      mine) git checkout -q HEAD^1 -- src && git commit -qam "fix: keep mine" ;;
       both | extra)
         git ls-files -z -- src | while IFS= read -r -d '' f; do sed -i '/^<<<<<<< /d;/^=======$/d;/^>>>>>>> /d' "$f"; done
         if [ "\${AGENT_RESOLVE:-}" = extra ]; then echo "// also" >> test.js; fi

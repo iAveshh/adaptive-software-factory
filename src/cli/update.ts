@@ -9,10 +9,11 @@
  *   answers are posted here (each once: marker); the shell only pushes.
  *   With --turn, text conflicts the builder may solve print `resolve <commit> turn <behind>` instead: the merge with its
  *   markers, in the fresh repository; --conflicts-out gets the builder's conflicts.md.
- * - `resolve-check --git-dir <dir> --marker <sha> --tip <sha> --base <sha> --result <sha> --failed yes|no --change <id>
- *   --default-branch <b> --repo R --pr n`: `ok`, or a comment and `back` (put the branch back to --tip) or `keep`.
- * - `resolve-left --git-dir <dir> --tip <sha> --base <sha> --change <id> --default-branch <b> --repo R --pr n`: a merge with
- *   conflicts that a dead run left on the branch: `none`, `back <commit>` or `keep`.
+ * - `resolve-check --git-dir <dir> --marker <sha> --tip <sha> --base <sha> --result <sha> --failed yes|no|unread
+ *   --change <id> --default-branch <b> --repo R --pr n`: `ok`, or a comment and `back` (put the branch back to --tip) or
+ *   `keep`. `unread`: what was pushed could not be read, so `keep`.
+ * - `resolve-left --git-dir <dir> --tip <sha> --base <sha> --change <id> --default-branch <b> --repo R --pr n`: a merge
+ *   with conflicts that a dead run left on the branch: `none`, or a comment and `keep` (the branch is never moved).
  * - `merged-note --git-dir <dir> --tip <sha> --base <sha> --change <id>`: the sentence about changes merged in, or nothing.
  * - `done --repo R --pr n --change <id> --default-branch <b> --commit <sha> --reason <r> --behind <n> --verified yes|no`:
  *   after the push, the "merged" comment (for a command, a protected-paths update or a change that was verified).
@@ -22,7 +23,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { GhCliClient, WORKFLOW_BOT, type BranchPush } from '../github/client.js';
 import { readAgain } from '../line/step.js';
 import {
-  autoOffComment, bareGit, conflictComment, conflictsFile, markerMerge, mergedChanges, mergedNote, resolveProblem, solvable, unfinishedMerge, unsolved, type RunGit, failedUpdateComment, measure, mergeCommit, mergeProblem, refusedComment, touchesWorkflows, updatedComment, updateReason, upToDateComment,
+  autoOffComment, bareGit, conflictComment, conflictsFile, fenced, markerMerge, mergedChanges, mergedNote, resolveProblem, solvable, unfinishedMerge, type RunGit, failedUpdateComment, measure, mergeCommit, mergeProblem, refusedComment, touchesWorkflows, updatedComment, updateReason, upToDateComment,
   workflowsComment, type BaseFacts,
 } from '../git/branch-update.js';
 import { config, parse, parsePr, required, UsageError } from './context.js';
@@ -198,9 +199,11 @@ export async function updateResolveCheck(argv: string[]): Promise<number> {
   const git = fresh(v);
   let facts: BaseFacts | null = null;
   let why: string | null;
+  const failed = required(v, 'failed');
   try {
     facts = await measure(git, tip, base, []);
-    why = required(v, 'failed') === 'yes' ? 'the builder run failed' : await resolveProblem(git, { marker, tip, base, result, files: facts.conflicts, changeId: id });
+    why = failed === 'unread' ? 'the branch could not be read after the builder ran'
+      : failed === 'yes' ? 'the builder run failed' : await resolveProblem(git, { marker, tip, base, result, files: facts.conflicts, changeId: id });
   } catch (e) {
     warn(`what the builder pushed could not be checked: ${(e as Error).message}`);
     why = 'what the builder pushed could not be checked';
@@ -209,8 +212,8 @@ export async function updateResolveCheck(argv: string[]): Promise<number> {
     process.stdout.write('ok\n');
     return 0;
   }
-  const back = result === tip || (await onlyBotSince(gh, `zforge/${id}`, result, async (p) => p.before === tip));
-  const kept = back ? '' : ` The branch was not put back, because somebody else pushed meanwhile or GitHub did not show who pushed: look at zforge/${id}.`;
+  const back = failed !== 'unread' && (result === tip || (await onlyBotSince(gh, `zforge/${id}`, result, async (p) => p.before === tip)));
+  const kept = back ? '' : failed === 'unread' ? ` The branch was not put back: look at zforge/${id}.` : ` The branch was not put back, because somebody else pushed meanwhile or GitHub did not show who pushed: look at zforge/${id}.`;
   await once(gh, pr, facts !== null
     ? conflictComment({ changeId: id, defaultBranch, tip, base, facts, why: `${why}.${kept}` })
     // Git could not even measure the merge, so there are no files to name.
@@ -234,15 +237,12 @@ export async function updateResolveLeft(argv: string[]): Promise<number> {
   };
   const left = await unfinishedMerge(git, { tip, base, changeId: id });
   if (left === null) return say('none');
-  // The push that brought the merge: the first one, from the newest back, whose branch did not have it before.
-  const had = async (commit: string): Promise<boolean> => (await git(['merge-base', '--is-ancestor', left.marker, commit])).code === 0;
-  const marker = `<!-- zforge:resolve-left ${left.marker} -->`;
-  if (await onlyBotSince(gh, `zforge/${id}`, tip, async (p) => !(await had(p.before)))) {
-    await once(gh, pr, `${marker}\nZforge: an earlier run left an unfinished merge of ${defaultBranch} on zforge/${id} (with conflict markers). zforge puts the branch back to commit ${left.before.slice(0, 12)}, as it was before that merge.`);
-    return say(`back ${left.before}`);
-  }
-  if ((await unsolved(git, { marker: left.marker, result: tip, files: left.files })).length === 0) return say('none');
-  await once(gh, pr, `${marker}\nZforge stopped: zforge/${id} holds an unfinished merge of ${defaultBranch} with conflict markers, and it was not put back, because somebody else pushed meanwhile or GitHub did not show who pushed. Solve the markers, commit and push; then comment \`/zforge\`.`);
+  await once(gh, pr, [
+    `<!-- zforge:resolve-left ${left.marker} -->`,
+    `Zforge stopped: zforge/${id} holds a merge of ${defaultBranch} with conflict markers that are still in:`,
+    fenced(left.files),
+    'No agent was run (stage await-conflict-help), and zforge does not move the branch back. A person solves the markers, commits and pushes; then comment `/zforge`.',
+  ].join('\n'));
   return say('keep');
 }
 
