@@ -4,7 +4,7 @@ Up to 1.4.0 the product was called adaptive-software-factory and its command `fa
 
 This page says what was seen on real GitHub, what is untested and why, and what is proven only offline. It describes `main` at 0807028 (version 2.0.1). **New to this project?** Start with [`handoff.md`](handoff.md).
 
-**Read this first:** the runs below were made before the rename. For 2.0.0 and 2.0.1 the releases themselves, the move of two of our repositories and `zforge check` are seen (`acceptance/zenith-forge.md`); no ticket is recorded yet. The details of each run are in the files under `acceptance/`.
+**Read this first:** the runs below were made before the rename. For version 2.0 the two releases, the move of two of our repositories to 2.0.0, `zforge check` and a dry run of `zforge update` to 2.0.1 are seen (`acceptance/zenith-forge.md`); no ticket is recorded yet. The details of each run are in the files under `acceptance/`.
 
 The agents are Claude Code and Copilot. Cursor stays deferred. OpenCode support was removed on 2026-12-16 ([`decisions.md`](decisions.md)).
 
@@ -49,7 +49,7 @@ The known-bug set has planted bugs in a toy app, so it is easier than real work.
 | Whole tickets with zforge 2.0 on real GitHub | the runs since the rename are not written down yet; the pastebin trial is not yet moved |
 | Copilot, every sign-in (`copilot-licence`, `copilot-org`, `openrouter-key`, `openai-compatible`) | no Copilot licence |
 | `zforge setup` against real GitHub (rows FS1 to FS5) | they change repository settings and run on the maintainer's computer |
-| Other front door rows: FD1, FD3 to FD5, FC1 to FC3, FC5, FU5, FU6, and the download and attestation in `zforge update` | not run; the API key account has no credit for the API key rows |
+| Other front door rows: FD1, FD3 to FD5, FC1 to FC3, FC5, FU5, FU6, and a `zforge update` between two releases that opens its pull request | not run; the API key account has no credit for the API key rows |
 | Assistant with an API key (FA1), on macOS, and on the oldest allowed Claude Code 2.1.248 | no API credit; no such machine or run |
 | Claude Code on OpenRouter past the early stages; a person removing and re-adding the label (scenario h) | OpenRouter credit; not run |
 | AI review: a `/dismiss`, a second look that has a finding to check, `reviewer-changed-files`, a pending-review reply, `/decide` without write access or empty, a reopened finding, a self-restart, an approval before green, `levelByTier` with two levels, `/zforge` after a failed app start | tested offline or partly seen; no run yet |

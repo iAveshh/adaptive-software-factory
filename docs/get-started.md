@@ -4,7 +4,7 @@ At the end of this page, zforge is set up in your project and an AI agent's firs
 
 A few words first. A **ticket** is a GitHub issue that asks for one change. The **spec** says what will be built, and the **plan** says how. A **gate** is a point where zforge waits for a person. You approve a gate with a **pull request label**, a label you add to the pull request.
 
-zenith-forge is early. Earlier versions ran whole tickets on real GitHub; version 2.0.0 has not yet. `zforge setup` and Copilot have been tested offline only. See [status](status.md).
+zenith-forge is early. Earlier versions ran whole tickets on real GitHub; version 2.0 has not yet. `zforge setup` and Copilot have been tested offline only. See [status](status.md).
 
 ## Before you start
 

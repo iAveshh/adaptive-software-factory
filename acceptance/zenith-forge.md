@@ -4,7 +4,7 @@ What was tried on real GitHub after the rename to zenith-forge (design: `docs/su
 
 Release [2.0.0](https://github.com/iAveshh/zenith-forge/releases/tag/v2.0.0): tag on `8c1a24b`, 2026-12-23, [release run 51452061223](https://github.com/iAveshh/zenith-forge/actions/runs/51452061223), immutable. The full `ci` on that commit: [run 51444898427](https://github.com/iAveshh/zenith-forge/actions/runs/51444898427), green at the second attempt. The first had one failure, a test that depended on file timestamps.
 
-Release [2.0.1](https://github.com/iAveshh/zenith-forge/releases/tag/v2.0.1): tag on `0807028`, 2026-12-24, [release run 51515302593](https://github.com/iAveshh/zenith-forge/actions/runs/51515302593), immutable. The full `ci` on that commit: [run 51511844863](https://github.com/iAveshh/zenith-forge/actions/runs/51511844863), green. It repairs a fault of 2.0.0 that the team trial found: no deploy with the network limit on.
+Release [2.0.1](https://github.com/iAveshh/zenith-forge/releases/tag/v2.0.1): tag on `0807028`, 2026-12-24, [release run 51515302593](https://github.com/iAveshh/zenith-forge/actions/runs/51515302593), immutable. The full `ci` on that commit: [run 51511844863](https://github.com/iAveshh/zenith-forge/actions/runs/51511844863), green. It repairs a fault of 2.0.0: with the network limit on and an install command, every deploy was refused.
 
 | Row | What | State | Seen |
 |---|---|---|---|
@@ -15,4 +15,4 @@ Release [2.0.1](https://github.com/iAveshh/zenith-forge/releases/tag/v2.0.1): ta
 | Z5 | `zforge setup` on a new private repository, and its first ticket | not run | needs the repository |
 | Z6 | `zforge update` from 2.0.0 to the next version | in part | 2026-12-24, on Windows, Python trial: the published 2.0.0 with `--dry-run` found 2.0.1, downloaded it and handed over to it; the pull request would change `.zforge/zforge.mjs` and `.zforge/MANIFEST.json` only. Open: the real run that opens the pull request |
 | Z7 | The assistant with the API key | not run | needs API credit |
-| Z8 | Install, `check` and signature check on Windows | pass | 2.0.0 on 2026-12-23 and 2.0.1 on 2026-12-24: checksum, `gh attestation verify`, install, `--version`. `zforge check` of 2.0.1 on the Python trial, 2026-12-24: 12 ok, 0 missing, 3 warnings (the project is on 2.0.0; no approval rule on `main`), 1 unknown |
+| Z8 | Install, `check` and signature check on Windows | pass | 2.0.0 on 2026-12-23 and 2.0.1 on 2026-12-24: checksum, `gh attestation verify`, install, `--version`. `zforge check` of 2.0.1 on the Python trial, 2026-12-24: 12 ok, 0 missing, 3 warnings (one of them: the project is on 2.0.0), 1 unknown |
