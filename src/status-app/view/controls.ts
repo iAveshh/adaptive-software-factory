@@ -1,9 +1,9 @@
 /** What the person picks on the board, as pure functions: which changes show, in which order, and their spend. */
 import type { Spend, SpendRow } from '../../evidence/spend.js';
 import type { ChangeView } from '../change.js';
-import type { MergedChange } from '../health.js';
+import type { ApprovalKind, MergedChange } from '../health.js';
 import type { Row } from '../timeline.js';
-import { currentRow, rowStatus, type Tone } from './timeline.js';
+import { currentRow, rowStatus, rowsOf, runningRound, type Tone } from './timeline.js';
 
 /** One per tone a count shows: y, o, b, p, r. */
 export type StateFilter = 'waiting' | 'decision' | 'working' | 'review' | 'failed';
@@ -108,4 +108,92 @@ export function rankBySpend(items: readonly SpendItem[], agent: string | null): 
     return cost.none ? null : cost.sum;
   };
   return items.filter((i) => agent === null || agentRow(i, agent) !== null).sort((a, b) => highest(value(a), value(b)) || b.pr - a.pr);
+}
+
+/** The approvals in gate order: a copy of APPROVAL_KINDS in ../health.ts, whose code stays out of the view bundle. */
+export const APPROVALS: readonly ApprovalKind[] = ['spec', 'plan', 'review', 'deploy'];
+
+export type Tile = 'merged' | 'lead' | 'waiting' | 'clean' | 'spend' | 'rounds';
+/** The days the figures cover. */
+const FIGURE_DAYS = 14;
+
+/** All the time a merged change waited at approvals. */
+export const waited = (m: MergedChange): number => Object.values(m.waits).reduce((a, b) => a + b, 0);
+
+/** The merged changes of the 14 days behind a figure, in the order that answers it. */
+export function drillDown(tile: Tile, merged: readonly MergedChange[], now: number): MergedChange[] {
+  const list = merged
+    .filter((m) => Date.parse(m.mergedAt) > now - FIGURE_DAYS * 86_400_000)
+    .sort((a, b) => Date.parse(b.mergedAt) - Date.parse(a.mergedAt) || b.pr - a.pr);
+  // Array sort is stable, so equal values stay newest first.
+  const by = (value: (m: MergedChange) => number | null) => list.sort((a, b) => highest(value(a), value(b)));
+  switch (tile) {
+    case 'merged':
+      return list;
+    case 'lead':
+      return by((m) => (Number.isFinite(m.leadMs) ? m.leadMs : null));
+    case 'waiting':
+      return by(waited).filter((m) => waited(m) > 0);
+    case 'clean':
+      return by((m) => m.extraRuns).filter((m) => m.failedRun);
+    case 'spend':
+      return by(dollarsOf);
+    case 'rounds':
+      return by((m) => m.reviewRounds).filter((m) => m.reviewRounds !== null);
+  }
+}
+
+/** The stage each agent works on; any other agent has a line of its own after the stages. */
+const AGENT_ROW: Record<string, Row> = {
+  Spec: 'spec', Plan: 'plan', Build: 'build', 'Requested fixes': 'build', Verify: 'verify', 'CI fixes': 'verify',
+  'AI review': 'review', 'Second look': 'review', 'AI review fixes': 'review', 'Deploy check': 'deploy',
+};
+
+/** A change's agent rows by stage; `rest`: Other, Earlier runs and the agents of a stage the change has no row for. */
+export function stageSpend(v: ChangeView): { byRow: Map<Row, SpendRow[]>; rest: SpendRow[] } {
+  const byRow = new Map<Row, SpendRow[]>();
+  const rest: SpendRow[] = [];
+  const has = rowsOf(v);
+  for (const r of v.spend?.rows ?? []) {
+    const row = AGENT_ROW[r.agent];
+    if (row === undefined || !has.includes(row)) rest.push(r);
+    else byRow.set(row, [...(byRow.get(row) ?? []), r]);
+  }
+  return { byRow, rest };
+}
+
+const SHORT_WAIT: Partial<Record<ChangeView['stage'], string>> = {
+  'await-spec-approval': 'spec approval',
+  'await-plan-approval': 'plan approval',
+  'await-decision': 'decision',
+  'await-ai-review-help': 'review paused',
+  'await-review': 'code review',
+  'await-deploy-approval': 'deploy approval',
+  'pending-deployment': 'deploy approval',
+  ci: 'your CI',
+  'await-ci': 'your CI',
+};
+
+/** A row's state in a few words; `rowStatus` has the full ones. */
+export function shortStatus(v: ChangeView): string {
+  const row = currentRow(v) ?? 'deploy';
+  switch (v.current.kind) {
+    case 'agent-ci':
+    case 'agent-local':
+      return `${row} · agent`;
+    case 'ai-review':
+      return `review · r${runningRound(v)}`;
+    case 'waiting-decision':
+      return 'decision';
+    case 'waiting':
+      return SHORT_WAIT[v.stage] ?? 'waiting';
+    case 'waiting-local':
+      return 'local run';
+    case 'failed':
+      return `${row} failed`;
+    case 'done':
+      return 'done';
+    default:
+      return v.status;
+  }
 }

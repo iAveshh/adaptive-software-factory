@@ -102,7 +102,7 @@ function addFigures(parts: readonly Figure[]): Figure {
   return { ...all, unknown: all.unknown || parts.some((p) => p.unknown) || (known.length > 0 && known.length < parts.length) };
 }
 
-function addRows(agent: string, rows: readonly SpendRow[]): SpendRow {
+export function addRows(agent: string, rows: readonly SpendRow[]): SpendRow {
   const counted = rows.flatMap((r) => (r.runs === null ? [] : [r.runs]));
   const of = (k: 'newInput' | 'cached' | 'output' | 'costUsd'): Figure => addFigures(rows.map((r) => r[k]));
   return {
