@@ -132,9 +132,9 @@ exit 0
   it('the jira-report step runs the trusted CLI with the job facts and never fails the job', () => {
     for (const job of ['jira-report', 'jira-report-deploy']) {
       const st = (wfJira['jobs'][job].steps as Obj[]).find((x) => x['id'] === 'report')!;
-      const facts = { CHANGE: 'ABC-12', JOB: st['env']['JOB'], JOB_OUTCOME: 'failure', RUN_STAGE: 'deploy', JIRA_STOP: job === 'jira-report' ? 'delivered' : '', GITHUB_RUN_ID: '4242' };
+      const facts = { CHANGE: 'ABC-12', JOB: st['env']['JOB'], JOB_OUTCOME: 'failure', RUN_STAGE: 'deploy', JIRA_STOP: job === 'jira-report' ? 'delivered' : '', DEPLOY_ASK: job === 'jira-report' ? 'no' : '', GITHUB_RUN_ID: '4242' };
       const t = ticketStep('ABC-12', facts, st['run'] as string);
-      expect(t.args).toContain(`jira\nreport\n--change\nABC-12\n--repo\no/r\n--run-id\n4242\n--job\n${facts.JOB}\n--outcome\nfailure\n--stage\ndeploy\n--jira-stop\n${facts.JIRA_STOP}\n--config\n`);
+      expect(t.args).toContain(`jira\nreport\n--change\nABC-12\n--repo\no/r\n--run-id\n4242\n--job\n${facts.JOB}\n--outcome\nfailure\n--stage\ndeploy\n--jira-stop\n${facts.JIRA_STOP}\n--deploy-ask\n${facts.DEPLOY_ASK}\n--config\n`);
       expect(ticketStep('ABC-12', { ...facts, FAKE_FAIL: '1' }, st['run'] as string).args).toContain('jira\nreport');
     }
   });
