@@ -74,9 +74,17 @@ export const COMMANDS_HELP = [
   '- `/zforge update`: merge the default branch into the change\'s branch now (the code is verified again afterwards).',
 ].join('\n');
 
-/** The kinds of handled commands this change's commits name (`log`: their messages, scoped to the change, M1). */
+const LIMITED_RE = /^Zforge-Usage-Limit: command ([1-9][0-9]{0,18})$/gm;
+
+/**
+ * The kinds of handled commands this change's commits name (`log`: their messages, scoped to the change, M1). A run that
+ * stopped at a usage limit gives its command back (a Zforge-Usage-Limit line): the command is open again while there are
+ * at least as many of those lines as claims of it (it can stop at the limit more than once).
+ */
 export function handledFromLog(log: string): { id: number; kind: 'revise-spec' | 'revise-plan' | 'fix' | 'update' | 'refused' }[] {
-  return [...log.matchAll(HANDLED_RE)].map((m) => ({ kind: m[1] as 'revise-spec' | 'revise-plan' | 'fix' | 'update' | 'refused', id: Number(m[2]) }));
+  const all = [...log.matchAll(HANDLED_RE)].map((m) => ({ kind: m[1] as 'revise-spec' | 'revise-plan' | 'fix' | 'update' | 'refused', id: Number(m[2]) }));
+  const given = [...log.matchAll(LIMITED_RE)].map((m) => Number(m[1]));
+  return all.filter((h) => given.filter((id) => id === h.id).length < all.filter((o) => o.id === h.id).length);
 }
 
 /** The change was verified at some point: a Zforge-Verified-Code line with a CODE SIG among its commits (M5, "or was"). */
