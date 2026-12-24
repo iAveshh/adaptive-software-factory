@@ -15,7 +15,7 @@ const tokensText = (r: SpendRow): string => {
   return t.none ? 'tokens not recorded' : `${cell(t, shortCount)} tokens`;
 };
 /** A row without a dollar figure: the agent reports none, or it is not known. */
-const usdText = (r: SpendRow, reported: boolean): string => (r.costUsd.none ? (reported ? 'unknown' : 'not reported') : cell(r.costUsd, dollars));
+export const usdText = (r: SpendRow, reported: boolean): string => (r.costUsd.none ? (reported ? 'unknown' : 'not reported') : cell(r.costUsd, dollars));
 
 export function moneyOf(spend: Spend | null | undefined, costUsd: number | null): MoneyText {
   if (spend) return { usd: usdText(spend.total, spend.reported), tokens: tokensText(spend.total) };
@@ -23,11 +23,12 @@ export function moneyOf(spend: Spend | null | undefined, costUsd: number | null)
   return !costUsd ? { usd: 'not reported', tokens: '' } : { usd: dollars(costUsd), tokens: 'tokens not recorded' };
 }
 
-export function Money(p: MoneyText) {
+/** Dollars and, under them, tokens; `quiet` keeps the tokens for the tooltip and the accessible name only (one-line rows). */
+export function Money(p: MoneyText & { quiet?: boolean }) {
   return (
-    <span class="usd num" data-money="">
+    <span class="usd num" data-money="" title={p.quiet && p.tokens !== '' ? p.tokens : undefined}>
       <b>{p.usd}</b>
-      {p.tokens === '' ? null : <span>{p.tokens}</span>}
+      {p.tokens === '' ? null : <span class={p.quiet ? 'sr' : undefined}>{p.tokens}</span>}
     </span>
   );
 }
@@ -61,7 +62,14 @@ const AGENT_HEADS = ['Agent', '', 'Runs', 'New input', 'Cached', 'Output', 'At A
  * One line per agent and a total, under a header; with `onPick` each agent is a button. In a narrow chat the columns
  * between the bar and the dollars give way to a second line under the name.
  */
-export function AgentBars(p: { spend: Spend; picked?: string | null; onPick?(agent: string): void }) {
+export function AgentBars(p: {
+  spend: Spend;
+  /** In the Spend view: the picked agent, and picking one. */
+  picked?: string | null;
+  onPick?(agent: string): void;
+  /** On the board: an agent leads to the Spend view. */
+  onGo?(agent: string): void;
+}) {
   const max = Math.max(0, ...p.spend.rows.map((r) => r.costUsd.sum));
   const cells = (r: SpendRow, total: boolean) => {
     const runs = total && !r.runs ? '' : runsOf(r);
@@ -100,6 +108,10 @@ export function AgentBars(p: { spend: Spend; picked?: string | null; onPick?(age
       {p.spend.rows.map((r) =>
         p.onPick ? (
           <button key={r.agent} type="button" class="ag" data-agent={r.agent} aria-pressed={p.picked === r.agent} onClick={() => p.onPick!(r.agent)}>
+            {cells(r, false)}
+          </button>
+        ) : p.onGo ? (
+          <button key={r.agent} type="button" class="ag" data-agent-row={r.agent} data-pick-agent={r.agent} onClick={() => p.onGo!(r.agent)}>
             {cells(r, false)}
           </button>
         ) : (
@@ -156,7 +168,6 @@ function Item(p: { i: SpendItem; agent: string | null; share: number; open: bool
         </span>
         <Bar share={p.share} />
         <Money {...money} />
-        <span class="mk" aria-hidden="true">{p.open ? '−' : '+'}</span>
       </button>
       {p.open ? (
         <div class="det">
@@ -171,6 +182,19 @@ function Item(p: { i: SpendItem; agent: string | null; share: number; open: bool
       ) : null}
     </li>
   );
+}
+
+/** A picked agent in one line: runs, failed runs, dollars a run and share of the total. */
+function agentLine(r: SpendRow, total: SpendRow): string {
+  const about = r.costUsd.unknown ? 'about ' : '';
+  const parts =
+    r.runs === null
+      ? ['number of runs not known']
+      : [`${r.runs} run${r.runs === 1 ? '' : 's'}`, `${r.failed === 0 ? 'none' : r.failed} failed`, ...(r.costUsd.none || r.runs === 0 ? [] : [`${about}${dollars(r.costUsd.sum / r.runs)} a run`])];
+  if (!r.costUsd.none && total.costUsd.sum > 0) {
+    parts.push(`${r.costUsd.unknown || total.costUsd.unknown ? 'about ' : ''}${Math.round((r.costUsd.sum / total.costUsd.sum) * 100)}% of the total`);
+  }
+  return `${r.agent}: ${parts.join(', ')}.`;
 }
 
 /** The total of the chosen changes, one bar per agent, and the changes by what they cost. */
@@ -232,7 +256,7 @@ export function SpendTab(p: {
   return (
     <>
       {controls}
-      <div data-spend-total="">
+      <div class="total" data-spend-total="">
         <div class="big num">{total ? usdText(total.total, total.reported) : 'unknown'}</div>
         <div class="num">
           {total ? tokensText(total.total) : 'tokens not recorded'} over {changesText(p.items.length)}
@@ -247,6 +271,11 @@ export function SpendTab(p: {
             By agent <span class="hint">Pick one to see where it was spent</span>
           </h2>
           <AgentBars spend={total} picked={agent} onPick={(a) => p.onView({ agent: a === agent ? null : a })} />
+          {agent === null ? null : (
+            <p class="note" data-agent-line="">
+              {agentLine(total.rows.find((r) => r.agent === agent)!, total.total)}
+            </p>
+          )}
         </div>
       ) : null}
       <div>

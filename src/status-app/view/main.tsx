@@ -9,6 +9,7 @@ import { Board } from './board.js';
 import { Chips } from './chips.js';
 import { TOAST_MS, toastsFrom, useNow } from './live.js';
 import { slideIn } from './motion.js';
+import { OpenedContext, useOpenedStore } from './opened.js';
 import { Pill, rowStatus } from './timeline.js';
 import { ChangeScreen, Footer, Header, OpenLink, repoOf } from './screens.js';
 
@@ -204,8 +205,8 @@ interface Actions {
   toggle(pr: number): void;
   /** Shows the full board in place of the chips. */
   board(): void;
-  /** Switches between the light and the dark theme, and keeps the choice. */
-  theme(): void;
+  /** Picks light or dark, or (null) follows the app again, and keeps the choice. */
+  theme(pick: Theme | null): void;
   /** Polls now, for the merged changes. */
   needMerged(): void;
 }
@@ -223,12 +224,14 @@ function Toast(p: { text: string }) {
   );
 }
 
-function App(p: { model: Model | null; theme: Theme; on: Actions }) {
+function App(p: { model: Model | null; theme: Theme | null; on: Actions }) {
   // One clock for the whole card: timers and running bars advance every second with no extra polls.
   const now = useNow(1000);
   // The waiting stripe starts moving after the first tick, so nothing moves on first paint.
   const [start] = useState(now);
   const m = p.model;
+  // What is open inside a change goes when the change does (the one-change screen keeps showing its own).
+  const opened = useOpenedStore((pr) => m !== null && m.gone.has(pr) && pr !== m.focus && !m.merged?.some((x) => x.pr === pr));
   if (m === null) return <p class="loading tone-mut">Loading zforge status…</p>;
   const error = m.lost ? LOST : m.error;
   let head = null;
@@ -237,7 +240,7 @@ function App(p: { model: Model | null; theme: Theme; on: Actions }) {
     // The board draws its own header, with live counts.
     body = (
       <Board repo={m.repo} health={m.health} merged={m.merged} list={listed(m)} open={m.open} lines={m.lines} reviewText={m.reviewText} now={now}
-        theme={p.theme} onTheme={p.on.theme} onToggle={p.on.toggle} onNeedMerged={p.on.needMerged} />
+        updatedAt={m.updatedAt} paused={m.paused} theme={p.theme} onTheme={p.on.theme} onToggle={p.on.toggle} onNeedMerged={p.on.needMerged} />
     );
   } else if (m.screen === 'waiting' || m.screen === 'in-flight') {
     // The view objects themselves go to the chips (not copies).
@@ -264,12 +267,15 @@ function App(p: { model: Model | null; theme: Theme; on: Actions }) {
     if (v !== undefined) body = <ChangeScreen v={v} gone={m.gone.has(m.focus)} line={m.lines.get(m.focus)} text={m.reviewText.get(m.focus)} medianMs={m.health?.medianStageMs ?? null} now={now} />;
   }
   return (
-    <div class="app" data-live={now === start ? undefined : ''}>
-      {head}
-      {body ?? (error === null ? <p class="loading tone-mut">Nothing to show yet.</p> : null)}
-      <Footer updatedAt={m.updatedAt} paused={m.paused} error={error} />
-      {m.toasts[0] === undefined ? null : <Toast key={m.toastsShown} text={m.toasts[0]} />}
-    </div>
+    <OpenedContext.Provider value={opened}>
+      <div class="app" data-live={now === start ? undefined : ''}>
+        {head}
+        {body ?? (error === null ? <p class="loading tone-mut">Nothing to show yet.</p> : null)}
+        {/* The board says how fresh it is in its header. */}
+        <Footer updatedAt={m.screen === 'board' ? null : m.updatedAt} paused={m.paused} error={error} />
+        {m.toasts[0] === undefined ? null : <Toast key={m.toastsShown} text={m.toasts[0]} />}
+      </div>
+    </OpenedContext.Provider>
   );
 }
 
@@ -300,6 +306,9 @@ export function mount(root: HTMLElement, bridge: Bridge, opts: { pollMs?: number
   const applyTheme = () => {
     html.dataset['theme'] = ownTheme ?? hostTheme;
     html.style.colorScheme = ownTheme ?? hostTheme;
+    // A pick that differs from the app uses only our own colours, so the two never mix.
+    if (ownTheme !== null && ownTheme !== hostTheme) html.dataset['own'] = '';
+    else delete html.dataset['own'];
   };
   applyTheme();
 
@@ -307,7 +316,7 @@ export function mount(root: HTMLElement, bridge: Bridge, opts: { pollMs?: number
   const draw = () =>
     render(
       <OpenLink.Provider value={openLink}>
-        <App model={model} theme={ownTheme ?? hostTheme} on={on} />
+        <App model={model} theme={ownTheme} on={on} />
       </OpenLink.Provider>,
       root,
     );
@@ -329,10 +338,10 @@ export function mount(root: HTMLElement, bridge: Bridge, opts: { pollMs?: number
     draw();
   });
   const on: Actions = {
-    theme: () => {
-      ownTheme = (ownTheme ?? hostTheme) === 'dark' ? 'light' : 'dark';
+    theme: (pick) => {
+      ownTheme = pick;
       try {
-        localStorage.setItem(THEME_KEY, ownTheme);
+        localStorage.setItem(THEME_KEY, pick ?? 'app');
       } catch {
         // A sandboxed frame: the pick holds for this view.
       }

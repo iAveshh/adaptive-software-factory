@@ -1,162 +1,21 @@
 import { Fragment } from 'preact';
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { cell, costText, dollars, sumSpends, type Spend } from '../../evidence/spend.js';
 import type { ChangeView, ReviewText } from '../change.js';
 import type { Health, MergedChange } from '../health.js';
 import { ageText, changesText, extraRunsText } from '../text.js';
 import type { Row } from '../timeline.js';
-import { countUp, stopCount } from './motion.js';
-import { filterChanges, NO_FILTERS, revealing, spendItems, stateOf, type Filters, type Sort, type StateFilter } from './controls.js';
-import { ChangeDetail, DecisionStrip, Empty, FlipList } from './screens.js';
+import type { Theme } from './bridge.js';
+import { filterChanges, NO_FILTERS, revealing, shortStatus, spendItems, stateOf, type Filters, type Sort, type StateFilter, type Tile } from './controls.js';
+import { Figures } from './figures.js';
+import { Recent } from './merged.js';
+import { loadPrefs, savePrefs, type Prefs, type Section } from './prefs.js';
+import { ChangeDetail, DecisionStrip, decisionsOf, Empty, FlipList } from './screens.js';
 import { AgentBars, LeftOut, Money, moneyOf, SpendTab, type SpendView } from './spend.js';
-import { aiApproved, currentRow, rowStatus, SevBadges, StageBar, StatusIcon, stagesOf, timerText, type Tone } from './timeline.js';
+import { aiApproved, currentRow, Pill, rowStatus, rowTimer, SevBadges, StageBar, StatusIcon, stagesOf, type Tone } from './timeline.js';
+import { ViewMenu } from './view-menu.js';
 
 export { barFill, rowStatus } from './timeline.js';
-
-const pct = (x: number) => `${Math.round(x * 100)}%`;
-const usd = (x: number) => `$${x.toFixed(2)}`;
-const whole = (x: number) => String(Math.round(x));
-const sign = (x: number) => (x > 0 ? '+' : '−');
-
-type Delta = { text: string; better: boolean | null } | null;
-
-/** The change against the prior window; `lowerIsBetter` for lead time and waiting. */
-function delta(now: number | null, before: number | null, fmt: (abs: number) => string, lowerIsBetter: boolean): Delta {
-  if (now === null || before === null) return null;
-  const d = now - before;
-  const shown = fmt(Math.abs(d));
-  if (shown === fmt(0)) return { text: 'same', better: null };
-  return { text: `${sign(d)}${shown}`, better: lowerIsBetter ? d < 0 : d > 0 };
-}
-const pts = (abs: number) => `${Math.round(abs * 100)} pts`;
-
-/** A 14-point trend: line, area at 12% and an end dot; `null` points break the line. */
-export function Spark(p: { points: readonly (number | null)[]; tone: 'ok' | 'run' }) {
-  const known = p.points.filter((x): x is number => x !== null);
-  const W = 100;
-  const H = 26;
-  if (known.length === 0) return <svg class="spark" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true" />;
-  const min = Math.min(...known);
-  const span = Math.max(...known) - min || 1;
-  const n = p.points.length;
-  const at = (v: number, i: number): [number, number] => [n === 1 ? W : (i * W) / (n - 1), H - 3 - ((v - min) / span) * (H - 6)];
-  const runs: [number, number][][] = [];
-  let run: [number, number][] = [];
-  p.points.forEach((v, i) => {
-    if (v === null) {
-      if (run.length > 0) runs.push(run);
-      run = [];
-    } else run.push(at(v, i));
-  });
-  if (run.length > 0) runs.push(run);
-  const d = (r: [number, number][]) => r.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
-  const end = runs.at(-1)?.at(-1);
-  return (
-    <svg class="spark" data-tone={p.tone} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
-      {runs.map((r, i) => (
-        <g key={i}>
-          <path class="spark-a" d={`${d(r)} L${r.at(-1)![0].toFixed(1)} ${H} L${r[0]![0].toFixed(1)} ${H}Z`} />
-          <path class="spark-l" data-line="" d={d(r)} vector-effect="non-scaling-stroke" />
-        </g>
-      ))}
-      {end !== undefined ? <circle class="spark-d" cx={end[0].toFixed(1)} cy={end[1].toFixed(1)} r="2.4" /> : null}
-    </svg>
-  );
-}
-
-/** One figure: label, value (counting from the old number to the new), change against the prior window, trend. */
-export function Kpi(p: {
-  id: string;
-  label: string;
-  value: string;
-  n: number | null;
-  fmt: (n: number) => string;
-  delta: Delta;
-  /** Spend's change is a rate, not a judgement: it gets no colour. */
-  plain?: boolean;
-  points: readonly (number | null)[];
-  enough: boolean;
-  /** Makes the tile a button. */
-  onOpen?(): void;
-}) {
-  const value = useRef<HTMLDivElement | null>(null);
-  const prev = useRef<number | null>(null);
-  useLayoutEffect(() => {
-    const was = prev.current;
-    prev.current = p.n;
-    const el = value.current;
-    if (el === null || was === p.n) return;
-    if (was !== null && p.n !== null) countUp(el, was, p.n, p.fmt);
-    else stopCount(el); // the figure became (or stopped being) unknown: show the rendered text as it is
-  });
-  // Only on unmount (layout-effect cleanups run before every re-run): a count must not outlive its tile.
-  useEffect(() => {
-    const el = value.current;
-    return () => {
-      if (el !== null) stopCount(el);
-    };
-  }, []);
-  const tone = p.plain || p.delta?.better !== true ? 'mut' : 'ok';
-  const body = (
-    <>
-      <span class="kpi-n">{p.label}</span>
-      <span class="kpi-v">
-        <span ref={value} class="num" data-value="">
-          {p.value}
-        </span>
-        {p.delta !== null ? (
-          <span class={p.plain ? 'kpi-d num' : `kpi-d num tone-${tone}`} data-delta="">
-            {p.delta.text}
-          </span>
-        ) : null}
-      </span>
-      {p.enough ? <Spark points={p.points} tone={tone === 'ok' ? 'ok' : 'run'} /> : <span class="kpi-none">not enough history yet</span>}
-    </>
-  );
-  return p.onOpen ? (
-    <button type="button" class="kpi" data-tile={p.id} title="Open the Spend tab" onClick={p.onOpen}>
-      {body}
-    </button>
-  ) : (
-    <div class="kpi" data-tile={p.id}>
-      {body}
-    </div>
-  );
-}
-
-const rounds = (x: number) => x.toFixed(1);
-
-function Kpis(p: { h: Health; aiReview: boolean; onSpend(): void }) {
-  const { h } = p;
-  const e = h.enoughHistory;
-  const known = (x: number | null) => (e ? x : null);
-  const lead = known(h.medianTicketToMergeMs);
-  const waiting = known(h.waitingShare);
-  const clean = known(h.cleanShare);
-  const mergedDelta = h.merged - h.mergedPrior;
-  // A merged change without a full figure: the spend figures are lower bounds.
-  const plus = h.costPartial > 0 ? '+' : '';
-  const spent = (x: number) => `${usd(x)}${plus}`;
-  const without = plus === '' ? '' : ` · ${h.costPartial} without a full figure`;
-  return (
-    <div class={p.aiReview ? 'kpis six' : 'kpis'}>
-      <Kpi id="merged" label="merged" value={String(h.merged)} n={h.merged} fmt={whole} enough={e} points={h.trends.merged}
-        delta={{ text: mergedDelta === 0 ? 'same' : `${sign(mergedDelta)}${Math.abs(mergedDelta)}`, better: mergedDelta === 0 ? null : mergedDelta > 0 }} />
-      <Kpi id="lead" label="ticket → merge" value={lead === null ? '—' : ageText(lead)} n={lead} fmt={ageText} enough={e} points={h.trends.leadMs}
-        delta={e ? delta(lead, h.prior.leadMs, ageText, true) : null} />
-      <Kpi id="waiting" label="waiting on people" value={waiting === null ? '—' : pct(waiting)} n={waiting} fmt={pct} enough={e} points={h.trends.waitingShare}
-        delta={e ? delta(waiting, h.prior.waitingShare, pts, true) : null} />
-      <Kpi id="clean" label="merged without a failed run" value={clean === null ? '—' : pct(clean)} n={clean} fmt={pct} enough={e} points={h.trends.cleanShare}
-        delta={e ? delta(clean, h.prior.cleanShare, pts, false) : null} />
-      <Kpi id="spend" label="spend at API prices" value={spent(h.costTotal)} n={h.costTotal} fmt={spent} enough={e} points={h.trends.spend} plain onOpen={p.onSpend}
-        delta={{ text: `${h.costPerChange === null ? 'none reported' : `${h.costMissing === 0 ? spent(h.costPerChange) : `about ${usd(h.costPerChange)}`}/change`}${without}`, better: null }} />
-      {p.aiReview ? (
-        <Kpi id="rounds" label="AI review · avg rounds" value={h.avgReviewRounds == null ? '—' : rounds(h.avgReviewRounds)} n={h.avgReviewRounds ?? null} fmt={rounds}
-          enough={e} points={h.trends.reviewRounds ?? []} delta={null} />
-      ) : null}
-    </div>
-  );
-}
 
 /** The median wait at each approval that has data, and the extra agent runs; nothing without enough history (the figures say so). */
 function Waits(p: { h: Health }) {
@@ -164,9 +23,7 @@ function Waits(p: { h: Health }) {
   if (!h.enoughHistory) return null;
   return (
     <div class="sec" data-section="waits">
-      <h2 class="sub">
-        Waits and extra runs {h.approvalWaits.length > 0 ? <span class="hint">median wait at each approval</span> : null}
-      </h2>
+      <h2 class="sub">{h.approvalWaits.length > 0 ? 'Median wait at each approval' : 'Extra agent runs'}</h2>
       {h.approvalWaits.length === 0 ? null : (
         <div class="merged" data-approvals="">
           {h.approvalWaits.map((w) => (
@@ -185,9 +42,10 @@ function Waits(p: { h: Health }) {
 
 /** A chip's mark for its state, so the state does not rest on colour. */
 const MARKS: Record<Tone, string> = { y: '●', o: '◆', b: '○', p: '↻', r: '✕', g: '✓', m: '·' };
-const LEGEND: readonly (readonly [Tone, string])[] = [['y', 'waiting on a person'], ['b', 'agent working'], ['r', 'failed']];
+/** The original's legend, each colour with its mark. */
+const LEGEND: readonly (readonly [Tone, string])[] = [['b', 'blue = agent working'], ['y', 'amber = waiting on a person'], ['r', 'red = failed']];
 const LEGEND_AI: readonly (readonly [Tone, string])[] = [
-  ['y', 'waiting on a person'], ['o', 'waiting on a decision'], ['b', 'agent working'], ['p', 'AI review'], ['r', 'failed'],
+  ['b', 'blue = agent working'], ['p', 'purple = AI review'], ['y', 'amber = waiting on a person'], ['o', 'orange = decision'], ['r', 'red = failed'],
 ];
 
 /** One column per stage with each open change as a chip where it sits now; a head filters the list, a chip opens. */
@@ -195,7 +53,19 @@ function Lane(p: { list: readonly ChangeView[]; stage: Row | null; onStage(stage
   const rows = stagesOf(p.list);
   return (
     <div class="sec" data-section="lane">
-      <h2 class="sub">Where everything is right now</h2>
+      <div class="flow-l">
+        <h2>Where everything is right now</h2>
+        <p class="legend" data-lane-legend="">
+          {(rows.length === 6 ? LEGEND_AI : LEGEND).map(([tone, words], i) => (
+            <Fragment key={tone}>
+              {i === 0 ? null : ' · '}
+              <span data-tone={tone}>
+                <i aria-hidden="true">{MARKS[tone]}</i> {words}
+              </span>
+            </Fragment>
+          ))}
+        </p>
+      </div>
       <div class="lane" data-lane="" data-n={rows.length === 6 ? '6' : undefined}>
         {rows.map((r) => {
           const here = p.list.filter((v) => currentRow(v) === r);
@@ -221,16 +91,6 @@ function Lane(p: { list: readonly ChangeView[]; stage: Row | null; onStage(stage
           );
         })}
       </div>
-      <p class="note legend" data-lane-legend="">
-        {(rows.length === 6 ? LEGEND_AI : LEGEND).map(([tone, words], i) => (
-          <Fragment key={tone}>
-            {i === 0 ? null : ' · '}
-            <span data-tone={tone}>
-              <i aria-hidden="true">{MARKS[tone]}</i> {words}
-            </span>
-          </Fragment>
-        ))}
-      </p>
     </div>
   );
 }
@@ -241,19 +101,19 @@ function usedSoFar(list: readonly ChangeView[]): string {
   return total && !total.none ? `${cell(total, dollars)} so far` : 'spend not reported';
 }
 
-/** The merged changes' spend by agent over the figures' 14 days, with the way to the Spend tab. */
-function Agents(p: { spend: Spend | null | undefined; onSpend(): void }) {
+/** The merged changes' spend by agent over the figures' 14 days; an agent leads to the Spend view with it picked. */
+function Agents(p: { spend: Spend | null | undefined; onSpend(agent: string | null): void }) {
   return (
     <div class="sec" data-section="agents" data-agents-14="">
       <h2 class="sub">
-        Spend by agent <span class="hint">merged in the last 14 days</span>
-        <button type="button" class="link sub-r" data-action="spend" onClick={p.onSpend}>
+        Spend by agent · merged in the last 14 days
+        <button type="button" class="link sub-r" data-action="spend" onClick={() => p.onSpend(null)}>
           By pull request →
         </button>
       </h2>
       {p.spend && p.spend.rows.length > 0 ? (
         <>
-          <AgentBars spend={p.spend} />
+          <AgentBars spend={p.spend} onGo={p.onSpend} />
           <p class="note">{costText(p.spend)}</p>
         </>
       ) : (
@@ -271,38 +131,54 @@ export interface RowsProps {
   medianMs: Partial<Record<Row, number>> | null;
   /** The card's clock, ticking every second. */
   now: number;
+  /** Without owner and stage bar. */
+  compact: boolean;
   onToggle(pr: number): void;
 }
 
-/** The listed changes with their owner, status and timer, review badges, stage bar and spend; a row opens to its detail. */
+/** A row's state in a few words and its timer; the full words are the tooltip and what a screen reader hears. */
+function RowState(p: { v: ChangeView; now: number }) {
+  const { v } = p;
+  const st = rowStatus(v);
+  const { agent, timer } = rowTimer(v, p.now);
+  const joined = (words: string, between: string) => (timer === '' ? words : `${words}${between}${timer}`);
+  const full = joined(st.text, ' · ');
+  return (
+    <span class="st num" data-status="" data-tone={st.tone} data-green={aiApproved(v) ? '' : undefined} title={full}>
+      <span data-short="" aria-hidden="true">
+        {joined(aiApproved(v) ? 'AI approved' : shortStatus(v), agent ? ' ' : ' · ')}
+      </span>
+      <span class="sr">{full}</span>
+    </span>
+  );
+}
+
+/** The listed changes on one line each: title, open findings, owner, stage bar, state and dollars; a row opens to its detail. */
 export function Rows(p: RowsProps) {
   const now = p.now;
   return (
-    <FlipList tag="ul" attrs={{ class: 'rows', 'data-rows': '' }} keys={p.list.map((v) => String(v.pr))}>
+    <FlipList tag="ul" attrs={{ class: p.compact ? 'rows compact' : 'rows', 'data-rows': '' }} keys={p.list.map((v) => String(v.pr))}>
       {p.list.map((v) => {
         const st = rowStatus(v);
-        const timer = timerText(v, now);
         return (
           <li key={v.pr} data-pr={String(v.pr)} data-tone={st.tone}>
             <button type="button" class="row" aria-expanded={p.open === v.pr} onClick={() => p.onToggle(v.pr)}>
               <StatusIcon tone={st.tone} />
-              <span class="who">
+              <span class="tc">
                 <span class="title" title={v.title}>
                   <span class="id num">#{v.pr}</span>
                   {v.title}
                 </span>
-                <span class="meta">
-                  {v.owner === null ? null : <span class="own">@{v.owner}</span>}
-                  {v.owner === null ? null : ' · '}
-                  <span class="st num" data-status="" data-tone={st.tone} data-green={aiApproved(v) ? '' : undefined}>
-                    {timer === '' ? st.text : `${st.text} · ${timer}`}
-                  </span>
-                  <SevBadges v={v} />
-                </span>
+                <SevBadges v={v} short />
               </span>
-              <StageBar v={v} medianMs={p.medianMs} now={now} />
-              <Money {...moneyOf(v.spend, v.costUsd)} />
-              <span class="mk" aria-hidden="true">{p.open === v.pr ? '−' : '+'}</span>
+              {p.compact ? null : (
+                <span class="own" title={v.owner === null ? undefined : `@${v.owner}`}>
+                  {v.owner === null ? '' : `@${v.owner}`}
+                </span>
+              )}
+              {p.compact ? null : <StageBar v={v} medianMs={p.medianMs} now={now} />}
+              <RowState v={v} now={now} />
+              <Money {...moneyOf(v.spend, v.costUsd)} quiet />
             </button>
             {p.open === v.pr ? (
               <ChangeDetail v={v} line={p.lines.get(v.pr)} text={p.reviewText.get(v.pr)} medianMs={p.medianMs} now={now} />
@@ -314,46 +190,17 @@ export function Rows(p: RowsProps) {
   );
 }
 
-/** Changes merged in the last 7 days, each with its ticket-to-merge time and, once the merged changes are there, its dollars. */
-function Recent(p: { recent: Health['recent']; merged: readonly MergedChange[] | null }) {
-  return (
-    <div class="sec" data-section="recent" data-recent="">
-      <h2 class="sub">
-        Recently merged <span class="hint">last 7 days · ticket to merge</span>
-      </h2>
-      {p.recent.length === 0 ? (
-        <p class="note">Nothing merged in the last 7 days.</p>
-      ) : (
-        <ul class="done">
-          {p.recent.map((r) => {
-            const m = p.merged?.find((x) => x.pr === r.pr);
-            return (
-              <li key={r.pr} data-pr={String(r.pr)}>
-                <span class="id num">#{r.pr}</span>
-                <span class="title" title={r.title}>
-                  {r.title}
-                </span>
-                <span class="num tone-mut">{ageText(r.leadMs)}</span>
-                <span class="num done-usd" {...(m ? { 'data-money': '' } : {})}>
-                  {m ? moneyOf(m.spend, m.costUsd).usd : ''}
-                </span>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-const TABS = [['overview', 'Overview'], ['spend', 'Spend']] as const;
+const TABS = [['overview', 'Board'], ['spend', 'Spend']] as const;
 type Tab = (typeof TABS)[number][0];
 const SORTS: readonly (readonly [Sort, string])[] = [['people', 'Needs people first'], ['spend', 'Highest spend'], ['longest', 'Longest in this state'], ['newest', 'Newest']];
-/** The header counts of the original board; the last value marks those only the AI reviewer has. */
-const COUNTS: readonly (readonly [StateFilter, string, boolean])[] = [
-  ['waiting', 'waiting on people', false], ['decision', 'waiting on a decision', true], ['working', 'agents working', false],
-  ['review', 'in AI review', true], ['failed', 'failed', false],
+/** The header pills of the original board, which filter the list; the last value marks those only the AI reviewer has. */
+const PILLS: readonly (readonly [StateFilter, Tone, string, boolean])[] = [
+  ['working', 'b', 'working', false], ['waiting', 'y', 'waiting on people', false], ['review', 'p', 'in review', true],
+  ['decision', 'o', 'waiting on a decision', true], ['failed', 'r', 'failed', false],
 ];
+
+/** How long ago the figures were read, to the second under a minute. */
+const agoText = (ms: number): string => `${ms < 60_000 ? `${Math.max(0, Math.floor(ms / 1000))}s` : ageText(ms)} ago`;
 
 /** The search box and the person and sort pickers of the list. */
 function Controls(p: { filters: Filters; owners: readonly string[]; onChange(change: Partial<Filters>): void }) {
@@ -394,39 +241,59 @@ export interface BoardProps {
   reviewText: ReadonlyMap<number, ReviewText>;
   /** The card's clock, ticking every second. */
   now: number;
-  theme: 'light' | 'dark';
-  onTheme(): void;
+  updatedAt: number | null;
+  paused: boolean;
+  /** The theme the person picked; null follows the app. */
+  theme: Theme | null;
+  onTheme(theme: Theme | null): void;
   onToggle(pr: number): void;
   /** Ask for the merged changes now, not at the next poll. */
   onNeedMerged(): void;
 }
 
 /**
- * The repository and theme switch, then two tabs. The overview holds, in order: counts that filter the list, the
- * decisions that wait, the 14-day figures, the stage lane, the open changes, spend by agent, the waits and what was
- * merged. The Spend tab adds spend up over open and merged changes. What is picked here is local, so a poll keeps it.
+ * The header (repository, Board or Spend, View, how fresh the data is, and pills that filter), then the board in the
+ * original's order: the 14-day figures, the waits, the decisions that wait, the stage lane, the open changes, spend by
+ * agent and what was merged. The Spend view adds spend up over open and merged changes. What is picked here is local,
+ * so a poll keeps it.
  */
 export function Board(p: BoardProps) {
   const [tab, setTab] = useState<Tab>('overview');
-  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
+  const [prefs, setPrefs] = useState<Prefs>(loadPrefs);
+  const [filters, setFilters] = useState<Omit<Filters, 'sort'>>(NO_FILTERS);
+  const [menu, setMenu] = useState(false);
+  const [drill, setDrill] = useState<{ tile: Tile | null; pr: number | null }>({ tile: null, pr: null });
+  const [recent, setRecent] = useState<number | null>(null);
+  const [allDecisions, setAllDecisions] = useState(false);
   const [spendView, setSpendView] = useState<SpendView>({ scope: 'all', days: 14, agent: null, open: null });
   const h = p.health;
   const nav = useRef<HTMLElement | null>(null);
+  const viewButton = useRef<HTMLButtonElement | null>(null);
   /** The row a lane chip asked for, until it is on screen. */
   const wanted = useRef<number | null>(null);
   const lists = useRef<HTMLDivElement | null>(null);
 
+  const keep = (next: Prefs) => {
+    setPrefs(next);
+    savePrefs(next);
+  };
   const owners = [...new Set(p.list.flatMap((v) => (v.owner === null ? [] : [v.owner])))].sort();
   const stages = stagesOf(p.list);
   const ai = p.list.some((v) => v.aiReview === true);
-  // A picked person, stage or count that the open changes no longer have is dropped, so the list is not silently empty.
+  // A picked person, stage or pill that the open changes no longer have is dropped, so the list is not silently empty.
   const state = !ai && (filters.state === 'review' || filters.state === 'decision') ? null : filters.state;
   const owner = filters.owner !== null && owners.includes(filters.owner) ? filters.owner : null;
   const stage = filters.stage !== null && stages.includes(filters.stage) ? filters.stage : null;
-  const picked: Filters = { ...filters, state, owner, stage };
+  const picked: Filters = { ...filters, state, owner, stage, sort: prefs.sort };
   useLayoutEffect(() => {
     if (state !== filters.state || owner !== filters.owner || stage !== filters.stage) setFilters(picked);
   }, [state, owner, stage]);
+  // A change opened under a figure or a chip that is no longer merged within reach is closed.
+  const gone = (pr: number | null) => pr !== null && p.merged !== null && !p.merged.some((m) => m.pr === pr);
+  useLayoutEffect(() => {
+    if (gone(drill.pr)) setDrill({ ...drill, pr: null });
+    if (gone(recent)) setRecent(null);
+  }, [p.merged]);
   useLayoutEffect(() => {
     const row = wanted.current === null ? null : lists.current?.querySelector<HTMLElement>(`li[data-pr="${wanted.current}"]:not([data-ghost])`);
     if (!row) return;
@@ -434,37 +301,31 @@ export function Board(p: BoardProps) {
     row.scrollIntoView?.({ block: 'nearest' });
     row.querySelector<HTMLElement>('.row')?.focus({ preventScroll: true });
   });
-
-  const head = (
-    <header class="hd" data-board-head="">
-      <b class="hd-t" title={p.repo ?? 'Zforge'}>
-        {p.repo ?? 'Zforge'}
-      </b>
-      <span class="tone-mut">last 14 days</span>
-      <button type="button" class="link hd-r" data-action="theme" onClick={p.onTheme}>
-        {p.theme === 'dark' ? 'Light' : 'Dark'}
-      </button>
-    </header>
-  );
-  if (h !== null && p.list.length === 0 && h.merged === 0 && !p.merged?.length) {
-    return (
-      <>
-        {head}
-        <Empty title="No zforge changes yet" body="The board fills in when zforge opens its first pull request." />
-        <LeftOut n={h.closedLeftOut} />
-      </>
-    );
-  }
+  useLayoutEffect(() => {
+    if (!menu) return;
+    const close = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setMenu(false);
+      viewButton.current?.focus();
+    };
+    document.addEventListener('keydown', close);
+    return () => document.removeEventListener('keydown', close);
+  }, [menu]);
 
   const openTab = (t: Tab) => {
     setTab(t);
     if (t === 'spend' && p.merged === null) p.onNeedMerged();
   };
-  /** From the overview's 14-day figures: the Spend tab opens on the same merged changes, so its total is the one clicked. */
-  const toSpend = () => {
-    setSpendView({ scope: 'merged', days: 14, agent: null, open: null });
+  /** Back to the board with the list on it, whatever View hides. */
+  const toList = () => {
+    setTab('overview');
+    if (prefs.hidden.includes('flight')) keep({ ...prefs, hidden: prefs.hidden.filter((s) => s !== 'flight') });
+  };
+  /** From the board's 14-day spend by agent: the Spend view on the same merged changes, so its total is the one shown. */
+  const toSpend = (agent: string | null) => {
+    setSpendView({ scope: 'merged', days: 14, agent, open: null });
     openTab('spend');
-    // What was clicked goes away with the overview: the focus goes to the tab that opened.
+    // What was clicked goes away with the board: the focus goes to the view that opened.
     nav.current?.querySelector<HTMLElement>('[data-tab="spend"]')?.focus({ preventScroll: true });
     nav.current?.scrollIntoView?.({ block: 'nearest' });
   };
@@ -478,78 +339,130 @@ export function Board(p: BoardProps) {
   };
 
   const states = p.list.map(stateOf);
+  const waiting = decisionsOf(p.list).length > 0;
+  const age = p.updatedAt === null ? null : agoText(p.now - p.updatedAt);
+  const head = (
+    <header class="bh" data-board-head="">
+      <div class="hd">
+        <b class="hd-t" title={p.repo ?? 'Zforge'}>
+          {p.repo ?? 'Zforge'}
+        </b>
+        <nav ref={nav} class="segmented tabs" role="tablist" onKeyDown={onKey}>
+          {TABS.map(([t, label]) => (
+            <button key={t} type="button" role="tab" data-tab={t} aria-selected={tab === t} tabIndex={tab === t ? 0 : -1} onClick={() => openTab(t)}>
+              {label}
+            </button>
+          ))}
+        </nav>
+        <button ref={viewButton} type="button" class="btn" data-action="view" aria-expanded={menu} onClick={() => setMenu(!menu)}>
+          View
+        </button>
+        {age === null ? null : (
+          <span class="hd-r num tone-mut" data-updated="">
+            {p.paused ? <span class="tone-wait">paused</span> : 'live'} · updated {age}
+          </span>
+        )}
+      </div>
+      <div class="pills">
+        {PILLS.filter(([, , , aiOnly]) => ai || !aiOnly).map(([of, tone, label]) => (
+          <Pill key={of} id={of} tone={tone} n={states.filter((s) => s === of).length} label={label} pressed={state === of}
+            onClick={() => {
+              toList();
+              setFilters({ ...picked, state: state === of && tab === 'overview' ? null : of });
+            }} />
+        ))}
+      </div>
+      {menu ? <ViewMenu prefs={prefs} theme={p.theme} waiting={waiting} onPrefs={keep} onTheme={p.onTheme} /> : null}
+    </header>
+  );
+  if (h !== null && p.list.length === 0 && h.merged === 0 && !p.merged?.length) {
+    return (
+      <>
+        {head}
+        <Empty title="No zforge changes yet" body="The board fills in when zforge opens its first pull request." />
+        <LeftOut n={h.closedLeftOut} />
+      </>
+    );
+  }
+
   const all = filterChanges(p.list, NO_FILTERS);
   const shown = filterChanges(p.list, picked);
   const pick = (v: ChangeView) => {
+    toList();
     wanted.current = v.pr;
     // A new object even with nothing to clear, so the effect runs when the row is already open.
     setFilters(revealing(v, picked));
     if (p.open !== v.pr) p.onToggle(v.pr);
   };
+  const need = () => {
+    if (p.merged === null) p.onNeedMerged();
+  };
+  const show = (s: Section) => !prefs.hidden.includes(s) || (s === 'decisions' && waiting);
   return (
     <>
       {head}
-      <nav ref={nav} class="tabs" role="tablist" onKeyDown={onKey}>
-        {TABS.map(([t, label]) => (
-          <button key={t} type="button" role="tab" data-tab={t} aria-selected={tab === t} tabIndex={tab === t ? 0 : -1} onClick={() => openTab(t)}>
-            {label}
-          </button>
-        ))}
-      </nav>
       <section class="screen board" role="tabpanel" key={tab}>
         {tab === 'overview' ? (
           <>
-            <div class="sec counts" data-section="counts">
-              {COUNTS.filter(([, , aiOnly]) => ai || !aiOnly).map(([of, label]) => {
-                const n = states.filter((s) => s === of).length;
-                return (
-                  <button key={of} type="button" data-count={of} data-zero={n === 0 ? '' : undefined} aria-pressed={state === of}
-                    onClick={() => setFilters({ ...picked, state: state === of ? null : of })}>
-                    <b class="num">{n}</b>
-                    <span>{label}</span>
-                  </button>
-                );
-              })}
-            </div>
-            <DecisionStrip list={all} reviewText={p.reviewText} now={p.now} />
-            <div class="sec" data-section="figures">
-              <h2 class="sub">
-                The last 14 days <span class="hint">against the 14 days before</span>
-              </h2>
-              {h === null ? <p class="note">Loading the 14-day figures…</p> : <Kpis h={h} aiReview={ai} onSpend={toSpend} />}
-              {h === null ? null : <LeftOut n={h.closedLeftOut} />}
-            </div>
-            <Lane list={all} stage={stage} onStage={(r) => setFilters({ ...picked, stage: stage === r ? null : r })} onPick={pick} />
-            <div ref={lists} class="sec" data-section="flight">
-              <h2 class="sub">
-                In flight <span class="num tone-mut">{p.list.length}</span>
-                {p.list.length > 0 ? (
-                  <span class="num sub-r hint" data-flight-total="">
-                    {usedSoFar(p.list)}
-                  </span>
+            {!show('figures') ? null : (
+              <div class="sec" data-section="figures">
+                {h === null ? (
+                  <p class="note">Loading the 14-day figures…</p>
+                ) : (
+                  <Figures h={h} aiReview={ai} merged={p.merged} tile={drill.tile} change={drill.pr} now={p.now}
+                    onTile={(tile) => {
+                      need();
+                      setDrill({ tile: drill.tile === tile ? null : tile, pr: null });
+                    }}
+                    onChange={(pr) => setDrill({ ...drill, pr: drill.pr === pr ? null : pr })} />
+                )}
+              </div>
+            )}
+            {h === null ? null : <LeftOut n={h.closedLeftOut} />}
+            {h === null || !show('waits') ? null : <Waits h={h} />}
+            {show('decisions') ? <DecisionStrip list={all} reviewText={p.reviewText} now={p.now} all={allDecisions} onAll={() => setAllDecisions(!allDecisions)} /> : null}
+            {show('lane') ? <Lane list={all} stage={stage} onStage={(r) => { toList(); setFilters({ ...picked, stage: stage === r ? null : r }); }} onPick={pick} /> : null}
+            {!show('flight') ? null : (
+              <div ref={lists} class="sec inflight" data-section="flight">
+                <h2 class="sub">
+                  In flight <span class="num tone-mut">{p.list.length}</span>
+                  {p.list.length > 0 ? (
+                    <span class="num sub-r" data-flight-total="">
+                      {usedSoFar(p.list)}
+                    </span>
+                  ) : null}
+                </h2>
+                <Controls filters={picked} owners={owners}
+                  onChange={({ sort, ...c }) => {
+                    if (sort !== undefined) keep({ ...prefs, sort });
+                    setFilters({ ...picked, ...c });
+                  }} />
+                {/* The list stays mounted when empty, so the last row can still fade out. */}
+                <Rows list={shown} open={p.open} lines={p.lines} reviewText={p.reviewText} medianMs={h?.medianStageMs ?? null} now={p.now} compact={prefs.compact} onToggle={p.onToggle} />
+                {p.list.length === 0 ? <p class="note">Nothing is in flight.</p> : null}
+                {p.list.length > 0 && shown.length === 0 ? (
+                  <p class="note">
+                    Nothing matches.{' '}
+                    <button type="button" class="link" data-action="clear"
+                      onClick={() => {
+                        // This button goes away with the filters.
+                        lists.current?.querySelector<HTMLElement>('[data-control="search"]')?.focus();
+                        setFilters(NO_FILTERS);
+                      }}>
+                      Clear filters
+                    </button>
+                  </p>
                 ) : null}
-              </h2>
-              <Controls filters={picked} owners={owners} onChange={(c) => setFilters({ ...picked, ...c })} />
-              {/* The list stays mounted when empty, so the last row can still fade out. */}
-              <Rows list={shown} open={p.open} lines={p.lines} reviewText={p.reviewText} medianMs={h?.medianStageMs ?? null} now={p.now} onToggle={p.onToggle} />
-              {p.list.length === 0 ? <p class="note">Nothing is in flight.</p> : null}
-              {p.list.length > 0 && shown.length === 0 ? (
-                <p class="note">
-                  Nothing matches.{' '}
-                  <button type="button" class="link" data-action="clear"
-                    onClick={() => {
-                      // This button goes away with the filters.
-                      lists.current?.querySelector<HTMLElement>('[data-control="search"]')?.focus();
-                      setFilters({ ...NO_FILTERS, sort: filters.sort });
-                    }}>
-                    Clear filters
-                  </button>
-                </p>
-              ) : null}
-            </div>
-            {h === null ? null : <Agents spend={h.spend} onSpend={toSpend} />}
-            {h === null ? null : <Waits h={h} />}
-            {h === null ? null : <Recent recent={h.recent} merged={p.merged} />}
+              </div>
+            )}
+            {h === null || !show('agents') ? null : <Agents spend={h.spend} onSpend={toSpend} />}
+            {h === null || !show('recent') ? null : (
+              <Recent recent={h.recent} merged={p.merged} open={recent}
+                onOpen={(pr) => {
+                  need();
+                  setRecent(recent === pr ? null : pr);
+                }} />
+            )}
             <p class="sec note" data-section="dollars">
               Dollars are Claude Code's estimate at API prices. On a Claude licence they are not a bill.
             </p>
