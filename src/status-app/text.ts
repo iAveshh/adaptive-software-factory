@@ -68,10 +68,11 @@ export function changeText(v: ChangeView, now: number = Date.now()): string {
   return table === '' ? lines(v, now, false) : `${lines(v, now, false)}\n${table}`;
 }
 
-/** What waits on a person, one change per paragraph. */
-export function waitingText(list: (ChangeView & { mine: boolean })[], now: number = Date.now()): string {
-  if (list.length === 0) return 'Nothing is waiting on a person.';
-  return list.map((v) => lines(v, now, v.mine)).join('\n\n');
+/** What waits on a person, one change per paragraph, then how many are paused at a usage limit (not listed). */
+export function waitingText(list: (ChangeView & { mine: boolean })[], now: number = Date.now(), paused = 0): string {
+  const out = list.length === 0 ? ['Nothing is waiting on a person.'] : list.map((v) => lines(v, now, v.mine));
+  if (paused > 0) out.push(`${changesText(paused)} ${paused === 1 ? 'is' : 'are'} paused at a usage limit.`);
+  return out.join('\n\n');
 }
 
 /** Every open change, one line each, in the given (inFlightOrder) order. */

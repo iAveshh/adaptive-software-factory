@@ -260,10 +260,28 @@ describe('readChange', () => {
     const body = limitComment({ limit: { name: '5-hour', resets: '3:20am (UTC)' }, licence: true, stage: 'draft-spec', pr: 16, runId: String(RUN16), runUrl: 'u' });
     const by = (login: string, text = body) => ({ [RUNS16]: failed, '/issues/16/comments': [{ id: 1, body: text, created_at: '2026-12-14T21:29:00Z', user: { login } }] });
     const v = await at('81953e3', by('github-actions[bot]'));
-    expect(v).toMatchObject({ status: 'limited', current: { kind: 'limited', since: '2026-12-14T21:30:00Z' }, limit: { name: '5-hour', resets: '3:20am (UTC)' }, waitingSince: null });
+    expect(v).toMatchObject({ status: 'limited', current: { kind: 'limited', since: '2026-12-14T21:29:00Z' }, limit: { name: '5-hour', resets: '3:20am (UTC)' }, waitingSince: null });
     const other = await at('81953e3', by('mallory'));
     expect(other.status).toBe('failed');
     expect('limit' in other).toBe(false);
+  });
+
+  it('a /zforge run is not in the run list: the comments say what happened after a pause', async () => {
+    const newest = Date.parse(parseCommits(upTo('81953e3')).at(-1)!.at);
+    const after = (min: number) => new Date(newest + min * 60_000).toISOString();
+    const stop = limitComment({ limit: { name: 'weekly', resets: null }, licence: true, stage: 'draft-spec', pr: 16, runId: '999', runUrl: 'u' });
+    const bot = (body: string, min: number) => ({ id: min, body, created_at: after(min), user: { login: 'github-actions[bot]' } });
+    const said = (min: number) => ({ id: min, body: '/zforge', created_at: after(min), user: { login: 'ann' }, author_association: 'OWNER' });
+    const read = (...comments: object[]) => at('81953e3', { [RUNS16]: { workflow_runs: [] }, '/issues/16/comments': comments });
+    const paused = await read(bot(stop, 10));
+    expect(paused).toMatchObject({ status: 'limited', limit: { name: 'weekly', resets: null }, waitingSince: null, current: { kind: 'limited', since: after(10) } });
+    const working = await read(bot(stop, 10), said(20));
+    expect(working).toMatchObject({ status: 'agent', current: { kind: 'agent-ci', since: after(20) } });
+    expect(working.timeline.find((e) => e.state === 'current')!.agent.at(-1)).toMatchObject({ from: after(20), open: true });
+    expect('limit' in working).toBe(false);
+    const failed = await read(bot(stop, 10), said(20), bot('Zforge run failed at stage draft-spec (iteration 1). See u', 30));
+    expect(failed).toMatchObject({ status: 'failed', current: { kind: 'failed', since: after(30) } });
+    expect('limit' in failed).toBe(false);
   });
 
   it('a bot-triggered failed run newer than the last commit is ignored', async () => {

@@ -1,7 +1,7 @@
 /** A run that paused at a Claude usage limit: how the status app knows it and what it says. */
 import { describe, expect, it } from 'vitest';
 import { limitComment } from '../../src/harness/usage-limit.js';
-import { usageLimitOf, type ChangeView, type RawComment, type RawRun } from '../../src/status-app/change.js';
+import { stopOf, usageLimitOf, type ChangeView, type RawComment, type RawRun } from '../../src/status-app/change.js';
 import { withLocal } from '../../src/status-app/store.js';
 import { changeText, overviewText, waitingText } from '../../src/status-app/text.js';
 import { badgeText, segments } from '../../src/status-app/view/screens.js';
@@ -55,6 +55,64 @@ describe('usageLimitOf', () => {
   });
 });
 
+describe('stopOf', () => {
+  const at = (min: number) => new Date(Date.parse('2026-12-14T11:00:00Z') + min * 60_000).toISOString();
+  const limit = { name: '5-hour', resets: '3:20am (UTC)' };
+  const stop = (min: number, over: Partial<RawComment> = {}) => comment(limitComment(base), { created_at: at(min), ...over });
+  const failed = (min: number, login = BOT) => comment('Zforge run failed at stage build (iteration 1). See u', { created_at: at(min), user: { login } });
+  const command = (min: number, over: Partial<RawComment> = {}) =>
+    comment('/zforge', { created_at: at(min), user: { login: 'ann' }, author_association: 'MEMBER', ...over });
+  const listed = (start: number, over: Partial<RawRun> = {}): RawRun => ({ ...run, run_started_at: at(start), updated_at: at(start + 5), ...over });
+  const of = (comments: RawComment[], runs: RawRun[] = [], commit: string | null = at(0)) => stopOf(comments, runs, commit);
+
+  it('the newest limit comment by the workflow is the state, since its time', () => {
+    expect(of([stop(4)], [listed(0)])).toEqual({ status: 'limited', since: at(4), limit });
+    const weekly = comment(limitComment({ ...base, runId: '124', limit: { name: 'weekly', resets: null } }), { created_at: at(9) });
+    expect(of([weekly, stop(4)])).toEqual({ status: 'limited', since: at(9), limit: { name: 'weekly', resets: null } });
+    expect(of([])).toBeNull();
+    expect(of([stop(4, { user: { login: 'mallory' } })])).toBeNull();
+    expect(of([comment(`see\n${limitComment(base)}`)])).toBeNull();
+    expect(of([failed(9)])).toBeNull();
+  });
+  it('a listed run started after it, or one under way or waiting, wins', () => {
+    expect(of([stop(4)], [listed(6, { conclusion: 'success' }), listed(0)])).toBeNull();
+    for (const status of ['in_progress', 'queued', 'waiting']) expect(of([stop(4)], [listed(0, { status, conclusion: null })])).toBeNull();
+  });
+  it('a commit more than 2 minutes newer moved the change on', () => {
+    expect(of([stop(4)], [], at(6))).toEqual({ status: 'limited', since: at(4), limit });
+    expect(of([stop(4)], [], at(7))).toBeNull();
+    expect(of([stop(4), command(5)], [], at(7))).toBeNull();
+    expect(of([stop(4)], [], null)).not.toBeNull();
+  });
+  it('a later "run failed" comment by the workflow is failed, since its time', () => {
+    expect(of([stop(4), failed(9)])).toEqual({ status: 'failed', since: at(9), limit: null });
+    expect(of([failed(3), stop(4)])?.status).toBe('limited');
+    expect(of([stop(4), failed(9, 'mallory')])?.status).toBe('limited');
+  });
+  it('the evidence commit a failing run pushes before its comment does not hide the failure', () => {
+    expect(of([stop(4), command(60), failed(75)], [], at(74))).toEqual({ status: 'failed', since: at(75), limit: null });
+    expect(of([stop(4), failed(75)], [], at(78))).toBeNull();
+  });
+  it('a later /zforge by a person who may start a run is the agent at work', () => {
+    for (const author_association of ['OWNER', 'MEMBER', 'COLLABORATOR']) {
+      expect(of([stop(4), command(9, { author_association })])).toEqual({ status: 'agent', since: at(9), limit: null });
+    }
+    expect(of([stop(4), command(9, { body: '/zforge fix the test\nplease' })])?.status).toBe('agent');
+    for (const no of [
+      command(9, { author_association: 'CONTRIBUTOR' }),
+      command(9, { author_association: undefined }),
+      command(9, { user: { login: 'other[bot]' } }),
+      command(9, { body: '/zforged' }),
+      command(9, { body: 'try\n/zforge' }),
+      command(3),
+    ]) expect(of([stop(4), no])?.status).toBe('limited');
+  });
+  it('of a failure and a command, the later one wins', () => {
+    expect(of([stop(4), failed(9), command(12)])?.status).toBe('agent');
+    expect(of([failed(12), stop(4), command(9)])?.status).toBe('failed');
+  });
+});
+
 const paused = (pr: number, limit: { name: string | null; resets: string | null } = { name: '5-hour', resets: '3:20am (UTC)' }, over: Partial<ChangeView> = {}): ChangeView =>
   change(pr, { stage: 'build', status: 'limited', waitingSince: null, current: { kind: 'limited', since: iso(4 * MIN) }, limit, ...over });
 const unknown = (pr: number) => paused(pr, { name: null, resets: null });
@@ -89,6 +147,8 @@ describe('what a paused change says', () => {
   it('is no approval to give: not in the waiting list', () => {
     expect(waitingFor([paused(1)], 'me', [], NOW)).toEqual([]);
     expect(waitingText([], NOW)).toBe('Nothing is waiting on a person.');
+    expect(waitingText([], NOW, 1)).toBe('Nothing is waiting on a person.\n\n1 change is paused at a usage limit.');
+    expect(waitingText([{ ...change(1), mine: false }], NOW, 2).split('\n\n').at(-1)).toBe('2 changes are paused at a usage limit.');
   });
   it('is ordered with the waiting and failed changes, and counts as waiting on the board', () => {
     const working = change(1, { status: 'agent', stage: 'build', current: { kind: 'agent-ci', since: iso(60 * MIN) } });

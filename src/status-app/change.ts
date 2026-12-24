@@ -22,7 +22,7 @@ import { fingerprint, type Finding, type Severity } from '../review/findings.js'
 import type { ReviewLevel } from '../review/level.js';
 import { answeredIds, DECISIONS_RECORD, decisionEntry, parseIdMap, parseReviewRecord, REPLIES_RECORD, replyEntry, REVIEW_RECORD, type Decisions, type Replies, type ReviewRecord } from '../review/records.js';
 import { GithubReadError, type ReadClient } from './github.js';
-import { buildTimeline, type Current, type Login, MARKERS, type RawComment, type RawRun, type Row, type Status, type TimelineEntry, type ViewStage } from './timeline.js';
+import { buildTimeline, GRACE, humanRun, type Current, type Login, MARKERS, type RawComment, type RawRun, type Row, type Status, type TimelineEntry, type ViewStage } from './timeline.js';
 import { currentCodeCommits, factsFromCommits, parseCommits, verifiedCodeOf } from './trailers.js';
 
 export { MARKERS, type Status } from './timeline.js';
@@ -251,11 +251,59 @@ export function usageLimitOf(comments: RawComment[], run: RawRun): UsageLimit | 
   const started = Date.parse(run.run_started_at ?? '');
   const marker = `<!-- zforge:usage-limit ${run.id} -->`;
   const body = comments.find((m) => m.user?.login === WORKFLOW_BOT && m.body?.startsWith(marker) && Date.parse(m.created_at) >= started)?.body;
-  if (body === undefined) return null;
+  return body === undefined ? null : limitIn(body);
+}
+
+/** The limit's name and reset time, as a usage limit comment words them. */
+function limitIn(body: string): UsageLimit {
   const lines = body.split(/\r?\n/);
   const name = LIMIT_NAME.exec(lines[1] ?? '')?.[1] ?? null;
   // "usage limit" is what the comment says without a name.
   return { name: name === 'usage' ? null : name, resets: LIMIT_RESETS.exec(lines[3] ?? '')?.[1] ?? null };
+}
+
+/** A state a comment gives the change: `since` is that comment's time. `limit` is set only with `limited`. */
+export interface Stop {
+  status: 'limited' | 'failed' | 'agent';
+  since: string;
+  limit: UsageLimit | null;
+}
+
+const LIMIT_COMMENT = /^<!-- zforge:usage-limit \d+ -->/;
+/** The workflow's own comment for a failed run (src/ci/script.ts). */
+const RUN_FAILED = 'Zforge run failed at stage';
+const ZFORGE_COMMAND = /^\/zforge\b/;
+/** Who the workflow starts a run for (src/ci/workflow.ts). */
+const MAY_RUN: ReadonlySet<string> = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
+
+/**
+ * What the comments say about an open change after a run paused at a usage limit; null when something later moved it
+ * on. GitHub lists a run started by a comment under the default branch, so `runs` (the branch's runs by a person,
+ * newest first) never has a `/zforge` run: only the comments tell what happened to it.
+ */
+export function stopOf(comments: RawComment[], runs: RawRun[], newestCommit: string | null): Stop | null {
+  const byTime = comments.filter((m) => !Number.isNaN(Date.parse(m.created_at))).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+  const stop = byTime.filter((m) => m.user?.login === WORKFLOW_BOT && LIMIT_COMMENT.test(m.body ?? '')).pop();
+  if (stop === undefined) return null;
+  const stopped = Date.parse(stop.created_at);
+  // A listed run under way, or one started since, says more than any comment.
+  if (['in_progress', 'queued', 'waiting'].includes(runs[0]?.status ?? '')) return null;
+  if (runs.some((r) => Date.parse(r.run_started_at ?? '') > stopped)) return null;
+
+  /** The newest comment after the stop that changes what it says. */
+  let next: Omit<Stop, 'limit'> | null = null;
+  for (const m of byTime) {
+    if (Date.parse(m.created_at) <= stopped) continue;
+    const login = m.user?.login ?? '';
+    if (login === WORKFLOW_BOT && m.body?.startsWith(RUN_FAILED)) next = { status: 'failed', since: m.created_at };
+    else if (!isBotLogin(login) && MAY_RUN.has(m.author_association ?? '') && ZFORGE_COMMAND.test(m.body ?? '')) next = { status: 'agent', since: m.created_at };
+  }
+
+  // A failing run pushes its evidence before it comments, so a failure is moved on only by a commit after its comment.
+  // The 2 minutes: zforge's own commits are pushed around its comments, with times from the runner's clock.
+  const from = next?.status === 'failed' ? Date.parse(next.since) : stopped;
+  if (newestCommit !== null && Date.parse(newestCommit) > from + GRACE) return null;
+  return next === null ? { status: 'limited', since: stop.created_at, limit: limitIn(stop.body!) } : { ...next, limit: null };
 }
 
 const VERDICT = /^(APPROVE|CONCERNS|BLOCK\w*|REJECT\w*)/i;
@@ -355,9 +403,11 @@ export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSum
   let waitingSince: string | null = null;
   let limit: UsageLimit | null = null;
   // Runs a bot triggered (the empty runs GitHub creates for zforge's own pushes) say nothing about the change.
-  const run = runs.data.workflow_runs?.find((r) => !isBotLogin(r.triggering_actor?.login ?? r.actor?.login ?? ''));
+  const personRuns = (runs.data.workflow_runs ?? []).filter(humanRun);
+  const run = personRuns[0];
   const newestCommit = commits.length > 0 ? commits[commits.length - 1].at : null;
   const closed = pr.state === 'closed' || pr.merged_at !== null;
+  const stop = closed ? null : stopOf(comments, personRuns, newestCommit);
   if (closed) {
     // A closed or merged change is finished: no run can make it failed or at work.
     status = 'done';
@@ -367,6 +417,8 @@ export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSum
     stage = 'pending-deployment';
     status = 'waiting';
     waitingSince = run.updated_at;
+  } else if (stop !== null) {
+    ({ status, limit } = stop);
   } else if (run && run.status === 'completed' && run.conclusion === 'failure' && (newestCommit === null || Date.parse(run.updated_at) > Date.parse(newestCommit))) {
     limit = usageLimitOf(comments, run);
     status = limit === null ? 'failed' : 'limited';
@@ -393,6 +445,7 @@ export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSum
     stage,
     status,
     waitingSince,
+    stoppedAt: stop?.since,
     reviewers: cfg.reviewers,
     approvers,
     needed,

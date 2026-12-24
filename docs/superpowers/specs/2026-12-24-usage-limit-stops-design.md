@@ -57,9 +57,17 @@ It starts with the marker `<!-- zforge:usage-limit <run id> -->`. Without a rese
 
 ## The status app (added after the board of pull request 66)
 
-An open change whose newest run by a person failed at a usage limit is not `failed`. It has `status: 'limited'`, `current.kind: 'limited'` and `limit: { name, resets }` (each null when the comment does not give it).
+An open change stopped at a usage limit is not `failed`. It has `status: 'limited'`, `current.kind: 'limited'` and `limit: { name, resets }` (each null when the comment does not give it).
 
-- **How it is known:** a comment by the workflow bot (`WORKFLOW_BOT`, never anyone else) that starts with `<!-- zforge:usage-limit <run id> -->`, for that run id, posted at or after the run's `run_started_at` (a re-run keeps the id, so an older comment is not about it). The name and the reset time are taken from the comment's own sentences with a strict pattern; what does not match is null. No other comment text reaches the view. One pure function reads it, for the board and the figures.
-- **What it says:** row text `paused · usage limit`, the full text and the badge with `resets 3:20am (UTC)` when known, and nothing about a reset when it is not. A person has to comment `/zforge`, so it is amber, counts with "waiting on people" on the pills and is ordered with the waiting and failed changes. It is not in the "failed" count, and no "failed" notice is given for it. The text summary counts it apart.
-- **Figures:** `failedRun` leaves out a run that stopped at a limit. Changes from before this release have no such comment and stay as they were.
+- **Why the comments decide:** GitHub lists a run started by a comment (`/zforge`) under the default branch, so the app's run list for the change never has it. One pure function (`stopOf`) reads the rest from comments and commits already fetched. It makes no new request.
+- **The stop:** the newest comment by the workflow bot (`WORKFLOW_BOT`, never anyone else) that starts with `<!-- zforge:usage-limit <digits> -->`. The change is `limited` since that comment's time, unless:
+  1. a listed run by a person is in progress, queued or waiting, or one started after the comment;
+  2. a commit is more than 2 minutes newer than the comment (zforge's own commit is pushed around it);
+  3. the workflow bot later wrote `Zforge run failed at stage …`: the change is `failed` since that comment. A failing run pushes its evidence before this comment, so only a commit after the failure comment moves it on;
+  4. a person with `author_association` OWNER, MEMBER or COLLABORATOR later wrote a comment that starts with `/zforge`: the change shows the agent at work since that comment. Without the field the comment does not count.
+  Of 3 and 4, the later comment wins.
+- **A listed run that failed** and has its own limit comment (same run id, posted at or after `run_started_at`, as a re-run keeps the id) is `limited` as well. The name and the reset time are taken from the comment's own sentences with a strict pattern; what does not match is null. No other comment text reaches the view.
+- **What it says:** row text `paused · usage limit`, the full text and the badge with `resets 3:20am (UTC)` when known, and nothing about a reset when it is not. A person has to comment `/zforge`, so it is amber, counts with "waiting on people" on the pills and is ordered with the waiting and failed changes. It is not in the "failed" count, and no "failed" notice is given for it. The text summary counts it apart, and the text of `zforge_waiting` adds how many are paused.
+- **Figures:** they count only listed runs, so a `/zforge` run is not in the 14 day figures. `failedRun` leaves out a listed run that stopped at a limit. Changes from before this release have no such comment and stay as they were.
+- **Known limit:** a `/zforge` run that fails for another reason, with no pause before it, is still not seen (as before). A `/zforge` run that ends with no commit and no comment from the list above keeps showing the agent at work.
 - The app stays read-only.

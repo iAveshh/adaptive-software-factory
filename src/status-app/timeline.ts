@@ -13,7 +13,7 @@ export type RawRun = {
   triggering_actor?: Login;
   actor?: Login;
 };
-export type RawComment = { id?: number; body?: string; created_at: string; user?: Login; html_url?: string };
+export type RawComment = { id?: number; body?: string; created_at: string; user?: Login; html_url?: string; author_association?: string };
 
 /** `limited`: the newest run paused at a Claude usage limit; a person starts it again after the reset. */
 export type Status = 'agent' | 'waiting' | 'limited' | 'failed' | 'done';
@@ -55,7 +55,7 @@ export interface Current {
 export const ROWS: readonly Row[] = ['spec', 'plan', 'build', 'verify', 'review', 'deploy'];
 const EVIDENCE: Record<Row, string> = { spec: 'spec.md', plan: 'plan.md', build: 'test-output.txt', verify: 'review.md', review: 'ai-review.json', deploy: 'deploy.json' };
 /** The bot's evidence push can land just after the run ends. */
-const GRACE = 2 * 60_000;
+export const GRACE = 2 * 60_000;
 export const ROW_OF_STAGE: Record<ViewStage, Row | null> = {
   'draft-spec': 'spec',
   'await-spec-approval': 'spec',
@@ -129,7 +129,7 @@ export function agentRowOfRun(run: { from: string; to: string }, cs: EvidenceCom
 }
 
 /** A run a person started: the empty runs of zforge's own pushes say nothing about the change. */
-const humanRun = (r: RawRun): boolean => !isBotLogin(r.triggering_actor?.login ?? r.actor?.login ?? '');
+export const humanRun = (r: RawRun): boolean => !isBotLogin(r.triggering_actor?.login ?? r.actor?.login ?? '');
 
 /**
  * The configured reviewer whose approval the stage machine counts (as `reviewApproved`: each reviewer's last
@@ -169,6 +169,8 @@ export function buildTimeline(i: {
   status: Status;
   /** The card's waiting time (readChange's rule): the start of the open wait. */
   waitingSince: string | null;
+  /** With a status read from a comment (stopOf in change.ts): that comment's time, when the state began. */
+  stoppedAt?: string | undefined;
   /** The configured human reviewers: only their reviews end the review wait. */
   reviewers: string[];
   /** specPlanApprovers: with it, only their spec and plan labels end a wait or name an approver. */
@@ -196,8 +198,10 @@ export function buildTimeline(i: {
     const row = agentRowOfRun(span, i.commits);
     if (row !== null) agent.get(row)!.push(span);
   }
-  if (i.status === 'agent' && curRow !== null && running && valid(running.run_started_at)) {
-    agent.get(curRow)!.push({ from: running.run_started_at, to: nowIso, open: true });
+  // The run at work: a listed one, or one a /zforge comment started (GitHub does not list it under the branch).
+  const startedAt = running ? running.run_started_at : i.stoppedAt;
+  if (i.status === 'agent' && curRow !== null && valid(startedAt)) {
+    agent.get(curRow)!.push({ from: startedAt, to: nowIso, open: true });
   }
 
   const humanLabeled = (label: string, by?: string[]): string[] => {
@@ -257,13 +261,13 @@ export function buildTimeline(i: {
 
   let current: Current;
   if (i.status === 'failed' || i.status === 'limited') {
-    current = { kind: i.status, since: humans.find((r) => r.status === 'completed' && r.conclusion === 'failure')?.updated_at ?? null };
+    current = { kind: i.status, since: i.stoppedAt ?? humans.find((r) => r.status === 'completed' && r.conclusion === 'failure')?.updated_at ?? null };
   } else if (i.status === 'done') {
     current = { kind: 'done', since: null };
   } else if (i.status === 'waiting') {
     current = { kind: i.stage === 'await-decision' ? 'waiting-decision' : 'waiting', since: i.waitingSince };
-  } else if (running) {
-    current = { kind: i.stage === 'ai-review' ? 'ai-review' : 'agent-ci', since: valid(running.run_started_at) ? running.run_started_at : null };
+  } else if (running || i.stoppedAt !== undefined) {
+    current = { kind: i.stage === 'ai-review' ? 'ai-review' : 'agent-ci', since: valid(startedAt) ? startedAt : null };
   } else if (i.local) {
     // The previous stage's end: a CI run's end, an approval, or (for a stage run locally) its evidence commit.
     const ends = [
