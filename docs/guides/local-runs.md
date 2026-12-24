@@ -96,6 +96,8 @@ zforge pushes nothing, and keeps the temporary copy, when:
 - history was rewritten, or the branch moved on GitHub
 - the agent changed records only CI may write
 
+When the run stopped at your Claude usage limit, zforge says so and when the limit resets. Nothing is wrong with the change. Run the same command again after the reset. The temporary copy is removed, unless the agent had committed: then the message says how to remove it.
+
 It also refuses to start when your `zforge.yaml` differs from the default branch. Pull first.
 
 ## On Windows

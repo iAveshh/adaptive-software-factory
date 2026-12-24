@@ -4,6 +4,8 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 ## Unreleased
 
+- A run that stops at the Claude usage limit now says so, with the reset time when Claude Code gives it, instead of `Zforge run failed`. The stop uses up no CI fix round and no `/zforge revise` or `fix`. Local runs and Jira say the same.
+- A `verify` run that fails records no verification, even when the tests pass. The next run verifies again.
 - New setting `approvals.reviewersOnly` (default `false`): when `true`, only a login listed in `reviewers` approves a spec or a plan, and another person's approval label gets a comment. The deploy label is not limited. Turning it on, or taking somebody off `reviewers`, also applies to open changes: a reviewer removes and adds both labels again.
 - Each pull request shows the tokens and dollars of each agent and in total; the deploy comment repeats the line and the table. The dollars are Claude Code's estimate at API prices, and licence use is not called a charge.
 - The status app shows the same for one change, and for each agent over the last 14 days.
@@ -12,7 +14,7 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 ### Needs your attention
 
-- Run `zforge update` to get the spend line on your pull requests.
+- Run `zforge update` to get the spend line on your pull requests and the usage limit comment.
 - `cost.json` may now hold `tokens`, `billing` and `failed` for a run. Older files stay valid.
 
 ## 2.0.1 (2026-12-24)
