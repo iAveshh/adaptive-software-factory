@@ -2,9 +2,9 @@
 
 Up to 1.4.0 the product was called adaptive-software-factory and its command `factory`; this page uses the new name throughout.
 
-This page says what was seen on real GitHub, what is untested and why, and what is proven only offline. It describes `main` at 0807028 (version 2.0.1). **New to this project?** Start with [`handoff.md`](handoff.md).
+This page says what was seen on real GitHub, what is untested and why, and what is proven only offline. It describes `main` at 3895171 (version 2.1.0). **New to this project?** Start with [`handoff.md`](handoff.md).
 
-**Read this first:** the runs below were made before the rename. For version 2.0 the two releases, the move of two of our repositories to 2.0.0, `zforge check` and a `zforge update` from 2.0.0 to 2.0.1 are seen, and tickets merged with the licence are reported (`acceptance/zenith-forge.md`). The details of each run are in the files under `acceptance/`.
+**Read this first:** the runs below were made before the rename. For version 2.0 the two releases, the move of our three repositories to 2.0.0, `zforge check` and a `zforge update` from 2.0.0 to 2.0.1 are seen, and tickets merged with the licence are reported (`acceptance/zenith-forge.md`). The details of each run are in the files under `acceptance/`.
 
 The agents are Claude Code and Copilot. Cursor stays deferred. OpenCode support was removed on 2026-12-16 ([`decisions.md`](decisions.md)).
 

@@ -1,6 +1,6 @@
 # Handoff: zenith-forge
 
-This page brings a new session up to speed: what the project is, where it stands, what is pending and how to work here. It describes `main` at 0807028 (version 2.0.1).
+This page brings a new session up to speed: what the project is, where it stands, what is pending and how to work here. It describes `main` at 3895171 (version 2.1.0).
 
 Where this page and another disagree, trust the code first, then [`status.md`](status.md) and the master plan (`superpowers/plans/2026-12-13-close-decisions-and-real-system-checks.md`, called "the plan" below).
 
