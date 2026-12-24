@@ -244,7 +244,7 @@ export async function readClosed(c: ReadClient, repo: string, since: string, o: 
     // Sorted by update time: a page that reaches before `since`, or a short one, is the last.
     if (data.length < PAGE || data.some((p) => t(p.updated_at) < t(since))) break;
   }
-  const zforge = prs.filter((p) => p.head.ref.startsWith('zforge/') && fromRepo(p, repo));
+  const zforge = prs.filter((p) => p.head.ref.startsWith('zforge/') && fromRepo(p));
   // A few at a time, each in its place in the list. The first error that is not "unreadable" stops further reads being
   // started; no reader rejects, so those under way end before it is thrown.
   const read: (ClosedChange | undefined)[] = new Array(zforge.length);

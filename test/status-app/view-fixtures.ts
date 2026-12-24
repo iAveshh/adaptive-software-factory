@@ -9,7 +9,7 @@ import type { Bridge } from '../../src/status-app/view/bridge.js';
 
 /** Shared fixtures for the view tests (view.test.tsx, motion.test.tsx). */
 export const NOW = Date.parse('2026-12-14T12:00:00Z');
-export const REPO = 'iAveshh/factory-trial-pastebin';
+export const REPO = 'iAveshh/zforge-trial-pastebin';
 export const iso = (msAgo: number) => new Date(NOW - msAgo).toISOString();
 export const MIN = 60_000;
 
@@ -66,7 +66,7 @@ export const snapshot = (h: Health = health(), over: Record<string, unknown> = {
   health: h, updatedAt: NOW - 2 * MIN, paused: false, error: null, ...over,
 });
 
-export const quiet = (over: Partial<PollResult> = {}): PollResult => ({ cursor: 2, changed: [], removed: [], updatedAt: NOW - 2 * MIN, paused: false, error: null, lines: {}, reviewText: {}, ...over });
+export const quiet = (over: Partial<PollResult> = {}): PollResult => ({ repo: REPO, cursor: 2, changed: [], removed: [], updatedAt: NOW - 2 * MIN, paused: false, error: null, lines: {}, reviewText: {}, ...over });
 
 export type Initial = Awaited<ReturnType<Bridge['initial']>>;
 

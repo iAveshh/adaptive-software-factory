@@ -28,7 +28,7 @@
 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
  preview: "p1"
  change:
-   │ CAN LOWER A PROTECTION: iAveshh/factory-trial-pastebin: agents[0].model: "claude-sonnet-5-6" ->
+   │ CAN LOWER A PROTECTION: iAveshh/zforge-trial-pastebin: agents[0].model: "claude-sonnet-5-6" ->
    │ "claude-opus-5-6"; localModel: "claude-sonnet-5-6" -> "claude-opus-5-6"; advisor.model: "claude-haiku-5-5" ->
    │ "claude-opus-5-6" (also changes the model of the AI reviewer)
 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌

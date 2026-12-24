@@ -8,7 +8,7 @@ import { installZforge } from '../src/install/install.js';
 import { freshRegistry } from './helpers/fresh-fixture.js';
 
 const FORBIDDEN_PATHS = ['test/bench/', 'acceptance/scratch/'];
-const FORBIDDEN_TEXT = ['factory-bench', 'hidden/', 'reference/', 'test/bench/', 'acceptance/scratch/', 'bench-grade'];
+const FORBIDDEN_TEXT = ['zforge-bench', 'factory-bench', 'hidden/', 'reference/', 'test/bench/', 'acceptance/scratch/', 'bench-grade'];
 
 let tmp: string;
 let cli: string;

@@ -13,6 +13,8 @@ It is not part of the released package, so you build it from a clone of zenith-f
 
 The repository comes from `--repo owner/name`. Without it the app reads `origin` of the current git checkout.
 
+The app follows a renamed repository. Give the new name in the host's setting in time, as GitHub's redirect from the old name ends if someone reuses it. A clone used for local runs needs the new name too: run `git remote set-url origin <new address>` in it, else running local agents don't show.
+
 ## Add it to a host
 
 Use the absolute path to the file.

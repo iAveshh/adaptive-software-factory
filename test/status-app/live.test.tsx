@@ -16,7 +16,7 @@ import { aiChange, NOW, REPO, reviewText } from './view-fixtures.js';
 
 const cfg = { reviewers: [], deploy: { approval: 'environment' }, gates: {}, aiReview: { enabled: true } } as never;
 const pull: PullSummary = {
-  number: 33, title: 'Change 33', html_url: `https://github.com/${REPO}/pull/33`, head: { ref: 'zforge/issue-33', sha: 's', repo: { full_name: REPO } },
+  number: 33, title: 'Change 33', html_url: `https://github.com/${REPO}/pull/33`, head: { ref: 'zforge/issue-33', sha: 's', repo: { full_name: REPO } }, base: { repo: { full_name: REPO } },
   updated_at: '2026-12-14T11:00:00Z', created_at: '2026-12-14T10:00:00Z', merged_at: null, state: 'open',
 };
 const client: ReadClient = {

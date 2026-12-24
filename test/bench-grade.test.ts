@@ -319,7 +319,7 @@ describe('grade: helper modules a mustChange test file imports', { timeout: 300_
   });
 });
 
-const BENCH = process.env['BENCH_SET'] ?? '/home/user/factory-bench';
+const BENCH = process.env['BENCH_SET'] ?? '/home/user/zforge-bench';
 describe.skipIf(!existsSync(join(BENCH, 'tickets', '2.md')))('grade: the bench set, solutions that add a helper module', { timeout: 300_000 }, () => {
   /** The reference solution of a ticket, with a helper module that a mustChange test file imports. */
   function withHelper(id: string, testFile: string, helperPath: string, importPath: string): { tip: string; seedDir: string; ticket: TicketMeta; hiddenDir: string } {
@@ -496,7 +496,7 @@ describe('selfcheck (row T4, the offline part)', { timeout: 300_000 }, () => {
   });
 });
 
-const REAL = process.env['BENCH_SET'] ?? '/home/user/factory-bench';
+const REAL = process.env['BENCH_SET'] ?? '/home/user/zforge-bench';
 describe.skipIf(!existsSync(join(REAL, 'exposed.json')))('the bench set: exposed.json', () => {
   it('declares exactly the seeds that hold another ticket\'s solution', () => {
     expect(exposures(REAL)).toEqual(JSON.parse(readFileSync(join(REAL, 'exposed.json'), 'utf8')));

@@ -50,7 +50,7 @@ function store(mode: 'ok' | 'unauthorized' = 'ok', title = 'Change 15') {
     if (path === `/repos/${REPO}`) return reply(200, { default_branch: 'main' });
     if (path.startsWith(`/repos/${REPO}/branches/`)) return reply(200, { commit: { sha: 'h' } });
     if (path.startsWith(`/repos/${REPO}/pulls`)) {
-      return reply(200, [{ number: 15, title, html_url: `https://github.com/${REPO}/pull/15`, head: { ref: 'zforge/issue-15', sha: 's', repo: { full_name: REPO } }, updated_at: '2026-12-14T11:00:00Z', created_at: '2026-12-14T10:00:00Z', merged_at: null, state: 'open' }]);
+      return reply(200, [{ number: 15, title, html_url: `https://github.com/${REPO}/pull/15`, head: { ref: 'zforge/issue-15', sha: 's', repo: { full_name: REPO } }, base: { repo: { full_name: REPO } }, updated_at: '2026-12-14T11:00:00Z', created_at: '2026-12-14T10:00:00Z', merged_at: null, state: 'open' }]);
     }
     return reply(404, {});
   };
