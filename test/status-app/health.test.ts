@@ -414,6 +414,72 @@ describe('readClosed (recorded trial repository)', () => {
     expect(Object.keys(c.stageMs).sort()).toEqual(['deploy', 'plan', 'verify']);
   });
 
+  describe('reads several closed changes at a time', () => {
+    const NUMBERS = Array.from({ length: 14 }, (_, i) => 101 + i);
+    /** Fourteen copies of PR 16; each one's commits are held until the test lets them go. */
+    const held = () => {
+      const started: number[] = [];
+      const waiting = new Map<number, { resolve(): void; reject(e: unknown): void }>();
+      const c: ReadClient = {
+        async get<T>(path: string) {
+          const p = path.replace(`/repos/${REPO}`, '');
+          if (p.startsWith('/pulls?')) return { status: 200 as const, data: (p.includes('page=1') ? NUMBERS.map((number) => ({ ...pr16, number })) : []) as T, changed: true };
+          return client.get<T>(path);
+        },
+        async getAll<T>(path: string) {
+          const n = Number(/\/(?:pulls|issues)\/(\d+)\//.exec(path)![1]);
+          if (path.endsWith('/commits')) {
+            started.push(n);
+            await new Promise<void>((resolve, reject) => waiting.set(n, { resolve, reject }));
+          }
+          return serve(path.replace(`/${n}/`, '/16/')) as T[];
+        },
+        rateLimited: () => null,
+      };
+      const settle = () => new Promise((r) => setTimeout(r, 0));
+      const take = (n: number) => {
+        const w = waiting.get(n)!;
+        waiting.delete(n);
+        return w;
+      };
+      return { c, started, waiting, settle, take };
+    };
+
+    it('at most 6 at once, in the list order, with the unreadable ones counted', async () => {
+      const h = held();
+      const done = readClosed(h.c, REPO, '2026-12-01T00:00:00Z');
+      let most = 0;
+      for (await h.settle(); h.waiting.size > 0; await h.settle()) {
+        most = Math.max(most, h.waiting.size);
+        // The newest one first, so that they finish out of order.
+        const n = [...h.waiting.keys()].at(-1)!;
+        if (n === 103 || n === 110) h.take(n).reject(new GithubReadError(404, 'GitHub read failed with status 404'));
+        else h.take(n).resolve();
+      }
+      const { changes, leftOut } = await done;
+      expect(most).toBe(6);
+      expect(changes.map((x) => x.pr)).toEqual(NUMBERS.filter((n) => n !== 103 && n !== 110));
+      expect(leftOut).toBe(2);
+    });
+
+    it('a rate limit starts no further read, and is thrown once those under way have ended', async () => {
+      const h = held();
+      let failed: unknown;
+      const done = readClosed(h.c, REPO, '2026-12-01T00:00:00Z').catch((e) => (failed = e));
+      await h.settle();
+      const limit = new GithubReadError(403, 'GitHub rate limit reached reading /pulls/102/commits');
+      h.take(102).reject(limit);
+      await h.settle();
+      expect(failed).toBeUndefined();
+      const later = new GithubReadError(502, 'GitHub read failed with status 502');
+      h.take(101).reject(later);
+      for (const n of [...h.waiting.keys()]) h.take(n).resolve();
+      await done;
+      expect(failed).toBe(limit);
+      expect(h.started).toEqual(NUMBERS.slice(0, 6));
+    });
+  });
+
   describe('one closed change that cannot be read', () => {
     /** PR 16 and a copy numbered 17; `fail` answers any read of PR 17's commits. */
     const twoWith = (fail: () => unknown, limited = false): ReadClient => ({

@@ -108,6 +108,8 @@ const DAY = 24 * 3600_000;
 const WINDOW = 14 * DAY;
 const MIN_MERGED = 3;
 const PAGE = 100;
+/** How many closed changes are read at the same time. */
+const AT_ONCE = 6;
 const DEFAULT_STAGE_MS = 180_000;
 const POINTS = 14;
 const RECENT_DAYS = 7;
@@ -240,16 +242,26 @@ export async function readClosed(c: ReadClient, repo: string, since: string, o: 
     if (data.length < PAGE || data.some((p) => t(p.updated_at) < t(since))) break;
   }
   const zforge = prs.filter((p) => p.head.ref.startsWith('zforge/') && fromRepo(p, repo));
-  const changes: ClosedChange[] = [];
+  // A few at a time, each in its place in the list. The first error that is not "unreadable" stops further reads being
+  // started; no reader rejects, so those under way end before it is thrown.
+  const read: (ClosedChange | undefined)[] = new Array(zforge.length);
+  let next = 0;
   let leftOut = 0;
-  for (const p of zforge) {
-    try {
-      changes.push(await readOne(c, repo, p, o.aiReview === true));
-    } catch (e) {
-      if (!unreadable(c, e)) throw e;
-      leftOut++;
+  let failed: { error: unknown } | undefined;
+  const reader = async (): Promise<void> => {
+    while (failed === undefined && next < zforge.length) {
+      const i = next++;
+      try {
+        read[i] = await readOne(c, repo, zforge[i]!, o.aiReview === true);
+      } catch (e) {
+        if (unreadable(c, e)) leftOut++;
+        else failed ??= { error: e };
+      }
     }
-  }
+  };
+  await Promise.all(Array.from({ length: Math.min(AT_ONCE, zforge.length) }, reader));
+  if (failed !== undefined) throw failed.error;
+  const changes = read.filter((x): x is ClosedChange => x !== undefined);
   return { changes, leftOut };
 }
 
