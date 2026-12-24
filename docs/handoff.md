@@ -116,7 +116,7 @@ The docs rewrite is merged (PR 57). It carries out the docs reminder (added 2026
 
 ### Still to build or fix
 
-- The open points T1 to T13 of the team trial (`acceptance/team-trial.md`). Start with T1 (a clear message at the usage limit) and T3 (a merge order).
+- The open points T1 to T13 of the team trial (`acceptance/team-trial.md`). Start with T1 (a clear message at the usage limit) and T3 (a merge order). T8 and T9 are repaired on a branch and not yet seen on real GitHub.
 - A local run posts no "spec ready" notice on a Jira ticket.
 - A second user account for untrusted code would close the last gap of the trusted copy: a process that outlives its run could swap a file between the check and its use.
 - Known-bug set: fix four case faults, and decide how a pull request line that names a wrong test is rated (`acceptance/review-bench-results.md`, "Next").

@@ -2,6 +2,15 @@
 
 Each release has a section here. Read "Needs your attention" before you update a project.
 
+## Unreleased
+
+- When the AI review waits for a decision, zforge now says so in one comment with the open questions and how to answer them, and mentions the people who asked.
+- With `deploy.approval: environment`, an extra run no longer asks for a second deploy approval of the same code: a new job, `deploy-check`, finds the request that already waits, and the deploy job is skipped. Neither is seen on real GitHub yet.
+
+### Needs your attention
+
+- This changes the workflow file. After you merge the update, run `zforge update --open-changes`. A change of `deploy.approval` now changes the workflow file too: `zforge settings set` writes it again.
+
 ## 2.1.0 (2026-12-24)
 
 - Each pull request shows the tokens and dollars of each agent and in total; the deploy comment repeats the line and the table. The dollars are Claude Code's estimate at API prices, and licence use is not called a charge.
