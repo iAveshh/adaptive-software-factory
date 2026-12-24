@@ -46,7 +46,7 @@ The known-bug set has planted bugs in a toy app, so it is easier than real work.
 
 | What | Why |
 |---|---|
-| zforge 2.0.0 itself on real GitHub | the trial and bench projects are not yet moved to the new name |
+| Whole tickets with zforge 2.0 on real GitHub | the runs since the rename are not written down yet; the pastebin trial is not yet moved |
 | Copilot, every sign-in (`copilot-licence`, `copilot-org`, `openrouter-key`, `openai-compatible`) | no Copilot licence |
 | `zforge setup` against real GitHub (rows FS1 to FS5) | they change repository settings and run on the maintainer's computer |
 | Other front door rows: FD1, FD3 to FD5, FC1 to FC3, FC5, FU5, FU6, and the download and attestation in `zforge update` | not run; the API key account has no credit for the API key rows |

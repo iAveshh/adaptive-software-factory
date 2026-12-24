@@ -1,6 +1,6 @@
 # zenith-forge Rename Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** The factory, its repository and its package are called zenith-forge, every part is called zforge, and one ticket of each kind has run under the new name on real GitHub.
 
@@ -106,7 +106,7 @@ The owner's four answers are in the design, section 9. The owner approved the st
 
 - [x] Owner: rename `adaptive-software-factory` to `zenith-forge` in the repository's settings. Nobody makes a new repository with the old name afterwards, because that ends the redirects.
 - [x] Owner: the project's repository list names the new address. Then check from a session: clone, push to a `claude/*` branch, read a pull request.
-- [x] Check in the settings, and write down each: visibility public; tag rule `v*`; immutable releases; approval for outside contributors; both bench secrets; the Claude app. Set again what did not survive, before the tag.
+- [ ] Check in the settings, and write down each: visibility public; tag rule `v*`; immutable releases; approval for outside contributors; both bench secrets; the Claude app. Set again what did not survive, before the tag.
   Seen 2026-12-23: public; tag rule active; immutable releases on; the Claude app works. Not readable from a session: the approval for outside contributors and the names of the secrets. The repository kept its id.
 - [x] Start `ci` by hand on `main`: green.
 - [x] Owner types: `Push tag v2.0.0 at <commit> to iAveshh/zenith-forge`. The tag goes from the owner's PC, because cloud sessions are refused.

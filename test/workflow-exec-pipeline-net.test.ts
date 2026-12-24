@@ -44,6 +44,9 @@ describe('pipeline with the network limit on', () => {
     expect(dep.rc, dep.out).toBe(0);
     expect(dep.out).not.toContain('the work tree differs from the verified commit');
     const rec = JSON.parse(on.remoteFile(`${EV}/network.json`)) as { runs: { stage: string; kind: string; refused: unknown[] }[] };
-    expect(rec.runs.filter((r) => r.stage === 'deploy' && r.kind === 'deps')).toHaveLength(1);
+    const refused = (kind: string): unknown[] => rec.runs.filter((r) => r.stage === 'deploy' && r.kind === kind).map((r) => r.refused);
+    expect(refused('deps')).toEqual([[{ host: 'example.com', count: 1 }]]);
+    // Not counted again under the tests that run after it.
+    expect(refused('tests').flat()).toEqual([]);
   }, 240_000);
 });
