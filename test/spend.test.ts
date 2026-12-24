@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RunCost } from '../src/evidence/cost.js';
-import { SPEND_UNREADABLE, shortCount, spendLine, spendTable, spendText, summarize, totalOf } from '../src/evidence/spend.js';
+import { SPEND_UNREADABLE, shortCount, spendLine, runsCell, spendTable, spendText, summarize, totalOf } from '../src/evidence/spend.js';
 
 const tokens = { input: 1200, cacheWrite: 40_000, cacheRead: 210_500, output: 6100 };
 const run = (stage: string, costUsd: number | null, more: Partial<RunCost> = {}): RunCost => ({ stage, model: null, costUsd, tokens, billing: 'api', ...more });
@@ -94,5 +94,13 @@ describe('spend table', () => {
     const text = `${spendLine(s)}\n${spendTable(s)}`;
     expect(text).not.toMatch(/img|everyone|@team/);
     expect(text).toContain('| Other | 2 | 9007199.3B+ |');
+  });
+});
+
+describe('runsCell', () => {
+  it('a total with only earlier runs has no number, as on the status app', () => {
+    const s = summarize({ costUsd: 2 });
+    expect(runsCell(s.total, true)).toBe('—');
+    expect(spendTable(s)).toContain('| **Total** | — |');
   });
 });

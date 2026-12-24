@@ -1,6 +1,6 @@
 import { Component, createContext, createRef, type ComponentChildren, type FunctionComponent } from 'preact';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { cell, costText, dollars, shortCount, type Spend, type SpendRow } from '../../evidence/spend.js';
+import { cell, costText, dollars, shortCount, type Spend, type SpendRow, runsCell } from '../../evidence/spend.js';
 import type { ChangeView, ReviewComment, ReviewText } from '../change.js';
 import type { Row } from '../timeline.js';
 import { ageText } from '../text.js';
@@ -302,7 +302,7 @@ export function SpendTable(p: { title: string; spend: Spend }) {
   const row = (r: SpendRow, total: boolean) => (
     <tr key={r.agent} data-agent={r.agent} class={total ? 'spend-total' : undefined}>
       <th scope="row">{r.agent}</th>
-      <td>{r.runs === null ? '—' : r.failed > 0 && !total ? `${r.runs} (${r.failed} failed)` : r.runs}</td>
+      <td>{runsCell(r, total)}</td>
       <td>{cell(r.newInput, shortCount)}</td>
       <td>{cell(r.cached, shortCount)}</td>
       <td>{cell(r.output, shortCount)}</td>

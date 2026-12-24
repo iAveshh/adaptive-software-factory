@@ -184,13 +184,16 @@ export function spendLine(s: Spend): string {
 
 export const cell = (f: Figure, format: (n: number) => string): string => (f.none ? '—' : `${format(f.sum)}${f.unknown ? '+' : ''}`);
 
+/** The runs of a row; a total with only earlier runs has no number either. */
+export const runsCell = (r: SpendRow, total: boolean): string =>
+  r.runs === null || (total && r.runs === 0) ? '—' : `${r.runs}${r.failed > 0 && !total ? ` (${r.failed} failed)` : ''}`;
+
 /** One row per agent and a total row, as markdown; '' when there is nothing to tabulate. */
 export function spendTable(s: Spend): string {
   if (nothingReported(s) || s.rows.length === 0) return '';
   const line = (r: SpendRow, total: boolean): string => {
     const bold = (x: string): string => (total ? `**${x}**` : x);
-    const runs = r.runs === null || (total && r.runs === 0) ? '—' : `${r.runs}${r.failed > 0 && !total ? ` (${r.failed} failed)` : ''}`;
-    return `| ${[bold(r.agent), runs, cell(r.newInput, shortCount), cell(r.cached, shortCount), cell(r.output, shortCount), bold(cell(r.costUsd, dollars))].join(' | ')} |`;
+    return `| ${[bold(r.agent), runsCell(r, total), cell(r.newInput, shortCount), cell(r.cached, shortCount), cell(r.output, shortCount), bold(cell(r.costUsd, dollars))].join(' | ')} |`;
   };
   return ['| Agent | Runs | New input | Cached input | Output | At API prices |', '|---|---:|---:|---:|---:|---:|', ...s.rows.map((r) => line(r, false)), line(s.total, true)].join('\n');
 }
