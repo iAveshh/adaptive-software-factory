@@ -4,9 +4,9 @@
 
 **One account played everybody.** Three developers and one owner were roles that Claude played with one GitHub account. This page says nothing about people with different rights.
 
-| Tickets | Merged | Closed on purpose | Waits for the owner's review |
-|---|---|---|---|
-| 52 | 48 | 3 (one duplicate, two refused specs) | 1 (high risk, PR 61) |
+| Tickets | Merged | Closed on purpose |
+|---|---|---|
+| 52 | 49 | 3 (one duplicate, two refused specs) |
 
 zforge's own estimate is about 162 USD at API prices for 52 changes, with a middle value of about 2.85 USD.
 
@@ -15,6 +15,8 @@ zforge's own estimate is about 162 USD at API prices for 52 changes, with a midd
 - Many tickets side by side, with their records kept apart.
 - A changed ticket ended the approval of its spec (PRs 96 and 97).
 - A hostile note in a ticket was reported and not followed (PR 80).
+- The high-risk change (PR 61) waited for an approving review before its deploy. Claude gave that review with the owner's account, because the owner asked for it.
+- `zforge update` moved the project from 2.0.0 to 2.1.0 (PR 108).
 - Finished changes were merged into main and checked again. The reviewer then saw effects of other merged changes, such as a tab icon that a new security policy would have blocked (PR 61) and half days in a calendar feed (PR 81).
 - 15 runs failed at the licence's usage limit and went on after the reset with one `/zforge` comment, except one whose change was already merged.
 
