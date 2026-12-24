@@ -4,8 +4,15 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 ## Unreleased
 
-- Fixed: with the network limit on, every deploy was refused.
 - New setting `approvals.reviewersOnly` (default `false`): when `true`, only a login listed in `reviewers` approves a spec or a plan, and another person's approval label gets a comment. The deploy label is not limited. Turning it on, or taking somebody off `reviewers`, also applies to open changes: a reviewer removes and adds both labels again.
+
+## 2.0.1 (2026-12-24)
+
+- Fixed: with the network limit on (`network.mode` `report` or `enforce`) and an install command, every deploy was refused with "the work tree differs from the verified commit".
+
+### Needs your attention
+
+- New TypeScript and JavaScript projects have the limit on (`report`) by default, so they cannot deploy with 2.0.0. Run `zforge update` and merge its pull request. Then run `zforge update --open-changes` for the changes that are open; they are verified again before they deploy.
 
 ## 2.0.0 (2026-12-24)
 

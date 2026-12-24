@@ -370,3 +370,12 @@ Decided by Claude. Seen on the trial repo: about half of the AI reviews gave no 
 4. **Not done:** one more try by the factory when a review ends without output. Several endless answers in one review could still use up its time, and more easily the second look's 10 minutes (then every finding stands).
 
 A client gets this with a fresh install. The agent gets no new right.
+
+## 2026-12-23: the name zenith-forge
+
+Decided by the owner on decision cards. Design: `docs/superpowers/specs/2026-12-23-zenith-forge-rename-design.md`, section 9.
+
+1. **The present repository is renamed;** there is no new one. It stays public and keeps its history, releases and settings.
+2. **The two trial repositories in use and the bench get new names too,** last: `zforge-trial-pastebin`, `zforge-trial-python`, `zforge-bench`. The older acceptance repositories keep theirs.
+3. **The first version under the new name is 2.0.0.**
+4. **No support for the old names.** Our own projects are moved with a one-time script.

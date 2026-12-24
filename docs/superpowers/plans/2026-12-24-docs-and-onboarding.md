@@ -55,7 +55,7 @@
 - [x] **6. The seam.** `docs/onboarding.md` as an index; messages and comments in `src/` and `core/` that name a moved section; the tests that read the old places; a test that every link in `README.md`, `docs/*.md` and `docs/guides/*.md` resolves. A test keeps what it proves and only changes where it looks.
 - [x] **7. Check.** An Opus agent that wrote none of it checks every page against the code; findings are fixed and checked again.
 - [x] **8. Newcomer test.** A fresh agent sets up an empty project from the README and `docs/get-started.md` alone, as far as it can without a real GitHub repository, and lists every place it got stuck.
-- [ ] **9. Full tests**, long pipeline tests included; then the pull request.
+- [x] **9. Full tests**, long pipeline tests included; then the pull request.
 
 ## Review focus
 
