@@ -1392,6 +1392,8 @@ TIER=""
 FACTS=""
 PRE_HEAD=""
 PRE_REMOTE_TIP=""
+RUN_SINCE=""
+STOP_WHY=""
 SPEC_AT=""
 PLAN_AT=""
 PERSISTED=""
@@ -2296,6 +2298,8 @@ guard_before() {
     comment "Zforge stopped: protected files differ from the default branch. The agent was not run. If the default branch ($DEFAULT_BRANCH) changed them after zforge/$ID was cut, comment /zforge update; when it changed workflow files, run gh pr update-branch \${PR:-<pull request>} instead (or merge the default branch into zforge/$ID)."
     return 1
   fi
+  # A little early, so that a runner clock ahead of GitHub's hides no push (person_pushed).
+  RUN_SINCE="$(date -u -d '5 minutes ago' +%Y-%m-%dT%H:%M:%SZ)" || RUN_SINCE=""
   REFS_BEFORE="$(remote_refs)" || return 1
   PRE_REMOTE_TIP="$(ref_sha "$REFS_BEFORE" "refs/heads/zforge/$ID")"
   PRE_HEAD="$(tgit rev-parse HEAD)" || return 1
@@ -2338,6 +2342,20 @@ in_history() {
   case "$HIST_HASHES" in *" $(sig_hash "$1") "*) return 0 ;; esac
   return 1
 }
+# 0 when only people pushed to branch $1 since the run began and one of those pushes led to $3 ($2: the tip before, empty
+# for a new branch); sets PUSHED_BY. GitHub's activity log says who pushed. Anything unclear is 1 (the ref is reported).
+# The agent can push only with the job's token, as github-actions[bot]. A sign-in that hands it a person's GitHub token
+# (copilot-licence, or any secret that is one) gets no relief.
+person_pushed() {
+  local json v=""
+  PUSHED_BY=""
+  [ -n "\${RUN_SINCE:-}" ] && [ "\${ZFORGE_CREDENTIAL_ENV:-}" != COPILOT_GITHUB_TOKEN ] || return 1
+  [ -z "\${ZFORGE_CREDENTIAL_ENV:-}" ] || v="\${!ZFORGE_CREDENTIAL_ENV:-}"
+  case "$v" in ghp_* | gho_* | ghu_* | ghs_* | github_pat_*) return 1 ;; esac
+  json="$(gh api -X GET "repos/$GITHUB_REPOSITORY/activity" -f "ref=$1" -F per_page=100 < /dev/null 2> /dev/null)" || return 1
+  PUSHED_BY="$(printf '%s' "$json" | node -e 'const [since,old,sha]=process.argv.slice(1);const a=JSON.parse(require("fs").readFileSync(0,"utf8"));const w=a.filter((e)=>!(e.timestamp<since));const full=a.length>=100&&!(a[a.length-1].timestamp<since);const ok=!full&&w.some((e)=>e.after===sha)&&w.some((e)=>e.before===old)&&w.every((e,i)=>(i===w.length-1||e.before===w[i+1].after)&&e.actor&&e.actor.type==="User"&&/^[A-Za-z0-9_-]+$/.test(e.actor.login));if(!ok)process.exit(1);process.stdout.write([...new Set(w.map((e)=>e.actor.login))].join(", "))' \\
+    "$RUN_SINCE" "\${2:-0000000000000000000000000000000000000000}" "$3" 2> /dev/null)" || return 1
+}
 # REPORT-ONLY for every ref except the run's own zforge/<id> branch: this workflow never deletes or rewrites any
 # other ref. A changed ref (new or moved, default branch skipped, removed refs not examined) whose protected paths
 # equal BASE_SHA's, its own pre-run tip's, or any recent default-branch state is benign; otherwise it is named in
@@ -2364,6 +2382,10 @@ remote_check() {
     fi
     if in_history "$newsig"; then continue; fi
     name="\${ref//[^A-Za-z0-9._\\/-]/?}"
+    if [[ "$ref" == refs/heads/* ]] && person_pushed "$ref" "$old" "$sha"; then
+      echo "::notice::$name changed protected paths during this run, but a person pushed it ($PUSHED_BY); the run goes on"
+      continue
+    fi
     REF_REPORT="$REF_REPORT $name"
   done <<< "$after"
   tip="$(ref_sha "$after" "refs/heads/zforge/$ID")"
