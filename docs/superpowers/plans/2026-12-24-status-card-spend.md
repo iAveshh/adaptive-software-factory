@@ -8,7 +8,7 @@
 
 **Tech Stack:** TypeScript, Preact 11, vitest with jsdom, esbuild.
 
-**Spec:** `docs/superpowers/specs/2026-12-24-status-card-spend-design.md`, and its draft `docs/superpowers/specs/assets/status-app/spend-console.html` for layout, spacing and colours.
+**Spec:** `docs/superpowers/specs/2026-12-24-status-card-spend-design.md`. Its first draft was replaced: layout, spacing and colours are those of the original card.
 
 ## Global Constraints
 

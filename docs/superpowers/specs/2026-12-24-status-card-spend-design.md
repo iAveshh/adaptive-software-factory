@@ -1,7 +1,7 @@
 # The status card: spend per pull request and per agent, and more control
 
 Asked by the owner on 2026-12-24: "in the card, also add the spend counter per PR and per agent (you are free to rework on the design, i want better control and info from the card)".
-Draft shown the same day: `assets/status-app/spend-console.html` (open it in a browser; it is clickable). The merge needs the owner's yes.
+A first draft shown the same day was replaced; the look is the original's (see Look). The merge needs the owner's yes.
 
 ## Intent
 
