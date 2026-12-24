@@ -4,7 +4,7 @@ Up to 1.4.0 the product was called adaptive-software-factory and its command `fa
 
 This page says what was seen on real GitHub, what is untested and why, and what is proven only offline. It describes `main` at 2992348 (version 2.1.0). **New to this project?** Start with [`handoff.md`](handoff.md).
 
-**Read this first:** the runs below were made before the rename. For version 2 the releases, the move of our three repositories to 2.0.0, `zforge check`, a `zforge update` from 2.0.0 to 2.0.1, two tickets from start to merge, one from Jira, and on 2.1.0 the setup of a new repository with its first ticket, are seen; the team trial reports more (`acceptance/zenith-forge.md`). The details of each run are in the files under `acceptance/`.
+**Read this first:** most runs below were made before the rename. For version 2 the releases, the move of our three repositories to 2.0.0, `zforge check`, a `zforge update` from 2.0.0 to 2.0.1, two tickets from start to merge, one from Jira, and on 2.1.0 the setup of a new repository with its first ticket, are seen; the team trial reports more (`acceptance/zenith-forge.md`). The details of each run are in the files under `acceptance/`.
 
 The agents are Claude Code and Copilot. Cursor stays deferred. OpenCode support was removed on 2026-12-16 ([`decisions.md`](decisions.md)).
 
@@ -48,7 +48,7 @@ The known-bug set has planted bugs in a toy app, so it is easier than real work.
 | What | Why |
 |---|---|
 | Whole tickets with the API key since the rename | not run; the API key account has no credit |
-| Tokens and spend on the pull request and in the status app | built after 2.0.1; one small ticket with real agents on a Claude licence: tokens and dollars equal to what Claude Code reported, subagents included (trial run 51480328552; GitHub itself was a stand-in). Seen on a real pull request with a licence (`zforge-trial-setup` PR 3: spend per agent, 5 runs, 1.02 USD). Not seen yet: the status app with a real pull request, an API key, a whole `zforge run` on a machine, a failed run |
+| Tokens and spend on the pull request and in the status app | built after 2.0.1; one small ticket with real agents on a Claude licence: tokens and dollars equal to what Claude Code reported, subagents included (trial run 51480328552; GitHub itself was a stand-in). Seen on a real pull request with a licence (`zforge-trial-setup` PR 3: spend per agent, 5 runs, 1.02 USD). Not seen yet: these figures in the status app for a real pull request, an API key, a whole `zforge run` on a machine, a failed run |
 | Copilot, every sign-in (`copilot-licence`, `copilot-org`, `openrouter-key`, `openai-compatible`) | no Copilot licence |
 | `zforge setup`: its questions and token prompt in a real terminal; rows FS1, FS2 (API key), FS4 and FS5; the rest of FS3 (the secret set by `setup`, a second run that ends cleanly) | seen only without a terminal and with the secret set by hand (`acceptance/zenith-forge.md`, Z5); the rows change repository settings and run on the maintainer's computer |
 | Other front door rows: FD1, FD3 to FD5, FC1 to FC3, FC5, FU5 and FU6 | not run; the API key account has no credit for the API key rows |

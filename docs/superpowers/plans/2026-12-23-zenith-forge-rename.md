@@ -127,7 +127,7 @@ The owner's four answers are in the design, section 9. The owner approved the st
 - [ ] Owner, last: rename the three repositories in use to `zforge-trial-pastebin`, `zforge-trial-python` and `zforge-bench`, then the project's repository list and the names in the living docs.
   Open: the repositories are renamed and the living docs name them; the project's repository list was not checked.
 - [ ] Closing pull request, with Task 7: delete `scripts/move-project.mjs`, its test and its fixture; take their exceptions out of `test/old-name.test.ts`, and those for the three renamed repositories. The owner merges.
-  Open: the change is made; the owner has not merged it yet.
+  Done when this pull request is merged.
 
 ### Task 7: Close
 

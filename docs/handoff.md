@@ -86,7 +86,7 @@ Everything here is merged into `main`.
 | Your CI in the loop, outside services, network limits | checks of your own CI, service containers, limits on where agents can connect | [your CI](guides/your-ci.md), [services](guides/services.md), [network](guides/network.md) |
 | Any project by configuration | language detection, `stack.tools`, one `model` setting | [settings](settings.md) |
 | Status app | read-only cards: the changes in flight, spend for each pull request and each agent, 14-day figures; the board with spend (2026-12-24) is not yet seen in a host | [`status-app.md`](status-app.md) |
-| Tokens and spend | what each agent used, on every pull request and in the status app; checked against real agents on a licence, and seen once on a real pull request | [what a change used](daily-use.md#what-a-change-used) |
+| Tokens and spend | what each agent used, on every pull request and in the status app; checked against real agents on a licence, and seen on a real pull request | [what a change used](daily-use.md#what-a-change-used) |
 | Evaluation | a known-bug set for the reviewer and a test-ticket bench | [maintainers](maintainers.md) |
 | Docs rewrite | new user pages, guides and picture | merged 2026-12-23, PR 57 (plan `superpowers/plans/2026-12-24-docs-and-onboarding.md`) |
 

@@ -13,7 +13,8 @@ const OLD = /factory|factories/i;
 
 /** History, which says what was run under the old name; and this file, which names it. */
 const UNTOUCHED = ['docs/superpowers/', 'docs/decisions.md', 'docs/harness-research/', 'acceptance/', 'test/bench/review/set/', 'test/old-name.test.ts'];
-/** The code: it names no other repository of ours, but for the one line below. */
+
+/** The code: it names no other repository of ours. */
 const CODE = ['src/', 'core/', 'scripts/'];
 const README_AND_CHANGELOG = ['README.md', 'CHANGELOG.md'];
 

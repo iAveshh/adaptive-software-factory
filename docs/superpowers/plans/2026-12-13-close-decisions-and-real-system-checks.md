@@ -121,27 +121,27 @@ The owner asked if the status card can run in GitHub and decided on 2026-12-24: 
 
 **How it works:**
 
-1. A workflow in the client's repository runs when a `zforge/*` pull request or its labels change, after a zforge run, on a schedule as a safety net, and by hand. Runs for the same repository replace each other, so a burst of events gives one page.
+1. A workflow in the client's repository runs when a `zforge/*` pull request or its labels change, after a zforge run, on a schedule as a safety net, and by hand. Runs for the same repository replace each other, so a burst of events gives one page. The workflow and the program always come from the default branch, never from the pull request, because an agent wrote what is there. So the start is `workflow_run`, the schedule, by hand, or `pull_request_target` without a checkout of the pull request.
 2. It reads GitHub with the job's own read-only token and the code the status app has now (`createStore`, `computeHealth`, `mergedChanges` in `src/status-app/`). No agent runs, so it costs no Claude usage.
-3. It writes one self-contained HTML file: the view the status app bundles, plus the data as JSON. The view already gets its data through a small interface (`Bridge` in `src/status-app/view/bridge.ts`); the page brings its own, which answers from the JSON and never polls. On 2026-12-24 the view was drawn this way in a plain browser from saved answers of the leave planner trial, so this part is known to work.
-4. It publishes the file with GitHub's own Pages actions. Nothing is committed to the repository.
+3. It writes one self-contained HTML file: the view the status app bundles, plus the data as JSON. The view already gets its data through a small interface (`Bridge` in `src/status-app/view/bridge.ts`); the page brings its own, which answers from the JSON and never polls. The view was looked at in a browser with sample data (`acceptance/status-app.md`); the page's own `Bridge` is not built. The view imports `@modelcontextprotocol/ext-apps`: leave it out of the page, or confirm its licence first (`docs/status-app.md`).
+4. It publishes the file with GitHub's own Pages actions. Nothing is committed to the repository. A repository has one Pages site: where the client already uses it, this page would replace it, so the workflow must refuse there, or the client picks C or D.
 
 **To build:** a program that writes the page (`zforge` has none today), the page's `Bridge`, the "as of" wording in place of "live", the workflow, and an opt-in setting that is off by default. The running agents' latest lines and local runs stay out: they exist only on the PC that runs them.
 
-**Rules to keep:** titles, findings and comments stay plain text, also inside the JSON (`</script>` and the like escaped), with a content security policy that allows no outside request. The job that reads has no write access; only the publish job may write to Pages. An unknown figure is never shown as 0.
+**Rules to keep:** titles, findings and comments stay plain text, also inside the JSON (`</script>` and the like escaped), with a content security policy that allows no outside request. The job that reads has no write access; only the publish job may write to Pages (for option C: write issues). An unknown figure is never shown as 0.
 
-**The open question: who can see it.** GitHub can limit a Pages site to people with read access to the repository only for an organization on GitHub Enterprise Cloud, for a private or internal repository it owns ([GitHub's page](https://docs.github.com/en/enterprise-cloud@latest/pages/getting-started-with-github-pages/about-privately-published-github-pages-sites), read 2026-12-24). On the owner's plan the page would be open to anyone, also for a private repository: spend, pull-request titles, people's names, findings and comments.
+**The open question: who can see it.** GitHub can limit a Pages site to people with read access to the repository only for an organization on GitHub Enterprise Cloud, for a private or internal repository it owns ([GitHub's page](https://docs.github.com/en/enterprise-cloud@latest/pages/getting-started-with-github-pages/about-privately-published-github-pages-sites), read 2026-12-24). On the owner's plan the page would be open to anyone, also for a private repository: spend, pull-request titles, people's names, findings and comments. On GitHub Free, a private repository has no Pages site at all.
 
 | Option | Look and filters | Who sees it |
 |---|---|---|
 | A. Pages site, limited | all | people with read access; needs an organization on Enterprise Cloud |
 | B. Pages site, open | all | anyone; fits a public repository, and could leave out spend, findings and comments |
 | C. Pinned issue that the workflow rewrites | tables and links only, no filters | people who can read the repository |
-| D. The HTML file as a workflow artifact | all, after a download | signed-in people who can read the repository |
+| D. The HTML file as a workflow artifact | all, after a download | signed-in people who can read the repository, until the artifact expires (90 days unless set otherwise) |
 
 Recommended when the work starts: B for public repositories with spend, findings and comments left out unless the client turns them on, A for clients who have Enterprise Cloud, and C where the page must stay private without it.
 
-**Questions for the owner when the work starts:** who the page is for (the team, a manager, a client), which of the options, and whether one page should show several repositories (the card shows one).
+**Questions for the owner when the work starts:** who the page is for (the team, a manager, a client), which of the options, what happens where the repository already has a Pages site, and whether one page should show several repositories (the card shows one).
 
 ## Any project by configuration alone (2026-12-22)
 
