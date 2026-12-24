@@ -3,6 +3,7 @@ import type { ChangeView, PullSummary, ReviewText } from '../../src/status-app/c
 import { GithubReadError, type ReadClient } from '../../src/status-app/github.js';
 import { ConfigError } from '../../src/config/load.js';
 import { createStore, withLocal } from '../../src/status-app/store.js';
+import type { ClosedChange } from '../../src/status-app/health.js';
 import type { ProgressRecord } from '../../src/local/progress.js';
 import type { TimelineEntry } from '../../src/status-app/timeline.js';
 
@@ -24,6 +25,7 @@ function setup() {
     agent: [15, 16, 17] as number[],
     /** Each PR's AI review text, as readChange gives it apart from the view. */
     text: {} as Record<number, ReviewText>,
+    closed: [] as ClosedChange[],
     /** The zforge login each readChange was given. */
     zforgeLogins: [] as (string | undefined)[],
   };
@@ -60,7 +62,7 @@ function setup() {
       const view = { pr: p.number, id: `issue-${p.number}`, status: agent ? 'agent' : 'waiting', waitingSince: null, updatedAt: p.updated_at, branch: p.head.ref, timeline: [], current: { kind: agent ? 'waiting-local' : 'waiting', since: null } } as unknown as ChangeView;
       return { view, reviewText: st.text[p.number] ?? null };
     },
-    readClosed: async () => { counts.closed++; return { changes: [], leftOut: 0 }; },
+    readClosed: async () => { counts.closed++; return { changes: st.closed, leftOut: 0 }; },
     readConfig: async () => { counts.config++; return cfg; },
     readProgress: () => { if (st.progressFail) throw st.progressFail; return progress; },
   };
@@ -141,6 +143,39 @@ describe('store', () => {
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     await s.refresh();
     expect(counts.closed).toBe(3);
+  });
+
+  const done = (pr: number, costUsd = 1): ClosedChange => ({
+    pr, title: `m${pr}`, url: `https://github.com/o/r/pull/${pr}`, owner: 'me', failedRun: false, stageMs: {},
+    mergedAt: new Date(T0 - 3600_000).toISOString(), ticketAt: new Date(T0 - 7200_000).toISOString(), costUsd, waits: [], agentRuns: [],
+  });
+
+  it('sends the merged changes on a null cursor, again only when they changed, and on request', async () => {
+    const { s, st, pr } = setup();
+    st.closed = [done(1)];
+    const first = await s.poll(null);
+    expect(first.merged?.map((m) => m.pr)).toEqual([1]);
+    const next = await s.poll(first.cursor);
+    expect('merged' in next).toBe(false);
+    expect((await s.poll(next.cursor, { merged: true })).merged?.map((m) => m.pr)).toEqual([1]);
+    // A changed open pull request alone does not resend them.
+    st.prs = [pr(15, '2026-12-14T12:00:05Z'), pr(16), pr(17)];
+    await s.refresh();
+    const open = await s.poll(next.cursor);
+    expect(open.changed.map((v) => v.pr)).toEqual([15]);
+    expect('merged' in open).toBe(false);
+    // A closed read with another merge.
+    st.closed = [done(1), done(2)];
+    st.prs = st.prs.slice(1);
+    await s.refresh();
+    expect((await s.poll(open.cursor)).merged?.map((m) => m.pr).sort()).toEqual([1, 2]);
+  });
+
+  it('sends no merged list before the closed changes were read', async () => {
+    const { s, st } = setup();
+    st.fail = new GithubReadError(0, 'network');
+    expect('merged' in (await s.poll(null, { merged: true }))).toBe(false);
+    s.stop();
   });
 
   it('backs off 30, 60, 120, 240, 300 s when rate limited, then resumes', async () => {

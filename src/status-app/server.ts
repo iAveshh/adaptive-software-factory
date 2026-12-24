@@ -136,11 +136,14 @@ export function createStatusServer(o: { store: Store; viewHtml: string }): McpSe
     {
       title: 'Poll zforge status',
       description: 'For the status view: what changed since the cursor, a new cursor, and the latest line of each running local agent.',
-      inputSchema: z.object({ cursor: z.number().int().nonnegative().nullable() }),
+      inputSchema: z.object({
+        cursor: z.number().int().nonnegative().nullable(),
+        merged: z.boolean().optional().describe('Send the merged changes even when they did not change'),
+      }),
       _meta: ui(['app']),
     },
-    async ({ cursor }) => {
-      const p = await store.poll(cursor);
+    async ({ cursor, merged }) => {
+      const p = await store.poll(cursor, { merged });
       return result(pollText(p), p as unknown as Record<string, unknown>);
     },
   );

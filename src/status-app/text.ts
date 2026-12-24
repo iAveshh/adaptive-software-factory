@@ -1,4 +1,4 @@
-import { costText, rowText, spendTable } from '../evidence/spend.js';
+import { costText, dollars, rowText, spendTable } from '../evidence/spend.js';
 import type { ChangeView } from './change.js';
 import type { Health } from './health.js';
 import type { Snapshot } from './store.js';
@@ -114,6 +114,9 @@ export function overviewText(s: Snapshot, now: number = Date.now()): string {
     );
   }
   if (h.spend) out.push(`By agent, at API prices (merged, last 14 days):`, ...h.spend.rows.map((r) => `- ${rowText(r)}`));
+  if (h.topSpend.length > 0) {
+    out.push('Highest spend (merged, last 14 days):', ...h.topSpend.map((c) => `- #${c.pr} ${c.title}: ${dollars(c.costUsd)}${c.partial ? '+' : ''}`));
+  }
   if (leftOut) out.push(leftOut);
   if (s.open.length > 0) out.push('Open changes:', inFlightText(inFlightOrder(s.open, s.login, s.reviewers, now), now));
   return out.join('\n');

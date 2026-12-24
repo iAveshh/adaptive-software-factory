@@ -4,7 +4,7 @@ import type { ChangeView } from '../../src/status-app/change.js';
 import type { PullSummary } from '../../src/status-app/change.js';
 import type { ReadClient } from '../../src/status-app/github.js';
 import { GithubReadError } from '../../src/status-app/github.js';
-import { type ApprovalKind, computeHealth, type ClosedChange } from '../../src/status-app/health.js';
+import { type ApprovalKind, computeHealth, mergedChanges, type ClosedChange } from '../../src/status-app/health.js';
 import { readClosed } from '../../src/status-app/health.js';
 import { extraRunsOf, parseCommits } from '../../src/status-app/trailers.js';
 import { waitingFor } from '../../src/status-app/waiting.js';
@@ -39,6 +39,8 @@ const view = (o: Partial<ChangeView> & { pr: number }): ChangeView => ({
 const closed = (pr: number, mergedAgo: number | null, o: Partial<ClosedChange> = {}): ClosedChange => ({
   pr,
   title: `t${pr}`,
+  url: `https://github.com/o/r/pull/${pr}`,
+  owner: 'bob',
   failedRun: false,
   stageMs: {},
   mergedAt: mergedAgo === null ? null : ago(mergedAgo),
@@ -276,6 +278,33 @@ describe('computeHealth: AI review rounds', () => {
   });
 });
 
+describe('spend of merged changes', () => {
+  const record = (costUsd: number) => ({ costUsd, runs: [{ stage: 'build', model: null, costUsd }] });
+  it('lists those merged in the last 28 days, newest first, each with its spend', () => {
+    const list = mergedChanges(
+      [closed(1, 20 * D, { cost: record(1), costUsd: 1 }), closed(2, D), closed(3, 29 * D), closed(4, null), closed(5, 27 * D, { owner: null })],
+      now,
+    );
+    expect(list.map((m) => m.pr)).toEqual([2, 1, 5]);
+    expect(list[1]).toMatchObject({ title: 't1', url: 'https://github.com/o/r/pull/1', owner: 'bob', mergedAt: ago(20 * D), costUsd: 1 });
+    expect(list[1]?.spend?.total.costUsd.sum).toBe(1);
+    expect(list[0]).toMatchObject({ costUsd: null, spend: null });
+    expect(list[2]?.owner).toBeNull();
+  });
+  it('topSpend: the window’s merged changes with a cost above 0, highest first, at most 5', () => {
+    const paid = [3, 1, 7, 5, 2, 6].map((c, i) => closed(i + 1, D, { costUsd: c, cost: record(c) }));
+    const h = computeHealth([...paid, closed(7, D, { costUsd: 0 }), closed(8, D), closed(9, 20 * D, { costUsd: 99 })], [], now);
+    expect(h.topSpend).toEqual([
+      { pr: 3, title: 't3', costUsd: 7 }, { pr: 6, title: 't6', costUsd: 6 }, { pr: 4, title: 't4', costUsd: 5 },
+      { pr: 1, title: 't1', costUsd: 3 }, { pr: 5, title: 't5', costUsd: 2 },
+    ]);
+  });
+  it('topSpend marks a change with a run that gave no figure', () => {
+    const cost = { costUsd: 1, runs: [{ stage: 'build', model: null, costUsd: 1 }, { stage: 'verify', model: null, costUsd: null }] };
+    expect(computeHealth([closed(1, D, { costUsd: 1, cost })], [], now).topSpend).toEqual([{ pr: 1, title: 't1', costUsd: 1, partial: true }]);
+  });
+});
+
 describe('readClosed (recorded trial repository)', () => {
   const REPO = 'iAveshh/factory-trial-pastebin';
   const DIR = 'test/fixtures/status-app';
@@ -296,6 +325,20 @@ describe('readClosed (recorded trial repository)', () => {
     if (p === '/contents/zforge-evidence/issue-15/cost.json?ref=' + pr16.head.sha) return rec('contents_zforge-evidence_issue-15_cost.json_ref_f3393a6293cc67c2c58a8e7aad2002d95b61428a');
     throw new GithubReadError(404, `404 ${p}`);
   };
+  it('takes the link from the pull request and the owner from the ticket, else from the pull request', async () => {
+    const first = (await readClosed(client, REPO, '2026-12-01T00:00:00Z')).changes[0]!;
+    expect(first.url).toBe(pr16.html_url);
+    expect(first.owner).toBe(rec('issues_15').user.login);
+    const noAuthor: ReadClient = {
+      ...client,
+      async get<T>(path: string) {
+        if (path.endsWith('/issues/15')) return { status: 200 as const, data: { ...rec('issues_15'), user: null } as T, changed: true };
+        return client.get<T>(path);
+      },
+    };
+    expect((await readClosed(noAuthor, REPO, '2026-12-01T00:00:00Z')).changes[0]?.owner).toBe(pr16.user?.login ?? null);
+  });
+
   const client: ReadClient = {
     async get<T>(path: string) {
       return { status: 200 as const, data: serve(path) as T, changed: true };

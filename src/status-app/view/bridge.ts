@@ -14,7 +14,8 @@ export interface Initial {
 /** Everything the view needs from its host; tests use a fake. */
 export interface Bridge {
   initial(): Promise<Initial>;
-  poll(cursor: number | null): Promise<PollResult>;
+  /** `merged`: send the merged changes even when they did not change. */
+  poll(cursor: number | null, o?: { merged?: boolean }): Promise<PollResult>;
   openLink(url: string): Promise<boolean>;
   theme(): Theme;
   onTheme(cb: (t: Theme) => void): void;
@@ -71,9 +72,9 @@ export function createAppBridge(): Bridge {
 
   return {
     initial: () => initial,
-    async poll(cursor) {
+    async poll(cursor, o) {
       await connected;
-      const r = (await app.callServerTool({ name: 'zforge_poll', arguments: { cursor } })) as ToolResult;
+      const r = (await app.callServerTool({ name: 'zforge_poll', arguments: { cursor, ...(o?.merged ? { merged: true } : {}) } })) as ToolResult;
       const sc = r.structuredContent;
       if (r.isError || sc === undefined || typeof sc['cursor'] !== 'number') throw new Error(textOf(r) || 'zforge_poll gave no result');
       return sc as unknown as PollResult;

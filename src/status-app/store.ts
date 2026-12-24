@@ -2,7 +2,7 @@ import { ConfigError } from '../config/load.js';
 import type { ZforgeConfig } from '../config/schema.js';
 import { fromRepo, readChangeAndText, readConfig, type ChangeView, type PullSummary, type ReviewText } from './change.js';
 import { GithubReadError, isNetworkError, isRateLimitError, type ReadClient } from './github.js';
-import { computeHealth, readClosed, type ClosedChange, type Health } from './health.js';
+import { computeHealth, mergedChanges, readClosed, type ClosedChange, type Health, type MergedChange } from './health.js';
 import { readProgress, type ProgressRecord } from '../local/progress.js';
 import { ROW_OF_STAGE, ROWS, type Row, type ViewStage } from './timeline.js';
 
@@ -22,6 +22,11 @@ export interface PollResult {
   changed: ChangeView[];
   removed: number[];
   health?: Health;
+  /**
+   * The changes merged in the last 28 days with their spend, for the view only: sent with a null cursor, when they
+   * changed since the cursor, or when asked for, and never before they were read.
+   */
+  merged?: MergedChange[];
   updatedAt: number;
   paused: boolean;
   error: string | null;
@@ -158,6 +163,8 @@ export function createStore(o: {
   let closedDue = true;
   let health: Health | null = null;
   let healthV = 0;
+  let merged: MergedChange[] | null = null;
+  let mergedV = 0;
   let updatedAt = 0;
   let paused = false;
   let error: string | null = null;
@@ -292,6 +299,12 @@ export function createStore(o: {
       health = computeHealth(closed, [...read.values()], at, closedLeftOut, { aiReview: cfg.aiReview?.enabled === true });
       healthV = ++version;
       healthStale = false;
+      // `closedAt` is set, so the closed changes were read.
+      const next = mergedChanges(closed, at);
+      if (merged === null || JSON.stringify(merged) !== JSON.stringify(next)) {
+        merged = next;
+        mergedV = ++version;
+      }
     }
     updatedAt = at;
     return unreadable.length === 0 ? null : `Could not read ${unreadable.join('; ')}`;
@@ -350,7 +363,7 @@ export function createStore(o: {
     schedule(g);
   }
 
-  async function poll(cursor: number | null): Promise<PollResult> {
+  async function poll(cursor: number | null, o: { merged?: boolean } = {}): Promise<PollResult> {
     lastPoll = now();
     if (!looping) {
       looping = true;
@@ -374,6 +387,7 @@ export function createStore(o: {
       changed,
       removed: all ? [] : removals.filter((r) => r.v > cursor).map((r) => r.pr),
       ...(health !== null && (all || healthV > cursor) ? { health } : {}),
+      ...(merged !== null && (all || o.merged === true || mergedV > cursor) ? { merged } : {}),
       updatedAt,
       paused,
       error,

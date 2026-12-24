@@ -16,6 +16,10 @@ export type ApprovalKind = (typeof APPROVAL_KINDS)[number];
 export interface ClosedChange {
   pr: number;
   title: string;
+  /** The pull request's page. */
+  url: string;
+  /** The ticket's author, else the pull request's. */
+  owner: string | null;
   /** Some completed run a person started ended in failure. */
   failedRun: boolean;
   /** Agent run durations (ms) by the timeline row each run worked on. */
@@ -31,6 +35,17 @@ export interface ClosedChange {
   reviewRounds?: number | null;
   /** Agent runs beyond one per stage (extraRunsOf); null (or absent) when they cannot be counted. */
   extraRuns?: number | null;
+}
+
+/** A merged pull request with what it spent, for the view only: it never reaches a model-visible answer. */
+export interface MergedChange {
+  pr: number;
+  title: string;
+  url: string;
+  owner: string | null;
+  mergedAt: string;
+  costUsd: number | null;
+  spend: Spend | null;
 }
 
 export interface Health {
@@ -66,6 +81,8 @@ export interface Health {
   /** Median agent duration per row; 3 minutes when fewer than 3 samples. The review row only with the AI reviewer on. */
   medianStageMs: Record<Exclude<Row, 'review'>, number> & { review?: number };
   costTotal: number;
+  /** The window's merged changes with a cost above 0, highest first, at most 5; `partial`: a run of it gave no figure. */
+  topSpend: { pr: number; title: string; costUsd: number; partial?: true }[];
   /** Tokens and spend for each agent over the merged changes of the window; absent when nothing was reported. */
   spend?: Spend;
   costPerChange: number | null;
@@ -86,6 +103,8 @@ const DEFAULT_STAGE_MS = 180_000;
 const POINTS = 14;
 const RECENT_DAYS = 7;
 const RECENT_MAX = 8;
+const MERGED_DAYS = 28;
+const TOP_SPEND = 5;
 
 const t = (s: string | null | undefined): number => (s ? Date.parse(s) : NaN);
 const allMarked = (comments: RawComment[], marker: string): string[] =>
@@ -104,7 +123,7 @@ async function readOne(c: ReadClient, repo: string, pr: PullSummary, aiReview: b
     c.getAll<RestReview>(`${base}/pulls/${n}/reviews`),
     c.getAll<RawComment>(`${base}/issues/${n}/comments`),
     c.get<{ workflow_runs?: RawRun[] }>(`${base}/actions/workflows/zforge.yml/runs?branch=${encodeURIComponent(pr.head.ref)}&per_page=${PAGE}`),
-    issue === undefined ? null : c.get<{ created_at?: string }>(`${base}/issues/${issue}`).catch(notFound),
+    issue === undefined ? null : c.get<{ created_at?: string; user?: { login?: string } | null }>(`${base}/issues/${issue}`).catch(notFound),
     c
       .get<{ content?: string; encoding?: string }>(costPath)
       .then(({ data }) => (data?.encoding === 'base64' && typeof data.content === 'string' ? (JSON.parse(Buffer.from(data.content, 'base64').toString('utf8')) as unknown) : undefined))
@@ -155,6 +174,8 @@ async function readOne(c: ReadClient, repo: string, pr: PullSummary, aiReview: b
   return {
     pr: n,
     title: pr.title,
+    url: pr.html_url,
+    owner: issueData?.data?.user?.login ?? pr.user?.login ?? null,
     failedRun: personRuns.some((r) => r.conclusion === 'failure'),
     stageMs,
     mergedAt: pr.merged_at,
@@ -256,6 +277,21 @@ interface Figures {
 const mergedTime = (c: ClosedChange): number => (c.mergedAt === null ? NaN : t(c.mergedAt));
 const mergedIn = (closed: ClosedChange[], end: number): ClosedChange[] => closed.filter((c) => mergedTime(c) > end - WINDOW && mergedTime(c) <= end);
 
+/** The changes merged in the last 28 days, newest first. */
+export function mergedChanges(closed: ClosedChange[], now: number): MergedChange[] {
+  return closed
+    .filter((c) => mergedTime(c) > now - MERGED_DAYS * DAY && mergedTime(c) <= now)
+    .sort((a, b) => mergedTime(b) - mergedTime(a) || b.pr - a.pr)
+    .map((c) => ({ pr: c.pr, title: c.title, url: c.url, owner: c.owner, mergedAt: c.mergedAt!, costUsd: c.costUsd, spend: spendOf(c.cost ?? null) }));
+}
+
+function topSpend(inWindow: ClosedChange[]): Health['topSpend'] {
+  return inWindow
+    .flatMap((c) => (c.costUsd !== null && c.costUsd > 0 ? [{ pr: c.pr, title: c.title, costUsd: c.costUsd, ...(partial(c) ? { partial: true as const } : {}) }] : []))
+    .sort((a, b) => b.costUsd - a.costUsd || b.pr - a.pr)
+    .slice(0, TOP_SPEND);
+}
+
 /** The mean last round of the changes with a review record; null with fewer than 3 of them. */
 function meanRounds(inWindow: ClosedChange[]): number | null {
   const rounds = inWindow.map((c) => c.reviewRounds).filter((r): r is number => typeof r === 'number');
@@ -346,6 +382,7 @@ export function computeHealth(closed: ClosedChange[], open: ChangeView[], now: n
     recent,
     medianStageMs,
     costTotal,
+    topSpend: topSpend(inWindow),
     costPerChange: costs.length > 0 ? costTotal / costs.length : null,
     costMissing: inWindow.length - costs.length,
     costPartial,

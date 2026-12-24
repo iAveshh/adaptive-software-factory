@@ -16,7 +16,7 @@ const view = (o: Partial<ChangeView> = {}): ChangeView => ({
 });
 const health = (o: Partial<Health> = {}): Health => ({
   windowDays: 14, merged: 0, mergedPrior: 0, medianTicketToMergeMs: null, waitingShare: null, costTotal: 0,
-  costPerChange: null, costMissing: 0, costPartial: 0, splitLeftOut: 0, closedLeftOut: 0, enoughHistory: false, cleanShare: null, avgReviewRounds: null, approvalWaits: [], extraRuns: null,
+  costPerChange: null, costMissing: 0, topSpend: [], costPartial: 0, splitLeftOut: 0, closedLeftOut: 0, enoughHistory: false, cleanShare: null, avgReviewRounds: null, approvalWaits: [], extraRuns: null,
   trends: { merged: [], leadMs: [], waitingShare: [], cleanShare: [], spend: [], reviewRounds: [] }, prior: { leadMs: null, waitingShare: null, cleanShare: null }, recent: [],
   medianStageMs: { spec: 180_000, plan: 180_000, build: 180_000, verify: 180_000, review: 180_000, deploy: 180_000 }, ...o,
 });
@@ -110,6 +110,13 @@ describe('text answers', () => {
     expect(missing).toContain('at least $1.23 at API prices (about $0.247 per change)');
     const few = overviewText(snap({ health: health({ merged: 1, costTotal: 0, costPartial: 1 }) }));
     expect(few).toContain('Last 14 days: 1 merged, at least $0.00 at API prices; 1 change gave no full figure; not enough history yet');
+  });
+  it('overviewText lists the merged changes with the highest spend after the agents', () => {
+    const topSpend = [{ pr: 12, title: 'Big one', costUsd: 1.4 }, { pr: 11, title: 'Partial', costUsd: 0.5, partial: true as const }];
+    const lines = overviewText(snap({ health: health({ merged: 2, topSpend }) })).split('\n');
+    const at = lines.indexOf('Highest spend (merged, last 14 days):');
+    expect(lines.slice(at + 1, at + 3)).toEqual(['- #12 Big one: $1.40', '- #11 Partial: $0.50+']);
+    expect(overviewText(snap({ health: health({ merged: 2 }) }))).not.toContain('Highest spend');
   });
   it('overviewText leaves out approvals without data and says when extra runs could not be counted', () => {
     const t = overviewText(snap({ health: health({ merged: 5, medianTicketToMergeMs: 3600_000, enoughHistory: true }) }));
