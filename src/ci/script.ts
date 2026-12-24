@@ -2486,7 +2486,7 @@ REVOKE_MARK='<!-- zforge:revoke-approvals -->'
 # pull request, so only a pull request comment is the durable revocation.
 revoke_comment() {
   if [ -n "\${PR:-}\${ISSUE:-}" ] && post_why "$REVOKE_MARK
-Zforge stopped: $1. Approvals: \${REVOKE_TEXT:-not revoked}. Review the branch and approve again." > /dev/null; then
+Zforge stopped: $1. Approvals: \${REVOKE_TEXT:-not revoked}. Review the branch and approve again.\${2:-}" > /dev/null; then
     COMMENTED=1
     [ -z "\${PR:-}" ] || return 0
   fi
@@ -2495,6 +2495,7 @@ Zforge stopped: $1. Approvals: \${REVOKE_TEXT:-not revoked}. Review the branch a
 # After the run (agent already finished): unlock, restore git-side state, re-check; on violation rewind and fail.
 guard_after() {
   local viol=0 soft=0
+  STOP_WHY=""
   export GH_CONFIG_DIR="$(mktemp -d "$RUNNER_TEMP/gh.XXXXXX")"
   if chmod_protected u+w; then LOCKED=""; else viol=1; fi
   rm_locks
@@ -2518,16 +2519,19 @@ guard_after() {
   if [ "$REMOTE_UNREADABLE" -ne 0 ]; then
     soft=1
     echo "::error::could not read the remote refs after the run"
-    comment "Zforge stopped: could not read the remote refs after the run; failing closed."
+    STOP_WHY="could not read the remote refs after the run; failing closed"
   fi
   if [ -n "$REF_REPORT" ]; then
     soft=1
     echo "::error::protected paths changed on other remote refs:$REF_REPORT"
-    comment "Zforge stopped: refs$REF_REPORT changed protected paths during this run; this may be concurrent human activity or the agent; no ref outside zforge/<id> was modified by this workflow."
+    STOP_WHY="\${STOP_WHY:+$STOP_WHY. Also, }refs$REF_REPORT changed protected paths during this run; this may be concurrent human activity or the agent; no ref outside zforge/<id> was modified by this workflow"
   fi
+  # The remote alone: rewind_unpersisted gives the one comment, with this reason.
   if [ "$viol" -eq 0 ]; then
     return $soft
   fi
+  [ -z "$STOP_WHY" ] || comment "Zforge stopped: $STOP_WHY."
+  STOP_WHY=
   echo "::error::protected files or git state were modified during the run; rewinding"
   REWIND_PENDING=""
   if rewind; then
@@ -2538,17 +2542,28 @@ guard_after() {
   fi
   return 1
 }
+# How a person starts the stage again, as one sentence with a leading space.
+try_again() {
+  # Only a comment on the pull request starts a run; a failed /zforge command has its own comment (cmd_failed).
+  if [ -n "\${CMD:-}" ] && [ -z "\${CI_FIX_RUN:-}" ]; then return 0
+  elif [ -z "\${PR:-}" ]; then echo " To try the stage again, remove the zforge label from this issue and add it again."
+  # After a failed CI fix round with unchanged code, /zforge only ends at await-ci (ci_rounds).
+  elif [ -n "\${CI_FIX_RUN:-}" ]; then echo ' Comment \`/zforge fix <what to do>\` to try the stage again.'
+  else echo " Comment /zforge to try the stage again."; fi
+}
 # A failure after an agent run and before its evidence was persisted: rewind the own branch to its pre-run tip
 # (deleted when the run created it), so nothing the agent pushed survives without a trusted persist commit.
 rewind_unpersisted() {
   [ -n "$REWIND_PENDING" ] || return 0
   REWIND_PENDING=""
+  local why="\${STOP_WHY:-$1}"
+  STOP_WHY=""
   echo "::error::$1; rewinding zforge/$ID to its pre-run state"
   if rewind; then
-    comment "Zforge stopped: $1. The branch was rewound to its state before this run. Dropped commits: \${REWIND_DROPPED:-none} (restore by hand any that were human work)."
+    comment "Zforge stopped: $why. The branch was rewound to its state before this run. Dropped commits: \${REWIND_DROPPED:-none} (restore by hand any that were human work).$(try_again)"
   else
     echo "::error::REWIND FAILED"
-    revoke_comment "$1, and the automatic rewind FAILED (nothing was forced). Treat the branch as untrusted and review it manually"
+    revoke_comment "$why, and the automatic rewind FAILED (nothing was forced). Treat the branch as untrusted and review it manually" "$(try_again)"
   fi
 }
 # Persist lost a lease race against a concurrent push (possibly a human's): never force over it. Fail closed on
@@ -2953,12 +2968,7 @@ ${line ? '  [ "$stage" != verify ] || own_verified\n' : ''}  # A verify run whos
       elif { [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; } && [ "$ran" -ge "$HARNESS_TIMEOUT" ]; then
         why=": the agent was stopped after $((HARNESS_TIMEOUT / 60)) minutes, before it finished."
       fi
-      # Only a comment on the pull request starts a run; a failed /zforge command has its own comment (cmd_failed).
-      if [ -n "\${CMD:-}" ] && [ -z "\${CI_FIX_RUN:-}" ]; then again=""
-      elif [ -z "\${PR:-}" ]; then again=" To try the stage again, remove the zforge label from this issue and add it again."
-      # After a failed CI fix round with unchanged code, /zforge only ends at await-ci (ci_rounds).
-      elif [ -n "\${CI_FIX_RUN:-}" ]; then again=' Comment \`/zforge fix <what to do>\` to try the stage again.'
-      else again=" Comment /zforge to try the stage again."; fi
+      again="$(try_again)"
       comment "Zforge run failed at stage $stage (iteration $ITER)$why$again See $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
     else
       if ! limit_free; then
