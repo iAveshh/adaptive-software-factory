@@ -1,0 +1,211 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { pipeline, sh, usePipelineBundle, type Obj, type Pipe } from './helpers/workflow-exec-pipeline.js';
+
+usePipelineBundle();
+
+const prOf = (n: number): number => (n === 1 ? 5 : n + 10);
+const branchOf = (n: number): string => `zforge/issue-${n}`;
+const stateOf = (p: Pipe, n: number): string => (n === 1 ? p.state : `${p.state}.issue-${n}`);
+const read = (p: Pipe, n: number): Obj => JSON.parse(readFileSync(stateOf(p, n), 'utf8')) as Obj;
+const write = (p: Pipe, n: number, f: (s: Obj) => void): void => {
+  const s = read(p, n);
+  f(s);
+  writeFileSync(stateOf(p, n), JSON.stringify(s, null, 1));
+};
+/** GitHub's times are whole seconds: a push and a comment of the same second cannot be told apart. */
+const tick = (): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1100);
+const git = (p: Pipe, args: string): string => sh(p.dir, `git --git-dir="${p.origin}" ${args}`);
+const main = (p: Pipe): string => git(p, 'rev-parse refs/heads/main');
+const onMain = (p: Pipe, path: string): boolean => git(p, `ls-tree --name-only main -- ${path}`) !== '';
+const agentRuns = (p: Pipe): number => readFileSync(p.log, 'utf8').split('\n').filter((l) => l.startsWith('claude stage=')).length;
+const bodies = (p: Pipe, n: number, marker: string): string[] => (read(p, n).comments as string[]).filter((c) => c.includes(marker));
+const dispatched = (p: Pipe): { change: string; turn: string }[] => (read(p, 1).dispatched ?? []) as { change: string; turn: string }[];
+
+const approve = (p: Pipe, n: number, gate: 'spec' | 'plan'): void => {
+  const newest = Number(git(p, 'log --all --format=%ct | sort -n | tail -1') || '0') * 1000;
+  const at = new Date(Math.floor(Math.max(Date.now(), newest) / 1000) * 1000 + 1000).toISOString().replace('.000Z', 'Z');
+  write(p, n, (s) => { s.events.push({ id: s.events.length + 1, event: 'labeled', label: { name: `zforge:${gate}-approved` }, actor: { login: 'alice' }, created_at: at }); });
+};
+
+const ok = <T extends { rc: number; out: string }>(j: T): T => {
+  expect(j.rc, j.out).toBe(0);
+  return j;
+};
+
+/** Builds change `n` (adds src/<file>) to a verified and deployed one. */
+function finish(p: Pipe, n: number, file: string, o: { high?: boolean } = {}): void {
+  if (n !== 1) writeFileSync(stateOf(p, n), JSON.stringify({ ...read(p, 1), pr: null, merged: false, prLabels: [], issueLabels: [], events: [], comments: [], commentLog: [], reviews: [], requested: [], issueComments: [], dispatched: [] }));
+  if (o.high === true) write(p, n, (s) => { s.issueLabels = ['risk:high']; });
+  const env = { AGENT_FILE: `src/${file}` };
+  const labeled = { EVENT_NAME: 'pull_request', PR_NUMBER: String(prOf(n)), PR_HEAD_REF: branchOf(n) };
+  ok(p.job('run', { EVENT_NAME: 'issues', ISSUE_NUMBER: String(n), SENDER_LOGIN: 'alice' }, env));
+  approve(p, n, 'spec');
+  ok(p.job('run', labeled, env));
+  approve(p, n, 'plan');
+  let built = ok(p.job('run', labeled, env));
+  if (o.high === true) {
+    // A high-risk change waits for a review of the verified code before it deploys.
+    expect(built.out).toContain('stage await-review');
+    write(p, n, (s) => { s.reviews.push({ author: { login: 'rev1' }, state: 'APPROVED', submittedAt: new Date().toISOString(), commit_id: git(p, `rev-parse refs/heads/${branchOf(n)}`) }); });
+    built = ok(p.job('run', labeled, env));
+  }
+  expect(built.stage, built.out).toBe('deploy');
+  // Without a merge request on the change, a run causes no further job.
+  expect(p.runOut['line'], built.out).toBe('');
+  ok(p.job('deploy', labeled, env));
+}
+
+let commentId = 1000;
+/** A person's comment on change `n`'s pull request and the run it starts, with the job `line` when GitHub would run it. */
+function command(p: Pipe, n: number, body: string): { run: ReturnType<Pipe['job']>; line: string } {
+  tick();
+  const id = commentId++;
+  const at = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+  write(p, n, (s) => { (s.commentLog = s.commentLog || []).push({ id, body, user: { login: 'alice', type: 'User' }, created_at: at, updated_at: at }); });
+  tick();
+  const event = { EVENT_NAME: 'issue_comment', ISSUE_NUMBER: String(prOf(n)), COMMENT_ID: String(id) };
+  const run = p.job('run', event);
+  const line = p.runOut['line'] === '' ? '' : ok(p.job('line', event)).out;
+  return { run, line };
+}
+
+/** The dispatched run of the newest turn, and its job `line`. */
+function turn(p: Pipe, extra: NodeJS.ProcessEnv = {}): { run: ReturnType<Pipe['job']>; line: string; change: string } {
+  const d = dispatched(p).at(-1)!;
+  const event = { EVENT_NAME: 'workflow_dispatch', GITHUB_EVENT_NAME: 'workflow_dispatch', DISPATCH_CHANGE: d.change, INPUT_TURN: d.turn };
+  const run = p.job('run', event, { AGENT_FILE: 'src/unused.js', ...extra });
+  return { run, line: ok(p.job('line', event)).out, change: d.change };
+}
+
+const lineState = (p: Pipe): Obj => JSON.parse(git(p, 'cat-file blob refs/zforge/line:line.json')) as Obj;
+
+describe('the merge line in the workflow', { timeout: 900_000 }, () => {
+  it('two finished changes both land, the second tested with the first; an early command runs no agent', () => {
+    const p = pipeline('line-two');
+    // A merge command at a change that waits for its plan: no agent, no push, one answer.
+    ok(p.job('run', { EVENT_NAME: 'issues', ISSUE_NUMBER: '1', SENDER_LOGIN: 'alice' }));
+    approve(p, 1, 'spec');
+    ok(p.job('run', { EVENT_NAME: 'pull_request', PR_NUMBER: '5', PR_HEAD_REF: branchOf(1) }));
+    const before = { agents: agentRuns(p), tip: p.tip() };
+    const early = command(p, 1, '/zforge merge');
+    ok(early.run);
+    expect(early.run.out).toContain('a /zforge merge run at stage await-plan-approval');
+    expect(agentRuns(p)).toBe(before.agents);
+    expect(p.tip()).toBe(before.tip);
+    expect(bodies(p, 1, 'zforge:line-not-finished')).toHaveLength(1);
+    expect(dispatched(p)).toEqual([]);
+    approve(p, 1, 'plan');
+    ok(p.job('run', { EVENT_NAME: 'pull_request', PR_NUMBER: '5', PR_HEAD_REF: branchOf(1) }, { AGENT_FILE: 'src/one.js' }));
+    ok(p.job('deploy', { EVENT_NAME: 'pull_request', PR_NUMBER: '5', PR_HEAD_REF: branchOf(1) }));
+    finish(p, 2, 'two.js');
+
+    const first = command(p, 1, '/zforge merge');
+    ok(first.run);
+    expect(first.line).toContain('issue-1: merged');
+    expect(onMain(p, 'src/one.js')).toBe(true);
+    // The second is behind now: it gets a turn.
+    const second = command(p, 2, '/zforge merge');
+    ok(second.run);
+    expect(second.line).toContain('issue-2: it is its turn');
+    expect(dispatched(p)).toEqual([{ change: 'issue-2', turn: expect.stringMatching(/^[0-9a-f]{32}$/) }]);
+    const agents = agentRuns(p);
+    const t = turn(p);
+    ok(t.run);
+    expect(t.run.out).toContain('stage verify');
+    expect(agentRuns(p)).toBe(agents + 1);
+    // Not deployed again.
+    expect(t.run.stage).toBe('');
+    expect(t.line).toContain('issue-2: merged');
+    expect(onMain(p, 'src/two.js')).toBe(true);
+    // The trusted tests of the turn saw the first one's file.
+    expect(readFileSync(join(p.dir, 'TESTED_SRC'), 'utf8').trim().split('\n').at(-1)).toBe('["one.js","two.js"]');
+    expect(lineState(p)).toEqual({ turn: null, entries: {} });
+  });
+
+  it('a change that fails only together with an earlier one does not land, and the next one does', () => {
+    const p = pipeline('line-clash');
+    finish(p, 1, 'clash-a.js');
+    finish(p, 2, 'clash-b.js');
+    finish(p, 3, 'three.js');
+    ok(command(p, 1, '/zforge merge').run);
+    command(p, 2, '/zforge merge');
+    command(p, 3, '/zforge merge');
+    expect(dispatched(p).map((d) => d.change)).toEqual(['issue-2']);
+    const t = turn(p);
+    expect(onMain(p, 'src/clash-b.js')).toBe(false);
+    expect(t.line).toContain('issue-2: gave up its turn');
+    expect(bodies(p, 2, 'zforge:line-held')).toHaveLength(1);
+    expect(dispatched(p).map((d) => d.change)).toEqual(['issue-2', 'issue-3']);
+    const next = turn(p);
+    ok(next.run);
+    expect(next.line).toContain('issue-3: merged');
+    expect(onMain(p, 'src/three.js')).toBe(true);
+  });
+
+  it('a person pushes during the turn: not merged, told once; a turn whose run dies frees the line', () => {
+    const p = pipeline('line-push');
+    finish(p, 1, 'one.js');
+    finish(p, 2, 'two.js');
+    finish(p, 3, 'three.js');
+    ok(command(p, 1, '/zforge merge').run);
+    command(p, 2, '/zforge merge');
+    command(p, 3, '/zforge merge');
+    tick();
+    sh(p.dir, `git clone -q -b ${branchOf(2)} "${p.origin}" person && cd person && git config user.email h@h && git config user.name human && echo x > person.txt && git add person.txt && git commit -qm person && PUSHER=alice git push -q origin HEAD`);
+    const main0 = main(p);
+    const t = turn(p);
+    expect(main(p)).toBe(main0);
+    expect(bodies(p, 2, 'zforge:line-pushed')).toHaveLength(1);
+    expect(t.line).toContain('issue-3: it is its turn');
+    // The agent of the next turn fails: the job `line` still runs and frees the line.
+    const dead = turn(p, { AGENT_ERROR_AT: 'verify' });
+    expect(dead.run.rc).not.toBe(0);
+    expect(dead.line).toContain('issue-3: gave up its turn');
+    expect(bodies(p, 3, 'zforge:line-held')).toHaveLength(1);
+    expect(lineState(p)).toEqual({ turn: null, entries: { 'issue-3': { request: expect.any(Number), state: 'held' } } });
+    expect(main(p)).toBe(main0);
+  });
+
+  it('a locally run change that is behind at its turn is not merged: it asks for zforge run', () => {
+    const p = pipeline('line-local');
+    finish(p, 1, 'one.js');
+    finish(p, 2, 'two.js');
+    // From now on a member runs the second change: no CI agent for it.
+    write(p, 2, (s) => { s.issueLabels = ['zforge:local']; });
+    // Its first local run stamps the spec and plan, so both are approved again.
+    const labeled = { EVENT_NAME: 'pull_request', PR_NUMBER: String(prOf(2)), PR_HEAD_REF: branchOf(2) };
+    ok(p.job('run', labeled));
+    approve(p, 2, 'spec');
+    approve(p, 2, 'plan');
+    expect(ok(p.job('run', labeled)).out).toContain('stage done');
+    ok(command(p, 1, '/zforge merge').run);
+    const asked = command(p, 2, '/zforge merge');
+    ok(asked.run);
+    expect(asked.line, asked.run.out).toContain('issue-2: it is its turn');
+    const agents = agentRuns(p);
+    const t = turn(p);
+    ok(t.run);
+    expect(bodies(p, 2, 'runs locally')).toHaveLength(1);
+    expect(t.line).toContain('issue-2: gave up its turn');
+    expect(agentRuns(p)).toBe(agents);
+    expect(onMain(p, 'src/two.js')).toBe(false);
+  });
+
+  it('a high-risk change waits for a new review approval after its turn', () => {
+    const p = pipeline('line-high');
+    finish(p, 1, 'one.js');
+    finish(p, 2, 'two.js', { high: true });
+    ok(command(p, 1, '/zforge merge').run);
+    const asked = command(p, 2, '/zforge merge');
+    ok(asked.run);
+    expect(asked.run.out).toContain('stage done');
+    const t = turn(p);
+    ok(t.run);
+    expect(t.run.out).toContain('stage await-review');
+    expect(t.line).toContain('issue-2: gave up its turn');
+    expect(onMain(p, 'src/two.js')).toBe(false);
+    expect(t.run.stage).toBe('');
+  });
+});

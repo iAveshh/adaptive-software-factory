@@ -1,6 +1,6 @@
 /**
  * `zforge line ...` (trusted, workflow only; docs/superpowers/specs/2026-12-24-merge-line-design.md):
- * - `step --repo R --default-branch B --git-dir <dir> --protected-file <file> [--config C] [--change <id> --token <t>
+ * - `step --repo R --default-branch B --git-dir <dir> [--protected-file <file>] [--config C] [--change <id> --token <t>
  *   --outcome <success|failure|cancelled> --stage <stage> --tip <sha> --base <sha> --restarted yes|no --command yes|no]`:
  *   one step of the merge line after a run (without --change: after a closed pull request, or the weekly sweep). Prints
  *   what it did.
@@ -15,6 +15,7 @@ import { BOT_EMAIL, BOT_NAME } from '../bot.js';
 import { bareGit, type RunGit } from '../git/branch-update.js';
 import { GhCliClient, type CommandRunner } from '../github/client.js';
 import { dispatchArgs } from '../review/restart.js';
+import { PROTECTED_PATHS } from '../install/install.js';
 import { lineStep, readRequest, type RunEnd } from '../line/step.js';
 import { gitLineStore } from '../line/store.js';
 import { config, parse, parsePr, required, UsageError } from './context.js';
@@ -83,7 +84,8 @@ export async function lineStepCmd(argv: string[], exec: CommandRunner = spawnRun
     write('the merge line is off (mergeLine.enabled: false)\n');
     return 0;
   }
-  const protectedPaths = readFileSync(required(v, 'protected-file'), 'utf8').split('\0').filter(Boolean);
+  // Without the file: zforge's own list, as a local run takes it.
+  const protectedPaths = v['protected-file'] === undefined ? [...PROTECTED_PATHS] : readFileSync(required(v, 'protected-file'), 'utf8').split('\0').filter(Boolean);
   if (protectedPaths.length === 0) throw new UsageError('--protected-file lists no path');
   const git = await lineGit(v, repo);
   const done = await lineStep(

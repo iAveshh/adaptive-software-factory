@@ -165,10 +165,14 @@ export function baseLine(f: BaseFacts | null, defaultBranch: string): string {
   return f.conflicts.length === 0 ? `Base: ${n}; merges cleanly` : `Base: ${n}; conflicts in ${f.conflicts.length} file${f.conflicts.length === 1 ? '' : 's'}`;
 }
 
-/** Why the branch is updated now, or null. `command`: a person's /zforge update; else automatic (A4, A5). */
-export function updateReason(f: BaseFacts, stage: string, command: boolean, auto = true): 'command' | 'protected' | 'behind' | null {
+/**
+ * Why the branch is updated now, or null. `command`: a person's /zforge update; `turn`: its turn in the merge line, the
+ * one case that updates a verified change by itself (also with automatic updates off); else automatic (A4, A5).
+ */
+export function updateReason(f: BaseFacts, stage: string, command: boolean, auto = true, turn = false): 'command' | 'turn' | 'protected' | 'behind' | null {
   if (f.behind === 0) return null;
   if (command) return 'command';
+  if (turn) return 'turn';
   if (!auto) return null;
   if (f.protectedDiffer) return 'protected';
   if ((stage === 'draft-plan' || stage === 'build' || stage === 'verify') && !f.evidenceOnly) return 'behind';
@@ -237,8 +241,8 @@ export function conflictComment(o: { changeId: string; defaultBranch: string; ti
 }
 
 /** The comment that zforge merged the default branch in (posted after the push). */
-export function updatedComment(o: { changeId: string; defaultBranch: string; commit: string; reason: 'command' | 'protected' | 'behind'; behind: number; verified: boolean }): string {
-  const why = o.reason === 'command' ? 'for `/zforge update`' : o.reason === 'protected' ? `because the protected files (zforge's own: workflows, zforge.yaml, ...) changed on ${o.defaultBranch}` : `before the next stage`;
+export function updatedComment(o: { changeId: string; defaultBranch: string; commit: string; reason: 'command' | 'turn' | 'protected' | 'behind'; behind: number; verified: boolean }): string {
+  const why = o.reason === 'command' ? 'for `/zforge update`' : o.reason === 'turn' ? 'at its turn in the merge line' : o.reason === 'protected' ? `because the protected files (zforge's own: workflows, zforge.yaml, ...) changed on ${o.defaultBranch}` : `before the next stage`;
   return [
     `<!-- zforge:updated ${o.commit} -->`,
     `Zforge: merged ${o.defaultBranch} (${o.behind} commit${o.behind === 1 ? '' : 's'}) into zforge/${o.changeId} ${why}: commit ${o.commit}. The merged code is tested and verified again before it can deploy.`,

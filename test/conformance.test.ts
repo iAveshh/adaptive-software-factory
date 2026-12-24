@@ -245,7 +245,7 @@ describe.each(IMPLEMENTED_HARNESSES)('conformance: %s', (id) => {
 
     it('never uses pull_request_target or workflow_run', () => {
       expect(text).not.toMatch(/pull_request_target|workflow_run/);
-      expect(Object.keys(wf['on']).sort()).toEqual(['issue_comment', 'issues', 'pull_request', 'schedule']);
+      expect(Object.keys(wf['on']).sort()).toEqual(['issue_comment', 'issues', 'pull_request', 'schedule', 'workflow_dispatch']);
     });
     it('has explicit minimal permissions, concurrency and timeouts', () => {
       expect(wf['permissions']).toEqual({ contents: 'write', 'pull-requests': 'write', issues: 'write' });

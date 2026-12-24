@@ -136,6 +136,9 @@ if ((process.env.HOME || '').includes('zforge-tests-')) {
     pid = Number(st.slice(st.lastIndexOf(')') + 2).split(' ')[1]);
   }
 }
+// Two changes that break only together, and what the trusted run saw under src/ (the merge line).
+if (fs.existsSync(path.join(__dirname, 'src', 'clash-a.js')) && fs.existsSync(path.join(__dirname, 'src', 'clash-b.js'))) { console.error('1 failing: clash'); process.exit(1); }
+if ((process.env.HOME || '').includes('zforge-tests-') && fs.existsSync(path.join(__dirname, 'src'))) fs.appendFileSync(path.join(__dirname, '..', 'TESTED_SRC'), JSON.stringify(fs.readdirSync(path.join(__dirname, 'src')).sort()) + '\\n');
 console.log('all tests pass');
 `;
 /**
@@ -217,20 +220,55 @@ console.log('deployed with ' + process.env.DEPLOY_TOKEN);
 const GH = `#!${process.execPath}
 const fs = require('fs'), cp = require('child_process');
 const a = process.argv.slice(2), k = a.join(' ');
-const S = JSON.parse(fs.readFileSync(process.env.GHSTATE, 'utf8'));
+// The merge line's tests have several changes: issue-N (N > 1) has pull request N + 10 and its own state file.
+const MAIN = process.env.GHSTATE;
+const laneFile = (n) => (n === 1 ? MAIN : MAIN + '.issue-' + n);
+const named = /zforge(?:\\/|%2F)issue-(\\d+)/.exec(k) || /(?:issues|pulls)\\/(\\d+)\\b/.exec(k) || /^(?:pr|issue) \\w+ (\\d+)\\b/.exec(k);
+const num = named ? Number(named[1]) : 1;
+const lane = num === 5 ? 1 : num > 10 ? num - 10 : num;
+const N = fs.existsSync(laneFile(lane)) ? lane : 1;
+const STATE = laneFile(N);
+const BRANCH = 'zforge/issue-' + N;
+const PRN = N === 1 ? 5 : N + 10;
+const S = JSON.parse(fs.readFileSync(STATE, 'utf8'));
 fs.appendFileSync(process.env.LOG, 'gh ' + k + '\\n');
 // Atomic: the checks of several commits are read in parallel, and a reader must never see a half-written file.
-const save = () => { const t = process.env.GHSTATE + '.' + process.pid; fs.writeFileSync(t, JSON.stringify(S, null, 1)); fs.renameSync(t, process.env.GHSTATE); };
+const save = () => { const t = STATE + '.' + process.pid; fs.writeFileSync(t, JSON.stringify(S, null, 1)); fs.renameSync(t, STATE); };
 const out = (x) => { process.stdout.write(typeof x === 'string' ? x : JSON.stringify(x)); process.exit(0); };
 const flag = (n) => a[a.indexOf(n) + 1];
 if (k === 'auth setup-git') process.exit(0);
-if (a[0] === 'pr' && a[1] === 'list') out(S.pr ? String(S.pr) + '\\n' : '');
+if (a[0] === 'pr' && a[1] === 'list') out(S.pr && !S.merged ? String(S.pr) + '\\n' : '');
 // The title and body the workflow sets (gh pr create or gh pr edit with --title).
 if (a[0] === 'pr' && (a[1] === 'create' || a[1] === 'edit') && a.includes('--title')) { S.prTitle = flag('--title'); S.prBody = a.includes('--body-file') ? fs.readFileSync(flag('--body-file'), 'utf8') : flag('--body'); save(); }
-if (a[0] === 'pr' && a[1] === 'create') { S.pr = 5; S.prCreatedBy = 'workflow'; save(); out('https://github.com/o/r/pull/5\\n'); }
+if (a[0] === 'pr' && a[1] === 'create') { S.pr = PRN; S.prCreatedBy = 'workflow'; save(); out('https://github.com/o/r/pull/' + PRN + '\\n'); }
 // A git read of the remote, without the caller's GIT_ variables (they point at the workspace's refs and objects).
 const bare = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
-if (a[0] === 'pr' && a[1] === 'diff') out(cp.execFileSync('git', ['--git-dir=' + process.env.ORIGIN_PATH, 'diff', '--name-only', 'main...zforge/issue-1'], { encoding: 'utf8', env: bare() }));
+if (a[0] === 'pr' && a[1] === 'diff') out(cp.execFileSync('git', ['--git-dir=' + process.env.ORIGIN_PATH, 'diff', '--name-only', 'main...' + BRANCH], { encoding: 'utf8', env: bare() }));
+// The merge line: the branch's activity (the origin's post-receive hook writes it), the pull request of a branch, the
+// repository's merge methods, the merge itself and the dispatch of a turn.
+const git = (...x) => cp.execFileSync('git', ['--git-dir=' + process.env.ORIGIN_PATH, ...x], { encoding: 'utf8', env: { ...bare(), GIT_AUTHOR_NAME: 'GitHub', GIT_AUTHOR_EMAIL: 'g@h', GIT_COMMITTER_NAME: 'GitHub', GIT_COMMITTER_EMAIL: 'g@h' } }).trim();
+if (a[0] === 'api' && /^repos\\/o\\/r\\/activity\\?ref=/.test(a[1])) {
+  const ref = a[1].split('ref=')[1].split('&')[0];
+  const file = process.env.ORIGIN_PATH + '.activity';
+  out([(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '').split('\\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.ref === ref).reverse()]);
+}
+if (a[0] === 'api' && /^repos\\/o\\/r\\/pulls\\?head=o%3A/.test(a[1])) out([S.pr ? [{ number: S.pr, state: S.merged ? 'closed' : 'open', merged_at: S.merged ? '2026-01-03T00:00:00Z' : null, head: { sha: git('rev-parse', 'refs/heads/' + BRANCH), repo: { full_name: 'o/r' } }, base: { ref: 'main' } }] : []]);
+if (k === 'api repos/o/r') out({ allow_merge_commit: true, allow_squash_merge: true, allow_rebase_merge: true });
+if (a[0] === 'api' && a[1] === '-X' && a[2] === 'PUT' && /^repos\\/o\\/r\\/pulls\\/\\d+\\/merge$/.test(a[3])) {
+  const o = JSON.parse(fs.readFileSync(flag('--input'), 'utf8'));
+  if (git('rev-parse', 'refs/heads/' + BRANCH) !== o.sha) { process.stdout.write(JSON.stringify({ message: 'Head branch was modified', status: '409' })); process.exit(1); }
+  const main = git('rev-parse', 'refs/heads/main');
+  const commit = git('commit-tree', git('merge-tree', '--write-tree', main, o.sha).split('\\n')[0], '-p', main, '-p', o.sha, '-m', 'Merge pull request #' + S.pr);
+  git('update-ref', 'refs/heads/main', commit, main);
+  S.merged = true; save();
+  out({ merged: true, sha: commit });
+}
+if (a[0] === 'workflow' && a[1] === 'run') {
+  const M = JSON.parse(fs.readFileSync(MAIN, 'utf8'));
+  (M.dispatched = M.dispatched || []).push(Object.fromEntries(a.filter((x) => /^(change|turn)=/.test(x)).map((x) => x.split('='))));
+  fs.writeFileSync(MAIN, JSON.stringify(M, null, 1));
+  process.exit(0);
+}
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('--jq .labels[].name')) { if (process.env.GH_FAIL_LABEL_NAMES) process.exit(1); out(S.prLabels.map((n) => n + '\\n').join('')); }
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json labels')) out({ labels: S.prLabels.map((name) => ({ name })) });
 if (a[0] === 'issue' && a[1] === 'view' && k.includes('--json labels')) out({ labels: S.issueLabels.map((name) => ({ name })) });
@@ -240,14 +278,14 @@ if (a[0] === 'api' && /\\/pulls\\/\\d+\\/reviews$/.test(a[1])) out([S.reviews.ma
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json comments')) { const need = [...k.matchAll(/contains\\("([^"]*)"\\)/g)].map((m) => m[1]); out(String(S.comments.filter((c) => need.length > 0 && need.every((x) => c.includes(x))).length) + '\\n'); }
 if (a[0] === 'issue' && a[1] === 'view' && k.includes('--json comments')) { const need = [...k.matchAll(/contains\\("([^"]*)"\\)/g)].map((m) => m[1]); out(String((S.issueComments || []).filter((c) => need.length > 0 && need.every((x) => c.includes(x))).length) + '\\n'); }
 if (a[0] === 'issue' && a[1] === 'comment') { (S.issueComments = S.issueComments || []).push(flag('--body')); save(); process.exit(0); }
-if (a[0] === 'pr' && a[1] === 'view' && k.includes('headRefName,isCrossRepository')) out('zforge/issue-1 false\\n');
+if (a[0] === 'pr' && a[1] === 'view' && k.includes('headRefName,isCrossRepository')) out(BRANCH + ' false\\n');
 if ((a[0] === 'pr' || a[0] === 'issue') && a[1] === 'view') out('Title: ' + (S.ticketTitle ?? 'add a feature') + '\\n\\n' + (S.ticketBody ?? 'please'));
 if (a[0] === 'api' && /\\/issues\\/\\d+\\/events$/.test(a[1])) out([S.events]);
 // The ticket step's REST reads: the issue itself, and the pull requests of a head branch (the re-label guard).
 // alice (write access) is assigned to the ticket: she is the requester, so the review request path runs too.
 if (a[0] === 'api' && /^repos\\/o\\/r\\/issues\\/\\d+$/.test(a[1])) out({ number: Number(a[1].split('/')[4]), title: S.ticketTitle ?? 'add a feature', body: S.ticketBody ?? 'please', user: { login: 'alice' }, labels: (S.issueLabels || []).map((name) => ({ name })), assignees: [{ login: 'alice' }], updated_at: '2026-01-02T00:00:00Z', state: 'open' });
 // The pull request's author (zforge gate never asks the author for a review): the workflow opened it.
-if (a[0] === 'api' && a.some((x) => x.includes('.head.repo.full_name'))) { process.stdout.write('o/r zforge/issue-1\\n'); process.exit(0); }
+if (a[0] === 'api' && a.some((x) => x.includes('.head.repo.full_name'))) { process.stdout.write('o/r ' + BRANCH + '\\n'); process.exit(0); }
 if (a[0] === 'api' && /^repos\\/o\\/r\\/pulls\\/\\d+$/.test(a[1])) out({ user: { login: S.prCreatedBy === 'workflow' ? 'github-actions[bot]' : 'alice' } });
 if (a[0] === 'api' && /^repos\\/o\\/r\\/pulls\\?head=/.test(a[1])) out([[]]);
 // Item 5 (batch C): the ticket's relations by GraphQL: no parent, no sub-issues, no blockers unless S.relations says so.
@@ -267,7 +305,12 @@ if (a[0] === 'pr' && a[1] === 'comment') {
 }
 if (a[0] === 'api' && /\\/issues\\/\\d+\\/comments$/.test(a[1])) out([S.commentLog || []]);
 // The comment that started a comment run (zforge command classify reads it by id): alice's bare /zforge unless set.
-if (a[0] === 'api' && /^repos\\/o\\/r\\/issues\\/comments\\/\\d+$/.test(a[1])) out({ id: Number(a[1].split('/')[5]), body: S.commandBody ?? '/zforge', user: { login: 'alice', type: 'User' } });
+if (a[0] === 'api' && /^repos\\/o\\/r\\/issues\\/comments\\/\\d+$/.test(a[1])) {
+  const id = Number(a[1].split('/')[5]);
+  const files = [MAIN, ...[2, 3, 4].map(laneFile)].filter((f) => fs.existsSync(f));
+  const found = files.flatMap((f) => JSON.parse(fs.readFileSync(f, 'utf8')).commentLog || []).find((c) => c.id === id);
+  out(found || { id, body: S.commandBody ?? '/zforge', user: { login: 'alice', type: 'User' } });
+}
 if (a[0] === 'pr' && a[1] === 'edit' && k.includes('--add-reviewer')) { S.requested.push(flag('--add-reviewer')); save(); process.exit(0); }
 if (a[0] === 'pr' && a[1] === 'edit' && k.includes('--add-label')) {
   // An agent-side label edit is made with the job token: GitHub records github-actions[bot] as the actor.
@@ -285,7 +328,7 @@ if (a[0] === 'pr' && a[1] === 'edit') process.exit(0);
 // commit with that CODE SIG) to entries { kind: run|status, id, name, status, conclusion, state, at, output }; S.annotations
 // maps a check run id to annotations; S.required is the branch's required names (null: the rules cannot be read);
 // S.checkFlip: after that many reads of check runs, the entries still pending turn into success.
-const tipSha = () => cp.execFileSync('git', ['--git-dir=' + process.env.ORIGIN_PATH, 'rev-parse', '-q', '--verify', 'refs/heads/zforge/issue-1'], { encoding: 'utf8' }).trim();
+const tipSha = () => cp.execFileSync('git', ['--git-dir=' + process.env.ORIGIN_PATH, 'rev-parse', '-q', '--verify', 'refs/heads/' + BRANCH], { encoding: 'utf8' }).trim();
 const sigOf = (sha) => {
   const re = process.env.CODESIG_RE.replace("$(printf '\\\\t')", '\\t');
   return cp.execSync('git --git-dir="$ORIGIN_PATH" ls-tree -r -z ' + sha + ' | { grep -z -v -E "$RE" || true; } | sha256sum | cut -c1-64', { encoding: 'utf8', env: { ...process.env, RE: re }, shell: '/bin/bash' }).trim();
@@ -489,12 +532,14 @@ interface Pipe {
   /** The rendered workflow the jobs run. */
   wf: Obj;
   /** secrets: per step that ran, the secret-holding env entries as GitHub would resolve them for it. */
-  job: (kind: 'run' | 'deploy', event: Obj, extra?: NodeJS.ProcessEnv, mutate?: (run: string) => string) => { rc: number; out: string; ws: string; stage: string; secrets: Record<string, Record<string, string>> };
+  job: (kind: 'run' | 'deploy' | 'line', event: Obj, extra?: NodeJS.ProcessEnv, mutate?: (run: string) => string) => { rc: number; out: string; ws: string; stage: string; secrets: Record<string, Record<string, string>> };
   gh: () => Obj; setGh: (f: (s: Obj) => void) => void;
   approve: (gate: 'spec' | 'plan' | 'deploy', login?: string) => void;
   remoteFile: (path: string) => string;
   /** Job outputs of the last run job (what the deploy job's needs.run.outputs.* resolve to); tests may forge them. */
   runOut: Record<string, string>;
+  /** `needs.run.result` of the last run job. */
+  runResult: string;
   gateChange: string;
   tip: () => string;
   /** CODE SIG of a commit on origin: sha256 of its ls-tree -r -z records outside zforge-evidence/. */
@@ -572,6 +617,10 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
   writeFileSync(log, '');
   writeFileSync(state, JSON.stringify({ pr: null, prLabels: [], issueLabels: [], issueComments: [], events: [], perms: { alice: 'write', rev1: 'write', tri: 'triage' }, reviews: [], comments: [], requested: [], envRules: [{ type: 'required_reviewers', reviewers: [{ type: 'User', reviewer: { login: 'alice' } }] }] }));
   sh(dir, `git init -q --bare -b main "${origin}"`);
+  // What GitHub's activity list holds, and the repository as `zforge line` reaches it (GITHUB_SERVER_URL/o/r.git).
+  writeFileSync(join(origin, 'hooks', 'post-receive'), `#!/bin/bash\nwhile read -r old new ref; do printf '{"ref":"%s","before":"%s","after":"%s","actor":{"login":"%s"},"timestamp":"%s"}\\n' "$ref" "$old" "$new" "\${PUSHER:-github-actions[bot]}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "${origin}.activity"; done\n`, { mode: 0o755 });
+  mkdirSync(join(dir, 'srv', 'o'), { recursive: true });
+  symlinkSync(origin, join(dir, 'srv', 'o', 'r.git'));
   sh(seed, `git init -q -b main && git config user.email h@h && git config user.name human && git remote add origin "${origin}"`);
   // A real seed (bench): its own tree in place of the built-in files, without its dependencies or history.
   if (opts.seedDir) cpSync(opts.seedDir, seed, { recursive: true, filter: (src) => !/(^|\/)(node_modules|\.git)$/.test(src) });
@@ -663,6 +712,7 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
     },
     remoteFile: (path) => sh(dir, `git --git-dir="${origin}" show refs/heads/zforge/issue-1:${path}`),
     runOut: {},
+    runResult: 'success',
     gateChange: '',
     tip: () => sh(dir, `git --git-dir="${origin}" rev-parse refs/heads/zforge/issue-1`),
     codeSig: (c) => sh(dir, `git --git-dir="${origin}" ls-tree -r -z ${c} | { grep -z -v -E "${RECORD_RE}" || true; } | sha256sum | cut -c1-64`),
@@ -671,7 +721,7 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
       const h = join(dir, `human${p.n}`);
       sh(dir, `git clone -q -b zforge/issue-1 "${origin}" "${h}"`);
       const forge = o.forge ? `S="$(git ls-tree -r -z "$(git write-tree)" | { grep -z -v -E "${RECORD_RE}" || true; } | sha256sum | cut -c1-64)" && M="$(printf 'after verify\\n\\nZforge-Verified-Code: %s' "$S")"` : 'M="after verify"';
-      sh(h, `git config user.email h@h && git config user.name human && ${edit} && git add -A -f . && ${forge} && git commit -q ${o.empty ? '--allow-empty ' : ''}-m "$M" && git push -q origin HEAD`);
+      sh(h, `git config user.email h@h && git config user.name human && ${edit} && git add -A -f . && ${forge} && git commit -q ${o.empty ? '--allow-empty ' : ''}-m "$M" && PUSHER=alice git push -q origin HEAD`);
     },
     review: (login, state, commit) => {
       const c = commit === undefined ? p.tip() : commit;
@@ -698,7 +748,7 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
         PATH: `${ubin}:${bin}:${process.env['PATH']}`,
         GH_STUB: join(bin, 'gh'), CODESIG_RE: RECORD_RE,
         LOG: log, GHSTATE: state, ORIGIN_PATH: origin, FIXTURE: resolve('test/fixtures/claude-run.json'), ERROR_FIXTURE: resolve('test/fixtures/claude-run-real-error.json'), AGENT_FILE: 'src/feature.js',
-        TMPDIR: systemTmp, RUNNER_TEMP: rt, GITHUB_REPOSITORY: 'o/r', GITHUB_SERVER_URL: 'https://x', GITHUB_RUN_ID: String(p.n),
+        TMPDIR: systemTmp, RUNNER_TEMP: rt, GITHUB_REPOSITORY: 'o/r', GITHUB_SERVER_URL: `file://${join(dir, 'srv')}`, GITHUB_RUN_ID: String(p.n),
         GH_TOKEN: 'ghs_jobtoken0123456789abcdef', ANTHROPIC_API_KEY: 'sk-ant-apikey0123456789', DEPLOY_TOKEN: 'dep-secret-value',
         DEFAULT_BRANCH: 'main', ZFORGE_CONFIG: join(rt, 'zforge.yaml'), ZFORGE_STATE_DIR: rt, ZFORGE_TICKET: join(rt, 'ticket.md'),
         EVENT_NAME: '', ISSUE_NUMBER: '', PR_NUMBER: '', PR_HEAD_REF: '',
@@ -726,8 +776,10 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
       let out = '';
       let stage = '';
       // The run job's declared outputs (jobs.run.outputs), resolved like the runner does after the job.
+      let failed = false;
       const jobOutputs = (): void => {
         if (kind !== 'run') return;
+        p.runResult = failed ? 'failure' : 'success';
         p.runOut = {};
         for (const [k, v] of Object.entries((wf['jobs']['run']['outputs'] ?? {}) as Record<string, string>)) {
           const m = /^\$\{\{ steps\.([\w-]+)\.outputs\.([\w-]+) \}\}$/.exec(String(v));
@@ -744,6 +796,10 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
           // The local resources' variables are literal text in the step's env, with the list of their names.
           if (k === 'ZFORGE_ENV_NAMES' || String((step['env'] ?? {})['ZFORGE_ENV_NAMES'] ?? '').split(' ').includes(k)) cur[k] = String(v);
           if (v === '${{ needs.gate.outputs.change }}') cur[k] = p.gateChange;
+          // The merge line: the turn input, and what the job `line` reads of the jobs before it.
+          if (v === '${{ github.event.inputs.turn }}') cur[k] = event['INPUT_TURN'] ?? '';
+          if (v === '${{ needs.gate.outputs.change || github.event.inputs.change }}') cur[k] = p.gateChange || (event['DISPATCH_CHANGE'] ?? '');
+          if (v === '${{ needs.run.result }}') cur[k] = p.runResult;
           const n = /^\$\{\{ needs\.run\.outputs\.([\w-]+) \}\}$/.exec(String(v));
           if (n) cur[k] = p.runOut[n[1]!] ?? '';
         }
@@ -780,6 +836,7 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
         if (outputs[step['id']]!['stage']) stage = outputs[step['id']]!['stage']!;
         if (r.status !== 0) {
           if (process.env['WFDEBUG']) console.log(out);
+          failed = true;
           jobOutputs();
           return { rc: r.status ?? 99, out, ws, stage, secrets: stepSecrets };
         }

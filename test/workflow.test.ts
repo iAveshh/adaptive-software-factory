@@ -67,10 +67,10 @@ const withAgent = (agent: Record<string, unknown>, over: Record<string, unknown>
 const runOf = (w: Obj, job: string, id: string): string => (w['jobs'][job].steps as Obj[]).find((s) => s['id'] === id)!['run'];
 
 describe('triggers', () => {
-  it('are exactly issues, pull_request, issue_comment, schedule', () => {
-    expect(Object.keys(wf['on']).sort()).toEqual(['issue_comment', 'issues', 'pull_request', 'schedule']);
+  it('are exactly issues, pull_request, issue_comment, schedule, and the merge line\'s dispatch of a turn', () => {
+    expect(Object.keys(wf['on']).sort()).toEqual(['issue_comment', 'issues', 'pull_request', 'schedule', 'workflow_dispatch']);
     expect(wf['on']['issues']).toEqual({ types: ['labeled'] });
-    expect(wf['on']['pull_request']).toEqual({ types: ['labeled', 'synchronize'] });
+    expect(wf['on']['pull_request']).toEqual({ types: ['labeled', 'synchronize', 'closed'] });
     expect(wf['on']['issue_comment']).toEqual({ types: ['created'] });
     expect(wf['on']['schedule']).toHaveLength(1);
     expect(wf['on']['schedule'][0].cron).toMatch(/^\S+ \S+ \S+ \S+ \S+$/);
@@ -181,7 +181,7 @@ describe('secrets', () => {
         where.push(`${job}:${s['id'] ?? s['name']}`);
       }
     // predeploy and deploy are the trusted deploy-job steps (A5): they read PR labels/events and persist deploy.json.
-    expect(where.sort()).toEqual(['deploy:config', 'deploy:deploy', 'deploy:early', 'deploy:harness', 'deploy:predeploy', 'deploy:resolve', 'deploy:restore', 'deploy:ticket', 'gate:gate', 'run:config', 'run:early', 'run:harness', 'run:resolve', 'run:stale', 'run:ticket']);
+    expect(where.sort()).toEqual(['deploy:config', 'deploy:deploy', 'deploy:early', 'deploy:harness', 'deploy:predeploy', 'deploy:resolve', 'deploy:restore', 'deploy:ticket', 'gate:gate', 'line:config', 'line:line', 'run:config', 'run:early', 'run:harness', 'run:resolve', 'run:stale', 'run:ticket']);
   });
   it('renders no secret values', () => {
     expect(renderWorkflow(config, adapter)).not.toMatch(/sk-ant|ghp_/);
@@ -232,7 +232,7 @@ describe('sign-in (agents[0] through adapter.ciAuth)', () => {
       const noWait = c.agents[0]!.harness === 'claude-code' ? { CLAUDE_CODE_DISABLE_CRON: '1', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' } : {};
       expect(hs('deploy')['env']).toEqual({ ...NON_CREDENTIAL, ...noWait, ZFORGE_CREDENTIAL_ENV: named, ...row.env });
       const runEnv = { ...row.env, ...(named === '' ? {} : { [named]: SL(row.secret!) }) };
-      expect(hs('run')['env']).toEqual({ ...NON_CREDENTIAL, ...noWait, ZFORGE_CREDENTIAL_ENV: named, ...runEnv });
+      expect(hs('run')['env']).toEqual({ ...NON_CREDENTIAL, ...noWait, ZFORGE_CREDENTIAL_ENV: named, ...runEnv, ZFORGE_TURN: '${{ github.event.inputs.turn }}' });
     });
     it('no other secrets. reference appears anywhere except deploy.secrets', () => {
       const hits = allStrings(w).filter((x) => x.s.includes('secrets.')).map((x) => `${x.path.join('.')}=${x.s}`);
@@ -737,7 +737,7 @@ describe('pinned actions', () => {
 describe('no dependency cache', () => {
   it('every setup-node step turns automatic caching off and asks for none', () => {
     const found = Object.values(wf['jobs'] as Obj).flatMap((j: Obj) => (j.steps as Obj[]).filter((s) => String(s['uses']).startsWith('actions/setup-node@')));
-    expect(found).toHaveLength(3);
+    expect(found).toHaveLength(4);
     for (const s of found) expect(s['with']).toEqual({ 'node-version': 22, 'package-manager-cache': false });
     expect(renderWorkflow(config, adapter)).not.toMatch(/actions\/cache@/);
   });
@@ -1497,7 +1497,8 @@ describe('AI review in the workflow', () => {
     // the trusted copy): with the prelude's sha256 masked, these renders are byte for byte main's (checked for these six configs).
     // PATH check (empty entries, hops through writable places under /run): with the prelude's sha256 masked, the six renders are
     // byte for byte those of the commit before.
-    const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
+    // Without the merge line (2026-12-24): its renders are the ones from before it, byte for byte; with it, see 'the merge line in the workflow'.
+    const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' }, mergeLine: { enabled: false } };
     const cases: [Record<string, unknown>, string, string][] = [
       [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '08871a682d4e4fc5b08aeb23f7db428fbac110bbfa3d079fe6190bdf8727d33d'],
       [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '52d02dd4ddff60428e3d1fdf505f08dc0a4fba0f2b18cfc11563c432270fa2d6'],
@@ -1621,7 +1622,7 @@ describe('AI review in the workflow', () => {
     // the trusted copy): with the prelude's sha256 masked, these renders are byte for byte main's (checked for these six configs).
     // PATH check (empty entries, hops through writable places under /run): with the prelude's sha256 masked, the six renders are
     // byte for byte those of the commit before.
-    const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
+    const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' }, mergeLine: { enabled: false } };
     const cases: [Record<string, unknown>, string, string][] = [
       [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '3b575b7960325eca2f5301f6e49066b2868e534f260e0d934534d6f8b2cbc5a8'],
       [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'cb58ae723cc6eff2b7244af0f55a5fb0677c48d5fe48f3ed6f784b72e51fea0f'],
@@ -1634,7 +1635,7 @@ describe('AI review in the workflow', () => {
       const off = zforgeConfigSchema.parse({ ...c, aiReview: { enabled: false, depth: 'thorough', e2e: { start: 'npm start', ready: 'http://localhost:1/', use: ['browser'], command: 'x' }, rules: [{ paths: ['a'], check: 'b' }] } });
       expect(sha(renderWorkflow(off, a)), h).toBe(want);
     }
-    const plain = renderWorkflow(config, adapter);
+    const plain = renderWorkflow(mk({ mergeLine: { enabled: false } }), adapter);
     expect(plain).not.toContain('workflow_dispatch');
     expect(plain).not.toContain('pull_request_review_comment');
     expect(plain).not.toContain('/decide');
@@ -1916,8 +1917,8 @@ describe('AI review in the workflow', () => {
     expect(on['jobs']['gate']['steps'][0]['env']['DISPATCH_CHANGE']).toBe('${{ github.event.inputs.change }}');
   });
 
-  it('on: actions: write only on the restart step, whose job does nothing else', () => {
-    expect(text.match(/actions: write/g)).toHaveLength(1);
+  it('on: actions: write only on the restart step, whose job does nothing else (and on the job of the merge line)', () => {
+    expect(text.match(/actions: write/g)).toHaveLength(2);
     const restart = on['jobs']['restart'];
     expect(restart['permissions']).toEqual({ contents: 'read', actions: 'write' });
     expect(restart['needs']).toBe('run');
@@ -1942,7 +1943,7 @@ describe('AI review in the workflow', () => {
     // The reviewer gets no GitHub token or git credential helper.
     expect(runOf(on, 'run', 'harness')).toContain('env -u GH_TOKEN -u GITHUB_TOKEN GIT_CONFIG_GLOBAL=/dev/null "${REVIEW_CMD[@]}"');
     for (const [job, j] of Object.entries(on['jobs'] as Obj)) {
-      if (job !== 'restart') expect(JSON.stringify(j['permissions'] ?? {}), job).not.toContain('"actions":"write"');
+      if (job !== 'restart' && job !== 'line') expect(JSON.stringify(j['permissions'] ?? {}), job).not.toContain('"actions":"write"');
     }
     expect(on['permissions']).toEqual({ contents: 'write', 'pull-requests': 'write', issues: 'write' });
     expect(on['jobs']['run']['outputs']).toMatchObject({ ai_stage: '${{ steps.harness.outputs.ai_stage }}', change: '${{ steps.harness.outputs.change }}' });
@@ -2120,7 +2121,7 @@ describe('off render pin (Batch B, network limits)', () => {
   // changed with the /dismiss run (ZFORGE_DISMISS_RUN, the dismiss-run block, ai_answers). The copilot value did not move.
   // Re-pinned 2026-12-22 (merge of any-project-by-config, PR 27): the render is the word-level three-way merge of both sides' renders
   // against their merge base (checked for every config, and for the prelude): stack environments plus the CI model read at run time.
-  const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
+  const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' }, mergeLine: { enabled: false } };
   const kinds: [string, Record<string, unknown>, 'claude-code' | 'copilot'][] = [
     ['anthropic-key', { ...base, harness: 'claude-code' }, 'claude-code'],
     ['claude-licence', { ...base, agents: [{ harness: 'claude-code', auth: 'claude-licence' }] }, 'claude-code'],
@@ -2213,7 +2214,7 @@ describe('jira.tickets', () => {
   it('with the AI reviewer, a Jira start is not stopped for having no pull request, nor counted as a restart', () => {
     const h = runOf(jiraAi, 'run', 'harness');
     expect(h).toContain('[ -z "$PR" ] && [ -z "${ZFORGE_JIRA_START:-}" ]; then');
-    expect(h).toContain('= workflow_dispatch ] && [ -z "${ZFORGE_JIRA_START:-}" ]; then');
+    expect(h).toContain('= workflow_dispatch ] && [ -z "${ZFORGE_JIRA_START:-}" ] && [ -z "${ZFORGE_TURN:-}" ]; then');
     expect(runOf(wfReview, 'run', 'harness')).not.toContain('ZFORGE_JIRA_START');
   });
 
@@ -2613,7 +2614,7 @@ describe('network limits in the workflow (Phase 3, Tasks 11 and 12)', () => {
   // $RUNNER_TEMP/zforge-trusted.mjs is one fixed, writable file with no checksum. Every use of it therefore comes before
   // anything that runs code of the pull request or an agent (later steps make their own checked copy).
   it('uses the fixed-path CLI copy only before any step that runs PR code or an agent', () => {
-    const trusted = /^(uses:actions\/(checkout|setup-[a-z]+)|tool-[a-z]+|stack-tools|config|harness-setup|review-tools|env-start|resolve|early|ticket|stale|restart|report|Validate zforge config|Check the Jira token)$/;
+    const trusted = /^(uses:actions\/(checkout|setup-[a-z]+)|tool-[a-z]+|stack-tools|config|harness-setup|review-tools|env-start|resolve|early|ticket|stale|restart|report|line|Validate zforge config|Check the Jira token)$/;
     for (const net of [undefined, NET]) {
       const o = w(net, { ci: { enabled: true }, stack: { ...WIDE.stack, tools: { node: '22', python: '3.12' } } }, true);
       for (const [job, j] of Object.entries(o['jobs'] as Obj)) {
@@ -3021,5 +3022,67 @@ describe('stack.tools in the workflow', () => {
       expect(r.out, k).toContain(`::error::stack.tools: ${k} was not found`);
       expect(r.genv, k).toBe('');
     }
+  });
+});
+
+describe('the merge line in the workflow', () => {
+  const off = { mergeLine: { enabled: false } };
+  const on = render(mk());
+  const onAi = render(mk({ aiReview: { enabled: true } }));
+  const stepOf = (o: Obj, job: string, id: string): Obj => (o['jobs'][job].steps as Obj[]).find((s) => s['id'] === id)!;
+
+  it('off: no line job, no closed trigger, no turn input, and nothing of it in the shell', () => {
+    for (const over of [off, { ...off, aiReview: { enabled: true } }, { ...off, harness: undefined, agents: [], localHarnesses: ['claude-code'] }]) {
+      const text = renderWorkflow(mk(over), adapter, { inlinePrelude: true });
+      const o = parse(text) as Obj;
+      expect(Object.keys(o['jobs'])).not.toContain('line');
+      expect(o['on']['pull_request']['types']).toEqual(['labeled', 'synchronize']);
+      expect(o['on']['workflow_dispatch']?.['inputs']?.['turn']).toBeUndefined();
+      for (const s of ['ZFORGE_TURN', 'ZFORGE_MERGE_RUN', 'MERGE_COMMENT', 'line wanted', 'line step', 'line_out', 'merge-off', '--turn']) expect(text, s).not.toContain(s);
+    }
+  });
+
+  it('on: the closed trigger, the turn input, and the outputs the job line reads', () => {
+    expect(on['on']['pull_request']['types']).toEqual(['labeled', 'synchronize', 'closed']);
+    expect(on['on']['workflow_dispatch']['inputs']['turn']).toMatchObject({ required: false, type: 'string' });
+    expect(Object.keys(on['jobs']['run']['outputs'])).toEqual(expect.arrayContaining(['line', 'line_stage', 'line_tip', 'line_base']));
+    expect(stepOf(on, 'run', 'harness')['env']['ZFORGE_TURN']).toBe('${{ github.event.inputs.turn }}');
+    expect(stepOf(on, 'run', 'resolve')['run']).toContain('| merge | merge-off |');
+    // A closed pull request starts nothing but the job line.
+    expect(on['jobs']['gate']['if']).not.toContain("'closed'");
+  });
+
+  it('on: one line at a time, after every job whatever its result, only for a turn, a line output, a closed zforge pull request or the weekly run', () => {
+    for (const [o, needs] of [[on, ['gate', 'run', 'deploy']], [onAi, ['gate', 'run', 'deploy', 'restart']]] as const) {
+      const job = o['jobs']['line'];
+      expect(job['needs']).toEqual(needs);
+      expect(job['concurrency']).toEqual({ group: 'zforge-line', 'cancel-in-progress': false, queue: 'max' });
+      expect(job['if']).toMatch(/^always\(\) && \(/);
+      for (const part of ["github.event_name == 'schedule'", "github.event.action == 'closed'", "startsWith(github.event.pull_request.head.ref, 'zforge/')", "github.event.inputs.turn != ''", "needs.run.outputs.line != ''"]) expect(job['if']).toContain(part);
+    }
+  });
+
+  it('on: only the line job gets actions: write besides restart; it checks out the default branch and holds no secret', () => {
+    for (const o of [on, onAi]) {
+      const writers = Object.entries(o['jobs'] as Obj).filter(([, j]) => j['permissions']?.['actions'] === 'write').map(([n]) => n).sort();
+      expect(writers).toEqual(o === on ? ['line'] : ['line', 'restart']);
+      const job = o['jobs']['line'];
+      expect((job['steps'] as Obj[])[0]!['with']['ref']).toBe('${{ github.event.repository.default_branch }}');
+      expect((job['steps'] as Obj[]).filter((s) => s['run'] !== undefined).map((s) => s['id'])).toEqual(['config', 'line']);
+      expect(JSON.stringify(job)).not.toContain('secrets.');
+    }
+    expect(stepOf(onAi, 'line', 'line')['env']['RESTARTED']).toBe('${{ needs.restart.outputs.restarted }}');
+    expect(onAi['jobs']['restart']['outputs']).toEqual({ restarted: '${{ steps.restart.outputs.restarted }}' });
+    expect(stepOf(onAi, 'restart', 'restart')['run']).toContain('--turn="${ZFORGE_TURN:-}" --output "$GITHUB_OUTPUT"');
+    // A turn is no restart of an AI review.
+    expect(stepOf(onAi, 'run', 'harness')['run']).toContain('[ -z "${ZFORGE_TURN:-}" ]; then');
+  });
+
+  it('on: every script parses, and the widest render stays under 460,000 bytes', () => {
+    const full = mk({ aiReview: { enabled: true, secondLook: { enabled: true } }, ci: { enabled: true }, jira: { projectKey: 'ABC', tickets: true, email: 'f@acme.example', site: 'acme.atlassian.net' }, network: { mode: 'enforce' } });
+    const text = renderWorkflow(full, adapter);
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(460_000);
+    for (const [name, j] of Object.entries((parse(text) as Obj)['jobs'] as Obj))
+      for (const s of (j['steps'] as Obj[]).filter((x) => typeof x['run'] === 'string')) expect(() => execFileSync('bash', ['-n'], { input: s['run'] as string, stdio: ['pipe', 'pipe', 'pipe'] }), name).not.toThrow();
   });
 });

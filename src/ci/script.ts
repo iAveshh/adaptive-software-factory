@@ -417,7 +417,7 @@ fi
  * workflow file is the default branch's; switch -C also copes with a person dispatching on zforge/<id> itself. And a
  * pull_request_review_comment run (a decision answer in a review thread), resolved like a pull_request event.
  */
-export function resolveScript(dispatch: boolean, jiraKey?: string): string {
+export function resolveScript(dispatch: boolean, jiraKey?: string, line = false, review = dispatch): string {
   return `set -euo pipefail
 ${TRUSTED_TOOLS}${NET_TRY}gh auth setup-git
 PR=""
@@ -435,7 +435,7 @@ case "$EVENT_NAME" in
     [[ "$ISSUE_NUMBER" =~ $NUM_RE ]] || skip "bad issue number"
     ID="issue-$ISSUE_NUMBER"
     ;;
-  pull_request${dispatch ? ' | pull_request_review_comment' : ''})
+  pull_request${review ? ' | pull_request_review_comment' : ''})
     [[ "$PR_NUMBER" =~ $NUM_RE ]] || skip "bad pull request number"
     PR="$PR_NUMBER"
     HEAD_REF="$PR_HEAD_REF"
@@ -472,8 +472,11 @@ BR="zforge/$ID"
 # fix, update and a /decide answer go on. A read that fails goes on (the loop acts only on authorised commands).
 if [ "$EVENT_NAME" = issue_comment ]; then
   K="$(${CLI} command classify --repo "$GITHUB_REPOSITORY" --pr "$PR" --comment "\${COMMENT_ID:-0}")" || K=failed
-  case "$K" in resume | revise | fix | update | other | failed) ;; *) skip "the comment starts no zforge run ($K)" ;; esac
-fi
+  case "$K" in resume | revise | fix | update${line ? ' | merge | merge-off' : ''} | other | failed) ;; *) skip "the comment starts no zforge run ($K)" ;; esac
+${line ? `  # A merge command acts only on a finished change: the loop ends such a run before any agent, update or push.
+  if [ "$K" = failed ] && [ "\${MERGE_COMMENT:-}" = true ]; then K=merge; fi
+  case "$K" in merge | merge-off) echo "ZFORGE_MERGE_RUN=1" >> "$GITHUB_ENV" ;; esac
+` : ''}fi
 # A re-labelled ticket (item 10): delivered (its evidence is on the default branch, or a pull request of this repository
 # from zforge/<id> was merged) or its pull request was closed, with no open one: one comment, and no agent runs.
 if [ "$EVENT_NAME" = issues ]; then
@@ -653,10 +656,10 @@ fi
  * shouldRestart from the run job's outcome and outputs, and starts the next run with gh workflow run when it says so.
  * env: GH_TOKEN, DEFAULT_BRANCH (the dispatch ref), CHANGE, AI_STAGE, ITERATIONS, OUT_OF_TIME, JOB_OUTCOME (from needs.run).
  */
-export const RESTART_SCRIPT = `set -euo pipefail
+export const restartScript = (line: boolean): string => `set -euo pipefail
 ${TRUSTED_TOOLS}export GH_REPO="$GITHUB_REPOSITORY"
 export GH_CONFIG_DIR="$(mktemp -d "$RUNNER_TEMP/gh.XXXXXX")"
-${CLI} review restart --change "$CHANGE" --stage "$AI_STAGE" --outcome "$JOB_OUTCOME" --iterations-used "$ITERATIONS" --max-iterations ${MAX_ITERATIONS} --out-of-time "$OUT_OF_TIME" --ref "$DEFAULT_BRANCH" --config "$RUNNER_TEMP/zforge.yaml"
+${CLI} review restart --change "$CHANGE" --stage "$AI_STAGE" --outcome "$JOB_OUTCOME" --iterations-used "$ITERATIONS" --max-iterations ${MAX_ITERATIONS} --out-of-time "$OUT_OF_TIME" --ref "$DEFAULT_BRANCH" --config "$RUNNER_TEMP/zforge.yaml"${line ? ' --turn="${ZFORGE_TURN:-}" --output "$GITHUB_OUTPUT"' : ''}
 `;
 
 /**
@@ -3200,7 +3203,7 @@ fi
  * the stage again (AI_AGAIN). ai_round_open: when the loop ran out of iterations or time while the review round is open (the next stage
  * is ai-review or ai-fix, or the verify of a fix), sets the job outputs the restart job reads.
  */
-const aiLoopFunctions = (jiraStart: boolean): string => `AI_RAN=""
+const aiLoopFunctions = (jiraStart: boolean, line: boolean): string => `AI_RAN=""
 AI_AGAIN=""
 OUT_OF_TIME=""
 AT_CAP=""
@@ -3305,12 +3308,12 @@ if [ "\${GITHUB_EVENT_NAME:-}" = workflow_dispatch ] && [ -z "$PR" ]${jiraStart 
   exit 0
 fi
 # A run started by the restart job (workflow_dispatch) is counted in ai-review.json.
-if [ "\${GITHUB_EVENT_NAME:-}" = workflow_dispatch ]${jiraStart ? ' && [ -z "${ZFORGE_JIRA_START:-}" ]' : ''}; then
+if [ "\${GITHUB_EVENT_NAME:-}" = workflow_dispatch ]${jiraStart ? ' && [ -z "${ZFORGE_JIRA_START:-}" ]' : ''}${line ? ' && [ -z "${ZFORGE_TURN:-}" ]' : ''}; then
   tcli review restart --change "$ID" --count --config "$ZFORGE_CONFIG" || echo "::warning::the restart could not be counted"
 fi
 `;
 
-export function runHarnessScript(command: string, head = '', credential: string | null = null, projectCommands: string[] = [], mode: LoopMode = 'agent', format = false, ai: AiReviewRender | null = null, envNames: readonly string[] = [], ci = false, net = false, jiraId = false): string {
+export function runHarnessScript(command: string, head = '', credential: string | null = null, projectCommands: string[] = [], mode: LoopMode = 'agent', format = false, ai: AiReviewRender | null = null, envNames: readonly string[] = [], ci = false, net = false, jiraId = false, line = false): string {
   if (credential !== null && !ENV_NAME.test(credential)) throw new Error(`invalid credential env name ${JSON.stringify(credential)}`);
   if (mode === 'local' && credential !== null) throw new Error('the local-mode loop holds no credential');
   return `${prelude(command, head, projectCommands, format, ai, true, true, envNames, ci, net)}
@@ -3573,7 +3576,7 @@ branch_update() {
   [ -n "$own" ] || return 0
   fetch_tip && base_full && d="$(mktemp -d "$RUNNER_TEMP/upd.XXXXXX")" || return 1
   printf '%s\\0' "\${PROTECTED[@]}" > "$d/p"
-  r="$(tcli update plan --git-dir "$FR" --tip "$RTIP" --base "$BASE_SHA" --change "$ID" --stage "$STAGE" --default-branch "$DEFAULT_BRANCH" --protected-file "$d/p" --repo "$GITHUB_REPOSITORY" --pr "$PR" --config "$ZFORGE_CONFIG" \${cmd:+--command "$cmd"})" || return 1
+  r="$(tcli update plan --git-dir "$FR" --tip "$RTIP" --base "$BASE_SHA" --change "$ID" --stage "$STAGE" --default-branch "$DEFAULT_BRANCH" --protected-file "$d/p" --repo "$GITHUB_REPOSITORY" --pr "$PR" --config "$ZFORGE_CONFIG" \${cmd:+--command "$cmd"}${line ? ' ${TURN_ON:+--turn}' : ''})" || return 1
   case "$r" in
     "merged "*)
       read -r _ c why n <<< "$r"
@@ -3605,7 +3608,7 @@ branch_update() {
     cmd_claim || echo "::warning::the answer to /zforge update (comment $cmd) could not be recorded"
   fi
 }
-${ci ? ciFunctions(ai) : ''}${ai === null ? '' : aiLoopFunctions(ai.jiraStart === true)}FAILED=0
+${line ? LINE_FUNCTIONS : ''}${ci ? ciFunctions(ai) : ''}${ai === null ? '' : aiLoopFunctions(ai.jiraStart === true, line)}FAILED=0
 DONE=0
 LAST=""
 if [ -n "$LOCAL_MODE" ] && [ -z "$PR" ]; then PR="$(${prOfHead('"zforge/$ID"')})"; fi
@@ -3623,7 +3626,7 @@ for i in ${Array.from({ length: lastIteration(ai, ci) }, (_, k) => k + 1).join('
   fi
   effective_tier
   evidence_times
-${ai === null ? '' : `  # A member's replies to low findings are recorded before the facts, whatever stage comes next.
+${line ? LINE_HEAD : ''}${ai === null ? '' : `  # A member's replies to low findings are recorded before the facts, whatever stage comes next.
   if [ -n "$LOCAL_MODE" ]; then local_replies; fi
   # A run started by a /dismiss comment, with a CI agent: it reads and records the dismissals (ai_answers persists and
   # posts) and ends. It starts no stage; the next run of the change goes on. In local mode no agent runs: the loop goes on.
@@ -3704,7 +3707,7 @@ ${ai === null && !ci ? '' : `  # One pass past the cap: a stage that runs no age
   fi
   # Item 8: the default branch merged in first (a /zforge update, or automatically once per job); a merge reads the
   # branch again, conflicts wait for a person (await-conflict-help), a refusal stops. A failed measure changes nothing.
-  if [ -z "$LOCAL_MODE" ] && [ -n "$PR" ] && { [ "\${CMD%% *}" = update ] || [ -z "$UPDATED" ]; }; then
+${line ? LINE_LOCAL_TURN : ''}  if [ -z "$LOCAL_MODE" ] && [ -n "$PR" ] && { [ "\${CMD%% *}" = update ] || [ -z "$UPDATED" ]; }; then
     branch_update || { echo "::warning::zforge/$ID could not be measured against $DEFAULT_BRANCH; not updated"; UPD=none; }
     [ "\${CMD%% *}" != update ] || { CMD_SEEN="$CMD_SEEN \${CMD#* }"; CMD=""; UPD="\${UPD/none/merged}"; }
     case "$UPD" in
@@ -3889,9 +3892,78 @@ ${ai === null ? `  echo "::error::iteration cap reached"
 `}fi
 # The pull request's title and body follow what is on the branch now (idempotent; a failure is only a warning).
 [ -z "$PR" ] || { pr_text && gh pr edit "$PR" --title "$(cat "$PRT/t")" --body-file "$PRT/b" > /dev/null; } || echo "::warning::could not update the pull request description"
-exit "$FAILED"
+${line ? 'line_out\n' : ''}exit "$FAILED"
 `;
 }
+
+/**
+ * The merge line in the run job's loop (mergeLine.enabled). TURN: the token a dispatched turn carries. `line_out` sets
+ * the outputs the job `line` reads, only for a turn, a merge command, or a finished change with a merge request, so any
+ * other run causes no further job. line_tip is the tip the stage was computed from, never a later one.
+ */
+const LINE_FUNCTIONS = `TURN="\${ZFORGE_TURN:-}"
+[[ "$TURN" =~ ^[0-9a-f]{32}$ ]] || TURN=""
+TURN_ON=""
+MERGE_RUN="\${ZFORGE_MERGE_RUN:-}"
+line_wanted() {
+  local d
+  d="$(mktemp -d "$RUNNER_TEMP/line.XXXXXX")" || return 0
+  tcli line wanted --repo "$GITHUB_REPOSITORY" --pr "$PR" --change "$ID" --token "$TURN" --git-dir "$d" --config "$ZFORGE_CONFIG" || true
+}
+line_out() {
+  local line=""
+  if [ -n "$TURN" ]; then line=turn
+  elif [ -n "$MERGE_RUN" ]; then line=command
+  elif [ "\${STAGE:-}" = done ] && [ -n "$PR" ]; then
+    case "$(line_wanted)" in "" | "no none" | "no off" | "no disabled") ;; *) line=done ;; esac
+  fi
+  [ -n "$line" ] || return 0
+  {
+    echo "line=$line"
+    echo "line_stage=\${STAGE:-}"
+    echo "line_tip=$(fgit rev-parse -q --verify 'refs/remotes/tip^{commit}' 2> /dev/null || true)"
+    echo "line_base=$BASE_SHA"
+  } >> "$GITHUB_OUTPUT"
+}
+`;
+/** Before anything that may push: a merge command's run only reads the stage; a turn run asks whether it has the turn. */
+const LINE_HEAD = `  if [ "$i" = 1 ] && [ -n "$MERGE_RUN" ]; then
+    compute_facts
+    compute_stage
+    # A ticket edited since the spec makes its approval stale at the next run: not finished.
+    if [ "$STAGE" = done ] && [ -n "$TICKET_DIFF" ]; then STAGE=await-spec-approval; fi
+    echo "iteration $i: a /zforge merge run at stage $STAGE: no agent, no update, no push"
+    DONE=1
+    break
+  fi
+  if [ "$i" = 1 ] && [ -n "$TURN" ] && [ -n "$PR" ]; then
+    case "$(line_wanted)" in "turn "*) TURN_ON=1 ;; esac
+  fi
+`;
+/** A turn of a change that no CI agent runs: a current one is finished as it is; one behind needs the member. */
+const LINE_LOCAL_TURN = `  if [ -n "$TURN_ON" ] && [ -n "$LOCAL_MODE" ] && ! { base_full && fgit merge-base --is-ancestor "$BASE_SHA" refs/remotes/tip; }; then
+    comment "Zforge: it is the turn of zforge/$ID in the merge line, but it is behind $DEFAULT_BRANCH and runs locally. Comment /zforge update, run: node .zforge/zforge.mjs run $ID, and when it is finished comment /zforge merge again."
+    DONE=1
+    break
+  fi
+`;
+
+/**
+ * Step `line` of the job `line`: one step of the merge line (`zforge line step`) from the default branch's CLI. A run of
+ * a change is passed on only when it was a turn or gave a line output; a closed pull request and the weekly sweep are not.
+ * env: GH_TOKEN, DEFAULT_BRANCH, CHANGE, TURN, JOB_OUTCOME, RUN_LINE, RUN_STAGE, RUN_TIP, RUN_BASE, RESTARTED.
+ */
+export const LINE_SCRIPT = `set -euo pipefail
+${TRUSTED_TOOLS}args=(--repo "$GITHUB_REPOSITORY" --default-branch "$DEFAULT_BRANCH" --git-dir "$(mktemp -d "$RUNNER_TEMP/line.XXXXXX")" --config "$RUNNER_TEMP/zforge.yaml")
+if [ -n "$CHANGE" ] && [ -n "$TURN$RUN_LINE" ]; then
+  [[ "$TURN" =~ ^[0-9a-f]{32}$ ]] || TURN=""
+  case "$JOB_OUTCOME" in success | failure | cancelled) ;; *) JOB_OUTCOME=failure ;; esac
+  COMMAND=no
+  if [ "$RUN_LINE" = command ]; then COMMAND=yes; fi
+  args+=(--change "$CHANGE" --token "$TURN" --outcome "$JOB_OUTCOME" --stage "$RUN_STAGE" --tip "$RUN_TIP" --base "$RUN_BASE" --restarted "\${RESTARTED:-no}" --command "$COMMAND")
+fi
+${CLI} line step "\${args[@]}"
+`;
 
 /**
  * The client's CI in the run loop (ci.enabled): the job's age (the config step records its start in

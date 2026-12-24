@@ -1,7 +1,7 @@
 /**
  * `zforge update ...` (trusted, workflow only; a local run calls the same functions in src/git/branch-update.ts). Item 8:
  * - `plan --git-dir <fresh repo> --tip <sha> --base <sha> --change <id> --stage <stage> --default-branch <b>
- *   --protected-file <file> --repo R [--pr n] [--command <comment id>]`: measures the remote tip against the default
+ *   --protected-file <file> --repo R [--pr n] [--command <comment id>] [--turn]`: measures the remote tip against the default
  *   branch tip in the workflow's fresh repository and, when an update is due (a person's /zforge update; or protected
  *   paths that differ; or a stage that drafts the plan, builds or verifies while the branch is behind), merges. Prints one
  *   line: `none`, `uptodate`, `merged <commit> <reason> <behind>` (the merge commit is in the fresh repository, not
@@ -66,7 +66,7 @@ export async function updatePlan(argv: string[]): Promise<number> {
   const v = parse(argv, {
     'git-dir': { type: 'string' }, tip: { type: 'string' }, base: { type: 'string' }, change: { type: 'string' }, stage: { type: 'string' },
     'default-branch': { type: 'string' }, 'protected-file': { type: 'string' }, repo: { type: 'string' }, pr: { type: 'string' }, command: { type: 'string' },
-    config: { type: 'string' },
+    config: { type: 'string' }, turn: { type: 'boolean' },
   });
   // c3: branchUpdate.auto from the trusted config (default on when no config is given).
   const auto = typeof v['config'] === 'string' ? config(v).branchUpdate.auto : true;
@@ -96,7 +96,7 @@ export async function updatePlan(argv: string[]): Promise<number> {
     if (cmd !== null) await once(gh, pr, failedUpdateComment({ changeId: id, defaultBranch, id: cmd }));
     return say('failed');
   }
-  const reason = updateReason(f, stage, cmd !== null, auto);
+  const reason = updateReason(f, stage, cmd !== null, auto, v['turn'] === true);
   if (reason === null && !auto && f.protectedDiffer && f.behind > 0) {
     return say((await once(gh, pr, autoOffComment({ changeId: id, defaultBranch, tip, base, pr }))) ? 'refused posted' : 'refused');
   }
@@ -148,7 +148,7 @@ export async function updateDone(argv: string[]): Promise<number> {
   });
   const [commit, id, defaultBranch] = [sha(v, 'commit'), changeId(v), branchName(v)];
   const reason = required(v, 'reason');
-  if (reason !== 'command' && reason !== 'protected' && reason !== 'behind') throw new UsageError('--reason must be command, protected or behind');
+  if (reason !== 'command' && reason !== 'turn' && reason !== 'protected' && reason !== 'behind') throw new UsageError('--reason must be command, turn, protected or behind');
   const behind = required(v, 'behind');
   if (!/^[1-9][0-9]{0,8}$/.test(behind)) throw new UsageError('--behind must be a count');
   const verified = required(v, 'verified') === 'yes';

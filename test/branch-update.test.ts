@@ -64,6 +64,11 @@ describe('item 8: measure and merge', () => {
     expect(updateReason(f, 'build', false)).toBe('behind');
     expect(updateReason(f, 'await-review', false)).toBeNull();
     expect(updateReason(f, 'done', true)).toBe('command');
+    // A turn in the merge line updates a verified change too, also with automatic updates off.
+    expect(updateReason(f, 'done', false, true, true)).toBe('turn');
+    expect(updateReason(f, 'done', false, false, true)).toBe('turn');
+    expect(updateReason({ ...f, behind: 0 }, 'done', false, true, true)).toBeNull();
+    expect(updatedComment({ changeId: 'issue-1', defaultBranch: 'main', commit: main, reason: 'turn', behind: 2, verified: true })).toContain('at its turn in the merge line');
     expect(await mergeProblem(git, f, tip, main, PROTECTED_PATHS)).toBeNull();
     const c = await mergeCommit(git, { tree: f.tree!, tip, base: main, changeId: 'issue-1', defaultBranch: 'main', handled: 77 });
     const show = (fmt: string): string => execFileSync('git', ['--git-dir', bare, 'log', '-1', `--format=${fmt}`, c], { encoding: 'utf8' }).trim();

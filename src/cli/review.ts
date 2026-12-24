@@ -1,4 +1,4 @@
-import { closeSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, isAbsolute, join, resolve, sep } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { parseArgs } from 'node:util';
@@ -589,7 +589,7 @@ const intFlag = (v: Record<string, unknown>, name: string): number => {
 
 /**
  * `zforge review restart`: the self-restart of the review loop.
- * - `--change id --stage s --outcome success|failure|cancelled --iterations-used n --max-iterations m [--out-of-time yes|no] [--ref branch]`
+ * - `--change id --stage s --outcome success|failure|cancelled --iterations-used n --max-iterations m [--out-of-time yes|no] [--ref branch] [--turn token] [--output file]`
  *   (the restart job, which alone has `actions: write`): when `shouldRestart` says so, starts the next run with
  *   `gh workflow run zforge.yml -f change=<id> --ref <default branch>` (`--ref`, else codeHost.defaultBranch). Prints what it decided.
  * - `--change id --count` (the run job of a dispatched run): adds one to `restarts` in ai-review.json, when there is one.
@@ -599,6 +599,7 @@ export async function reviewRestart(argv: string[], run: (args: string[]) => Ret
   const v = parse(argv, {
     ...COMMON_OPTS, count: { type: 'boolean' }, stage: { type: 'string' }, outcome: { type: 'string' },
     'iterations-used': { type: 'string' }, 'max-iterations': { type: 'string' }, 'out-of-time': { type: 'string' }, ref: { type: 'string' },
+    turn: { type: 'string' }, output: { type: 'string' },
   });
   const folder = folderFor(v);
   if (v['count'] === true) {
@@ -631,8 +632,11 @@ export async function reviewRestart(argv: string[], run: (args: string[]) => Ret
     process.stdout.write('no restart\n');
     return 0;
   }
-  const r = await run(dispatchArgs(folder.changeId, ref));
+  // The merge line: the next run carries the same turn (anything that is no turn token is left out).
+  const turn = typeof v['turn'] === 'string' && /^[0-9a-f]{32}$/.test(v['turn']) ? v['turn'] : undefined;
+  const r = await run(dispatchArgs(folder.changeId, ref, turn));
   if (r.exitCode !== 0) throw new Blocked('could not start the next run (gh workflow run failed)', ['could not start the next run (gh workflow run failed)']);
+  if (typeof v['output'] === 'string' && v['output'] !== '') appendFileSync(v['output'], 'restarted=yes\n');
   process.stdout.write(`restarted: zforge.yml from ${ref} for change ${folder.changeId}\n`);
   return 0;
 }
