@@ -2,7 +2,7 @@
 
 Up to 1.4.0 the product was called adaptive-software-factory and its command `factory`; this page uses the new name throughout.
 
-This page says what was seen on real GitHub, what is untested and why, and what is proven only offline. It describes `main` at 976bcab (version 2.1.0). **New to this project?** Start with [`handoff.md`](handoff.md).
+This page says what was seen on real GitHub, what is untested and why, and what is proven only offline. It describes `main` at 2992348 (version 2.1.0). **New to this project?** Start with [`handoff.md`](handoff.md).
 
 **Read this first:** the runs below were made before the rename. For version 2 the releases, the move of our three repositories to 2.0.0, `zforge check`, a `zforge update` from 2.0.0 to 2.0.1, two tickets from start to merge, one from Jira, and on 2.1.0 the setup of a new repository with its first ticket, are seen; the team trial reports more (`acceptance/zenith-forge.md`). The details of each run are in the files under `acceptance/`.
 
@@ -64,7 +64,7 @@ The known-bug set has planted bugs in a toy app, so it is easier than real work.
 | `/zforge` running the reviewer again after the "port in use" pause | not run |
 | Jira rows a free site could still show: the health check, a scoped token with `jira.cloudId`, a company-managed project, a moved ticket, a parent in another project, text from the real editor (`acceptance/jira.md`) | not run |
 | Network limits: IPv6 | the hosted runner has no IPv6 route |
-| Status app: each element of the cards, the AI review cards, the Jira card, Claude Desktop chat, VS Code | not tried |
+| Status app: each element of the cards, the board with spend (tabs, filters, merged changes, theme switch), the AI review cards, the Jira card, Claude Desktop chat, VS Code | not tried |
 | Jira: project permissions, issue security, a service account, paid rate limits | a free Jira site cannot show them |
 | Features in several pull requests and the `/zforge` commands | partly seen (`acceptance/workflow-gaps.md`) |
 | A whole change in a project whose agent files are links; a project whose own title check judges zforge's title | not run |

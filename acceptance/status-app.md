@@ -43,3 +43,26 @@ Prerequisites: `npm run bundle` done, the app added to the host, a repository wi
 | A CI change's timer runs live | |
 | A local run shows its latest line within about 5 s | Server side only, 2026-12-15: two local runs at once on `iAveshh/factory-trial-pastebin` (issues 23 and 24, PRs 25 and 26, Claude Code 2.1.319, `claude-sonnet-5-5`). A script drove the bundled server over stdio like a host and called `factory_poll` every 5 s: each agent line reached `lines` in the next poll after `factory run` printed it, for both changes, with the change shown as `agent-local`. In 39 checks while lines were live, no line appeared in the text or structuredContent of `factory_in_flight`, `factory_overview` or `factory_waiting`. The card itself was not looked at (needs the owner) |
 | A merge moves the change to recently merged | Server side only, 2026-12-15: after PRs 25 and 26 merged, the next poll removed both, and `factory_overview` listed them first under `health.recent` (ticket to merge 21m 39s and 21m 36s); merged went from 3 to 5. Not looked at in the card |
+
+## The board with spend (Claude Code, desktop app)
+
+Built 2026-12-24 (spec `docs/superpowers/specs/2026-12-24-status-card-spend-design.md`). Tested offline and looked at in a browser with sample data; no row below has been run in a host.
+
+| Check | Result |
+|---|---|
+| The board shows pills, figures, waits, decisions, stage columns, open changes, spend by agent and recently merged | |
+| A pill or a stage column filters the list, and a second click clears it | |
+| A change pressed in a stage column opens in the list and scrolls into view | |
+| A figure opens its merged changes, and one of them opens to its detail | |
+| A decision shows the question and the wait, Details opens its text, and Reply opens GitHub | |
+| Search, person and sort work | |
+| A row shows dollars, and a stage of an open change opens its runs, waits and agents | |
+| Spend view: total, scope, period, an agent, a merged change opened | |
+| Merged changes arrive within a few seconds (Spend view, dollars in recently merged) | |
+| An agent in the board table and "By pull request" open the Spend view | |
+| Figures match the pull request's spend table | |
+| View hides a section, makes rows compact and resets, and is kept after the card is opened again | |
+| Light, dark and "same as the app" work | |
+| View, filters and open items stay when the data refreshes | |
+| Usable in a narrow chat pane, no sideways scroll | |
+| A chip opens to the same detail | |

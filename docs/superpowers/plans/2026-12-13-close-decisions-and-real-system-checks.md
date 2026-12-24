@@ -38,6 +38,11 @@ The owner asked for this on 2026-12-22: once the other work is closed, create a 
 
 **State (2026-12-24):** done. Our projects are moved and the trial and bench repositories are renamed. Open: rows Z3 and Z7 of `acceptance/zenith-forge.md`, which need API credit.
 
+**To do later (owner, 2026-12-24):** the two tests that need an API key, once the account has credit. About 2 to 3 USD together, an estimate.
+
+- [ ] One ticket from label to merge with `ANTHROPIC_API_KEY` (row Z3).
+- [ ] One talk with the assistant with the API key (row Z7).
+
 **When it starts:** the other open work in this plan and the handoff is closed, no factory pull request is open, and no change is running on an installed repository. These do not hold it up: the docs update (it comes after), the "before a first client" list, Phases 2 and 3, and items the owner put off (real cloud accounts) or parked. That is our reading; confirm it at the start.
 
 **Order with the docs update:** rename first, then the reminder above, so the docs are rewritten once, with the new name. Do both before a first client installs the factory: today only our own trial repositories have it, so the names can change without supporting the old ones.
@@ -246,7 +251,7 @@ Jira questions answered by the owner (2026-12-19): Jira Cloud only; only a GitHu
 | Trial install | two tickets from issue to merge on a public copy of a real app (`docs/superpowers/plans/2026-12-14-trial-install.md`) |
 | Trial fixes seen on GitHub | agent runs end on their own; deploy command gets its own config folder; the pre-deploy reviewer no longer holds over files on the default branch (D12) |
 | Test secrets | every stored key deleted from the four test repositories |
-| Status app (MCP App, 2026-12-14) | built and merged (bfd3c9a): live cards for one repository, Dense look, motion; read-only; offline-tested. Seen in the Claude Code tab of the desktop app: the health card and a change card render, Open PR opens GitHub (`acceptance/status-app.md`) |
+| Status app (MCP App, 2026-12-14) | built and merged (bfd3c9a): live cards for one repository, motion; read-only; offline-tested. The board with spend for each pull request and each agent (spec `../specs/2026-12-24-status-card-spend-design.md`) replaced the Dense board on 2026-12-24: offline-tested, not yet seen in a host. Seen in the Claude Code tab of the desktop app: the health card and a change card render, Open PR opens GitHub (`acceptance/status-app.md`) |
 | Local runs (12-10 design, build step 3) | built and merged (b479c33): `node .factory/factory.mjs run <id>` on the member's own login; CI does the trusted part with no AI credential; `agents: []` plus `localHarnesses` for a team with no AI credential in GitHub |
 | Local runs on real GitHub | issue 19 on the trial repository went from ticket to merge with every agent stage on the owner's login and no AI secret referenced by the workflow (correction 2026-12-15: an `ANTHROPIC_API_KEY` secret from the first install, set 2026-12-14, was still stored in the repository; the workflow has had no `secrets.` reference since c1c1d76); CI ran tests, recorded verified code and deployed with no agent. Rows L1, L2, L3 passed (`acceptance/phase1-results.md`) |
 | Local-run findings T17 to T19 | fixed and merged (f10c726): the installer and docs name the `factory:local` label; `localModel` and `run --model` choose the local model (the trial repository now uses `claude-haiku-5-5`); docs say a locally run change needs another code owner |
@@ -273,7 +278,7 @@ Every test that calls a model now needs its key stored again first.
 | Local runs row L7: a change labelled `factory:local` gets an empty credential in the CI agent step | done, 2026-12-19, trial issue 69 (run 50424049965, CI agent on): `ANTHROPIC_API_KEY` empty in the harness step, no agent, one local-run comment |
 | Local runs on Copilot (OpenCode, with its push denial `oc-config-content`: no longer applies: OpenCode support removed (2026-12-16)) | a licence, and a local install of the Copilot CLI |
 | Documentation standard with Jira configured | a trial ticket with `jira.projectKey` set (without Jira: done, issues 23 and 24 on 2026-12-15) |
-| Status app: element-by-element checks of the board and chips cards (rows, timers, agent line, toasts, recently merged), light and dark, after scrolling away, reduced motion; Claude Desktop chat and VS Code not tried | the owner, with a change moving while a card is open; each host once |
+| Status app: element-by-element checks of the board and chips cards (counts, tabs, filters, rows, spend, timers, agent line, toasts, recently merged, theme switch), light and dark, after scrolling away, reduced motion; Claude Desktop chat and VS Code not tried | the owner, with a change moving while a card is open; each host once |
 | AI reviewer paths not yet seen: a decision answered by a thread reply, a reopened finding, a self-restart, an approval before green, the reviewer refused for another origin, the AI review status cards, `/factory` at a pause. Seen on 2026-12-19: browser screenshots (Playwright 1.65.2), the override label, a pause ended by a push (`acceptance/ai-review.md`) | a trial ticket with `aiReview` on |
 | Trusted format step (T14) on GitHub, with the AI reviewer on | done, 2026-12-19, trial PR 63: a verify run made one format commit, its verification was not recorded, and verify ran again on the formatted code |
 | The full test suite in one go | split: the suite (about 10 to 16 minutes) beside the pipeline file in five parts (about 26 minutes); `.superpowers/sdd/2026-12-17-workflow-gaps/split-pipeline.cjs` |

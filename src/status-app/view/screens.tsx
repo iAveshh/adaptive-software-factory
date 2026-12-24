@@ -3,8 +3,10 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact
 import { cell, costText, dollars, shortCount, type Spend, type SpendRow, runsCell } from '../../evidence/spend.js';
 import type { ChangeView, ReviewComment, ReviewText } from '../change.js';
 import type { Row } from '../timeline.js';
+import { useOpened } from './opened.js';
 import { ageText } from '../text.js';
-import { roundsText, ROW_OF_STAGE, rowsOf, SevBadges, Timeline } from './timeline.js';
+import { clock, elapsed, roundsText, ROW_OF_STAGE, rowsOf, SevBadges, Timeline } from './timeline.js';
+import { AgentBars, moneyOf, usdText } from './spend.js';
 import { captureGhosts, captureRects, crossFade, fillSegment, flip, pulse } from './motion.js';
 
 /** Opens a URL through the host; resolves false when the host refuses. */
@@ -172,7 +174,7 @@ const TESTS_TONE = { passed: 'ok', failed: 'bad', unknown: 'mut' } as const;
  * Opens links through the host's open-link bridge. Only GitHub links and Jira ticket pages leave the card; anything else (or a host that
  * refuses or throws) becomes `refused`, shown as copyable text.
  */
-function useGo(): { go: (url: string) => () => void; refused: string | null } {
+export function useGo(): { go: (url: string) => () => void; refused: string | null } {
   const open = useContext(OpenLink);
   const [refused, setRefused] = useState<string | null>(null);
   const go = (url: string) => () => {
@@ -185,7 +187,7 @@ function useGo(): { go: (url: string) => () => void; refused: string | null } {
   return { go, refused };
 }
 
-function Fallback(p: { url: string | null }) {
+export function Fallback(p: { url: string | null }) {
   return p.url === null ? null : (
     <p class="fallback" data-fallback="">
       The chat app did not open the link. Copy it: <code class="sel">{p.url}</code>
@@ -193,11 +195,119 @@ function Fallback(p: { url: string | null }) {
   );
 }
 
-/** One change: id, title, badge, stage bar (five segments, six with the AI reviewer on), facts and links. */
-export function ChangeCard(p: { v: ChangeView; mine?: boolean; gone?: boolean }) {
+/** The pull request, its diff, its evidence folder and its Jira ticket; a link the host refuses is shown as text. */
+function Links(p: { v: ChangeView; branch?: boolean }) {
   const { v } = p;
   const { go, refused } = useGo();
   const repo = repoOf(v.url);
+  return (
+    <>
+      <div class="acts">
+        <button type="button" class="btn" data-action="pr" onClick={go(v.url)}>
+          Open PR
+        </button>
+        <button type="button" class="btn" data-action="diff" onClick={go(`${v.url}/files`)}>
+          Diff
+        </button>
+        {repo !== null ? (
+          <button type="button" class="btn" data-action="evidence" onClick={go(`https://github.com/${repo}/tree/${pathOf(v.branch)}/zforge-evidence/${pathOf(v.id)}`)}>
+            Evidence
+          </button>
+        ) : null}
+        {v.ticket?.url != null ? (
+          <button type="button" class="btn" data-action="ticket" onClick={go(v.ticket.url)}>
+            Open {v.ticket.key}
+          </button>
+        ) : v.ticket ? (
+          <span class="num" data-ticket="">{v.ticket.key}</span>
+        ) : null}
+        {p.branch ? (
+          <span class="branch num" title={v.branch}>
+            {v.branch}
+          </span>
+        ) : null}
+      </div>
+      <Fallback url={refused} />
+    </>
+  );
+}
+
+/** The AI review's rounds, open counts and whether it is green. */
+function AiReviewFact(p: { v: ChangeView }) {
+  const { v } = p;
+  if (v.aiReview !== true || roundsText(v) === '') return null;
+  return (
+    <>
+      <dt>AI review</dt>
+      <dd data-ai-review="">
+        <span class="num">{roundsText(v)}</span> <SevBadges v={v} />
+        {v.review?.green === true ? <span class="green num">✓ green</span> : null}
+      </dd>
+    </>
+  );
+}
+
+/** Spend by agent with the billing words, or why there is none. */
+export function AgentSpend(p: { spend: Spend | null | undefined; costUsd: number | null }) {
+  return p.spend && p.spend.rows.length > 0 ? (
+    <>
+      <AgentBars spend={p.spend} />
+      <p class="note">{costText(p.spend)}</p>
+    </>
+  ) : (
+    <p class="note">{!p.costUsd ? 'Spend not reported.' : `${dollars(p.costUsd)}; no figures by agent.`}</p>
+  );
+}
+
+/** The line that closes a change's stages: dollars, tokens and who was billed. */
+function StageTotal(p: { v: ChangeView }) {
+  const { spend, costUsd } = p.v;
+  if (!spend || spend.rows.length === 0) {
+    return (
+      <p class="note" data-stage-total="">
+        {!costUsd ? 'Spend not reported.' : `${dollars(costUsd)}; no figures by agent.`}
+      </p>
+    );
+  }
+  return (
+    <div class="tl-total" data-stage-total="">
+      <p class="num">
+        <b>Total {usdText(spend.total, spend.reported)}</b> · {moneyOf(spend, costUsd).tokens}
+      </p>
+      <p class="note">{costText(spend)}</p>
+    </div>
+  );
+}
+
+/** What a board row or a chip opens: stage timeline with its total, tests and review, links and the AI review. */
+export function ChangeDetail(p: {
+  v: ChangeView; line: string | undefined; text: ReviewText | undefined; medianMs: Partial<Record<Row, number>> | null; now: number;
+}) {
+  const { v } = p;
+  return (
+    <div class="det">
+      <Timeline v={v} line={p.line} medianMs={p.medianMs} now={p.now} />
+      <StageTotal v={v} />
+      <dl class="facts">
+        <dt>tests</dt>
+        <dd class={`num tone-${TESTS_TONE[v.tests]}`} data-tests="">
+          {v.tests}
+        </dd>
+        <dt>review</dt>
+        <dd class={v.verdict === 'pending' ? 'tone-mut' : ''} data-review="">
+          {v.verdict}
+        </dd>
+        <AiReviewFact v={v} />
+      </dl>
+      <Links v={v} />
+      {v.aiReview === true ? <ReviewPanel v={v} text={p.text} /> : null}
+    </div>
+  );
+}
+
+/** One change: id, title, badge, stage bar (five segments, six with the AI reviewer on), facts and links. */
+export function ChangeCard(p: { v: ChangeView; mine?: boolean; gone?: boolean }) {
+  const { v } = p;
   const names = rowsOf(v);
   const states = segments(v);
   const waitFrom = v.status === 'waiting' ? since(v.waitingSince) : null;
@@ -234,46 +344,15 @@ export function ChangeCard(p: { v: ChangeView; mine?: boolean; gone?: boolean })
         <dd class={v.verdict === 'pending' ? 'tone-mut' : ''} data-review="">
           {v.verdict}
         </dd>
-        {v.aiReview === true && roundsText(v) !== '' ? (
-          <>
-            <dt>AI review</dt>
-            <dd data-ai-review="">
-              <span class="num">{roundsText(v)}</span> <SevBadges v={v} />
-              {v.review?.green === true ? <span class="green num">✓ green</span> : null}
-            </dd>
-          </>
-        ) : null}
+        <AiReviewFact v={v} />
         <dt>cost</dt>
-        <dd class={!v.spend && v.costUsd === null ? 'tone-mut' : 'num'} data-cost="">
-          {v.spend ? costText(v.spend) : v.costUsd === null ? 'not reported' : `$${v.costUsd.toFixed(3)}`}
+        <dd class={!v.spend && !v.costUsd ? 'tone-mut' : 'num'} data-cost="">
+          {v.spend ? costText(v.spend) : !v.costUsd ? 'not reported' : `$${v.costUsd.toFixed(3)}`}
         </dd>
         <dt>waiting</dt>
         <dd class={waitFrom === null ? 'tone-mut' : 'tone-wait'}>{waitFrom === null ? '—' : <Age from={waitFrom} data="waiting" />}</dd>
       </dl>
-      <div class="acts">
-        <button type="button" class="btn" data-action="pr" onClick={go(v.url)}>
-          Open PR
-        </button>
-        <button type="button" class="btn" data-action="diff" onClick={go(`${v.url}/files`)}>
-          Diff
-        </button>
-        {repo !== null ? (
-          <button type="button" class="btn" data-action="evidence" onClick={go(`https://github.com/${repo}/tree/${pathOf(v.branch)}/zforge-evidence/${pathOf(v.id)}`)}>
-            Evidence
-          </button>
-        ) : null}
-        {v.ticket?.url != null ? (
-          <button type="button" class="btn" data-action="ticket" onClick={go(v.ticket.url)}>
-            Open {v.ticket.key}
-          </button>
-        ) : v.ticket ? (
-          <span class="num" data-ticket="">{v.ticket.key}</span>
-        ) : null}
-        <span class="branch num" title={v.branch}>
-          {v.branch}
-        </span>
-      </div>
-      <Fallback url={refused} />
+      <Links v={v} branch />
       {p.gone ? <p class="note">No longer open: merged or closed.</p> : null}
     </article>
   );
@@ -350,6 +429,55 @@ function PersonSays(p: { c: ReviewComment; guidance: boolean }) {
   );
 }
 
+type Found = ReviewText['findings'][string];
+
+/** One finding; its title opens to the full text. */
+function Finding(p: { pr: number; i: Item; found: Found | undefined; answers: ReviewComment[]; go: (url: string) => () => void }) {
+  const { i, found, go } = p;
+  const [open, toggle] = useOpened(`finding:${p.pr}:${i.key}`);
+  const title = found === undefined || found.title === '' ? null : <span class="body">{found.title}</span>;
+  const full = found?.body ?? '';
+  return (
+    <div class="c" data-item={i.key} data-sev={i.severity} data-state={i.state}>
+      <div class="top">
+        <span class="tag num" data-sev={i.severity}>
+          {TAG[i.severity]}
+        </span>
+        <span class="loc num" title={where(i)}>
+          {where(i)}
+        </span>
+        <span class="state num" data-state={i.state}>
+          {STATE_TEXT[i.state]}
+        </span>
+      </div>
+      {full === '' ? (
+        title
+      ) : (
+        <button type="button" class="more" data-action="finding" aria-expanded={open} onClick={toggle}>
+          {title}
+          <span class="more-w">{open ? 'less' : 'more'}</span>
+        </button>
+      )}
+      {open && full !== '' ? (
+        <div class="full" data-full="">
+          {full}
+        </div>
+      ) : null}
+      {i.url !== undefined ? (
+        <div class="reply">
+          <button type="button" class={i.state === 'waiting' ? 'btn pri' : 'btn'} data-action="reply" onClick={go(i.url)}>
+            Reply on GitHub ↗
+          </button>
+          {i.state === 'waiting' ? <span class="st">a person answers with /decide &lt;answer&gt; as a new reply</span> : null}
+        </div>
+      ) : null}
+      {p.answers.map((c) => (
+        <PersonSays key={c.id} c={c} guidance={i.severity === 'decision' && i.state === 'decided'} />
+      ))}
+    </div>
+  );
+}
+
 /**
  * The selected change's AI review: decisions first, each item with its kind, `file:line`, state, title and a
  * "Reply on GitHub" button opening its comment; people's answers under it; other people's comments last.
@@ -381,37 +509,9 @@ export function ReviewPanel(p: { v: ChangeView; text: ReviewText | undefined }) 
           open on GitHub ↗
         </button>
       </div>
-      {items.map((i) => {
-        const found = text?.findings[i.key];
-        const answers = people.filter((c) => c.findingKey === i.key);
-        return (
-          <div key={i.key} class="c" data-item={i.key} data-sev={i.severity} data-state={i.state}>
-            <div class="top">
-              <span class="tag num" data-sev={i.severity}>
-                {TAG[i.severity]}
-              </span>
-              <span class="loc num" title={where(i)}>
-                {where(i)}
-              </span>
-              <span class="state num" data-state={i.state}>
-                {STATE_TEXT[i.state]}
-              </span>
-            </div>
-            {found !== undefined && found.title !== '' ? <div class="body">{found.title}</div> : null}
-            {i.url !== undefined ? (
-              <div class="reply">
-                <button type="button" class={i.state === 'waiting' ? 'btn pri' : 'btn'} data-action="reply" onClick={go(i.url)}>
-                  Reply on GitHub ↗
-                </button>
-                {i.state === 'waiting' ? <span class="st">a person answers with /decide &lt;answer&gt; as a new reply</span> : null}
-              </div>
-            ) : null}
-            {answers.map((c) => (
-              <PersonSays key={c.id} c={c} guidance={i.severity === 'decision' && i.state === 'decided'} />
-            ))}
-          </div>
-        );
-      })}
+      {items.map((i) => (
+        <Finding key={i.key} pr={v.pr} i={i} found={text?.findings[i.key]} answers={people.filter((c) => c.findingKey === i.key)} go={go} />
+      ))}
       {loose.map((c) => (
         <div key={c.id} class="c" data-comment={String(c.id)}>
           <PersonSays c={c} guidance={false} />
@@ -427,33 +527,85 @@ export function ReviewPanel(p: { v: ChangeView; text: ReviewText | undefined }) 
   );
 }
 
-/** The board's strip of changes with a decision waiting on a person: one line each, with a reply button. */
-export function DecisionStrip(p: { list: readonly ChangeView[]; reviewText: ReadonlyMap<number, ReviewText> }) {
-  const { go, refused } = useGo();
-  const waiting = p.list.filter((v) => v.aiReview === true && (v.review?.counts.decision ?? 0) > 0);
-  if (waiting.length === 0) return null;
+/** Decisions shown before "Show all". */
+const FIRST_DECISIONS = 3;
+
+type Call = { v: ChangeView; item: Item | undefined };
+
+function Decision(p: { c: Call; text: ReviewText | undefined; now: number; go: (url: string) => () => void }) {
+  const { v, item } = p.c;
+  const [open, toggle] = useOpened(`decision:${v.pr}:${item?.key ?? ''}`);
+  const found = item === undefined ? undefined : p.text?.findings[item.key];
+  const waited = v.current.kind === 'waiting-decision' ? elapsed(v.current.since, p.now) : null;
+  const people = item === undefined ? [] : (p.text?.comments ?? []).filter((c) => c.kind === 'person' && c.findingKey === item.key);
   return (
-    <div class="attn" data-decisions="">
-      {waiting.map((v) => {
-        const item = v.review?.items.find((i) => i.severity === 'decision' && i.state === 'waiting');
-        const title = item === undefined ? undefined : p.reviewText.get(v.pr)?.findings[item.key]?.title;
-        return (
-          <p key={v.pr} class="attn-l" data-decision={String(v.pr)}>
-            <span class="attn-d">◆</span> <b>Decision needed</b> on <span class="num">#{v.pr}</span>
-            {title !== undefined && title !== '' ? <span class="attn-t"> · {title}</span> : null}
-            {v.owner !== null ? <span class="tone-mut"> · asked of @{v.owner}</span> : null}
-            <span class="tone-mut"> · answer with /decide</span>
-            {item?.url !== undefined ? (
-              <button type="button" class="btn pri" data-action="reply" onClick={go(item.url)}>
-                Reply on GitHub ↗
-              </button>
-            ) : null}
-          </p>
-        );
-      })}
+    <div class="attn-i" data-decision={String(v.pr)}>
+      <p class="attn-l">
+        <span class="attn-d">◆</span> <b>Decision needed</b> on{' '}
+        <span class="num" title={v.title}>
+          #{v.pr}
+        </span>
+        {' · '}
+        <span class="attn-t">{found !== undefined && found.title !== '' ? found.title : v.title}</span>
+        {waited === null ? null : <span class="attn-w"> · waiting {clock(waited)}</span>}
+        {v.owner === null ? null : <span class="tone-mut"> · asked of @{v.owner}</span>}
+        <span class="tone-mut"> · answer with /decide</span>
+        {item?.url !== undefined ? (
+          <button type="button" class="btn pri" data-action="reply" onClick={p.go(item.url)}>
+            Reply on GitHub ↗
+          </button>
+        ) : null}
+        {item === undefined ? null : (
+          <button type="button" class="btn" data-action="decision-details" aria-expanded={open} onClick={toggle}>
+            Details
+          </button>
+        )}
+      </p>
+      {open && item !== undefined ? (
+        <div class="inner" data-decision-detail="">
+          <p class="inner-h">{v.title}</p>
+          <p class="num tone-mut loc">{where(item)}</p>
+          {found === undefined || found.body === '' ? <p class="note">No more text.</p> : <p class="full">{found.body}</p>}
+          {people.map((c) => (
+            <PersonSays key={c.id} c={c} guidance={false} />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * One box with a line for each decision that waits on a person: the question, the change, how long it has waited, who is
+ * asked, a reply button and its details. More than three: the rest wait behind "Show all".
+ */
+export function DecisionStrip(p: { list: readonly ChangeView[]; reviewText: ReadonlyMap<number, ReviewText>; now: number; all: boolean; onAll(): void }) {
+  const { go, refused } = useGo();
+  const calls = decisionsOf(p.list);
+  if (calls.length === 0) return null;
+  return (
+    <div class="sec attn" data-section="decisions" data-decisions="">
+      {(p.all ? calls : calls.slice(0, FIRST_DECISIONS)).map((c) => (
+        <Decision key={`${c.v.pr} ${c.item?.key ?? ''}`} c={c} text={p.reviewText.get(c.v.pr)} now={p.now} go={go} />
+      ))}
+      {calls.length > FIRST_DECISIONS ? (
+        <button type="button" class="link" data-action="all-decisions" aria-expanded={p.all} onClick={p.onAll}>
+          {p.all ? 'Show fewer' : `Show all ${calls.length}`}
+        </button>
+      ) : null}
       <Fallback url={refused} />
     </div>
   );
+}
+
+/** The decisions that wait, one for each question. */
+export function decisionsOf(list: readonly ChangeView[]): Call[] {
+  return list
+    .filter((v) => v.aiReview === true && (v.review?.counts.decision ?? 0) > 0)
+    .flatMap((v) => {
+      const items = v.review?.items.filter((i) => i.severity === 'decision' && i.state === 'waiting') ?? [];
+      return (items.length > 0 ? items : [undefined]).map((item) => ({ v, item }));
+    });
 }
 
 export function Empty(p: { title: string; body: string }) {
