@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { GithubReadError, type ReadClient } from '../../src/status-app/github.js';
 import { costOf, costRecordOf, readChange, readChangeAndText, readConfig, spendOf, type PullSummary } from '../../src/status-app/change.js';
+import { limitComment } from '../../src/harness/usage-limit.js';
 import { ConfigError } from '../../src/config/load.js';
 import { factsFromCommits, parseCommits, verifiedCodeOf } from '../../src/status-app/trailers.js';
 import type { ZforgeConfig } from '../../src/config/schema.js';
@@ -50,7 +51,7 @@ const file = (text: string) => ({ type: 'file', encoding: 'base64', content: Buf
 
 type RawCommit = { sha: string; commit: { message: string; committer: { date: string } } };
 type RawEvent = { event: string; label?: { name: string }; created_at: string };
-type RawRun = { id: number; status: string; conclusion: string | null; updated_at: string; triggering_actor: { login: string } };
+type RawRun = { run_started_at?: string; id: number; status: string; conclusion: string | null; updated_at: string; triggering_actor: { login: string } };
 
 const commits16 = recorded(`/repos/${REPO}/pulls/16/commits`) as RawCommit[];
 const events16 = recorded(`/repos/${REPO}/issues/16/events`) as RawEvent[];
@@ -252,6 +253,17 @@ describe('readChange', () => {
     // The same failure before a newer commit is history, not the current state.
     const older = await at('81953e3', { [RUNS16]: runsWith({ conclusion: 'failure', updated_at: '2026-12-14T21:20:00Z' }) });
     expect(older.status).toBe('waiting');
+  });
+
+  it('a run that failed at a usage limit shows paused, with what the comment says, not failed', async () => {
+    const failed = runsWith({ conclusion: 'failure', run_started_at: '2026-12-14T21:25:00Z', updated_at: '2026-12-14T21:30:00Z' });
+    const body = limitComment({ limit: { name: '5-hour', resets: '3:20am (UTC)' }, licence: true, stage: 'draft-spec', pr: 16, runId: String(RUN16), runUrl: 'u' });
+    const by = (login: string, text = body) => ({ [RUNS16]: failed, '/issues/16/comments': [{ id: 1, body: text, created_at: '2026-12-14T21:29:00Z', user: { login } }] });
+    const v = await at('81953e3', by('github-actions[bot]'));
+    expect(v).toMatchObject({ status: 'limited', current: { kind: 'limited', since: '2026-12-14T21:30:00Z' }, limit: { name: '5-hour', resets: '3:20am (UTC)' }, waitingSince: null });
+    const other = await at('81953e3', by('mallory'));
+    expect(other.status).toBe('failed');
+    expect('limit' in other).toBe(false);
   });
 
   it('a bot-triggered failed run newer than the last commit is ignored', async () => {

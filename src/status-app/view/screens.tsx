@@ -4,7 +4,7 @@ import { cell, costText, dollars, shortCount, type Spend, type SpendRow, runsCel
 import type { ChangeView, ReviewComment, ReviewText } from '../change.js';
 import type { Row } from '../timeline.js';
 import { useOpened } from './opened.js';
-import { ageText } from '../text.js';
+import { ageText, resetsText } from '../text.js';
 import { clock, elapsed, roundsText, ROW_OF_STAGE, rowsOf, SevBadges, Timeline } from './timeline.js';
 import { AgentBars, moneyOf, usdText } from './spend.js';
 import { captureGhosts, captureRects, crossFade, fillSegment, flip, pulse } from './motion.js';
@@ -41,7 +41,7 @@ function segmentAt(v: ChangeView): number {
 export function segments(v: ChangeView): SegState[] {
   const at = segmentAt(v);
   const current: SegState =
-    v.status === 'waiting'
+    v.status === 'waiting' || v.status === 'limited'
       ? v.current.kind === 'waiting-decision' ? 'decide' : 'wait'
       : v.status === 'failed' ? 'fail' : v.status === 'done' ? 'done' : v.current.kind === 'ai-review' ? 'review' : 'run';
   return rowsOf(v).map((_, i) => (v.status === 'done' || i < at ? 'done' : i === at ? current : 'todo'));
@@ -51,6 +51,7 @@ export function segments(v: ChangeView): SegState[] {
 export function badgeText(v: ChangeView): string {
   if (v.status === 'done') return 'DONE';
   if (v.status === 'failed') return 'FAILED';
+  if (v.status === 'limited') return `PAUSED · USAGE LIMIT${resetsText(v)}`;
   if (v.status === 'waiting') return (WAITING_ON[v.stage] ?? 'waiting').toUpperCase();
   const names = rowsOf(v);
   return `AGENT · ${names[Math.min(segmentAt(v), names.length - 1)]}`.toUpperCase();

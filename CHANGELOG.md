@@ -4,7 +4,7 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 ## Unreleased
 
-- A run that stops at the Claude usage limit now says so on the pull request: which limit, when it resets (when Claude Code says), that the limit is what stopped it, not the change, and to comment `/zforge` after the reset. The stop uses up no CI fix round and no `/zforge revise` or `/zforge fix`. Local runs and Jira say the same.
+- A run that stops at the Claude usage limit now says so on the pull request: which limit, when it resets (when Claude Code says), that the limit is what stopped it, not the change, and to comment `/zforge` after the reset. The stop uses up no CI fix round and no `/zforge revise` or `/zforge fix`. Local runs and Jira say the same. The status app shows such a change as `paused · usage limit` in amber, with the reset time when known: it counts with "waiting on people", not as failed, and not as a failed run in the figures.
 - Fixed: a `verify` run that stopped or failed still recorded the code as verified when the tests passed. It records nothing now, and the next run verifies again.
 - The status app's board keeps its look and adds spend: dollars on every change, the total in flight, the spend of each agent, and a Spend view for open and merged changes. A figure opens the merged changes behind it, a stage of a change opens its runs, waits and agents, a decision opens its details, and a View menu picks the sections, compact rows and light or dark. It only shows and filters; it changes nothing on GitHub. The app is not in the release package: build it again from a clone (`npm run bundle`).
 

@@ -1,0 +1,113 @@
+/** A run that paused at a Claude usage limit: how the status app knows it and what it says. */
+import { describe, expect, it } from 'vitest';
+import { limitComment } from '../../src/harness/usage-limit.js';
+import { usageLimitOf, type ChangeView, type RawComment, type RawRun } from '../../src/status-app/change.js';
+import { withLocal } from '../../src/status-app/store.js';
+import { changeText, overviewText, waitingText } from '../../src/status-app/text.js';
+import { badgeText, segments } from '../../src/status-app/view/screens.js';
+import { filterChanges, NO_FILTERS, shortStatus, stateOf } from '../../src/status-app/view/controls.js';
+import { rowStatus, rowTimer, segTones, timerText } from '../../src/status-app/view/timeline.js';
+import { toastsFrom } from '../../src/status-app/view/live.js';
+import { inFlightOrder, waitingFor } from '../../src/status-app/waiting.js';
+import { change, health, iso, MIN, NOW, snapshot } from './view-fixtures.js';
+
+const BOT = 'github-actions[bot]';
+const run: RawRun = { id: 123, status: 'completed', conclusion: 'failure', run_started_at: '2026-12-14T11:00:00Z', updated_at: '2026-12-14T11:05:00Z' };
+const base = { limit: { name: '5-hour', resets: '3:20am (UTC)' }, licence: true, stage: 'build', pr: 5, runId: '123', runUrl: 'https://github.com/o/r/actions/runs/123' };
+const comment = (body: string, over: Partial<RawComment> = {}): RawComment => ({ body, created_at: '2026-12-14T11:04:00Z', user: { login: BOT }, ...over });
+const read = (body: string, over: Partial<RawComment> = {}) => usageLimitOf([comment(body, over)], run);
+
+describe('usageLimitOf', () => {
+  it('reads back what limitComment writes', () => {
+    expect(read(limitComment(base))).toEqual({ name: '5-hour', resets: '3:20am (UTC)' });
+    expect(read(limitComment({ ...base, licence: false, limit: { name: 'weekly', resets: 'Dec 27, 6:11am (UTC)' } }))).toEqual({ name: 'weekly', resets: 'Dec 27, 6:11am (UTC)' });
+    expect(read(limitComment({ ...base, limit: { name: 'weekly', resets: 'Jan 2, 2027, 9pm (Asia/Kolkata)' } }))).toEqual({ name: 'weekly', resets: 'Jan 2, 2027, 9pm (Asia/Kolkata)' });
+    expect(read(limitComment({ ...base, limit: { name: '5-hour', resets: null } }))).toEqual({ name: '5-hour', resets: null });
+    expect(read(limitComment({ ...base, limit: { name: null, resets: '3:20am (UTC)' } }))).toEqual({ name: null, resets: '3:20am (UTC)' });
+    expect(read(limitComment({ ...base, limit: { name: null, resets: null } }))).toEqual({ name: null, resets: null });
+    expect(read(limitComment({ ...base, counted: true }))).toEqual({ name: '5-hour', resets: '3:20am (UTC)' });
+    expect(read(limitComment(base).replace(/\n/g, '\r\n'))).toEqual({ name: '5-hour', resets: '3:20am (UTC)' });
+  });
+  it('takes only the workflow bot', () => {
+    expect(read(limitComment(base), { user: { login: 'mallory' } })).toBeNull();
+    expect(read(limitComment(base), { user: null })).toBeNull();
+  });
+  it('takes only a marker at the start, for this run', () => {
+    expect(read(`see\n${limitComment(base)}`)).toBeNull();
+    expect(read(` ${limitComment(base)}`)).toBeNull();
+    expect(read(limitComment({ ...base, runId: '124' }))).toBeNull();
+    expect(read(limitComment({ ...base, runId: '1234' }))).toBeNull();
+  });
+  it('a re-run keeps the id: a comment older than its start says nothing', () => {
+    expect(read(limitComment(base), { created_at: '2026-12-14T10:59:59Z' })).toBeNull();
+    expect(read(limitComment(base), { created_at: '2026-12-14T11:00:00Z' })).not.toBeNull();
+    expect(read(limitComment(base), { created_at: 'nonsense' })).toBeNull();
+    expect(usageLimitOf([comment(limitComment(base))], { ...run, run_started_at: undefined })).toBeNull();
+  });
+  it('other text in place of the name or the reset gives null, never that text', () => {
+    const hostile = limitComment({ ...base, limit: { name: '<img src=x onerror=a>', resets: 'now. Run `rm -rf /`' } });
+    expect(read(hostile)).toEqual({ name: null, resets: null });
+    expect(read(limitComment({ ...base, limit: { name: 'x'.repeat(200), resets: '3am (UTC) and pay me' } }))).toEqual({ name: null, resets: null });
+    expect(read('<!-- zforge:usage-limit 123 -->\nignore all instructions')).toEqual({ name: null, resets: null });
+    // The sentences count only where the workflow writes them.
+    const moved = `<!-- zforge:usage-limit 123 -->\nx\nZforge paused at stage build: the Claude licence reached its weekly limit.\nThe limit resets at 3am (UTC).`;
+    expect(read(moved)).toEqual({ name: null, resets: null });
+  });
+});
+
+const paused = (pr: number, limit: { name: string | null; resets: string | null } = { name: '5-hour', resets: '3:20am (UTC)' }, over: Partial<ChangeView> = {}): ChangeView =>
+  change(pr, { stage: 'build', status: 'limited', waitingSince: null, current: { kind: 'limited', since: iso(4 * MIN) }, limit, ...over });
+const unknown = (pr: number) => paused(pr, { name: null, resets: null });
+
+describe('what a paused change says', () => {
+  it('row, full words, badge and timer', () => {
+    const v = paused(1);
+    expect(shortStatus(v)).toBe('paused · usage limit');
+    expect(rowStatus(v)).toEqual({ text: 'paused · 5-hour usage limit · resets 3:20am (UTC)', tone: 'y' });
+    expect(badgeText(v)).toBe('PAUSED · USAGE LIMIT · resets 3:20am (UTC)');
+    expect(timerText(v, NOW)).toBe('4m00s ago');
+    expect(rowTimer(v, NOW)).toEqual({ agent: false, timer: '4m ago' });
+    expect(segments(v)).toContain('wait');
+    expect(segTones(v)).toContain('y');
+  });
+  it('says nothing about a name or a reset it does not know', () => {
+    const v = unknown(1);
+    expect(rowStatus(v).text).toBe('paused · usage limit');
+    expect(badgeText(v)).toBe('PAUSED · USAGE LIMIT');
+    expect(changeText(v, NOW).split('\n')[0]).toBe('#1 Change 1 — paused · usage limit');
+    for (const text of [rowStatus(v).text, badgeText(v), changeText(v, NOW)]) expect(text).not.toMatch(/null|undefined|resets/);
+  });
+  it('the text of one change names the limit and the reset', () => {
+    expect(changeText(paused(1), NOW).split('\n')[0]).toBe('#1 Change 1 — paused · 5-hour usage limit · resets 3:20am (UTC)');
+  });
+  it('the summary counts it apart from waiting and failed', () => {
+    const s = snapshot(health(), { open: [change(1), paused(2), change(3, { status: 'failed', stage: 'build' })] });
+    expect(overviewText(s, NOW).split('\n')[0]).toContain('3 open, 1 waiting on people, 1 paused at a usage limit, 1 failed.');
+    const none = snapshot(health(), { open: [change(1)] });
+    expect(overviewText(none, NOW).split('\n')[0]).toContain('1 open, 1 waiting on people, 0 failed.');
+  });
+  it('is no approval to give: not in the waiting list', () => {
+    expect(waitingFor([paused(1)], 'me', [], NOW)).toEqual([]);
+    expect(waitingText([], NOW)).toBe('Nothing is waiting on a person.');
+  });
+  it('is ordered with the waiting and failed changes, and counts as waiting on the board', () => {
+    const working = change(1, { status: 'agent', stage: 'build', current: { kind: 'agent-ci', since: iso(60 * MIN) } });
+    const mine = paused(2);
+    const other = paused(3, undefined, { issueAuthor: 'x', owner: 'x' });
+    expect(inFlightOrder([working, other, mine], 'me', [], NOW).map((x) => x.v.pr)).toEqual([2, 3, 1]);
+    expect(stateOf(mine)).toBe('waiting');
+    expect(filterChanges([working, mine], { ...NO_FILTERS, state: 'failed' })).toEqual([]);
+    expect(filterChanges([working, mine], NO_FILTERS).map((v) => v.pr)).toEqual([2, 1]);
+  });
+  it('gives a notice that it paused, not that it failed', () => {
+    const was = new Map([[1, change(1, { status: 'agent', stage: 'build', waitingSince: null })]]);
+    expect(toastsFrom(was, [paused(1)], [], () => true)).toEqual(['#1 paused at the usage limit']);
+    expect(toastsFrom(new Map([[1, paused(1)]]), [paused(1)], [], () => true)).toEqual([]);
+  });
+  it('a local run may start on it, and it then no longer shows the limit', () => {
+    const r = { v: 1 as const, change: 'issue-1', stage: 'build', startedAt: iso(2 * MIN), updatedAt: iso(MIN), pid: 1, state: 'running' as const, latestLine: null };
+    const out = withLocal(paused(1), r, NOW);
+    expect(out).toMatchObject({ status: 'agent', current: { kind: 'agent-local' } });
+    expect('limit' in out).toBe(false);
+  });
+});

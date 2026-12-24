@@ -17,7 +17,7 @@ const ROW_OF: Record<string, TimelineEntry['row']> = {
   'draft-spec': 'spec', 'await-spec-approval': 'spec', 'draft-plan': 'plan', 'await-plan-approval': 'plan', build: 'build',
   verify: 'verify', 'await-review': 'verify', 'await-deploy-approval': 'deploy', 'pending-deployment': 'deploy', deploy: 'deploy',
 };
-const KIND_OF: Record<ChangeView['status'], Current['kind']> = { agent: 'agent-ci', waiting: 'waiting', failed: 'failed', done: 'done' };
+const KIND_OF: Record<ChangeView['status'], Current['kind']> = { agent: 'agent-ci', waiting: 'waiting', failed: 'failed', limited: 'limited', done: 'done' };
 
 /** A change; its timeline and current state follow its stage and status unless given. */
 export const change = (pr: number, over: Partial<ChangeView> = {}): ChangeView => {

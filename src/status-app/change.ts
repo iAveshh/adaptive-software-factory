@@ -17,6 +17,7 @@ import {
   type RestReview,
   WORKFLOW_BOT,
 } from '../github/client.js';
+import type { UsageLimit } from '../harness/types.js';
 import { fingerprint, type Finding, type Severity } from '../review/findings.js';
 import type { ReviewLevel } from '../review/level.js';
 import { answeredIds, DECISIONS_RECORD, decisionEntry, parseIdMap, parseReviewRecord, REPLIES_RECORD, replyEntry, REVIEW_RECORD, type Decisions, type Replies, type ReviewRecord } from '../review/records.js';
@@ -38,6 +39,8 @@ export interface ChangeView {
   issueAuthor: string | null;
   stage: ViewStage;
   status: Status;
+  /** With status `limited`: the limit's name and reset time, each null when the comment does not give it. */
+  limit?: UsageLimit;
   waitingSince: string | null;
   tests: 'passed' | 'failed' | 'unknown';
   verdict: string;
@@ -228,6 +231,26 @@ export const newestMarked = (comments: RawComment[], marker: string, author?: st
     .sort((a, b) => Date.parse(a) - Date.parse(b))
     .pop() ?? null;
 
+/** The two sentences of limitComment (src/harness/usage-limit.ts) the app reads, each on its own line. */
+const LIMIT_NAME = /^Zforge paused at stage [a-z-]{1,40}: the Claude (?:licence|account) reached its ([A-Za-z0-9][A-Za-z0-9 -]{0,30}) limit\. The limit is what stopped it, not this change\.$/;
+const LIMIT_RESETS = /^The limit resets (?:at|on) ((?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2}, (?:\d{4}, )?)?\d{1,2}(?::\d{2})?(?:am|pm) \([A-Za-z0-9_+:/-]{1,40}\))\. After that, /;
+
+/**
+ * What the workflow's comment says about `run` pausing at a usage limit; null when it did not. Only the workflow bot's
+ * comment that starts with this run's marker counts, posted since the run started (a re-run keeps the id). Nothing of
+ * the comment but a name and a reset time of the expected shape is returned.
+ */
+export function usageLimitOf(comments: RawComment[], run: RawRun): UsageLimit | null {
+  const started = Date.parse(run.run_started_at ?? '');
+  const marker = `<!-- zforge:usage-limit ${run.id} -->`;
+  const body = comments.find((m) => m.user?.login === WORKFLOW_BOT && m.body?.startsWith(marker) && Date.parse(m.created_at) >= started)?.body;
+  if (body === undefined) return null;
+  const lines = body.split(/\r?\n/);
+  const name = LIMIT_NAME.exec(lines[1] ?? '')?.[1] ?? null;
+  // "usage limit" is what the comment says without a name.
+  return { name: name === 'usage' ? null : name, resets: LIMIT_RESETS.exec(lines[3] ?? '')?.[1] ?? null };
+}
+
 const VERDICT = /^(APPROVE|CONCERNS|BLOCK\w*|REJECT\w*)/i;
 
 function verdictOf(checkpoints: unknown): string {
@@ -323,6 +346,7 @@ export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSum
 
   let status: Status = WAITING_STAGES.has(stage) ? 'waiting' : stage === 'done' ? 'done' : 'agent';
   let waitingSince: string | null = null;
+  let limit: UsageLimit | null = null;
   // Runs a bot triggered (the empty runs GitHub creates for zforge's own pushes) say nothing about the change.
   const run = runs.data.workflow_runs?.find((r) => !isBotLogin(r.triggering_actor?.login ?? r.actor?.login ?? ''));
   const newestCommit = commits.length > 0 ? commits[commits.length - 1].at : null;
@@ -337,7 +361,8 @@ export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSum
     status = 'waiting';
     waitingSince = run.updated_at;
   } else if (run && run.status === 'completed' && run.conclusion === 'failure' && (newestCommit === null || Date.parse(run.updated_at) > Date.parse(newestCommit))) {
-    status = 'failed';
+    limit = usageLimitOf(comments, run);
+    status = limit === null ? 'failed' : 'limited';
   }
 
   // Only a change waiting on a person has a waiting time; a pending deployment keeps the run's.
@@ -380,6 +405,7 @@ export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSum
     issueAuthor,
     stage,
     status,
+    ...(limit === null ? {} : { limit }),
     waitingSince,
     tests: testsOf(testResult),
     verdict: verdictOf(checkpoints),

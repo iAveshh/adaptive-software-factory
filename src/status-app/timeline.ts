@@ -15,7 +15,8 @@ export type RawRun = {
 };
 export type RawComment = { id?: number; body?: string; created_at: string; user?: Login; html_url?: string };
 
-export type Status = 'agent' | 'waiting' | 'failed' | 'done';
+/** `limited`: the newest run paused at a Claude usage limit; a person starts it again after the reset. */
+export type Status = 'agent' | 'waiting' | 'limited' | 'failed' | 'done';
 export type ViewStage = Stage | 'pending-deployment';
 
 export const MARKERS: Partial<Record<Stage, string>> = {
@@ -46,7 +47,7 @@ export interface TimelineEntry {
 }
 export interface Current {
   /** `ai-review`: the AI reviewer runs in CI; `waiting-decision`: the review waits on a person's decision. */
-  kind: 'agent-ci' | 'agent-local' | 'ai-review' | 'waiting' | 'waiting-decision' | 'waiting-local' | 'failed' | 'done';
+  kind: 'agent-ci' | 'agent-local' | 'ai-review' | 'waiting' | 'waiting-decision' | 'waiting-local' | 'limited' | 'failed' | 'done';
   since: string | null;
 }
 
@@ -255,8 +256,8 @@ export function buildTimeline(i: {
   });
 
   let current: Current;
-  if (i.status === 'failed') {
-    current = { kind: 'failed', since: humans.find((r) => r.status === 'completed' && r.conclusion === 'failure')?.updated_at ?? null };
+  if (i.status === 'failed' || i.status === 'limited') {
+    current = { kind: i.status, since: humans.find((r) => r.status === 'completed' && r.conclusion === 'failure')?.updated_at ?? null };
   } else if (i.status === 'done') {
     current = { kind: 'done', since: null };
   } else if (i.status === 'waiting') {

@@ -1,6 +1,6 @@
 import { approvalsFromEvents, isBotLogin, labelEventsFromRest, REVOKE_MARKER, type RestLabelEvent, type RestReview, WORKFLOW_BOT } from '../github/client.js';
 import type { ChangeView, PullSummary, RawComment, RawCommit, RawRun } from './change.js';
-import { costOf, costRecordOf, evidence as evidenceFile, fromRepo, later, MARKERS, newestMarked, notFound, spendOf } from './change.js';
+import { costOf, costRecordOf, evidence as evidenceFile, fromRepo, later, MARKERS, newestMarked, notFound, spendOf, usageLimitOf } from './change.js';
 import type { CostRecord } from '../evidence/cost.js';
 import { dollarsOf, totalOf, type Spend } from '../evidence/spend.js';
 import type { ReadClient } from './github.js';
@@ -192,7 +192,8 @@ async function readOne(c: ReadClient, repo: string, pr: PullSummary, aiReview: b
     title: pr.title,
     url: pr.html_url,
     owner: issueData?.data?.user?.login ?? pr.user?.login ?? null,
-    failedRun: personRuns.some((r) => r.conclusion === 'failure'),
+    // A run that paused at a usage limit did not fail: the account stopped it, not the change.
+    failedRun: personRuns.some((r) => r.conclusion === 'failure' && usageLimitOf(comments, r) === null),
     stageMs,
     mergedAt: pr.merged_at,
     ticketAt: issueData?.data?.created_at ?? pr.created_at,

@@ -72,6 +72,14 @@ describe('status view', () => {
     expect(counts().slice(0, 3)).toEqual(['3 working', '2 waiting on people', '1 failed']);
   });
 
+  it('a change paused at a usage limit counts with waiting on people, not failed, and wears an amber badge', async () => {
+    const paused = change(17, { status: 'limited', stage: 'build', waitingSince: null, current: { kind: 'limited', since: iso(4 * MIN) }, limit: { name: null, resets: '3:20am (UTC)' } });
+    await start(inFlight([{ v: paused }]));
+    await click('[data-chips] .chip');
+    expect(q('.chip [data-status]')[0]?.textContent).toBe('paused · usage limit · resets 3:20am (UTC) · 4m00s ago');
+    expect(q('.chip')[0]?.dataset['tone']).toBe('y');
+  });
+
   it('the spend tile marks a total with a change that gave no full figure', async () => {
     await start(board({ ...health(), costPartial: 2 }));
     expect(q('[data-tile="spend"] [data-value]')[0]?.textContent).toBe('$0.94+');
