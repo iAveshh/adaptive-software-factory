@@ -1,7 +1,8 @@
 # The merge line: finished changes land one after another, tested together
 
-Status: draft. Asked by the owner on 2026-12-24 (card "Fix the two biggest gaps the team trial found": yes to both).
-Who does the last merge is an open owner choice (see "Owner choice").
+Asked by the owner on 2026-12-24 (card "Fix the two biggest gaps the team trial found": yes to both). The owner also
+chose on a card, the same day, that **zforge merges itself after a person comments `/zforge merge`**. Reviewed by an agent
+other than the author; its findings are worked in.
 
 ## Why
 
@@ -15,163 +16,158 @@ as one piece with everything that landed before it.
 
 ## Not in this design
 
-- Batches (testing several changes in one go). The line is one at a time; see "Speed".
-- Stacked pull requests, rebasing, a hosted service.
+- Batches (testing several changes in one go), stacked pull requests, rebasing.
 - One deploy at a time per environment (a separate finding of the trial).
-- Same-numbered migrations (T4) as a rule of their own. The combined tests and review see both files.
+- A rule of its own for migrations with the same number (T4). The combined tests and review see both files.
+- Conflicts outside the line: `/zforge update` still leaves them to a person.
 
 ## What people see
 
 1. A change is finished (`done`). The "ready" comment says: comment `/zforge merge`.
-2. zforge answers with the place in the line, for example "2 changes are before this one".
-3. At its turn zforge merges the default branch in, lets the builder solve text conflicts, and runs the tests, verify and
-   the AI review again on the result.
-4. All green and the default branch has not moved: the pull request is merged. The next change gets its turn.
-5. If zforge needs a person (a decision, a conflict it cannot solve, failing tests, a high-risk review), one comment says
-   what is needed. The change gives up its turn, so the others go on. When it is finished again it goes back to its old
-   place by itself.
+2. zforge answers with the place in the line.
+3. At its turn zforge merges the default branch in, the builder solves text conflicts, and tests, verify and AI review run
+   again on the result.
+4. All green and the default branch has not moved: zforge merges the pull request. The next change gets its turn.
+5. If zforge needs a person, one comment says what for. The change gives up its turn, so the others go on. When it is
+   finished again it goes back to its old place by itself.
 
-`/zforge merge off` takes a change out. Nothing changes for a person who never uses the command.
+`/zforge merge off` takes a change out. Nothing changes for a project that never uses the command. `mergeLine.enabled: false`
+in `zforge.yaml` turns it off: then only people merge.
 
 ## Decisions kept, and the one that changes
 
 | Decision (handoff, section 7) | Here |
 |---|---|
 | zforge never rebases | kept: the default branch is merged in |
-| No stacked pull requests | kept: a change only ever takes in the default branch, never another open change |
+| No stacked pull requests | kept: a change takes in the default branch, never another open change |
 | One queue per change | kept: a turn is an ordinary run in the change's own queue |
-| Deploys happen before merge | kept: only a `done` change can join. It is not deployed again after its turn, so the sandbox saw the change without its later neighbours. The comment before the merge says so |
-| People approve | kept: `/zforge merge` counts only from a person with write access, never a bot, never edited |
-| "A person merges" (`how-it-works.md`) | **changes** with `merge.by: zforge` |
-
-### Owner choice
-
-`merge.by: zforge`: zforge merges after the person's command. `merge.by: person`: the same line, but at the end zforge asks
-a person to press Merge and the line waits for it. Both are built; the owner's answer sets the default.
-
-Cost of `zforge`: GitHub starts no workflow for a push made with the job token (except dispatches), so a client's
-"deploy on push to main" does not start. `zforge check` warns when a workflow has a `push` trigger that can match the default branch and names
-`merge.by: person`. The branch rules always apply: a merge GitHub refuses is reported, never forced.
+| Deploys happen before merge | kept: only a `done` change can join. It is not deployed again after its turn, so the sandbox saw it without its later neighbours. The comment before the merge says so |
+| People approve | kept: the command counts only from a person with write access, never a bot, never edited |
+| A person merges | **changed by the owner**: a person asks, zforge merges |
 
 ## Approaches
 
-1. **zforge's own line, one at a time** (chosen). Works on every plan and repository type, and solves conflicts.
-2. **GitHub's merge queue.** Only for organization repositories (public, or private on Enterprise Cloud); the owner's are on a
-   personal account. It drops a conflicting pull request instead of solving it. A project that has it leaves the command unused.
-3. **GitHub's auto-merge plus a required status.** Merges in the person's name, so workflows on main start. It needs two
-   repository settings and a branch rule, and pull request events do not start workflows while a pull request
-   conflicts, which is the very case here.
-4. **A chain, as done by hand in the trial.** Fast, but a change then carries other open changes: a stacked pull request, and
-   a squash merge brings the conflicts back.
+1. **zforge's own line, one at a time** (chosen by the owner). Works on every plan and repository type, and solves conflicts.
+2. **The same line, but a person presses Merge** each time. Not chosen: the line waits for each click.
+3. **GitHub's merge queue.** Only for organization repositories (public, or private on Enterprise Cloud); it drops a
+   conflicting pull request instead of solving it. A project that has it sets `mergeLine.enabled: false`.
+4. **GitHub's auto-merge plus a required status.** Needs two repository settings and a branch rule, and pull request events
+   start no workflow while a pull request conflicts, which is the very case here.
+5. **A chain, as done by hand in the trial.** A change then carries other open changes, and squash brings the conflicts back.
 
 ## Parts
 
 ### 1. The command
 
-`parseCommand` gets the kind `merge` (`/zforge merge`, `/zforge merge off`; any other text after it is an unknown command).
+`parseCommand` gets the kinds `merge` (`/zforge merge`) and `merge-off` (`/zforge merge off`). Another word after `merge` is an
+unknown command. Neither ever starts an agent by itself: a run that such a comment started acts only at stage `done`, and
+otherwise ends with one comment ("not finished yet, stage ...; comment it again when zforge says it is ready"). So the
+person could always see the finished code.
 
-- At `done` the request is recorded. At any other stage it is refused once: "not finished yet (stage ...), comment it again when
-  zforge says it is ready". So the person has always been able to see the finished code.
-- `off` is answered at every stage, also when no turn is running.
-- A change without a CI agent (`zforge:local`, `agents: []`) can only be merged when it already has the default branch;
-  otherwise zforge says to run `zforge run` first, because nobody in CI could verify it.
+### 2. When a request counts
 
-### 2. The request and what it covers
+Nothing is recorded on the branch. The trusted CLI decides from GitHub each time it matters (`requestOf`). A request counts when:
 
-A trusted commit records it, as other handled commands: `Zforge-Merge: <comment id> <CODE SIG> <queued|turn>`.
+- the newest `/zforge merge` or `/zforge merge off` of a person with write access is a `merge`, unedited;
+- no such person wrote `/zforge fix` or `/zforge revise` after it;
+- every push to `refs/heads/zforge/<id>` after it was made by the workflow's own bot, read from GitHub's list of repository
+  activity (`GET /repos/{o}/{r}/activity?ref=...`; it names who pushed, which a commit cannot forge). A person's push that
+  changed no file does not matter. Unreadable: the request does not count, and the comment says why.
 
-**A request is valid only while** the newest such line on the change's own commits carries the CODE SIG of the tip, and the
-comment, read again from the API by its id, is still there, unedited, by a person who still has write access, and no later
-`/zforge merge off` or `/zforge merge` of such a person exists.
+So it never covers code a person pushed later. **Code zforge itself adds during a turn** is limited by a second rule, checked right
+before the merge (`turnScope`): zforge computes again what merging the default branch into the branch as it was at the request gives
+(`git merge-tree`). The final tip may differ from that result only in the files that conflicted, and in this change's
+`zforge-evidence/` folder. If the builder changed anything else (a fix after the review or the client's checks, a clash of two
+changes), the change is not merged: one comment lists those files and asks a person to look and comment `/zforge merge` again.
 
-Only trusted commits write the line, and they carry it to new code only from a valid state: the update merge of a turn, and the
-persist after an agent run of that turn when nobody else pushed meanwhile. A person's push breaks the chain, the request ends, and
-one comment says to comment `/zforge merge` again. So a request never covers code that somebody pushed later.
+Approvals: spec and plan approvals stay, as for `/zforge update`. The high-risk review is bound to the code (existing rule),
+so it is asked for again. The comment before the merge names what was merged in, the files with solved conflicts and the
+last deployed commit.
 
-What a turn itself changes is not silent either:
+### 3. The line's state
 
-- spec and plan approvals stay, as for `/zforge update`;
-- the AI review runs again on the new code, and its decisions stop the turn;
-- high tier: the named reviewer's approval is bound to the code (existing rule), so it is asked for again;
-- the comment before the merge lists what was merged in, the files whose conflicts the builder solved, and the last deployed commit.
+One Git reference, `refs/zforge/line`, points to a commit whose one file `line.json` holds:
 
-### 3. Who has the turn
+```json
+{ "turn": { "change": "issue-12", "request": 123, "since": "...", "token": "<random>" } , "entries": { "issue-12": { "request": 123, "state": "queued" } } }
+```
 
-One Git reference on the repository, `refs/zforge/line`, points to a commit whose message holds JSON
-`{ change, request, since }`. It is written with a lease, so two jobs cannot both give a turn. No reference: nobody has it.
+`state` is `queued` or `held` (needs a person). Only the trusted job `line` writes it, with a lease. **It is a schedule, never
+a permission:** the agent's job token could write it, and the most that gives is a wasted or a late turn. Everything that
+allows a merge is read again from GitHub and Git. A file that cannot be parsed counts as empty, with a warning.
 
-A new trusted job `line` is the only writer. It checks out no code of a change and holds no agent credential.
-Permissions: `contents`, `pull-requests`, `issues`, `actions`: write. Concurrency group `zforge-line`, `queue: max`.
+### 4. The job `line`
 
-It runs after a `run` job that reports a line state, and when a pull request is closed as merged (`pull_request: closed`).
-Steps (`zforge line step`):
+Needs `gate`, `run`, `deploy` and `restart`, with `always()`. Concurrency group `zforge-line`, `queue: max`, no agent credential, nothing of
+a change is checked out or run. Permissions `contents`, `pull-requests`, `issues`, `actions`: write. It runs when
 
-1. This run's change has the turn and its run ended: **ready** goes to step 2; an AI review that the restart job continues keeps the turn;
-   anything else (stopped, failed, cancelled) releases it, with the comment of point 5 above.
-2. **Merge**: only if the pull request is open, its head is the commit the run reported, the default branch is still the commit the
-   run tested with, and the request is valid. `PUT pulls/<n>/merge` with `sha`. Default branch moved: the change keeps the turn
-   and goes round again. GitHub refuses: comment with GitHub's reason, release.
-   After the merge the job checks that the merge sits directly on the tested commit. If a person merged something in the same
-   second, it says so on the pull request (GitHub offers no lease on the base).
-3. **Next**: nobody has the turn: the open changes with a valid `queued` request, oldest request comment first. The first one gets the
-   reference, then a `workflow_dispatch` with its change id and `turn: 1`. A dispatch that fails releases the reference.
-4. A turn older than 6 hours (longer than any chain of runs should take) counts as lost: it is released, with a comment.
+- the event is a closed pull request of this repository (merged or not), or
+- the run was started for a turn (dispatch input `turn`), whatever its result, or
+- the run ended at `done` or was started by a merge command (output `line`).
 
-`turn: 1` alone gives nothing: the run acts on it only when the reference names its change and the request is valid.
+`zforge line step` does, in this order:
 
-### 4. The turn in the run job
+1. **Take in this run.** At `done` with a request that counts: the entry is `queued`. `merge off`, a closed pull request or a request
+   that no longer counts: the entry goes (with a comment when a person has to know).
+2. **End of a turn.** Only the run that carries the turn's `token` ends the turn, so a `/dismiss` or `/decide` run in between never does.
+   If the restart job started the next run of an AI review, the turn goes on (that run gets the same `turn` input). Not ended at `done`,
+   or failed or cancelled: the entry is `held`, the turn is free, one comment says that the others go on.
+   `held` ends when a later run of the change reaches `done`, or with a new `/zforge merge`.
+3. **Merge** this run's change when it ended at `done`, the request counts, nobody else has the turn, the reported tip contains the default
+   branch's present tip, the pull request's head is that tip, and `turnScope` holds. `PUT pulls/<n>/merge` with `sha`. Method: the first
+   the repository allows of merge commit, squash, rebase (each is safe, since no change holds another open one).
+   Refused by GitHub: `held`, with GitHub's reason. The default branch moved meanwhile: stays `queued`.
+   Then it reads the merge back. If somebody merged something else in the same second, it says so on the pull request.
+4. **Next turn**, when nobody has one: the `queued` entry with the oldest request that still counts. Written to the
+   reference first, then `workflow_dispatch` with `change` and `turn`. A failed dispatch frees the turn.
+5. **A lost turn:** one older than 6 hours, or whose pull request is closed, is freed at each step. The weekly `health` job runs the step too.
 
-- `branch_update` runs once although the change was verified (today it never does after verification), when a turn is active and the branch
-  is behind. Its merge commit carries the `Zforge-Merge` line with `turn`.
-- Behind by nothing: the change is ready at once.
-- Then the ordinary stages: `resolve` (below), `verify`, `ai-review`, `ci`, `await-review`, `done`.
-- `done` with a valid request: branch has the default branch tip: output `line=ready` with the tip and that commit; else the line is written as
-  `queued` and output `line=queued`.
-- Every other end of the job: output `line=stopped`.
-- The prompts of verify and AI review name the changes merged in since the last verification and point to their specs in
-  `zforge-evidence/`, and ask to look for clashes: same names or numbers, rules that contradict, layout that no longer fits.
+A project's `workflow_dispatch` input exists today only with the AI reviewer or Jira; the line needs it too. A run with `turn` is not counted
+as a restart of an AI review.
 
-### 5. Conflicts
+### 5. The turn in the run job
 
-Used by every update merge in a change with a CI agent, not only by the line. `branchUpdate.resolveConflicts: false` turns it off.
+The loop is unchanged but for this. With `turn` set and the request counting (`zforge line wanted`), `branch_update` runs once although the change is verified:
 
-- `measure` also reads the conflict kinds from `git merge-tree`. Only `contents` and `add/add` conflicts in text files, at most 20
-  files, none protected and none under `.github/workflows/` or `zforge-evidence/`, go to the builder. Anything else goes to a person as today.
-- The trusted CLI commits the merge with the conflict markers in those files: parents tip and default branch,
-  `Zforge-Verified-Code: none`, `Zforge-Conflicts: <n>`.
-- New stage `resolve`, while a file of that list still has the markers on the tip. It runs the build skill with
-  `zforge-work/conflicts.md` (untrusted header): the files, and the specs of both sides. The job: keep what both changes do; when they contradict
-  each other, change nothing and say so.
-- The agent gets no new right: it edits files and pushes its branch as in a build.
-- After the run the trusted shell looks for markers again. Still there: the branch goes back to the tip before the merge (only zforge's own
-  commits are dropped, with a lease, after a check that nobody else pushed), and the present conflict comment asks a person.
-  The merge is never "undone" by a new commit: Git would then take the default branch as merged in, and lose its changes.
-- A run that dies in between leaves the markers; the next run finds the stage `resolve` again. `verify`, `deploy` and the line cannot pass it.
+- clean: the ordinary update merge;
+- text conflicts: stage `resolve`, below;
+- other conflicts, protected paths, workflow files: today's comments; the turn ends.
 
-### 6. Settings
+Then the ordinary stages up to `done`. The prompts of verify and AI review name the changes merged in, point to their specs under
+`zforge-evidence/`, and ask to look for clashes: same names or numbers, rules that contradict, a layout that no longer fits.
+`turn` without a CI agent, or on a `zforge:local` change: a clean, current change is merged, otherwise zforge asks for `zforge run`.
 
-| Setting | Default | |
-|---|---|---|
-| `merge.by` | owner's choice | `zforge` or `person` |
-| `merge.method` | `auto` | `auto`: the first the repository allows of merge commit, squash, rebase; or one of them |
-| `branchUpdate.resolveConflicts` | `true` | the builder solves text conflicts |
+### 6. Conflicts
 
-With one change at a time each method is safe: a change never holds another open change's commits.
+- `measure` also reads the kinds from `git merge-tree`. Only `contents` and `add/add` conflicts of text files go to the builder: at most 20 files,
+  none protected, none under `.github/workflows/` or `zforge-evidence/`. Anything else goes to a person.
+- The trusted CLI commits the merge **with its conflict markers** (parents: tip and default branch). It is **not pushed**: only the runner's
+  checkout moves to it. The builder gets `zforge-work/conflicts.md` (untrusted header) with the files and the specs of both sides,
+  and the task: keep what both changes do; when they contradict each other, change nothing and say so. It commits and pushes as in a build.
+- Afterwards trusted code checks the pushed tip: it contains both parents, no conflict block that the merge wrote is left (compared with the
+  exact marker lines, so a document that shows markers is no problem), and only the conflicting files differ from the merge.
+- Any check fails: when something was pushed, the branch is put back to the tip before the run with the existing rewind (lease, and never over a
+  person's push). The conflict comment asks a person and the turn ends. A run that dies has pushed nothing or an unfinished
+  merge; the next run's check puts it back the same way.
+- The agent gets no new right.
 
 ## Limits, said openly
 
-- **Speed.** One turn is a verify and a review, often 10 to 25 minutes (estimate). 17 changes take hours, but nobody has to be there.
-- **Required checks.** Pushes with the job token start no client CI. A repository that requires its own checks needs a person's push, or a zforge
-  App token, before the merge (`set-up-by-hand.md`, point 5). The turn then stops and says so.
-- **Required reviews with "dismiss stale approvals".** The update dismisses them, so a person approves again.
-- **High risk in a busy repository.** If others land between the turn and the reviewer's approval, the change goes round again.
-- Two people who press Merge by hand outside the line are not stopped; the line takes their merge in.
+- **Speed.** One turn is a verify and a review, about 10 to 25 minutes (an estimate). 17 changes take hours, but nobody has to be there.
+- **Workflows on the default branch.** GitHub starts none for a push made with the job token. A deploy "on push to main" does not start by itself.
+  `zforge check` warns when a workflow has a `push` trigger. The combined code is then deployed only when somebody starts that.
+- **The client's own checks.** Pushes with the job token start none. With `ci.enabled` or required checks the turn stops and a person starts them, for
+  example with an empty commit. Starting them from the line is a follow-up.
+- **"Dismiss stale approvals"** in the branch rules: the update dismisses them, so a person approves again.
+- **High risk.** The turn does not wait for the reviewer. If others land before the approval, the change goes round again.
+- **Changed workflow files on main** (T5): the job token cannot push them. A person presses "Update branch", then comments `/zforge merge` again.
+- **The last second.** GitHub's merge call takes no lease on the default branch. A person's merge in the same second is noticed after, not before.
 
 ## Proof
 
-- Unit: parser, request validity (each way it ends), order, merge preconditions, conflict kinds.
-- Workflow-exec tests with real Git and a fake GitHub: two changes on one line of one file both land, and the second was tested with the first; a
-  clean merge that fails the tests does not land; a push during the turn ends the request; a high-tier change asks again; a dead run frees
-  the line; an unsolved conflict puts the branch back; `off` during a turn; the default branch moves before the merge.
-- Real GitHub (new page `acceptance/merge-line.md`): the rows above on a trial repository, on the owner's licence, after the release that holds it.
-  To confirm there: a job token may write `refs/zforge/line`; its merge closes the ticket.
+- Unit: parser, each way a request ends, `turnScope`, order, lost turns, conflict kinds, marker check.
+- Pipeline tests with real Git and a fake GitHub: two changes on one line both land, and the second was tested with the first; a clean merge that
+  fails the tests does not land; a person's push ends the request; a fix outside the conflict files asks again; an unsolved conflict leaves the branch
+  as it was; a run in between does not end a turn; a failed turn run frees the line; `off` during a turn; the default branch moves before the merge.
+- Real GitHub (`acceptance/merge-line.md`): the same rows on a trial repository, on the owner's licence, after the release that holds it. To confirm
+  there: a job token may write `refs/zforge/line` and read the activity list, and its merge closes the ticket.
