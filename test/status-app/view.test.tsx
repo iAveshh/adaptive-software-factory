@@ -164,7 +164,7 @@ describe('status view', () => {
     expect(q('[data-tok="17"]')[0]?.dataset['tone']).toBe('r');
     expect(q('[data-tok="18"]')[0]?.dataset['tone']).toBe('b');
     expect(q('[data-tok="15"]')[0]?.dataset['tone']).toBe('y');
-    expect(q('[data-lane-legend]')[0]?.textContent).toBe('teal = agent working · orange = waiting on a person · red = failed');
+    expect(q('[data-lane-legend]')[0]?.textContent).toBe('● waiting on a person · ○ agent working · ✕ failed');
   });
 
   it('a column head lists the changes at that stage, and a second click clears it', async () => {
@@ -1120,7 +1120,7 @@ describe('the overview list', () => {
     expect(det.querySelector('[data-tests]')?.textContent).toBe('passed');
     expect(det.querySelector('[data-review]')?.textContent).toBe('no blockers');
     expect([...det.querySelectorAll('[data-agent-row]')].map((r) => r.getAttribute('data-agent-row'))).toEqual(['Spec', 'Plan', 'Total']);
-    expect(det.querySelector('[data-agent-row="Plan"]')?.textContent).toBe('Plan1 run100.0k$0.22');
+    expect([...det.querySelector('[data-agent-row="Plan"]')!.children].map((c) => c.textContent)).toEqual(['Plan1 run · 100.0k tokens', '', '1 run', '100.0k', '0', '0', '$0.22']);
     for (const a of ['pr', 'diff', 'evidence']) await click(`li[data-pr="15"] [data-action="${a}"]`);
     expect(bridge.openLink.mock.calls.map((c) => c[0])).toEqual([
       `https://github.com/${REPO}/pull/15`, `https://github.com/${REPO}/pull/15/files`, `https://github.com/${REPO}/tree/zforge/issue-15/zforge-evidence/issue-15`,
@@ -1432,3 +1432,31 @@ describe('what the card does not know, and where the focus goes', () => {
     expect(focused()).toBe('search');
   });
 });
+
+describe('agents in columns and marks on the lane', () => {
+  const cells = (row: string) => [...q(row)[0]!.children].map((c) => c.textContent);
+
+  it('spend by agent has a header and a column each for new input, cached and output, and a line for a narrow chat', async () => {
+    const spend = spent({ stage: 'build', model: null, costUsd: 0.5, billing: 'api', tokens: { input: 1000, cacheWrite: 2000, cacheRead: 40_000, output: 500 } }, run('build', 1, 0)).spend;
+    await start(board(health({ spend })));
+    expect(cells('[data-agents-14] [data-agents-head]')).toEqual(['Agent', '', 'Runs', 'New input', 'Cached', 'Output', 'At API prices']);
+    expect(cells('[data-agents-14] [data-agent-row="Build"]')).toEqual(['Build2 runs · 43.5k+ tokens', '', '2 runs', '3.0k+', '40.0k+', '500+', '$1.50']);
+  });
+
+  it('spend by agent with no tokens recorded says so', async () => {
+    await start(board(health({ spend: spent(run('build', 1.5, 0)).spend })));
+    expect(cells('[data-agents-14] [data-agent-row="Build"]')).toEqual(['Build1 run · tokens not recorded', '', '1 run', '—', '—', '—', '$1.50']);
+  });
+
+  it('each lane chip has a mark for its state and says it in words; the legend shows the marks', async () => {
+    const reviewing = aiChange(34, { stage: 'ai-review', status: 'agent', waitingSince: null, current: { kind: 'ai-review', since: iso(MIN) } });
+    await start(board(health(), { open: [...snapshot().open, aiChange(33), reviewing] }));
+    const mark = (pr: number) => q(`[data-tok="${pr}"] [aria-hidden="true"]`)[0]?.textContent;
+    expect([15, 33, 18, 34, 17].map(mark)).toEqual(['●', '◆', '○', '↻', '✕']);
+    expect(q('[data-tok="15"]')[0]?.textContent).toBe('●#15');
+    expect(q('[data-tok="15"]')[0]?.getAttribute('aria-label')).toBe('#15 Change 15, waiting on plan approval');
+    expect(q('[data-tok="17"]')[0]?.getAttribute('aria-label')).toBe('#17 Change 17, build failed');
+    expect(q('[data-lane-legend]')[0]?.textContent).toBe('● waiting on a person · ◆ waiting on a decision · ○ agent working · ↻ AI review · ✕ failed');
+  });
+});
+

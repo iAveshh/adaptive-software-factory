@@ -63,13 +63,13 @@ The full board has a header (the repository, "last 14 days" and a theme switch) 
 1. Counts: waiting on people, waiting on a decision, agents working, in AI review, and failed. The decision and AI review counts show only with `aiReview` on. Press one to list only those changes, and press it again to list all.
 2. One call-out for each decision that waits: the question, the change, who is asked, how long it has waited, and "Reply on GitHub". A decision is answered with `/decide`. More than three: the rest are behind "Show all".
 3. The figures for the last 14 days, against the 14 days before (below). The spend figure opens the Spend tab.
-4. Where everything is right now: a column for each stage with its changes. Press a column's head to list only that stage. Press a change to open it in the list; a filter that would hide it is cleared.
+4. Where everything is right now: a column for each stage with its changes. Each change has a mark for its state besides its colour: ● waiting on a person, ◆ waiting on a decision, ○ agent working, ↻ AI review, ✕ failed. Press a column's head to list only that stage. Press a change to open it in the list; a filter that would hide it is cleared.
 5. In flight: the open `zforge/*` changes, their number and what they have used so far. You can search the title, number or id, pick a person, and sort: needs people first (the usual order), highest spend, longest in this state, or newest. When nothing matches, "Clear filters" brings the list back. A row shows the title, owner, state and time, AI review counts, a stage bar, and the dollars and tokens. Open a row for the stage timeline, tests and review verdict, spend by agent, the buttons Open PR, Diff, Evidence (and the Jira ticket), and the AI review panel.
-6. Spend by agent for the changes merged in the last 14 days. "By pull request" opens the Spend tab.
+6. Spend by agent for the changes merged in the last 14 days: a bar, runs, new input, cached input, output and dollars. In a narrow chat the runs and all tokens as one figure go under the agent's name. Every table of agents on the board and the chips looks like this. "By pull request" opens the Spend tab.
 7. The median wait at each approval, and the extra agent runs.
 8. The changes merged in the last 7 days, with their ticket-to-merge time and, once the merged changes have arrived, their dollars.
 
-**Spend** shows open changes, merged ones, or both, for those merged in the last 7, 14 or 28 days (open changes always count). It gives the total, tokens, the number of changes, the average for each, and who was billed. Below are one bar for each agent and then the changes, highest first. Press an agent to see what it cost on each change. Open a change for its agents and an Open PR button. A change without a figure is listed last as "not reported" or "unknown".
+**Spend** shows open changes, merged ones, or both, for those merged in the last 7, 14 or 28 days (open changes always count). It gives the total, tokens, the number of changes, the average for each, and who was billed. Below are one line for each agent, as on the Overview, and then the changes, highest first. Press an agent to see what it cost on each change. Open a change for its agents and an Open PR button. A change without a figure is listed last as "not reported" or "unknown".
 
 About the figures:
 
@@ -78,7 +78,7 @@ About the figures:
 - The median wait at each approval (spec, plan, review, deploy), with how many merged changes it covers. These are the same waits the waiting share adds up. For the spec and the plan, the wait runs from the latest draft (or the latest revocation of approvals) to the approval after it. For the review and the deploy, it runs from zforge's request comment to the approval after it, and a change that waited there more than once counts once, with the sum. An approval with no data is left out, never shown as zero.
 - The extra agent runs the merged changes needed, with how many changes were counted. An extra run is a stage run again after its first run, or any fix run (`ai-fix`, for the AI review or for `/zforge fix`). They are counted from the evidence commits on the pull request. zforge's own records (ticket, baseline, decisions, updates, the deploy step) and CI's check of a local run are not extra runs.
 
-Every dollar figure is Claude Code's estimate at API prices. On a Claude licence it is not a bill. An unknown figure is never shown as zero: a total with a missing part ends in `+`, and its words say "at least". A run made before the spend counter has dollars but no tokens ("tokens not recorded").
+Every dollar figure is Claude Code's estimate at API prices. On a Claude licence it is not a bill. An unknown figure is never shown as zero (a change that cost 0 with no run recorded reads "not reported"): a total with a missing part ends in `+`, and its words say "at least". A run made before the spend counter has dollars but no tokens ("tokens not recorded").
 
 The one-change screen has the change's card, its stage timeline and a table of tokens and dollars for each agent. The plain-text answer of `zforge_overview` also lists the five merged changes of the last 14 days with the highest spend.
 
@@ -90,7 +90,7 @@ Three tools give the model its answers and show a card:
 - `zforge_in_flight`: chips for the changes in flight. Yours come first. A chip shows its dollars and tokens and opens to the same detail as a row.
 - `zforge_waiting`: chips for the changes waiting for a human.
 
-`zforge_change` shows one change's card and its stage timeline. A fifth tool, `zforge_poll`, is for the card only. It refreshes the view and carries the agent lines, the AI review text and the merged changes with their spend. The model does not use it.
+`zforge_change` shows one change's card and its stage timeline. A fifth tool, `zforge_poll`, is for the card only. It refreshes the view and carries the agent lines, the AI review text and the merged changes with their spend. The tool that opened the card gives it no review text, so the card asks for all of it on its first poll, which comes at once when the AI reviewer is on. The model does not use this tool.
 
 On the board, a running change has a stage bar that grows and a live timer. Toasts (one at a time, 2.5 s) report a stage finishing, a change waiting on you, a failure, or a pull request merged or closed without merging. The chips re-sort as changes move: yours and waiting first. What you pick on the board (tab, filters, search, open row) stays when new data arrives. A review counts as yours when you are one of the repository's reviewers, and stops counting once it leaves review. Click a chip or row to open its stage timeline.
 
@@ -124,7 +124,7 @@ If the host cannot show the card, the tools return plain text with the same fact
 - The median ticket-to-merge time and the waiting share need 3 merged changes in the last 14 days; the merged count and cost always show. The wait at each approval and the extra agent runs need the same 3 merged changes. One approval's median can cover fewer changes, so the number is always shown.
 - The extra agent runs are a lower bound ("at least"): a run that failed or was undone before it left an evidence commit is not seen. A change with no evidence commits, or with 250 or more commits (GitHub lists no more than 250), is not counted.
 - With `deploy.approval: environment`, waits for changes that were closed are not counted.
-- A closed change that GitHub refuses (403), no longer has (404) or answers with malformed data is left out of the figures. The overview says how many ("N closed changes could not be read"). A rate limit (GitHub's secondary rate limit too) or a network failure still pauses the updates.
+- A closed change that GitHub refuses (403), no longer has (404) or answers with malformed data is left out of the figures. The card says how many under the figures and in the Spend tab ("N closed changes could not be read and are not counted."), and the plain-text answer of `zforge_overview` says it too. A rate limit (GitHub's secondary rate limit too) or a network failure still pauses the updates.
 - The view never contacts the network. Only the server talks to GitHub, with read requests.
 - Buttons open GitHub in your browser. They change nothing.
 

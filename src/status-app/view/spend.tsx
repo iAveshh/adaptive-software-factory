@@ -1,4 +1,5 @@
 /** Spend on the card: a change's dollars and tokens, the bars by agent, and the Spend tab. */
+import { Fragment } from 'preact';
 import { useLayoutEffect } from 'preact/hooks';
 import { cell, costText, dollars, shortCount, sumSpends, tokensOf, type Spend, type SpendRow } from '../../evidence/spend.js';
 import { changesText } from '../text.js';
@@ -53,23 +54,49 @@ export function Bar(p: { share: number }) {
 const runsOf = (r: SpendRow): string =>
   r.runs === null ? '—' : `${r.runs} run${r.runs === 1 ? '' : 's'}${r.failed > 0 ? `, ${r.failed} failed` : ''}`;
 
-/** One line per agent and a total; with `onPick` each agent is a button. */
+/** The columns of the agent lines; the second is the bar. */
+const AGENT_HEADS = ['Agent', '', 'Runs', 'New input', 'Cached', 'Output', 'At API prices'];
+
+/**
+ * One line per agent and a total, under a header; with `onPick` each agent is a button. In a narrow chat the columns
+ * between the bar and the dollars give way to a second line under the name.
+ */
 export function AgentBars(p: { spend: Spend; picked?: string | null; onPick?(agent: string): void }) {
   const max = Math.max(0, ...p.spend.rows.map((r) => r.costUsd.sum));
   const cells = (r: SpendRow, total: boolean) => {
-    const t = tokensOf(r);
+    const runs = total && !r.runs ? '' : runsOf(r);
     return (
       <>
-        <span class="ag-n">{r.agent}</span>
+        <span class="ag-n">
+          {r.agent}
+          <small class="ag-sub num">{r.runs === null || runs === '' ? tokensText(r) : `${runs} · ${tokensText(r)}`}</small>
+        </span>
         {total ? <span /> : <Bar share={max > 0 ? r.costUsd.sum / max : 0} />}
-        <span class="num ag-x">{total && !r.runs ? '' : runsOf(r)}</span>
-        <span class="num ag-x tone-mut">{t.none ? 'not recorded' : cell(t, shortCount)}</span>
+        {/* Where the column is too narrow, "2 failed" goes to its own line whole. */}
+        <span class="num ag-x">
+          {runs.split(', ').map((part, i) => (
+            <Fragment key={part}>
+              {i === 0 ? null : ', '}
+              <span class="nw">{part}</span>
+            </Fragment>
+          ))}
+        </span>
+        {[r.newInput, r.cached, r.output].map((f, i) => (
+          <span key={i} class="num ag-x tone-mut">
+            {cell(f, shortCount)}
+          </span>
+        ))}
         <b class="num">{usdText(r, p.spend.reported)}</b>
       </>
     );
   };
   return (
     <div class="agents" data-agents="">
+      <div class="ag ag-head" data-agents-head="">
+        {AGENT_HEADS.map((h) => (
+          <span key={h}>{h}</span>
+        ))}
+      </div>
       {p.spend.rows.map((r) =>
         p.onPick ? (
           <button key={r.agent} type="button" class="ag" data-agent={r.agent} aria-pressed={p.picked === r.agent} onClick={() => p.onPick!(r.agent)}>

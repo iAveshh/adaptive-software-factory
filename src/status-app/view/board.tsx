@@ -1,3 +1,4 @@
+import { Fragment } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { cell, costText, dollars, sumSpends, type Spend } from '../../evidence/spend.js';
 import type { ChangeView, ReviewText } from '../change.js';
@@ -8,7 +9,7 @@ import { countUp, stopCount } from './motion.js';
 import { filterChanges, NO_FILTERS, revealing, spendItems, stateOf, type Filters, type Sort, type StateFilter } from './controls.js';
 import { ChangeDetail, DecisionStrip, Empty, FlipList } from './screens.js';
 import { AgentBars, LeftOut, Money, moneyOf, SpendTab, type SpendView } from './spend.js';
-import { aiApproved, currentRow, rowStatus, SevBadges, StageBar, StatusIcon, stagesOf, timerText } from './timeline.js';
+import { aiApproved, currentRow, rowStatus, SevBadges, StageBar, StatusIcon, stagesOf, timerText, type Tone } from './timeline.js';
 
 export { barFill, rowStatus } from './timeline.js';
 
@@ -182,8 +183,12 @@ function Waits(p: { h: Health }) {
   );
 }
 
-const LEGEND_AI = 'teal = agent working or AI review · orange = waiting on a person or a decision · red = failed';
-const LEGEND = 'teal = agent working · orange = waiting on a person · red = failed';
+/** A chip's mark for its state, so the state does not rest on colour. */
+const MARKS: Record<Tone, string> = { y: '●', o: '◆', b: '○', p: '↻', r: '✕', g: '✓', m: '·' };
+const LEGEND: readonly (readonly [Tone, string])[] = [['y', 'waiting on a person'], ['b', 'agent working'], ['r', 'failed']];
+const LEGEND_AI: readonly (readonly [Tone, string])[] = [
+  ['y', 'waiting on a person'], ['o', 'waiting on a decision'], ['b', 'agent working'], ['p', 'AI review'], ['r', 'failed'],
+];
 
 /** One column per stage with each open change as a chip where it sits now; a head filters the list, a chip opens. */
 function Lane(p: { list: readonly ChangeView[]; stage: Row | null; onStage(stage: Row): void; onPick(v: ChangeView): void }) {
@@ -201,19 +206,30 @@ function Lane(p: { list: readonly ChangeView[]; stage: Row | null; onStage(stage
                 <b class="num">{here.length > 0 ? here.length : ''}</b>
               </button>
               <div class="toks">
-                {here.map((v) => (
-                  <button key={v.pr} type="button" class="tok num" data-tok={String(v.pr)} data-tone={rowStatus(v).tone} title={`#${v.pr} ${v.title} · ${rowStatus(v).text}`}
-                    onClick={() => p.onPick(v)}>
-                    #{v.pr}
-                  </button>
-                ))}
+                {here.map((v) => {
+                  const st = rowStatus(v);
+                  return (
+                    <button key={v.pr} type="button" class="tok num" data-tok={String(v.pr)} data-tone={st.tone} title={`#${v.pr} ${v.title} · ${st.text}`}
+                      aria-label={`#${v.pr} ${v.title}, ${st.text}`} onClick={() => p.onPick(v)}>
+                      <i aria-hidden="true">{MARKS[st.tone]}</i>
+                      #{v.pr}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           );
         })}
       </div>
-      <p class="note" data-lane-legend="">
-        {rows.length === 6 ? LEGEND_AI : LEGEND}
+      <p class="note legend" data-lane-legend="">
+        {(rows.length === 6 ? LEGEND_AI : LEGEND).map(([tone, words], i) => (
+          <Fragment key={tone}>
+            {i === 0 ? null : ' · '}
+            <span data-tone={tone}>
+              <i aria-hidden="true">{MARKS[tone]}</i> {words}
+            </span>
+          </Fragment>
+        ))}
       </p>
     </div>
   );

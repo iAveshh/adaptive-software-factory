@@ -673,6 +673,11 @@ code { font-family: var(--mono); }
 }
 
 .tok:hover { border-color: var(--tone); }
+.tok i,
+.legend i { font-style: normal; }
+.tok i { margin-right: 2px; font-size: 9px; }
+.legend span { white-space: nowrap; }
+.legend i { color: var(--tone-fg); }
 /* A failure also has a dashed edge, so it does not rest on colour. */
 .tok[data-tone="r"] { border-style: dashed; }
 
@@ -699,8 +704,9 @@ code { font-family: var(--mono); }
 
 .ag {
   display: grid;
-  grid-template-columns: 112px minmax(0, 1fr) 100px 80px 64px;
-  gap: var(--s1) 10px;
+  /* Agent, bar, runs, new input, cached, output, dollars. */
+  grid-template-columns: 96px minmax(0, 1fr) 62px 58px 56px 54px 68px;
+  gap: var(--s1) 6px;
   align-items: center;
   width: 100%;
   padding: var(--s1);
@@ -720,7 +726,18 @@ button.ag:focus-visible { outline-offset: -2px; }
 }
 
 .ag-x { font-size: 12px; }
+.nw { white-space: nowrap; }
 .ag b { font-weight: 600; }
+.ag-n { min-width: 0; }
+.ag-sub { display: none; }
+
+.ag-head {
+  align-items: end;
+  padding-block: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 14px;
+}
 
 .ag.tot {
   font-weight: 600;
@@ -1256,12 +1273,13 @@ button.kpi .kpi-n::after { color: var(--run-fg); content: " →"; }
 
 .reply {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--s2);
 }
 
 .reply .btn,
-.attn .btn { padding: 0 9px; font-size: 11.5px; }
+.attn .btn { padding: 0 9px; font-size: 11.5px; white-space: nowrap; }
 
 .btn.pri {
   color: var(--wait-fg);
@@ -1311,6 +1329,13 @@ button.kpi .kpi-n::after { color: var(--run-fg); content: " →"; }
 .attn-t { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .attn-m { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 
+/* ---- Wide chats ----------------------------------------------------------- */
+
+/* Room for runs and failures on one line. */
+@media (min-width: 660px) {
+  .ag { grid-template-columns: 96px minmax(0, 1fr) 112px 58px 56px 54px 68px; }
+}
+
 /* ---- Narrow chats --------------------------------------------------------- */
 
 @media (max-width: 520px) {
@@ -1341,8 +1366,16 @@ button.kpi .kpi-n::after { color: var(--run-fg); content: " →"; }
   .row > .usd { grid-column: 3; grid-row: 1; }
   .row > .mk { grid-column: 4; grid-row: 1; }
   .row > .bar { display: none; }
-  .ag { grid-template-columns: 104px minmax(0, 1fr) 60px; }
-  .ag-x { display: none; }
+  .ag { grid-template-columns: minmax(0, 170px) minmax(0, 1fr) 64px; }
+  .ag-x,
+  .ag-head { display: none; }
+  .ag-sub {
+    display: block;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 400;
+    line-height: 14px;
+  }
   .det { padding-left: var(--s1); }
   .facts { grid-template-columns: max-content minmax(0, 1fr); }
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
