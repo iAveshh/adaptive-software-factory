@@ -1460,3 +1460,11 @@ describe('agents in columns and marks on the lane', () => {
   });
 });
 
+
+describe('approvals.reviewersOnly on a row', () => {
+  it('says that a reviewer is waited for', () => {
+    const v = change(1, { stage: 'await-spec-approval' });
+    expect(rowStatus(v).text).toBe('waiting on spec approval');
+    expect(rowStatus({ ...v, approvers: ['alice'] }).text).toBe('waiting on spec approval by a reviewer');
+  });
+});

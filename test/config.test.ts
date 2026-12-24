@@ -7,6 +7,7 @@ import { parse, stringify } from 'yaml';
 import { loadConfig, ConfigError } from '../src/config/load.js';
 import { zforgeConfigSchema, hasCiAgent, LOCAL_HARNESS_IDS } from '../src/config/schema.js';
 import { IMPLEMENTED_HARNESSES } from '../src/harness/index.js';
+import { validateConfigProblems } from '../src/cli/stage.js';
 
 const FIXTURE = fileURLToPath(new URL('./fixtures/zforge.valid.yaml', import.meta.url));
 
@@ -575,5 +576,32 @@ describe('model: one setting for every agent', () => {
       expect('localModel' in c).toBe(false);
       expect('model' in c.agents[0]!).toBe(false);
     }
+  });
+});
+
+describe('approvals.reviewersOnly', () => {
+  const load = (approvals: unknown, reviewers?: string[]) => loadConfig(writeVariant((o) => {
+    if (approvals !== undefined) o.approvals = approvals;
+    if (reviewers !== undefined) o.reviewers = reviewers;
+  }));
+  const problems = (approvals: unknown, reviewers: string[]) => validateConfigProblems(load(approvals, reviewers)).filter((p) => p.startsWith('approvals.'));
+
+  it('is false by default, also when the block is missing or empty', () => {
+    expect(load(undefined).approvals).toEqual({ reviewersOnly: false });
+    expect(load({}).approvals).toEqual({ reviewersOnly: false });
+    expect(problems(undefined, [])).toEqual([]);
+  });
+
+  it('true with a reviewer passes', () => {
+    expect(load({ reviewersOnly: true }, ['alice']).approvals.reviewersOnly).toBe(true);
+    expect(problems({ reviewersOnly: true }, ['alice'])).toEqual([]);
+  });
+
+  it('true without a reviewer fails, and names both settings', () => {
+    expect(problems({ reviewersOnly: true }, [])).toEqual(['approvals.reviewersOnly: true needs at least one login in reviewers, or nobody can approve a spec or a plan']);
+  });
+
+  it('rejects an unknown key in approvals', () => {
+    expect(() => load({ reviewersOnly: true, deploy: true }, ['alice'])).toThrow(/approvals/);
   });
 });

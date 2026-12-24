@@ -143,8 +143,11 @@ async function readOne(c: ReadClient, repo: string, pr: PullSummary, aiReview: b
     facts.planUpdatedAt = later(facts.planUpdatedAt, revoked);
   }
   const labelEvents = labelEventsFromRest(rawEvents);
+  // Today's reviewer list (approvals.reviewersOnly) is not applied: it would shift the figures of changes closed earlier.
   const humanLabeled = (label: string): string[] =>
-    labelEvents.filter((e) => e.label === label && e.action === 'labeled' && e.actor !== '' && !isBotLogin(e.actor) && e.createdAt).map((e) => e.createdAt!);
+    labelEvents
+      .filter((e) => e.label === label && e.action === 'labeled' && e.actor !== '' && !isBotLogin(e.actor) && e.createdAt)
+      .map((e) => e.createdAt!);
   const approvedReviews = rawReviews.filter((r) => r.state === 'APPROVED' && r.user?.login && !isBotLogin(r.user.login) && r.submitted_at).map((r) => r.submitted_at!);
 
   const waitsAt = (kind: ApprovalKind, starts: string[], ends: string[]): ClosedChange['waits'] => pair(starts, ends).map((s) => ({ kind, ...s }));

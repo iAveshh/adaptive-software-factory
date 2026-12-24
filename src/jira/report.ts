@@ -8,6 +8,7 @@
  * Every notice starts with "Zforge" (the ticket reader drops such comments) and its first line is its identity: a
  * comment by zforge's own Jira account with the same first line means it was posted.
  */
+import { approverWords, capital } from '../config/schema.js';
 import { WORKFLOW_BOT, type HeadPr, type IssueComment } from '../github/client.js';
 import { adfToText } from './adf.js';
 import type { JiraClient } from './client.js';
@@ -40,6 +41,8 @@ export interface ReportState {
   runFailed: boolean;
   /** The job this report follows. */
   job: 'run' | 'deploy';
+  /** With approvals.reviewersOnly: who alone approves a spec or plan. */
+  approvers?: readonly string[] | undefined;
   /** The run job ended at stage deploy (the deploy job waits for its approval). */
   deployNext: boolean;
 }
@@ -85,7 +88,7 @@ export function pickPr(prs: HeadPr[], repo: string): ReportState['pr'] {
   return p === undefined ? null : { number: p.number, open: p.state === 'open', merged: p.merged };
 }
 
-export async function gatherState(gh: ReportGithub, o: { key: string; repo: string; server: string; runId: string; delivered: boolean; runFailed: boolean; deployNext: boolean; job: 'run' | 'deploy' }): Promise<ReportState> {
+export async function gatherState(gh: ReportGithub, o: Pick<ReportState, 'key' | 'repo' | 'server' | 'runId' | 'delivered' | 'runFailed' | 'deployNext' | 'job' | 'approvers'>): Promise<ReportState> {
   const branch = `zforge/${o.key}`;
   const pr = pickPr(await gh.pullsByHead(branch), o.repo);
   const branchExists = await gh.branchExists(branch);
@@ -121,12 +124,12 @@ export function noticesFor(s: ReportState): Notice[] {
   for (const m of s.markers) {
     const [, kind, value] = MARKER_RE.exec(m)!;
     switch (kind) {
-      case 'spec-ready': add(`Zforge: spec ready for approval${on} (${value ?? 'unknown'}).`, 'A person with write access reviews it on GitHub and adds the label zforge:spec-approved.'); break;
-      case 'plan-ready': add(`Zforge: plan ready for approval${on} (${value ?? 'unknown'}).`, 'A person with write access reviews it on GitHub and adds the label zforge:plan-approved.'); break;
+      case 'spec-ready': add(`Zforge: spec ready for approval${on} (${value ?? 'unknown'}).`, `${capital(approverWords(s.approvers))} reviews it on GitHub and adds the label zforge:spec-approved.`); break;
+      case 'plan-ready': add(`Zforge: plan ready for approval${on} (${value ?? 'unknown'}).`, `${capital(approverWords(s.approvers))} reviews it on GitHub and adds the label zforge:plan-approved.`); break;
       case 'review-ready': add(`Zforge: change verified and ready for review${on} (${(value ?? 'unknown').slice(0, 12)}).`, 'The code is built and its checks passed; the review happens on GitHub.'); break;
       case 'await-review': add(`Zforge: waiting for a reviewer's approval${on}.`, 'A configured reviewer approves the pull request on GitHub.'); break;
       case 'await-deploy-approval': add(`Zforge: deploy approval waiting${on}.`, 'The deploy waits for its approval on GitHub.'); break;
-      case 'ticket-changed': add(`Zforge: ticket changed after the spec was drafted${on} (${(value ?? 'unknown').slice(0, 12)}).`, 'Any spec approval given before the change no longer counts; a person approves the spec again on GitHub.'); break;
+      case 'ticket-changed': add(`Zforge: ticket changed after the spec was drafted${on} (${(value ?? 'unknown').slice(0, 12)}).`, `Any spec approval given before the change no longer counts; ${s.approvers === undefined ? 'a person' : approverWords(s.approvers)} approves the spec again on GitHub.`); break;
     }
   }
   if (s.deployNext && s.pr !== null) addRun(`Zforge: deploy job started${on} (run ${s.runId}).`, 'It may wait for its environment approval on GitHub.');

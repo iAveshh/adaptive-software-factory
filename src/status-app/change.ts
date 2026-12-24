@@ -2,11 +2,11 @@ import { isJiraChange } from '../change-id.js';
 import { parseCost, type CostRecord } from '../evidence/cost.js';
 import { nothingReported, summarize, totalOf, type Spend } from '../evidence/spend.js';
 import { ConfigError, parseConfig } from '../config/load.js';
-import type { ZforgeConfig, Tier } from '../config/schema.js';
+import { specPlanApprovers, type ZforgeConfig, type Tier } from '../config/schema.js';
 import { AI_REVIEW_OVERRIDE, aiReviewFactsOf } from '../gates/facts.js';
 import { nextStage, requiredGates, type AiReviewFacts } from '../gates/gates.js';
 import {
-  approvalsFromEvents,
+  approvalsFromEvents, limitApprovals,
   isBotLogin,
   type LabelEvent,
   labelEventsFromRest,
@@ -28,6 +28,8 @@ export { MARKERS, type Status } from './timeline.js';
 
 /** What a card shows for one zforge pull request. */
 export interface ChangeView {
+  /** With approvals.reviewersOnly and the change waiting at its spec or plan: who alone approves. */
+  approvers?: string[];
   pr: number;
   id: string;
   title: string;
@@ -308,9 +310,11 @@ export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSum
     if (facts.deployUpdatedAt !== undefined) facts.deployUpdatedAt = later(facts.deployUpdatedAt, revoked);
   }
   const gates = requiredGates(cfg, tier);
+  const approvers = specPlanApprovers(cfg);
   let stage: ChangeView['stage'] = nextStage(
     gates,
-    approvalsFromEvents(labelEvents),
+    // With approvals.reviewersOnly only a listed login's label shows as an approval. Unlike zforge, write access is not checked here.
+    limitApprovals(approvalsFromEvents(labelEvents), approvers),
     [],
     facts,
     tier,
@@ -358,6 +362,7 @@ export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSum
     status,
     waitingSince,
     reviewers: cfg.reviewers,
+    approvers,
     needed,
     local: pr.labels?.some((l) => l.name === 'zforge:local') ?? false,
     updatedAt: pr.updated_at,
@@ -388,6 +393,8 @@ export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSum
     current,
     owner: issueAuthor ?? pr.user?.login ?? null,
     lastRunAt: run?.run_started_at && !Number.isNaN(Date.parse(run.run_started_at)) ? run.run_started_at : null,
+    // Who is waited for, when it is not any writer.
+    ...(approvers !== undefined && (stage === 'await-spec-approval' || stage === 'await-plan-approval') ? { approvers } : {}),
     ...(cfg.aiReview.enabled ? { aiReview: true } : {}),
     ...(read?.review ? { review: read.review } : {}),
     ...(ticket === undefined ? {} : { ticket }),

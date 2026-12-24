@@ -103,7 +103,8 @@ export function rowStatus(v: ChangeView): { text: string; tone: Tone } {
       return { text: 'waiting on your decision', tone: 'o' };
     case 'waiting':
       if (aiApproved(v)) return { text: 'AI approved · waiting on you', tone: 'y' };
-      return { text: WAITING_ON[v.stage] ?? 'waiting on a person', tone: 'y' };
+      // With approvals.reviewersOnly the card says that not any writer is waited for.
+      return { text: `${WAITING_ON[v.stage] ?? 'waiting on a person'}${v.approvers === undefined ? '' : ' by a reviewer'}`, tone: 'y' };
     case 'waiting-local':
       return { text: 'waiting for a local run', tone: 'y' };
     case 'failed':

@@ -1,5 +1,5 @@
 import type { Stage } from '../gates/gates.js';
-import { approvalsFromEvents, isBotLogin, type LabelEvent, type RestReview } from '../github/client.js';
+import { approvalsFromEvents, isBotLogin, limitApprovals, type LabelEvent, type RestReview } from '../github/client.js';
 import { commitsListing, currentCodeCommits, type EvidenceCommit } from './trailers.js';
 
 /** What readChange reads from GitHub's runs and comments lists. */
@@ -168,6 +168,8 @@ export function buildTimeline(i: {
   waitingSince: string | null;
   /** The configured human reviewers: only their reviews end the review wait. */
   reviewers: string[];
+  /** specPlanApprovers: with it, only their spec and plan labels end a wait or name an approver. */
+  approvers?: string[] | undefined;
   needed: Set<Row>;
   local: boolean;
   /** The pull request's last update: when a local wait has no earlier stage end to date from. */
@@ -195,10 +197,12 @@ export function buildTimeline(i: {
     agent.get(curRow)!.push({ from: running.run_started_at, to: nowIso });
   }
 
-  const humanLabeled = (label: string): string[] =>
-    i.labelEvents
-      .filter((e) => e.label === label && e.action === 'labeled' && e.actor !== '' && !isBotLogin(e.actor) && valid(e.createdAt))
+  const humanLabeled = (label: string, by?: string[]): string[] => {
+    const allowed = by === undefined ? undefined : new Set(by.map((r) => r.toLowerCase()));
+    return i.labelEvents
+      .filter((e) => e.label === label && e.action === 'labeled' && e.actor !== '' && !isBotLogin(e.actor) && valid(e.createdAt) && (allowed === undefined || allowed.has(e.actor.toLowerCase())))
       .map((e) => e.createdAt!);
+  };
   const marked = (marker: string): string[] => i.comments.filter((m) => m.body?.includes(marker) && valid(m.created_at)).map((m) => m.created_at);
   const commitTimes = (row: Row): string[] => commitsListing(i.commits, EVIDENCE[row]).map((c) => c.at);
   const allowed = new Set(i.reviewers.map((r) => r.toLowerCase()));
@@ -208,13 +212,13 @@ export function buildTimeline(i: {
 
   /** Each row's gate: what starts a wait and what ends it. */
   const gates: Partial<Record<Row, { starts: string[]; ends: string[] }>> = {
-    spec: { starts: commitTimes('spec'), ends: humanLabeled('zforge:spec-approved') },
-    plan: { starts: commitTimes('plan'), ends: humanLabeled('zforge:plan-approved') },
+    spec: { starts: commitTimes('spec'), ends: humanLabeled('zforge:spec-approved', i.approvers) },
+    plan: { starts: commitTimes('plan'), ends: humanLabeled('zforge:plan-approved', i.approvers) },
     verify: { starts: marked(MARKERS['await-review']!), ends: reviewerApprovals },
     deploy: { starts: marked(MARKERS['await-deploy-approval']!), ends: humanLabeled('zforge:deploy-approved') },
   };
   // The label approvals the stage machine counts: each gate label's last event, still labeled, by a person.
-  const inEffect = new Map(approvalsFromEvents(i.labelEvents).filter((a) => !isBotLogin(a.actor)).map((a) => [a.gate, a.actor]));
+  const inEffect = new Map(limitApprovals(approvalsFromEvents(i.labelEvents), i.approvers).filter((a) => !isBotLogin(a.actor)).map((a) => [a.gate, a.actor]));
   const approverOf: Record<Row, () => string | null> = {
     spec: () => inEffect.get('spec') ?? null,
     plan: () => inEffect.get('plan') ?? null,

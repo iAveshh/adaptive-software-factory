@@ -8,11 +8,12 @@ const waited = (c: ChangeView, now: number): number => ago(c.waitingSince, now);
 /** How long the change has been in its current state (waiting, failed or working). */
 const lasted = (c: ChangeView, now: number): number => ago(c.current.since ?? c.waitingSince, now);
 
-/** Yours: you opened the ticket, or it is a review you are a reviewer for. */
+/** Yours: you opened the ticket, or it is a review (or a spec or plan approval) that waits for you as a reviewer. */
 export function isMine(login: string, reviewers: string[]): (c: ChangeView) => boolean {
   const me = login.toLowerCase();
   const isReviewer = reviewers.some((r) => r.toLowerCase() === me);
-  return (c) => (c.issueAuthor !== null && c.issueAuthor.toLowerCase() === me) || (c.stage === 'await-review' && isReviewer);
+  return (c) => (c.issueAuthor !== null && c.issueAuthor.toLowerCase() === me) || (c.stage === 'await-review' && isReviewer)
+    || (c.approvers?.some((r) => r.toLowerCase() === me) ?? false);
 }
 
 /** Yours first, then the longest wait first: the order of the waiting list (the server's text and the view's chips). */

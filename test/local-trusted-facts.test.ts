@@ -303,6 +303,18 @@ describe('localStage', () => {
     expect((await localStage({ git, gh: stale, tip, base: b, changeId: ID, pr: 7, config: c, evidenceDir: join(dir, 'zforge-evidence') })).stage).toBe('await-spec-approval');
   });
 
+  it('localStage: with approvals.reviewersOnly a writer outside reviewers approves nothing, a listed one does', async () => {
+    const b = base();
+    const tip = commit('spec', { [`${EV}/spec.md`]: 'spec\n', [`${EV}/meta.json`]: '{"tier":"low"}' });
+    const at = new Date((clock + 50) * 1000).toISOString();
+    const c = { ...cfg(), tiers: { ...cfg().tiers, default: 'low' as const }, reviewers: ['Alice'], approvals: { reviewersOnly: true } };
+    const stageFor = async (actor: string) => (await localStage({
+      git, gh: fakeGh({ events: [{ label: 'zforge:spec-approved', actor, action: 'labeled', createdAt: at }] }), tip, base: b, changeId: ID, pr: 7, config: c, evidenceDir: join(dir, 'zforge-evidence'),
+    })).stage;
+    expect(await stageFor('dev')).toBe('await-spec-approval');
+    expect(await stageFor('alice')).toBe('draft-plan');
+  });
+
   it('localStage: tier floor from meta.json and raised by the changed paths', async () => {
     const b = base();
     const tip = commit('pay', { 'src/payments/x.ts': 'p', [`${EV}/spec.md`]: 's', [`${EV}/meta.json`]: '{"tier":"low"}' });

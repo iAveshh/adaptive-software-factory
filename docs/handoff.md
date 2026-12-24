@@ -1,6 +1,6 @@
 # Handoff: zenith-forge
 
-This page brings a new session up to speed: what the project is, where it stands, what is pending and how to work here. It describes `main` at 0807028 (version 2.0.1).
+This page brings a new session up to speed: what the project is, where it stands, what is pending and how to work here. It describes `main` at 3895171 (version 2.1.0).
 
 Where this page and another disagree, trust the code first, then [`status.md`](status.md) and the master plan (`superpowers/plans/2026-12-13-close-decisions-and-real-system-checks.md`, called "the plan" below).
 
@@ -58,6 +58,8 @@ One ticket is one branch (`zforge/<change-id>`, for example `zforge/issue-12`), 
 | medium (default) | spec, plan, deploy |
 | high | spec, plan, a named reviewer, deploy |
 
+With `approvals.reviewersOnly: true` in `zforge.yaml`, only the logins in `reviewers` approve a spec or a plan (steps 3 and 5). It is off by default.
+
 **Commands** in a pull-request comment: `/zforge` (run the stage again), `/zforge revise` (redraft the spec or plan), `/zforge fix` (fix after verification), `/zforge update` (merge the default branch in), `/decide <id> <answer>` (answer an AI reviewer's decision; in the decision's thread, `/decide <answer>`; never a plain reply, never edited), `/dismiss <id> <reason>` (close one AI reviewer finding; a person with write access, one finding per comment). With a CI agent a `/dismiss` run only records the dismissal and ends; `/zforge` lets the change go on.
 
 **Two ways to run the agent:**
@@ -105,7 +107,7 @@ All real tickets so far were run before the rename. What ran since then is in `a
 
 ### The name zenith-forge
 
-Asked on 2026-12-22, decided on 2026-12-23: this repository is renamed to zenith-forge and every part to `zforge`. The code and the repository are renamed. Releases 2.0.0 and 2.0.1 are published. The Python trial and the bench are moved to 2.0.0; the pastebin trial waits for its PR 160. The three repositories get their new names last. Rows: `acceptance/zenith-forge.md`; plan: `docs/superpowers/plans/2026-12-23-zenith-forge-rename.md`, tasks 6 and 7. Design: `docs/superpowers/specs/2026-12-23-zenith-forge-rename-design.md`.
+Asked on 2026-12-22, decided on 2026-12-23: this repository is renamed to zenith-forge and every part to `zforge`. The code and the repository are renamed. Releases 2.0.0 and 2.0.1 are published. The Python trial (now on 2.0.1), the bench and the pastebin trial are moved. 2.1.0 (spend for each pull request, and `approvals.reviewersOnly`) is prepared. The three repositories get their new names last. Rows: `acceptance/zenith-forge.md`; plan: `docs/superpowers/plans/2026-12-23-zenith-forge-rename.md`, tasks 6 and 7. Design: `docs/superpowers/specs/2026-12-23-zenith-forge-rename-design.md`.
 
 ### Docs
 

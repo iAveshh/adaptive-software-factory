@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { classifyRisk, raiseOnly } from '../risk/tier.js';
 import { humanReviewerRequired, nextStage, requiredGates, type Approval, type RunFacts } from '../gates/gates.js';
-import { filledFromModel, reviewerHarnesses, type ZforgeConfig } from '../config/schema.js';
+import { filledFromModel, reviewerHarnesses, specPlanApprovers, type ZforgeConfig } from '../config/schema.js';
 import { approvalsFromEvents, authorisedApprovals, GhCliClient } from '../github/client.js';
 import { compareVersions, REVIEWER_HARNESSES, reviewerCanLimitHttp } from '../harness/index.js';
 import { hasLocalResources } from '../env/schema.js';
@@ -23,11 +23,15 @@ import { modelNeeds } from '../harness/model-needs.js';
 
 /** Problems beyond the schema: a configured high tier needs at least one human reviewer (A4). */
 export function configProblems(cfg: ZforgeConfig): string[] {
+  const out: string[] = [];
+  if (cfg.approvals.reviewersOnly && cfg.reviewers.length === 0) {
+    out.push('approvals.reviewersOnly: true needs at least one login in reviewers, or nobody can approve a spec or a plan');
+  }
   const highUsed = cfg.tiers.default === 'high' || cfg.tiers.rules.some((r) => r.tier === 'high');
   if (highUsed && humanReviewerRequired('high') && cfg.reviewers.length === 0) {
-    return ['reviewers: the high tier is configured (tiers.default or a rule), so at least one human reviewer login is required'];
+    out.push('reviewers: the high tier is configured (tiers.default or a rule), so at least one human reviewer login is required');
   }
-  return [];
+  return out;
 }
 
 /** Everything validate-config checks beyond the schema; `now` and `pin` are injectable so tests never depend on the wall clock or zforge's pin. */
@@ -493,17 +497,20 @@ export async function nextStageCmd(argv: string[]): Promise<number> {
   const facts = parseFacts(required(v, 'facts'));
   let approvals: Approval[];
   if (typeof v['approvals'] === 'string' && typeof v['pr'] === 'string') throw new UsageError('--approvals cannot be combined with --pr');
+  let cfg: ZforgeConfig;
   if (typeof v['approvals'] === 'string') {
     approvals = parseApprovals(v['approvals']);
+    cfg = config(v);
   } else if (typeof v['pr'] === 'string') {
     const pr = parsePr(v['pr']);
     const gh = ghClient(v);
-    // Approver authority (A6): no [bot] login, and write, maintain or admin on the repository (failed lookup: ignored).
-    approvals = await authorisedApprovals(approvalsFromEvents(await gh.labelEvents(pr)), (l) => gh.permission(l), extraBots(v));
+    cfg = config(v);
+    // Approver authority (A6): no [bot] login, and write, maintain or admin on the repository (failed lookup: ignored);
+    // with approvals.reviewersOnly, spec and plan only from a reviewer.
+    approvals = await authorisedApprovals(approvalsFromEvents(await gh.labelEvents(pr)), (l) => gh.permission(l), extraBots(v), specPlanApprovers(cfg));
   } else {
     throw new UsageError('--pr or --approvals is required');
   }
-  const cfg = config(v);
   const f = withAiReview(facts, cfg.aiReview.enabled);
   process.stdout.write(nextStage(requiredGates(cfg, tier), approvals, ['github-actions[bot]', ...extraBots(v)], f, tier, cfg.deploy.approval) + '\n');
   return 0;
