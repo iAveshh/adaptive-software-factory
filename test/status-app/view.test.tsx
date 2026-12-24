@@ -435,7 +435,7 @@ describe('status view', () => {
     bridge.openLink.mockResolvedValue(false);
     await click('[data-action="pr"]');
     expect(bridge.openLink).toHaveBeenCalledWith(`https://github.com/${REPO}/pull/16`);
-    expect(q('[data-fallback]')[0]?.textContent).toContain('https://github.com/iAveshh/factory-trial-pastebin/pull/16');
+    expect(q('[data-fallback]')[0]?.textContent).toContain('https://github.com/iAveshh/zforge-trial-pastebin/pull/16');
   });
 
   it('says live in the header, and paused while the server backs off', async () => {
@@ -699,6 +699,13 @@ describe('status view', () => {
     expect(seen).toEqual(['#52 failed', '#53 failed', '#54 failed', '#55 failed']);
   });
 
+});
+
+describe('applyPoll repository name', () => {
+  it('takes the name each poll sends, so the header follows a rename', () => {
+    const m = applyPoll(fromInitial(board()), quiet({ repo: 'o/renamed' }), false);
+    expect(m.repo).toBe('o/renamed');
+  });
 });
 
 describe('applyPoll review text', () => {

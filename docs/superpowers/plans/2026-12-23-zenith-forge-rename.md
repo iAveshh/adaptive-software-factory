@@ -116,20 +116,23 @@ The owner's four answers are in the design, section 9. The owner approved the st
 
 **Files:** create `acceptance/zenith-forge.md` with rows Z1 to Z8 of the design.
 
-- [ ] `factory-trial-pastebin`: run the move with the published 2.0.0, one pull request; the owner merges. Rename the six labels in place (`gh api -X PATCH repos/<repo>/labels/<old> -f new_name=<new>`). Rename the ruleset `factory: protect <branch>` if there is one, and look for old names in the other branch rules and required checks. `zforge check` then names nothing that the move left.
+- [x] `factory-trial-pastebin`: run the move with the published 2.0.0, one pull request; the owner merges. Rename the six labels in place (`gh api -X PATCH repos/<repo>/labels/<old> -f new_name=<new>`). Rename the ruleset `factory: protect <branch>` if there is one, and look for old names in the other branch rules and required checks. `zforge check` then names nothing that the move left.
 - [ ] Row Z1: after the merge, an issue with the label `zforge` starts one run; a `/factory` comment and a `factory/x` branch start none.
-- [ ] The same for `factory-trial-python`; `factory-bench` by its list from Task 1.
-- [ ] Owner, for row Z5: create a new private repository, give the Claude app access, set its secret.
-- [ ] For row Z6: release 2.0.1 with whatever the first rows repaired, by "Make a release" in `docs/onboarding.md`. Its pull request needs the owner's yes, and the owner types the tag line for `v2.0.1`.
-- [ ] Rows Z2 to Z8. Say the cost before Z3 and Z7. Each row gets its run or pull request number, or "not run" and why.
+  Open: a `factory/x` branch was not tried; the workflow has no push trigger.
+- [x] The same for `factory-trial-python`; `factory-bench` by its list from Task 1.
+- [x] Owner, for row Z5: create a new private repository, give the Claude app access, set its secret.
+- [x] For row Z6: release 2.0.1 with whatever the first rows repaired, by "Make a release" in `docs/onboarding.md`. Its pull request needs the owner's yes, and the owner types the tag line for `v2.0.1`.
+- [x] Rows Z2 to Z8. Say the cost before Z3 and Z7. Each row gets its run or pull request number, or "not run" and why.
 - [ ] Owner's PC: remove the old package and install the new one. The status app is not in the package: build it from a checkout (`npm ci && npm run bundle`, `docs/status-app.md`) and register it as `zforge-status`. Jira: the display name of the shared account, if one is set, becomes `zforge-bot`.
 - [ ] Owner, last: rename the three repositories in use to `zforge-trial-pastebin`, `zforge-trial-python` and `zforge-bench`, then the project's repository list and the names in the living docs.
+  Open: the repositories are renamed and the living docs name them; the project's repository list was not checked.
 - [ ] Closing pull request, with Task 7: delete `scripts/move-project.mjs`, its test and its fixture; take their exceptions out of `test/old-name.test.ts`, and those for the three renamed repositories. The owner merges.
+  Done when this pull request is merged.
 
 ### Task 7: Close
 
-- [ ] Master plan: this section done; the docs reminder may start when its other conditions hold. Handoff and status: new names, new address, what is still open.
-- [ ] `docs/decisions.md`: the four answers with their dates.
+- [x] Master plan: this section done; the docs reminder may start when its other conditions hold. Handoff and status: new names, new address, what is still open.
+- [x] `docs/decisions.md`: the four answers with their dates.
 
 ## Order and undo
 

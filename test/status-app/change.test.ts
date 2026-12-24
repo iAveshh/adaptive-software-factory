@@ -6,7 +6,7 @@ import { ConfigError } from '../../src/config/load.js';
 import { factsFromCommits, parseCommits, verifiedCodeOf } from '../../src/status-app/trailers.js';
 import type { ZforgeConfig } from '../../src/config/schema.js';
 
-const REPO = 'iAveshh/factory-trial-pastebin';
+const REPO = 'iAveshh/zforge-trial-pastebin';
 const DIR = 'test/fixtures/status-app';
 const HEAD16 = 'f3393a6293cc67c2c58a8e7aad2002d95b61428a';
 /** The latest run a person triggered on zforge/issue-15 (the newer ones are empty bot-push runs). */
@@ -175,7 +175,7 @@ describe('readChange', () => {
       status: 'done',
       id: 'issue-15',
       title: 'Show sensible file sizes for empty and one-byte pastes',
-      url: 'https://github.com/iAveshh/factory-trial-pastebin/pull/16',
+      url: 'https://github.com/iAveshh/zforge-trial-pastebin/pull/16',
       issue: 15,
       issueAuthor: 'iAveshh',
       stage: 'done',
@@ -479,7 +479,7 @@ describe('readChange with the AI reviewer on', () => {
   const SHA = cs.at(-1)!.sha;
   const CODE = verifiedCodeOf(parseCommits(cs))!;
   const AT = '2026-12-14T21:38:00Z';
-  const URL = 'https://github.com/iAveshh/factory-trial-pastebin/pull/16';
+  const URL = 'https://github.com/iAveshh/zforge-trial-pastebin/pull/16';
   const ev = (name: string) => `/contents/zforge-evidence/issue-15/${name}?ref=${SHA}`;
   const json = (x: unknown) => file(JSON.stringify(x));
   const finding = (o: Record<string, unknown>) => ({ severity: 'high', file: 'src/a.ts', body: 'SECRET-BODY-9z', status: 'open', ...o });
