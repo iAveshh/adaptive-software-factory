@@ -79,6 +79,8 @@ On the board, a running change has a stage bar that grows and a live timer. Toas
 
 A reviewer's approval counts only for the code it was given on, as in zforge. If code is pushed after it, the card waits on review again and names no reviewer. Evidence commits after it do not matter. This check is an approximation of zforge's code-signature check. It goes by commit subjects, and on a pull request with more than 250 commits it may miss the newest commit. zforge's own review gate decides.
 
+With `approvals.reviewersOnly`, the status app checks that a spec or plan label is from a login in `reviewers` but not that the person has write access, so it can show an approval that zforge does not count.
+
 Agent lines (what the agent is doing now) are live for local runs only (`zforge run`). CI runs show live timers only. Agent lines never reach the model: only the card sees them.
 
 For a local run, `zforge run` writes a progress file at `$XDG_STATE_HOME/zforge/runs/<owner>__<repo>/<change-id>.json` (`~/.local/state/zforge/runs/...` when `XDG_STATE_HOME` is not set; the folder name is lower-case). The status app must run as the same user on the same machine. The file is refreshed every 30 seconds and kept for 24 hours after the run ends; then the next `zforge run` or status app read removes it. A file whose run died without ending is removed the same way once it is 2 minutes old. To clear it, delete the `zforge/runs` folder.

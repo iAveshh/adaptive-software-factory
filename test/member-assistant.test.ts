@@ -45,7 +45,8 @@ if (command === 'auth') {
   const rest = url.replace(/^repos\\/[^/]+\\/[^/]+\\/?/, '');
   if (rest === '') say({ default_branch: 'main', fork: mode.fork === true });
   else if (rest === 'branches/main') say({ commit: { sha: '${SHA}' } });
-  else if (rest === 'git/trees/${SHA}') say({ tree: mode.noZforge ? [] : [{ path: '.zforge', type: 'tree', mode: '040000', sha: '${'b'.repeat(40)}' }] });
+  else if (rest === 'git/trees/${SHA}') say({ tree: mode.noZforge ? [] : [{ path: '.zforge', type: 'tree', mode: '040000', sha: '${'b'.repeat(40)}' }, ...(mode.yaml ? [{ path: 'zforge.yaml', type: 'blob', mode: '100644', sha: '${'d'.repeat(40)}' }] : [])] });
+  else if (rest === 'git/blobs/${'d'.repeat(40)}') say({ encoding: 'base64', content: Buffer.from(mode.yaml).toString('base64') });
   else if (rest === 'git/trees/${'b'.repeat(40)}') say({ tree: [{ path: 'zforge.mjs', type: 'blob', mode: '100644', sha: '${'c'.repeat(40)}' }] });
   else if (rest === 'git/blobs/${'c'.repeat(40)}') say({ encoding: 'base64', content: '' });
   else { say({ message: 'Not Found', status: '404' }); process.exitCode = 1; }
@@ -168,6 +169,13 @@ describe('assistantArgs', () => {
     expect(after('--append-system-prompt')).toMatch(/separate terminal, never with `!`/);
   });
 
+  it('say that only a reviewer approves a spec or plan where approvals.reviewersOnly is on, and nothing else changes', () => {
+    const on = assistantArgs({ ...o, approvers: ['alice', 'bob'] });
+    const at = args.indexOf('--append-system-prompt') + 1;
+    expect(on[at]).toBe(`${args[at]!}\n- In this project only a reviewer with write access (alice, bob) approves a spec or plan (approvals.reviewersOnly): anyone else's approval label does not count.`);
+    expect(on.filter((_, i) => i !== at)).toEqual(args.filter((_, i) => i !== at));
+  });
+
   it('pass a model on, last', () => {
     expect(assistantArgs({ ...o, model: 'claude-sonnet-5-6' })).toEqual([...args, '--model', 'claude-sonnet-5-6']);
   });
@@ -196,6 +204,14 @@ describe('zforge without a command', () => {
       cwd: s.work, host: 'github.com', agentView: '1', background: '0',
       argv: assistantArgs({ repo: 'o/r', node: process.execPath, server: '/opt/zforge/dist/zforge-assistant.mjs', program: PROGRAM }),
     });
+  });
+
+  it("reads the default branch's zforge.yaml and tells the model who approves", async () => {
+    const yaml = 'client: a\nagents: [{ harness: claude-code, auth: anthropic-key }]\nstack: { language: typescript, testCommand: npm test }\ncodeHost: { kind: github, defaultBranch: main }\ndeploy: { adapter: command, command: ./d.sh, environment: staging }\nreviewers: [alice]\napprovals: { reviewersOnly: true }\n';
+    const s = scene({ yaml });
+    const r = await zforge([], s.work);
+    expect(r.code, r.err).toBe(0);
+    expect(s.started()!.argv).toEqual(assistantArgs({ repo: 'o/r', node: process.execPath, server: '/opt/zforge/dist/zforge-assistant.mjs', program: PROGRAM, approvers: ['alice'] }));
   });
 
   it('passes --model on, and takes --repo only for the repository of origin', async () => {

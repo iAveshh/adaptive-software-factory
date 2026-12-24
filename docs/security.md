@@ -56,7 +56,7 @@ If no rule requires a pull request yet, and your GitHub plan offers rules, `zfor
 7. Use GitHub-hosted runners, or self-hosted runners that are new for every job. Reused runners are not safe.
 8. Read the diff before you approve, most of all without branch protection or environment reviewers.
 
-zforge does not require that a second person approves a spec or plan. Whoever wrote the ticket can approve it, if they have write access.
+zforge does not require that a second person approves a spec or plan. Whoever wrote the ticket can approve it, if they have write access. With `approvals.reviewersOnly: true` in `zforge.yaml`, only a person listed in `reviewers` can; a listed reviewer can still approve their own ticket. The deploy label is not limited.
 
 ## Known limits
 
@@ -72,6 +72,8 @@ zforge does not require that a second person approves a spec or plan. Whoever wr
 ### People and tokens with push access
 
 The "verified" record is a line in a commit message. Someone with push access, or code holding a job token, can forge it. Another change's job holds such a token and runs agent code. For low and medium risk, only the environment reviewers stand against this. High risk also needs a review of that exact code.
+
+`approvals.reviewersOnly` limits whose label counts; it does not protect an approved spec or plan from someone who can push to the branch, and it does not limit who merges.
 
 ### Credentials
 

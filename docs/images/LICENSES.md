@@ -1,6 +1,6 @@
-# Licences of the pictures' parts
+# Licences of the picture's parts
 
-This page names whose work the two architecture pictures in this folder contain.
+This page names whose work the architecture picture in this folder contains.
 
 ## Icons: Lucide
 

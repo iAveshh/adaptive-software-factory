@@ -214,6 +214,7 @@ describe('reinstall', () => {
     ['advisor.enabled', (o) => { o.advisor = { enabled: false }; }],
     ['advisor.model', (o) => { o.advisor = { model: 'claude-opus-5-5' }; }],
     ['reviewers', (o) => { o.reviewers = ['octocat']; }],
+    ['approvals.reviewersOnly', (o) => { o.reviewers = ['octocat']; o.approvals = { reviewersOnly: true }; }],
     ['telemetry.optIn', (o) => { o.telemetry = { optIn: true }; }],
     ['branchUpdate.auto', (o) => { o.branchUpdate = { auto: false }; }],
     ['thirdParty[].name', (o) => { o.thirdParty[0].name = 'x'; }],

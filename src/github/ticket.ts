@@ -8,6 +8,7 @@
  * under TICKET_HEADER, capped. zforge's own comments built here carry no ticket text, only numbers, dates and
  * logins returned by the API and matched against LOGIN_RE.
  */
+import { approverWords, capital } from '../config/schema.js';
 import { createHash } from 'node:crypto';
 import { approverCheck, isBotLogin, type IssueComment, type IssueInfo, type LabelEvent, type TicketClient } from './client.js';
 import type { RelationsClient, RelIssue } from './relations.js';
@@ -192,11 +193,11 @@ export const recordHasParent = (record: string | null): boolean => {
   return t > 0 && /^Parent sha256: [0-9a-f]{64}$/.test(lines[t - 2] ?? '');
 };
 
-export function changedComment(live: TicketSnapshot, summary: string, planned: boolean): string {
+export function changedComment(live: TicketSnapshot, summary: string, planned: boolean, approvers?: readonly string[]): string {
   return [
     `<!-- zforge:ticket-changed ${live.sig} -->`,
     `The ticket ${ticketName(live)} changed after the spec was drafted: ${summary} (${live.key === undefined ? 'issue' : 'ticket'} updated ${live.updatedAt}). zforge recorded the new ticket in ticket.md.`,
-    'Any spec approval given before this comment no longer counts. A person with write access reads the change and approves the spec again: remove the label zforge:spec-approved and add it again (or edit the spec first).',
+    `Any spec approval given before this comment no longer counts. ${capital(approverWords(approvers))} reads the change and approves the spec again: remove the label zforge:spec-approved and add it again (or edit the spec first).`,
     ...(planned ? ['Re-approving means the spec, the plan and the code built so far still fit the edited ticket; zforge does not redo them.'] : []),
   ].join('\n');
 }

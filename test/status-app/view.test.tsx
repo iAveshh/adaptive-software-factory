@@ -874,3 +874,11 @@ describe('AI review on the cards', () => {
     expect([...new Set(seen)]).toEqual(['#33 review r2: 0 high, 1 medium, 1 low', '#33 waiting on your decision', 'sam decided on #33']);
   });
 });
+
+describe('approvals.reviewersOnly on a row', () => {
+  it('says that a reviewer is waited for', () => {
+    const v = change(1, { stage: 'await-spec-approval' });
+    expect(rowStatus(v).text).toBe('waiting on spec approval');
+    expect(rowStatus({ ...v, approvers: ['alice'] }).text).toBe('waiting on spec approval by a reviewer');
+  });
+});

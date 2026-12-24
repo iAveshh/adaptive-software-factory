@@ -30,9 +30,10 @@ import { blockedStop, featureContext, postOnce, relationLines } from '../github/
 import { changedComment, changeSummary, deliveredStop, LOGIN_RE, recordStartedBy, parseSnapshot, PEOPLE_MAX, readTicket, requesters, snapshotRecord, starterCheck, ticketFile, TICKET_HEADER, type TicketParts } from '../github/ticket.js';
 import { approverCheck } from '../github/client.js';
 import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, required, requireInitialised, UsageError } from './context.js';
-import { GATE_KINDS, gateInputProblems, postGate, type GateInput, type GateKind } from '../github/gate.js';
+import { GATE_KINDS, gateInputProblems, notCountedApproval, postGate, type GateInput, type GateKind } from '../github/gate.js';
 import { spawnRunner } from './runner.js';
 import { isJiraChange, issueNumberOf } from '../change-id.js';
+import { specPlanApprovers } from '../config/schema.js';
 import { JiraError, jiraClient } from '../jira/client.js';
 import { jiraEnvProblem, jiraFromEnv, jiraNumber, postJiraOnce, readJiraTicket } from '../jira/ticket.js';
 import { encodeFacts, jiraRelationsClient } from '../jira/relations.js';
@@ -270,7 +271,7 @@ export async function ticketChanged(argv: string[]): Promise<number> {
   } catch {
     /* no record: the summary says title or description */
   }
-  process.stdout.write(`${changedComment(s, changeSummary(record?.startsWith(TICKET_HEADER) ? record : null, s), v['planned'] === true)}\n`);
+  process.stdout.write(`${changedComment(s, changeSummary(record?.startsWith(TICKET_HEADER) ? record : null, s), v['planned'] === true, approversOf(v))}\n`);
   return 0;
 }
 
@@ -313,6 +314,18 @@ export async function ticketStarter(argv: string[]): Promise<number> {
   writeFileSync(out, r.comment);
   process.stdout.write('stop\n');
   return 0;
+}
+
+/**
+ * specPlanApprovers of the trusted config, for the wording of a comment: a config that cannot be read gives the general
+ * wording (the gate itself reads it too and stops the run).
+ */
+function approversOf(v: Record<string, unknown>): string[] | undefined {
+  try {
+    return specPlanApprovers(config(v));
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -370,7 +383,7 @@ export async function gateCmd(argv: string[]): Promise<number> {
     } catch {
       /* no earlier record: the summary says title or description */
     }
-    g.text = changedComment(s, changeSummary(record?.startsWith(TICKET_HEADER) ? record : null, s), v['planned'] === true);
+    g.text = changedComment(s, changeSummary(record?.startsWith(TICKET_HEADER) ? record : null, s), v['planned'] === true, approversOf(v));
   }
   // --doc (spec-ready, plan-ready): the document, for its open questions (a missing or unreadable file: no quote).
   if ((kind === 'spec-ready' || kind === 'plan-ready') && str('doc') !== undefined) {
@@ -379,6 +392,18 @@ export async function gateCmd(argv: string[]): Promise<number> {
       g.secrets = secretValuesFrom();
     } catch {
       /* no document: no quote */
+    }
+  }
+  if (kind === 'spec-ready' || kind === 'plan-ready') {
+    const approvers = approversOf(v);
+    if (approvers !== undefined) {
+      g.approvers = approvers;
+      try {
+        const n = await notCountedApproval(await gh.labelEvents(pr), kind === 'spec-ready' ? 'spec' : 'plan', approvers, (l) => gh.permission(l), g.at);
+        if (n !== undefined) g.notCounted = n;
+      } catch (e) {
+        warn(`the label events could not be read: ${(e as Error).message.split('\n')[0]}`);
+      }
     }
   }
   const bad = gateInputProblems(g);
