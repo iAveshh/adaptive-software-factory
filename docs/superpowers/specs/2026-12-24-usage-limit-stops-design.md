@@ -1,0 +1,56 @@
+# Usage limit stops: design
+
+Status: the owner asked for it on 2026-12-24 ("Yes, fix both", the two biggest gaps of the team trial). This is the licence limit half (T1 of `acceptance/team-trial.md`).
+
+## Why
+
+In the team trial 15 runs on 13 tickets stopped at the Claude licence's 5-hour limit. The pull request only said `Zforge run failed at stage build`. A developer could not see that their change was fine, when to go on, or how.
+
+## Goal
+
+The person looking at the pull request sees that the limit was reached, that the change is not at fault, when the limit resets (when Claude Code says so) and what to do. The stop costs the change nothing.
+
+Not in scope: starting again by itself after the reset (offered to the owner as a later step), an API account without credit, and the status card (its own thread).
+
+## What was seen
+
+- All 15 run logs hold the same result, with exit status 1: `subtype: "success"`, `is_error: true`, `result: "You've hit your 5-hour limit · resets 3:20am (UTC)"`.
+- Claude Code 2.1.354 (the pinned version), run against a local stand-in API that answers 429 as the service does, gives the same text and the field `api_error: "usage_limit_reached"`. Other limits read `weekly limit · resets Dec 27, 6:11am (UTC)`, `Opus limit · …`, `usage limit · …`. An ordinary 429 of an API key has no `api_error` and reads `API Error: Request rejected (429) · …`; too little credit reads `Credit balance is too low`. Neither is a usage limit.
+- **A stopped verify run counted as verified.** Run 51489368424 (PR 79 of zforge-trial-leave) stopped at the limit in `verify`. The trusted tests passed, so the evidence commit still carries `Zforge-Verified-Code: 68bcf6de…`, and the review files of the earlier verify stood for code that no verify run had read.
+- A `ci-fix` run that stops uses up its round. When it changed no code, `ci_rounds` also counts it as "a round that fixed nothing", so no automatic round follows.
+- A stopped `/zforge revise` or `/zforge fix` is used up and has to be written again, and counts against the three redrafts.
+
+## Approaches
+
+1. **Recognise the limit in the trusted CLI, tell it in one comment, and undo what the stop would cost (chosen).** The adapter knows its harness's output; the shell only asks.
+2. Match the text in the workflow's shell. Less code, but the wording of one harness would sit in the generic workflow, and local runs would need it a second time.
+3. Only reword "run failed" to "see the log for a limit". It does not say when to go on, and still uses up rounds.
+
+## Design
+
+**Recognising it.** `HarnessAdapter.usageLimit?(stdout)` returns `{ name, resets }` or null. Claude Code: the final result object has `is_error: true` and either `api_error: "usage_limit_reached"` or a `result` that starts with "You've hit your … limit". `name` (`5-hour`, `weekly`, …) and `resets` (`3:20am (UTC)`, `Dec 27, 6:11am (UTC)`) are taken only when they match a strict pattern, else null: the text goes into a comment. A harness without the method never reports a limit.
+
+**The comment.** `zforge usage-limit` (trusted, workflow only) prints it, or nothing when the run did not stop at a limit:
+
+> Zforge paused at stage build: the Claude licence reached its 5-hour limit. Nothing is wrong with this change.
+>
+> The limit resets at 3:20am (UTC). After that, comment `/zforge` and zforge goes on from this stage. A run started earlier stops again.
+>
+> This stop is not counted: it uses up no fix round and no redraft. [Open the run](…)
+
+It starts with the marker `<!-- zforge:usage-limit <run id> -->`. Without a reset time it says that Claude Code gave none. Before the pull request exists it goes on the ticket and says to remove the label `zforge` and add it again. With another sign-in than `claude-licence` it says "the Claude account". It takes the place of `Zforge run failed at stage …` and of the two side comments of a verify run (discarded files, verification not recorded), which go to the log only.
+
+**The run stays red.** Nothing was built or verified, and a green run could satisfy a required check.
+
+**Nothing is used up.** After the evidence is saved, a trusted commit with the pull request branch's own tree and the line `Zforge-Usage-Limit: ci-fix <claim commit>` or `Zforge-Usage-Limit: command <comment id>` takes the claim back. `ci_rounds` leaves such a claim out (also from the "fixed nothing" rule), and `handledFromLog` leaves such a command out, so `/zforge` runs the same command again. An agent's commit that carries this line is refused like the other trusted lines. When the commit cannot be pushed, today's behaviour stays: the command's own comment asks to write it again. AI review rounds are counted only by a finished review, so a stop never used one up.
+
+**A verify run that failed records no verification**, whatever stopped it. The next run verifies again.
+
+**Jira.** The run's notice says that the usage limit was reached, not that a run failed. It is read from the marker with this run's id.
+
+**Local runs.** The message in the terminal says the same. A claimed command is taken back the same way.
+
+## Risks
+
+- The wording may change: the field is checked first, the text second, and an unknown text gives today's message.
+- An agent could write a false limit result. It gains nothing: the run stays red, and a round that is not counted runs again only when a person starts zforge.
