@@ -189,9 +189,9 @@ From the owner. They still apply.
 | Repository | Visibility | What it is for |
 |---|---|---|
 | `iAveshh/zenith-forge` | public | zforge; default branch `main` |
-| `iAveshh/factory-trial-pastebin` | public | the trial: a copy of a real app with branch protection and its own CI; default branch `goshujin` |
-| `iAveshh/factory-trial-python` | private | a whole ticket on a Python project |
-| `iAveshh/factory-bench` | private | the test-ticket set |
+| `iAveshh/zforge-trial-pastebin` | public | the trial: a copy of a real app with branch protection and its own CI; default branch `goshujin` |
+| `iAveshh/zforge-trial-python` | private | a whole ticket on a Python project |
+| `iAveshh/zforge-bench` | private | the test-ticket set |
 | `iAveshh/factory-acceptance-env` | public | tests of the GitHub environment approval |
 | `iAveshh/factory-acceptance` | private | early acceptance runs |
 | `iAveshh/factory-acceptance-opencode` | private | history only |

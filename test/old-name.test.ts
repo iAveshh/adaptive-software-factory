@@ -13,9 +13,6 @@ const OLD = /factory|factories/i;
 
 /** History, which says what was run under the old name; and this file, which names it. */
 const UNTOUCHED = ['docs/superpowers/', 'docs/decisions.md', 'docs/harness-research/', 'acceptance/', 'test/bench/review/set/', 'test/old-name.test.ts'];
-/** Until the projects are moved (plan, Task 6): the one-time script reads the old names. */
-const MOVE = ['scripts/move-project.mjs', 'test/move-project.test.ts', 'test/fixtures/move-project/'];
-
 /** The code: it names no other repository of ours, but for the one line below. */
 const CODE = ['src/', 'core/', 'scripts/'];
 const README_AND_CHANGELOG = ['README.md', 'CHANGELOG.md'];
@@ -35,13 +32,13 @@ const EXCEPTIONS: { text: string; files?: string[]; reason: string }[] = [
     '(to keep the settings, rename `factory.yaml` to `zforge.yaml`)',
   ].map((text) => ({ text, files: README_AND_CHANGELOG, reason: 'tells people how to leave the old package' })),
   { text: 'Up to 1.4.0 the product was called adaptive-software-factory and its command `factory`', files: ['docs/status.md'], reason: 'says what the older entries of that page were run with' },
-  { text: "const LONG = 'CAN LOWER A PROTECTION: iAveshh/factory-trial-pastebin: agents[0].model:", files: ['scripts/assistant-live-selftest.mjs'], reason: 'the question as recorded from the trial repository, under this name until Task 6' },
+  { text: "'factory-bench', ", files: ['test/bench-leak.test.ts'], reason: 'the former name of the bench repository, which a client install must not hold either' },
 ];
 
-/** Our other repositories, under these names until Task 6. A whole name only: `factory-bench-agent` is not one. */
-const REPOSITORIES = /factory-(?:trial-pastebin|trial-python|bench|acceptance(?:-env|-opencode)?)(?![\w-])/g;
+/** Our acceptance repositories, which keep their old names. A whole name only. */
+const REPOSITORIES = /factory-acceptance(?:-env|-opencode)?(?![\w-])/g;
 
-const inScope = (path: string): boolean => ![...UNTOUCHED, ...MOVE].some((p) => (p.endsWith('/') ? path.startsWith(p) : path === p));
+const inScope = (path: string): boolean => !UNTOUCHED.some((p) => (p.endsWith('/') ? path.startsWith(p) : path === p));
 const tracked = (): string[] => spawnSync('git', ['ls-files', '-z'], { encoding: 'utf8', maxBuffer: 1 << 26 }).stdout.split('\0').filter((p) => p !== '' && inScope(p));
 
 /** A file's text as far as it is checked: CHANGELOG.md down to the last release under the old name, without the exceptions. */

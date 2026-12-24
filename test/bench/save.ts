@@ -1,4 +1,4 @@
-// Saves one bench trial for the grade job (bench.yml of factory-bench). Test support only, never bundled.
+// Saves one bench trial for the grade job (bench.yml of zforge-bench). Test support only, never bundled.
 import { copyFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { scrubSecrets, scrubValuesAndTokens } from '../../src/evidence/scrub.js';

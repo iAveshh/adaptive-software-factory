@@ -1,5 +1,5 @@
 // The grade phase of a CI bench pass: `npm run bench:grade` (vitest with vitest.bench.config.ts). Run by the grade job of
-// factory-bench's bench.yml, as the runner's user, on the tips that the run job saved (`saveRun` in save.ts). It is not part
+// zforge-bench's bench.yml, as the runner's user, on the tips that the run job saved (`saveRun` in save.ts). It is not part
 // of `npm test`. The grader and the results belong to the runner's user; only the tip's own commands run as the other
 // account, through BENCH_GRADE_AS (see grade-as.ts). Inputs from the environment:
 //   BENCH_SET      a folder with tickets/, seeds/, hidden/ and VERSION (never on the agent's machine)

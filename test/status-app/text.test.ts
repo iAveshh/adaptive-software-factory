@@ -9,7 +9,7 @@ import { inFlightOrder } from '../../src/status-app/waiting.js';
 const NOW = Date.parse('2026-12-14T12:12:00Z');
 const view = (o: Partial<ChangeView> = {}): ChangeView => ({
   pr: 16, id: 'issue-15', title: 'Show sensible file sizes for empty and one-byte pastes',
-  url: 'https://github.com/iAveshh/factory-trial-pastebin/pull/16', issue: 15, issueAuthor: 'me',
+  url: 'https://github.com/iAveshh/zforge-trial-pastebin/pull/16', issue: 15, issueAuthor: 'me',
   stage: 'await-deploy-approval', status: 'waiting', waitingSince: '2026-12-14T12:00:00Z',
   tests: 'passed', verdict: 'APPROVE', costUsd: 0.055, deployed: null, tier: 'low', branch: 'zforge/issue-15',
   updatedAt: '2026-12-14T12:00:00Z', timeline: [], current: { kind: 'waiting', since: '2026-12-14T12:00:00Z' }, owner: 'me', ...o,
@@ -26,7 +26,7 @@ const snap = (o: Partial<Snapshot> = {}): Snapshot => ({
 
 describe('text answers', () => {
   it('changeText for a waiting change', () => {
-    expect(changeText(view(), NOW)).toBe('#16 Show sensible file sizes for empty and one-byte pastes — waiting on deploy approval for 12m\ntests passed · review APPROVE · $0.055 · https://github.com/iAveshh/factory-trial-pastebin/pull/16');
+    expect(changeText(view(), NOW)).toBe('#16 Show sensible file sizes for empty and one-byte pastes — waiting on deploy approval for 12m\ntests passed · review APPROVE · $0.055 · https://github.com/iAveshh/zforge-trial-pastebin/pull/16');
   });
   it('state texts', () => {
     expect(changeText(view({ stage: 'await-spec-approval' }), NOW)).toContain('waiting on spec approval for');
@@ -40,7 +40,7 @@ describe('text answers', () => {
   });
   it('non-waiting states and missing cost', () => {
     expect(changeText(view({ status: 'agent', stage: 'implement' as never, costUsd: null, tests: 'unknown' }), NOW)).toBe(
-      '#16 Show sensible file sizes for empty and one-byte pastes — agent working (implement)\ntests unknown · review APPROVE · cost not reported · https://github.com/iAveshh/factory-trial-pastebin/pull/16');
+      '#16 Show sensible file sizes for empty and one-byte pastes — agent working (implement)\ntests unknown · review APPROVE · cost not reported · https://github.com/iAveshh/zforge-trial-pastebin/pull/16');
     expect(changeText(view({ status: 'failed' }), NOW).split('\n')[0]).toMatch(/ — failed$/);
     expect(changeText(view({ status: 'done' }), NOW).split('\n')[0]).toMatch(/ — done$/);
   });

@@ -372,7 +372,7 @@ describe('status view', () => {
     bridge.openLink.mockResolvedValue(false);
     await click('[data-action="pr"]');
     expect(bridge.openLink).toHaveBeenCalledWith(`https://github.com/${REPO}/pull/16`);
-    expect(q('[data-fallback]')[0]?.textContent).toContain('https://github.com/iAveshh/factory-trial-pastebin/pull/16');
+    expect(q('[data-fallback]')[0]?.textContent).toContain('https://github.com/iAveshh/zforge-trial-pastebin/pull/16');
   });
 
   it('paused footer while the server backs off', async () => {
