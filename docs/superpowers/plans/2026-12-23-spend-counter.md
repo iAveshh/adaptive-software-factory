@@ -35,6 +35,6 @@ Design: `docs/superpowers/specs/2026-12-23-spend-counter-design.md`. Tests first
 
 ### Task 5: docs and checks
 
-- [x] `docs/cli.md`, `docs/workflow.md`, `docs/status-app.md`, `docs/onboarding.md` (where to see spend; licence figures), `README.md` (one line), `CHANGELOG.md` (an "Unreleased"
+- [x] `docs/cli.md`, `docs/workflow.md`, `docs/status-app.md`, `docs/daily-use.md` (where to see spend; licence figures), `README.md` (one line), `CHANGELOG.md` (an "Unreleased"
   section), `docs/decisions.md`, `docs/status.md`, `docs/handoff.md`, master plan (the "per-stage cost split" item).
-- [ ] Independent review; full suite with the pipeline tests; typecheck; bundle; render the real `cost.json` files of the trial repositories.
+- [x] Independent review; full suite with the pipeline tests; typecheck; bundle; render the real `cost.json` files of the trial repositories.

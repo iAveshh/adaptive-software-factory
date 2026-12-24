@@ -183,7 +183,7 @@ describe('acceptance runbook coverage', () => {
     }
   });
 
-  it('docs/status.md is linked from onboarding, names every UNVERIFIED id and the owner actions, and marks Cursor deferred', () => {
+  it('docs/status.md is linked from the old onboarding address, names every UNVERIFIED id and the owner actions, and marks Cursor deferred', () => {
     const st = readFileSync('docs/status.md', 'utf8');
     expect(readFileSync('docs/onboarding.md', 'utf8')).toContain('status.md');
     for (const id of new Set(srcLines().flatMap((h) => idsOf(h.line)))) expect(st, id).toContain(`\`${id}\``);
