@@ -2618,7 +2618,7 @@ limit_free() {
   LIMIT_FREED=1
 }
 ${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv, appNet, net)}${KEEP_UNPUSHED}run_harness() {
-  local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid pok attempt why built raced
+  local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid pok attempt why built raced tell
   FIX_LOST=""
   # Set when this run stopped at a usage limit of the account: the comment to post, and whether its claim was taken back.
   LIMIT_TEXT=""
@@ -2813,15 +2813,17 @@ ${rv === null ? '' : `  if [ -n "$REVIEW_SUM" ] && [ "$( { sha256sum < "$EV/ai-r
     comment "Zforge: the verification record of stage $stage was cleared: $FORGED_WHY."
   fi
   if [ "$stage" = verify ] && [ "\${PERSIST_VCODE:-none}" = none ]; then
+    # Only a reason that is the stop itself goes to the log after a usage limit; every other one is a comment.
+    tell=comment
     ${format ? `if [ -n "$FMT_COMMITTED" ]; then why="zforge's format step committed formatting changes after the verify run reviewed the code, so that review does not cover them; verify runs again on the formatted code"
     el` : ''}if [ -n "\${DEPS_STALE:-}" ]; then why="$DEFAULT_BRANCH was merged in this job and stack.installCommand failed afterwards, so the tests ran on the dependencies of the earlier code"
     elif [ -n "\${PERSIST_FORGED:-}" ]; then why="$FORGED_WHY"
     elif [ -n "\${LINKS_BAD:-}" ]; then why="the tree has a symlink that resolves into zforge-evidence/, or a symlink inside it ($LINKS_BAD); remove it (code must not reach the evidence folder) and push again"
     elif [ -n "$TESTS_FAILED" ]; then why="the trusted tests failed (see zforge-evidence/$ID/test-output.txt)"
-    elif [ -z "$SYNC_FAILED" ] && [ "$bad" -ne 0 ]; then why="the verify agent run did not finish"
+    elif [ -z "$SYNC_FAILED" ] && [ "$bad" -ne 0 ]; then why="the verify agent run did not finish"; tell=side_comment
     elif [ -n "$SYNC_FAILED" ] || [ -z "$TESTED_SIG" ]; then why="the work tree could not be brought to, or compared with, the code pushed to zforge/$ID"
     else why="code was pushed during the verify run, so the tested code is no longer the code on zforge/$ID; comment /zforge to verify the new code"; fi
-    side_comment "Zforge: the verification of stage verify was not recorded: $why."
+    "$tell" "Zforge: the verification of stage verify was not recorded: $why."
   fi
   if [ "$bad" -ne 0 ]; then
     if [ -z "$LIMIT_TEXT" ]; then

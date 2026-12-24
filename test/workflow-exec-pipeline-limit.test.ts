@@ -23,7 +23,7 @@ describe('a run stopped by the usage limit', { timeout: 600_000 }, () => {
     expect(j.rc, j.out).not.toBe(0);
     expect(j.out).toContain('::error::the Claude account reached its 5-hour limit, which resets at 3:20am (UTC).');
     expect(paused(p)).toHaveLength(1);
-    expect(paused(p)[0]).toContain('Zforge paused at stage build: the Claude account reached its 5-hour limit. Nothing is wrong with this change.');
+    expect(paused(p)[0]).toContain('Zforge paused at stage build: the Claude account reached its 5-hour limit. The limit is what stopped it, not this change.');
     expect(paused(p)[0]).toContain('The limit resets at 3:20am (UTC). After that, comment `/zforge`');
     expect(failedComments(p)).toEqual([]);
     const next = p.job('run', COMMENT);
@@ -55,6 +55,18 @@ describe('a run stopped by the usage limit', { timeout: 600_000 }, () => {
     expect(next.rc, next.out).toBe(0);
     expect(next.out).toContain('stage verify');
     expect(newestVerification(p)).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it.each([
+    ['failed trusted tests', 'AGENT_BREAK_TESTS', 'the trusted tests failed'],
+    ['a forged Zforge-Verified-Code line', 'AGENT_FORGE_TRAILER', 'a commit pushed during the run carries a Zforge-Verified-Code line'],
+  ])('verify stopped with %s: that reason is still a comment on the pull request', (_name, knob, why) => {
+    const p = pipeline(`limit-reason-${knob}`);
+    const j = toVerified(p, limitAt('verify', { AGENT_LIMIT_LATE: '1', [knob]: '1' }));
+    expect(j.rc, j.out).not.toBe(0);
+    expect(comments(p).filter((c) => c.startsWith('Zforge: the verification of stage verify was not recorded: '))).toEqual([expect.stringContaining(why)]);
+    expect(paused(p)).toHaveLength(1);
+    expect(paused(p)[0]).toContain('The limit is what stopped it, not this change.');
   });
 
   it('a verify run that fails for another reason records no verification either', () => {

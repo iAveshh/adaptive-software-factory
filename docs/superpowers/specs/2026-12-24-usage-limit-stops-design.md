@@ -32,13 +32,13 @@ Not in scope: starting again by itself after the reset (offered to the owner as 
 
 **The comment.** `zforge usage-limit` (trusted, workflow only) prints it, or nothing when the run did not stop at a limit:
 
-> Zforge paused at stage build: the Claude licence reached its 5-hour limit. Nothing is wrong with this change.
+> Zforge paused at stage build: the Claude licence reached its 5-hour limit. The limit is what stopped it, not this change.
 >
 > The limit resets at 3:20am (UTC). After that, comment `/zforge` and zforge goes on from this stage. A run started earlier stops again.
 >
 > This stop is not counted: it uses up no fix round and no redraft. [Open the run](…)
 
-It starts with the marker `<!-- zforge:usage-limit <run id> -->`. Without a reset time it says that Claude Code gave none. Before the pull request exists it goes on the ticket and says to remove the label `zforge` and add it again. With another sign-in than `claude-licence` it says "the Claude account". It takes the place of `Zforge run failed at stage …` and of the two side comments of a verify run (discarded files, verification not recorded), which go to the log only.
+It starts with the marker `<!-- zforge:usage-limit <run id> -->`. Without a reset time it says that Claude Code gave none. Before the pull request exists it goes on the ticket and says to remove the label `zforge` and add it again. With another sign-in than `claude-licence` it says "the Claude account". It takes the place of `Zforge run failed at stage …`. The comment about discarded files, and the reason "the verify agent run did not finish" of a verification that was not recorded, go to the log only. Every other reason (failed trusted tests, a forged `Zforge-Verified-Code` line, a bad symlink, a failed install, the work tree that could not be brought to the pushed code) is still a comment on the pull request.
 
 **The run stays red.** Nothing was built or verified, and a green run could satisfy a required check.
 
@@ -46,7 +46,7 @@ It starts with the marker `<!-- zforge:usage-limit <run id> -->`. Without a rese
 
 **A verify run that failed records no verification**, whatever stopped it. The next run verifies again.
 
-**Jira.** The run's notice says that the usage limit was reached, not that a run failed. It is read from the marker with this run's id.
+**Jira.** The run's notice says that the usage limit was reached, not that a run failed. It is read from the marker with this run's id. A Jira change stopped before its pull request exists still reads "a run failed", because there is no comment to read the marker from.
 
 **Local runs.** The message in the terminal says the same. A claimed command is taken back the same way. The worktree is removed only when the agent changed nothing: a commit, or a file it left uncommitted outside `zforge-work/` (ignored files do not count), keeps it, and the message says how to clear it.
 

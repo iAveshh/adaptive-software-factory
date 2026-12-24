@@ -2334,7 +2334,7 @@ ${then}`;
     for (const k of Object.keys(s.env)) if (/^(CLAUDE_CODE_USE_|ANTHROPIC_)/.test(k)) delete s.env[k];
     const r = await run(s);
     expect(r.code).toBe(1);
-    expect(r.err).toBe('the draft-spec run stopped: the Claude licence reached its 5-hour limit, which resets at 3:20am (UTC). Nothing is wrong with this change. Nothing was pushed. Run the same command again after the reset.\n');
+    expect(r.err).toBe('the draft-spec run stopped: the Claude licence reached its 5-hour limit, which resets at 3:20am (UTC). The limit is what stopped it, not this change. Nothing was pushed. Run the same command again after the reset.\n');
     expect(s.remoteTip(BR)).toBeNull();
     expect(s.worktrees()).toEqual([]);
     const again = await run(s);

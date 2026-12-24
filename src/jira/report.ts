@@ -140,7 +140,7 @@ export function noticesFor(s: ReportState): Notice[] {
   if (s.deployNext && s.pr !== null) addRun(`Zforge: deploy job started${on} (run ${s.runId}).`, 'It may wait for its environment approval on GitHub.');
   if (s.deployedCommit !== null) add(`Zforge: deployed${on} (${s.deployedCommit.slice(0, 12)}).`, 'The verified change is deployed; a person merges the pull request on GitHub.');
   // A stop at the usage limit is no failure of the change: the notice says so.
-  if (s.runFailed && s.limited === true) addRun(`Zforge: the usage limit was reached (run ${s.runId}).`, 'Nothing is wrong with the change. After the limit resets, a person comments /zforge on the pull request.');
+  if (s.runFailed && s.limited === true) addRun(`Zforge: the usage limit was reached (run ${s.runId}).`, 'The limit is what stopped it, not this change. After the limit resets, a person comments /zforge on the pull request.');
   else if (s.runFailed && s.job === 'deploy') addRun(`Zforge: the deploy job failed or its approval was refused (run ${s.runId}).`, 'See the run on GitHub; nothing more was deployed by it.');
   else if (s.runFailed) addRun(`Zforge: a run failed (run ${s.runId}).`, s.pr === null ? 'See the run on GitHub; a person starts the run again.' : 'See the run on GitHub; a person comments /zforge on the pull request to try again.');
   return out;

@@ -4,7 +4,7 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 ## Unreleased
 
-- A run that stops at the Claude usage limit now says so on the pull request: which limit, when it resets (when Claude Code says), that nothing is wrong with the change, and to comment `/zforge` after the reset. The stop uses up no CI fix round and no `/zforge revise` or `/zforge fix`. Local runs and Jira say the same.
+- A run that stops at the Claude usage limit now says so on the pull request: which limit, when it resets (when Claude Code says), that the limit is what stopped it, not the change, and to comment `/zforge` after the reset. The stop uses up no CI fix round and no `/zforge revise` or `/zforge fix`. Local runs and Jira say the same.
 - Fixed: a `verify` run that stopped or failed still recorded the code as verified when the tests passed. It records nothing now, and the next run verifies again.
 
 ### Needs your attention

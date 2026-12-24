@@ -67,7 +67,7 @@ describe('jira report: notices from state', () => {
   it('a run stopped by the usage limit is not reported as failed', () => {
     const n = noticesFor({ ...base, runFailed: true, limited: true });
     expect(n.map((x) => x.first)).toEqual(['Zforge: the usage limit was reached (run 99).']);
-    expect(n[0]!.body).toContain('Nothing is wrong with the change. After the limit resets, a person comments /zforge on the pull request.');
+    expect(n[0]!.body).toContain('The limit is what stopped it, not this change. After the limit resets, a person comments /zforge on the pull request.');
     expect(firsts({ runFailed: true, job: 'deploy', limited: true })).toEqual(['Zforge: the usage limit was reached (run 99).']);
     expect(firsts({ runFailed: false, limited: true })).toEqual([]);
   });

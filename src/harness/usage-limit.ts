@@ -13,7 +13,7 @@ const when = (resets: string): string => `${/^[0-9]/.test(resets) ? 'at' : 'on'}
 
 /** One line, for the log and the terminal. */
 export function limitLine(o: Limited): string {
-  return `${reached(o)}${o.limit.resets === null ? '' : `, which resets ${when(o.limit.resets)}`}. Nothing is wrong with this change`;
+  return `${reached(o)}${o.limit.resets === null ? '' : `, which resets ${when(o.limit.resets)}`}. The limit is what stopped it, not this change`;
 }
 
 /** The comment of the workflow; `pr` null: before the pull request exists it goes on the ticket. */
@@ -22,7 +22,7 @@ export function limitComment(o: Limited & { stage: string; pr: number | null; ru
   const next = o.pr === null ? 'remove the label `zforge` from this ticket and add it again' : 'comment `/zforge` and zforge goes on from this stage';
   return [
     `<!-- zforge:usage-limit ${o.runId} -->`,
-    `Zforge paused at stage ${o.stage}: ${reached(o)}. Nothing is wrong with this change.`,
+    `Zforge paused at stage ${o.stage}: ${reached(o)}. The limit is what stopped it, not this change.`,
     '',
     `${after} ${next}. A run started earlier stops again.`,
     '',
