@@ -84,6 +84,7 @@ Everything here is merged into `main`.
 | Your CI in the loop, outside services, network limits | checks of your own CI, service containers, limits on where agents can connect | [your CI](guides/your-ci.md), [services](guides/services.md), [network](guides/network.md) |
 | Any project by configuration | language detection, `stack.tools`, one `model` setting | [settings](settings.md) |
 | Status app | read-only cards | [`status-app.md`](status-app.md) |
+| Tokens and spend | what each agent used, on every pull request and in the status app; not yet seen with a real run | [what a change used](daily-use.md#what-a-change-used) |
 | Evaluation | a known-bug set for the reviewer and a test-ticket bench | [maintainers](maintainers.md) |
 | Docs rewrite | new user pages, guides and picture | written on the docs branch, awaiting merge (plan `superpowers/plans/2026-12-24-docs-and-onboarding.md`) |
 
