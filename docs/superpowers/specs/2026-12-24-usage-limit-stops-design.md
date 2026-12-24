@@ -54,3 +54,12 @@ It starts with the marker `<!-- zforge:usage-limit <run id> -->`. Without a rese
 
 - The wording may change: the field is checked first, the text second, and an unknown text gives today's message.
 - An agent could write a false limit result. It gains nothing: the run stays red, and a round that is not counted runs again only when a person starts zforge.
+
+## The status app (added after the board of pull request 66)
+
+An open change whose newest run by a person failed at a usage limit is not `failed`. It has `status: 'limited'`, `current.kind: 'limited'` and `limit: { name, resets }` (each null when the comment does not give it).
+
+- **How it is known:** a comment by the workflow bot (`WORKFLOW_BOT`, never anyone else) that starts with `<!-- zforge:usage-limit <run id> -->`, for that run id, posted at or after the run's `run_started_at` (a re-run keeps the id, so an older comment is not about it). The name and the reset time are taken from the comment's own sentences with a strict pattern; what does not match is null. No other comment text reaches the view. One pure function reads it, for the board and the figures.
+- **What it says:** row text `paused · usage limit`, the full text and the badge with `resets 3:20am (UTC)` when known, and nothing about a reset when it is not. A person has to comment `/zforge`, so it is amber, counts with "waiting on people" on the pills and is ordered with the waiting and failed changes. It is not in the "failed" count, and no "failed" notice is given for it. The text summary counts it apart.
+- **Figures:** `failedRun` leaves out a run that stopped at a limit. Changes from before this release have no such comment and stay as they were.
+- The app stays read-only.
