@@ -6,6 +6,7 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 - Each pull request shows the tokens and dollars of each agent and in total; the deploy comment repeats the line and the table. The dollars are Claude Code's estimate at API prices, and licence use is not called a charge.
 - The status app shows the same for one change, and for each agent over the last 14 days.
+- The status app's board is new. Four counts that filter the list, and the tabs Changes, Spend and Trends. Every pull request shows its dollars and tokens and opens to each agent's part; the Spend tab adds them up for open and merged changes. You can search, filter and sort, and switch between light and dark. The stage lane is gone. The app is not in the release package: build it again from a clone (`npm run bundle`).
 - CI fix rounds and fixes a person asked for have their own rows, apart from AI review fixes.
 - A run that fails, times out or is stopped is now listed, and a total with a missing figure says "at least". A local run that pushes nothing keeps its figures on your machine for the next pushed run of that change.
 

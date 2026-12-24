@@ -63,7 +63,7 @@ The known-bug set has planted bugs in a toy app, so it is easier than real work.
 | `/zforge` running the reviewer again after the "port in use" pause | not run |
 | Jira rows a free site could still show: the health check, a scoped token with `jira.cloudId`, a company-managed project, a moved ticket, a parent in another project, text from the real editor (`acceptance/jira.md`) | not run |
 | Network limits: IPv6 | the hosted runner has no IPv6 route |
-| Status app: each element of the cards, the AI review cards, the Jira card, Claude Desktop chat, VS Code | not tried |
+| Status app: each element of the cards, the board with spend (tabs, filters, merged changes, theme switch), the AI review cards, the Jira card, Claude Desktop chat, VS Code | not tried |
 | Jira: project permissions, issue security, a service account, paid rate limits | a free Jira site cannot show them |
 | Features in several pull requests and the `/zforge` commands | partly seen (`acceptance/workflow-gaps.md`) |
 | A whole change in a project whose agent files are links; a project whose own title check judges zforge's title | not run |
