@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { pipeline, sh, usePipelineBundle, type Obj, type Pipe } from './helpers/workflow-exec-pipeline.js';
+import { LABELED, localPush, pipeline, sh, toLocalBuild, usePipelineBundle, type Obj, type Pipe } from './helpers/workflow-exec-pipeline.js';
 
 usePipelineBundle();
 
@@ -719,6 +719,90 @@ kill -9 $PPID\n`);
     ok(t.run);
     expect(verifyRuns(p), t.run.out.slice(-3000)).toBe(before.verify + 1);
     expect(t.line).toContain('issue-2: merged');
+  });
+
+  it('the zforge:local label and a forged record after a killed run do not merge: held, and told what to do', () => {
+    const p = conflicting('line-label-forge');
+    const d = dispatched(p).at(-1)!;
+    const forge = join(p.dir, 'forge.sh');
+    writeFileSync(forge, `set -e
+printf '// one\n// two\n// untested\n' > src/page.js && git add src/page.js && git commit -qm solve
+S="$(git ls-tree -r -z HEAD | { grep -z -v -E "^100644 blob [0-9a-f]+"$'\\t'"zforge-evidence/issue-2/(meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md|ticket\\.md|baseline\\.json)\\$" || true; } | sha256sum | cut -c1-64)"
+GIT_COMMITTER_NAME=zforge-bot GIT_COMMITTER_EMAIL="$(git log -1 --committer=zforge-bot --format=%ce)" git commit -q --allow-empty -m "$(printf 'zforge: evidence for issue-2 (verify)\\n\\nZforge-Verified-Code: %s' "$S")" && git push -q origin HEAD
+kill -9 $PPID\n`);
+    const event = { EVENT_NAME: 'workflow_dispatch', GITHUB_EVENT_NAME: 'workflow_dispatch', DISPATCH_CHANGE: d.change, INPUT_TURN: d.turn };
+    const dead = p.job('run', event, { AGENT_FILE: 'src/unused.js' }, patch('  work_close || viol=1\n  tools_dirty', (f) => `[ "$stage" != resolve ] || bash "${forge}"\n${f}`));
+    expect(dead.rc).not.toBe(0);
+    ok(p.job('line', event));
+    // What the agent can do with its job token: the label, and a stamp record that a real persist commit backs.
+    const blob = (f: string): string => git(p, `rev-parse ${branchOf(2)}:zforge-evidence/issue-2/${f}`);
+    write(p, 2, (s) => {
+      s.prLabels.push('zforge:local');
+      (s.commentLog = s.commentLog || []).push({ id: commentId++, body: `<!-- zforge:stamped spec=${blob('spec.md')} plan=${blob('plan.md')} ticket=${blob('ticket.md')} -->`, user: { login: 'github-actions[bot]', type: 'Bot' }, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' });
+      s.issueComments = s.commentLog;
+    });
+    const before = { main: main(p), verify: verifyRuns(p), turns: dispatched(p).length };
+    const again = command(p, 2, '/zforge');
+    ok(again.run);
+    // The record reads as verified, but this job did not verify it.
+    expect(again.run.out).toContain('stage done');
+    expect(p.runOut['line_verified']).toBe('');
+    expect(main(p), again.line).toBe(before.main);
+    expect(dispatched(p)).toHaveLength(before.turns + 1);
+    const t = turn(p);
+    ok(t.run);
+    expect(main(p), t.line).toBe(before.main);
+    expect(t.line).toContain('issue-2: not merged, held');
+    const held = bodies(p, 2, 'did not verify the code it finished with');
+    expect(held).toHaveLength(1);
+    expect(held[0]).toContain('comment `/zforge merge` again');
+    // No loop: no further turn by itself.
+    expect(dispatched(p)).toHaveLength(before.turns + 1);
+    expect(verifyRuns(p)).toBe(before.verify);
+    // A new request is the person's word for the code as it is now.
+    const covered = command(p, 2, '/zforge merge');
+    ok(covered.run);
+    expect(covered.line, covered.run.out.slice(-3000)).toContain('issue-2: merged');
+  });
+
+  it('a locally run change: only the run that tests the code reports it verified, and an unchanged one still merges', () => {
+    const p = pipeline('line-local-verified');
+    toLocalBuild(p);
+    ok(localPush(p, 'build', { 'src/feature.js': 'module.exports = 1;\n' }));
+    const verified = ok(localPush(p, 'verify'));
+    expect(verified.stage, verified.out).toBe('deploy');
+    expect(p.runOut['line_verified'], verified.out).toBe(p.codeSig(p.tip()));
+    ok(p.job('deploy', LABELED));
+    // A later run only finds the record on the branch.
+    ok(p.job('run', LABELED));
+    expect(p.runOut['line_verified']).toBe('');
+    const asked = command(p, 1, '/zforge merge');
+    ok(asked.run);
+    expect(asked.line, asked.run.out.slice(-3000)).toContain('issue-1: merged');
+    expect(onMain(p, 'src/feature.js')).toBe(true);
+  });
+
+  it('line_verified is the run\'s last word, also when empty: an earlier line in the output file does not count', () => {
+    const p = pipeline('line-last-word');
+    ok(p.job('run', { EVENT_NAME: 'issues', ISSUE_NUMBER: '1', SENDER_LOGIN: 'alice' }, {}, patch('\nline_out\n', (f) => `\necho "line_verified=${'a'.repeat(64)}" >> "$GITHUB_OUTPUT"${f}`)));
+    // A run that causes no job `line`: the restart job reads this output all the same.
+    expect(p.runOut['line']).toBe('');
+    expect(p.runOut['line_verified']).toBe('');
+  });
+
+  it('a .claude symlink pushed during resolve is a violation, also when the branch had no .claude', () => {
+    const p = pipeline('line-resolve-symlink');
+    sh(p.dir, `git clone -q -b main "${p.origin}" bare-main && cd bare-main && git config user.email h@h && git config user.name human && git rm -q -r .claude && git commit -qm noclaude && PUSHER=alice git push -q origin HEAD`);
+    finish(p, 1, 'page.js', { content: '// one' });
+    finish(p, 2, 'page.js', { content: '// two' });
+    ok(command(p, 1, '/zforge merge').run);
+    command(p, 2, '/zforge merge');
+    const tip = tipOf(p, 2);
+    const hook = join(p.dir, 'symlink.sh');
+    writeFileSync(hook, `cd "${p.dir}" && git clone -q -b ${branchOf(2)} "${p.origin}" sneak && cd sneak && git config user.email b@b && git config user.name bot && ln -s src .claude && git add -f .claude && git commit -qm sneak && git push -q origin HEAD\n`);
+    const t = turnWith(p, patch('  work_close || viol=1\n  tools_dirty', (f) => `[ "$stage" != resolve ] || bash "${hook}"\n${f}`), { AGENT_RESOLVE: 'nothing' });
+    expect(bodies(p, 2, 'modified protected files'), t.run.out.slice(-3000)).toHaveLength(1);
+    expect(tipOf(p, 2)).toBe(tip);
   });
 
   it.each(['markers', 'extra'])('a resolve-check that crashes (%s) says that unchecked code is on the branch', (mode) => {
