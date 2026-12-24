@@ -296,6 +296,10 @@ describe('readChange', () => {
     const skipped = runsWith({ conclusion: 'skipped', run_started_at: after(30), updated_at: after(31) });
     const v = await readChange(fake({ '/pulls/16/commits': upTo('81953e3'), [RUNS16]: skipped, '/issues/16/comments': comments }), REPO, open16, await config(), Date.parse(after(200)));
     expect(v).toMatchObject({ status: 'limited', limit: { name: 'weekly', resets: null }, current: { kind: 'limited', since: after(10) } });
+    // At a stage that waits for nobody a later failure comes back in the same way.
+    comments.splice(1, 0, { id: 3, body: 'Zforge run failed; see workflow logs.', created_at: after(15), user: { login: 'github-actions[bot]' } });
+    const failed = await readChange(fake({ '/pulls/16/commits': upTo('81953e3'), [RUNS16]: skipped, '/issues/16/comments': comments }), REPO, open16, await config(), Date.parse(after(200)));
+    expect(failed).toMatchObject({ status: 'failed', current: { kind: 'failed', since: after(15) } });
   });
 
   it('a change that is done by the facts is not stopped by an old pause', async () => {
@@ -341,11 +345,20 @@ describe('readChange', () => {
       const v = await read('21:34', day('21:40'), said('21:33', '/zforge fix x'), { ...failed, created_at: '2026-12-14T21:34:01Z' });
       expect(v).toMatchObject({ status: 'limited', limit: { name: 'weekly', resets: null }, current: { kind: 'limited', since: day('21:34') } });
     });
-    it('gives way to a later failure, which a silent /zforge falls back to', async () => {
+    it('gives way to a later failure, and a silent /zforge at the gate then reads waiting', async () => {
       const comments = [said('21:30'), { ...bot('Zforge run failed at stage draft-plan (iteration 1). See u', '21:31'), created_at: '2026-12-14T21:31:34Z' }, said('21:40')];
       expect(await read('21:29', day('21:50'), ...comments)).toMatchObject({ status: 'agent', current: { kind: 'agent-ci', since: day('21:40') } });
       const v = await read('21:29', '2026-12-15T00:33:00Z', ...comments);
-      expect(v).toMatchObject({ status: 'failed', current: { kind: 'failed', since: '2026-12-14T21:31:34Z' } });
+      expect(v).toMatchObject(normal);
+      expect('limit' in v).toBe(false);
+    });
+    it('and a later failure is resolved at a gate by a /zforge that had nothing to do', async () => {
+      const comments = [bot('<!-- zforge:plan-ready x -->\ntext', '21:35'), said('21:36'), bot('Zforge run failed; see workflow logs.', '21:37')];
+      expect(await read('21:34', '2026-12-15T00:33:00Z', ...comments)).toMatchObject({ stage: 'await-plan-approval', status: 'failed' });
+      comments.push(said('21:40'));
+      expect(await read('21:34', day('21:50'), ...comments)).toMatchObject({ status: 'agent', current: { kind: 'agent-ci', since: day('21:40') } });
+      const v = await read('21:34', '2026-12-15T00:40:00Z', ...comments);
+      expect(v).toMatchObject(normal);
       expect('limit' in v).toBe(false);
     });
   });

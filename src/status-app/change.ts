@@ -298,9 +298,10 @@ const COMMAND_MS = (REVIEW_RUN_JOB_MINUTES + 10) * 60_000;
  * What the comments say about an open change after a run paused at a usage limit; null when there was no pause, or
  * something moved the change on after the last stop (the pause, or a later failure or pause). GitHub lists a run started
  * by a comment under the default branch, so `runs` (the branch's runs by a person, newest first) never has a `/zforge`
- * run: only the comments tell what happened to it.
+ * run: only the comments tell what happened to it. With `atGate` (the stage by the facts waits for a person) a command
+ * that counts no longer also resolves the stop: a run with nothing to do at a gate leaves neither a commit nor a comment.
  */
-export function stopOf(comments: RawComment[], runs: RawRun[], newestCommit: string | null, now: number): Stop | null {
+export function stopOf(comments: RawComment[], runs: RawRun[], newestCommit: string | null, now: number, atGate = false): Stop | null {
   const byTime = comments.filter((m) => !Number.isNaN(Date.parse(m.created_at))).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
   let last: Stop | null = null;
   /** The time of the newest pause. */
@@ -344,10 +345,11 @@ export function stopOf(comments: RawComment[], runs: RawRun[], newestCommit: str
   // A failing run pushes its evidence before it comments, so a stop is moved on only by a commit after its comment.
   // The 2 minutes: zforge's own commits are pushed around its comments, with times from the runner's clock.
   if (newestCommit !== null && Date.parse(newestCommit) > stopped + GRACE) return null;
+  if (command === null) return last;
+  if (now - Date.parse(command) <= COMMAND_MS) return { status: 'agent', since: command, limit: null };
   // A command whose run was cancelled or timed out, or ended with no commit and no comment, counts no longer: the
-  // stop before it stands.
-  if (command !== null && now - Date.parse(command) <= COMMAND_MS) return { status: 'agent', since: command, limit: null };
-  return last;
+  // stop before it stands, except at a gate.
+  return atGate ? null : last;
 }
 
 const VERDICT = /^(APPROVE|CONCERNS|BLOCK\w*|REJECT\w*)/i;
@@ -452,7 +454,7 @@ export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSum
   const newestCommit = commits.length > 0 ? commits[commits.length - 1].at : null;
   const closed = pr.state === 'closed' || pr.merged_at !== null;
   // Nothing is left to stop once the facts say done.
-  const stop = closed || stage === 'done' ? null : stopOf(comments, personRuns, newestCommit, now);
+  const stop = closed || stage === 'done' ? null : stopOf(comments, personRuns, newestCommit, now, WAITING_STAGES.has(stage));
   if (closed) {
     // A closed or merged change is finished: no run can make it failed or at work.
     status = 'done';
