@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse, stringify } from 'yaml';
 import { loadConfig, ConfigError } from '../src/config/load.js';
-import { zforgeConfigSchema, hasCiAgent, LOCAL_HARNESS_IDS } from '../src/config/schema.js';
+import { zforgeConfigSchema, hasCiAgent, LOCAL_HARNESS_IDS, APP_KEY_SECRET, appLogin } from '../src/config/schema.js';
 import { IMPLEMENTED_HARNESSES } from '../src/harness/index.js';
 import { validateConfigProblems } from '../src/cli/stage.js';
 
@@ -603,5 +603,64 @@ describe('approvals.reviewersOnly', () => {
 
   it('rejects an unknown key in approvals', () => {
     expect(() => load({ reviewersOnly: true, deploy: true }, ['alice'])).toThrow(/approvals/);
+  });
+});
+
+describe('github.app', () => {
+  const APP = { slug: 'zforge-acme', clientId: 'Iv23liAbCdEf', botId: 123456789 };
+  const load = (app: unknown, mode: string | null = 'report', more: (o: Obj) => void = () => {}) => loadConfig(writeVariant((o) => {
+    if (app !== undefined) o.github = { app };
+    if (mode !== null) o.network = { mode };
+    more(o);
+  }));
+
+  it('takes a full entry, and enabled is true when not set', () => {
+    expect(load(APP).github?.app).toEqual({ enabled: true, ...APP });
+    expect(load({ ...APP, enabled: false }).github?.app).toEqual({ enabled: false, ...APP });
+    expect(appLogin(load(APP))).toBe('zforge-acme[bot]');
+  });
+
+  it('a config without github parses to the same object as before', () => {
+    const c = load(undefined, null);
+    expect('github' in c).toBe(false);
+    expect(appLogin(c)).toBeUndefined();
+    expect(APP_KEY_SECRET).toBe('ZFORGE_APP_PRIVATE_KEY');
+  });
+
+  it.each([
+    ['slug', 'Zforge'], ['slug', '-zforge'], ['slug', 'a'.repeat(35)], ['slug', 'a b'], ['slug', ''],
+    ['clientId', 'Iv1'], ['clientId', 'x'.repeat(65)], ['clientId', 'Iv23li abc'], ['clientId', 'Iv23li-abc'],
+    ['botId', 0], ['botId', -1], ['botId', 1.5], ['botId', 2 ** 53], ['botId', '123'],
+  ])('refuses %s %j', (key, value) => {
+    expect(() => load({ ...APP, [key]: value })).toThrow(new RegExp(`github\\.app\\.${key}`));
+  });
+
+  it('refuses a missing field and an unknown key', () => {
+    for (const key of ['slug', 'clientId', 'botId']) expect(() => load({ ...APP, [key]: undefined }), key).toThrow(new RegExp(`github\\.app\\.${key}`));
+    expect(() => load({ ...APP, pem: 'x' })).toThrow(/pem/);
+    expect(() => load(APP, 'report', (o) => { sub(o, 'github').token = 'x'; })).toThrow(/token/);
+  });
+
+  it.each([null, 'off'])('enabled with network.mode %s is refused, and both ways out are named', (mode) => {
+    expect(() => load(APP, mode)).toThrow(/zforge settings set network\.mode report.*or remove github\.app/);
+  });
+
+  it('takes enforce, and enabled: false needs no network mode', () => {
+    expect(load(APP, 'enforce').github?.app?.enabled).toBe(true);
+    expect(load({ ...APP, enabled: false }, null).github?.app?.enabled).toBe(false);
+    expect(load({ ...APP, enabled: false }, 'off').github?.app?.enabled).toBe(false);
+  });
+
+  it('deploy.secrets may not hold the App key', () => {
+    expect(() => load(undefined, null, (o) => { sub(o, 'deploy').secrets = [APP_KEY_SECRET]; })).toThrow(/deploy\.secrets may not include ZFORGE_APP_PRIVATE_KEY/);
+  });
+
+  it('the agent may not take the App key as its endpoint secret', () => {
+    expect(() => load(undefined, null, (o) => {
+      delete o.harness;
+      delete o.harnessVersion;
+      o.agents = [{ harness: 'copilot', auth: 'openai-compatible', version: '1.2.3', model: 'm', baseUrl: 'https://llm.example.com/v1', secret: APP_KEY_SECRET }];
+      o.aiReview = { enabled: false };
+    })).toThrow(/ZFORGE_APP_PRIVATE_KEY/);
   });
 });

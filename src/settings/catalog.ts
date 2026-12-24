@@ -55,6 +55,10 @@ export const SETTINGS: readonly Setting[] = [
     ['client', REQUIRED, 'A name for the project or customer, kept in zforge.yaml; no step of zforge reads it today.', { ...NEED, safe: true, example: 'acme-shop' }],
     ['codeHost.kind', REQUIRED, 'Where the code lives; `github` is the only value.', NEED],
     ['codeHost.defaultBranch', REQUIRED, 'The branch that local runs, the pull request facts, the CI check reader and `validate-config --remote` treat as the default (the workflow takes it from GitHub itself); it must be GitHub\'s default branch.', { ...NEED, example: 'main' }],
+    ['github.app.enabled', 'not set (true)', 'Whether zforge posts under the name and logo of your GitHub App, which `zforge identity` sets up and which needs `network.mode` `report` or `enforce`.'],
+    ['github.app.slug', 'not set', 'The short name of your App, which then posts as `<slug>[bot]`.', { example: 'zforge-acme' }],
+    ['github.app.clientId', 'not set', 'The client id of your App, which goes with its private key.', { example: 'Iv23liAbCdEf' }],
+    ['github.app.botId', 'not set', 'The numeric id of the App\'s bot user, by which zforge knows its own comments, also after a rename.', { example: '123456789' }],
   ]),
   ...list('Agent and sign-in', [
     ['model', 'not set (each agent picks)', 'The model every agent uses, unless a setting below names another.', { ...R, reinstallNote: 'with Copilot only', reinstallFor: 'copilot', safe: true, example: 'claude-sonnet-5-6' }],
@@ -243,6 +247,7 @@ export function settingsMarkdown(): string {
       ['JIRA_API_TOKEN', '`jira.tickets: true`'],
       ['JIRA_EMAIL', '`jira.tickets: true` without `jira.email`'],
     ].map(([name, when]) => `| \`${name}\` | ${when} | \`gh secret set ${name} --repo <owner>/<repo>\` |`)),
+    '| `ZFORGE_APP_PRIVATE_KEY` | `github.app` is set and not `enabled: false` (optional: without it zforge posts as `github-actions`) | `zforge identity` |',
     '| the name in `agents[].secret` | `auth: openai-compatible` | `gh secret set <NAME> --repo <owner>/<repo>` |',
     '| each name in `deploy.secrets` | your deploy command needs it | `gh secret set <NAME> --env <environment> --repo <owner>/<repo>` |',
     '',

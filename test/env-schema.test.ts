@@ -27,7 +27,7 @@ describe('environments in zforge.yaml', () => {
     for (const n of ['ticket', 'state', 'change', 'config']) expect(messages(parse({ resources: { [n]: { local: { pack: 'container@1' } } } })).join()).toContain('reserved');
   });
   it('refuses resource and need names whose first - segment is reserved (forwardedEnv drops ZFORGE_TICKET_*)', () => {
-    for (const n of ['ticket-db', 'status-api', 'env-x']) {
+    for (const n of ['ticket-db', 'status-api', 'env-x', 'app', 'app-db']) {
       expect(messages(parse({ resources: { [n]: { local: { pack: 'container@1' } } } })).join(), n).toContain('reserved');
       expect(messages(parse({ profile: 'p', profileSha256: 'a'.repeat(64), needs: { [n]: { type: 'postgres' } } })).join(), n).toContain('reserved');
     }
