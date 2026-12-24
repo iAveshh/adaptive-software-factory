@@ -564,15 +564,15 @@ T8 and T9 of `acceptance/team-trial.md` are repaired on a branch (plan `2026-12-
 
 The owner's ruling: "lets complete all the waves record learnings and then will think about this". What each wave of the stress test teaches stands in `acceptance/stress-test.md`.
 
-- [x] Wave 1 (10 small tickets): learnings W1 to W16 recorded.
+- [x] Wave 1 (10 small tickets): learnings W1 to W18 recorded.
 - [ ] Wave 2 (24 connected tickets): record its learnings.
-- [ ] Wave 3 (changes that conflict): record its learnings. Needs the merge order work.
-- [ ] Wave 4 (bug reports and small everyday cases): record its learnings.
-- [ ] Wave 5 (a second person, an update of zforge while changes are open, a local run): record its learnings. Needs the owner's computer and a second person.
+- [ ] Wave 3: record its learnings.
+- [ ] Wave 4: record its learnings.
+- [ ] Wave 5: record its learnings.
 - [ ] After the last wave, with the owner: go through all open learnings together and decide what is repaired, in which order, and what stays as it is.
 - [ ] In the same talk: should zforge learn from its own runs? That is Phase 2 and the parked branch `lessons` (one lesson per change, read by later agents). It was parked because ticket text could influence later agents, and because no need was shown.
 
-Two changes that break main together (W5) are covered by the merge order work for changes merged with `/zforge merge`. That work goes on as before.
+Two changes that break main together (W5) are what the merge order work (`/zforge merge`, not merged yet) is meant to prevent. That work goes on as before.
 
 A gap that stops a wave is brought to the owner at once and does not wait for the end.
 
