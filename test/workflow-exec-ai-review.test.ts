@@ -304,6 +304,29 @@ exec "${join(bin, 'gh-stub')}" "$@"
       expect(logOf(s)).not.toContain('AGENT');
     });
 
+    it('(AI9d) three questions answered in three runs give one comment; a question of a later round gives a second', () => {
+      const q = (id: string): Obj => ({ id, severity: 'decision', file: 'legit.txt', title: `Which ${id}?`, body: 'b', status: 'open' });
+      const s = scenario('ai-waiting-three', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'await-decision', REAL_CLI: bundle, REAL_REVIEW: 'waiting' },
+        { wf: wfAi, setup: withRecord([q('d1'), q('d2'), q('d3')]) });
+      const store = keepComments(s);
+      const count = (): number => (JSON.parse(readFileSync(store, 'utf8')) as { body: string }[]).filter((c) => c.body.includes('<!-- zforge:ai-review-waiting -->')).length;
+      const answers: Obj = {};
+      const next = (id?: string): void => {
+        if (id !== undefined) answers[id] = { login: 'alice', at: '2026-12-16T13:00:00Z', text: 'A', fingerprint: `legit.txt\u0000Which ${id}?` };
+        expect(s.run('run', id === undefined ? {} : { ANSWERS: JSON.stringify(answers), ZFORGE_ANSWER_RUN: 'true' }), s.out()).toBe(0);
+        sh(s.work, 'git switch -q -f main && git branch -q -D zforge/issue-1');
+      };
+      next();
+      next('d1');
+      next('d2');
+      next('d3');
+      expect(count()).toBe(1);
+      // A later round brings a new question.
+      sh(s.work, `git fetch -q origin zforge/issue-1 && git switch -q -c later FETCH_HEAD && node -e 'const fs=require("fs"),f="zforge-evidence/issue-1/ai-review.json",r=JSON.parse(fs.readFileSync(f));r.round=2;r.bodyOnly.push(${JSON.stringify(q('d4'))});fs.writeFileSync(f,JSON.stringify(r))' && git commit -qam round2 && git push -q origin later:zforge/issue-1 && git switch -q main && git branch -q -D later`);
+      next();
+      expect(count()).toBe(2);
+    });
+
     it('(AI9c) a run that finds an answer posts no waiting comment', () => {
       const s = scenario('ai-waiting-answered', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'await-decision,done', DECIDE: '{"d1":{"login":"alice","at":"2026-12-16T10:00:00Z","text":"A","fingerprint":"x"}}' }, { preBranch: true, wf: wfAi });
       expect(s.run('run')).toBe(0);
@@ -560,6 +583,14 @@ exec "${join(bin, 'gh-stub')}" "$@"
         labelLocal(ci);
         expect(ci.run('run')).toBe(0);
         expect(sh(ci.work, `git --git-dir="${ci.origin}" log -1 --format='%s|%b' zforge/issue-1`)).toBe('zforge: stamp for issue-1|Zforge-Evidence-Changed: spec.md');
+      });
+
+      it('(AIL8) the waiting comment of a zforge:local change is asked for with --local', () => {
+        const s = scenario('ail-wait', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'await-decision', ANTHROPIC_API_KEY: '' },
+          { wf: wfAi, setup: localCommit('ai-review', { 'spec.md': 'spec' }) });
+        labelLocal(s);
+        expect(s.run('run')).toBe(0);
+        expect(logOf(s)).toMatch(/cli review waiting --change issue-1 .* --local/);
       });
 
       it('(AIL1) local_stage ai-review records the committed findings with the trusted CLI, persists, then posts; no agent runs', () => {

@@ -1499,11 +1499,13 @@ describe('AI review in the workflow', () => {
     // byte for byte those of the commit before.
     // Re-pinned 2026-12-24 (T8): ai_wait posts the waiting comment at await-decision; the render diff is that block only.
     // Re-pinned 2026-12-24 (T9): the job deploy-check, and the deploy job's needs and if, are new (render diff checked).
+    // Re-pinned 2026-12-24 (review fixes of T8 and T9): deploy-check passes the default branch (and, in the AI renders,
+    // `review waiting` takes --local); render diff checked.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '5660f50f3251a7ab4699df331679329a1fc527941c8c7dafcae7fac4363009c5'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'f7e45bae3debde2459f52c8878ae771dafcbaafb78aa5a9a6976b985743bbab2'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '00292f312c49d6aa431479adea24b54c3816be4976c86a698dee82eabc8bb41f'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '54286225cb5e5b04f2dd1e96628fa135755c9f2622c8070820b55bc7f6583536'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'ffdd450ed9f3f2941cc814a6848aa2546150509f7c25dccc2b24f18a2792b185'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '83a664d78aec3abd5e637f97518d11af1f8aa0123f8dc1fedaa94ff14dc8e312'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1625,10 +1627,12 @@ describe('AI review in the workflow', () => {
     // byte for byte those of the commit before.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     // Re-pinned 2026-12-24 (T9): the job deploy-check, and the deploy job's needs and if, are new (render diff checked).
+    // Re-pinned 2026-12-24 (review fixes of T8 and T9): deploy-check passes the default branch (and, in the AI renders,
+    // `review waiting` takes --local); render diff checked.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '82629297d52d5263e3d0cd75b6a0b385312f837945b5e79e7534f4e9e60111d9'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'add85685e4913b3c2137cfc8355ae84edd898fd34c47f3c27f2fa0c800bfb7dd'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '478281218123fd261b10fcee261816d4f570d2e726ba24feed31564af0ca6627'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'f288bd54f69a7e425f5afecba022bbe1178fb372eff19425c629abcc95d6eed1'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '98b60d2976f0b0494b2300bd796858847328a109e4189984b56dd57dbb842e71'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '1edd3fad87c46c8960dbcf8352cd3ff6e8c1f16b0ab4c3017a6d3dfba3db3dff'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2133,11 +2137,13 @@ describe('off render pin (Batch B, network limits)', () => {
   // Re-pinned 2026-12-24 (T8): the three claude-code values, by ai_wait's waiting comment block only (render diff checked).
   // copilot-licence (the reviewer off) did not move.
   // Re-pinned 2026-12-24 (T9): all four, by the job deploy-check and the deploy job's needs and if (render diff checked).
+  // Re-pinned 2026-12-24 (review fixes of T8 and T9): deploy-check passes the default branch (and, in the AI renders,
+  // `review waiting` takes --local); render diff checked.
   const PINNED: Record<string, string> = {
-    'anthropic-key': '3e9e8f5782d3f1061a3c44b6b068ecadc7de0ad5ead0a7f8a595812b61695a87',
-    'claude-licence': '9ccd1cd79ac722eb9f163daff466056722a74fe3081ed03340e5484731553de4',
-    'openrouter-key': '0abef472ca4e6649c48c85cb6fb030c229ab69398e9a4d34a594b6927378b98a',
-    'copilot-licence': 'e71e36055f0e3c6c346ae0444e3fe1c6c83418a294f3f61c5f87cd6b9e3e9259',
+    'anthropic-key': '851feca036624aea1adcf74d018b51c2086cbcb9e6803cf2cc093f3eac98145c',
+    'claude-licence': '1a670e5efd90663e33b2098d684873993ab607c4193fe27f18bf0aa589889530',
+    'openrouter-key': '42d176cf7bf1bd263eaade2746f556e0fb15e34b0c7d5ab661aac5d05385953a',
+    'copilot-licence': 'e97462aa111344b6a5f7957dbd8ad328d69b71391ed7a7c6fd7c7e16a404fad7',
   };
   const pinOf = (c: Record<string, unknown>, h: 'claude-code' | 'copilot'): string =>
     createHash('sha256').update(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h)).split(PRELUDE_SHA256).join('PRELUDE')).digest('hex');
@@ -2265,7 +2271,14 @@ describe('jira.tickets', () => {
   it('renders two read-only jira-report jobs, after run and after deploy, with the trusted CLI only', () => {
     const r = jiraOnly['jobs']['jira-report'];
     const d = jiraOnly['jobs']['jira-report-deploy'];
-    expect(r['needs']).toEqual(['gate', 'run']);
+    // The report after run waits for deploy-check, so it does not say a deploy job started when the check skipped it.
+    expect(r['needs']).toEqual(['gate', 'run', 'deploy-check']);
+    expect(r['steps'][3]['env']['DEPLOY_ASK']).toBe('${{ needs.deploy-check.outputs.ask }}');
+    expect(r['steps'][3]['run']).toContain('--deploy-ask "${DEPLOY_ASK:-}"');
+    expect(d['steps'][3]['env']['DEPLOY_ASK']).toBeUndefined();
+    const label = render(mk({ ...JIRA, deploy: { adapter: 'command', command: 'echo', environment: 'staging', approval: 'label' } }))['jobs']['jira-report'];
+    expect(label['needs']).toEqual(['gate', 'run']);
+    expect(label['steps'][3]['env']['DEPLOY_ASK']).toBeUndefined();
     expect(d['needs']).toEqual(['gate', 'run', 'deploy']);
     expect(r['if']).toBe("always() && startsWith(needs.gate.outputs.change, 'ABC-')");
     expect(d['if']).toBe("always() && needs.deploy.result != 'skipped' && startsWith(needs.gate.outputs.change, 'ABC-')");
@@ -3048,7 +3061,8 @@ describe('no second deploy request for the same code (T9)', () => {
     expect(list[0]!['with']['ref']).toBe('${{ github.event.repository.default_branch }}');
     expect(JSON.stringify(j)).not.toContain('secrets.');
     expect(JSON.stringify(j)).not.toContain('harness');
-    expect(list[3]!['env']).toEqual({ GH_TOKEN: '${{ github.token }}', CHANGE: '${{ needs.gate.outputs.change }}', CODE: '${{ needs.run.outputs.code }}' });
+    expect(list[3]!['env']).toEqual({ GH_TOKEN: '${{ github.token }}', DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', CHANGE: '${{ needs.gate.outputs.change }}', CODE: '${{ needs.run.outputs.code }}' });
+    expect(list[3]!['run']).toContain('--default-branch "$DEFAULT_BRANCH"');
     expect(wf['jobs']['run']['permissions']).toBeUndefined();
     expect(wf['permissions']).toEqual({ contents: 'write', 'pull-requests': 'write', issues: 'write' });
   });
@@ -3073,7 +3087,7 @@ describe('no second deploy request for the same code (T9)', () => {
       const dir = mkdtempSync(join(tmpdir(), 'deploy-check-'));
       const out = join(dir, 'out');
       writeFileSync(out, '');
-      const r = spawnSync('bash', ['-c', `set -euo pipefail\nnode() { ${cli}; }\n${tail}`], { env: { PATH: process.env['PATH']!, GITHUB_OUTPUT: out, RUNNER_TEMP: dir, GITHUB_REPOSITORY: 'o/r', GITHUB_RUN_ID: '1', CHANGE: 'issue-1', CODE: 'a'.repeat(64) }, encoding: 'utf8' });
+      const r = spawnSync('bash', ['-c', `set -euo pipefail\nnode() { ${cli}; }\n${tail}`], { env: { PATH: process.env['PATH']!, GITHUB_OUTPUT: out, RUNNER_TEMP: dir, GITHUB_REPOSITORY: 'o/r', GITHUB_RUN_ID: '1', DEFAULT_BRANCH: 'main', CHANGE: 'issue-1', CODE: 'a'.repeat(64) }, encoding: 'utf8' });
       expect(r.status, r.stderr).toBe(0);
       return readFileSync(out, 'utf8');
     };

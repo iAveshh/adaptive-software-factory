@@ -229,6 +229,14 @@ describe('zforge jira report and jira check (CLI)', () => {
     expect(f.posted.some((p) => p.startsWith('Zforge: the deploy job failed or its approval was refused (run 99).'))).toBe(true);
   });
 
+  it('says no deploy job started when deploy-check skipped it (--deploy-ask no)', async () => {
+    for (const [ask, said] of [['no', false], ['yes', true], ['', true]] as const) {
+      const m = memJira();
+      await quiet(() => jiraReport(args(['--stage', 'deploy', '--deploy-ask', ask]), { makeJira: () => m.j, makeGithub: () => ghOk, env: { JIRA_API_TOKEN: 't' } }));
+      expect(m.posted.some((p) => p.startsWith('Zforge: deploy job started')), ask).toBe(said);
+    }
+  });
+
   it('a key of another project, Jira off, or no token: nothing is written and the job does not fail', async () => {
     for (const [a, env] of [[args(['--change', 'XYZ-1']), { JIRA_API_TOKEN: 't' }], [args(['--config', off]), { JIRA_API_TOKEN: 't' }], [args(), {}]] as const) {
       const m = memJira();

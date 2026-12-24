@@ -484,7 +484,7 @@ function deployCheckJob(config: ZforgeConfig): Record<string, unknown> {
       },
       {
         id: 'check', name: 'Is a deploy of this code already waiting? (trusted)',
-        env: { GH_TOKEN: '${{ github.token }}', CHANGE: '${{ needs.gate.outputs.change }}', CODE: VERIFIED_CODE },
+        env: { GH_TOKEN: '${{ github.token }}', DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', CHANGE: '${{ needs.gate.outputs.change }}', CODE: VERIFIED_CODE },
         run: DEPLOY_CHECK_SCRIPT,
       },
     ],
@@ -500,8 +500,10 @@ function deployCheckJob(config: ZforgeConfig): Record<string, unknown> {
 function jiraReportJob(config: ZforgeConfig, after: 'run' | 'deploy'): Record<string, unknown> {
   const key = jiraTicketsKey(config)!;
   const onKey = `startsWith(needs.gate.outputs.change, '${key}-')`;
+  // After run: the report also waits for deploy-check, whose `no` means no deploy job starts.
+  const checked = after === 'run' && config.deploy.approval === 'environment';
   return {
-    needs: after === 'run' ? ['gate', 'run'] : ['gate', 'run', 'deploy'],
+    needs: after === 'run' ? ['gate', 'run', ...(checked ? ['deploy-check'] : [])] : ['gate', 'run', 'deploy'],
     if: after === 'run' ? `always() && ${onKey}` : `always() && needs.deploy.result != 'skipped' && ${onKey}`,
     // queue: max, so no waiting report is dropped (each carries facts of its own run: a failure, a delivered stop).
     concurrency: { group: 'zforge-jira/${{ needs.gate.outputs.change }}', 'cancel-in-progress': false, queue: 'max' },
@@ -524,6 +526,7 @@ function jiraReportJob(config: ZforgeConfig, after: 'run' | 'deploy'): Record<st
           CHANGE: '${{ needs.gate.outputs.change }}', JOB: after,
           JOB_OUTCOME: after === 'run' ? '${{ needs.run.result }}' : '${{ needs.deploy.result }}',
           RUN_STAGE: '${{ needs.run.outputs.stage }}', JIRA_STOP: after === 'run' ? '${{ needs.run.outputs.jira_stop }}' : '',
+          ...(checked ? { DEPLOY_ASK: '${{ needs.deploy-check.outputs.ask }}' } : {}),
         },
         run: JIRA_REPORT_SCRIPT,
       },

@@ -582,11 +582,11 @@ export async function reviewPaused(argv: string[], gh?: ReviewClient): Promise<n
 }
 
 /**
- * `zforge review waiting --change id --pr n`: at await-decision, posts one comment (once per set of unanswered
- * decisions) with the questions and how to answer. `gh` is for tests.
+ * `zforge review waiting --change id --pr n [--local]`: at await-decision, posts a comment with the unanswered
+ * questions and how to answer, when one of them is in no earlier comment. `gh` is for tests.
  */
 export async function reviewWaiting(argv: string[], gh?: ReviewClient): Promise<number> {
-  const v = parse(argv, { ...COMMON_OPTS, pr: { type: 'string' }, repo: { type: 'string' }, mention: { type: 'string' } });
+  const v = parse(argv, { ...COMMON_OPTS, pr: { type: 'string' }, repo: { type: 'string' }, mention: { type: 'string' }, local: { type: 'boolean' } });
   const folder = folderFor(v);
   const pr = parsePr(required(v, 'pr'));
   // --mention: the requester's logins (space-separated), mentioned after zforge's text.
@@ -594,7 +594,7 @@ export async function reviewWaiting(argv: string[], gh?: ReviewClient): Promise<
   requireInitialised(folder);
   const rec = latestRecord(folder);
   if (rec === null) throw new Blocked(`no ${REVIEW_RECORD}: nothing to report`, [`no ${REVIEW_RECORD}: nothing to report`]);
-  const done = await postWaiting(gh ?? ghClient(v), pr, rec, decisions(folder), postedLog(folder), mention);
+  const done = await postWaiting(gh ?? ghClient(v), pr, rec, decisions(folder), postedLog(folder), mention, v['local'] === true);
   process.stdout.write(done ? 'waiting comment posted\n' : 'waiting comment not needed\n');
   return 0;
 }

@@ -6,11 +6,12 @@ import type { CommandRunner } from '../src/github/client.js';
 
 const CODE = 'a'.repeat(64);
 type Job = { name: string; status: string; conclusion: string | null };
+type Head = { head_branch?: string; head_repository?: { full_name: string } | null };
 const check = (change = 'issue-1', code = CODE): Job => ({ name: `deploy-check (${change} ${code})`, status: 'completed', conclusion: 'success' });
 const deploy = (status = 'waiting', conclusion: string | null = null): Job => ({ name: 'deploy', status, conclusion });
 
 /** A `gh api` stand-in: the runs by their status, and each run's jobs. Records the paths asked for. */
-function fake(runs: Record<string, { id: number; status: string; jobs: Job[] }>, fail?: RegExp): { run: CommandRunner; paths: string[] } {
+function fake(runs: Record<string, { id: number; status: string; jobs: Job[]; head?: Head }>, fail?: RegExp): { run: CommandRunner; paths: string[] } {
   const paths: string[] = [];
   const run: CommandRunner = async (cmd, args) => {
     expect(cmd).toBe('gh');
@@ -19,7 +20,7 @@ function fake(runs: Record<string, { id: number; status: string; jobs: Job[] }>,
     if (fail?.test(path)) return { stdout: '', exitCode: 1 };
     const list = /\/actions\/workflows\/zforge\.yml\/runs\?status=(\w+)&per_page=100$/.exec(path);
     if (list !== null) {
-      const workflow_runs = Object.values(runs).filter((r) => r.status === list[1]).map((r) => ({ id: r.id, html_url: `https://github.com/o/r/actions/runs/${r.id}` }));
+      const workflow_runs = Object.values(runs).filter((r) => r.status === list[1]).map((r) => ({ id: r.id, html_url: `https://github.com/o/r/actions/runs/${r.id}`, head_branch: 'main', head_repository: { full_name: 'o/r' }, ...r.head }));
       return { stdout: JSON.stringify({ workflow_runs }), exitCode: 0 };
     }
     const id = /\/actions\/runs\/(\d+)\/jobs\?per_page=100$/.exec(path)![1]!;
@@ -27,8 +28,8 @@ function fake(runs: Record<string, { id: number; status: string; jobs: Job[] }>,
   };
   return { run, paths };
 }
-const ask = { repo: 'o/r', ownRun: '9', change: 'issue-1', code: CODE };
-const one = (jobs: Job[], status = 'waiting', id = 5) => fake({ a: { id, status, jobs } });
+const ask = { repo: 'o/r', ownRun: '9', change: 'issue-1', code: CODE, defaultBranch: 'main' };
+const one = (jobs: Job[], status = 'waiting', id = 5, head?: Head) => fake({ a: { id, status, jobs, ...(head ? { head } : {}) } });
 
 describe('openDeploy (T9)', () => {
   it('finds a waiting deploy of the same change and code', async () => {
@@ -61,6 +62,26 @@ describe('openDeploy (T9)', () => {
     expect(await openDeploy(one([{ ...check(), conclusion: 'failure' }, deploy()]).run, ask), 'failed check').toBeNull();
   });
 
+  // A pull request can carry its own copy of zforge.yml with any job names.
+  it('does not count a run of a foreign repository or of another branch', async () => {
+    const at = async (head: Head) => openDeploy(one([check(), deploy()], 'waiting', 5, head).run, ask);
+    expect(await at({ head_repository: { full_name: 'evil/r' } }), 'fork').toBeNull();
+    expect(await at({ head_repository: null }), 'deleted fork').toBeNull();
+    expect(await at({ head_branch: 'feature/x' }), 'other branch').toBeNull();
+    expect(await at({ head_branch: 'zforge/issue-12' }), 'another change').toBeNull();
+    expect(await at({ head_branch: 'zforge/issue-1' }), 'the change').not.toBeNull();
+    expect(await at({ head_repository: { full_name: 'O/R' } }), 'case').not.toBeNull();
+  });
+
+  it('matches a job name GitHub cut to 100 characters', async () => {
+    const change = 'c'.repeat(30);
+    const full = `deploy-check (${change} ${CODE})`;
+    const cut = { name: `${full.slice(0, 97)}...`, status: 'completed', conclusion: 'success' };
+    expect(cut.name).toHaveLength(100);
+    expect(await openDeploy(one([cut, deploy()]).run, { ...ask, change })).not.toBeNull();
+    expect(await openDeploy(one([cut, deploy()]).run, { ...ask, change, code: 'b'.repeat(64) })).toBeNull();
+  });
+
   it('an id that is only the start of another id does not match', async () => {
     expect(await openDeploy(one([check('issue-12'), deploy()]).run, ask)).toBeNull();
     expect(await openDeploy(one([check('issue-1'), deploy()]).run, { ...ask, change: 'issue-12' })).toBeNull();
@@ -69,7 +90,7 @@ describe('openDeploy (T9)', () => {
 
 describe('zforge deploy-waiting', () => {
   afterEach(() => vi.restoreAllMocks());
-  const argv = ['--repo', 'o/r', '--run', '9', '--change', 'issue-1', '--code', CODE];
+  const argv = ['--repo', 'o/r', '--run', '9', '--change', 'issue-1', '--code', CODE, '--default-branch', 'main'];
   const output = async (g: { run: CommandRunner }): Promise<{ out: string; err: string }> => {
     const out: string[] = [];
     const err: string[] = [];

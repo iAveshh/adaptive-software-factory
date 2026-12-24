@@ -137,7 +137,7 @@ export const WAITS_ON: Readonly<Record<string, string>> = {
   'await-plan-approval': 'It waits for a person with write access to add the label zforge:plan-approved.',
   'await-review': 'It waits for a configured reviewer to approve the pull request; then comment /zforge.',
   'await-deploy-approval': 'It waits for the deploy approval (a person with write access adds the label zforge:deploy-approved).',
-  'await-decision': 'It waits for answers to the AI reviewer\'s decision questions on the pull request: a person with write access writes /decide <id> <answer> as a new comment; then comment /zforge.',
+  'await-decision': 'It waits for answers to the AI reviewer\'s decision questions on the pull request: a person with write access writes /decide <id> <answer> as a new comment. CI reads the answers by itself; run this command again after the last one.',
   'await-ai-review-help': 'The AI review is paused (no progress, or the reviewer\'s output was incomplete): a person with write access comments /zforge to resume it, closes one finding with /dismiss <id> <reason>, or adds the label zforge:ai-review-override.',
   // The client's CI (ci.enabled). The CI fix round never reaches a local run: a failure waits here, and /zforge fix runs the round.
   ci: CI_WAIT,
