@@ -564,6 +564,10 @@ _No longer applies: OpenCode support removed (2026-12-16); the open steps below 
 - [x] **Step 2:** Full suite once (`npm test`), `npx tsc --noEmit`, `npm run build`, `npm run bundle`. Expected: all pass.
 - [x] **Step 3:** Merge to `main` and push, with the owner's yes.
 
+## Team trial: missed questions and the second deploy request (2026-12-24)
+
+T8 and T9 of `acceptance/team-trial.md` are repaired on a branch (plan `2026-12-24-missed-questions-and-second-deploy.md`) and were seen working on real GitHub on 2026-12-24 (runs in the same file).
+
 ## Not in this plan
 
 Plans 3 (local runs) and 4 (fallback, second-person approval); `opencode-key` and `copilot-licence` on OpenCode (no longer applies: OpenCode support removed (2026-12-16)); the parked trim-before-scrub redaction gap (fixed afterwards in 9aa59bc; see Status above).

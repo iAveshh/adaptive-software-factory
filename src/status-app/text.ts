@@ -24,6 +24,12 @@ export function ageText(ms: number): string {
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d ${hours % 24}h`;
 }
 
+/** ` · resets 3:20am (UTC)` for a paused change whose reset time is known, else empty. */
+const resetsText = (v: ChangeView): string => (v.limit?.resets ? ` · resets ${v.limit.resets}` : '');
+
+/** A change paused at a usage limit, in words; the limit's name and reset only when known. */
+export const limitText = (v: ChangeView): string => `paused · ${v.limit?.name ? `${v.limit.name} ` : ''}usage limit${resetsText(v)}`;
+
 function stateText(v: ChangeView, now: number): string {
   if (v.status === 'waiting') {
     const who = v.approvers === undefined ? '' : ` by a reviewer (${v.approvers.join(', ')})`;
@@ -36,7 +42,7 @@ function stateText(v: ChangeView, now: number): string {
     if (v.current.kind === 'ai-review') return `AI reviewer working (${v.stage})`;
     return `agent working${v.current.kind === 'agent-local' ? ' locally' : ''} (${v.stage})`;
   }
-  return v.status;
+  return v.status === 'limited' ? limitText(v) : v.status;
 }
 
 function lines(v: ChangeView, now: number, mine: boolean): string {
@@ -62,10 +68,11 @@ export function changeText(v: ChangeView, now: number = Date.now()): string {
   return table === '' ? lines(v, now, false) : `${lines(v, now, false)}\n${table}`;
 }
 
-/** What waits on a person, one change per paragraph. */
-export function waitingText(list: (ChangeView & { mine: boolean })[], now: number = Date.now()): string {
-  if (list.length === 0) return 'Nothing is waiting on a person.';
-  return list.map((v) => lines(v, now, v.mine)).join('\n\n');
+/** What waits on a person, one change per paragraph, then how many are paused at a usage limit (not listed). */
+export function waitingText(list: (ChangeView & { mine: boolean })[], now: number = Date.now(), paused = 0): string {
+  const out = list.length === 0 ? ['Nothing is waiting on a person.'] : list.map((v) => lines(v, now, v.mine));
+  if (paused > 0) out.push(`${changesText(paused)} ${paused === 1 ? 'is' : 'are'} paused at a usage limit.`);
+  return out.join('\n\n');
 }
 
 /** Every open change, one line each, in the given (inFlightOrder) order. */
@@ -97,8 +104,10 @@ export function overviewText(s: Snapshot, now: number = Date.now()): string {
     return out.join('\n');
   }
   const waiting = s.open.filter((c) => c.status === 'waiting').length;
+  const limited = s.open.filter((c) => c.status === 'limited').length;
+  const paused = limited === 0 ? '' : `, ${limited} paused at a usage limit`;
   const failed = s.open.filter((c) => c.status === 'failed').length;
-  out.push(`${s.repo}: ${s.open.length} open, ${waiting} waiting on people, ${failed} failed.${s.paused ? ' (updates paused)' : ''}`);
+  out.push(`${s.repo}: ${s.open.length} open, ${waiting} waiting on people${paused}, ${failed} failed.${s.paused ? ' (updates paused)' : ''}`);
   const least = h.costPartial > 0 ? 'at least ' : '';
   // No merged change with a figure: unknown, which is not $0.00.
   const none = h.merged > 0 && h.costMissing === h.merged;

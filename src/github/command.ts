@@ -63,7 +63,7 @@ export const FIX_CAP = 40 * 1024;
 /** Distinct authors whose permission is looked up per read; text of later authors is left out. */
 export const COMMAND_LOOKUPS = 10;
 
-export const HANDLED_RE = /^Zforge-Command-Handled: (revise-spec|revise-plan|fix|update|refused) ([1-9][0-9]{0,18})$/gm;
+export const HANDLED_RE = /^Zforge-Command-Handled: (revise-spec|revise-plan|fix|update|refused) ([1-9][0-9]{0,18})$/;
 const handledMarker = (id: number): string => `<!-- zforge:command-handled ${id} -->`;
 const startedMarker = (id: number): string => `<!-- zforge:command-started ${id} -->`;
 const answeredMarker = (id: number): string => `<!-- zforge:command-answered ${id} -->`;
@@ -80,13 +80,27 @@ export const COMMANDS_HELP = [
   '- `/zforge merge off`: take the change out of the merge line.',
 ].join('\n');
 
-/** The kinds of handled commands this change's commits name (`log`: their messages, scoped to the change, M1). */
+const LIMITED_RE = /^Zforge-Usage-Limit: command ([1-9][0-9]{0,18})$/;
+
+/**
+ * The whole lines of `log` that match `re`. Lines end at \n only, as in the guards that refuse these trailers from an
+ * agent's commit: with the `m` flag a \r, U+2028 or U+2029 would also start a line, and such a line passes the guards.
+ */
+const trailerLines = (log: string, re: RegExp): RegExpExecArray[] => log.split('\n').map((l) => re.exec(l)).filter((m): m is RegExpExecArray => m !== null);
+
+/**
+ * The kinds of handled commands this change's commits name (`log`: their messages, scoped to the change, M1). A run that
+ * stopped at a usage limit gives its command back (a Zforge-Usage-Limit line): the command is open again while there are
+ * at least as many of those lines as claims of it (it can stop at the limit more than once).
+ */
 export function handledFromLog(log: string): { id: number; kind: 'revise-spec' | 'revise-plan' | 'fix' | 'update' | 'refused' }[] {
-  return [...log.matchAll(HANDLED_RE)].map((m) => ({ kind: m[1] as 'revise-spec' | 'revise-plan' | 'fix' | 'update' | 'refused', id: Number(m[2]) }));
+  const all = trailerLines(log, HANDLED_RE).map((m) => ({ kind: m[1] as 'revise-spec' | 'revise-plan' | 'fix' | 'update' | 'refused', id: Number(m[2]) }));
+  const given = trailerLines(log, LIMITED_RE).map((m) => Number(m[1]));
+  return all.filter((h) => given.filter((id) => id === h.id).length < all.filter((o) => o.id === h.id).length);
 }
 
 /** The change was verified at some point: a Zforge-Verified-Code line with a CODE SIG among its commits (M5, "or was"). */
-export const wasVerified = (log: string): boolean => /^Zforge-Verified-Code: [0-9a-f]{64}$/m.test(log);
+export const wasVerified = (log: string): boolean => trailerLines(log, /^Zforge-Verified-Code: [0-9a-f]{64}$/).length > 0;
 
 export interface CommandComment {
   id: number;

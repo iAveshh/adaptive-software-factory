@@ -975,8 +975,63 @@ export function pausedComment(rec: ReviewRecord, replies: Replies, code: string)
 export async function postPaused(gh: ReviewClient, pr: number, rec: ReviewRecord, replies: Replies, code: string, log: PostedLog = new PostedLog(), mention: string[] = []): Promise<boolean> {
   const m = pausedCodeMarker(code);
   if ((await gh.issueComments(pr)).some((c) => c.body.includes(PAUSED_MARKER) && c.body.includes(m) && log.isIssueComment(c))) return false;
-  const who = mention.filter((l) => /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(l)).slice(0, 5);
-  const body = `${pausedComment(rec, replies, code)}${who.length > 0 ? `\n\ncc ${who.map((l) => `@${l}`).join(' ')}` : ''}`;
+  const body = `${pausedComment(rec, replies, code)}${ccLine(mention)}`;
+  log.issueComment(await gh.postComment(pr, body), body);
+  return true;
+}
+
+/** The mention line after a comment of zforge: at most 5 logins, each matched against the login pattern; else nothing. */
+function ccLine(mention: string[]): string {
+  const who = mention.filter((l) => PLAIN_LOGIN.test(l)).slice(0, 5);
+  return who.length > 0 ? `\n\ncc ${who.map((l) => `@${l}`).join(' ')}` : '';
+}
+
+/** Hidden marker of the comment that says the change waits for a decision (await-decision). */
+export const WAITING_MARKER = '<!-- zforge:ai-review-waiting -->';
+
+/** The open decisions of the record nobody answered. */
+const unanswered = (rec: ReviewRecord, decisions: Decisions): Finding[] => {
+  const by = answeredDecisions(rec, decisions);
+  return all(rec).filter((f) => f.severity === 'decision' && f.status === 'open' && !by.has(f.id));
+};
+
+/** One key per open question (id and fingerprint): a question an earlier comment holds needs no new comment. */
+const waitingKeyMarker = (f: Finding): string =>
+  `<!-- zforge:ai-review-waiting-for ${createHash('sha256').update(`${f.id}:${fingerprint(f)}`).digest('hex')} -->`;
+
+/** A cleaned line with no markdown link, image or autolinked address left in it. */
+const plain = (s: string): string => s.replace(/[\\[]/g, '\\$&').replace(/:\/\//g, ':\u200b//').replace(/\bwww\./gi, 'www\u200b.');
+
+/** The comment of a change that waits for decisions: the unanswered questions (cleaned again) and how to answer. */
+export function waitingComment(rec: ReviewRecord, decisions: Decisions, local = false): string {
+  const open = unanswered(rec, decisions);
+  const n = open.length;
+  const entries = open.map((f) => {
+    const place = f.file === PR_DESCRIPTION ? '' : ` · ${plain(oneLine(shownPath(f.file)))}${f.line === undefined ? '' : `:${f.line}`}`;
+    const line = `- \`${f.id}\`${place} · ${plain(oneLine(clean(f.title, 200, [])))}`;
+    return { full: line, cut: line };
+  });
+  const head = [`**zforge waits for ${n} ${n === 1 ? 'answer' : 'answers'}.** Nothing more happens on this change until a person with write access answers.`, ''];
+  const how = `\`/decide ${open[0]?.id ?? '<id>'} <your answer>\``;
+  const each = `Answer each one with its own new comment, for example ${how}.`;
+  const next = 'zforge then says here which stage is ready to run on your computer. No `/zforge` is needed.';
+  const last = n === 1
+    ? `Answer with a new comment: ${how}. ${local ? next : 'zforge then goes on by itself, so no `/zforge` is needed.'}`
+    : `${each} ${local ? `After the last answer, ${next.replace('then ', '')}` : 'zforge goes on by itself after the last answer, so no `/zforge` is needed.'}`;
+  const tail = ['', last, '', WAITING_MARKER, ...open.map(waitingKeyMarker)];
+  return capped(head, entries, tail, '\n');
+}
+
+/**
+ * Posts the waiting comment, which lists all unanswered questions, only when at least one of them is in no earlier
+ * comment of zforge's own, unedited. `mention` as in postPaused. True when it posted.
+ */
+export async function postWaiting(gh: ReviewClient, pr: number, rec: ReviewRecord, decisions: Decisions, log: PostedLog = new PostedLog(), mention: string[] = [], local = false): Promise<boolean> {
+  const open = unanswered(rec, decisions);
+  if (open.length === 0) return false;
+  const own = (await gh.issueComments(pr)).filter((c) => c.body.includes(WAITING_MARKER) && log.isIssueComment(c));
+  if (open.every((f) => own.some((c) => c.body.includes(waitingKeyMarker(f))))) return false;
+  const body = `${waitingComment(rec, decisions, local)}${ccLine(mention)}`;
   log.issueComment(await gh.postComment(pr, body), body);
   return true;
 }

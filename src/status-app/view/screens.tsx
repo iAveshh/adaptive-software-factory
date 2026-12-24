@@ -41,7 +41,7 @@ function segmentAt(v: ChangeView): number {
 export function segments(v: ChangeView): SegState[] {
   const at = segmentAt(v);
   const current: SegState =
-    v.status === 'waiting'
+    v.status === 'waiting' || v.status === 'limited'
       ? v.current.kind === 'waiting-decision' ? 'decide' : 'wait'
       : v.status === 'failed' ? 'fail' : v.status === 'done' ? 'done' : v.current.kind === 'ai-review' ? 'review' : 'run';
   return rowsOf(v).map((_, i) => (v.status === 'done' || i < at ? 'done' : i === at ? current : 'todo'));
@@ -51,6 +51,7 @@ export function segments(v: ChangeView): SegState[] {
 export function badgeText(v: ChangeView): string {
   if (v.status === 'done') return 'DONE';
   if (v.status === 'failed') return 'FAILED';
+  if (v.status === 'limited') return 'PAUSED · USAGE LIMIT';
   if (v.status === 'waiting') return (WAITING_ON[v.stage] ?? 'waiting').toUpperCase();
   const names = rowsOf(v);
   return `AGENT · ${names[Math.min(segmentAt(v), names.length - 1)]}`.toUpperCase();
@@ -350,7 +351,13 @@ export function ChangeCard(p: { v: ChangeView; mine?: boolean; gone?: boolean })
           {v.spend ? costText(v.spend) : !v.costUsd ? 'not reported' : `$${v.costUsd.toFixed(3)}`}
         </dd>
         <dt>waiting</dt>
-        <dd class={waitFrom === null ? 'tone-mut' : 'tone-wait'}>{waitFrom === null ? '—' : <Age from={waitFrom} data="waiting" />}</dd>
+        {v.status === 'limited' ? (
+          <dd class="tone-wait" data-resume="">
+            {v.limit?.resets ? `resets ${v.limit.resets}, then comment /zforge` : 'comment /zforge after the reset'}
+          </dd>
+        ) : (
+          <dd class={waitFrom === null ? 'tone-mut' : 'tone-wait'}>{waitFrom === null ? '—' : <Age from={waitFrom} data="waiting" />}</dd>
+        )}
       </dl>
       <Links v={v} branch />
       {p.gone ? <p class="note">No longer open: merged or closed.</p> : null}

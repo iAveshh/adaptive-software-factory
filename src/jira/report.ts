@@ -39,6 +39,8 @@ export interface ReportState {
   deployedCommit: string | null;
   /** The job this report follows (run or deploy) failed. */
   runFailed: boolean;
+  /** This run stopped at a usage limit of the account (the workflow bot's marker with this run's id). */
+  limited?: boolean;
   /** The job this report follows. */
   job: 'run' | 'deploy';
   /** With approvals.reviewersOnly: who alone approves a spec or plan. */
@@ -92,7 +94,10 @@ export async function gatherState(gh: ReportGithub, o: Pick<ReportState, 'key' |
   const branch = `zforge/${o.key}`;
   const pr = pickPr(await gh.pullsByHead(branch), o.repo);
   const branchExists = await gh.branchExists(branch);
-  const markers = pr === null ? [] : markerLines(await gh.issueComments(pr.number));
+  const comments = pr === null ? [] : await gh.issueComments(pr.number);
+  const markers = markerLines(comments);
+  const limit = `<!-- zforge:usage-limit ${o.runId} -->`;
+  const limited = comments.some((c) => c.login === WORKFLOW_BOT && c.body.split('\n').some((l) => l.trim() === limit));
   let deployedCommit: string | null = null;
   if (branchExists) {
     const raw = await gh.fileOnBranch(branch, `zforge-evidence/${o.key}/deploy.json`);
@@ -103,7 +108,7 @@ export async function gatherState(gh: ReportGithub, o: Pick<ReportState, 'key' |
       /* not a record */
     }
   }
-  return { ...o, pr, branchExists, markers, deployedCommit };
+  return { ...o, pr, branchExists, markers, deployedCommit, limited };
 }
 
 /** Every notice the state calls for, in the order they happen. Empty without proof that the ticket is a zforge change. */
@@ -134,7 +139,9 @@ export function noticesFor(s: ReportState): Notice[] {
   }
   if (s.deployNext && s.pr !== null) addRun(`Zforge: deploy job started${on} (run ${s.runId}).`, 'It may wait for its environment approval on GitHub.');
   if (s.deployedCommit !== null) add(`Zforge: deployed${on} (${s.deployedCommit.slice(0, 12)}).`, 'The verified change is deployed; a person merges the pull request on GitHub.');
-  if (s.runFailed && s.job === 'deploy') addRun(`Zforge: the deploy job failed or its approval was refused (run ${s.runId}).`, 'See the run on GitHub; nothing more was deployed by it.');
+  // A stop at the usage limit is no failure of the change: the notice says so.
+  if (s.runFailed && s.limited === true) addRun(`Zforge: the usage limit was reached (run ${s.runId}).`, 'The limit is what stopped it, not this change. After the limit resets, a person comments /zforge on the pull request.');
+  else if (s.runFailed && s.job === 'deploy') addRun(`Zforge: the deploy job failed or its approval was refused (run ${s.runId}).`, 'See the run on GitHub; nothing more was deployed by it.');
   else if (s.runFailed) addRun(`Zforge: a run failed (run ${s.runId}).`, s.pr === null ? 'See the run on GitHub; a person starts the run again.' : 'See the run on GitHub; a person comments /zforge on the pull request to try again.');
   return out;
 }

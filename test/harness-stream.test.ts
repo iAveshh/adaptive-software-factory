@@ -127,3 +127,50 @@ describe('spawnStreaming and a signal', () => {
     expect(await done).toMatchObject({ exitCode: 0, signalled: true, timedOut: false });
   });
 });
+
+describe('claude-code usageLimit', () => {
+  const real = readFileSync(new URL('./fixtures/claude-run-usage-limit.json', import.meta.url), 'utf8');
+  const limited = (result: string, extra: Record<string, unknown> = {}): string => JSON.stringify({ type: 'result', is_error: true, result, ...extra });
+  const of = (out: string): unknown => claude.usageLimit?.(out);
+
+  it('reads the real 5-hour result', () => {
+    expect(of(real)).toEqual({ name: '5-hour', resets: '3:20am (UTC)' });
+  });
+  it('reads the weekly limit with a date, with or without a year, and a model limit', () => {
+    expect(of(limited("You've hit your weekly limit · resets Dec 27, 6:11am (UTC)"))).toEqual({ name: 'weekly', resets: 'Dec 27, 6:11am (UTC)' });
+    expect(of(limited('You’ve hit your weekly limit · resets Jan 2, 2027, 11pm (America/Los_Angeles)'))).toEqual({ name: 'weekly', resets: 'Jan 2, 2027, 11pm (America/Los_Angeles)' });
+    expect(of(limited("You've hit your Opus limit · resets 3pm (Asia/Calcutta)"))).toEqual({ name: 'Opus', resets: '3pm (Asia/Calcutta)' });
+  });
+  it('gives no name for "usage limit" and no reset when there is none', () => {
+    expect(of(limited("You've hit your usage limit · resets 3:20am (UTC)"))).toEqual({ name: null, resets: '3:20am (UTC)' });
+    expect(of(limited("You've hit your 5-hour limit"))).toEqual({ name: '5-hour', resets: null });
+  });
+  it('is found by the field alone, and by the text alone', () => {
+    expect(of(limited('something new', { api_error: 'usage_limit_reached' }))).toEqual({ name: null, resets: null });
+    expect(of(limited('You’ve hit your 5-hour limit · resets 3:20am (UTC)'))).toEqual({ name: '5-hour', resets: '3:20am (UTC)' });
+  });
+  it('takes no hostile text into the name or the reset time', () => {
+    const at = { api_error: 'usage_limit_reached' };
+    expect(of(limited("You've hit your 5-hour\n@team limit · resets 3am (UTC)", at))).toEqual({ name: null, resets: '3am (UTC)' });
+    expect(of(limited("You've hit your <b>x</b> limit · resets <img src=x>", at))).toEqual({ name: null, resets: null });
+    expect(of(limited("You've hit your @name limit · resets @name", at))).toEqual({ name: null, resets: null });
+    expect(of(limited(`You've hit your ${'a'.repeat(200)} limit · resets 3am (${'Z'.repeat(200)})`, at))).toEqual({ name: null, resets: null });
+    expect(of(limited("You've hit your 5-hour limit · resets 3am (@team)", at))).toEqual({ name: '5-hour', resets: null });
+    expect(of(limited("You've hit your 5-hour limit · resets\n3am (UTC)", at))).toEqual({ name: '5-hour', resets: null });
+  });
+  it('is null when the run is no error, an ordinary 429, too little credit or not JSON', () => {
+    expect(of(JSON.stringify({ type: 'result', is_error: false, result: "You've hit your 5-hour limit" }))).toBeNull();
+    expect(of(limited('API Error: Request rejected (429) · slow down', { api_error_status: 429, api_error_type: 'rate_limit_error' }))).toBeNull();
+    expect(of(limited('Credit balance is too low'))).toBeNull();
+    expect(of(limited('The test said: You\'ve hit your 5-hour limit'))).toBeNull();
+    expect(of('not json')).toBeNull();
+    expect(of('')).toBeNull();
+  });
+  it('reads the last result line of a stream', () => {
+    const out = [JSON.stringify({ type: 'system', subtype: 'init' }), real.trim()].join('\n') + '\n';
+    expect(of(out)).toEqual({ name: '5-hour', resets: '3:20am (UTC)' });
+  });
+  it('copilot reports no limit', () => {
+    expect(copilot.usageLimit).toBeUndefined();
+  });
+});

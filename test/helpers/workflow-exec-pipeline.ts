@@ -292,6 +292,8 @@ if (a[0] === 'api' && a.some((x) => x.includes('.head.repo.full_name'))) { proce
 if (a[0] === 'api' && /^repos\\/o\\/r\\/pulls\\/\\d+$/.test(a[1])) out({ user: { login: S.prCreatedBy === 'workflow' ? 'github-actions[bot]' : 'alice' } });
 if (a[0] === 'api' && /^repos\\/o\\/r\\/pulls\\?head=/.test(a[1])) out([[]]);
 // Item 5 (batch C): the ticket's relations by GraphQL: no parent, no sub-issues, no blockers unless S.relations says so.
+// /zforge fix reads the unresolved review threads: none.
+if (a[0] === 'api' && a[1] === 'graphql' && k.includes('reviewThreads(')) out([{ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } } } } }]);
 if (a[0] === 'api' && a[1] === 'graphql' && k.includes('parent { number title body')) out({ data: { repository: { issue: { parent: (S.relations || {}).parent ?? null } } } });
 if (a[0] === 'api' && a[1] === 'graphql' && k.includes('blockedBy(first: 50)')) out({ data: { repository: { issue: { subIssues: { nodes: [] }, blockedBy: { nodes: (S.relations || {}).blockers ?? [] }, parent: null } } } });
 // The deploy environment's protection rules; envRules null: the API call fails.
@@ -307,6 +309,7 @@ if (a[0] === 'pr' && a[1] === 'comment') {
   save(); process.exit(0);
 }
 if (a[0] === 'api' && /\\/issues\\/\\d+\\/comments$/.test(a[1])) out([S.commentLog || []]);
+if (a[0] === 'api' && /^repos\\/o\\/r\\/pulls\\/\\d+\\/comments$/.test(a[1])) out([[]]);
 // The comment that started a comment run (zforge command classify reads it by id): alice's bare /zforge unless set.
 if (a[0] === 'api' && /^repos\\/o\\/r\\/issues\\/comments\\/\\d+$/.test(a[1])) {
   const id = Number(a[1].split('/')[5]);
@@ -393,6 +396,10 @@ ID="$ZFORGE_CHANGE_ID"
 # The prompt names the ticket inside the repository; drafts go to the same folder (a harness may refuse outside paths).
 case "$*" in *"Ticket file: zforge-work/ticket.md."*) ;; *) echo "stub: no in-repo ticket in the prompt" >&2; exit 1 ;; esac
 grep -q "UNTRUSTED TICKET TEXT" zforge-work/ticket.md
+if [ -f zforge-work/feedback.md ]; then cp zforge-work/feedback.md "$LOG.feedback"; fi
+# A usage limit: the agent stops at once, or (AGENT_LIMIT_LATE) after the stage's work.
+limit() { cat "$LIMIT_FIXTURE"; exit 1; }
+if [ "$ZFORGE_STAGE" = "\${AGENT_LIMIT_AT:-none}" ] && [ -z "\${AGENT_LIMIT_LATE:-}" ]; then limit; fi
 if [ -f zforge-work/changed-files.txt ]; then cp zforge-work/changed-files.txt "$LOG.changed-$ZFORGE_STAGE"; fi
 [ -z "$(git status --porcelain --untracked-files=all -- zforge-work)" ]
 T=zforge-work/draft.md
@@ -556,6 +563,9 @@ if [ -n "\${AGENT_FORGE_COST:-}" ]; then
 fi
 if [ -n "\${AGENT_LINK_WORK:-}" ]; then mkdir -p ../precious && echo keep > ../precious/keep && rm -rf zforge-work && ln -s "$(cd .. && pwd)/precious" zforge-work; fi
 if [ -n "\${AGENT_LOCK_WORK:-}" ]; then mkdir -p zforge-work/d && touch zforge-work/d/f && chmod 500 zforge-work/d; fi
+if [ "$ZFORGE_STAGE" = "\${AGENT_LIMIT_AT:-none}" ]; then limit; fi
+# An agent commit with a line only zforge's own commits may carry.
+if [ "$ZFORGE_STAGE" = "\${AGENT_FORGE_LIMIT_AT:-none}" ]; then git commit -q --allow-empty -m "$(printf 'note\\n\\nZforge-Usage-Limit: command 5')" && git push -q origin HEAD; fi
 # A run that is killed before it prints anything.
 if [ "$ZFORGE_STAGE" = "\${AGENT_SILENT_AT:-none}" ]; then exit 1; fi
 cat "$FIXTURE"
@@ -786,7 +796,7 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
         // ubin: a user-writable directory ahead of everything else on the job PATH (like ~/.local/bin).
         PATH: `${ubin}:${bin}:${process.env['PATH']}`,
         GH_STUB: join(bin, 'gh'), CODESIG_RE: RECORD_RE,
-        LOG: log, GHSTATE: state, ORIGIN_PATH: origin, FIXTURE: resolve('test/fixtures/claude-run.json'), ERROR_FIXTURE: resolve('test/fixtures/claude-run-real-error.json'), AGENT_FILE: 'src/feature.js',
+        LOG: log, GHSTATE: state, ORIGIN_PATH: origin, FIXTURE: resolve('test/fixtures/claude-run.json'), ERROR_FIXTURE: resolve('test/fixtures/claude-run-real-error.json'), LIMIT_FIXTURE: resolve('test/fixtures/claude-run-usage-limit.json'), AGENT_FILE: 'src/feature.js',
         TMPDIR: systemTmp, RUNNER_TEMP: rt, GITHUB_REPOSITORY: 'o/r', GITHUB_SERVER_URL: `file://${join(dir, 'srv')}`, GITHUB_RUN_ID: String(p.n),
         GH_TOKEN: 'ghs_jobtoken0123456789abcdef', ANTHROPIC_API_KEY: 'sk-ant-apikey0123456789', DEPLOY_TOKEN: 'dep-secret-value',
         DEFAULT_BRANCH: 'main', ZFORGE_CONFIG: join(rt, 'zforge.yaml'), ZFORGE_STATE_DIR: rt, ZFORGE_TICKET: join(rt, 'ticket.md'),

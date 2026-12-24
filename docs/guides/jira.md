@@ -62,7 +62,7 @@ You need write access to the repository to start a run. A Jira automation rule c
 
 ## Follow it
 
-zforge posts comments on the ticket for these events: spec or plan ready, review ready, deploy waiting, started or finished, ticket changed and run failed. It also adds one link to the pull request.
+zforge posts comments on the ticket for these events: spec or plan ready, review ready, deploy waiting, started or finished, ticket changed, run failed and usage limit reached. It also adds one link to the pull request.
 
 Approve on GitHub, as for any change. If you edit the ticket's title or description after the spec was drafted, approve the spec again.
 
