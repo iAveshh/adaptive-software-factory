@@ -64,6 +64,14 @@ describe('jira report: notices from state', () => {
     expect(noticesFor({ ...base, pr: null, runFailed: true })[0]!.body).toContain('a person starts the run again');
   });
 
+  it('a run stopped by the usage limit is not reported as failed', () => {
+    const n = noticesFor({ ...base, runFailed: true, limited: true });
+    expect(n.map((x) => x.first)).toEqual(['Zforge: the usage limit was reached (run 99).']);
+    expect(n[0]!.body).toContain('Nothing is wrong with the change. After the limit resets, a person comments /zforge on the pull request.');
+    expect(firsts({ runFailed: true, job: 'deploy', limited: true })).toEqual(['Zforge: the usage limit was reached (run 99).']);
+    expect(firsts({ runFailed: false, limited: true })).toEqual([]);
+  });
+
   it('markers count only from the workflow bot, exact lines only', () => {
     const c = (login: string, body: string): IssueComment => ({ login, at: '', body });
     expect(markerLines([
@@ -102,6 +110,14 @@ describe('jira report: reading GitHub', () => {
     };
   };
   const opts = { key: 'ABC-12', repo: 'o/r', server: 'https://github.com', runId: '1', delivered: false, runFailed: false, deployNext: false, job: 'run' as const };
+
+  it('reads the usage limit marker of this run, from the workflow bot only', async () => {
+    const at = (login: string, body: string) => gatherState(gh({ comments: [{ login, at: '', body }] }), opts);
+    expect((await at(WORKFLOW_BOT, '<!-- zforge:usage-limit 1 -->\nZforge paused')).limited).toBe(true);
+    expect((await at(WORKFLOW_BOT, '<!-- zforge:usage-limit 2 -->\nZforge paused')).limited).toBe(false);
+    expect((await at(WORKFLOW_BOT, 'see <!-- zforge:usage-limit 1 -->')).limited).toBe(false);
+    expect((await at('mallory', '<!-- zforge:usage-limit 1 -->')).limited).toBe(false);
+  });
 
   it('reads a successful deploy.json only; anything else is no deploy', async () => {
     const sha = 'c'.repeat(40);
