@@ -70,18 +70,18 @@ The board has, from the top:
 6. Spend by agent for the changes merged in the last 14 days: a bar, runs, new input, cached input, output and dollars. In a narrow chat the runs and all tokens as one figure go under the agent's name. Press an agent, or "By pull request", to open the Spend view.
 7. The changes merged in the last 7 days, with their ticket-to-merge time and, once the merged changes have arrived, their dollars. Press one for its detail.
 
-An open change shows the stage timeline, and each stage with agents ends in their dollars. Press a stage to see each agent run, each wait and who approved, and that stage's agents. "Other" and "Earlier runs" have lines of their own. Below are a total, the tests and review verdict, the buttons Open PR, Diff, Evidence (and the Jira ticket), and the AI review panel, where a finding opens to its full text.
+An open change shows the stage timeline, and each stage with agents ends in their dollars. Press a stage to see each agent run, each wait and who approved, and that stage's agents. A run or wait still under way reads "running since" or "waiting since" and counts up, and a local run in progress reads "running locally since". A stage with agent figures but no known run says "Start and length of the runs are not known." "Other" and "Earlier runs" have lines of their own. Below are a total, the tests and review verdict, the buttons Open PR, Diff, Evidence (and the Jira ticket), and the AI review panel, where a finding opens to its full text.
 
-**Spend** shows open changes, merged ones, or both, for those merged in the last 7, 14 or 28 days (open changes always count). It gives the total, tokens, the number of changes, the average for each, and who was billed. Below are one line for each agent and then the changes, highest first. Press an agent to see what it cost on each change, with its runs, failed runs, dollars for each run and share of the total. Open a change for its agents and an Open PR button. A change without a figure is listed last as "not reported" or "unknown".
+**Spend** shows open changes, merged ones, or both, for those merged in the last 7, 14 or 28 days (open changes always count). It gives the total, tokens, the number of changes, the average for each, and who was billed. Below are one line for each agent and then the changes, highest first. Press an agent to see what it cost on each change, with its runs, failed runs, dollars for each run (over the runs that gave a figure) and share of the total. Open a change for its agents and an Open PR button. A change without a figure is listed last as "not reported" or "unknown".
 
 About the figures:
 
 - The merged count and the cost always show. The median ticket-to-merge time and the waiting share need 3 merged changes in the window.
 - The waiting share is the share of tracked time spent waiting on people, against the time the agent's runs took (waits ÷ (waits + agent runs)). It is not a share of lead time.
 - The median wait at each approval (spec, plan, review, deploy), with how many merged changes it covers. These are the same waits the waiting share adds up. For the spec and the plan, the wait runs from the latest draft (or the latest revocation of approvals) to the approval after it. For the review and the deploy, it runs from zforge's request comment to the approval after it, and a change that waited there more than once counts once, with the sum. An approval with no data is left out, never shown as zero.
-- The extra agent runs the merged changes needed, with how many changes were counted. An extra run is a stage run again after its first run, or any fix run (`ai-fix`, for the AI review or for `/zforge fix`). They are counted from the evidence commits on the pull request. zforge's own records (ticket, baseline, decisions, updates, the deploy step) and CI's check of a local run are not extra runs.
+- The extra agent runs the merged changes needed, with how many changes were counted. An extra run is a stage run again after its first run, or any fix run (`ai-fix`, for the AI review or for `/zforge fix`). They are counted from the evidence commits on the pull request. zforge's own records (ticket, baseline, decisions, updates, the deploy step) and CI's check of a local run are not extra runs. A run that left no commit is not seen, so one change's count reads "at least N extra runs" or "none seen".
 
-Every dollar figure is Claude Code's estimate at API prices. On a Claude licence it is not a bill. An unknown figure is never shown as zero (a change that cost 0 with no run recorded reads "not reported"): a total with a missing part ends in `+`, and its words say "at least". A run made before the spend counter has dollars but no tokens ("tokens not recorded").
+Every dollar figure is Claude Code's estimate at API prices. On a Claude licence it is not a bill. An unknown figure is never shown as zero (a change that cost 0 with no run recorded reads "not reported"): a total with a missing part ends in `+`, and its words say "at least". When no merged change has a figure, the spend figure reads "—" and "not reported". A run made before the spend counter has dollars but no tokens ("tokens not recorded").
 
 The one-change screen has the change's card, its stage timeline and a table of tokens and dollars for each agent. The plain-text answer of `zforge_overview` also lists the five merged changes of the last 14 days with the highest spend.
 
@@ -116,7 +116,7 @@ With `aiReview` on, the change card also shows the AI review:
 - on the board, a `Review rounds` figure for the last 14 days.
 - The AI approval shown here comes from the review record (`green` for the tip's code), never from the text of a pull request comment: an approved comment zforge later marks as superseded (`<!-- zforge:ai-review-approved-superseded <n> -->`) cannot count.
 
-With `aiReview` off the cards look as they did before. The text of findings and comments reaches the card only; it never reaches the model or the plain-text fallback.
+With `aiReview` off the AI review parts are left out. The text of findings and comments reaches the card only; it never reaches the model or the plain-text fallback.
 
 If the host cannot show the card, the tools return plain text with the same facts.
 
