@@ -254,6 +254,11 @@ export const zforgeConfigSchema = z.strictObject({
     .prefault({}),
   /** GitHub logins of the human reviewers requested for high-tier changes (validate-config requires one when high is configured). */
   reviewers: z.array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/, 'must be a GitHub login')).default([]),
+  /**
+   * Who approves a spec or plan. `reviewersOnly`: only a login in `reviewers` (and, as always, with write access and
+   * not a bot). Off (the default): any person with write access. The deploy approval is not limited by it.
+   */
+  approvals: z.strictObject({ reviewersOnly: z.boolean().default(false) }).prefault({}),
   telemetry: z.strictObject({ optIn: z.boolean().default(false) }).prefault({}),
   /**
    * Item 8: zforge merges the default branch into a change's branch (never a rebase). auto (default): before the
@@ -435,6 +440,19 @@ export const zforgeConfigSchema = z.strictObject({
 
 export type ThirdPartyEntry = z.infer<typeof thirdPartyEntry>;
 export type ZforgeConfig = z.infer<typeof zforgeConfigSchema>;
+
+/** The logins that alone approve a spec or plan (`approvals.reviewersOnly`); undefined when any writer does. */
+export function specPlanApprovers(c: Pick<ZforgeConfig, 'approvals' | 'reviewers'>): string[] | undefined {
+  return c.approvals.reviewersOnly ? c.reviewers : undefined;
+}
+
+/** Who approves a spec or plan, as zforge's texts say it (`approvers`: specPlanApprovers). Logins without `@`. */
+export function approverWords(approvers: readonly string[] | undefined): string {
+  return approvers === undefined ? 'a person with write access' : `a reviewer with write access (${approvers.join(', ')})`;
+}
+
+/** A sentence's first letter in capitals. */
+export const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** True when zforge.yaml configures a CI agent (`agents` is empty for a local-only team). */
 export function hasCiAgent(config: Pick<ZforgeConfig, 'agents'>): boolean {

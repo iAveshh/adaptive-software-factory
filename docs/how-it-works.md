@@ -130,7 +130,7 @@ These are covered by offline tests. Only some have been seen on real GitHub: see
 - Ruby is not supported yet. TypeScript or JavaScript, Python, Go, Rust, Java (Maven) and .NET work. Whole tickets have run on TypeScript and Python only: see [status](status.md).
 - No OpenCode (removed). Cursor is not supported.
 - No switch to a second agent when one fails.
-- No rule that a second person must approve a spec or plan.
+- No rule that a second person must approve a spec or plan. You can limit it to named people with `approvals.reviewersOnly`.
 - No cost figure with Copilot, which reports none.
 - It does not learn from past changes.
 

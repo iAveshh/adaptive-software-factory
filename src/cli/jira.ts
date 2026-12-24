@@ -8,6 +8,7 @@
  *   an outage only warns.
  */
 import { isJiraChange } from '../change-id.js';
+import { specPlanApprovers } from '../config/schema.js';
 import { GhCliClient } from '../github/client.js';
 import { JIRA_REFUSED, JiraError, jiraClient, type JiraClient, type JiraClientOptions } from '../jira/client.js';
 import { gatherState, linkTitle, noticesFor, reconcile, type ReportGithub } from '../jira/report.js';
@@ -69,6 +70,7 @@ export async function jiraReport(argv: string[], deps: JiraCliDeps = {}): Promis
       runFailed: outcome === 'failure',
       deployNext: job === 'run' && outcome === 'success' && stage === 'deploy',
       job,
+      approvers: specPlanApprovers(cfg),
     });
     const notices = noticesFor(state);
     const link = state.pr === null ? null : { url: `${server}/${repo}/pull/${state.pr.number}`, title: linkTitle(repo, state.pr.number) };

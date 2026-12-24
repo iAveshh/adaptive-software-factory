@@ -58,6 +58,8 @@ One ticket is one branch (`zforge/<change-id>`, for example `zforge/issue-12`), 
 | medium (default) | spec, plan, deploy |
 | high | spec, plan, a named reviewer, deploy |
 
+With `approvals.reviewersOnly: true` in `zforge.yaml`, only the logins in `reviewers` approve a spec or a plan (steps 3 and 5). It is off by default.
+
 **Commands** in a pull-request comment: `/zforge` (run the stage again), `/zforge revise` (redraft the spec or plan), `/zforge fix` (fix after verification), `/zforge update` (merge the default branch in), `/decide <id> <answer>` (answer an AI reviewer's decision; in the decision's thread, `/decide <answer>`; never a plain reply, never edited), `/dismiss <id> <reason>` (close one AI reviewer finding; a person with write access, one finding per comment). With a CI agent a `/dismiss` run only records the dismissal and ends; `/zforge` lets the change go on.
 
 **Two ways to run the agent:**
