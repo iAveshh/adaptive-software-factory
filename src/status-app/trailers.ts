@@ -76,7 +76,7 @@ export function verifiedCodeOf(cs: EvidenceCommit[]): string | null {
 
 /** GitHub lists at most this many commits of a pull request: a list this long may be cut. */
 const COMMITS_CAP = 250;
-const AGENT_STAGES: ReadonlySet<string> = new Set(['draft-spec', 'draft-plan', 'build', 'verify', 'ai-review', 'ai-fix', 'deploy']);
+const AGENT_STAGES: ReadonlySet<string> = new Set(['draft-spec', 'draft-plan', 'build', 'verify', 'ai-review', 'ai-fix', 'resolve', 'deploy']);
 
 /**
  * How many agent runs change `id` needed beyond one per stage, from its evidence commits (`zforge: evidence for <id>
@@ -94,7 +94,8 @@ export function extraRunsOf(cs: EvidenceCommit[], id: string): number | null {
   let checking: string | null = null;
   for (const c of cs) {
     if (!c.subject.startsWith(prefix) || !c.subject.endsWith(')')) continue;
-    const stage = c.subject.slice(prefix.length, -1);
+    // A conflict turn that did not solve them is recorded as (resolve-failed): the builder still ran.
+    const stage = c.subject.slice(prefix.length, -1).replace(/^resolve-failed$/, 'resolve');
     if (!AGENT_STAGES.has(stage)) continue;
     // Only an agent run in CI adds to the cost.
     const cost = c.changed.includes('cost.json');

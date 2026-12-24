@@ -1498,11 +1498,13 @@ describe('AI review in the workflow', () => {
     // PATH check (empty entries, hops through writable places under /run): with the prelude's sha256 masked, the six renders are
     // byte for byte those of the commit before.
     // Without the merge line (2026-12-24): its renders are the ones from before it, byte for byte; with it, see 'the merge line in the workflow'.
+    // Re-pinned for the builder that solves conflicts (merge line Task 4): guard_after in the shared prelude learned RESOLVING; with the
+    // prelude's sha256 masked, the renders without the line are byte for byte those of the commit before (checked by diff).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' }, mergeLine: { enabled: false } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '08871a682d4e4fc5b08aeb23f7db428fbac110bbfa3d079fe6190bdf8727d33d'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '52d02dd4ddff60428e3d1fdf505f08dc0a4fba0f2b18cfc11563c432270fa2d6'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '17d056d016ee2d1068432909dbefd82e1ecdf1e26f664f00790aa35e9b94ad80'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '2b2867a3b53070be478b3b6d356999551ba36a28c37c933f55db905cc4525896'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'd551934248793930d54235bec3b1323b98a2d0a9e293e4143dc7064880500ade'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '2f33216852c4303bdf49db25f18bb08d226c383750018e692c74956ac87ca5ed'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1624,9 +1626,9 @@ describe('AI review in the workflow', () => {
     // byte for byte those of the commit before.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' }, mergeLine: { enabled: false } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '3b575b7960325eca2f5301f6e49066b2868e534f260e0d934534d6f8b2cbc5a8'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'cb58ae723cc6eff2b7244af0f55a5fb0677c48d5fe48f3ed6f784b72e51fea0f'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '0aec2457ed5b9da39967f051a4a9d427d2c9f1669215b7b8c26e5d70fd79bc8a'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '597d34f4539b39b485e381e5b5f70f22c71aac1e8498ea7b098d15ca840b4914'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '5c81eb9a64048740a705e9187aa4d956ddb9824c8ff82dcd3b005fa18fd94077'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'c35312fe4c649952dc1718c2588e37ef3d5143aa78792728298641716defe487'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -3040,6 +3042,14 @@ describe('the merge line in the workflow', () => {
       expect(o['on']['workflow_dispatch']?.['inputs']?.['turn']).toBeUndefined();
       for (const s of ['ZFORGE_TURN', 'ZFORGE_MERGE_RUN', 'MERGE_COMMENT', 'line wanted', 'line step', 'line_out', 'merge-off', '--turn']) expect(text, s).not.toContain(s);
     }
+  });
+
+  it('on: in a turn verify and the AI review hear what was merged in, and only the run loop knows the stage resolve', () => {
+    const run = stepOf(onAi, 'run', 'harness')['run'] as string;
+    expect(run).toContain('{ [ "$stage" = verify ] || [ "$stage" = ai-review ]; }; then ZFORGE_PROMPT="$ZFORGE_PROMPT${TURN_NOTE:-}"');
+    expect(run).toContain('run_harness resolve zforge-build');
+    const without = renderWorkflow(mk({ ...off, aiReview: { enabled: true } }), adapter, { inlinePrelude: true });
+    for (const w of ['TURN_NOTE', 'merged-note', 'resolve_turn', 'resolve_left', 'resolve-check']) expect(without, w).not.toContain(w);
   });
 
   it('on: the closed trigger, the turn input, and the outputs the job line reads', () => {

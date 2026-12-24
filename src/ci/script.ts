@@ -6,7 +6,7 @@
  * branch names and comment text can never become shell code.
  */
 import type { ZforgeConfig } from '../config/schema.js';
-import { CI_RESULTS_NOTE, COMMAND_NOTES, envNote, FORMAT_NOTE, projectCommandsText, promptText } from '../local/prompt.js';
+import { CI_RESULTS_NOTE, COMMAND_NOTES, envNote, FORMAT_NOTE, projectCommandsText, promptText, RESOLVE_NOTE } from '../local/prompt.js';
 import { PR_SOURCES } from '../cli/pr-body.js';
 import { SECOND_LOOK_NOTE } from '../review/second-look.js';
 import { BOT_EMAIL, BOT_NAME } from '../bot.js';
@@ -2321,7 +2321,8 @@ remote_check() {
   if [ -n "$tip" ]; then
     fetch_base || OWN_BAD=1
     if fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/zforge/$ID:refs/remotes/tip"; then
-      fgit diff --quiet "$BASE_SHA" refs/remotes/tip -- "\${PROTECTED[@]}" || OWN_BAD=1
+      # RESOLVING: a builder that pushed nothing leaves the branch as it was before the turn's merge.
+      { [ -n "\${RESOLVING:-}" ] && [ "$tip" = "$PRE_REMOTE_TIP" ]; } || fgit diff --quiet "$BASE_SHA" refs/remotes/tip -- "\${PROTECTED[@]}" || OWN_BAD=1
       # The own branch only moves forward: a rewrite could drop trusted evidence commits (spec/plan timestamps).
       if [ -n "$PRE_REMOTE_TIP" ] && ! fgit merge-base --is-ancestor "$PRE_REMOTE_TIP" refs/remotes/tip 2> /dev/null; then OWN_BAD=1; fi
     else
@@ -2534,7 +2535,7 @@ const STACK_ENV = 'env PATH="${ZFORGE_STACK_PATH:-$PATH}"';
  * `agent`: the script runs an agent (the run job's loop, the deploy job's harness step), so it gets run_harness and the
  * functions only it uses; the deploy job's other steps run none and leave them out (the workflow size limit).
  */
-function prelude(command: string, head = '', projectCommands: string[] = [], format = false, ai: AiReviewRender | null = null, loop = false, agent = false, envNames: readonly string[] = [], ci = false, net = false): string {
+function prelude(command: string, head = '', projectCommands: string[] = [], format = false, ai: AiReviewRender | null = null, loop = false, agent = false, envNames: readonly string[] = [], ci = false, net = false, line = false): string {
   // For the agent's prompt only. Single-quoted into a variable, so a quote or backslash in a command stays text.
   const commands = shellQuote(projectCommandsText(projectCommands));
   const rv = ai !== null && loop ? ai : null;
@@ -2597,16 +2598,18 @@ ${command.includes(MODEL_ARGS) ? READ_MODEL : ''}  # Verify runs for code that i
     return 1
   fi
   agent_program ${program} || return 1
-  guard_before || return 1
+${line ? '  if [ -n "\${TURN_ON:-}" ]; then turn_note; fi\n' : ''}  guard_before || return 1
   records_save || return 1
   work_open || return 1
-  # A person's command (items 4 and 6): its input, under its UNTRUSTED header, where the prompt's note names it.
+${line ? '  if [ "$stage" = resolve ]; then cp -- "$CONFLICTS" zforge-work/conflicts.md || return 1; fi\n' : ''}  # A person's command (items 4 and 6): its input, under its UNTRUSTED header, where the prompt's note names it.
   if [ -n "\${CMD_IN:-}" ]; then
     { [ ! -f "$CMD_IN/feedback.md" ] || cp -- "$CMD_IN/feedback.md" zforge-work/; } && { [ ! -f "$CMD_IN/human-findings.json" ] || { mkdir -p zforge-work/review && cp -- "$CMD_IN/human-findings.json" zforge-work/review/; }; }${ci ? ' && { [ ! -f "$CMD_IN/ci-results.md" ] || cp -- "$CMD_IN/ci-results.md" zforge-work/; }' : ''} || return 1
   fi
   export ZFORGE_STAGE="$stage"
   ZFORGE_PROMPT="${SHELL_PROMPT}"
-${net ? '  net_prompt\n' : ''}${rv === null ? '' : `  if [ "$stage" = ai-review ] || [ "$stage" = ai-fix ]; then
+${line ? `  # A turn of the merge line: verify and the AI review hear which changes were merged in.
+  if [ -n "\${TURN_ON:-}" ] && { [ "$stage" = verify ] || [ "$stage" = ai-review ]; }; then ZFORGE_PROMPT="$ZFORGE_PROMPT\${TURN_NOTE:-}"; fi
+` : ''}${net ? '  net_prompt\n' : ''}${rv === null ? '' : `  if [ "$stage" = ai-review ] || [ "$stage" = ai-fix ]; then
     RD="$RUNS/review-$ITER"
     rm -rf -- "$RD"
     mkdir -p -- "$RD"
@@ -2650,7 +2653,9 @@ ${net ? '  net_agent_report "$stage"\n' : ''}${rv === null ? '' : '  if [ "$stag
     echo "::error::the $stage agent run failed (exit status $rc); what it reported follows"
     node -e '${reportSay(600)}${REPORT_ERROR}' "$result" 2> /dev/null || echo "agent: no readable output"
   fi
-  # A CI fix round and a person's /zforge fix both run as ai-fix: cost.json lists them under their own names.
+${line ? `  # What the builder pushed for the conflicts is checked before anything is recorded on top of it.
+  if [ "$stage" = resolve ] && [ "$viol" -eq 0 ]; then resolve_check "$bad" || viol=1; fi
+` : ''}  # A CI fix round and a person's /zforge fix both run as ai-fix: cost.json lists them under their own names.
   local agent=""
   if [ "$stage" = ai-fix ] && [ -n "\${CI_FIX_RUN:-}" ]; then agent=ci-fix; elif [ "$stage" = ai-fix ] && [ -n "\${HUMAN_FIX:-}" ]; then agent=human-fix; fi
   if [ -n "$TDIR" ] && ! tcli cost record --change "$ID" --from "$result" --config "$ZFORGE_CONFIG" --stage "$stage"${costTier} \${agent:+--agent "$agent"}; then
@@ -2730,7 +2735,9 @@ ${rv === null ? '' : `  if [ -n "$REVIEW_SUM" ] && [ "$( { sha256sum < "$EV/ai-r
 `}  pok=0
   raced=""
   PERSIST_SENT=-
-  for attempt in 1 2 3; do
+${line ? `  # Only a solved merge is recorded as (resolve): resolve_left takes anything else for unfinished.
+  [ "$stage" != resolve ] || [ -z "\${RESOLVE_FAILED:-}" ] || stage=resolve-failed
+` : ''}  for attempt in 1 2 3; do
     if persist_evidence "$stage" "\${PRE_REMOTE_TIP:-$BASE_SHA}"; then
       pok=1
       break
@@ -3316,7 +3323,7 @@ fi
 export function runHarnessScript(command: string, head = '', credential: string | null = null, projectCommands: string[] = [], mode: LoopMode = 'agent', format = false, ai: AiReviewRender | null = null, envNames: readonly string[] = [], ci = false, net = false, jiraId = false, line = false): string {
   if (credential !== null && !ENV_NAME.test(credential)) throw new Error(`invalid credential env name ${JSON.stringify(credential)}`);
   if (mode === 'local' && credential !== null) throw new Error('the local-mode loop holds no credential');
-  return `${prelude(command, head, projectCommands, format, ai, true, true, envNames, ci, net)}
+  return `${prelude(command, head, projectCommands, format, ai, true, true, envNames, ci, net, line)}
 # LOCAL_MODE: the loop of a locally run change (zforge:local) or of an install with no CI agent; no agent runs.
 ${loopModeHead(mode, credential)}${mode === 'agent' ? '' : localFunctions(format, ai)}${SIGN_IN_CHECK}# The trusted tests run in this step: the agent credential is removed from the process that runs them.
 UNSET_FOR_TESTS="${credential ?? ''}"
@@ -3576,7 +3583,7 @@ branch_update() {
   [ -n "$own" ] || return 0
   fetch_tip && base_full && d="$(mktemp -d "$RUNNER_TEMP/upd.XXXXXX")" || return 1
   printf '%s\\0' "\${PROTECTED[@]}" > "$d/p"
-  r="$(tcli update plan --git-dir "$FR" --tip "$RTIP" --base "$BASE_SHA" --change "$ID" --stage "$STAGE" --default-branch "$DEFAULT_BRANCH" --protected-file "$d/p" --repo "$GITHUB_REPOSITORY" --pr "$PR" --config "$ZFORGE_CONFIG" \${cmd:+--command "$cmd"}${line ? ' ${TURN_ON:+--turn}' : ''})" || return 1
+  r="$(tcli update plan --git-dir "$FR" --tip "$RTIP" --base "$BASE_SHA" --change "$ID" --stage "$STAGE" --default-branch "$DEFAULT_BRANCH" --protected-file "$d/p" --repo "$GITHUB_REPOSITORY" --pr "$PR" --config "$ZFORGE_CONFIG" \${cmd:+--command "$cmd"}${line ? ' ${TURN_ON:+--turn --conflicts-out "$d/conflicts.md"}' : ''})" || return 1
   case "$r" in
     "merged "*)
       read -r _ c why n <<< "$r"
@@ -3596,14 +3603,19 @@ branch_update() {
       DEPS_STALE=1
       tcli update done --repo "$GITHUB_REPOSITORY" --pr "$PR" --change "$ID" --default-branch "$DEFAULT_BRANCH" --commit "$c" --reason "$why" --behind "$n" --verified "$CODE_OK" || echo "::warning::the update comment could not be posted"
       ;;
-    conflicts) UPD=wait ;;
+${line ? `    "resolve "*)
+      read -r _ c _ n <<< "$r"
+      [[ "$c" =~ ^[0-9a-f]{40}$ ]] || return 1
+      UPD=resolve RESOLVE_AT="$c" RESOLVE_BEHIND="$n" CONFLICTS="$d/conflicts.md"
+      ;;
+` : ''}    conflicts) UPD=wait ;;
     # posted: the CLI said why in this run, so the generic failure comment of on_exit is not added.
     "refused posted") UPD=stop COMMENTED=1 ;;
     refused) UPD=stop ;;
   esac
   # I2: a /zforge update answered without a merge (nothing to merge, conflicts, refused, failed) is recorded by a
   # trusted claim commit on the tip it measured.
-  if [ -n "$cmd" ] && [ "$UPD" != merged ]; then
+  if [ -n "$cmd" ] && [ "$UPD" != merged ]${line ? ' && [ "$UPD" != resolve ]' : ''}; then
     CMD="update $cmd" CMD_TIP="$RTIP"
     cmd_claim || echo "::warning::the answer to /zforge update (comment $cmd) could not be recorded"
   fi
@@ -3711,7 +3723,12 @@ ${line ? LINE_LOCAL_TURN : ''}  if [ -z "$LOCAL_MODE" ] && [ -n "$PR" ] && { [ "
     branch_update || { echo "::warning::zforge/$ID could not be measured against $DEFAULT_BRANCH; not updated"; UPD=none; }
     [ "\${CMD%% *}" != update ] || { CMD_SEEN="$CMD_SEEN \${CMD#* }"; CMD=""; UPD="\${UPD/none/merged}"; }
     case "$UPD" in
-      merged) continue ;;
+      merged) continue ;;${line ? `
+      resolve)
+        resolve_turn || { FAILED=1; break; }
+        [ -z "$RESOLVE_FAILED" ] || { DONE=1; break; }
+        continue
+        ;;` : ''}
       wait) echo "iteration $i: stage await-conflict-help (no agent)"; DONE=1; break ;;
       stop) FAILED=1; break ;;
     esac
@@ -3905,6 +3922,73 @@ const LINE_FUNCTIONS = `TURN="\${ZFORGE_TURN:-}"
 [[ "$TURN" =~ ^[0-9a-f]{32}$ ]] || TURN=""
 TURN_ON=""
 MERGE_RUN="\${ZFORGE_MERGE_RUN:-}"
+TURN_NOTE=""
+RESOLVING=""
+RESOLVE_FAILED=""
+turn_note() {
+  TURN_NOTE=""
+  { fetch_tip && base_full && TURN_NOTE="$(tcli update merged-note --git-dir "$FR" --tip "$RTIP" --base "$BASE_SHA" --change "$ID")"; } \\
+    || { TURN_NOTE=""; echo "::warning::the changes merged in could not be listed for the prompt"; }
+}
+# The workspace (branch, index and files) at commit $1 of $FR, one that is not the remote's tip.
+tree_to() {
+  local idx
+  idx="$(mktemp -d "$RUNNER_TEMP/idx.XXXXXX")/index" || return 1
+  { tgit fetch -q --no-tags "$FR" "$1" && tgit reset -q --mixed "$1" && GIT_INDEX_FILE="$idx" fgit read-tree "$1"; } || return 1
+  GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit clean -fdq -- . ":(exclude)$EV" || return 1
+  GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit checkout-index -a -f -q
+}
+# Text conflicts in a turn: the builder gets the merge with its markers, which only this workspace holds, and pushes the
+# solution. resolve_check looks at it inside run_harness. Sets RESOLVE_FAILED when the turn ends here.
+resolve_turn() {
+  RESOLVE_OLD="$RTIP" RESOLVE_FAILED=""
+  echo "stage resolve: the builder solves text conflicts"
+  tree_to "$RESOLVE_AT" || return 1
+  CMD="" CMD_IN="" HUMAN_FIX=""
+  RESOLVING=1 CMD_NOTE=${shellQuote(RESOLVE_NOTE)}
+  run_harness resolve zforge-build || { RESOLVING=""; return 1; }
+  RESOLVING="" CMD_NOTE="" LAST="" UPDATED=1
+  [ -z "$RESOLVE_FAILED" ] || return 0
+  DEPS_STALE=1
+  tcli update done --repo "$GITHUB_REPOSITORY" --pr "$PR" --change "$ID" --default-branch "$DEFAULT_BRANCH" --commit "$PERSISTED" --reason turn --behind "$RESOLVE_BEHIND" --verified "$CODE_OK" || echo "::warning::the update comment could not be posted"
+}
+# $1: the run's bad flag. A solution that does not hold is taken off the branch again (never over a person's push).
+resolve_check() {
+  local verdict failed=no result
+  [ "$1" -eq 0 ] || failed=yes
+  { fetch_tip && base_full; } || return 1
+  result="$RTIP"
+  fgit -c uploadpack.allowAnySHA1InWant=true fetch -q --no-tags "$GITDIR" "$RESOLVE_AT" || return 1
+  verdict="$(tcli update resolve-check --git-dir "$FR" --marker "$RESOLVE_AT" --tip "$RESOLVE_OLD" --base "$BASE_SHA" --result "$result" --failed "$failed" \\
+    --change "$ID" --default-branch "$DEFAULT_BRANCH" --repo "$GITHUB_REPOSITORY" --pr "$PR")" || verdict=keep
+  [ "$verdict" != ok ] || return 0
+  RESOLVE_FAILED=1
+  [ "$verdict" = back ] || return 0
+  if [ "$result" != "$RESOLVE_OLD" ]; then
+    rewind || return 1
+  fi
+  fetch_tip || return 1
+  tree_to "$RESOLVE_OLD"
+}
+# A merge with conflicts on the branch that no run recorded as solved (the run died after the builder's push). Sets LEFT.
+resolve_left() {
+  local r before
+  LEFT=""
+  tgit log --format=%s HEAD --not "$BASE_SHA" 2> /dev/null | grep -qxF "zforge: merge with conflicts: zforge/$ID" || return 0
+  { fetch_tip && base_full; } || return 1
+  r="$(tcli update resolve-left --git-dir "$FR" --tip "$RTIP" --base "$BASE_SHA" --change "$ID" --default-branch "$DEFAULT_BRANCH" --repo "$GITHUB_REPOSITORY" --pr "$PR")" || return 1
+  case "$r" in
+    none) ;;
+    "back "*)
+      before="\${r#back }"
+      [[ "$before" =~ ^[0-9a-f]{40}$ ]] || return 1
+      fgit push -q --force-with-lease="refs/heads/zforge/$ID:$RTIP" "$ORIGIN_URL" "$before:refs/heads/zforge/$ID" || return 1
+      tree_to "$before" && tgit update-ref "refs/remotes/origin/zforge/$ID" "$before" || return 1
+      LEFT=back
+      ;;
+    *) LEFT=keep ;;
+  esac
+}
 line_wanted() {
   local d
   d="$(mktemp -d "$RUNNER_TEMP/line.XXXXXX")" || return 0
@@ -3938,6 +4022,11 @@ const LINE_HEAD = `  if [ "$i" = 1 ] && [ -n "$MERGE_RUN" ]; then
   fi
   if [ "$i" = 1 ] && [ -n "$TURN" ] && [ -n "$PR" ]; then
     case "$(line_wanted)" in "turn "*) TURN_ON=1 ;; esac
+  fi
+  if [ "$i" = 1 ] && [ -z "$LOCAL_MODE" ] && [ -n "$PR" ]; then
+    resolve_left || { comment "Zforge stopped: zforge/$ID holds an unfinished merge with conflicts that could not be looked at or put back (see the workflow logs). The agent was not run. Comment /zforge to try again."; FAILED=1; break; }
+    [ "$LEFT" != keep ] || { DONE=1; break; }
+    [ "$LEFT" != back ] || continue
   fi
 `;
 /** A turn of a change that no CI agent runs: a current one is finished as it is; one behind needs the member. */

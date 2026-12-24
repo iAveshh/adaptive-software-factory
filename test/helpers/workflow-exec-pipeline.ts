@@ -416,7 +416,7 @@ case "$ZFORGE_STAGE" in
     $F checkpoint check --change "$ID" --before build > /dev/null
     if [ -n "\${AGENT_FIX_BASE:-}" ]; then git rm -q FAIL_TESTS && git commit -qm "fix: the failing base" && git push -q origin HEAD; fi
     mkdir -p "$(dirname "$AGENT_FILE")"
-    echo "module.exports = 1;" > "$AGENT_FILE"
+    printf '%b\\n' "\${AGENT_CONTENT:-module.exports = 1;}" > "$AGENT_FILE"
     npm test > /dev/null
     git add "$AGENT_FILE"
     git commit -qm "feat: implement"
@@ -466,6 +466,20 @@ case "$ZFORGE_STAGE" in
       GIT_AUTHOR_DATE='2001-01-01T00:00:00Z' GIT_COMMITTER_DATE='2001-01-01T00:00:00Z' git commit -q --allow-empty -m "$(printf 'verified\\n\\nZforge-Verified-Code: %s' "$S")" && git push -q origin HEAD
     fi
     if [ -n "\${AGENT_BREAK_TESTS:-}" ]; then touch FAIL_TESTS && git add FAIL_TESTS && git commit -qm "chore: break" && git push -q origin HEAD; fi
+    ;;
+  resolve)
+    # The builder in a turn with text conflicts. Keeps what it was given; solves by keeping both sides' lines.
+    cp zforge-work/conflicts.md "$LOG.conflicts"
+    case "\${AGENT_RESOLVE:-both}" in
+      markers) git commit -q --allow-empty -m "fix: left as it is" ;;
+      nothing) ;;
+      both | extra)
+        git ls-files -z -- src | while IFS= read -r -d '' f; do sed -i '/^<<<<<<< /d;/^=======$/d;/^>>>>>>> /d' "$f"; done
+        if [ "\${AGENT_RESOLVE:-}" = extra ]; then echo "// also" >> test.js; fi
+        git commit -qam "fix: keep both sides"
+        ;;
+    esac
+    if [ "\${AGENT_RESOLVE:-}" != nothing ]; then git push -q origin HEAD; fi
     ;;
   ai-fix)
     # A CI fix round (or a person's fix): keeps a copy of what it was given, and changes the code when asked to.
