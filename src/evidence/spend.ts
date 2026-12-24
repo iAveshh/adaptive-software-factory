@@ -95,6 +95,46 @@ export function summarize(record: CostRecord): Spend {
   return { rows, total, by: { api: of('api'), licence: of('licence'), unrecorded: of(undefined) + earlier }, noFigure: runs.filter((r) => r.costUsd === null).length, reported: record.reported !== false };
 }
 
+/** Sums as one: a part with no figure beside a known one makes the sum a lower bound. */
+function addFigures(parts: readonly Figure[]): Figure {
+  const known = parts.filter((p) => !p.none);
+  const all = figure(known.map((p) => p.sum));
+  return { ...all, unknown: all.unknown || parts.some((p) => p.unknown) || (known.length > 0 && known.length < parts.length) };
+}
+
+function addRows(agent: string, rows: readonly SpendRow[]): SpendRow {
+  const counted = rows.flatMap((r) => (r.runs === null ? [] : [r.runs]));
+  const of = (k: 'newInput' | 'cached' | 'output' | 'costUsd'): Figure => addFigures(rows.map((r) => r[k]));
+  return {
+    agent, runs: counted.length === 0 ? null : counted.reduce((a, b) => a + b, 0), failed: rows.reduce((a, r) => a + r.failed, 0),
+    newInput: of('newInput'), cached: of('cached'), output: of('output'), costUsd: of('costUsd'),
+  };
+}
+
+/**
+ * The spend of several changes as one: rows by agent in stage order, then Other, then Earlier runs. Null when no change
+ * has a figure or tokens. A change whose cost could not be read (null) makes the total a lower bound.
+ */
+export function sumSpends(spends: readonly (Spend | null)[]): Spend | null {
+  const known = spends.filter((s): s is Spend => s !== null);
+  if (!known.some((s) => !nothingReported(s))) return null;
+  const missing = spends.length - known.length;
+  const rows = [...AGENTS.map(([, n]) => n), OTHER, EARLIER].flatMap((name) => {
+    const parts = known.flatMap((s) => s.rows.filter((r) => r.agent === name));
+    return parts.length === 0 ? [] : [addRows(name, parts)];
+  });
+  const total = addRows('Total', known.map((s) => s.total));
+  if (missing > 0) for (const k of ['newInput', 'cached', 'output', 'costUsd'] as const) total[k] = { ...total[k], unknown: true };
+  const by = (k: keyof Spend['by']): number => figure(known.map((s) => s.by[k])).sum;
+  return {
+    rows,
+    total,
+    by: { api: by('api'), licence: by('licence'), unrecorded: by('unrecorded') },
+    noFigure: known.reduce((a, s) => a + s.noFigure, missing),
+    reported: known.some((s) => s.reported),
+  };
+}
+
 /** `950`, `41.2k`, `1.2M`. */
 export function shortCount(n: number): string {
   if (n < 1000) return String(n);
@@ -152,7 +192,7 @@ export function costText(s: Spend): string {
 }
 
 /** The three token columns as one figure. */
-function allTokens(r: SpendRow): Figure {
+export function tokensOf(r: SpendRow): Figure {
   const columns = [r.newInput, r.cached, r.output];
   const all = figure(columns.map((f) => (f.none ? null : f.sum)));
   return { ...all, unknown: all.unknown || columns.some((f) => f.unknown) };
@@ -160,7 +200,7 @@ function allTokens(r: SpendRow): Figure {
 
 /** One agent as a phrase: `Build: 2 runs (1 failed), 257.8k+ tokens, $1.00+`. */
 export function rowText(r: SpendRow): string {
-  const tokens = allTokens(r);
+  const tokens = tokensOf(r);
   const parts = [
     ...(r.runs === null ? [] : [`${runsText(r.runs)}${r.failed > 0 ? ` (${r.failed} failed)` : ''}`]),
     ...(tokens.none ? [] : [`${cell(tokens, shortCount)} tokens`]),
@@ -174,7 +214,7 @@ export function spendLine(s: Spend): string {
   const runs = s.total.runs ?? 0;
   if (nothingReported(s)) return s.reported ? `Spend: ${unknownText(s)}` : `Spend: not reported by the agent${runs === 0 ? '' : ` (${runsText(runs)})`}`;
   const t = s.total;
-  const tokens = allTokens(t);
+  const tokens = tokensOf(t);
   const agentRuns = `${runs} agent run${runs === 1 ? '' : 's'}`;
   const used = tokens.none
     ? [...(t.costUsd.none ? [] : ['tokens not recorded']), ...(runs === 0 ? [] : [agentRuns])]

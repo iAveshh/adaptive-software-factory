@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RunCost } from '../src/evidence/cost.js';
-import { SPEND_UNREADABLE, shortCount, spendLine, runsCell, spendTable, spendText, summarize, totalOf } from '../src/evidence/spend.js';
+import { SPEND_UNREADABLE, shortCount, spendLine, runsCell, spendTable, spendText, summarize, sumSpends, tokensOf, totalOf, costText, type Spend } from '../src/evidence/spend.js';
 
 const tokens = { input: 1200, cacheWrite: 40_000, cacheRead: 210_500, output: 6100 };
 const run = (stage: string, costUsd: number | null, more: Partial<RunCost> = {}): RunCost => ({ stage, model: null, costUsd, tokens, billing: 'api', ...more });
@@ -102,5 +102,53 @@ describe('runsCell', () => {
     const s = summarize({ costUsd: 2 });
     expect(runsCell(s.total, true)).toBe('—');
     expect(spendTable(s)).toContain('| **Total** | — |');
+  });
+});
+
+describe('sumSpends', () => {
+  const agents = (s: Spend | null) => s?.rows.map((r) => r.agent);
+  it('adds two changes per agent and in total, agents in stage order whatever the input order', () => {
+    const a = spend([run('verify', 0.5), run('build', 0.25, { failed: true })]);
+    const b = spend([run('build', 1), run('draft-spec', 0.125), run('something-new', 0.25)]);
+    const sum = sumSpends([a, b])!;
+    expect(agents(sum)).toEqual(['Spec', 'Build', 'Verify', 'Other']);
+    expect(sum.rows[1]).toMatchObject({ runs: 2, failed: 1, costUsd: { sum: 1.25, unknown: false, none: false } });
+    expect(sum.total).toMatchObject({ runs: 5, costUsd: { sum: 2.125, unknown: false, none: false } });
+    expect(tokensOf(sum.total)).toEqual({ sum: 5 * 257_800, unknown: false, none: false });
+  });
+  it('marks a sum with a change whose cost could not be read, and says "at least"', () => {
+    const a = spend([run('build', 1)]);
+    const sum = sumSpends([a, null])!;
+    expect(sum.total.costUsd).toEqual({ sum: 1, unknown: true, none: false });
+    expect(tokensOf(sum.total).unknown).toBe(true);
+    expect(sum.noFigure).toBe(1);
+    expect(costText(sum)).toMatch(/^at least \$1\.00 by API key/);
+    expect(costText(sumSpends([spend([run('build', 1, { billing: 'licence' })]), null])!)).toMatch(/^worth at least \$1\.00/);
+  });
+  it('is null when no entry has a figure or tokens', () => {
+    expect(sumSpends([null])).toBeNull();
+    expect(sumSpends([])).toBeNull();
+    expect(sumSpends([summarize({ costUsd: 0, runs: [{ stage: 'build', model: null, costUsd: null }] }), null])).toBeNull();
+  });
+  it('a part with no figure beside a known one is unknown; none only when all are', () => {
+    const none = summarize({ costUsd: 0, runs: [{ stage: 'build', model: null, costUsd: null }] });
+    const sum = sumSpends([none, spend([run('build', 1)])])!;
+    expect(sum.rows[0]?.costUsd).toEqual({ sum: 1, unknown: true, none: false });
+    expect(sum.total.costUsd).toEqual({ sum: 1, unknown: true, none: false });
+  });
+  it('keeps who paid what, and is "not reported" only when every entry is', () => {
+    const sum = sumSpends([spend([run('build', 1)]), spend([run('build', 0.5, { billing: 'licence' })]), summarize({ costUsd: 2 })])!;
+    expect(sum.by).toEqual({ api: 1, licence: 0.5, unrecorded: 2 });
+    expect(agents(sum)).toEqual(['Build', 'Earlier runs']);
+    expect(sum.rows.at(-1)?.runs).toBeNull();
+    const quiet = summarize({ costUsd: 0, reported: false, runs: [{ stage: 'build', model: null, costUsd: null }] });
+    expect(sumSpends([spend([run('build', 1)]), quiet])!.reported).toBe(true);
+  });
+  it('for records without earlier runs, is what their joined runs give', () => {
+    const records = [
+      { costUsd: 0.75, runs: [run('draft-spec', 0.25), run('build', 0.5, { billing: 'licence' })] },
+      { costUsd: 1.5, runs: [run('build', 1, { failed: true }), run('verify', 0.5), run('build', null, { tokens: undefined })] },
+    ];
+    expect(sumSpends(records.map(summarize))).toEqual(summarize({ costUsd: 2.25, runs: records.flatMap((r) => r.runs) }));
   });
 });
