@@ -1,6 +1,6 @@
 # Handoff: zenith-forge
 
-This page brings a new session up to speed: what the project is, where it stands, what is pending and how to work here. It describes `main` at 8c1a24b (version 2.0.0).
+This page brings a new session up to speed: what the project is, where it stands, what is pending and how to work here. It describes `main` at 0807028 (version 2.0.1).
 
 Where this page and another disagree, trust the code first, then [`status.md`](status.md) and the master plan (`superpowers/plans/2026-12-13-close-decisions-and-real-system-checks.md`, called "the plan" below).
 
@@ -105,7 +105,7 @@ All real tickets so far were run before the rename. What ran since then is in `a
 
 ### The name zenith-forge
 
-Asked on 2026-12-22, decided on 2026-12-23: this repository is renamed to zenith-forge and every part to `zforge`. The code and the repository are renamed. Release 2.0.0 is published. The Python trial and the bench are moved to it; the pastebin trial waits for its PR 160. The three repositories get their new names last. Rows: `acceptance/zenith-forge.md`; plan: `docs/superpowers/plans/2026-12-23-zenith-forge-rename.md`, tasks 6 and 7. Design: `docs/superpowers/specs/2026-12-23-zenith-forge-rename-design.md`.
+Asked on 2026-12-22, decided on 2026-12-23: this repository is renamed to zenith-forge and every part to `zforge`. The code and the repository are renamed. Releases 2.0.0 and 2.0.1 are published. The Python trial and the bench are moved to 2.0.0; the pastebin trial waits for its PR 160. The three repositories get their new names last. Rows: `acceptance/zenith-forge.md`; plan: `docs/superpowers/plans/2026-12-23-zenith-forge-rename.md`, tasks 6 and 7. Design: `docs/superpowers/specs/2026-12-23-zenith-forge-rename-design.md`.
 
 ### Docs
 
@@ -231,5 +231,6 @@ Also: [`cli.md`](cli.md) (every command), `superpowers/specs/` (designs), `accep
 - 2026-12-20 to 21: Jira tickets, AI reviewer hardening, the known-bug set, network limits, outside services and your CI in the loop.
 - 2026-12-22 to 23: the `zforge` commands and releases 1.3.0 and 1.4.0, any project by configuration, the trusted copy.
 - 2026-12-23: renamed to zenith-forge, version 2.0.0.
+- 2026-12-24: version 2.0.1, deploys work again with the network limit on.
 
 Pull requests and test results for each step are in git, the plan and the files under `superpowers/`.

@@ -2,9 +2,9 @@
 
 Up to 1.4.0 the product was called adaptive-software-factory and its command `factory`; this page uses the new name throughout.
 
-This page says what was seen on real GitHub, what is untested and why, and what is proven only offline. It describes `main` at 8c1a24b (version 2.0.0). **New to this project?** Start with [`handoff.md`](handoff.md).
+This page says what was seen on real GitHub, what is untested and why, and what is proven only offline. It describes `main` at 0807028 (version 2.0.1). **New to this project?** Start with [`handoff.md`](handoff.md).
 
-**Read this first:** the runs below were made before the rename. For 2.0.0 the release itself, the move of two of our repositories and `zforge check` are seen (`acceptance/zenith-forge.md`); no ticket is recorded yet. The details of each run are in the files under `acceptance/`.
+**Read this first:** the runs below were made before the rename. For version 2.0 the two releases, the move of two of our repositories to 2.0.0, `zforge check` and a `zforge update` from 2.0.0 to 2.0.1 are seen (`acceptance/zenith-forge.md`); no ticket is recorded yet. The details of each run are in the files under `acceptance/`.
 
 The agents are Claude Code and Copilot. Cursor stays deferred. OpenCode support was removed on 2026-12-16 ([`decisions.md`](decisions.md)).
 
@@ -27,7 +27,7 @@ The agents are Claude Code and Copilot. Cursor stays deferred. OpenCode support 
 | Trusted format | `stack.formatCommand` formatted a change's files |
 | Jira | tickets started by dispatch and reported on, with a CI agent and in a local run (`acceptance/jira.md`) |
 | Status app | cards in the Claude Code tab of the desktop app (`acceptance/status-app.md`) |
-| Releases | 1.3.0, 1.4.0 and 2.0.0 published and checked, also on Windows |
+| Releases | 1.3.0, 1.4.0, 2.0.0 and 2.0.1 published and checked, also on Windows |
 | `zforge` commands | `settings set` and part of `update` on the trial repository (FU1 to FU4), `check` on Windows (FC4) |
 | Assistant | rows FA2 to FA6 passed with a real model and the licence, on Linux and Windows (`acceptance/assistant.md`) |
 | Scheduled health job | GitHub started it once, late, and it passed |
@@ -50,7 +50,7 @@ The known-bug set has planted bugs in a toy app, so it is easier than real work.
 | Tokens and spend on the pull request and in the status app | built after 2.0.1; one small ticket with real agents on a Claude licence: tokens and dollars equal to what Claude Code reported, subagents included (trial run 51480328552; GitHub itself was a stand-in). Not seen yet: a pull request on real GitHub, an API key, a whole `zforge run` on a machine, a failed run |
 | Copilot, every sign-in (`copilot-licence`, `copilot-org`, `openrouter-key`, `openai-compatible`) | no Copilot licence |
 | `zforge setup` against real GitHub (rows FS1 to FS5) | they change repository settings and run on the maintainer's computer |
-| Other front door rows: FD1, FD3 to FD5, FC1 to FC3, FC5, FU5, FU6, and the download and attestation in `zforge update` | not run; the API key account has no credit for the API key rows |
+| Other front door rows: FD1, FD3 to FD5, FC1 to FC3, FC5, FU5 and FU6 | not run; the API key account has no credit for the API key rows |
 | Assistant with an API key (FA1), on macOS, and on the oldest allowed Claude Code 2.1.248 | no API credit; no such machine or run |
 | Claude Code on OpenRouter past the early stages; a person removing and re-adding the label (scenario h) | OpenRouter credit; not run |
 | AI review: a `/dismiss`, a second look that has a finding to check, `reviewer-changed-files`, a pending-review reply, `/decide` without write access or empty, a reopened finding, a self-restart, an approval before green, `levelByTier` with two levels, `/zforge` after a failed app start | tested offline or partly seen; no run yet |
