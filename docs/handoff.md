@@ -107,7 +107,7 @@ All real tickets so far were run before the rename. What ran since then is in `a
 
 ### The name zenith-forge
 
-Asked on 2026-12-22, decided on 2026-12-23: this repository is renamed to zenith-forge and every part to `zforge`. The code and the repository are renamed. Releases 2.0.0 and 2.0.1 are published. The Python trial and the bench are moved to 2.0.0; the pastebin trial waits for its PR 160. The three repositories get their new names last. Rows: `acceptance/zenith-forge.md`; plan: `docs/superpowers/plans/2026-12-23-zenith-forge-rename.md`, tasks 6 and 7. Design: `docs/superpowers/specs/2026-12-23-zenith-forge-rename-design.md`.
+Asked on 2026-12-22, decided on 2026-12-23: this repository is renamed to zenith-forge and every part to `zforge`. The code and the repository are renamed. Releases 2.0.0 and 2.0.1 are published. The Python trial (now on 2.0.1), the bench and the pastebin trial are moved. 2.1.0 (spend for each pull request, and `approvals.reviewersOnly`) is prepared. The three repositories get their new names last. Rows: `acceptance/zenith-forge.md`; plan: `docs/superpowers/plans/2026-12-23-zenith-forge-rename.md`, tasks 6 and 7. Design: `docs/superpowers/specs/2026-12-23-zenith-forge-rename-design.md`.
 
 ### Docs
 
