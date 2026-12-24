@@ -444,6 +444,14 @@ D7 (a mistyped OpenCode rule is ignored silently): no longer applies: OpenCode s
 
 Not adopted: shared sessions from Slack or the web (needs a hosted service, which the 2026-12-09 design rules out). Already there: one agent per task, named people at the gates, automated checks.
 
+## Next: the merge line (owner, 2026-12-24)
+
+Team trial points T2 and T3. The owner chose that zforge merges after a person comments `/zforge merge`. Design: `docs/superpowers/specs/2026-12-24-merge-line-design.md`; plan: `docs/superpowers/plans/2026-12-24-merge-line.md`.
+
+- [x] Built: the line, the turns, conflicts solved by the builder, docs. Tested against stand-ins only.
+- [ ] Merge into `main` (needs the owner's yes) and release.
+- [ ] Run `acceptance/merge-line.md` on real GitHub, with the four points to confirm there.
+
 ## Global Constraints
 
 - Test repositories are private and throwaway unless a task says otherwise. Test runs use `claude-haiku-5-5` (or the Haiku id of the provider); say the expected spend before starting a run.
@@ -555,6 +563,26 @@ _No longer applies: OpenCode support removed (2026-12-16); the open steps below 
 - [x] **Step 1:** Update status and README to what was observed; list what is still untested and why.
 - [x] **Step 2:** Full suite once (`npm test`), `npx tsc --noEmit`, `npm run build`, `npm run bundle`. Expected: all pass.
 - [x] **Step 3:** Merge to `main` and push, with the owner's yes.
+
+## Team trial: missed questions and the second deploy request (2026-12-24)
+
+T8 and T9 of `acceptance/team-trial.md` are repaired on a branch (plan `2026-12-24-missed-questions-and-second-deploy.md`) and were seen working on real GitHub on 2026-12-24 (runs in the same file).
+
+## Stress test: learn first, then repair (owner, 2026-12-24)
+
+The owner's ruling: "lets complete all the waves record learnings and then will think about this". What each wave of the stress test teaches stands in `acceptance/stress-test.md`.
+
+- [x] Wave 1 (10 small tickets): learnings W1 to W18 recorded.
+- [ ] Wave 2 (24 connected tickets): record its learnings.
+- [ ] Wave 3: record its learnings.
+- [ ] Wave 4: record its learnings.
+- [ ] Wave 5: record its learnings.
+- [ ] After the last wave, with the owner: go through all open learnings together and decide what is repaired, in which order, and what stays as it is.
+- [ ] In the same talk: should zforge learn from its own runs? That is Phase 2 and the parked branch `lessons` (one lesson per change, read by later agents). It was parked because ticket text could influence later agents, and because no need was shown.
+
+Two changes that break main together (W5) are what the merge order work (`/zforge merge`, not merged yet) is meant to prevent. That work goes on as before.
+
+A gap that stops a wave is brought to the owner at once and does not wait for the end.
 
 ## Not in this plan
 

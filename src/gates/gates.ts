@@ -97,6 +97,8 @@ export const STAGES = [
   'verify',
   'ai-review',
   'ai-fix',
+  // The merge line: the builder solves text conflicts in a turn. Only the run job's loop runs it; never a next stage.
+  'resolve',
   'await-decision',
   'await-ai-review-help',
   'ci',

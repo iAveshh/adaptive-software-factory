@@ -82,6 +82,26 @@ describe('zforge review restart', () => {
     expect(calls).toEqual([]);
   });
 
+  it('hands a turn of the merge line to the next run and says that it started one', async () => {
+    const calls: string[][] = [];
+    const run = async (a: string[]) => { calls.push(a); return { stdout: '', exitCode: 0 }; };
+    const out = join(dir, 'output');
+    writeFileSync(out, '');
+    const turn = 'a'.repeat(32);
+    expect(await reviewRestart([...args(), '--turn', turn, '--output', out], run)).toBe(0);
+    expect(calls).toEqual([['workflow', 'run', 'zforge.yml', '-f', `change=${ID}`, '-f', `turn=${turn}`, '--ref', 'main']]);
+    expect(readFileSync(out, 'utf8')).toBe('restarted=yes\n');
+    // No turn, or no turn token: not handed on. No restart: nothing said.
+    for (const bad of ['', 'x; y']) {
+      calls.length = 0;
+      expect(await reviewRestart([...args(), '--turn', bad], run)).toBe(0);
+      expect(calls[0]).toEqual(['workflow', 'run', 'zforge.yml', '-f', `change=${ID}`, '--ref', 'main']);
+    }
+    writeFileSync(out, '');
+    expect(await reviewRestart([...args({ 'iterations-used': '2' }), '--turn', turn, '--output', out], run)).toBe(0);
+    expect(readFileSync(out, 'utf8')).toBe('');
+  });
+
   it('fails when the dispatch fails, and refuses bad input', async () => {
     await expect(reviewRestart(args(), async () => ({ stdout: '', exitCode: 1 }))).rejects.toThrow(/gh workflow run failed/);
     for (const over of <Record<string, string>[]>[{ change: '../x' }, { stage: 'nope' }, { outcome: 'skipped' }, { 'iterations-used': 'x' }, { 'out-of-time': 'maybe' }, { ref: '../main' }]) {

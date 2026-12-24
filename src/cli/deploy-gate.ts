@@ -8,7 +8,7 @@ import { ghClient } from './stage.js';
  *
  * `--environment` is the environment the deploy job RUNS in, fixed when the workflow was rendered; `deploy.environment`
  * is read at run time. They must be equal (in both modes), or the rules checked here are not the ones that apply.
- * `deploy.approval` is not split like this: nothing is rendered from it.
+ * `deploy.approval` is not split like this: only the job deploy-check is rendered from it, which changes no approval.
  */
 export async function deployGateCmd(argv: string[]): Promise<number> {
   const v = parse(argv, { repo: { type: 'string' }, environment: { type: 'string' } });

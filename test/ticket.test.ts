@@ -339,6 +339,19 @@ describe('gate comments (zforge gate)', async () => {
     expect(await postGate(f.gh, { kind: 'plan-ready', pr: 4, at: 'T1', tier: 'low', requesters: ['amy'] })).toBe('posted');
     expect(f.calls).toEqual(['assign amy,bo']);
   });
+  it('review-ready: names /zforge merge when the line is on and the change is done, and not otherwise', async () => {
+    const code = 'c'.repeat(64);
+    const text = async (over: Record<string, unknown>): Promise<string> => {
+      const f = fake();
+      await postGate(f.gh, { kind: 'review-ready', pr: 4, code, stage: 'done', requesters: [], ...over });
+      return f.posted[0]!;
+    };
+    expect(await text({ mergeLine: true })).toContain('Comment `/zforge merge`');
+    expect(await text({ mergeLine: false })).not.toContain('/zforge merge');
+    expect(await text({})).not.toContain('/zforge merge');
+    expect(await text({ mergeLine: true, stage: 'deploy' })).not.toContain('/zforge merge');
+  });
+
   it('review-ready: once per code, never asks the pull request author; await-review asks the configured reviewers each run', async () => {
     const f = fake({ author: 'BO' });
     const code = 'c'.repeat(64);

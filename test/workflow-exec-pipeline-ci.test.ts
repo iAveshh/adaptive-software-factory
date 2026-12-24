@@ -3,7 +3,7 @@
 // bundled CLI, the real shell. Proves the render and the shell logic against stand-ins; the real trial is acceptance/cloud-local.md.
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { usePipelineBundle, COMMENT, ISSUE, LABELED, localPush, pipeline, refusedDeploy, sh, toLocalBuild, toVerified } from './helpers/workflow-exec-pipeline.js';
 import type { Obj, Pipe } from './helpers/workflow-exec-pipeline.js';
 
@@ -177,6 +177,33 @@ describe('client CI in the loop', { timeout: 600_000 }, () => {
     expect(ciComments(p).map(caseOf)).toEqual(['running']);
     expect(ciComments(p)[0]).toContain('have not finished (zforge\'s run waits at most 1 minutes for them)');
     expect(deployed(p)).toBe(false);
+  });
+
+  it('a failed fix round: the comment names /zforge fix <what to do>, which is accepted; /zforge only ends at await-ci', () => {
+    const p = pipeline('ci-fix-failed', { ci: { requiredChecks: ['build'] } });
+    setChecks(p, { tip: [run('build', 'failure')] });
+    const j = toCi(p, { AGENT_ERROR_AT: 'ai-fix', ERROR_FIXTURE: resolve('test/fixtures/claude-run-max-turns.json') });
+    expect(j.rc, j.out).not.toBe(0);
+    const failed = [...(p.gh()['comments'] as string[]), ...((p.gh()['issueComments'] ?? []) as string[])].filter((x) => x.includes('Zforge run failed'));
+    expect(failed).toHaveLength(1);
+    // The client's checks are red: no word that the change is fine.
+    expect(failed[0]).toContain('the agent reached its limit of steps before it finished. Comment `/zforge fix <what to do>` to try the stage again. See ');
+    expect(failed[0]).not.toContain('nothing is wrong');
+    const again = p.job('run', COMMENT, {}, FAST);
+    expect(again.out).toContain('stage await-ci');
+    expect(fixRuns(p)).toBe(0);
+    // The advised comment, with its placeholder filled in.
+    const body = /`(\/zforge fix <what to do>)`/.exec(failed[0]!)![1]!.replace('<what to do>', 'make the build pass');
+    const at = new Date().toISOString();
+    p.setGh((s) => {
+      s.commentLog = s.commentLog || [];
+      s.commentLog.push({ id: 1000, body, user: { login: 'alice', type: 'User' }, created_at: at, updated_at: at });
+      s.commandBody = body;
+    });
+    const asked = p.job('run', COMMENT, {}, FAST);
+    expect(asked.out).toContain('answering /zforge fix');
+    expect((p.gh()['comments'] as string[]).join('\n')).not.toContain('was not run');
+    expect(fixRuns(p)).toBe(1);
   });
 
   it('failed: claim, fix run with the results file, then verify and the checks again', () => {

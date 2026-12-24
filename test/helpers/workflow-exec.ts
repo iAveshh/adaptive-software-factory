@@ -62,6 +62,9 @@ else if (a[0] === 'agent-model' && process.env.REAL_CLI) {
   process.exit(spawnSync(process.execPath, [process.env.REAL_CLI, ...a], { stdio: 'inherit' }).status ?? 1);
 }
 else if (a[0] === 'agent-model') console.log('model=');
+// A turn of the merge line: what line wanted answers, and the changes merged in.
+else if (a[0] === 'line' && a[1] === 'wanted') console.log(process.env.LINE_WANTED ?? '');
+else if (a[0] === 'update' && a[1] === 'merged-note' && process.env.MERGED_NOTE) console.log(process.env.MERGED_NOTE);
 else if (a[0] === 'command' && a[1] === 'classify') console.log(process.env.CLASSIFY ?? 'resume');
 else if (a[0] === 'command' && a[1] === 'pending' && process.env.CMD_PENDING && !a.includes('--local')
   && !readFileSync(flag('--log'), 'utf8').includes('Zforge-Command-Handled: ' + process.env.CMD_PENDING)) {

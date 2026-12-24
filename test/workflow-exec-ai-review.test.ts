@@ -46,6 +46,16 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
       expect(readFileSync(s.env['GITHUB_OUTPUT']!, 'utf8')).not.toContain('ai_stage=ai');
     });
 
+    it('(AI1b) in a turn of the merge line the reviewer hears which changes were merged in; without the turn it does not', () => {
+      const prompt = 'printf "%s\\n" "$2" >> "$LOG.prompt"; ' + REVIEWER;
+      const note = 'merged in since this change was last verified: issue-9.';
+      for (const [name, env, seen] of [['ai-turn', { ZFORGE_TURN: 'a'.repeat(32), LINE_WANTED: 'turn 7' }, true], ['ai-no-turn', { LINE_WANTED: 'turn 7' }, false]] as const) {
+        const s = scenario(name, 'fake', prompt, { STUB_PR: '42', STAGES: 'ai-review,await-decision', MERGED_NOTE: note, ...env }, { preBranch: true, wf: wfAi });
+        expect(s.run('run'), s.out()).toBe(0);
+        expect(readFileSync(`${s.log}.prompt`, 'utf8').includes(note), name).toBe(seen);
+      }
+    });
+
     it('(AI2) a reviewer that changes a file outside zforge-work/ is undone and recorded as one high finding instead', () => {
       const s = scenario('ai-tamper', 'fake', 'echo evil >> legit.txt; ' + REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,await-decision' }, { preBranch: true, wf: wfAi });
       expect(s.run('run')).toBe(0);
@@ -204,12 +214,8 @@ exit 0
       expect(sh(s.work, `git --git-dir="${s.origin}" ls-tree --name-only -r zforge/issue-1`)).not.toContain('ai-review.json');
     });
 
-    it('(AI4) await-ai-review-help posts the paused comment once per CODE SIG', () => {
-      const rec = { round: 3, codeSig: 'a'.repeat(64), at: '2026-12-16T10:00:00.000Z', depth: 'balanced', restarts: 0, green: false, e2e: { passed: 0, failed: 0 }, history: [],
-        findings: [], bodyOnly: [{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'Still broken', body: 'b', status: 'open' }] };
-      const setup = `git switch -q -c zforge/issue-1 && mkdir -p zforge-evidence/issue-1 && echo '{"tier":"medium"}' > zforge-evidence/issue-1/meta.json && echo '${JSON.stringify(rec)}' > zforge-evidence/issue-1/ai-review.json && git add -A && git commit -qm ev && git push -q origin zforge/issue-1 && git switch -q main && git branch -q -D zforge/issue-1`;
-      const s = scenario('ai-paused', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'await-ai-review-help', REAL_CLI: bundle, REAL_REVIEW: 'paused' }, { setup, wf: wfAi });
-      // gh stand-in that keeps the comments it is given and lists them back.
+    /** gh stand-in that keeps the comments it is given and lists them back; returns the file that holds them. */
+    const keepComments = (s: Scn): string => {
       const bin = join(s.dir, 'bin');
       const store = join(s.dir, 'comments.json');
       writeFileSync(store, '[]');
@@ -221,6 +227,15 @@ case "$*" in "api repos/"*"/issues/"*"/comments"*) node -e 'process.stdout.write
 exec "${join(bin, 'gh-stub')}" "$@"
 `);
       chmodSync(join(bin, 'gh'), 0o755);
+      return store;
+    };
+
+    it('(AI4) await-ai-review-help posts the paused comment once per CODE SIG', () => {
+      const rec = { round: 3, codeSig: 'a'.repeat(64), at: '2026-12-16T10:00:00.000Z', depth: 'balanced', restarts: 0, green: false, e2e: { passed: 0, failed: 0 }, history: [],
+        findings: [], bodyOnly: [{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'Still broken', body: 'b', status: 'open' }] };
+      const setup = `git switch -q -c zforge/issue-1 && mkdir -p zforge-evidence/issue-1 && echo '{"tier":"medium"}' > zforge-evidence/issue-1/meta.json && echo '${JSON.stringify(rec)}' > zforge-evidence/issue-1/ai-review.json && git add -A && git commit -qm ev && git push -q origin zforge/issue-1 && git switch -q main && git branch -q -D zforge/issue-1`;
+      const s = scenario('ai-paused', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'await-ai-review-help', REAL_CLI: bundle, REAL_REVIEW: 'paused' }, { setup, wf: wfAi });
+      const store = keepComments(s);
       expect(s.run('run')).toBe(0);
       // A second job on the same code: resolve checks the branch out again.
       sh(s.work, 'git switch -q -f main && git branch -q -D zforge/issue-1');
@@ -281,6 +296,52 @@ exec "${join(bin, 'gh-stub')}" "$@"
       expect(log.split('cli next-stage').length - 1).toBe(2);
       expect(sh(s.work, `git --git-dir="${s.origin}" show zforge/issue-1:zforge-evidence/issue-1/ai-review-decisions.json`)).toContain('"alice"');
       expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%s zforge/issue-1`)).toContain('(await-decision)');
+    });
+
+    it('(AI9b) await-decision posts one comment that the change waits; a run without an answer adds none', () => {
+      const s = scenario('ai-waiting', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'await-decision', REAL_CLI: bundle, REAL_REVIEW: 'waiting' },
+        { wf: wfAi, setup: withRecord([{ id: 'd1', severity: 'decision', file: 'legit.txt', title: 'Which?', body: 'b', status: 'open' }]) });
+      const store = keepComments(s);
+      expect(s.run('run')).toBe(0);
+      // What it posted is persisted at once, so the next job knows the comment is its own.
+      expect(sh(s.work, `git --git-dir="${s.origin}" show zforge/issue-1:zforge-evidence/issue-1/ai-review-posted.json`)).toContain('500');
+      sh(s.work, 'git switch -q -f main && git branch -q -D zforge/issue-1');
+      expect(s.run('run')).toBe(0);
+      const posted = JSON.parse(readFileSync(store, 'utf8')) as { body: string }[];
+      const waiting = posted.filter((c) => c.body.includes('<!-- zforge:ai-review-waiting -->'));
+      expect(waiting).toHaveLength(1);
+      expect(waiting[0]!.body).toContain('**zforge waits for 1 answer.**');
+      expect(logOf(s)).not.toContain('AGENT');
+    });
+
+    it('(AI9d) three questions answered in three runs give one comment; a question of a later round gives a second', () => {
+      const q = (id: string): Obj => ({ id, severity: 'decision', file: 'legit.txt', title: `Which ${id}?`, body: 'b', status: 'open' });
+      const s = scenario('ai-waiting-three', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'await-decision', REAL_CLI: bundle, REAL_REVIEW: 'waiting' },
+        { wf: wfAi, setup: withRecord([q('d1'), q('d2'), q('d3')]) });
+      const store = keepComments(s);
+      const count = (): number => (JSON.parse(readFileSync(store, 'utf8')) as { body: string }[]).filter((c) => c.body.includes('<!-- zforge:ai-review-waiting -->')).length;
+      const answers: Obj = {};
+      const next = (id?: string): void => {
+        if (id !== undefined) answers[id] = { login: 'alice', at: '2026-12-16T13:00:00Z', text: 'A', fingerprint: `legit.txt\u0000Which ${id}?` };
+        expect(s.run('run', id === undefined ? {} : { ANSWERS: JSON.stringify(answers), ZFORGE_ANSWER_RUN: 'true' }), s.out()).toBe(0);
+        sh(s.work, 'git switch -q -f main && git branch -q -D zforge/issue-1');
+      };
+      next();
+      next('d1');
+      next('d2');
+      next('d3');
+      expect(count()).toBe(1);
+      // A later round brings a new question.
+      sh(s.work, `git fetch -q origin zforge/issue-1 && git switch -q -c later FETCH_HEAD && node -e 'const fs=require("fs"),f="zforge-evidence/issue-1/ai-review.json",r=JSON.parse(fs.readFileSync(f));r.round=2;r.bodyOnly.push(${JSON.stringify(q('d4'))});fs.writeFileSync(f,JSON.stringify(r))' && git commit -qam round2 && git push -q origin later:zforge/issue-1 && git switch -q main && git branch -q -D later`);
+      next();
+      expect(count()).toBe(2);
+    });
+
+    it('(AI9c) a run that finds an answer posts no waiting comment', () => {
+      const s = scenario('ai-waiting-answered', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'await-decision,done', DECIDE: '{"d1":{"login":"alice","at":"2026-12-16T10:00:00Z","text":"A","fingerprint":"x"}}' }, { preBranch: true, wf: wfAi });
+      expect(s.run('run')).toBe(0);
+      expect(logOf(s)).toContain('cli review post --change issue-1');
+      expect(logOf(s)).not.toContain('cli review waiting');
     });
 
     it('(AI10) out of time inside the review loop: the job succeeds with out_of_time=yes', () => {
@@ -532,6 +593,14 @@ exec "${join(bin, 'gh-stub')}" "$@"
         labelLocal(ci);
         expect(ci.run('run')).toBe(0);
         expect(sh(ci.work, `git --git-dir="${ci.origin}" log -1 --format='%s|%b' zforge/issue-1`)).toBe('zforge: stamp for issue-1|Zforge-Evidence-Changed: spec.md');
+      });
+
+      it('(AIL8) the waiting comment of a zforge:local change is asked for with --local', () => {
+        const s = scenario('ail-wait', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'await-decision', ANTHROPIC_API_KEY: '' },
+          { wf: wfAi, setup: localCommit('ai-review', { 'spec.md': 'spec' }) });
+        labelLocal(s);
+        expect(s.run('run')).toBe(0);
+        expect(logOf(s)).toMatch(/cli review waiting --change issue-1 .* --local/);
       });
 
       it('(AIL1) local_stage ai-review records the committed findings with the trusted CLI, persists, then posts; no agent runs', () => {

@@ -104,7 +104,7 @@ export const SETTINGS: readonly Setting[] = [
     ['deploy.adapter', REQUIRED, 'How a deploy runs; `command` is the only value.', NEED],
     ['deploy.command', REQUIRED, 'The command that deploys a verified change.', { ...NEED, example: 'node scripts/deploy.mjs' }],
     ['deploy.environment', REQUIRED, 'The GitHub environment the deploy job runs in.', { ...BOTH, example: 'staging' }],
-    ['deploy.approval', 'environment', 'Who approves a deploy: the required reviewers of the environment (`environment`), or a person who adds a label (`label`, weaker).'],
+    ['deploy.approval', 'environment', 'Who approves a deploy: the required reviewers of the environment (`environment`), or a person who adds a label (`label`, weaker).', R],
     ['deploy.secrets', '[]', 'Names of environment secrets given to the deploy command and never to the agent.', { ...R, example: '["DEPLOY_TOKEN"]' }],
     ['deploy.timeoutSeconds', '600', 'How long the deploy command may run.'],
   ]),
@@ -159,6 +159,7 @@ export const SETTINGS: readonly Setting[] = [
   ]),
   ...list('Other', [
     ['branchUpdate.auto', 'true', 'zforge merges the default branch into the branch of a change by itself when it falls behind.'],
+    ['mergeLine.enabled', 'true', 'After a person comments `/zforge merge` on a finished change, zforge lands such changes one after another; `false` leaves every merge to a person.', R],
     ['telemetry.optIn', 'false', 'Reserved: nothing reads it today.'],
     ['thirdParty[].name', 'not set', 'The name of a reviewed third-party component, which `validate-config` checks.', { example: 'image:postgres' }],
     ['thirdParty[].version', 'not set', 'Its exact version.'],

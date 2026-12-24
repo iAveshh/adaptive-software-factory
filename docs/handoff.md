@@ -8,7 +8,7 @@ Where this page and another disagree, trust the code first, then [`status.md`](s
 
 ## 1. The short version
 
-- **What:** a delivery pipeline that is installed into a client's GitHub repository. A person writes a ticket. An AI agent writes the spec, the plan, the code and the checks. People approve the steps that matter. The workflow tests and deploys, and a person merges.
+- **What:** a delivery pipeline that is installed into a client's GitHub repository. A person writes a ticket. An AI agent writes the spec, the plan, the code and the checks. People approve the steps that matter. The workflow tests and deploys, and a person merges or asks zforge to (`/zforge merge`, since the owner's card of 2026-12-24).
 - **Where it stands:** it works on real GitHub with Claude Code, with an API key and with a licence. It has the `zforge` commands, an assistant, Jira tickets, an AI reviewer and local runs. No client uses it yet.
 - **What is next:** the open rows in [`status.md`](status.md) and what a new user stumbles over in `zforge setup` (section 6).
 - **Biggest limits:** Copilot has never run against the real service (no licence). Real cloud accounts are put off. Phases 2 and 3 are not started.
@@ -48,7 +48,7 @@ One ticket is one branch (`zforge/<change-id>`, for example `zforge/issue-12`), 
 | 9. Review (high risk only) | named person | approves the pull request on GitHub |
 | 10. Approve deploy | person | approves the GitHub environment, or adds `zforge:deploy-approved` |
 | 11. Deploy | workflow | deploys the verified code to staging or a sandbox, **before** merge |
-| 12. Merge | person | merges; `Closes #n` closes the ticket |
+| 12. Merge | person, or zforge after `/zforge merge` | merges; `Closes #n` closes the ticket (not yet seen for a merge by zforge) |
 
 **Risk tiers** (from paths and labels; the agent can raise a tier, never lower it):
 
@@ -60,7 +60,7 @@ One ticket is one branch (`zforge/<change-id>`, for example `zforge/issue-12`), 
 
 With `approvals.reviewersOnly: true` in `zforge.yaml`, only the logins in `reviewers` approve a spec or a plan (steps 3 and 5). It is off by default.
 
-**Commands** in a pull-request comment: `/zforge` (run the stage again), `/zforge revise` (redraft the spec or plan), `/zforge fix` (fix after verification), `/zforge update` (merge the default branch in), `/decide <id> <answer>` (answer an AI reviewer's decision; in the decision's thread, `/decide <answer>`; never a plain reply, never edited), `/dismiss <id> <reason>` (close one AI reviewer finding; a person with write access, one finding per comment). With a CI agent a `/dismiss` run only records the dismissal and ends; `/zforge` lets the change go on.
+**Commands** in a pull-request comment: `/zforge` (run the stage again), `/zforge revise` (redraft the spec or plan), `/zforge fix` (fix after verification), `/zforge update` (merge the default branch in), `/zforge merge` (put the finished change in the merge line), `/zforge merge off` (take it out), `/decide <id> <answer>` (answer an AI reviewer's decision; in the decision's thread, `/decide <answer>`; never a plain reply, never edited), `/dismiss <id> <reason>` (close one AI reviewer finding; a person with write access, one finding per comment). With a CI agent a `/dismiss` run only records the dismissal and ends; `/zforge` lets the change go on.
 
 **Two ways to run the agent:**
 
@@ -73,7 +73,7 @@ The second look of the AI reviewer and the other review rules are trusted code t
 
 ## 4. What is completed
 
-Everything here is merged into `main`.
+Everything here is merged into `main`, except the merge line, which is on its own branch until the owner approves the merge.
 
 | Piece | What it gives | Read |
 |---|---|---|
@@ -86,6 +86,7 @@ Everything here is merged into `main`.
 | Your CI in the loop, outside services, network limits | checks of your own CI, service containers, limits on where agents can connect | [your CI](guides/your-ci.md), [services](guides/services.md), [network](guides/network.md) |
 | Any project by configuration | language detection, `stack.tools`, one `model` setting | [settings](settings.md) |
 | Status app | read-only cards: the changes in flight, spend for each pull request and each agent, 14-day figures; the board with spend (2026-12-24) is not yet seen in a host | [`status-app.md`](status-app.md) |
+| Merge line | finished changes land one after another, tested together; the builder solves text conflicts. Tested against stand-ins only, not yet on real GitHub | [merge line](daily-use.md#the-merge-line), design `superpowers/specs/2026-12-24-merge-line-design.md` |
 | Tokens and spend | what each agent used, on every pull request and in the status app; checked against real agents on a licence, and seen on a real pull request | [what a change used](daily-use.md#what-a-change-used) |
 | Evaluation | a known-bug set for the reviewer and a test-ticket bench | [maintainers](maintainers.md) |
 | Docs rewrite | new user pages, guides and picture | merged 2026-12-23, PR 57 (plan `superpowers/plans/2026-12-24-docs-and-onboarding.md`) |
@@ -117,7 +118,8 @@ The docs rewrite is merged (PR 57). It carries out the docs reminder (added 2026
 ### Still to build or fix
 
 - zforge's own name and logo on GitHub, in place of `github-actions[bot]`: designed (`superpowers/specs/2026-12-24-github-identity-design.md`), approved; the workflow part is built after the merge order (T3).
-- The open points T1 to T13 of the team trial (`acceptance/team-trial.md`). T1 (a clear message at the usage limit) is built and waits for its merge and the next release; T3 (a merge order) is next.
+- The learnings of the stress test (`acceptance/stress-test.md`, W1 to W19 so far). Owner, 2026-12-24: run all five waves first and record what each teaches, then decide on the repairs together. See "Stress test: learn first, then repair" in the plan.
+- The open points T1 to T13 of the team trial (`acceptance/team-trial.md`). T1 (a clear message at the usage limit), T8 (missed questions) and T9 (a second deploy request) are built and wait for the next release; T8 and T9 were seen working on real GitHub on 2026-12-24. T2 and T3 are built too (the merge line) and not yet seen on real GitHub (`acceptance/merge-line.md`).
 - A local run posts no "spec ready" notice on a Jira ticket.
 - `zforge setup`: repair what a new user stumbles over (`acceptance/zenith-forge.md`, "What a new user stumbles over").
 - A second user account for untrusted code would close the last gap of the trusted copy: a process that outlives its run could swap a file between the check and its use.
@@ -158,6 +160,7 @@ Do not reopen these without a new reason. Each is recorded with its cost in `doc
 | One queue per change (2026-12-19) | two runs undid each other |
 | Evidence scrubber may hide too much (T11, won't fix) | narrowing it let real credentials through |
 | Lessons parked (2026-12-19) | security risk, no proven need |
+| zforge merges after a person comments `/zforge merge` (owner, 2026-12-24, by a card; before: a person merges) | finished changes conflicted and broke together in the team trial |
 | AI reviewer on by default where the harness can run it (owner, 2026-12-19) | the owner wants every change reviewed; Copilot cannot run it, so it stays off there |
 
 ## 8. Rules for working here

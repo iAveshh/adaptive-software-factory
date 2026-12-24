@@ -26,6 +26,8 @@ export const ROW_OF_STAGE: Record<ChangeView['stage'], Row | null> = {
   // A copy of ROW_OF_STAGE in ../timeline.ts: keep the two in step.
   'ai-review': 'review',
   'ai-fix': 'review',
+  // The builder solving text conflicts (the merge line).
+  resolve: 'build',
   'await-decision': 'review',
   'await-ai-review-help': 'review',
   'await-review': 'verify',

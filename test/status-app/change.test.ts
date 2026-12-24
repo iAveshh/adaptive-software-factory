@@ -209,6 +209,22 @@ describe('readChange', () => {
     expect(v).toMatchObject({ stage: 'pending-deployment', status: 'waiting', waitingSince: '2026-12-14T21:36:30Z' });
   });
 
+  it('an earlier run that still waits for the deploy counts behind a newer run that skipped its own (T9)', async () => {
+    const cfg = await config((c) => ({ ...c, deploy: { ...c.deploy, approval: 'environment' } }));
+    const older = { ...humanRun, status: 'waiting', conclusion: null, updated_at: '2026-12-14T21:36:30Z' };
+    const runs = { ...runs16, workflow_runs: [{ ...humanRun, id: RUN16 + 1, conclusion: 'success' }, older] };
+    const v = await at('3e463c0', { [RUNS16]: runs, [`/actions/runs/${RUN16}/pending_deployments`]: [{}] }, cfg);
+    expect(v).toMatchObject({ stage: 'pending-deployment', status: 'waiting', waitingSince: '2026-12-14T21:36:30Z' });
+  });
+
+  it('an older waiting run counts only while the change is at deploy (T9)', async () => {
+    const cfg = await config((c) => ({ ...c, deploy: { ...c.deploy, approval: 'environment' } }));
+    const older = { ...humanRun, status: 'waiting', conclusion: null };
+    const runs = { ...runs16, workflow_runs: [{ ...humanRun, id: RUN16 + 1, conclusion: 'success' }, older] };
+    const v = await at('81953e3', { [RUNS16]: runs, [`/actions/runs/${RUN16}/pending_deployments`]: [{}] }, cfg);
+    expect(v).toMatchObject({ stage: 'await-spec-approval' });
+  });
+
   it('a waiting run with no pending deployment falls back to the stage', async () => {
     const cfg = await config((c) => ({ ...c, deploy: { ...c.deploy, approval: 'environment' } }));
     const waiting = runsWith({ status: 'waiting', conclusion: null });

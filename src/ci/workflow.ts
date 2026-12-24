@@ -2,7 +2,7 @@ import { stringify } from 'yaml';
 import { ciReviewerHarness, hasCiAgent, JIRA_EMAIL_SECRET, JIRA_SECRET, type ZforgeConfig } from '../config/schema.js';
 import type { CiAuth, HarnessAdapter } from '../harness/types.js';
 import {
-  CONFIG_SCRIPT, EARLY_FAILURE_SCRIPT, HEALTH_SCRIPT, JIRA_CHECK_SCRIPT, JIRA_REPORT_SCRIPT, PROMPT_PLACEHOLDER, RESTART_SCRIPT, REVIEW_TOOLS_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT, ticketScript, agentSecretCheck,
+  CONFIG_SCRIPT, DEPLOY_CHECK_SCRIPT, EARLY_FAILURE_SCRIPT, HEALTH_SCRIPT, JIRA_CHECK_SCRIPT, JIRA_REPORT_SCRIPT, LINE_SCRIPT, PROMPT_PLACEHOLDER, restartScript, REVIEW_TOOLS_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT, ticketScript, agentSecretCheck,
   STEP_SHELL, stackToolsScript, type AiReviewRender, type LoopMode, deployHarnessScript, restoreStepScript, deployStepScript, depsScript, harnessCommand, MODEL_PLACEHOLDER, predeployScript, gateScript,
   resolveScript, runHarnessScript, PRELUDE_CORE, PRELUDE_LOADER, PRELUDE_SHA256, envStartScript, netSetupScript,
 } from './script.js';
@@ -90,6 +90,10 @@ const ANSWER_RUN = "${{ github.event_name == 'pull_request_review_comment' || (g
  */
 const DISMISS_RUN = "${{ github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '/dismiss ') }}";
 
+/** The turn token of a dispatched run of the merge line ('' in every other run); the shell matches it before use. */
+const TURN_INPUT = '${{ github.event.inputs.turn }}';
+const VERIFIED_INPUT = '${{ github.event.inputs.verified }}';
+
 /** The AI reviewer's part of the render, or null when it is off (the workflow is then exactly as without it). */
 /** The Jira project key when jira.tickets is on (a person's dispatch may start a Jira change), else undefined. */
 function jiraTicketsKey(config: ZforgeConfig): string | undefined {
@@ -101,8 +105,10 @@ const jiraEnv = (config: ZforgeConfig): Record<string, string> => ({
   [JIRA_SECRET]: `\${{ secrets.${JIRA_SECRET} }}`,
   ...(config.jira?.email === undefined ? { [JIRA_EMAIL_SECRET]: `\${{ secrets.${JIRA_EMAIL_SECRET} }}` } : {}),
 });
-/** The workflow has a workflow_dispatch trigger: the AI reviewer's restart job, or jira.tickets. */
-const hasDispatch = (config: ZforgeConfig): boolean => config.aiReview.enabled || jiraTicketsKey(config) !== undefined;
+/** The workflow has a workflow_dispatch trigger: the AI reviewer's restart job, jira.tickets, or a turn of the merge line. */
+const hasDispatch = (config: ZforgeConfig): boolean => config.aiReview.enabled || jiraTicketsKey(config) !== undefined || config.mergeLine.enabled;
+/** What the run loop needs to know of that trigger: null when there is none. */
+const dispatchRender = (config: ZforgeConfig): { jiraStart: boolean } | null => (hasDispatch(config) ? { jiraStart: jiraTicketsKey(config) !== undefined } : null);
 
 function aiRender(config: ZforgeConfig): AiReviewRender | null {
   const r = config.aiReview;
@@ -230,8 +236,11 @@ function prepSteps(config: ZforgeConfig, adapter: HarnessAdapter, withStale: boo
         GATE_CHANGE: '${{ needs.gate.outputs.change }}',
         // Q4: the person who added the label; the CLI checks their role (never used in the shell's text).
         SENDER_LOGIN: '${{ github.event.sender.login }}',
+        // Whether the comment is a merge command, for when it cannot be read through the API: true or false, never its text.
+        ...(config.mergeLine.enabled ? { MERGE_COMMENT: "${{ github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '/zforge merge') }}" } : {}),
       },
-      run: resolveScript(dispatch, jiraKey),
+      // Review-thread replies are resolved only where they were before the merge line added its own dispatch.
+      run: resolveScript(dispatch, jiraKey, config.mergeLine.enabled, config.aiReview.enabled || jiraKey !== undefined),
     },
     {
       id: 'early', name: 'Say that the run stopped early', if: "failure() && steps.resolve.outcome == 'skipped' && steps.config.outputs.told != '1'",
@@ -308,7 +317,7 @@ function credentialEnv(auth: CiAuth): string | null {
  * resolve) in local mode. For such a change GitHub gives it an EMPTY credential (the expression below), so no model
  * credential reaches the runner; the script refuses to go on if one arrives anyway, and never starts the agent then.
  */
-function harnessStep(config: ZforgeConfig, adapter: HarnessAdapter, auth: CiAuth, script: (cmd: string, head: string, credential: string | null, projectCommands: string[], mode: LoopMode, format: boolean, ai: AiReviewRender | null, envNames: string[], ci: boolean, net: boolean, jiraId: boolean) => string, extraIf = '', runJob = false): Step {
+function harnessStep(config: ZforgeConfig, adapter: HarnessAdapter, auth: CiAuth, script: (cmd: string, head: string, credential: string | null, projectCommands: string[], mode: LoopMode, format: boolean, ai: AiReviewRender | null, envNames: string[], ci: boolean, net: boolean, jiraId: boolean, line: boolean, dispatch: { jiraStart: boolean } | null) => string, extraIf = '', runJob = false): Step {
   // Throws for adapters without a headless implementation; the error propagates to the caller.
   const prefixes = stackCommandPrefixes(config);
   const entry = config.agents[0]!;
@@ -333,12 +342,14 @@ function harnessStep(config: ZforgeConfig, adapter: HarnessAdapter, auth: CiAuth
     tools['ZFORGE_ANSWER_RUN'] = ANSWER_RUN;
     tools['ZFORGE_DISMISS_RUN'] = DISMISS_RUN;
   }
+  if (runJob && config.mergeLine.enabled) tools['ZFORGE_TURN'] = TURN_INPUT;
+  if (runJob && config.mergeLine.enabled && config.aiReview.enabled) tools['ZFORGE_VERIFIED_SIG'] = VERIFIED_INPUT;
   return {
     id: 'harness', name: 'Run the zforge harness', if: SKIP_GUARD + extraIf,
     // The only places the agent credential appears: this step, in the run and deploy jobs, under the env name the
     // adapter's ciAuth gives it.
     env: withEnvVars({ ...fixed, ...authEnv, ...h.env, ...tools }),
-    run: script(harnessCommand(h), cred === null ? '' : agentSecretCheck(cred, auth.secretName!, runJob), cred, prefixes, runJob ? 'either' : 'agent', runJob && config.stack.formatCommand !== undefined, aiRender(config), envVarNames(), config.ci.enabled, netOn(config), runJob && config.jira?.projectKey !== undefined),
+    run: script(harnessCommand(h), cred === null ? '' : agentSecretCheck(cred, auth.secretName!, runJob), cred, prefixes, runJob ? 'either' : 'agent', runJob && config.stack.formatCommand !== undefined, aiRender(config), envVarNames(), config.ci.enabled, netOn(config), runJob && config.jira?.projectKey !== undefined, runJob && config.mergeLine.enabled, runJob ? dispatchRender(config) : null),
   };
 }
 
@@ -368,8 +379,8 @@ function noAgentHarnessStep(config: ZforgeConfig): Step {
   const prefixes = stackCommandPrefixes(config);
   return {
     id: 'harness', name: 'Run the zforge harness (no CI agent)', if: SKIP_GUARD,
-    env: withEnvVars({ ...harnessFixedEnv(config, null), ...(config.aiReview.enabled ? { ZFORGE_ANSWER_RUN: ANSWER_RUN, ZFORGE_DISMISS_RUN: DISMISS_RUN } : {}) }),
-    run: runHarnessScript('false', '', null, prefixes, 'local', config.stack.formatCommand !== undefined, aiRender(config), envVarNames(), config.ci.enabled, netOn(config)),
+    env: withEnvVars({ ...harnessFixedEnv(config, null), ...(config.aiReview.enabled ? { ZFORGE_ANSWER_RUN: ANSWER_RUN, ZFORGE_DISMISS_RUN: DISMISS_RUN } : {}), ...(config.mergeLine.enabled ? { ZFORGE_TURN: TURN_INPUT } : {}) }),
+    run: runHarnessScript('false', '', null, prefixes, 'local', config.stack.formatCommand !== undefined, aiRender(config), envVarNames(), config.ci.enabled, netOn(config), false, config.mergeLine.enabled, dispatchRender(config)),
   };
 }
 
@@ -434,12 +445,15 @@ const TRUSTED_ENV = (ci = false): Record<string, string> => ({
  * PR code runs.
  */
 function restartJob(config: ZforgeConfig): Record<string, unknown> {
+  const line = config.mergeLine.enabled;
   return {
     needs: 'run',
     if: "always() && needs.run.outputs.ai_stage != ''",
     permissions: { contents: 'read', actions: 'write' },
     'runs-on': 'ubuntu-latest',
     'timeout-minutes': 5,
+    // The merge line: a turn goes on when its next run was started.
+    ...(line ? { outputs: { restarted: '${{ steps.restart.outputs.restarted }}' } } : {}),
     steps: [
       // The default branch, never the event's ref: nothing of the change is checked out here.
       checkout('${{ github.event.repository.default_branch }}'), setupNode(),
@@ -454,8 +468,40 @@ function restartJob(config: ZforgeConfig): Record<string, unknown> {
           GH_TOKEN: '${{ github.token }}', DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}',
           JOB_OUTCOME: '${{ needs.run.result }}', CHANGE: '${{ needs.run.outputs.change }}',
           AI_STAGE: '${{ needs.run.outputs.ai_stage }}', ITERATIONS: '${{ needs.run.outputs.iterations }}', OUT_OF_TIME: '${{ needs.run.outputs.out_of_time }}',
+          ...(line ? { ZFORGE_TURN: TURN_INPUT, ZFORGE_VERIFIED_SIG: '${{ needs.run.outputs.line_verified }}' } : {}),
         },
-        run: RESTART_SCRIPT,
+        run: restartScript(line),
+      },
+    ],
+  };
+}
+
+/**
+ * The deploy-check job (deploy.approval: environment), between run and deploy: whether an earlier run already has a
+ * deploy of this change and code open, so no second approval is asked for. Its NAME carries both, which is what a later
+ * run reads. No agent, no PR code, no secret; the only rights: contents and actions, read. When it fails, the deploy is
+ * asked for as always.
+ */
+function deployCheckJob(config: ZforgeConfig): Record<string, unknown> {
+  return {
+    name: 'deploy-check (${{ needs.gate.outputs.change }} ${{ needs.run.outputs.code }})',
+    needs: ['gate', 'run'],
+    if: "needs.run.outputs.stage == 'deploy'",
+    permissions: { contents: 'read', actions: 'read' },
+    'runs-on': 'ubuntu-latest',
+    'timeout-minutes': 5,
+    outputs: { ask: '${{ steps.check.outputs.ask }}' },
+    steps: [
+      checkout('${{ github.event.repository.default_branch }}'), setupNode(),
+      {
+        id: 'config', name: 'Take zforge.yaml from the default branch',
+        env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', GH_TOKEN: '${{ github.token }}', ZFORGE_COMMANDS: commandsFingerprint(config) },
+        run: CONFIG_SCRIPT,
+      },
+      {
+        id: 'check', name: 'Is a deploy of this code already waiting? (trusted)',
+        env: { GH_TOKEN: '${{ github.token }}', DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', CHANGE: '${{ needs.gate.outputs.change }}', CODE: VERIFIED_CODE },
+        run: DEPLOY_CHECK_SCRIPT,
       },
     ],
   };
@@ -470,8 +516,10 @@ function restartJob(config: ZforgeConfig): Record<string, unknown> {
 function jiraReportJob(config: ZforgeConfig, after: 'run' | 'deploy'): Record<string, unknown> {
   const key = jiraTicketsKey(config)!;
   const onKey = `startsWith(needs.gate.outputs.change, '${key}-')`;
+  // After run: the report also waits for deploy-check, whose `no` means no deploy job starts.
+  const checked = after === 'run' && config.deploy.approval === 'environment';
   return {
-    needs: after === 'run' ? ['gate', 'run'] : ['gate', 'run', 'deploy'],
+    needs: after === 'run' ? ['gate', 'run', ...(checked ? ['deploy-check'] : [])] : ['gate', 'run', 'deploy'],
     if: after === 'run' ? `always() && ${onKey}` : `always() && needs.deploy.result != 'skipped' && ${onKey}`,
     // queue: max, so no waiting report is dropped (each carries facts of its own run: a failure, a delivered stop).
     concurrency: { group: 'zforge-jira/${{ needs.gate.outputs.change }}', 'cancel-in-progress': false, queue: 'max' },
@@ -494,8 +542,48 @@ function jiraReportJob(config: ZforgeConfig, after: 'run' | 'deploy'): Record<st
           CHANGE: '${{ needs.gate.outputs.change }}', JOB: after,
           JOB_OUTCOME: after === 'run' ? '${{ needs.run.result }}' : '${{ needs.deploy.result }}',
           RUN_STAGE: '${{ needs.run.outputs.stage }}', JIRA_STOP: after === 'run' ? '${{ needs.run.outputs.jira_stop }}' : '',
+          ...(checked ? { DEPLOY_ASK: '${{ needs.deploy-check.outputs.ask }}' } : {}),
         },
         run: JIRA_REPORT_SCRIPT,
+      },
+    ],
+  };
+}
+
+/**
+ * The merge line's job (mergeLine.enabled): the only writer of refs/zforge/line, and the one that merges and starts the
+ * next turn. After every job of a run, whatever their result, when the run was a turn or gave a line output; after a
+ * closed pull request of a zforge branch; and in the weekly run (a lost turn). One at a time; no agent credential, and
+ * nothing of a change is checked out or run.
+ */
+function lineJob(config: ZforgeConfig, restart: boolean): Record<string, unknown> {
+  const closed = "(github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository" +
+    " && startsWith(github.event.pull_request.head.ref, 'zforge/'))";
+  return {
+    needs: ['gate', 'run', 'deploy', ...(restart ? ['restart'] : [])],
+    if: `always() && (github.event_name == 'schedule' || ${closed} || github.event.inputs.turn != '' || needs.run.outputs.line != '')`,
+    concurrency: { group: 'zforge-line', 'cancel-in-progress': false, queue: 'max' },
+    permissions: { contents: 'write', 'pull-requests': 'write', issues: 'write', actions: 'write' },
+    'runs-on': 'ubuntu-latest',
+    'timeout-minutes': 10,
+    steps: [
+      checkout('${{ github.event.repository.default_branch }}'), setupNode(),
+      {
+        id: 'config', name: 'Take zforge.yaml from the default branch',
+        env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', GH_TOKEN: '${{ github.token }}', ZFORGE_COMMANDS: commandsFingerprint(config) },
+        run: CONFIG_SCRIPT,
+      },
+      {
+        id: 'line', name: 'One step of the merge line (trusted)',
+        env: {
+          GH_TOKEN: '${{ github.token }}', DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}',
+          CHANGE: '${{ needs.gate.outputs.change || github.event.inputs.change }}', TURN: TURN_INPUT, JOB_OUTCOME: '${{ needs.run.result }}',
+          RUN_LINE: '${{ needs.run.outputs.line }}', RUN_STAGE: '${{ needs.run.outputs.line_stage }}', RUN_TIP: '${{ needs.run.outputs.line_tip }}',
+          RUN_BASE: '${{ needs.run.outputs.line_base }}', RESTARTED: restart ? '${{ needs.restart.outputs.restarted }}' : '',
+          RUN_LIMITED: '${{ needs.run.outputs.line_limited }}', RUN_VERIFIED: '${{ needs.run.outputs.line_verified }}',
+          COMMENT_ID: '${{ github.event.comment.id }}',
+        },
+        run: LINE_SCRIPT,
       },
     ],
   };
@@ -505,7 +593,7 @@ function jiraReportJob(config: ZforgeConfig, after: 'run' | 'deploy'): Record<st
  * Every job key the render can produce. `ci.requiredChecks` may not name one of these (a job of any workflow with the same
  * name would otherwise count as the client's check). A test renders the widest config and checks each key is here.
  */
-export const ZFORGE_JOB_NAMES: readonly string[] = ['gate', 'run', 'deploy', 'restart', 'jira-report', 'jira-report-deploy', 'health'];
+export const ZFORGE_JOB_NAMES: readonly string[] = ['gate', 'run', 'deploy-check', 'deploy', 'restart', 'jira-report', 'jira-report-deploy', 'line', 'health'];
 
 /** zforge's own workflow file names (never counted as the client's). */
 export const ZFORGE_WORKFLOW_FILES: readonly string[] = ['zforge.yml', 'zforge.yaml'];
@@ -568,11 +656,14 @@ function renderDoc(config: ZforgeConfig, adapter: HarnessAdapter, ship: (script:
   const deploySecrets: Record<string, string> = {};
   for (const n of config.deploy.secrets) deploySecrets[n] = `\${{ secrets.${n} }}`;
   const ai = aiRender(config);
+  // Only the environment's approval waits for a person; with `label` the workflow has no such job.
+  const deployCheck = config.deploy.approval === 'environment';
   const doc = {
     name: 'zforge',
     on: {
       issues: { types: ['labeled'] },
-      pull_request: { types: ['labeled', 'synchronize'] },
+      // closed (the merge line): a pull request merged or closed by hand frees its turn.
+      pull_request: { types: ['labeled', 'synchronize', ...(config.mergeLine.enabled ? ['closed'] : [])] },
       issue_comment: { types: ['created'] },
       schedule: [{ cron: '17 5 * * 1' }],
       // The restart job's next run of a change whose AI review round is still open.
@@ -580,9 +671,13 @@ function renderDoc(config: ZforgeConfig, adapter: HarnessAdapter, ship: (script:
         // A decision answer in a review thread.
         pull_request_review_comment: { types: ['created'] },
       }),
-      // The restart job's next run (AI reviewer), or a person starting a Jira change by its key (jira.tickets).
+      // The restart job's next run (AI reviewer), a turn of the merge line, or a person starting a Jira change by its key (jira.tickets).
       ...(!hasDispatch(config) ? {} : {
-        workflow_dispatch: { inputs: { change: { description: jiraTicketsKey(config) === undefined ? 'Zforge change id (the restart job sets it)' : `Zforge change id: a Jira key such as ${jiraTicketsKey(config)}-123 to start a change${ai === null ? '' : ' (the restart job sets it too)'}`, required: true, type: 'string' } } },
+        workflow_dispatch: { inputs: {
+          change: { description: jiraTicketsKey(config) === undefined ? `Zforge change id (${ai === null ? 'the merge line' : 'the restart job'} sets it)` : `Zforge change id: a Jira key such as ${jiraTicketsKey(config)}-123 to start a change${ai === null ? '' : ' (the restart job sets it too)'}`, required: true, type: 'string' },
+          ...(config.mergeLine.enabled ? { turn: { description: 'The merge line sets it', required: false, type: 'string' } } : {}),
+          ...(config.mergeLine.enabled && ai !== null ? { verified: { description: 'The restart job sets it', required: false, type: 'string' } } : {}),
+        } },
       }),
     },
     permissions: workflowPermissions(),
@@ -621,14 +716,24 @@ function renderDoc(config: ZforgeConfig, adapter: HarnessAdapter, ship: (script:
             ai_stage: '${{ steps.harness.outputs.ai_stage }}', iterations: '${{ steps.harness.outputs.iterations }}',
             out_of_time: '${{ steps.harness.outputs.out_of_time }}', change: '${{ steps.harness.outputs.change }}',
           }),
+          // The merge line: set by the loop for a turn, a merge command or a finished change with a merge request.
+          ...(config.mergeLine.enabled ? {
+            line: '${{ steps.harness.outputs.line }}', line_stage: '${{ steps.harness.outputs.line_stage }}',
+            line_tip: '${{ steps.harness.outputs.line_tip }}', line_base: '${{ steps.harness.outputs.line_base }}',
+            line_limited: '${{ steps.harness.outputs.line_limited }}', line_verified: '${{ steps.harness.outputs.line_verified }}',
+          } : {}),
           // jira.tickets: resolve refused a dispatch of a delivered ticket (the run-side jira-report says so on the ticket).
           ...(jiraTicketsKey(config) === undefined ? {} : { jira_stop: '${{ steps.resolve.outputs.jira_stop }}' }),
         },
         steps: [...prepSteps(config, adapter, true), ...netStep(config), ...depsStep(config), run, artifactStep()],
       },
+      ...(deployCheck ? { 'deploy-check': deployCheckJob(config) } : {}),
       deploy: {
-        needs: ['gate', 'run'],
-        if: "needs.run.outputs.stage == 'deploy'",
+        needs: deployCheck ? ['gate', 'run', 'deploy-check'] : ['gate', 'run'],
+        // With the check: it skips the deploy only when it says `no`; when it failed, the deploy is asked for.
+        if: deployCheck
+          ? "!cancelled() && needs.run.result == 'success' && needs.run.outputs.stage == 'deploy' && needs.deploy-check.outputs.ask != 'no'"
+          : "needs.run.outputs.stage == 'deploy'",
         concurrency: changeQueue(),
         // With deploy.approval: environment (default) this environment's required reviewers are the approval gate
         // (deploy-gate refuses one without them). With label the gate is zforge:deploy-approved in the stage machine,
@@ -666,6 +771,7 @@ function renderDoc(config: ZforgeConfig, adapter: HarnessAdapter, ship: (script:
       },
       ...(ai === null ? {} : { restart: restartJob(config) }),
       ...(jiraTicketsKey(config) === undefined ? {} : { 'jira-report': jiraReportJob(config, 'run'), 'jira-report-deploy': jiraReportJob(config, 'deploy') }),
+      ...(config.mergeLine.enabled ? { line: lineJob(config, ai !== null) } : {}),
       health: {
         if: "github.event_name == 'schedule'",
         permissions: { contents: 'read' },

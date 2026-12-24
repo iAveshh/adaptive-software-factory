@@ -1,7 +1,7 @@
 /**
  * `zforge jira report` and `zforge jira check`: the trusted Jira steps after the agent (jira.tickets on).
  *
- * - `jira report --change KEY --repo owner/name --run-id N --job run|deploy --outcome R [--stage S] [--jira-stop delivered] --config path`
+ * - `jira report --change KEY --repo owner/name --run-id N --job run|deploy --outcome R [--stage S] [--jira-stop delivered] [--deploy-ask no] --config path`
  *   (the two jira-report jobs): reconciles the ticket's notices from GitHub state (src/jira/report.ts). It never fails
  *   the workflow on a Jira or GitHub problem: it warns, and the next report tries again.
  * - `jira check --config path` (the health job): calls Jira's /myself once. An empty token or a refused token fails;
@@ -35,7 +35,7 @@ const warn = (m: string): void => void process.stderr.write(`::warning::${m}\n`)
 export async function jiraReport(argv: string[], deps: JiraCliDeps = {}): Promise<number> {
   const v = parse(argv, {
     change: { type: 'string' }, repo: { type: 'string' }, 'run-id': { type: 'string' }, job: { type: 'string' },
-    outcome: { type: 'string' }, stage: { type: 'string' }, 'jira-stop': { type: 'string' }, config: { type: 'string' },
+    outcome: { type: 'string' }, stage: { type: 'string' }, 'jira-stop': { type: 'string' }, 'deploy-ask': { type: 'string' }, config: { type: 'string' },
   });
   const key = required(v, 'change');
   const repo = required(v, 'repo');
@@ -68,7 +68,7 @@ export async function jiraReport(argv: string[], deps: JiraCliDeps = {}): Promis
       key, repo, server, runId,
       delivered: stop === 'delivered',
       runFailed: outcome === 'failure',
-      deployNext: job === 'run' && outcome === 'success' && stage === 'deploy',
+      deployNext: job === 'run' && outcome === 'success' && stage === 'deploy' && v['deploy-ask'] !== 'no',
       job,
       approvers: specPlanApprovers(cfg),
     });

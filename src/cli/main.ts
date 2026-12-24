@@ -5,13 +5,14 @@ import { Blocked, UsageError } from './context.js';
 import { costRecord, costShow, factsCmd } from './facts.js';
 import { deployCmd } from './deploy.js';
 import { deployGateCmd } from './deploy-gate.js';
+import { deployWaitingCmd } from './deploy-waiting.js';
 import { installCmd } from './install.js';
 import { profileAddCmd } from './profile.js';
 import { hookPreDeploy, hookStop } from './hook.js';
 import { evidenceInit, evidenceRaiseTier, evidenceVerify, evidenceWrite } from './evidence.js';
 import { prBodyCmd } from './pr-body.js';
 import { harnessArgsCmd } from './harness-args.js';
-import { reviewAnswers, reviewDecisions, reviewE2e, reviewFacts, reviewFixNoop, reviewHttp, reviewIntegrity, reviewPaused, reviewPost, reviewRecord, reviewReplies, reviewRestart, reviewScreenshot, reviewSecondLook } from './review.js';
+import { reviewAnswers, reviewDecisions, reviewE2e, reviewFacts, reviewFixNoop, reviewHttp, reviewIntegrity, reviewPaused, reviewPost, reviewRecord, reviewReplies, reviewRestart, reviewScreenshot, reviewSecondLook, reviewWaiting } from './review.js';
 import { runCmd } from './run.js';
 import { runFormatCmd } from './run-format.js';
 import { runTestsCmd } from './run-tests.js';
@@ -21,8 +22,9 @@ import { thirdPartyCheck } from './third-party.js';
 import { gateCmd, ticketBuild, ticketChanged, ticketGuard, ticketJiraId, ticketSnapshot, ticketStarter } from './ticket.js';
 import { SUBCOMMANDS } from './subcommands.js';
 import { commandClassify, commandDoneCmd, commandPending } from './command.js';
-import { updateDone, updatePlan } from './update.js';
+import { updateDone, updateMergedNote, updatePlan, updateResolveCheck, updateResolveLeft } from './update.js';
 import { jiraCheck, jiraReport } from './jira.js';
+import { lineStepCmd, lineWantedCmd } from './line.js';
 import { ciResultsCmd, ciWaitCmd } from './ci.js';
 import { netLine, netOwn, netProxy, netReport, netSelfcheck } from './net.js';
 import { settingsCmd } from './settings.js';
@@ -53,6 +55,7 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'run-tests': runTestsCmd,
   'run-format': runFormatCmd,
   'deploy-gate': deployGateCmd,
+  'deploy-waiting': (argv: string[]) => deployWaitingCmd(argv),
   'sign-in-check': signInCheckCmd,
   'agent-model': agentModelCmd,
   run: runCmd,
@@ -66,6 +69,7 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'review http': (argv: string[]) => reviewHttp(argv),
   'review screenshot': (argv: string[]) => reviewScreenshot(argv),
   'review paused': (argv: string[]) => reviewPaused(argv),
+  'review waiting': (argv: string[]) => reviewWaiting(argv),
   'review restart': (argv: string[]) => reviewRestart(argv),
   'review answers': (argv: string[]) => reviewAnswers(argv),
   'review fix-noop': reviewFixNoop,
@@ -84,6 +88,11 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'command done': commandDoneCmd,
   'update plan': updatePlan,
   'update done': updateDone,
+  'update resolve-check': updateResolveCheck,
+  'update resolve-left': updateResolveLeft,
+  'update merged-note': updateMergedNote,
+  'line step': (argv: string[]) => lineStepCmd(argv),
+  'line wanted': (argv: string[]) => lineWantedCmd(argv),
   'jira report': (argv: string[]) => jiraReport(argv),
   'jira check': (argv: string[]) => jiraCheck(argv),
   'ci wait': (argv: string[]) => ciWaitCmd(argv),

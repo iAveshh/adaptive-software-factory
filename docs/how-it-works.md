@@ -19,7 +19,7 @@ The ticket itself runs on GitHub Actions, or on a member's computer if you [choo
 - **Approve the plan** (how), for medium and high risk.
 - **Named reviewer:** for high risk, a person listed in `zforge.yaml` approves the pull request.
 - **Approve the deploy:** only if your project has a deploy command.
-- **Merge.** zforge never merges.
+- **Merge.** You merge, or you comment `/zforge merge` and zforge merges for you (see [the merge line](daily-use.md#the-merge-line)).
 
 A **gate** is a point where the change waits for a person.
 
@@ -57,7 +57,8 @@ The tool and settings that judge a run always come from your default branch, nev
 | `await-review` | named reviewer (high risk) |
 | `await-deploy-approval` | you (label approval) |
 | `deploy` | zforge, after the approval |
-| `done` | you merge |
+| `resolve` | the builder solves text conflicts (only in a turn of the merge line) |
+| `done` | you merge, or comment `/zforge merge` |
 
 ## Risk tiers
 
@@ -115,8 +116,8 @@ These are covered by offline tests. Only some have been seen on real GitHub: see
 | The agent changes the workflow, settings or its own rules | the branch is rewound and a comment says why. (In a run on a member's computer, nothing is pushed instead.) |
 | Code is pushed after verification | verified again before any deploy |
 | Code is pushed while a deploy waits | the deploy is refused |
-| The default branch moves | zforge merges it in before planning, building or verifying |
-| That merge conflicts | a comment lists the files; you resolve them |
+| The default branch moves | zforge merges it in before planning, building or verifying, and at a change's turn in the merge line |
+| That merge conflicts | a comment lists the files; you resolve them. At a turn in the merge line the builder solves text conflicts first |
 | The secret is missing | the run stops before the agent starts |
 | The ticket tries to instruct the agent | the text is passed as untrusted data |
 | A stage makes no progress | the run fails instead of looping |
@@ -124,7 +125,7 @@ These are covered by offline tests. Only some have been seen on real GitHub: see
 
 ## What it does not do
 
-- It never merges.
+- It merges nothing unless a person with write access asked with `/zforge merge`.
 - GitHub only: no GitLab, Bitbucket or Azure DevOps.
 - No production release flow. It deploys the pull request's branch to a staging or sandbox place.
 - Ruby is not supported yet. TypeScript or JavaScript, Python, Go, Rust, Java (Maven) and .NET work. Whole tickets have run on TypeScript and Python only: see [status](status.md).

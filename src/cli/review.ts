@@ -1,4 +1,4 @@
-import { closeSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, isAbsolute, join, resolve, sep } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { parseArgs } from 'node:util';
@@ -27,7 +27,7 @@ import {
 import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, required, requireInitialised, tierFlag, UsageError } from './context.js';
 import { ghClient } from './stage.js';
 import type { ReviewClient } from '../github/client.js';
-import { nextReadTo, PostedLog, postDecideNotes, postPaused, postReview, readDecide, readDecisionAnswers } from '../review/post.js';
+import { nextReadTo, PostedLog, postDecideNotes, postPaused, postReview, postWaiting, readDecide, readDecisionAnswers } from '../review/post.js';
 import { dismissReply, readDismissals } from '../review/dismiss.js';
 import { TRUSTED_FINDING_IDS } from '../review/prompt-facts.js';
 import { dispatchArgs, shouldRestart, type JobOutcome } from '../review/restart.js';
@@ -581,6 +581,24 @@ export async function reviewPaused(argv: string[], gh?: ReviewClient): Promise<n
   return 0;
 }
 
+/**
+ * `zforge review waiting --change id --pr n [--local]`: at await-decision, posts a comment with the unanswered
+ * questions and how to answer, when one of them is in no earlier comment. `gh` is for tests.
+ */
+export async function reviewWaiting(argv: string[], gh?: ReviewClient): Promise<number> {
+  const v = parse(argv, { ...COMMON_OPTS, pr: { type: 'string' }, repo: { type: 'string' }, mention: { type: 'string' }, local: { type: 'boolean' } });
+  const folder = folderFor(v);
+  const pr = parsePr(required(v, 'pr'));
+  // --mention: the requester's logins (space-separated), mentioned after zforge's text.
+  const mention = typeof v['mention'] === 'string' ? v['mention'].split(' ').filter(Boolean) : [];
+  requireInitialised(folder);
+  const rec = latestRecord(folder);
+  if (rec === null) throw new Blocked(`no ${REVIEW_RECORD}: nothing to report`, [`no ${REVIEW_RECORD}: nothing to report`]);
+  const done = await postWaiting(gh ?? ghClient(v), pr, rec, decisions(folder), postedLog(folder), mention, v['local'] === true);
+  process.stdout.write(done ? 'waiting comment posted\n' : 'waiting comment not needed\n');
+  return 0;
+}
+
 const intFlag = (v: Record<string, unknown>, name: string): number => {
   const s = required(v, name);
   if (!/^[0-9]{1,4}$/.test(s)) throw new UsageError(`--${name} must be a whole number`);
@@ -589,7 +607,7 @@ const intFlag = (v: Record<string, unknown>, name: string): number => {
 
 /**
  * `zforge review restart`: the self-restart of the review loop.
- * - `--change id --stage s --outcome success|failure|cancelled --iterations-used n --max-iterations m [--out-of-time yes|no] [--ref branch]`
+ * - `--change id --stage s --outcome success|failure|cancelled --iterations-used n --max-iterations m [--out-of-time yes|no] [--ref branch] [--turn token] [--verified sig] [--output file]`
  *   (the restart job, which alone has `actions: write`): when `shouldRestart` says so, starts the next run with
  *   `gh workflow run zforge.yml -f change=<id> --ref <default branch>` (`--ref`, else codeHost.defaultBranch). Prints what it decided.
  * - `--change id --count` (the run job of a dispatched run): adds one to `restarts` in ai-review.json, when there is one.
@@ -599,6 +617,7 @@ export async function reviewRestart(argv: string[], run: (args: string[]) => Ret
   const v = parse(argv, {
     ...COMMON_OPTS, count: { type: 'boolean' }, stage: { type: 'string' }, outcome: { type: 'string' },
     'iterations-used': { type: 'string' }, 'max-iterations': { type: 'string' }, 'out-of-time': { type: 'string' }, ref: { type: 'string' },
+    turn: { type: 'string' }, verified: { type: 'string' }, output: { type: 'string' },
   });
   const folder = folderFor(v);
   if (v['count'] === true) {
@@ -631,8 +650,13 @@ export async function reviewRestart(argv: string[], run: (args: string[]) => Ret
     process.stdout.write('no restart\n');
     return 0;
   }
-  const r = await run(dispatchArgs(folder.changeId, ref));
+  // The merge line: the next run carries the same turn (anything that is no turn token is left out).
+  const turn = typeof v['turn'] === 'string' && /^[0-9a-f]{32}$/.test(v['turn']) ? v['turn'] : undefined;
+  // And the CODE SIG the run verified, so that the next run does not verify that code again.
+  const verified = typeof v['verified'] === 'string' && /^[0-9a-f]{64}$/.test(v['verified']) ? v['verified'] : undefined;
+  const r = await run(dispatchArgs(folder.changeId, ref, turn, verified));
   if (r.exitCode !== 0) throw new Blocked('could not start the next run (gh workflow run failed)', ['could not start the next run (gh workflow run failed)']);
+  if (typeof v['output'] === 'string' && v['output'] !== '') appendFileSync(v['output'], 'restarted=yes\n');
   process.stdout.write(`restarted: zforge.yml from ${ref} for change ${folder.changeId}\n`);
   return 0;
 }

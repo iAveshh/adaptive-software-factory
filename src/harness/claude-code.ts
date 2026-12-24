@@ -28,6 +28,13 @@ const MIN_VERSION = '2.1.300';
 export const REVIEW_MAX_OUTPUT_TOKENS = '32000';
 
 /**
+ * Steps (`--max-turns`) of one run when the caller gives none. The builder's verify stage needs 57 to 61 and more with Haiku
+ * and failed at 60 (runs 51595552884, 51596920779); the reviewer and the second look keep 60. The cost cap stays.
+ */
+const BUILDER_MAX_TURNS = 120;
+const REVIEWER_MAX_TURNS = 60;
+
+/**
  * Shell line failing the job when `claude --version` is below the minimum. A small inline numeric compare in
  * `node -e` (the bundled CLI is not available at install time); fails closed on unparseable output.
  */
@@ -193,7 +200,7 @@ export const claudeCodeAdapter: HarnessAdapter = {
       '--permission-mode', 'dontAsk',
       '--allowedTools', allowed.join(','),
       '--disallowedTools', denied.join(','),
-      '--max-turns', String(opts.maxTurns ?? 60),
+      '--max-turns', String(opts.maxTurns ?? (opts.reviewer ? REVIEWER_MAX_TURNS : BUILDER_MAX_TURNS)),
       '--max-budget-usd', String(opts.maxBudgetUsd ?? 10),
     ];
     if (opts.model) args.push('--model', opts.model);

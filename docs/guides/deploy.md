@@ -36,6 +36,8 @@ Your command runs with `sh`, from the change's branch. The variable `ZFORGE_ENVI
 
 Required reviewers of the environment approve the `deploy` job in the Actions run. The job first checks that the environment has a required-reviewers rule, and refuses without one. It does not check whether people can approve their own run, or whether admins can bypass the rule. Set those on the environment yourself.
 
+An extra run of the same change does not ask twice. When an earlier run already waits for this approval with the same code, the job `deploy-check` links that run and the `deploy` job of the new one is skipped.
+
 ### With a label (weaker)
 
 Some GitHub plans have no required reviewers for private repositories. Then use a label:

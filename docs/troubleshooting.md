@@ -45,7 +45,9 @@ Start here: run `zforge check` in your clone. It changes nothing and prints the 
 | `protected files differ from the default branch` | comment `/zforge update`; if workflow files changed, run `gh pr update-branch <number>` |
 | `stage ... did not advance after a run` | read the run log, correct the ticket or spec, comment `/zforge` |
 | `iteration cap reached` | comment `/zforge` |
-| `Zforge run failed at stage ...` | open the linked run, then comment `/zforge` |
+| `Zforge run failed at stage ...` | open the linked run, then comment `/zforge` (before the pull request exists: remove the label `zforge` from the issue and add it again; a failed `/zforge revise` or `/zforge fix`: comment that command again; a failed CI fix round: comment `/zforge fix <what to do>`) |
+| `... the agent reached its limit of steps before it finished` | try the stage again, as in the `Zforge run failed` row |
+| `... the agent was stopped after 20 minutes, before it finished` | try the stage again, as in the `Zforge run failed` row |
 | `Zforge paused at stage ...: the Claude licence reached its ... limit` | your change is not at fault. Wait for the reset time in the comment, then comment `/zforge` (before the pull request exists: remove the label `zforge` from the issue and add it again) |
 | `verification of stage verify was not recorded` | follow the reason given; often failing tests or a new push |
 | `AI review paused after round ...` | the comment lists the ways on; see [AI review](guides/ai-review.md) |
@@ -61,6 +63,18 @@ You see `the agent modified protected files or git state`. The agent changed `.z
 4. If it was not, fix the ticket that led the agent there. Delete any stray branch and start again.
 
 If the comment says `the automatic rewind FAILED`, treat the branch as untrusted and check it by hand. Earlier approvals no longer count, so approve again. If it says other refs changed protected paths, a person or the agent pushed them. zforge did not touch them; check them yourself.
+
+## `/zforge merge` did not merge
+
+| zforge says | Fix |
+|---|---|
+| `not finished yet` | wait until zforge says the change is ready, then comment `/zforge merge` again |
+| `was taken out of the merge line` | somebody pushed, or a `/zforge fix` or `revise` came after your comment; look at the code, then comment again |
+| `The builder did not solve them` | merge the default branch in yourself, solve the conflicts and push; then `/zforge` |
+| files that did not conflict were changed | look at the listed files, then comment `/zforge merge` again |
+| GitHub refused the merge | do what GitHub's reason says (often an approval or a required check), then comment again |
+
+Nothing happens at all? Check that `mergeLine.enabled` is not `false` and that the workflow was updated (`zforge update`).
 
 ## Your CI shows no checks
 

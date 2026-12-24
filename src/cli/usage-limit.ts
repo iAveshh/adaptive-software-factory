@@ -20,7 +20,8 @@ export async function usageLimitCmd(argv: string[]): Promise<number> {
   const runId = required(v, 'run-id');
   if (!/^[0-9]{1,20}$/.test(runId)) throw new UsageError('--run-id must be digits');
   const runUrl = required(v, 'run-url');
-  if (!/^https?:\/\/[^\s()<>]+$/.test(runUrl)) throw new UsageError('--run-url must be a URL');
+  // GITHUB_SERVER_URL of the runner; file: is the pipeline tests' server (the merge line fetches from it).
+  if (!/^(https?|file):\/\/[^\s()<>]+$/.test(runUrl)) throw new UsageError('--run-url must be a URL');
   const cfg = config(v);
   const runnerTemp = process.env['RUNNER_TEMP'];
   const limit = getAdapter(cfg.harness).usageLimit?.(readFromFile(from, resolve('zforge-evidence'), runnerTemp ? [runnerTemp] : [])) ?? null;

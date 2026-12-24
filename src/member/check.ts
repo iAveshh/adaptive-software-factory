@@ -4,6 +4,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import picomatch from 'picomatch';
+import { parse as parseYaml } from 'yaml';
 import { commandsFingerprint, signInFingerprint } from '../ci/sign-in.js';
 import { PRELUDE_PATH } from '../ci/script.js';
 import { deployPlaceholder, needs, plain, shellArg, shownProblem, type Need } from '../cli/settings.js';
@@ -90,7 +92,7 @@ export function manifestOf(text: string | undefined): Manifest | undefined {
 }
 
 /** The text of a file of the default branch, or undefined when it is not there; rejects when it cannot be read. */
-type Read = (path: string) => Promise<string | undefined>;
+type Read = ((path: string) => Promise<string | undefined>) & { workflows: string[] };
 
 /** One request for the whole tree, then one for each file asked for. */
 async function reader(p: Project, run: Runner): Promise<Read> {
@@ -103,7 +105,7 @@ async function reader(p: Project, run: Runner): Promise<Read> {
   if (!Array.isArray(listed?.tree)) throw new Error('no tree');
   // A link (mode 120000) is no file.
   const blobs = new Map(listed.tree.filter((e) => e.type === 'blob' && e.mode !== '120000').map((e) => [e.path, e.sha]));
-  return async (path) => {
+  const read = async (path: string): Promise<string | undefined> => {
     const id = blobs.get(path);
     // A very large repository's list is cut: walk to the file.
     if (id === undefined) return listed.truncated === true ? (await trustedFile(p, path, run))?.toString('utf8') : undefined;
@@ -111,6 +113,8 @@ async function reader(p: Project, run: Runner): Promise<Read> {
     if (typeof blob?.content !== 'string' || blob.encoding !== 'base64') throw new Error(`could not read ${path}`);
     return Buffer.from(blob.content, 'base64').toString('utf8');
   };
+  // The workflow files the list shows (a very large repository's cut list may miss some).
+  return Object.assign(read, { workflows: [...blobs.keys()].filter((path) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(path)) });
 }
 
 interface Installed {
@@ -310,6 +314,40 @@ async function appLines(cfg: ZforgeConfig | undefined, run: Runner, take: () => 
     : line('warning', `${login} is user ${id} on GitHub, and github.app.botId is ${app.botId}, so zforge does not know its posts as its own`)];
 }
 
+/** Whether a workflow's `on` starts it for a push to the branch, by GitHub's branch filters (the last match wins). */
+function startsOnPush(on: unknown, branch: string): boolean {
+  if (typeof on === 'string') return on === 'push';
+  if (Array.isArray(on)) return on.includes('push');
+  if (typeof on !== 'object' || on === null || !('push' in on)) return false;
+  const push = ((on as { push?: unknown }).push ?? {}) as Record<string, unknown>;
+  const list = (k: string): string[] | undefined => (Array.isArray(push[k]) ? (push[k] as unknown[]).map(String) : typeof push[k] === 'string' ? [push[k] as string] : undefined);
+  const only = list('branches');
+  if (only !== undefined) return only.reduce((hit, p) => (p.startsWith('!') ? hit && !picomatch.isMatch(branch, p.slice(1)) : hit || picomatch.isMatch(branch, p)), false);
+  const ignored = list('branches-ignore');
+  if (ignored !== undefined) return !ignored.some((p) => picomatch.isMatch(branch, p));
+  // Only tag filters: no push to a branch starts it.
+  return list('tags') === undefined && list('tags-ignore') === undefined;
+}
+
+/**
+ * The merge line merges with the job token, and GitHub starts no workflow for that push: a warning for each workflow of
+ * the project that waits for one. A file that cannot be read or parsed gives none.
+ */
+async function pushLines(p: Project, read: Read): Promise<CheckLine[]> {
+  const paths = read.workflows.filter((path) => path !== WORKFLOW);
+  const starts = await inParallel(paths, async (path) => {
+    try {
+      return startsOnPush((parseYaml((await read(path)) ?? '') as { on?: unknown } | null)?.on, p.defaultBranch);
+    } catch {
+      return false;
+    }
+  });
+  return paths.filter((_, i) => starts[i]).map((path): CheckLine => ({
+    group: 'GitHub', mark: 'warning', what: `${path} starts on a push to ${p.defaultBranch}, which a merge by the merge line does not start`,
+    fix: 'start it yourself after such a merge (or give it another trigger), or set mergeLine.enabled: false in zforge.yaml',
+  }));
+}
+
 /** Whether a CODEOWNERS pattern covers the path. */
 function covers(pattern: string, path: string): boolean {
   const anchored = pattern.replace(/\/$/, '').includes('/');
@@ -463,6 +501,7 @@ export async function inspect(p: Project, run: Runner, now: Date, own: string | 
     ...await needLines(p, settings.cfg, gh, watch.take, repository, setup),
     ...await appLines(settings.cfg, watch.run, watch.take),
     ...await branchLines(p, watch.run, gh, watch.take, files, i?.read, zforge, repository?.admin === true ? setup : undefined),
+    ...(i !== undefined && settings.cfg?.mergeLine.enabled === true ? await pushLines(p, i.read) : []),
     ...await changeLines(p, gh, watch.take, zforge),
   ];
   lines.sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group));

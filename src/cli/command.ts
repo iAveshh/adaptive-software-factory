@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import { classifyComment, commandDone, pendingCommand } from '../github/command.js';
 import { GhCliClient } from '../github/client.js';
 import { STAGES, type Stage } from '../gates/gates.js';
-import { parse, parsePr, required, UsageError } from './context.js';
+import { config, parse, parsePr, required, UsageError } from './context.js';
 import { parseFacts } from './stage.js';
 import { spawnRunner } from './runner.js';
 import { issueNumberOf } from '../change-id.js';
@@ -35,12 +35,22 @@ const commentId = (s: string): number => {
   return Number(s);
 };
 
+/** The trusted config the config step saved. One that cannot be read says on: then nothing is answered here. */
+function mergeLineOn(v: Record<string, unknown>): boolean {
+  const temp = process.env['RUNNER_TEMP'];
+  try {
+    return config(typeof v['config'] === 'string' || temp === undefined ? v : { config: join(temp, 'zforge.yaml') }).mergeLine.enabled;
+  } catch {
+    return true;
+  }
+}
+
 export async function commandClassify(argv: string[]): Promise<number> {
   const v = parse(argv, { repo: { type: 'string' }, pr: { type: 'string' }, comment: { type: 'string' } });
   const gh = client(required(v, 'repo'));
   const pr = parsePr(required(v, 'pr'));
   const c = await gh.issueComment(commentId(required(v, 'comment')));
-  process.stdout.write(`${await classifyComment(gh, { pr, ...c })}\n`);
+  process.stdout.write(`${await classifyComment(gh, { pr, ...c }, { line: mergeLineOn(v) })}\n`);
   return 0;
 }
 

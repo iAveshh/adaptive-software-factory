@@ -245,7 +245,7 @@ describe.each(IMPLEMENTED_HARNESSES)('conformance: %s', (id) => {
 
     it('never uses pull_request_target or workflow_run', () => {
       expect(text).not.toMatch(/pull_request_target|workflow_run/);
-      expect(Object.keys(wf['on']).sort()).toEqual(['issue_comment', 'issues', 'pull_request', 'schedule']);
+      expect(Object.keys(wf['on']).sort()).toEqual(['issue_comment', 'issues', 'pull_request', 'schedule', 'workflow_dispatch']);
     });
     it('has explicit minimal permissions, concurrency and timeouts', () => {
       expect(wf['permissions']).toEqual({ contents: 'write', 'pull-requests': 'write', issues: 'write' });
@@ -278,7 +278,7 @@ describe.each(IMPLEMENTED_HARNESSES)('conformance: %s', (id) => {
       for (const u of uses) expect(Object.values(PINNED_ACTIONS), u).toContain(u);
     });
     it('the deploy job needs run and sits in the configured environment', () => {
-      expect(wf['jobs']['deploy']['needs']).toEqual(['gate', 'run']);
+      expect(wf['jobs']['deploy']['needs']).toEqual(config.deploy.approval === 'label' ? ['gate', 'run'] : ['gate', 'run', 'deploy-check']);
       expect(wf['jobs']['deploy']['environment']).toBe(config.deploy.environment);
       expect(wf['jobs']['deploy']['if']).toContain("needs.run.outputs.stage == 'deploy'");
     });
