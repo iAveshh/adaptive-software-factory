@@ -19,7 +19,7 @@ export interface ChipsProps {
   onBoard(): void;
 }
 
-/** One compact row: icon, `#pr`, mini stage bar, title, AI review badges (with the reviewer on), status and timer, spend. */
+/** One compact row: icon, `#pr` and title over status, timer and AI review badges (with the reviewer on), mini stage bar, spend. */
 export function Chip(p: { v: ChangeView; mine: boolean; now: number; medianMs: Partial<Record<Row, number>> | null; open: boolean; onToggle(pr: number): void }) {
   const { v } = p;
   const st = rowStatus(v);
@@ -27,20 +27,24 @@ export function Chip(p: { v: ChangeView; mine: boolean; now: number; medianMs: P
   return (
     <button type="button" class="chip" data-tone={st.tone} data-ai={v.aiReview === true ? '' : undefined} aria-expanded={p.open} onClick={() => p.onToggle(v.pr)}>
       <StatusIcon tone={st.tone} />
-      <span class="id num">#{v.pr}</span>
-      <StageBar v={v} medianMs={p.medianMs} now={p.now} mini />
-      <span class="title" title={v.title}>
-        {v.title}
-      </span>
-      {p.mine ? (
-        <span class="mine" data-mine="">
-          yours
+      <span class="who">
+        <span class="title" title={v.title}>
+          <span class="id num">#{v.pr}</span>
+          {v.title}
         </span>
-      ) : null}
-      <SevBadges v={v} />
-      <span class="st num" data-status="" data-tone={st.tone} data-green={aiApproved(v) ? '' : undefined}>
-        {timer === '' ? st.text : `${st.text} · ${timer}`}
+        <span class="meta">
+          <span class="st num" data-status="" data-tone={st.tone} data-green={aiApproved(v) ? '' : undefined}>
+            {timer === '' ? st.text : `${st.text} · ${timer}`}
+          </span>
+          {p.mine ? (
+            <span class="mine" data-mine="">
+              yours
+            </span>
+          ) : null}
+          <SevBadges v={v} />
+        </span>
       </span>
+      <StageBar v={v} medianMs={p.medianMs} now={p.now} mini />
       <Money {...moneyOf(v.spend, v.costUsd)} />
     </button>
   );
