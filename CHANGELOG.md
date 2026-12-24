@@ -4,7 +4,7 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 ## Unreleased
 
-- The status app's board has an Overview and a Spend tab. The Overview keeps what the board had (counts, decisions that wait, the 14-day figures, the stage columns, the open changes, waits and recently merged) and adds spend beside it: dollars and tokens on every change, the total in flight and the spend of each agent. The Spend tab adds it up for open and merged changes. The counts, the stage columns, search, person and sort filter the list, and you can switch between light and dark. The app is not in the release package: build it again from a clone (`npm run bundle`).
+- The status app's board keeps its look and adds spend: dollars on every change, the total in flight, the spend of each agent, and a Spend view for open and merged changes. A figure opens the merged changes behind it, a stage of a change opens its runs, waits and agents, a decision opens its details, and a View menu picks the sections, compact rows and light or dark. It only shows and filters; it changes nothing on GitHub. The app is not in the release package: build it again from a clone (`npm run bundle`).
 
 ## 2.1.0 (2026-12-24)
 
