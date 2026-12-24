@@ -1499,9 +1499,9 @@ describe('AI review in the workflow', () => {
     // byte for byte those of the commit before.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'e8febca9f86f7b264f8dd7042e7634cdd753513029eaa6234db380486dc6abac'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'dba0ce113294e651534ec533388aac64614044a74ac67eec7883c375e3a4f531'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '7604e737208843e5b0cb6e69256d5606533d8bc92922f73d088bc8e8c559c6cf'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'e4ef5aa2d8542ac2c203fdfc64cad05b799c17f34da818045a10bc28bef03058'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '7d3b766a6c4f4d02e5a9d9d78525270cfd7b444160357b201788fa440bddfbdc'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'eff5a9462867a95e74d3c25d54f46c11245afb2a35a7a24ab9cb31792e66bbdb'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1623,9 +1623,9 @@ describe('AI review in the workflow', () => {
     // byte for byte those of the commit before.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'f8d4aaab81345bf7559c0e8f02b6587b6a7397df966be4adf8bcc474099c7b90'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '54798cbed153c41fbc23c3417d07749e53e6d93bf5ff2f03f0d8a031a7a9de52'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'e0426cf61061f66e57af2bd14babbab61759dee49d8bc3f0aba0ee4d6812fdc4'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'ce8fc95328bede7e27b220372f71a4e5cef72a5ecc76729b80fcf05655ec85bf'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'c7f2640b6924130d947f43705713d094a935413ffcebaf3b7893a19125313025'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '5697fc551eda1ec9fc1a7e9347ce2b3f7a5e5317c4ce31d10d61699072bf1ca4'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2120,6 +2120,8 @@ describe('off render pin (Batch B, network limits)', () => {
   // changed with the /dismiss run (ZFORGE_DISMISS_RUN, the dismiss-run block, ai_answers). The copilot value did not move.
   // Re-pinned 2026-12-22 (merge of any-project-by-config, PR 27): the render is the word-level three-way merge of both sides' renders
   // against their merge base (checked for every config, and for the prelude): stack environments plus the CI model read at run time.
+  // Re-pinned 2026-12-24 (usage limit review): all of these moved only by ci_rounds (a later claim's evidence is not an
+  // earlier claim's) and by which verification reasons stay comments, checked by diffing the old and new renders.
   const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
   const kinds: [string, Record<string, unknown>, 'claude-code' | 'copilot'][] = [
     ['anthropic-key', { ...base, harness: 'claude-code' }, 'claude-code'],
@@ -2128,10 +2130,10 @@ describe('off render pin (Batch B, network limits)', () => {
     ['copilot-licence', { ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot'],
   ];
   const PINNED: Record<string, string> = {
-    'anthropic-key': 'eed203657b0217226f86184824f93ab93c109f7e9e49810fbbb6c251c5cb36e4',
-    'claude-licence': '1b961e68f05e473de24be12e1fced0f05e3592899e44e957daae3247b385647e',
-    'openrouter-key': 'a5e2270a585e447aed0fb9160253c5d1499706cf54102ef0666c63a65e366dd7',
-    'copilot-licence': '4a4911138aa811e3aa82908998106d5fa95c0703368a22c6171db5070ced1c5d',
+    'anthropic-key': 'fadf014520ad8e1ddea94a4aab9e3f1344c3cf8f1874224ffc195257afe78fc9',
+    'claude-licence': '4698eec3fa59c12bb14352d1da98c1df4e532df6b368304514d3f3cab40dd433',
+    'openrouter-key': '188b6789f90fb26c575ba80d1343ad8b67f3dc8b17fb3767f36005b633e11989',
+    'copilot-licence': 'c9783d558d5854de378d98afaa3a88139c0f7641d327c3e6a1d6a718753ee078',
   };
   const pinOf = (c: Record<string, unknown>, h: 'claude-code' | 'copilot'): string =>
     createHash('sha256').update(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h)).split(PRELUDE_SHA256).join('PRELUDE')).digest('hex');
