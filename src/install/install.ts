@@ -1,3 +1,4 @@
+import { DOCS } from '../docs-url.js';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import {
@@ -714,7 +715,8 @@ function deployBlock(answers: Answers | undefined): string {
   # TODO: replace with the real deploy command. This placeholder fails on purpose so an unconfigured deploy is loud.
   command: 'echo "TODO: set the deploy command" && exit 1'
   timeoutSeconds: 600
-  # TODO: must match a protected GitHub environment with required reviewers (see docs/onboarding.md).
+  # TODO: must match a protected GitHub environment with required reviewers
+  # (${DOCS}/guides/deploy.md#approve-a-deploy)
   environment: staging
 `;
   }
@@ -765,7 +767,8 @@ function scaffold(client: string, harness: Harness, auth: AuthKind, model: strin
     ? `# No CI agent: members run the agent stages on their own computers (zforge run).
 agents: []
 localHarnesses: [${harness}]`
-    : `# The agent and how it signs in (docs/onboarding.md). The workflow refuses to start while its secret is empty.
+    : `# The agent and how it signs in. The workflow refuses to start while its secret is empty.
+# (${DOCS}/guides/sign-in.md)
 agents:
   - harness: ${harness}
     auth: ${auth}${harness === 'copilot' ? `
@@ -782,12 +785,16 @@ ${stackBlock(stack, answers?.stack)}codeHost:
 ${deployBlock(answers)}${reviewBlock(answers)}advisor:
   enabled: true
 ${(REVIEWER_HARNESSES as readonly Harness[]).includes(harness)
-    ? '# The AI reviewer reviews each change after verify (docs/workflow.md, "AI review"); more agent runs per change. false turns it off.'
-    : `# The AI reviewer (docs/workflow.md, "AI review") needs ${REVIEWER_HARNESSES.join(' or ')}; ${harness} cannot run it, so it is off.`}
+    ? `# Guide to the AI reviewer (${DOCS}/guides/ai-review.md).
+# The AI reviewer reviews each change after verify; more agent runs per change. false turns it off.`
+    : `# Guide to the AI reviewer (${DOCS}/guides/ai-review.md).
+# The AI reviewer needs ${REVIEWER_HARNESSES.join(' or ')}; ${harness} cannot run it, so it is off.`}
 aiReview:
   enabled: ${(REVIEWER_HARNESSES as readonly Harness[]).includes(harness)}
-${harness === 'claude-code' && !hasDefaultRegistry({ stack: { language: stack?.language ?? 'other' } as ZforgeConfig['stack'] }) ? `# Network limits (docs/onboarding.md, "Network limits"): not switched on, this stack has no default package registry. To use it add a network section with mode: report and your registry under network.deps.
-` : harness === 'claude-code' ? `# Network limits (docs/onboarding.md, "Network limits"): report logs the calls the limit would refuse and refuses no host, but the agent, install, tests, build and format already run as separate accounts without sudo or Docker (Docker-based tests can fail); enforce refuses; off is no limit. Claude Code only.
+${harness === 'claude-code' && !hasDefaultRegistry({ stack: { language: stack?.language ?? 'other' } as ZforgeConfig['stack'] }) ? `# Guide to network limits (${DOCS}/guides/network.md).
+# Network limits: not switched on, this stack has no default package registry. To use it add a network section with mode: report and your registry under network.deps.
+` : harness === 'claude-code' ? `# Guide to network limits (${DOCS}/guides/network.md).
+# Network limits: report logs the calls the limit would refuse and refuses no host, but the agent, install, tests, build and format already run as separate accounts without sudo or Docker (Docker-based tests can fail); enforce refuses; off is no limit. Claude Code only.
 network:
   mode: report
 ` : ''}telemetry:
@@ -960,7 +967,7 @@ export function installZforge(opts: InstallOptions): InstallResult {
     const auth = answers?.runs === 'licence' ? (harness === 'copilot' ? 'copilot-licence' : 'claude-licence')
       : answers?.runs === 'key' ? 'anthropic-key' : opts.auth ?? DEFAULT_AUTH[harness];
     if (auth === 'openai-compatible') {
-      throw new Error('auth openai-compatible needs baseUrl, secret and model: write the agents entry in zforge.yaml by hand (docs/onboarding.md), then re-run the install');
+      throw new Error(`auth openai-compatible needs baseUrl, secret and model: write the agents entry in zforge.yaml by hand (${DOCS}/guides/sign-in.md), then re-run the install`);
     }
     const stack = detectStack(root);
     const text = scaffold(client, harness, auth, opts.model, branch, shipped, stack, answers);
@@ -1212,7 +1219,7 @@ export function installZforge(opts: InstallOptions): InstallResult {
         const own = config.thirdParty.find((e) => e.name === key.name && e.version === key.version);
         const entry = own ?? (profileImages.has(image) ? undefined : registry.find((e) => e.name === key.name && e.version === key.version));
         if (entry === undefined) {
-          throw new Error(`image ${image}: add a reviewed thirdParty entry {name: ${key.name}, version: ${key.version}, license, reviewedAt, source} to zforge.yaml (docs/third-party.md)`);
+          throw new Error(`image ${image}: add a reviewed thirdParty entry {name: ${key.name}, version: ${key.version}, license, reviewedAt, source} to zforge.yaml (${DOCS}/third-party.md)`);
         }
         const fresh = checkRegistry([entry], now);
         if (!fresh.ok) throw new Error(`image ${image}:\n${fresh.problems.map((p) => `  - ${p}`).join('\n')}`);
@@ -1349,7 +1356,7 @@ export function installZforge(opts: InstallOptions): InstallResult {
   }
   const stillTags = actionsOnTags(wfKept ? wfExisting! : wfText);
   if (stillTags.length > 0) {
-    result.warnings.push(`workflow actions are pinned by tag, not commit SHA: ${stillTags.join(', ')}; supply --pins <file.json> (docs/onboarding.md) before production use`);
+    result.warnings.push(`workflow actions are pinned by tag, not commit SHA: ${stillTags.join(', ')}; supply --pins <file.json> (${DOCS}/guides/set-up-by-hand.md#action-pins) before production use`);
   }
 
   // All validation is done; write.

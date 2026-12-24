@@ -13,7 +13,7 @@ Spec rule: every third-party skill or plugin is reviewed and version-pinned befo
 - Pinning: every entry is an exact semver version (`X.Y.Z`, optionally with a pre-release or build suffix). Ranges, wildcards, partial versions, `latest` and `next` all fail the check. The one exception is a GitHub Actions entry (source under `https://github.com/actions/`), which may be a `vN` tag in this registry; see the Actions rule below.
 - Freshness: an entry older than 180 days fails the check and must be re-reviewed (update `reviewedAt` only after actually re-reading the license and the changes since the last review). licenses recorded as the placeholder values "unverified" or "unknown" (case-insensitive) fail.
 - Production consequence: the check uses the wall clock. 180 days after `reviewedAt`, `zforge validate-config` FAILS. The generated workflow runs it on every run and in the weekly health job, so a stale review blocks work until the owner re-reviews and bumps `reviewedAt`. This is the intended policy.
-- Actions: the workflow pins `actions/checkout`, `actions/setup-node` and `actions/upload-artifact`, and the setup actions that `stack.tools` adds (below), to commit SHAs. The reviewed SHAs of each release are in `core/action-pins.json`, and the install uses them by default. A team can set its own with `--pins` (`docs/onboarding.md`, "Action pins").
+- Actions: the workflow pins `actions/checkout`, `actions/setup-node` and `actions/upload-artifact`, and the setup actions that `stack.tools` adds (below), to commit SHAs. The reviewed SHAs of each release are in `core/action-pins.json`, and the install uses them by default. A team can set its own with `--pins` ([Action pins](guides/set-up-by-hand.md#action-pins)).
 - Bundled npm packages (zod, yaml, picomatch) are listed because they are inside `dist/zforge.mjs`; `esbuild` is build-time only and is listed for completeness. The status app's packages (MCP server, client, core and ext-apps, `@opentelemetry/api`, `@standard-schema/spec`, `preact`) are listed because they are bundled into the status app server or its view; see their review below. Versions must equal `package-lock.json` (tested: every package that esbuild puts into a bundle has an entry at the locked version).
 
 All of them are `devDependencies` in `package.json`, because the bundles contain them: an install of the released package file fetches nothing.
@@ -64,7 +64,7 @@ What Anthropic's [legal and compliance page](https://code.claude.com/docs/en/leg
 - Subscription (OAuth) sign-in is for ordinary use by the plan's purchaser; Pro, Max and Ultra limits assume one person's usage. Products for others should use API keys. Nobody may collect or pass on another person's Claude.ai login or token.
 - Names: "runs Claude Code" in plain text is allowed. The Claude Code or Anthropic name or logo may not be part of a product name or logo, or suggest Anthropic endorses it.
 
-Conclusion: running the unchanged npm package in an install is permitted under Anthropic's terms when the repository owner's own credential pays (`docs/onboarding.md`, "Claude Code terms"). Re-read the page at each re-review: these terms change.
+Conclusion: running the unchanged npm package in an install is permitted under Anthropic's terms when the repository owner's own credential pays ([sign-in guide](guides/sign-in.md)). Re-read the page at each re-review: these terms change.
 
 ## Setup actions of `stack.tools` (2026-12-21)
 
@@ -101,6 +101,16 @@ Image `postgres:16.16` (Docker Hub official image), index digest `sha256:ecbbbb0
 ### Valkey 9.2.2 (reviewed 2026-12-20)
 
 Image `valkey/valkey:9.2.2` (Docker Hub), index digest `sha256:1789cb9924bde095461d6d1f4543deefa5929aaff7808a86f4b8f0f275a60b91` (read from `registry-1.docker.io` on 2026-12-20; equals the sha256 of the index body, 4 platform entries). Licence: the `COPYING` file of github.com/valkey-io/valkey (unstable, read 2026-12-20) is the BSD 3-Clause licence; recorded as `BSD-3-Clause`. Valkey stands in for Redis for the `redis` type of the shipped profiles (owner decision 2026-12-20): it speaks the same protocol and its licence needs no further review. Same limit as above for the base layers.
+
+## Fonts and icons of the architecture picture
+
+`docs/images/architecture-light.svg` and `architecture-dark.svg` are drawn by `scripts/draw-architecture.mjs`.
+
+- The letters are outlines of Poppins (SIL Open Font License 1.1), read from `@fontsource/poppins` 5.3.1. No font file is in this repository.
+- The icons are from Lucide (ISC License), `lucide-static` 0.468.0. Their shapes are copied into the pictures.
+- `opentype.js` 1.3.4 (MIT) turns the text into outlines. It only runs when a person draws the pictures again.
+
+These packages are not in `package.json` or `third-party.json`. Neither they nor the pictures are shipped to projects. The notices are in [`images/LICENSES.md`](images/LICENSES.md). Read in each package's `LICENSE` file on 2026-12-24.
 
 ## Considered, not installed
 

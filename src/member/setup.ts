@@ -29,7 +29,7 @@ export { SETUP_USAGE, type SetupDeps } from './setup/context.js';
 async function sayChecks(x: Context): Promise<void> {
   const required = await new GhCliClient(x.run, x.p.repo).requiredChecks(x.p.defaultBranch);
   if (required === null) return;
-  say(`\n${plain(x.p.defaultBranch)} requires checks to pass. GitHub does not start them on pull requests zforge opens: close and reopen such a pull request to start them (${DOCS}/onboarding.md#prerequisites, point 5).`);
+  say(`\n${plain(x.p.defaultBranch)} requires checks to pass. GitHub does not start them on pull requests zforge opens: close and reopen such a pull request to start them (${DOCS}/guides/set-up-by-hand.md#what-you-need, point 5).`);
 }
 
 // ---------- the two runs ----------

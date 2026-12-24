@@ -1,6 +1,6 @@
 # Releases zforge (not part of what zforge installs in a client repository). Pushing a tag v<version> builds
 # one package from that commit, attests it and publishes it. Before the tag: the commit is on main and a `ci` run
-# started by hand there is green (docs/onboarding.md, "Make a release").
+# started by hand there is green (docs/maintainers.md, "Make a release").
 name: release
 
 on:

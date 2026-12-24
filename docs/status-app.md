@@ -1,8 +1,58 @@
-# zenith-forge status app
+# See your changes as cards: the status app
 
-A small local MCP App. It shows the state of zforge's changes as cards in a chat app. It is read-only. The buttons only open GitHub in your browser.
+The status app shows the state of zforge's changes as cards in a chat app. It is read-only; its buttons only open GitHub in your browser.
 
-The app is built and tested offline. The live board is merged. The AI review cards are on branch ai-review-design and have not been seen in any chat app yet. See `acceptance/status-app.md`.
+It is not part of the released package, so you build it from a clone of zenith-forge. Its cards have been seen in the Claude Code tab of the desktop app only; see [status](status.md).
+
+## Set it up
+
+1. In a clone of zenith-forge, run `npm ci && npm run bundle`. You get `dist/zforge-status.mjs`.
+2. Before you install it for a client, confirm the `@modelcontextprotocol/ext-apps` licence note in [third-party](third-party.md).
+3. Sign in to GitHub with `gh auth login`. This is the recommended way. The app then asks `gh` for a token and no token is stored in a config file.
+4. Only if you cannot use `gh`: make a fine-grained token for one repository, read-only. Give it contents, pull requests, issues, actions and metadata. Add deployments if you use `deploy.approval: environment`. Pass it as `GH_TOKEN` in the environment the host starts the app from.
+
+The repository comes from `--repo owner/name`. Without it the app reads `origin` of the current git checkout.
+
+## Add it to a host
+
+Use the absolute path to the file.
+
+Claude Desktop, in `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "zforge-status": {
+      "command": "node",
+      "args": ["/abs/path/dist/zforge-status.mjs", "--repo", "owner/name"]
+    }
+  }
+}
+```
+
+With `gh auth login` no token goes in this file. As a last resort only, when `gh` cannot be used, the token can be added here as `"env": { "GH_TOKEN": "<fine-grained read-only token>" }`. The token is then stored in plain text in this file: never commit this file, and keep the token read-only and limited to one repository.
+
+VS Code, in `.vscode/mcp.json`:
+
+```json
+{
+  "servers": {
+    "zforge-status": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["/abs/path/dist/zforge-status.mjs", "--repo", "owner/name"]
+    }
+  }
+}
+```
+
+Claude Code in a terminal (untested: it may show the plain-text answers instead of cards). The Claude Code tab of the desktop app has shown cards.
+
+```
+claude mcp add zforge-status -- node /abs/path/dist/zforge-status.mjs --repo owner/name
+```
+
+Restart the host after you change its config.
 
 ## What it shows
 
@@ -47,63 +97,19 @@ With `aiReview` off the cards look as they did before. The text of findings and 
 
 If the host cannot show the card, the tools return plain text with the same facts.
 
-## Before you start
-
-1. Build it: `npm ci && npm run bundle`. This writes `dist/zforge-status.mjs`.
-2. Confirm the `@modelcontextprotocol/ext-apps` licence note in `docs/third-party.md` before you install it for a client.
-3. Sign in to GitHub with `gh auth login`. This is the recommended way. The app then asks `gh` for a token and no token is stored in a config file.
-4. Only if you cannot use `gh`: make a fine-grained token for one repository, read-only. Give it contents, pull requests, issues, actions and metadata. Add deployments if you use `deploy.approval: environment`. Pass it as `GH_TOKEN` in the environment the host starts the app from.
-
-The repository comes from `--repo owner/name`. Without it the app reads `origin` of the current git checkout.
-
-## Add it to a host
-
-Use the absolute path to the file.
-
-Claude Desktop, in `claude_desktop_config.json`:
-
-```json
-{
-  "mcpServers": {
-    "zforge-status": {
-      "command": "node",
-      "args": ["/abs/path/dist/zforge-status.mjs", "--repo", "owner/name"]
-    }
-  }
-}
-```
-
-With `gh auth login` no token goes in this file. As a last resort only, when `gh` cannot be used, the token can be added here as `"env": { "GH_TOKEN": "<fine-grained read-only token>" }`. The token is then stored in plain text in this file: never commit this file, and keep the token read-only and limited to one repository.
-
-VS Code, in `.vscode/mcp.json`:
-
-```json
-{
-  "servers": {
-    "zforge-status": {
-      "type": "stdio",
-      "command": "node",
-      "args": ["/abs/path/dist/zforge-status.mjs", "--repo", "owner/name"]
-    }
-  }
-}
-```
-
-Claude Code (untested: it may show the plain-text answers instead of cards):
-
-```
-claude mcp add zforge-status -- node /abs/path/dist/zforge-status.mjs --repo owner/name
-```
-
-Restart the host after you change its config.
-
 ## Limits
 
 - The card can be up to about 20 seconds behind GitHub.
-- Without `aiReview.enabled` in `zforge.yaml`, the card can show the AI reviewer as on or off when the repository's workflow does the other: the default changed on 2026-12-19. It is right once the repository has re-installed and the status app is the same version; setting the key removes the doubt.
+- Without `aiReview.enabled` in `zforge.yaml`, the app uses its own version's default. If the project's workflow was installed by another version, the card can be wrong. Set the key, or install again with the same version.
 - The median ticket-to-merge time and the waiting share need 3 merged changes in the last 14 days; the merged count and cost always show. The wait at each approval and the extra agent runs need the same 3 merged changes. One approval's median can cover fewer changes, so the number is always shown.
 - The extra agent runs are a lower bound ("at least"): a run that failed or was undone before it left an evidence commit is not seen. A change with no evidence commits, or with 250 or more commits (GitHub lists no more than 250), is not counted.
 - With `deploy.approval: environment`, waits for changes that were closed are not counted.
 - A closed change that GitHub refuses (403), no longer has (404) or answers with malformed data is left out of the figures. The overview says how many ("N closed changes could not be read"). A rate limit (GitHub's secondary rate limit too) or a network failure still pauses the updates.
 - The view never contacts the network. Only the server talks to GitHub, with read requests.
 - Buttons open GitHub in your browser. They change nothing.
+
+## See also
+
+- [The `zforge` command line](cli.md)
+- [Daily use](daily-use.md)
+- [Status: what is proven](status.md)

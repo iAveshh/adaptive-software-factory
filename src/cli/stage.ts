@@ -1,3 +1,4 @@
+import { DOCS } from '../docs-url.js';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse as parseYaml } from 'yaml';
@@ -220,7 +221,7 @@ export function ciSecretWarnings(cfg: ZforgeConfig, workflows: readonly { name: 
 /** Warning (never an error) when `ci.enabled` and `environments` asks for local resources: the client's CI does not start them. */
 export function ciEnvironmentWarnings(cfg: ZforgeConfig): string[] {
   if (!cfg.ci.enabled || !hasLocalResources(cfg.environments)) return [];
-  return ['ci.enabled with environments: your own CI must provide the same services (onboarding, Recipe 2), or tests that need them fail there'];
+  return [`ci.enabled with environments: your own CI must provide the same services (${DOCS}/guides/services.md#services-in-your-own-ci), or tests that need them fail there`];
 }
 
 /** Warning (never an error) when `aiReview.levelByTier.low` is set but no change can get the low tier. */
@@ -295,7 +296,7 @@ export function aiReviewProblems(cfg: ZforgeConfig): string[] {
  */
 export function staleApprovalWarning(branch: string, r: { classic: 'yes' | 'no' | 'unreadable'; rules: 'yes' | 'no' | 'unreadable' }): string | null {
   if (r.classic === 'yes' || r.rules === 'yes') return null;
-  const fix = 'turning on "Dismiss stale pull request approvals when new commits are pushed" (branch protection) or "Dismiss stale pull request approvals" / "Require approval of the most recent reviewable push" (a ruleset) is recommended; docs/onboarding.md, prerequisites. Caution (unconfirmed, acceptance row WGF-1): on the high tier the deploy job\'s own evidence push may dismiss the reviewer\'s approval and stop the deploy; run WGF-1 before relying on it there';
+  const fix = `turning on "Dismiss stale pull request approvals when new commits are pushed" (branch protection) or "Dismiss stale pull request approvals" / "Require approval of the most recent reviewable push" (a ruleset) is recommended; see ${DOCS}/guides/set-up-by-hand.md#protect-the-default-branch. On the high tier with a deploy, the deploy adds a commit that dismisses the reviewer's approval, so approve once more before you merge`;
   if (r.classic === 'unreadable' || r.rules === 'unreadable') {
     return `could not check whether ${branch} dismisses stale pull request approvals (${r.classic === 'unreadable' ? 'branch protection needs admin access to read' : 'branch protection: off'}; rulesets: ${r.rules === 'unreadable' ? 'unreadable' : 'none that dismiss'}). If it does not, an approval given early also covers code pushed later: ${fix}`;
   }

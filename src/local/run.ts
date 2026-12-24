@@ -5,6 +5,7 @@
  * denies it, and the remote branch is re-read before the push), protected paths are checked, and only this command
  * commits the evidence and pushes, as the member.
  */
+import { DOCS } from '../docs-url.js';
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -1002,7 +1003,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     // Browser checks need a Playwright the reviewer cannot change: the member's own, outside the repository.
     const playwright = reviewing ? playwrightOutside(env, [top, path]) : null;
     if (reviewing && e2e?.use.includes('browser') === true && playwright === null) {
-      out('Browser checks are skipped: set ZFORGE_PLAYWRIGHT_DIR to a Playwright package installed outside the repository (docs/onboarding.md, "Local runs").');
+      out(`Browser checks are skipped: set ZFORGE_PLAYWRIGHT_DIR to a Playwright package installed outside the repository (${DOCS}/guides/local-runs.md#ai-review).`);
     }
 
     // 8. The protected paths before the run.

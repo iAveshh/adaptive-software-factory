@@ -72,7 +72,7 @@ describe('validate-config --remote (item 7: stale approvals)', () => {
     expect(u).toMatch(/^could not check whether main dismisses stale pull request approvals \(branch protection needs admin access to read; rulesets: none that dismiss\)/);
     // N4: recommended, with the unconfirmed high-tier caution.
     expect(staleApprovalWarning('main', { classic: 'no', rules: 'no' })).toContain('is recommended');
-    expect(u).toContain('on the high tier the deploy job\'s own evidence push may dismiss the reviewer\'s approval and stop the deploy; run WGF-1');
+    expect(u).toContain('On the high tier with a deploy, the deploy adds a commit that dismisses the reviewer\'s approval, so approve once more before you merge');
   });
   it('prints the warning and still exits 0 (warn only); without --remote no call is made', () => {
     const bin = join(dir, 'bin');
