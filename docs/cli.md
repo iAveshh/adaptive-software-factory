@@ -263,3 +263,7 @@ Evidence layout: `meta.json`, `spec.md`, `plan.md`, `test-output.txt`, `test-res
 - [The workflow in detail](workflow.md)
 - [Set up by hand](guides/set-up-by-hand.md)
 - [Status: what is proven](status.md)
+
+## Workflow-only commands
+
+The generated workflow also calls `line step` and `line wanted` for [the merge line](daily-use.md#the-merge-line). You do not run them by hand.

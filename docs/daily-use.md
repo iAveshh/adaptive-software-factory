@@ -26,7 +26,7 @@ zforge opens a pull request and comments when it waits for you.
 | Plan approval (medium and high risk) | add `zforge:plan-approved` |
 | High risk | a reviewer named in `zforge.yaml` approves the pull request, then someone comments `/zforge` |
 | Deploy, if you set one up | approve the run in Actions, or add `zforge:deploy-approved`, as your setup says |
-| Merge | Read the diff. If GitHub asks for a review, approve the pull request. If the change was deployed, approve after the deploy: the deploy adds a commit that can dismiss an earlier approval. Then merge. |
+| Merge | Read the diff. If GitHub asks for a review, approve the pull request. If the change was deployed, approve after the deploy: the deploy adds a commit that can dismiss an earlier approval. Then merge, or comment `/zforge merge` and zforge merges it in its turn (see [the merge line](#the-merge-line)). |
 
 Any person with write access can approve a spec or plan. With `approvals.reviewersOnly: true` in `zforge.yaml`, only the people in `reviewers` can. Another person's label then gets a comment and does not count: a reviewer who agrees removes it and adds it again. Turning it on, or taking somebody off `reviewers`, also applies to open changes: a reviewer removes and adds both labels again.
 
@@ -48,6 +48,8 @@ Write the command on the first line of a new comment. You need write, maintain o
 | `/zforge revise <what to change>` | redrafts the spec or plan that waits for approval, at most 3 times each |
 | `/zforge fix <what to fix>` | one fix run after verification, for your text, unresolved review threads and requests for changes |
 | `/zforge update` | merges the default branch into the change now; the code is then verified again |
+| `/zforge merge` | puts a finished change in [the merge line](#the-merge-line) |
+| `/zforge merge off` | takes it out again |
 | `/decide <id> <answer>` | answers a question of the AI reviewer |
 | `/dismiss <id> <reason>` | closes one finding of the AI reviewer that is a false alarm |
 
@@ -58,6 +60,35 @@ Details that matter:
 - Do not edit a `/zforge revise`, `/zforge fix` or `/decide` comment. Write a new one.
 - Each `revise`, `fix` or `update` runs once. If its run fails, comment it again.
 - For a change built on a member's computer (label `zforge:local`), that member runs `zforge run <id>` after your comment.
+
+## The merge line
+
+When several changes are finished, they can each pass alone and still break together. The merge line lands them one after another.
+
+1. A change is finished. zforge says it is ready.
+2. You comment `/zforge merge` on the pull request. zforge answers with its place in the line, or merges it at once when nothing else waits and it has the latest default branch.
+3. At its turn zforge merges the default branch in. The builder solves text conflicts. Tests, verify and AI review run again.
+4. All green, and the default branch has not moved: zforge merges the pull request. The next change gets its turn.
+5. If zforge needs you, one comment says what for. The change gives up its turn, so the others go on. When it is finished again it goes back to its old place.
+
+The command counts only from a person with write access, on an unedited comment. It does not cover code that a person pushes later, and a later `/zforge fix` or `/zforge revise` takes the change out. If the builder changed more than the conflicting files and the change's own records, zforge does not merge: it lists those files and asks you to look and comment `/zforge merge` again.
+
+A change built on a member's computer that is behind at its turn is not merged: comment `/zforge update`, run `zforge run <id>`, then comment `/zforge merge` again.
+
+What it does not do:
+
+- **It is slow.** One turn is a verify and a review, about 10 to 25 minutes (an estimate).
+- **It starts no workflow on your default branch.** A deploy or release that runs "on push to main" does not start by itself. `zforge check` warns about such workflows.
+- **It does not start your own CI.** With `ci.enabled` or required checks the turn stops until a person starts them, for example with an empty commit.
+- **Branch rules still apply.** "Dismiss stale approvals" makes you approve again after the update.
+- **High risk.** The turn does not wait for the reviewer. If other changes land before the approval, it goes round again.
+- **Changed workflow files on the default branch.** zforge's token cannot push them. Press "Update branch", then comment `/zforge merge` again.
+- **The last second.** A merge by a person in the same second as zforge's is noticed only afterwards, and zforge says so on the pull request.
+- **Not deployed again.** A change that was deployed before its turn is not deployed with the changes that landed before it.
+
+The line adds runs. When it is on (the default), every closed zforge pull request and the weekly schedule start one short `line` job, also in a project that never comments the command. To remove it, set `mergeLine.enabled: false` in `zforge.yaml` and run `zforge update`.
+
+None of this has run on real GitHub yet: it is tested against stand-ins only ([status](status.md)).
 
 ## When the AI reviewer asks for a decision
 

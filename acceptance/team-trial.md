@@ -25,8 +25,8 @@ zforge's own estimate is about 162 USD at API prices for 52 changes, with a midd
 | No. | What happened | Example |
 |---|---|---|
 | T1 | A run that stops at the licence's usage limit only says "failed". Nothing says when to try again, and nothing starts again by itself | 15 runs on 13 tickets |
-| T2 | Each change is checked alone. Several changes that passed did not work together | the list page got wider than a phone |
-| T3 | Changes to the same page conflict, and there is no merge order. zforge names the files in conflict, and a person solves them | 17 finished changes at once |
+| T2 | Each change is checked alone. Several changes that passed did not work together. **Built (merge line), not yet seen on real GitHub** | the list page got wider than a phone |
+| T3 | Changes to the same page conflict, and there is no merge order. zforge names the files in conflict, and a person solves them. **Built (merge line), not yet seen on real GitHub** | 17 finished changes at once |
 | T4 | Two open changes can both add a migration with the same number | three changes added `002_` |
 | T5 | A changed workflow file on the default branch stops each open change until its branch is updated | about 19 stopped runs |
 | T6 | `/zforge revise` is refused once the plan is approved, also when main has made the spec wrong | PR 78 |

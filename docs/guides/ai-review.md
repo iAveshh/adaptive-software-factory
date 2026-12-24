@@ -12,7 +12,7 @@ The AI review is on by default when your agents are Claude Code, both in CI and 
 2. The reviewer reads the change and writes findings. You see them as a review on the pull request.
 3. The builder (the agent that wrote the code) fixes the findings.
 4. The reviewer looks again. This repeats until the review is green.
-5. You review the pull request yourself and merge it. The AI review never merges.
+5. You review the pull request yourself. Then you merge it, or comment `/zforge merge` ([the merge line](../daily-use.md#the-merge-line)). The AI review never merges.
 
 The reviewer also gives each numbered acceptance criterion of the spec a verdict: met, not met or unverified. The review is not green while one is missing a verdict. Write criteria as a numbered list to get this check.
 

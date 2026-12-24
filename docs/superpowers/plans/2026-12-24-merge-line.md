@@ -1,6 +1,6 @@
 # Merge Line Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** After a person comments `/zforge merge` on finished changes, zforge lands them one after another, each tested together with everything before it, and the builder solves text conflicts.
 
@@ -72,15 +72,15 @@ solvable(git: RunGit, f: BaseFacts, protectedPaths: readonly string[]): Promise<
 
 Decisions: `codeAt` is the `after` of the newest push at or before the comment's time; none found or same second: does not count (`unreadable`). The tip must equal the newest push's `after`, else `unreadable`. The workflow's bot is `github-actions[bot]` (`WORKFLOW_BOT`). `turnScope` computes `git merge-tree --write-tree` of `codeAt` and `base` and compares trees with `diff --name-only -z --no-renames`, leaving out `zforge-evidence/<change>/`; protected paths must equal `base`'s. `solvable`: every conflict is only `CONFLICT (contents)` or `CONFLICT (add/add)`, at most 20 files, no protected path, none under `.github/workflows/` or `zforge-evidence/`, both sides text (no NUL in the first 8,000 bytes) and regular files.
 
-- [ ] Write the failing tests. Names and expectations:
+- [x] Write the failing tests. Names and expectations:
   - `parseCommand('/zforge merge')` is `{kind:'merge',text:''}`; `'/zforge merge off'` is `{kind:'merge-off',text:''}`; `'/zforge merge now'` and `'/zforge Merge'` are `unknown`; `COMMANDS_HELP` names both.
   - `requestOf`: counts for a person's unedited comment with only bot pushes after it; `off` after `merge` gives `off`; `merge` after `off` counts; edited gives `edited`; a bot's or a no-write person's comment gives `none`; `/zforge fix` after gives `fix-after`; a person's push after gives `pushed-after`; the same push with an equal tree counts; `actor: null` gives `pushed-after`; a tip that is not the newest push gives `unreadable`; a push in the same second as the comment gives `unreadable`.
   - `parseLine`: null gives an empty state and `bad: false`; `'{'`, a wrong type or a change id outside the id pattern gives empty and `bad: true`. `nextInLine` skips `held`, and gives null while there is a turn. `turnLost` at 6 h and 1 s true, at 5 h 59 min false.
   - `turnScope` on real temporary repositories: clean merge with only evidence commits on top is ok with `solved: []`; a solved conflict file is ok with `solved: ['page.txt']`; one more changed file gives `extra: ['other.txt']`; a branch that solved a conflict against an older default branch tip and then merged a newer one is ok; a change to a protected path is not ok.
   - `solvable`: contents and add/add true; modify/delete, binary, a protected path, 21 files false. `branchActivity` reads two pages; a failing second page rejects.
-- [ ] Run them, see them fail for the missing names.
-- [ ] Implement. Run `npx vitest run test/line-rules.test.ts test/command.test.ts test/branch-update.test.ts test/github.test.ts test/config.test.ts test/settings.test.ts` and `npm run typecheck`: all pass.
-- [ ] Commit `Merge line: the rules`.
+- [x] Run them, see them fail for the missing names.
+- [x] Implement. Run `npx vitest run test/line-rules.test.ts test/command.test.ts test/branch-update.test.ts test/github.test.ts test/config.test.ts test/settings.test.ts` and `npm run typecheck`: all pass.
+- [x] Commit `Merge line: the rules`.
 
 ### Task 2: `zforge line step` and `zforge line wanted`
 
@@ -103,7 +103,7 @@ CLI: `line step --repo R --default-branch B --git-dir D --protected-file F --con
 
 The order is the five numbered points of design part 4. A lost lease on save: read again and redo the step, at most 3 times, then fail (a merge already done is found by reading the pull request's state). A merge is tried only after the state that holds it is saved.
 
-- [ ] Write the failing tests against fakes (in-memory GitHub and store, real Git for tips). One test per line:
+- [x] Write the failing tests against fakes (in-memory GitHub and store, real Git for tips). One test per line:
   - two finished changes, nobody has the turn, the first is current: it is merged with `sha` equal to the tip, the second gets the turn and one dispatch.
   - a run of the turn's change with another token does not end the turn; a restarted run keeps it.
   - outcome `failure`, `cancelled`, or stage `await-decision`: `held`, the turn is free, one comment, the next change is dispatched. The held one is not picked again; after its next `done` it is `queued` and comes before a younger request.
@@ -115,8 +115,8 @@ The order is the five numbered points of design part 4. A lost lease on save: re
   - a dispatch that fails: the turn is free and the entry still `queued`. A turn older than 6 h is freed.
   - merge method: merge commit when allowed, else squash, else rebase.
   - somebody merged in the same second (the merge's first parent, or the parent of the squash commit, is not the tested base): one comment says so.
-- [ ] Run, see them fail. Implement. Run `npx vitest run test/line-step.test.ts test/cli.test.ts` and the type check: pass.
-- [ ] Commit `Merge line: the step`.
+- [x] Run, see them fail. Implement. Run `npx vitest run test/line-step.test.ts test/cli.test.ts` and the type check: pass.
+- [x] Commit `Merge line: the step`.
 
 ### Task 3: The workflow, without conflicts
 
@@ -131,10 +131,10 @@ Decisions:
 - Without a merge request on the change, a run gives no `line` output, so no extra job runs.
 - `ZFORGE_JOB_NAMES` gains the new job names. A dispatched turn is not counted as an AI review restart.
 
-- [ ] Write the failing pipeline tests: (a) two changes to different files both finished, `/zforge merge` on both: both land, and the trusted test run of the second saw the first one's file; (b) the second makes the tests fail only together with the first: it does not land, one comment, a third change lands; (c) a person's push during the turn: not merged, told once; (d) `/zforge merge` at `await-plan-approval` runs no agent and answers once; (e) the turn's run dies (stub agent kills the job): the next change gets its turn; (f) high tier: after the turn the old approval does not count and the change waits at `await-review`; (g) nothing is deployed twice.
-- [ ] Write the failing render tests: line off leaves none of the parts; line on: only the `line` jobs have `actions: write` besides `restart` and `deploy`'s read; no agent secret in it.
-- [ ] Run, see them fail. Implement. Run the two files plus `test/workflow-exec-ai-review.test.ts`, `test/review-restart.test.ts`, `test/conformance.test.ts` and the type check: pass.
-- [ ] Commit `Merge line: turns in the workflow`.
+- [x] Write the failing pipeline tests: (a) two changes to different files both finished, `/zforge merge` on both: both land, and the trusted test run of the second saw the first one's file; (b) the second makes the tests fail only together with the first: it does not land, one comment, a third change lands; (c) a person's push during the turn: not merged, told once; (d) `/zforge merge` at `await-plan-approval` runs no agent and answers once; (e) the turn's run dies (stub agent kills the job): the next change gets its turn; (f) high tier: after the turn the old approval does not count and the change waits at `await-review`; (g) nothing is deployed twice.
+- [x] Write the failing render tests: line off leaves none of the parts; line on: only the `line` jobs have `actions: write` besides `restart` and `deploy`'s read; no agent secret in it.
+- [x] Run, see them fail. Implement. Run the two files plus `test/workflow-exec-ai-review.test.ts`, `test/review-restart.test.ts`, `test/conformance.test.ts` and the type check: pass.
+- [x] Commit `Merge line: turns in the workflow`.
 
 ### Task 4: The builder solves text conflicts
 
@@ -150,17 +150,17 @@ resolveProblem(git: RunGit, o: { marker: string; tip: string; base: string; resu
 
 Decisions: marker labels are unique per merge (`<<<<<<< zforge/<id> <tip>` and `>>>>>>> <default> <base>`), so `unsolved` looks for exactly those lines. The marker commit is fetched into the workspace and never pushed by zforge. `update plan --turn` prints `resolve <commit>`; the loop runs `run_harness resolve zforge-build` once per job with `zforge-work/conflicts.md`. On a problem: `rewind` to the tip before the run when something was pushed, then the conflict comment, then end the turn. The run is recorded in `cost.json` as `resolve`.
 
-- [ ] Write the failing tests. Unit: `unsolved` finds a left block and ignores a document that has `=======` and `<<<<<<< HEAD` lines of its own; `resolveProblem` names a result without the base as parent, another changed file, and is null for a good one. Pipeline: (h) two changes on the same line both land and the final file has both; (i) an agent that pushes the markers: the remote branch is at its old tip, a comment names the file, the next change goes on; (j) an agent that changes another file too: same; (k) an agent that fails without a push: the branch is untouched and the spend is recorded; (l) a binary conflict: no agent run.
-- [ ] Run, see them fail. Implement. Run both files and `test/skills-lint.test.ts`, `test/gates.test.ts`, `test/spend.test.ts`, the type check: pass.
-- [ ] Commit `Merge line: the builder solves text conflicts`.
+- [x] Write the failing tests. Unit: `unsolved` finds a left block and ignores a document that has `=======` and `<<<<<<< HEAD` lines of its own; `resolveProblem` names a result without the base as parent, another changed file, and is null for a good one. Pipeline: (h) two changes on the same line both land and the final file has both; (i) an agent that pushes the markers: the remote branch is at its old tip, a comment names the file, the next change goes on; (j) an agent that changes another file too: same; (k) an agent that fails without a push: the branch is untouched and the spend is recorded; (l) a binary conflict: no agent run.
+- [x] Run, see them fail. Implement. Run both files and `test/skills-lint.test.ts`, `test/gates.test.ts`, `test/spend.test.ts`, the type check: pass.
+- [x] Commit `Merge line: the builder solves text conflicts`.
 
 ### Task 5: Texts, warnings and records
 
 **Files:** `src/github/gate.ts` (review-ready at `done` names `/zforge merge` when the line is on), `src/member/check.ts` (warns about workflows that start on a push to the default branch; its advice "merge it, do not update it" fits the line), `docs/daily-use.md`, `docs/how-it-works.md`, `docs/settings.md`, `docs/workflow.md`, `docs/troubleshooting.md`, `docs/security.md`, `docs/decisions.md`, `docs/handoff.md`, `docs/status.md`, `docs/cli.md`, `CHANGELOG.md` (`## Unreleased`), `acceptance/merge-line.md`, the master plan; tests that pin those texts.
 
-- [ ] Failing tests: the ready comment with the line on names the command and with it off does not; the check warns for `on: push` without branches, with the default branch, and with a pattern that matches it, and is silent for `on: push: tags`.
-- [ ] Implement, write the docs. "It never merges" and "zforge never merges" change everywhere (`grep -rn "never merges" docs README.md src core`). `docs/decisions.md` records the owner's choice of 2026-12-24 with its cost. `acceptance/merge-line.md` has one row for each pipeline test and the three things to confirm on real GitHub, results empty.
-- [ ] Run the touched test files and the type check. Commit `Merge line: docs, warning and acceptance page`.
+- [x] Failing tests: the ready comment with the line on names the command and with it off does not; the check warns for `on: push` without branches, with the default branch, and with a pattern that matches it, and is silent for `on: push: tags`.
+- [x] Implement, write the docs. "It never merges" and "zforge never merges" change everywhere (`grep -rn "never merges" docs README.md src core`). `docs/decisions.md` records the owner's choice of 2026-12-24 with its cost. `acceptance/merge-line.md` has one row for each pipeline test and the three things to confirm on real GitHub, results empty.
+- [x] Run the touched test files and the type check. Commit `Merge line: docs, warning and acceptance page`.
 
 ### Final check
 

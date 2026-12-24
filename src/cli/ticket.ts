@@ -353,6 +353,7 @@ export async function gateCmd(argv: string[]): Promise<number> {
     g.reviewers = cfg.reviewers;
     g.deployApproval = cfg.deploy.approval;
   }
+  if (kind === 'review-ready' && str('config') !== undefined) g.mergeLine = config(v).mergeLine.enabled;
   if (kind === 'ci') {
     // The checks are read again here, so the comment says what is true now; green on this read posts nothing.
     const cfg = config(v);

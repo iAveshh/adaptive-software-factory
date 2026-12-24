@@ -814,3 +814,41 @@ describe('zforge check: newcomer 11, the set-up pull request is open', () => {
     expect(lines).toEqual([{ group: 'Files', mark: 'missing', what: 'zforge is not installed: pull request #12 sets it up and is not merged', fix: 'read zforge.yaml in https://github.com/o/r/pull/12 and merge it, then run zforge setup', stopsRuns: true }]);
   });
 });
+
+describe('check: workflows that start on a push to the default branch (the merge line starts none)', () => {
+  const CD = '.github/workflows/cd.yml';
+  const warned = async (on: string, files: Files = {}): Promise<CheckLine[]> =>
+    (await check(hub({ [CD]: `name: cd\n${on}\njobs: {}\n`, ...files }))).filter((l) => l.what.includes(CD));
+
+  it.each([
+    'on: push',
+    'on: [pull_request, push]',
+    'on:\n  push:',
+    'on:\n  push:\n    branches: [main]',
+    "on:\n  push:\n    branches: ['ma*']",
+    "on:\n  push:\n    branches: ['**']\n    paths: ['src/**']",
+    'on:\n  push:\n    branches-ignore: [release]',
+  ])('warns for %j', async (on) => {
+    const lines = await warned(on);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ group: 'GitHub', mark: 'warning' });
+    expect(lines[0]!.what).toContain('a push to main');
+    expect(lines[0]!.fix).toContain('mergeLine.enabled');
+  });
+
+  it.each([
+    'on: pull_request',
+    'on:\n  push:\n    tags: [v*]',
+    'on:\n  push:\n    branches: [release]',
+    "on:\n  push:\n    branches: ['**', '!main']",
+    'on:\n  push:\n    branches-ignore: [main]',
+    'on: [',
+  ])('is silent for %j', async (on) => {
+    expect(await warned(on)).toEqual([]);
+  });
+
+  it('is silent with the merge line off', async () => {
+    const off = { 'zforge.yaml': `${healthy['zforge.yaml']!}mergeLine:\n  enabled: false\n` };
+    expect(await warned('on: push', off)).toEqual([]);
+  });
+});

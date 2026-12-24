@@ -4,8 +4,17 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 ## Unreleased
 
+- **The merge line.** Comment `/zforge merge` on a finished change and zforge lands such changes one after another, each tested together with what landed before it. The builder solves text conflicts. `/zforge merge off` takes a change out. It is on by default (`mergeLine.enabled`). It is tested against stand-ins only and has not run on real GitHub yet.
+- With the line on, the "ready" comment names `/zforge merge`, and `zforge check` warns about workflows that start on a push to the default branch: zforge's merge does not start them.
+- Fixed: with the AI reviewer off, a dispatched run of a closed pull request could open a new one (only reachable with `jira.tickets`, or with the merge line).
 - The status app's board keeps its look and adds spend: dollars on every change, the total in flight, the spend of each agent, and a Spend view for open and merged changes. A figure opens the merged changes behind it, a stage of a change opens its runs, waits and agents, a decision opens its details, and a View menu picks the sections, compact rows and light or dark. It only shows and filters; it changes nothing on GitHub. The app is not in the release package: build it again from a clone (`npm run bundle`).
 - The status app follows a renamed repository. Before, started with the old name, it showed no changes and no error. It is in the app only: build it again from a clone.
+
+### Needs your attention
+
+- This release changes the workflow file. After you merge the update, run `zforge update --open-changes`.
+- zforge can now merge a pull request, after a person comments `/zforge merge`. Every closed zforge pull request and the weekly schedule start one short `line` job, also if nobody ever comments the command. `mergeLine.enabled: false` in `zforge.yaml` plus `zforge update` removes it.
+- A workflow that runs on a push to your default branch is not started by zforge's merge.
 
 ## 2.1.0 (2026-12-24)
 

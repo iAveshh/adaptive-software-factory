@@ -89,10 +89,10 @@ last deployed commit.
 One Git reference, `refs/zforge/line`, points to a commit whose one file `line.json` holds:
 
 ```json
-{ "turn": { "change": "issue-12", "request": 123, "since": "...", "token": "<random>" } , "entries": { "issue-12": { "request": 123, "state": "queued" } } }
+{ "turn": { "change": "issue-12", "request": 123, "since": "...", "token": "<random>", "dispatched": true } , "entries": { "issue-12": { "request": 123, "state": "queued" } } }
 ```
 
-`state` is `queued` or `held` (needs a person). Only the trusted job `line` writes it, with a lease. **It is a schedule, never
+`dispatched` says whether the turn's run was started: a step that died between saving and starting it is done again. `state` is `queued` or `held` (needs a person). Only the trusted job `line` writes it, with a lease. **It is a schedule, never
 a permission:** the agent's job token could write it, and the most that gives is a wasted or a late turn. Everything that
 allows a merge is read again from GitHub and Git. A file that cannot be parsed counts as empty, with a warning.
 
@@ -141,7 +141,7 @@ Then the ordinary stages up to `done`. The prompts of verify and AI review name 
 
 - `measure` also reads the kinds from `git merge-tree`. Only `contents` and `add/add` conflicts of text files go to the builder: at most 20 files,
   none protected, none under `.github/workflows/` or `zforge-evidence/`. Anything else goes to a person.
-- The trusted CLI commits the merge **with its conflict markers** (parents: tip and default branch). It is **not pushed**: only the runner's
+- The trusted CLI commits the merge **with its conflict markers** (parents: tip and default branch). The marker lines carry both commit ids (`<<<<<<< <tip>`, `>>>>>>> <default branch commit>`), so a marker that a document shows itself is told apart. It is **not pushed**: only the runner's
   checkout moves to it. The builder gets `zforge-work/conflicts.md` (untrusted header) with the files and the specs of both sides,
   and the task: keep what both changes do; when they contradict each other, change nothing and say so. It commits and pushes as in a build.
 - Afterwards trusted code checks the pushed tip: it contains both parents, no conflict block that the merge wrote is left (compared with the
@@ -149,6 +149,7 @@ Then the ordinary stages up to `done`. The prompts of verify and AI review name 
 - Any check fails: when something was pushed, the branch is put back to the tip before the run with the existing rewind (lease, and never over a
   person's push). The conflict comment asks a person and the turn ends. A run that dies has pushed nothing or an unfinished
   merge; the next run's check puts it back the same way.
+- A merge with conflicts that a dead run left on the branch is found and put back at the next run (`update resolve-left`), never over a person's push. If a person pushed, it stays and zforge asks them.
 - The agent gets no new right.
 
 ## Limits, said openly
