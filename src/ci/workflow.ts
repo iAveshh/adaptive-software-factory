@@ -2,7 +2,7 @@ import { stringify } from 'yaml';
 import { ciReviewerHarness, hasCiAgent, JIRA_EMAIL_SECRET, JIRA_SECRET, type ZforgeConfig } from '../config/schema.js';
 import type { CiAuth, HarnessAdapter } from '../harness/types.js';
 import {
-  CONFIG_SCRIPT, EARLY_FAILURE_SCRIPT, HEALTH_SCRIPT, JIRA_CHECK_SCRIPT, JIRA_REPORT_SCRIPT, PROMPT_PLACEHOLDER, RESTART_SCRIPT, REVIEW_TOOLS_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT, ticketScript, agentSecretCheck,
+  CONFIG_SCRIPT, DEPLOY_CHECK_SCRIPT, EARLY_FAILURE_SCRIPT, HEALTH_SCRIPT, JIRA_CHECK_SCRIPT, JIRA_REPORT_SCRIPT, PROMPT_PLACEHOLDER, RESTART_SCRIPT, REVIEW_TOOLS_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT, ticketScript, agentSecretCheck,
   STEP_SHELL, stackToolsScript, type AiReviewRender, type LoopMode, deployHarnessScript, restoreStepScript, deployStepScript, depsScript, harnessCommand, MODEL_PLACEHOLDER, predeployScript, gateScript,
   resolveScript, runHarnessScript, PRELUDE_CORE, PRELUDE_LOADER, PRELUDE_SHA256, envStartScript, netSetupScript,
 } from './script.js';
@@ -462,6 +462,37 @@ function restartJob(config: ZforgeConfig): Record<string, unknown> {
 }
 
 /**
+ * The deploy-check job (deploy.approval: environment), between run and deploy: whether an earlier run already has a
+ * deploy of this change and code open, so no second approval is asked for. Its NAME carries both, which is what a later
+ * run reads. No agent, no PR code, no secret; the only rights: contents and actions, read. When it fails, the deploy is
+ * asked for as always.
+ */
+function deployCheckJob(config: ZforgeConfig): Record<string, unknown> {
+  return {
+    name: 'deploy-check (${{ needs.gate.outputs.change }} ${{ needs.run.outputs.code }})',
+    needs: ['gate', 'run'],
+    if: "needs.run.outputs.stage == 'deploy'",
+    permissions: { contents: 'read', actions: 'read' },
+    'runs-on': 'ubuntu-latest',
+    'timeout-minutes': 5,
+    outputs: { ask: '${{ steps.check.outputs.ask }}' },
+    steps: [
+      checkout('${{ github.event.repository.default_branch }}'), setupNode(),
+      {
+        id: 'config', name: 'Take zforge.yaml from the default branch',
+        env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', GH_TOKEN: '${{ github.token }}', ZFORGE_COMMANDS: commandsFingerprint(config) },
+        run: CONFIG_SCRIPT,
+      },
+      {
+        id: 'check', name: 'Is a deploy of this code already waiting? (trusted)',
+        env: { GH_TOKEN: '${{ github.token }}', DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', CHANGE: '${{ needs.gate.outputs.change }}', CODE: VERIFIED_CODE },
+        run: DEPLOY_CHECK_SCRIPT,
+      },
+    ],
+  };
+}
+
+/**
  * A jira-report job (jira.tickets on), rendered twice: after `run` and after `deploy` (the deploy job waits behind its
  * environment approval, so a single report after it would tell the ticket too late). Read-only GitHub rights; the Jira
  * token and the trusted CLI only. It reconciles: whatever ran before, it posts the notices GitHub state calls for and
@@ -470,8 +501,10 @@ function restartJob(config: ZforgeConfig): Record<string, unknown> {
 function jiraReportJob(config: ZforgeConfig, after: 'run' | 'deploy'): Record<string, unknown> {
   const key = jiraTicketsKey(config)!;
   const onKey = `startsWith(needs.gate.outputs.change, '${key}-')`;
+  // After run: the report also waits for deploy-check, whose `no` means no deploy job starts.
+  const checked = after === 'run' && config.deploy.approval === 'environment';
   return {
-    needs: after === 'run' ? ['gate', 'run'] : ['gate', 'run', 'deploy'],
+    needs: after === 'run' ? ['gate', 'run', ...(checked ? ['deploy-check'] : [])] : ['gate', 'run', 'deploy'],
     if: after === 'run' ? `always() && ${onKey}` : `always() && needs.deploy.result != 'skipped' && ${onKey}`,
     // queue: max, so no waiting report is dropped (each carries facts of its own run: a failure, a delivered stop).
     concurrency: { group: 'zforge-jira/${{ needs.gate.outputs.change }}', 'cancel-in-progress': false, queue: 'max' },
@@ -494,6 +527,7 @@ function jiraReportJob(config: ZforgeConfig, after: 'run' | 'deploy'): Record<st
           CHANGE: '${{ needs.gate.outputs.change }}', JOB: after,
           JOB_OUTCOME: after === 'run' ? '${{ needs.run.result }}' : '${{ needs.deploy.result }}',
           RUN_STAGE: '${{ needs.run.outputs.stage }}', JIRA_STOP: after === 'run' ? '${{ needs.run.outputs.jira_stop }}' : '',
+          ...(checked ? { DEPLOY_ASK: '${{ needs.deploy-check.outputs.ask }}' } : {}),
         },
         run: JIRA_REPORT_SCRIPT,
       },
@@ -505,7 +539,7 @@ function jiraReportJob(config: ZforgeConfig, after: 'run' | 'deploy'): Record<st
  * Every job key the render can produce. `ci.requiredChecks` may not name one of these (a job of any workflow with the same
  * name would otherwise count as the client's check). A test renders the widest config and checks each key is here.
  */
-export const ZFORGE_JOB_NAMES: readonly string[] = ['gate', 'run', 'deploy', 'restart', 'jira-report', 'jira-report-deploy', 'health'];
+export const ZFORGE_JOB_NAMES: readonly string[] = ['gate', 'run', 'deploy-check', 'deploy', 'restart', 'jira-report', 'jira-report-deploy', 'health'];
 
 /** zforge's own workflow file names (never counted as the client's). */
 export const ZFORGE_WORKFLOW_FILES: readonly string[] = ['zforge.yml', 'zforge.yaml'];
@@ -568,6 +602,8 @@ function renderDoc(config: ZforgeConfig, adapter: HarnessAdapter, ship: (script:
   const deploySecrets: Record<string, string> = {};
   for (const n of config.deploy.secrets) deploySecrets[n] = `\${{ secrets.${n} }}`;
   const ai = aiRender(config);
+  // Only the environment's approval waits for a person; with `label` the workflow has no such job.
+  const deployCheck = config.deploy.approval === 'environment';
   const doc = {
     name: 'zforge',
     on: {
@@ -626,9 +662,13 @@ function renderDoc(config: ZforgeConfig, adapter: HarnessAdapter, ship: (script:
         },
         steps: [...prepSteps(config, adapter, true), ...netStep(config), ...depsStep(config), run, artifactStep()],
       },
+      ...(deployCheck ? { 'deploy-check': deployCheckJob(config) } : {}),
       deploy: {
-        needs: ['gate', 'run'],
-        if: "needs.run.outputs.stage == 'deploy'",
+        needs: deployCheck ? ['gate', 'run', 'deploy-check'] : ['gate', 'run'],
+        // With the check: it skips the deploy only when it says `no`; when it failed, the deploy is asked for.
+        if: deployCheck
+          ? "!cancelled() && needs.run.result == 'success' && needs.run.outputs.stage == 'deploy' && needs.deploy-check.outputs.ask != 'no'"
+          : "needs.run.outputs.stage == 'deploy'",
         concurrency: changeQueue(),
         // With deploy.approval: environment (default) this environment's required reviewers are the approval gate
         // (deploy-gate refuses one without them). With label the gate is zforge:deploy-approved in the stage machine,

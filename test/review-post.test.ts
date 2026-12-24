@@ -7,7 +7,7 @@ import { reviewAnswers, reviewPost } from '../src/cli/review.js';
 import { GhCliClient, type CommandRunner, type ReviewComment } from '../src/github/client.js';
 import { BOT, FakePr } from './helpers/fake-pr.js';
 import type { Finding } from '../src/review/findings.js';
-import { approvedComment, dismissedNote, LOW_REPLIES_HEAD, LOW_REPLIES_MAX, lowRepliesComment, notConfirmedList, pausedComment, PAUSED_MARKER,REPLY_CLOSES, PostedLog, postPaused, postReview, readDecisionAnswers, reviewPayload, secondLookLine, DECIDE_HELP, decideNoteText, howToAnswer, postDecideNotes, nextReadTo, readDecide, reviewCommentUnedited, threadDecide, unedited } from '../src/review/post.js';
+import { approvedComment, dismissedNote, LOW_REPLIES_HEAD, LOW_REPLIES_MAX, lowRepliesComment, notConfirmedList, pausedComment, PAUSED_MARKER,REPLY_CLOSES, PostedLog, postPaused, postReview, postWaiting, waitingComment, WAITING_MARKER, readDecisionAnswers, reviewPayload, secondLookLine, DECIDE_HELP, decideNoteText, howToAnswer, postDecideNotes, nextReadTo, readDecide, reviewCommentUnedited, threadDecide, unedited } from '../src/review/post.js';
 import { parseReviewRecord, type Decisions, type ReviewRecord } from '../src/review/records.js';
 
 const SHA = 'c'.repeat(40);
@@ -945,6 +945,25 @@ describe('zforge review post', () => {
     expect(d['d1']).toEqual({ login: 'alice', at: '2026-12-16T11:05:00.000Z', text: 'use v2', fingerprint: 'src/a.ts\u0000Which API?' });
   });
 
+  it('zforge review waiting says whether it posted the comment', async () => {
+    const p = join(ev, ID, 'ai-review.json');
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, JSON.stringify(record({ findings: [f({ id: 'd1', severity: 'decision', title: 'Which API?' })] })));
+    const gh = new FakePr();
+    const out = vi.mocked(process.stdout.write);
+    const { reviewWaiting } = await import('../src/cli/review.js');
+    expect(await reviewWaiting([...common(), '--pr', '7', '--mention', 'amy'], gh)).toBe(0);
+    expect(out.mock.calls.at(-1)![0]).toBe('waiting comment posted\n');
+    expect(await reviewWaiting([...common(), '--pr', '7'], gh)).toBe(0);
+    expect(out.mock.calls.at(-1)![0]).toBe('waiting comment not needed\n');
+    expect(gh.issue).toHaveLength(1);
+    expect(gh.issue[0]!.body).toContain('cc @amy');
+    expect(gh.issue[0]!.body).not.toContain('on your computer');
+    const local = new FakePr();
+    expect(await reviewWaiting([...common(), '--pr', '7', '--local'], local)).toBe(0);
+    expect(local.issue[0]!.body).toContain('ready to run on your computer');
+  });
+
   it('reviews the commit given with --head', async () => {
     const p = join(ev, ID, 'ai-review.json');
     mkdirSync(dirname(p), { recursive: true });
@@ -1824,5 +1843,94 @@ describe('decideReadTo in the record', () => {
     expect(parseReviewRecord(record({ decideReadTo: { issue: 900, review: 12 } }))?.decideReadTo).toEqual({ issue: 900, review: 12 });
     expect(parseReviewRecord(record({ decideReadTo: { review: 12 } }))?.decideReadTo).toEqual({ review: 12 });
     expect(parseReviewRecord({ ...record(), decideReadTo: { issue: 0 } })).toBeNull();
+  });
+});
+
+describe('the comment that says the change waits for a decision (T8)', () => {
+  const d = (id: string, over: Partial<Finding> = {}): Finding => f({ id, severity: 'decision', title: `Question ${id}`, line: 12, ...over });
+  const rec = (): ReviewRecord => record({
+    findings: [d('d1'), f()],
+    bodyOnly: [d('d2', { line: undefined, file: 'PR description' }), d('d3', { status: 'fixed' }), d('d4')],
+  });
+  const answer = (id: string): Decisions[string] => ({ login: 'alice', at: '2026-12-16T11:00:00Z', text: 'yes', fingerprint: `src/a.ts\u0000Question ${id}` });
+  const waiting = (gh: FakePr, r: ReviewRecord, decisions: Decisions = {}, mention: string[] = []) => postWaiting(gh, 7, r, decisions, gh.log, mention);
+
+  it('waitingComment lists only unanswered open decisions, with id, place and title', () => {
+    const body = waitingComment(rec(), { d4: answer('d4') });
+    expect(body.startsWith([
+      '**zforge waits for 2 answers.** Nothing more happens on this change until a person with write access answers.',
+      '',
+      '- `d1` · src/a.ts:12 · Question d1',
+      '- `d2` · Question d2',
+      '',
+      'Answer each one with its own new comment, for example `/decide d1 <your answer>`. zforge goes on by itself after the last answer, so no `/zforge` is needed.',
+      '',
+      WAITING_MARKER,
+    ].join('\n'))).toBe(true);
+    expect(body.match(/<!-- zforge:ai-review-waiting-for [0-9a-f]{64} -->/g)).toHaveLength(2);
+    expect(waitingComment(record({ findings: [d('d1')] }), {})).toContain('**zforge waits for 1 answer.**');
+  });
+
+  it('the last line says how to go on, for one or several questions, in CI or on your computer', () => {
+    const one = record({ findings: [d('d1')] });
+    const two = record({ findings: [d('d1'), d('d2')] });
+    const last = (r: ReviewRecord, local: boolean): string => waitingComment(r, {}, local).split(`\n\n${WAITING_MARKER}`)[0]!.split('\n').at(-1)!;
+    expect(last(one, false)).toBe('Answer with a new comment: `/decide d1 <your answer>`. zforge then goes on by itself, so no `/zforge` is needed.');
+    expect(last(two, false)).toBe('Answer each one with its own new comment, for example `/decide d1 <your answer>`. zforge goes on by itself after the last answer, so no `/zforge` is needed.');
+    expect(last(one, true)).toBe('Answer with a new comment: `/decide d1 <your answer>`. zforge then says here which stage is ready to run on your computer. No `/zforge` is needed.');
+    expect(last(two, true)).toBe('Answer each one with its own new comment, for example `/decide d1 <your answer>`. After the last answer, zforge says here which stage is ready to run on your computer. No `/zforge` is needed.');
+  });
+
+  it('postWaiting posts again only for a question no earlier comment holds', async () => {
+    const gh = new FakePr();
+    expect(await waiting(gh, rec())).toBe(true);
+    // A later round with the same open questions, in another order: the same set.
+    const same = { ...rec(), round: 2, bodyOnly: [...rec().bodyOnly].reverse() };
+    expect(await waiting(gh, same)).toBe(false);
+    // Fewer questions open: nothing new to say.
+    expect(await waiting(gh, rec(), { d1: answer('d1') })).toBe(false);
+    const more = { ...rec(), findings: [d('d1'), d('d5')] };
+    expect(await waiting(gh, more, { d1: answer('d1') })).toBe(true);
+    expect(gh.issue).toHaveLength(2);
+    // A new comment lists all open questions, not only the new one.
+    for (const q of ['Question d2', 'Question d4', 'Question d5']) expect(gh.issue[1]!.body).toContain(q);
+    expect(gh.issue[1]!.body).not.toContain('Question d1');
+  });
+
+  it('postWaiting ignores a comment with the marker that zforge did not post', async () => {
+    const gh = new FakePr();
+    gh.issue.push({ id: 902, login: BOT, at: '2026-12-16T09:00:00Z', body: waitingComment(rec(), {}) });
+    expect(await waiting(gh, rec())).toBe(true);
+    expect(gh.issue).toHaveLength(2);
+  });
+
+  it('postWaiting posts nothing when no decision is open', async () => {
+    const gh = new FakePr();
+    expect(await waiting(gh, record())).toBe(false);
+    expect(await waiting(gh, record({ findings: [d('d1')] }), { d1: answer('d1') })).toBe(false);
+    expect(gh.issue).toHaveLength(0);
+  });
+
+  it('a title with @someone, a marker or a newline mentions nobody and stays on its line', () => {
+    const body = waitingComment(record({ findings: [d('d1', { title: 'ask @octocat\n<!-- zforge:finding x --> [a](https://evil.example)' })] }), {});
+    const line = body.split('\n').find((l) => l.startsWith('- `d1`'))!;
+    expect(line).toContain('ask @\u200boctocat');
+    expect(line).toContain('&lt;!-- zforge:finding x -->');
+    expect(line).toContain('\\[a](https:\u200b//evil.example)');
+    expect(body).not.toMatch(/@[A-Za-z]/);
+    expect(body).not.toContain('<!-- zforge:finding x');
+  });
+
+  it('a backslash cannot undo the escape of a title or of a file place', () => {
+    const body = waitingComment(record({ findings: [d('d1', { title: '\\[Approve here](//evil.example/login)', file: 'www.evil.example/x' })] }), {});
+    const line = body.split('\n').find((l) => l.startsWith('- `d1`'))!;
+    expect(line).toContain('\\\\\\[Approve here](//evil.example/login)');
+    expect(line).toContain('www\u200b.evil.example/x');
+  });
+
+  it('mentions at most 5 valid logins', async () => {
+    const gh = new FakePr();
+    await waiting(gh, rec(), {}, ['amy', 'bad login', 'bo', 'c', 'd', 'e', 'f']);
+    expect(gh.issue[0]!.body.endsWith('\n\ncc @amy @bo @c @d @e')).toBe(true);
   });
 });

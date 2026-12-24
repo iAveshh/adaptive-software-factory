@@ -32,7 +32,7 @@ describe('ZFORGE_JOB_NAMES', () => {
     const jobs = Object.keys((parse(doc) as { jobs: Record<string, unknown> }).jobs);
     expect(jobs.length).toBeGreaterThanOrEqual(5);
     for (const j of jobs) expect(ZFORGE_JOB_NAMES, j).toContain(j);
-    for (const j of ['gate', 'run', 'deploy', 'restart', 'health']) expect(ZFORGE_JOB_NAMES).toContain(j);
+    for (const j of ['gate', 'run', 'deploy-check', 'deploy', 'restart', 'health']) expect(ZFORGE_JOB_NAMES).toContain(j);
   });
 });
 

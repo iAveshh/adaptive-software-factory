@@ -27,7 +27,7 @@ import {
 import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, required, requireInitialised, tierFlag, UsageError } from './context.js';
 import { ghClient } from './stage.js';
 import type { ReviewClient } from '../github/client.js';
-import { nextReadTo, PostedLog, postDecideNotes, postPaused, postReview, readDecide, readDecisionAnswers } from '../review/post.js';
+import { nextReadTo, PostedLog, postDecideNotes, postPaused, postReview, postWaiting, readDecide, readDecisionAnswers } from '../review/post.js';
 import { dismissReply, readDismissals } from '../review/dismiss.js';
 import { TRUSTED_FINDING_IDS } from '../review/prompt-facts.js';
 import { dispatchArgs, shouldRestart, type JobOutcome } from '../review/restart.js';
@@ -578,6 +578,24 @@ export async function reviewPaused(argv: string[], gh?: ReviewClient): Promise<n
   if (rec === null) throw new Blocked(`no ${REVIEW_RECORD}: nothing to report`, [`no ${REVIEW_RECORD}: nothing to report`]);
   const done = await postPaused(gh ?? ghClient(v), pr, rec, replies(folder), code, postedLog(folder), mention);
   process.stdout.write(done ? 'paused comment posted\n' : 'paused comment already posted for this code\n');
+  return 0;
+}
+
+/**
+ * `zforge review waiting --change id --pr n [--local]`: at await-decision, posts a comment with the unanswered
+ * questions and how to answer, when one of them is in no earlier comment. `gh` is for tests.
+ */
+export async function reviewWaiting(argv: string[], gh?: ReviewClient): Promise<number> {
+  const v = parse(argv, { ...COMMON_OPTS, pr: { type: 'string' }, repo: { type: 'string' }, mention: { type: 'string' }, local: { type: 'boolean' } });
+  const folder = folderFor(v);
+  const pr = parsePr(required(v, 'pr'));
+  // --mention: the requester's logins (space-separated), mentioned after zforge's text.
+  const mention = typeof v['mention'] === 'string' ? v['mention'].split(' ').filter(Boolean) : [];
+  requireInitialised(folder);
+  const rec = latestRecord(folder);
+  if (rec === null) throw new Blocked(`no ${REVIEW_RECORD}: nothing to report`, [`no ${REVIEW_RECORD}: nothing to report`]);
+  const done = await postWaiting(gh ?? ghClient(v), pr, rec, decisions(folder), postedLog(folder), mention, v['local'] === true);
+  process.stdout.write(done ? 'waiting comment posted\n' : 'waiting comment not needed\n');
   return 0;
 }
 

@@ -31,8 +31,8 @@ zforge's own estimate is about 162 USD at API prices for 52 changes, with a midd
 | T5 | A changed workflow file on the default branch stops each open change until its branch is updated | about 19 stopped runs |
 | T6 | `/zforge revise` is refused once the plan is approved, also when main has made the spec wrong | PR 78 |
 | T7 | Open questions of an approved spec are asked again as decisions | the same privacy question on many changes |
-| T8 | A decision asked on a line of code is easy to miss: the run is green and no comment says that it waits | |
-| T9 | An extra `/zforge` after `/decide` asks for a second deploy of the same code | |
+| T8 | A decision asked on a line of code is easy to miss: the run is green and no comment says that it waits. Repaired, and seen on real GitHub on 2026-12-24: one comment "zforge waits for N answers" ([PR 13](https://github.com/iAveshh/zforge-trial-orders/pull/13), [PR 14](https://github.com/iAveshh/zforge-trial-orders/pull/14), [PR 17](https://github.com/iAveshh/zforge-trial-orders/pull/17)) | |
+| T9 | An extra `/zforge` after `/decide` asks for a second deploy of the same code. Repaired, and seen on real GitHub on 2026-12-24: no second request ([run 51588420771](https://github.com/iAveshh/zforge-trial-orders/actions/runs/51588420771), [run 51589408809](https://github.com/iAveshh/zforge-trial-orders/actions/runs/51589408809)) | |
 | T10 | A duplicate ticket is not noticed | tickets 30 and 31 |
 | T11 | Pushes by zforge leave hundreds of red runs without a job on the Actions page | |
 | T12 | The project's type check is not run unless it is part of `testCommand` or `buildCommand` | |

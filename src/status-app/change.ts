@@ -452,6 +452,10 @@ export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSum
   const personRuns = (runs.data.workflow_runs ?? []).filter(humanRun);
   const run = personRuns[0];
   const newestCommit = commits.length > 0 ? commits[commits.length - 1].at : null;
+  // The run that waits for an approval: the newest, or, while the change is at deploy, an earlier one (a newer run asks
+  // for no second deploy of the same code, so it succeeds and the earlier request stays open).
+  const held = run?.status === 'waiting' ? run
+    : stage === 'deploy' && run?.status === 'completed' && run.conclusion === 'success' ? runs.data.workflow_runs?.find((r) => r.status === 'waiting') : undefined;
   const closed = pr.state === 'closed' || pr.merged_at !== null;
   // Nothing is left to stop once the facts say done.
   const stop = closed || stage === 'done' ? null : stopOf(comments, personRuns, newestCommit, now, WAITING_STAGES.has(stage));
@@ -460,10 +464,10 @@ export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSum
     status = 'done';
   } else if (run && (run.status === 'in_progress' || run.status === 'queued')) {
     status = 'agent';
-  } else if (run && run.status === 'waiting' && (await c.getAll<unknown>(`${base}/actions/runs/${run.id}/pending_deployments`).catch(refused([]))).length > 0) {
+  } else if (held && (await c.getAll<unknown>(`${base}/actions/runs/${held.id}/pending_deployments`).catch(refused([]))).length > 0) {
     stage = 'pending-deployment';
     status = 'waiting';
-    waitingSince = run.updated_at;
+    waitingSince = held.updated_at;
   } else if (stop !== null) {
     ({ status, limit } = stop);
   } else if (run && run.status === 'completed' && run.conclusion === 'failure' && (newestCommit === null || Date.parse(run.updated_at) > Date.parse(newestCommit))) {

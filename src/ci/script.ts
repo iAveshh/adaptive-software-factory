@@ -660,14 +660,29 @@ ${CLI} review restart --change "$CHANGE" --stage "$AI_STAGE" --outcome "$JOB_OUT
 `;
 
 /**
+ * Step `check` of the deploy-check job (deploy.approval: environment): `ask=no` when the trusted CLI finds a deploy of
+ * the same change and code already open in an earlier run; else, and on any failure, `ask=yes`. env: GH_TOKEN,
+ * DEFAULT_BRANCH, CHANGE, CODE (the run job's verified CODE SIG).
+ */
+export const DEPLOY_CHECK_SCRIPT = `set -euo pipefail
+${TRUSTED_TOOLS}export GH_CONFIG_DIR="$(mktemp -d "$RUNNER_TEMP/gh.XXXXXX")"
+OUT="$(${CLI} deploy-waiting --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --change "$CHANGE" --code "$CODE" --default-branch "$DEFAULT_BRANCH")" || OUT=""
+printf '%s\\n' "$OUT" | grep '^::' || true
+ASK=yes
+# A failed call leaves OUT empty, so the deploy is asked for.
+if printf '%s\\n' "$OUT" | grep -qx 'ask=no'; then ASK=no; fi
+echo "ask=$ASK" >> "$GITHUB_OUTPUT"
+`;
+
+/**
  * Step `report` of the two jira-report jobs (jira.tickets on): the trusted CLI reconciles the Jira ticket's notices from
  * GitHub state and enumerated job facts only. env: GH_TOKEN, JIRA_API_TOKEN (and JIRA_EMAIL without jira.email), CHANGE (the gate's), JOB (run|deploy),
- * JOB_OUTCOME, RUN_STAGE, JIRA_STOP. It never fails the workflow: a problem is a warning, and the next report tries again.
+ * JOB_OUTCOME, RUN_STAGE, JIRA_STOP, DEPLOY_ASK (after run, with a deploy-check job). It never fails the workflow: a problem is a warning, and the next report tries again.
  */
 export const JIRA_REPORT_SCRIPT = `set -euo pipefail
 ${TRUSTED_TOOLS}export GH_REPO="$GITHUB_REPOSITORY"
 export GH_CONFIG_DIR="$(mktemp -d "$RUNNER_TEMP/gh.XXXXXX")"
-${CLI} jira report --change "$CHANGE" --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" --job "$JOB" --outcome "$JOB_OUTCOME" --stage "$RUN_STAGE" --jira-stop "$JIRA_STOP" --config "$RUNNER_TEMP/zforge.yaml" || echo "::warning::the Jira report could not be made"
+${CLI} jira report --change "$CHANGE" --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" --job "$JOB" --outcome "$JOB_OUTCOME" --stage "$RUN_STAGE" --jira-stop "$JIRA_STOP" --deploy-ask "\${DEPLOY_ASK:-}" --config "$RUNNER_TEMP/zforge.yaml" || echo "::warning::the Jira report could not be made"
 `;
 
 /** Step of the health job (jira.tickets on): the Jira token still works (env: JIRA_API_TOKEN, and JIRA_EMAIL without jira.email). */
@@ -3253,7 +3268,7 @@ fi
  * decision answers and the /dismiss commands on the pull request, persists them when new, and posts when a dismissal
  * changed the review record. ai_post: `review post` of the latest round on the
  * remote tip, for the tip's CODE SIG. ai_wait (await-decision, await-ai-review-help): posts (which reads decision
- * answers), posts the paused comment once per CODE SIG, and when new answers were recorded persists them and computes
+ * answers), posts the paused comment once per CODE SIG (or the waiting comment when a question has none yet), and when new answers were recorded persists them and computes
  * the stage again (AI_AGAIN). ai_round_open: when the loop ran out of iterations or time while the review round is open (the next stage
  * is ai-review or ai-fix, or the verify of a fix), sets the job outputs the restart job reads.
  */
@@ -3326,6 +3341,13 @@ ai_wait() {
   if [ "$STAGE" = await-ai-review-help ]; then
     posts="$(ai_post_sig)"
     tcli review paused --change "$ID" --pr "$PR" --repo "$GITHUB_REPOSITORY" --code "$TIP_CODE" \${REQUESTERS:+--mention "$REQUESTERS"} --config "$ZFORGE_CONFIG" || rc=$?
+    ai_persist_posts "$posts" || return 1
+    [ "$rc" -eq 0 ] || return 1
+  fi
+  # The change waits for decisions and no new answer was read: a comment when an open question is in none yet.
+  if [ "$STAGE" = await-decision ] && [ "$before" = "$(cat -- "$EV/ai-review-decisions.json" 2> /dev/null || true)" ]; then
+    posts="$(ai_post_sig)"
+    tcli review waiting --change "$ID" --pr "$PR" --repo "$GITHUB_REPOSITORY" \${REQUESTERS:+--mention "$REQUESTERS"} \${LOCAL_MODE:+--local} --config "$ZFORGE_CONFIG" || rc=$?
     ai_persist_posts "$posts" || return 1
     [ "$rc" -eq 0 ] || return 1
   fi
