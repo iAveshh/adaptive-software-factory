@@ -26,6 +26,8 @@ export interface RunEnd {
   base: string;
   restarted: boolean;
   command: number | null;
+  /** The run stopped at a usage limit of the account. Comes from the agent's result: it only makes zforge quieter and pauses the line. */
+  limited: boolean;
 }
 
 export interface LineClient {
@@ -263,13 +265,19 @@ async function attempt(d: LineDeps, o: { run: RunEnd | null; defaultBranch: stri
   }
 
   // 2. The end of a turn. A restarted AI review goes on with the same turn.
+  /** The turn stopped at a usage limit: every other turn would stop there too, so this step gives none. */
+  let paused = false;
   if (run !== null && turnRun && !run.restarted) {
     const token = run.token;
     s.turn = null;
     const done = run.outcome === 'success' && run.stage === 'done';
     // A run that did not take the default branch in would get the next turn for ever.
     const took = done && (await contains(d.git, run.tip, run.base));
-    if (!took && has(run.change)) {
+    if (!done && run.limited) {
+      // Not the change's fault: it stays queued, and its own comment already says what happened.
+      paused = true;
+      log(`${run.change}: its run stopped at a usage limit; it keeps its place and no turn is given now`);
+    } else if (!took && has(run.change)) {
       s.entries[run.change]!.state = 'held';
       log(`${run.change}: gave up its turn`);
       await tell(run.change, gaveUpComment({ token, changeId: run.change, outcome: run.outcome, stage: run.stage, defaultBranch: o.defaultBranch }));
@@ -413,7 +421,7 @@ async function attempt(d: LineDeps, o: { run: RunEnd | null; defaultBranch: stri
 
   // 4. The next turn.
   const skipped = new Set<string>();
-  while (s.turn === null) {
+  while (s.turn === null && !paused) {
     const change = nextInLine({ turn: null, entries: Object.fromEntries(Object.entries(s.entries).filter(([c]) => !skipped.has(c))) });
     if (change === null) break;
     skipped.add(change);

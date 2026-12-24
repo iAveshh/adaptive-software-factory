@@ -329,6 +329,64 @@ describe('the merge line in the workflow', { timeout: 900_000 }, () => {
     expect(t.line).toContain('issue-2: gave up its turn');
   });
 
+  const limitComments = (p: Pipe, n: number): string[] => bodies(p, n, '<!-- zforge:usage-limit ');
+
+  it('a turn stopped at the usage limit pauses the line: one comment, the place kept, nothing else started', () => {
+    const p = pipeline('line-limit');
+    finish(p, 1, 'one.js');
+    finish(p, 2, 'two.js');
+    finish(p, 3, 'three.js');
+    ok(command(p, 1, '/zforge merge').run);
+    command(p, 2, '/zforge merge');
+    command(p, 3, '/zforge merge');
+    const t = turn(p, { AGENT_LIMIT_AT: 'verify' });
+    expect(t.run.rc).not.toBe(0);
+    expect(p.runOut['line_limited']).toBe('yes');
+    expect(limitComments(p, 2)).toHaveLength(1);
+    expect(bodies(p, 2, 'zforge:line-held')).toEqual([]);
+    expect(t.line).toContain('issue-2: its run stopped at a usage limit');
+    expect(dispatched(p)).toHaveLength(1);
+    expect(lineState(p)).toEqual({ turn: null, entries: { 'issue-2': { request: expect.any(Number), state: 'queued' }, 'issue-3': { request: expect.any(Number), state: 'queued' } } });
+    const again = command(p, 2, '/zforge');
+    ok(again.run);
+    expect(p.runOut['line_limited']).toBe('no');
+    expect(again.line, again.run.out.slice(-3000)).toContain('issue-2: merged');
+    expect(onMain(p, 'src/two.js')).toBe(true);
+    expect(again.line).toContain('issue-3: it is its turn');
+  });
+
+  it('a resolve run stopped at the usage limit: the branch is put back and only the limit is said', () => {
+    const p = conflicting('line-limit-resolve');
+    const code = git(p, `rev-parse ${branchOf(2)}:src/page.js`);
+    const t = turn(p, { AGENT_LIMIT_AT: 'resolve' });
+    expect(t.run.rc).not.toBe(0);
+    expect(git(p, `rev-parse ${branchOf(2)}:src/page.js`)).toBe(code);
+    expect(git(p, `log --format=%s main..${branchOf(2)}`)).not.toContain('merge with conflicts');
+    expect(limitComments(p, 2), t.run.out.slice(-3000)).toHaveLength(1);
+    expect(bodies(p, 2, 'zforge:resolve-help')).toEqual([]);
+    expect(bodies(p, 2, 'zforge:line-held')).toEqual([]);
+    expect(t.run.out).toContain('not posted, the run stopped at a usage limit');
+    expect(lineState(p)).toEqual({ turn: null, entries: { 'issue-2': { request: expect.any(Number), state: 'queued' } } });
+  });
+
+  it('a resolve run stopped at the limit after a person pushed: they are told the branch was not put back', () => {
+    const p = conflicting('line-limit-person');
+    const t = turn(p, { AGENT_LIMIT_AT: 'resolve', AGENT_LIMIT_LATE: '1', AGENT_PERSON: 'after' });
+    expect(git(p, `show ${branchOf(2)}:person.txt`)).toBe('mine');
+    expect(bodies(p, 2, 'was not put back'), t.run.out.slice(-3000)).toHaveLength(1);
+    expect(limitComments(p, 2)).toHaveLength(1);
+  });
+
+  it('a complete solution of a run that stopped at the limit is still taken off the branch', () => {
+    const p = conflicting('line-limit-late');
+    const code = git(p, `rev-parse ${branchOf(2)}:src/page.js`);
+    const t = turn(p, { AGENT_LIMIT_AT: 'resolve', AGENT_LIMIT_LATE: '1' });
+    expect(t.run.rc).not.toBe(0);
+    expect(git(p, `rev-parse ${branchOf(2)}:src/page.js`)).toBe(code);
+    expect(bodies(p, 2, 'zforge:resolve-help')).toEqual([]);
+    expect(onMain(p, 'src/page.js') && git(p, 'show main:src/page.js')).toBe('// one');
+  });
+
   it('a binary conflict runs no builder', () => {
     const p = conflicting('line-binary', ['a\\0one', 'a\\0two']);
     const agents = agentRuns(p);

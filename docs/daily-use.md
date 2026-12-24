@@ -71,6 +71,8 @@ When several changes are finished, they can each pass alone and still break toge
 4. All green, and the default branch has not moved: zforge merges the pull request. The next change gets its turn.
 5. If zforge needs you, one comment says what for. The change gives up its turn, so the others go on. When it is finished again it goes back to its old place.
 
+A turn that stops at the Claude usage limit is different: the change keeps its place and the line waits. After the limit resets, comment `/zforge` on it. Any later step of the line also gives turns again.
+
 The command counts only from a person with write access, on an unedited comment. It does not cover code that a person pushes later, and a later `/zforge fix` or `/zforge revise` takes the change out. If the builder changed more than the conflicting files and the change's own records, zforge does not merge: it lists those files and asks you to look and comment `/zforge merge` again.
 
 A change built on a member's computer that is behind at its turn is not merged: comment `/zforge update`, run `zforge run <id>`, then comment `/zforge merge` again.

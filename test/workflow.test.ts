@@ -3129,7 +3129,7 @@ describe('the merge line in the workflow', () => {
   // The pins above turn the line off; this one is the default render, line on. Moved only after reading the diff.
   it('on: the default render is pinned', () => {
     const text = renderWorkflow(zforgeConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } }), adapter);
-    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('3427d3fc2c6374cfbba502a27795d9b801db9dd965ddbc9db8b88d74111a91fb');
+    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('37ff2b018e0d68583e0a7c2600c7dfa783db9ab8ccaf82da25005b32228643ff');
   });
 
   it('on: every script parses, and the widest render stays under 460,000 bytes', () => {

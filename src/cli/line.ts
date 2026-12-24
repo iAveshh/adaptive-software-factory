@@ -1,7 +1,7 @@
 /**
  * `zforge line ...` (trusted, workflow only; docs/superpowers/specs/2026-12-24-merge-line-design.md):
  * - `step --repo R --default-branch B --git-dir <dir> [--protected-file <file>] [--config C] [--change <id> --token <t>
- *   --outcome <success|failure|cancelled> --stage <stage> --tip <sha> --base <sha> --restarted yes|no --command <comment id>]`:
+ *   --outcome <success|failure|cancelled> --stage <stage> --tip <sha> --base <sha> --restarted yes|no --command <comment id> --limited yes|no]`:
  *   one step of the merge line after a run (without --change: after a closed pull request, or the weekly sweep). Prints
  *   what it did.
  * - `wanted --repo R --pr n --change <id> [--token <t>] --git-dir <dir> [--config C]`: prints `turn <request id>` (this run
@@ -66,7 +66,7 @@ export async function lineStepCmd(argv: string[], exec: CommandRunner = spawnRun
   const v = parse(argv, {
     repo: { type: 'string' }, 'default-branch': { type: 'string' }, 'git-dir': { type: 'string' }, 'protected-file': { type: 'string' },
     change: { type: 'string' }, token: { type: 'string' }, outcome: { type: 'string' }, stage: { type: 'string' }, tip: { type: 'string' },
-    base: { type: 'string' }, restarted: { type: 'string' }, command: { type: 'string' },
+    base: { type: 'string' }, restarted: { type: 'string' }, command: { type: 'string' }, limited: { type: 'string' },
   });
   const repo = required(v, 'repo');
   const gh = client(exec, repo);
@@ -78,7 +78,8 @@ export async function lineStepCmd(argv: string[], exec: CommandRunner = spawnRun
     if (outcome !== 'success' && outcome !== 'failure' && outcome !== 'cancelled') throw new UsageError('--outcome must be success, failure or cancelled');
     run = {
       change: changeId(v), token: token(v), outcome, stage: matching(v, 'stage', /^[a-z-]{0,40}$/, 'a stage'), tip: sha(v, 'tip'), base: sha(v, 'base'),
-      restarted: yes(v, 'restarted'), command: Number(matching(v, 'command', /^([1-9][0-9]{0,18})?$/, 'a comment id')) || null,
+      restarted: yes(v, 'restarted'), // Anything but yes is no.
+      limited: v['limited'] === 'yes', command: Number(matching(v, 'command', /^([1-9][0-9]{0,18})?$/, 'a comment id')) || null,
     };
   }
   if (!config(v).mergeLine.enabled) {

@@ -9,9 +9,10 @@
  *   answers are posted here (each once: marker); the shell only pushes.
  *   With --turn, text conflicts the builder may solve print `resolve <commit> turn <behind>` instead: the merge with its
  *   markers, in the fresh repository; --conflicts-out gets the builder's conflicts.md.
- * - `resolve-check --git-dir <dir> --marker <sha> --tip <sha> --base <sha> --result <sha> --failed yes|no|unread
+ * - `resolve-check --git-dir <dir> --marker <sha> --tip <sha> --base <sha> --result <sha> --failed yes|no|limit|unread
  *   --change <id> --default-branch <b> --repo R --pr n`: `ok`, or a comment and `back` (put the branch back to --tip) or
- *   `keep`. `unread`: what was pushed could not be read, so `keep`.
+ *   `keep`. `unread`: what was pushed could not be read, so `keep`. `limit`: the run stopped at a usage limit; as `yes`,
+ *   but with `back` no comment is posted (the limit has its own), only a line on stderr.
  * - `resolve-left --git-dir <dir> --tip <sha> --base <sha> --change <id> --default-branch <b> --repo R --pr n`: a merge
  *   with conflicts that a dead run left on the branch: `none`, or a comment and `keep` (the branch is never moved).
  * - `merged-note --git-dir <dir> --tip <sha> --base <sha> --change <id>`: the sentence about changes merged in, or nothing.
@@ -203,6 +204,7 @@ export async function updateResolveCheck(argv: string[]): Promise<number> {
   try {
     facts = await measure(git, tip, base, []);
     why = failed === 'unread' ? 'the branch could not be read after the builder ran'
+      : failed === 'limit' ? 'the builder run stopped at a usage limit'
       : failed === 'yes' ? 'the builder run failed' : await resolveProblem(git, { marker, tip, base, result, files: facts.conflicts, changeId: id });
   } catch (e) {
     warn(`what the builder pushed could not be checked: ${(e as Error).message}`);
@@ -214,6 +216,12 @@ export async function updateResolveCheck(argv: string[]): Promise<number> {
   }
   const back = failed !== 'unread' && (result === tip || (await onlyBotSince(gh, `zforge/${id}`, result, async (p) => p.before === tip)));
   const kept = back ? '' : failed === 'unread' ? ` The branch was not put back: look at zforge/${id}.` : ` The branch was not put back, because somebody else pushed meanwhile or GitHub did not show who pushed: look at zforge/${id}.`;
+  // A branch that is as it was needs nobody: the limit's comment says what to do. One that is not is always said.
+  if (failed === 'limit' && back) {
+    process.stderr.write(`zforge: not posted, the run stopped at a usage limit: ${why}.\n`);
+    process.stdout.write('back\n');
+    return 0;
+  }
   await once(gh, pr, facts !== null
     ? conflictComment({ changeId: id, defaultBranch, tip, base, facts, why: `${why}.${kept}` })
     // Git could not even measure the merge, so there are no files to name.

@@ -164,7 +164,7 @@ function onChange(id: string, files: Record<string, string>, actor = BOT): strin
   return c;
 }
 /** A run of the change that ended at `done`, successfully. */
-const ended = (id: string, o: Partial<RunEnd> = {}): RunEnd => ({ change: id, token: '', outcome: 'success', stage: 'done', tip: tipOf(`zforge/${id}`), base: tipOf('main'), restarted: false, command: null, ...o });
+const ended = (id: string, o: Partial<RunEnd> = {}): RunEnd => ({ change: id, token: '', outcome: 'success', stage: 'done', tip: tipOf(`zforge/${id}`), base: tipOf('main'), restarted: false, command: null, limited: false, ...o });
 function step(r: RunEnd | null): Promise<string[]> {
   return lineStep(
     { gh: hub, git: bareGit(fresh), store, dispatch: async (c, t) => (dispatched.push([c, t]), dispatchWorks), token: () => String(++tokens).padStart(32, '0'), now: () => new Date(clock), sleep: async (ms) => void slept.push(ms) },
@@ -284,6 +284,44 @@ describe('lineStep', () => {
     await step(ended('issue-1'));
     expect(store.state.entries['issue-1']).toEqual({ request: a, state: 'queued' });
     expect(dispatched.at(-1)![0]).toBe('issue-1');
+  });
+
+  it.each([['failure', 'done'], ['cancelled', 'done'], ['success', 'await-conflict-help']] as const)('a turn stopped at a usage limit (%s at %s) keeps its place, says nothing and pauses the line', async (outcome, stage) => {
+    const a = turn();
+    change('issue-2', 2, { 'b.txt': 'b\n' });
+    const b = ask(2);
+    store.state.entries['issue-2'] = { request: b, state: 'queued' };
+    onMain({ 'm.txt': 'm\n' });
+    const log = await step(ended('issue-1', { token: TOKEN1, outcome, stage, limited: true }));
+    expect(store.state).toEqual({ turn: null, entries: { 'issue-1': { request: a, state: 'queued' }, 'issue-2': { request: b, state: 'queued' } } });
+    expect(dispatched).toEqual([]);
+    expect(hub.told(1)).toEqual([]);
+    expect(hub.told(2)).toEqual([]);
+    expect(log).toContain('issue-1: its run stopped at a usage limit; it keeps its place and no turn is given now');
+    // Any later step gives turns again: to the oldest.
+    await step(null);
+    expect(dispatched.map((d) => d[0])).toEqual(['issue-1']);
+  });
+
+  it('a limit of a run that does not have the turn changes nothing', async () => {
+    turn();
+    change('issue-2', 2, { 'b.txt': 'b\n' });
+    store.state.entries['issue-2'] = { request: ask(2), state: 'queued' };
+    const before = structuredClone(store.state);
+    await step(ended('issue-2', { outcome: 'failure', limited: true }));
+    expect(store.state).toEqual(before);
+    // With no turn taken, such a run does not hold one back either.
+    store.state.turn = null;
+    await step(ended('issue-2', { outcome: 'failure', limited: true }));
+    expect(dispatched.map((d) => d[0])).toEqual(['issue-1']);
+  });
+
+  it.each(['restarted', 'finished'] as const)('a limited turn run that was %s is taken as without the limit', async (what) => {
+    turn();
+    onChange('issue-1', { 'zforge-evidence/issue-1/x.md': 'x\n' });
+    await step(ended('issue-1', { token: TOKEN1, limited: true, ...(what === 'restarted' ? { stage: 'ai-review', restarted: true } : {}) }));
+    if (what === 'finished') expect(hub.merges).toHaveLength(1);
+    else expect(store.state.turn).toMatchObject({ change: 'issue-1', token: TOKEN1 });
   });
 
   it('the default branch moved: not merged, still queued, and it gets the next turn', async () => {
@@ -868,6 +906,16 @@ describe('zforge line', () => {
     ask(1, '/zforge merge off');
     expect(await wanted(TOKEN1)).toBe('no off');
     expect(await wanted(TOKEN1, '\nmergeLine:\n  enabled: false\n')).toBe('no disabled');
+  });
+
+  it.each([['yes', true], ['no', false], ['', false], ['maybe', false]])('step: --limited %j reaches the step', async (value, limited) => {
+    turn();
+    store.state.entries = { 'issue-1': { request: 100, state: 'queued' } };
+    await gitLineStore(bareGit(fresh, { name: 'zforge-bot', email: 'f@x' }), () => {}).save(store.state, null);
+    const out: string[] = [];
+    const argv = ['--repo', 'o/r', '--default-branch', 'main', '--git-dir', fresh, '--config', cfg(), '--change', 'issue-1', '--token', TOKEN1, '--outcome', 'failure', '--limited', value];
+    expect(await lineStepCmd(argv, async (_c, args) => ({ stdout: args[1]!.includes('/permission') ? '{"permission":"write"}' : '', exitCode: args[1]!.includes('/permission') ? 0 : 1 }), (s) => out.push(s), async () => {})).toBe(0);
+    expect(out.join('').includes('usage limit')).toBe(limited);
   });
 
   it('step: does nothing with the line off, and refuses bad arguments', async () => {

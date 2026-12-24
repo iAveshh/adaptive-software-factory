@@ -2713,7 +2713,11 @@ ${net ? '  net_agent_report "$stage"\n' : ''}${rv === null ? '' : '  if [ "$stag
     node -e '${reportSay(600)}${REPORT_ERROR}' "$result" 2> /dev/null || echo "agent: no readable output"
   fi
 ${line ? `  # What the builder pushed for the conflicts is checked before anything is recorded on top of it.
-  if [ "$stage" = resolve ] && [ "$viol" -eq 0 ]; then resolve_check "$bad" || viol=1; fi
+  # A usage limit is looked for first: resolve_check posts no comment of its own for such a run.
+  if [ "$stage" = resolve ] && [ "$viol" -eq 0 ]; then
+    if [ "$bad" -ne 0 ]; then LIMIT_TEXT="$(limit_comment)" || LIMIT_TEXT=""; fi
+    resolve_check "$bad" || viol=1; [ $viol = 0 ]||LIMIT_TEXT=
+  fi
 ` : ''}  # A CI fix round and a person's /zforge fix both run as ai-fix: cost.json lists them under their own names.
   local agent=""
   if [ "$stage" = ai-fix ] && [ -n "\${CI_FIX_RUN:-}" ]; then agent=ci-fix; elif [ "$stage" = ai-fix ] && [ -n "\${HUMAN_FIX:-}" ]; then agent=human-fix; fi
@@ -4051,6 +4055,7 @@ resolve_marker() { fgit -c uploadpack.allowAnySHA1InWant=true fetch -q --no-tags
 resolve_check() {
   local verdict failed=no result
   [ "$1" -eq 0 ] || failed=yes
+  [ -z "$LIMIT_TEXT" ] || failed=limit
   if ! { fetch_tip && base_full && resolve_marker; }; then
     RESOLVE_FAILED=1
     fresh_repo
@@ -4105,6 +4110,8 @@ line_out() {
     echo "line_stage=\${STAGE:-}"
     echo "line_tip=\${TIP_SHA:-}"
     echo "line_base=$BASE_SHA"
+    # A run stopped at a usage limit (LIMIT_TEXT; unset when no agent ran): the line then pauses.
+    [ -n "\${LIMIT_TEXT:-}" ] && echo line_limited=yes || echo line_limited=no
   } >> "$GITHUB_OUTPUT"
 }
 `;
@@ -4138,7 +4145,7 @@ const LINE_LOCAL_TURN = `  if [ -n "$TURN_ON" ] && [ -n "$LOCAL_MODE" ] && ! { b
 /**
  * Step `line` of the job `line`: one step of the merge line (`zforge line step`) from the default branch's CLI. A run of
  * a change is passed on only when it was a turn or gave a line output; a closed pull request and the weekly sweep are not.
- * env: GH_TOKEN, DEFAULT_BRANCH, CHANGE, TURN, JOB_OUTCOME, RUN_LINE, RUN_STAGE, RUN_TIP, RUN_BASE, RESTARTED, COMMENT_ID.
+ * env: GH_TOKEN, DEFAULT_BRANCH, CHANGE, TURN, JOB_OUTCOME, RUN_LINE, RUN_STAGE, RUN_TIP, RUN_BASE, RUN_LIMITED, RESTARTED, COMMENT_ID.
  */
 export const LINE_SCRIPT = `set -euo pipefail
 ${TRUSTED_TOOLS}args=(--repo "$GITHUB_REPOSITORY" --default-branch "$DEFAULT_BRANCH" --git-dir "$(mktemp -d "$RUNNER_TEMP/line.XXXXXX")" --config "$RUNNER_TEMP/zforge.yaml")
@@ -4147,7 +4154,7 @@ if [ -n "$CHANGE" ] && [ -n "$TURN$RUN_LINE" ]; then
   case "$JOB_OUTCOME" in success | failure | cancelled) ;; *) JOB_OUTCOME=failure ;; esac
   COMMAND=""
   if [ "$RUN_LINE" = command ] && [[ "\${COMMENT_ID:-}" =~ ^[1-9][0-9]{0,18}$ ]]; then COMMAND="$COMMENT_ID"; fi
-  args+=(--change "$CHANGE" --token "$TURN" --outcome "$JOB_OUTCOME" --stage "$RUN_STAGE" --tip "$RUN_TIP" --base "$RUN_BASE" --restarted "\${RESTARTED:-no}" --command "$COMMAND")
+  args+=(--change "$CHANGE" --token "$TURN" --outcome "$JOB_OUTCOME" --stage "$RUN_STAGE" --tip "$RUN_TIP" --base "$RUN_BASE" --restarted "\${RESTARTED:-no}" --command "$COMMAND" --limited "\${RUN_LIMITED:-}")
 fi
 ${CLI} line step "\${args[@]}"
 `;

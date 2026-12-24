@@ -112,6 +112,8 @@ a change is checked out or run. Permissions `contents`, `pull-requests`, `issues
 2. **End of a turn.** Only the run that carries the turn's `token` ends the turn, so a `/dismiss` or `/decide` run in between never does.
    If the restart job started the next run of an AI review, the turn goes on (that run gets the same `turn` input). Not ended at `done`,
    or failed or cancelled: the entry is `held`, the turn is free, one comment says that the others go on.
+   A turn that stopped at a usage limit (run output `line_limited`) is not held: the entry stays `queued`, nothing is said beyond the
+   limit's own comment, and this step gives no next turn. A later step gives turns again.
    `held` ends when a later run of the change reaches `done`, or with a new `/zforge merge`.
 3. **Merge** this run's change when it ended at `done`, the request counts, nobody else has the turn, the reported tip contains the default
    branch's present tip, the pull request's head is that tip, and `turnScope` holds. `PUT pulls/<n>/merge` with `sha`. Method: the first

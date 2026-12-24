@@ -578,6 +578,7 @@ function lineJob(config: ZforgeConfig, restart: boolean): Record<string, unknown
           CHANGE: '${{ needs.gate.outputs.change || github.event.inputs.change }}', TURN: TURN_INPUT, JOB_OUTCOME: '${{ needs.run.result }}',
           RUN_LINE: '${{ needs.run.outputs.line }}', RUN_STAGE: '${{ needs.run.outputs.line_stage }}', RUN_TIP: '${{ needs.run.outputs.line_tip }}',
           RUN_BASE: '${{ needs.run.outputs.line_base }}', RESTARTED: restart ? '${{ needs.restart.outputs.restarted }}' : '',
+          RUN_LIMITED: '${{ needs.run.outputs.line_limited }}',
           COMMENT_ID: '${{ github.event.comment.id }}',
         },
         run: LINE_SCRIPT,
@@ -716,6 +717,7 @@ function renderDoc(config: ZforgeConfig, adapter: HarnessAdapter, ship: (script:
           ...(config.mergeLine.enabled ? {
             line: '${{ steps.harness.outputs.line }}', line_stage: '${{ steps.harness.outputs.line_stage }}',
             line_tip: '${{ steps.harness.outputs.line_tip }}', line_base: '${{ steps.harness.outputs.line_base }}',
+            line_limited: '${{ steps.harness.outputs.line_limited }}',
           } : {}),
           // jira.tickets: resolve refused a dispatch of a delivered ticket (the run-side jira-report says so on the ticket).
           ...(jiraTicketsKey(config) === undefined ? {} : { jira_stop: '${{ steps.resolve.outputs.jira_stop }}' }),
