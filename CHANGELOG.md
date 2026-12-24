@@ -12,6 +12,7 @@ Each release has a section here. Read "Needs your attention" before you update a
 - The status app follows a renamed repository. Before, started with the old name, it showed no changes and no error. It is in the app only: build it again from a clone.
 - A builder's run of Claude Code now stops after 120 steps instead of 60: the `verify` stage could need more than 60 with Haiku and failed for that. The AI reviewer and the second look keep 60. The cost cap of 10 US dollars per run stays.
 - Fixed: where the agent's account could not write the runner's state folder, the stop check told the agent about that (`EACCES`) instead of the missing checkpoint, and the agent gave up. It now says what is missing.
+- The `verify` skill no longer sends the agent to `/security-review`, which zforge's runs refuse: the agent reads the diff itself, and a refused command does not stop it. The pull request text carries no test counts or commit ids, and the AI reviewer raises no finding for one that is out of date.
 
 ### Needs your attention
 
