@@ -2,6 +2,14 @@
 
 Each release has a section here. Read "Needs your attention" before you update a project.
 
+## 2.0.1 (2026-12-24)
+
+- Fixed: with the network limit on (`network.mode` `report` or `enforce`), every deploy was refused with "the work tree differs from the verified commit".
+
+### Needs your attention
+
+- Run `zforge update`. A project with the network limit on cannot deploy before that.
+
 ## 2.0.0 (2026-12-24)
 
 The product is now called zenith-forge, and its command is `zforge`.
