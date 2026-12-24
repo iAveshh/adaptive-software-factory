@@ -146,18 +146,39 @@ describe('stopOf', () => {
   it('a /zforge with nothing to show for it stops being the agent after the longest run job', () => {
     expect(of([stop(4), command(9)], [], at(0), at(9 + 100))?.status).toBe('agent');
     expect(of([stop(4), command(9)], [], at(0), at(9 + 101))).toEqual({ status: 'limited', since: at(4), limit });
-    expect(of([stop(4), failed(5), command(9)], [], at(0), at(200))).toEqual({ status: 'limited', since: at(4), limit });
+    // Back to the stop before it, which may be a failure.
+    expect(of([stop(4), failed(5), command(9)], [], at(0), at(200))).toEqual({ status: 'failed', since: at(5), limit: null });
     // A failure stays a failure.
     expect(of([stop(4), command(9), failed(12)], [], at(0), at(500))?.status).toBe('failed');
   });
-  it('a gate or conflict comment by the workflow after the command ends the state', () => {
-    for (const mark of ['<!-- zforge:await-review -->', '<!-- zforge:await-deploy-approval -->', '<!-- zforge:await-ci abc running -->', '<!-- zforge:conflict-help a b -->']) {
-      expect(of([stop(4), command(5), said(`${mark}\ntext`)]), mark).toBeNull();
+  it('a gate or conflict comment by the workflow after the last stop ends the state', () => {
+    for (const mark of ['<!-- zforge:spec-ready 2026 -->', '<!-- zforge:plan-ready 2026 -->', '<!-- zforge:await-review -->', '<!-- zforge:await-deploy-approval -->', '<!-- zforge:await-ci abc running -->', '<!-- zforge:conflict-help a b -->']) {
+      const gate = said(`${mark}\ntext`);
+      expect(of([stop(4), command(5), gate]), mark).toBeNull();
+      expect(of([stop(4), gate]), mark).toBeNull();
+      expect(of([stop(4), gate, command(12)]), mark).toBeNull();
       expect(of([stop(4), command(5), said(`${mark}\ntext`, 9, 'mallory')])?.status, mark).toBe('agent');
-      // Without a command after the pause, it says nothing about the pause.
-      expect(of([stop(4), said(`${mark}\ntext`)])?.status, mark).toBe('limited');
-      expect(of([stop(4), command(5), said(`${mark}\ntext`), command(12)])?.status, mark).toBe('agent');
+      // A later stop is not moved on by an earlier gate.
+      expect(of([stop(4), gate, failed(12)])?.status, mark).toBe('failed');
     }
+  });
+  const commandFailed = (min: number) => said('<!-- zforge:command-failed 7 -->\nZforge: the run for the `/zforge fix` (comment 7) failed (see the workflow logs).', min);
+  it('the command of the run that paused is not a later failure', () => {
+    expect(of([command(3, { body: '/zforge fix x' }), stop(4), commandFailed(4 + 1 / 60)])).toEqual({ status: 'limited', since: at(4), limit });
+    expect(of([stop(4), commandFailed(6)])?.status).toBe('limited');
+    expect(of([stop(4), commandFailed(7)])).toEqual({ status: 'failed', since: at(7), limit: null });
+    // Also after a second pause the workflow could not mark.
+    expect(of([stop(4), said('Zforge paused at stage build: x', 20), commandFailed(21)])?.status).toBe('limited');
+    // Only that text: another ending a second later is a failure.
+    expect(of([stop(4), failed(4 + 1 / 60)])?.status).toBe('failed');
+  });
+  it('a resolved pause does not come back', () => {
+    expect(of([stop(4), command(5), command(60)], [], at(20), at(240))).toBeNull();
+  });
+  it('a run that dies without a word falls back to the stop before it', () => {
+    const comments = [stop(4), command(5), failed(8 + 1 / 60), command(20)];
+    expect(of(comments, [], at(8), at(30))).toEqual({ status: 'agent', since: at(20), limit: null });
+    expect(of(comments, [], at(8), at(20 + 101))).toEqual({ status: 'failed', since: at(8 + 1 / 60), limit: null });
   });
   it('only a command the workflow starts a run for counts', () => {
     for (const body of ['/zforge', '/zforge revise more', '/zforge fix', '/zforge update']) expect(of([stop(4), command(9, { body })])?.status, body).toBe('agent');

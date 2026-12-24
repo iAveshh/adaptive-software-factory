@@ -307,6 +307,49 @@ describe('readChange', () => {
     expect('limit' in v).toBe(false);
   });
 
+  describe('a pause that was resolved', () => {
+    /** The plan is drafted (newest commit 21:31:33); the listed run paused and left its comment at `paused`. */
+    const day = (hm: string) => `2026-12-14T${hm}:00Z`;
+    const bot = (body: string, hm: string) => ({ id: 1, body, created_at: day(hm), user: { login: 'github-actions[bot]' } });
+    const said = (hm: string, body = '/zforge') => ({ id: 2, body, created_at: day(hm), user: { login: 'ann' }, author_association: 'OWNER' });
+    const stop = limitComment({ limit: { name: 'weekly', resets: null }, licence: true, stage: 'draft-plan', pr: 16, runId: String(RUN16), runUrl: 'u' });
+    const listed = (paused: string) => runsWith({ conclusion: 'failure', run_started_at: day('21:25'), updated_at: day(paused) });
+    const read = async (paused: string, now: string, ...comments: object[]) => {
+      const pr = { ...open16, head: { ...pr16.head, sha: upTo('fbd993c').at(-1)!.sha } };
+      const over = { '/pulls/16/commits': upTo('fbd993c'), '/issues/16/events': eventsBefore(day('21:31')), [RUNS16]: listed(paused), '/issues/16/comments': [bot(stop, paused), ...comments] };
+      return readChange(fake(over), REPO, pr, await config(), Date.parse(now));
+    };
+    const normal = { stage: 'await-plan-approval', status: 'waiting', current: { kind: 'waiting' } };
+
+    it('by a commit does not come back with a later /zforge', async () => {
+      const v = await read('21:29', '2026-12-15T00:33:00Z', said('21:30'), said('21:33'));
+      expect(v).toMatchObject(normal);
+      expect('limit' in v).toBe(false);
+    });
+    it('by a merge conflict after /zforge is not paused again by the listed run', async () => {
+      const v = await read('21:34', day('21:40'), said('21:35'), bot('<!-- zforge:conflict-help a b -->\ntext', '21:36'));
+      expect(v).toMatchObject(normal);
+      expect('limit' in v).toBe(false);
+    });
+    it('by the plan-ready comment, without a commit', async () => {
+      const v = await read('21:34', day('21:40'), said('21:35'), bot('<!-- zforge:plan-ready x -->\ntext', '21:36'));
+      expect(v).toMatchObject(normal);
+      expect('limit' in v).toBe(false);
+    });
+    it('is still paused after the command-failed comment of the same run, with its reset time', async () => {
+      const failed = bot('<!-- zforge:command-failed 7 -->\nZforge: the run for the `/zforge fix` (comment 7) failed (see the workflow logs).', '21:34');
+      const v = await read('21:34', day('21:40'), said('21:33', '/zforge fix x'), { ...failed, created_at: '2026-12-14T21:34:01Z' });
+      expect(v).toMatchObject({ status: 'limited', limit: { name: 'weekly', resets: null }, current: { kind: 'limited', since: day('21:34') } });
+    });
+    it('gives way to a later failure, which a silent /zforge falls back to', async () => {
+      const comments = [said('21:30'), { ...bot('Zforge run failed at stage draft-plan (iteration 1). See u', '21:31'), created_at: '2026-12-14T21:31:34Z' }, said('21:40')];
+      expect(await read('21:29', day('21:50'), ...comments)).toMatchObject({ status: 'agent', current: { kind: 'agent-ci', since: day('21:40') } });
+      const v = await read('21:29', '2026-12-15T00:33:00Z', ...comments);
+      expect(v).toMatchObject({ status: 'failed', current: { kind: 'failed', since: '2026-12-14T21:31:34Z' } });
+      expect('limit' in v).toBe(false);
+    });
+  });
+
   it('a bot-triggered failed run newer than the last commit is ignored', async () => {
     // Recorded: the newest runs are github-actions[bot] runs that failed at 21:41:27, after every commit (T16).
     expect(runs16.workflow_runs[0]).toMatchObject({ conclusion: 'failure', triggering_actor: { login: 'github-actions[bot]' } });
