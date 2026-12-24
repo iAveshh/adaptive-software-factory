@@ -170,7 +170,7 @@ export function applyPoll(m: Model, p: PollResult, full: boolean): Model {
   // A change that newly belongs joins the list; the screen sorts it into place.
   for (const v of p.changed) if (belongs(screen, v) && !order.includes(v.pr)) order.push(v.pr);
   const anyView = [...views.values()][0];
-  const repo = m.repo ?? (anyView === undefined ? null : repoOf(anyView.url));
+  const repo = p.repo ?? m.repo ?? (anyView === undefined ? null : repoOf(anyView.url));
   const lines = new Map(Object.entries(p.lines ?? {}).map(([pr, line]) => [Number(pr), line]));
   // A changed change brings its whole text (none when it has no entry); a removed one takes its text away.
   const reviewText = new Map(full ? [] : m.reviewText);
