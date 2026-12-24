@@ -4,18 +4,26 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 ## Unreleased
 
-- A run that stops at the Claude usage limit now says so, with the reset time when Claude Code gives it, instead of `Zforge run failed`. The stop uses up no CI fix round and no `/zforge revise` or `fix`. Local runs and Jira say the same.
-- A `verify` run that fails records no verification, even when the tests pass. The next run verifies again.
-- New setting `approvals.reviewersOnly` (default `false`): when `true`, only a login listed in `reviewers` approves a spec or a plan, and another person's approval label gets a comment. The deploy label is not limited. Turning it on, or taking somebody off `reviewers`, also applies to open changes: a reviewer removes and adds both labels again.
-- Each pull request shows the tokens and dollars of each agent and in total; the deploy comment repeats the line and the table. The dollars are Claude Code's estimate at API prices, and licence use is not called a charge.
-- The status app shows the same for one change, and for each agent over the last 14 days.
-- CI fix rounds and fixes a person asked for have their own rows, apart from AI review fixes.
-- A run that fails, times out or is stopped is now listed, and a total with a missing figure says "at least". A local run that pushes nothing keeps its figures on your machine for the next pushed run of that change.
+- A run that stops at the Claude usage limit now says so on the pull request: which limit, when it resets (when Claude Code says), that nothing is wrong with the change, and to comment `/zforge` after the reset. The stop uses up no CI fix round and no `/zforge revise` or `/zforge fix`. Local runs and Jira say the same.
+- Fixed: a `verify` run that stopped or failed still recorded the code as verified when the tests passed. It records nothing now, and the next run verifies again.
 
 ### Needs your attention
 
-- Run `zforge update` to get the spend line on your pull requests and the usage limit comment.
-- `cost.json` may now hold `tokens`, `billing` and `failed` for a run. Older files stay valid.
+- This changes the workflow file: run `zforge update`, and after you merge it `zforge update --open-changes`.
+
+## 2.1.0 (2026-12-24)
+
+- Each pull request shows the tokens and dollars of each agent and in total; the deploy comment repeats the line and the table. The dollars are Claude Code's estimate at API prices, and licence use is not called a charge.
+- The status app shows the same for one change, and for each agent over the last 14 days. The app is not part of the package: build it again from a clone.
+- CI fix rounds and fixes a person asked for have their own rows, apart from AI review fixes.
+- A run of an agent that fails or times out is now listed, and a total with a missing figure says "at least". A CI run that is cancelled part-way is not listed. A local run that pushes nothing keeps its figures on your machine for the next pushed run of that change.
+- New setting `approvals.reviewersOnly` (default `false`): when `true`, only a login listed in `reviewers` approves a spec or a plan, and another person's approval label gets a comment. The deploy label is not limited. Turning it on, or taking somebody off `reviewers`, also applies to open changes: a reviewer removes and adds both labels again. It is tested offline only.
+
+### Needs your attention
+
+- This release changes the workflow file. After you merge the update, run `zforge update --open-changes`: until then, a run of an open change stops and says so. Verified changes are verified again, and the review and deploy approvals must be given again. Spec and plan approvals stay.
+- Set `approvals.reviewersOnly` only after the update is merged, and install 2.1.0 on each member's computer: 2.0.x refuses a `zforge.yaml` with this setting. `true` needs at least one login in `reviewers`.
+- `cost.json` may now hold `tokens`, `billing` and `failed` for a run. Older files stay valid. In a change that was open before the update, the earlier runs show no tokens.
 
 ## 2.0.1 (2026-12-24)
 

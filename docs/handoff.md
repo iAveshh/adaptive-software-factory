@@ -1,6 +1,6 @@
 # Handoff: zenith-forge
 
-This page brings a new session up to speed: what the project is, where it stands, what is pending and how to work here. It describes `main` at 0807028 (version 2.0.1).
+This page brings a new session up to speed: what the project is, where it stands, what is pending and how to work here. It describes `main` at 8424c74 (version 2.1.0).
 
 Where this page and another disagree, trust the code first, then [`status.md`](status.md) and the master plan (`superpowers/plans/2026-12-13-close-decisions-and-real-system-checks.md`, called "the plan" below).
 
@@ -94,7 +94,7 @@ Everything here is merged into `main`.
 
 Keep these levels apart: seen on real GitHub, tested offline only (against stand-ins for GitHub and the agent), and never run. Never describe the second as the first. The full lists are in [`status.md`](status.md).
 
-All real tickets so far were run before the rename. What ran since then is in `acceptance/zenith-forge.md`.
+Most real tickets were run before the rename. What ran since then is in `acceptance/zenith-forge.md`.
 
 ## 6. What is pending
 
@@ -104,10 +104,11 @@ All real tickets so far were run before the rename. What ran since then is in `a
 2. **API credit.** The API key account has no credit, so the rows that need the key are open (`acceptance/front-door.md`, `acceptance/assistant.md`).
 3. **Rows that change repository settings** (`zforge setup`, FS1 to FS5) run on the owner's computer.
 4. **Real cloud accounts:** put off. It needs a first cloud and a monthly spending limit.
+5. **Two real developer accounts and API credit** for the second round of the team trial (`acceptance/team-trial.md`, "Not covered").
 
 ### The name zenith-forge
 
-Asked on 2026-12-22, decided on 2026-12-23: this repository is renamed to zenith-forge and every part to `zforge`. The code and the repository are renamed. Releases 2.0.0 and 2.0.1 are published. The Python trial and the bench are moved to 2.0.0; the pastebin trial waits for its PR 160. The three repositories get their new names last. Rows: `acceptance/zenith-forge.md`; plan: `docs/superpowers/plans/2026-12-23-zenith-forge-rename.md`, tasks 6 and 7. Design: `docs/superpowers/specs/2026-12-23-zenith-forge-rename-design.md`.
+Asked on 2026-12-22, decided on 2026-12-23: this repository is renamed to zenith-forge and every part to `zforge`. The code and the repository are renamed. Releases 2.0.0, 2.0.1 and 2.1.0 are published. The Python trial (now on 2.0.1), the bench and the pastebin trial are moved. The three repositories get their new names last. Rows: `acceptance/zenith-forge.md`; plan: `docs/superpowers/plans/2026-12-23-zenith-forge-rename.md`, tasks 6 and 7. Design: `docs/superpowers/specs/2026-12-23-zenith-forge-rename-design.md`.
 
 ### Docs
 
@@ -115,6 +116,7 @@ The docs rewrite is merged (PR 57). It carries out the docs reminder (added 2026
 
 ### Still to build or fix
 
+- The open points T1 to T13 of the team trial (`acceptance/team-trial.md`). T1 (a clear message at the usage limit) is built and waits for its merge and the next release; T3 (a merge order) is next.
 - A local run posts no "spec ready" notice on a Jira ticket.
 - A second user account for untrusted code would close the last gap of the trusted copy: a process that outlives its run could swap a file between the check and its use.
 - Known-bug set: fix four case faults, and decide how a pull request line that names a wrong test is rated (`acceptance/review-bench-results.md`, "Next").
@@ -233,6 +235,6 @@ Also: [`cli.md`](cli.md) (every command), `superpowers/specs/` (designs), `accep
 - 2026-12-20 to 21: Jira tickets, AI reviewer hardening, the known-bug set, network limits, outside services and your CI in the loop.
 - 2026-12-22 to 23: the `zforge` commands and releases 1.3.0 and 1.4.0, any project by configuration, the trusted copy.
 - 2026-12-23: renamed to zenith-forge, version 2.0.0.
-- 2026-12-24: version 2.0.1, deploys work again with the network limit on.
+- 2026-12-24: version 2.0.1, deploys work again with the network limit on; version 2.1.0, spend for each pull request and `approvals.reviewersOnly`.
 
 Pull requests and test results for each step are in git, the plan and the files under `superpowers/`.
