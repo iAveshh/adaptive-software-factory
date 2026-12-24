@@ -1518,7 +1518,7 @@ describe('AI review in the workflow', () => {
     // are byte for byte main's (checked for these six configs and one with the second look, ci and the network limits).
     // Re-pinned 2026-12-24 (merge line, fourth review: remote_check's RESOLVING exception in the shared prelude, evidence_times' NEEDS_VERIFY): with the prelude's sha256 masked, the six renders without the line are byte for byte cfa22c9's (checked by diff).
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'f5fbff9c8a0b827e7930c26d232a72a24b49d4240dfc69ac67c9fc12c8c61844'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'cd7f2b6257cbb1d3cbbd299f8bd061410d5005c3e1d63cb98f3550772d35b1e0'],
       [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '26a7a4bfc00ad191260249691533b0dc254d58b6c7b03673740d6b97a0d1a65d'],
       [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '6e9d7671e9ea1bc3eab51dadabe97819ce055f07eb2b932cb593b39246edd8fe'],
     ];
@@ -1914,7 +1914,8 @@ describe('AI review in the workflow', () => {
 
   it('on (local mode): a review or fix commit by the workflow bot is not taken as a local run', () => {
     const run = runOf(render(ai({ harness: undefined, agents: [], localHarnesses: ['claude-code'] })), 'run', 'harness');
-    expect(run).toContain("grep -q 'github-actions\\[bot\\]' <<< \"$(fgit log -1 --format='%an%n%ae%n%cn%n%ce' \"$LOCAL_COMMIT\"");
+    expect(run).toContain("names=\"$(fgit log -1 --format='%an%n%ae%n%cn%n%ce' \"$LOCAL_COMMIT\"");
+    expect(run).toContain("grep -q 'github-actions\\[bot\\]' <<< \"$names\"");
   });
 
   it('on: a workflow_dispatch trigger with a change input, accepted by the run job', () => {
@@ -2165,7 +2166,7 @@ describe('off render pin (Batch B, network limits)', () => {
   // `review waiting` takes --local); render diff checked.
   // Re-pinned 2026-12-24 (failure comment, third round): three lines of the failure comment in each copy; render diff checked.
   const PINNED: Record<string, string> = {
-    'anthropic-key': '08fde19e4416710c446a91f9d0b9dd9d882bba7f5db5392e33bdeec392ccb2b2',
+    'anthropic-key': 'a620f592ff47b26722fd78069fd90027d4b35a2a2c5471c8983dd699512d7cc2',
     'claude-licence': '48d389b2dd669188c8beffccebf4424659193c149a56da3bb1b1ed95b68a7d76',
     'openrouter-key': 'fa17b6c00c886886664981bf4b0894012523ff43f067012c121a8c408bc9d1e5',
     'copilot-licence': '24650ced1fc2433c8b205cd0aaa80eb213e0f379f5cbbfb3982086d24080792b',
@@ -3142,7 +3143,7 @@ describe('the merge line in the workflow', () => {
   it('on: the default render is pinned', () => {
     // Re-pinned 2026-12-24 (merge line, fourth review: line_verified, NEEDS_VERIFY, resolve_unchecked; render diff checked).
     const text = renderWorkflow(zforgeConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } }), adapter);
-    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('ff1d23921c21b01d1353a21c13d57fffc863d3a07facfc1514ed9b56ed1a5c1b');
+    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('6262e8f966f1340a0f7a3939fb988ed97cefd29ab45259cbc52e5ba810f71eeb');
   });
 
   it('on: every script parses, and the widest render stays under 460,000 bytes', () => {

@@ -24,10 +24,10 @@ import {
   answeredIds, closeRepliedLows, DECISIONS_RECORD, nextRecord, POSTED_RECORD, readDecisions, readPosted, readReplies, readReviewRecord, REPLIES_RECORD, REVIEW_RECORD,
   roundFindings, type Decisions, type PostedIds, type Replies, type ReviewRecord,
 } from '../review/records.js';
-import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, required, requireInitialised, tierFlag, UsageError } from './context.js';
+import { Blocked, COMMON_OPTS, config, folderFor, identityFrom, parse, parsePr, required, requireInitialised, tierFlag, UsageError } from './context.js';
 import { ghClient } from './stage.js';
 import type { ReviewClient } from '../github/client.js';
-import { nextReadTo, PostedLog, postDecideNotes, postPaused, postReview, postWaiting, readDecide, readDecisionAnswers } from '../review/post.js';
+import { nextReadTo, PostedLog, postDecideNotes, postPaused, postReview, postWaiting, readDecide } from '../review/post.js';
 import { dismissReply, readDismissals } from '../review/dismiss.js';
 import { TRUSTED_FINDING_IDS } from '../review/prompt-facts.js';
 import { dispatchArgs, shouldRestart, type JobOutcome } from '../review/restart.js';
@@ -93,8 +93,8 @@ function posted(folder: EvidenceFolder): PostedIds {
 }
 
 /** What zforge posted so far, written back to ai-review-posted.json after every new post. */
-function postedLog(folder: EvidenceFolder): PostedLog {
-  return new PostedLog(posted(folder), (ids) => writeEvidence(folder, POSTED_RECORD, JSON.stringify(ids, null, 2)));
+function postedLog(folder: EvidenceFolder, v: Record<string, unknown>): PostedLog {
+  return new PostedLog(identityFrom(v), posted(folder), (ids) => writeEvidence(folder, POSTED_RECORD, JSON.stringify(ids, null, 2)));
 }
 
 /** The latest round's findings of one severity, by id. */
@@ -426,7 +426,7 @@ export async function reviewPost(argv: string[], gh?: ReviewClient): Promise<num
   const rec = latestRecord(folder);
   if (rec === null) throw new Blocked(`no ${REVIEW_RECORD}: nothing to post`, [`no ${REVIEW_RECORD}: nothing to post`]);
   const client = gh ?? ghClient(v);
-  const r = await postReview(client, pr, rec, replies(folder), { headSha: head, code, log: postedLog(folder), decisions: decisions(folder), ...(browserMissing() ? { note: BROWSER_MISSING_NOTE } : {}) });
+  const r = await postReview(client, pr, rec, replies(folder), { headSha: head, code, log: postedLog(folder, v), decisions: decisions(folder), ...(browserMissing() ? { note: BROWSER_MISSING_NOTE } : {}) });
   let kept = 0;
   if (Object.keys(r.answers).length > 0) kept = recordDecisions(folder, rec, r.answers).kept;
   process.stdout.write(`round ${rec.round}: ${r.posted ? 'posted' : 'already posted'}; ${r.resolved} resolved, ${r.replied} replies, ${r.approved ? 'approved comment posted' : 'no approved comment'}, ${kept} decision answers\n`);
@@ -463,11 +463,11 @@ export async function reviewAnswers(argv: string[], gh?: ReviewClient): Promise<
   } else {
     // A corrupt decisions or posted record stops here, before the pull request is read.
     decisions(folder);
-    const read = await readDecide(api(), pr, rec, posted(folder), decisions(folder));
+    const read = await readDecide(api(), pr, rec, identityFrom(v), posted(folder), decisions(folder));
     // A cut read (a failed access lookup) records no answer; the recorded ones stay.
     const kept = !read.cut && Object.keys(read.answers).length > 0 ? recordDecisions(folder, rec, read.answers).kept : 0;
     let sent = 0;
-    const to = read.notes.length > 0 ? await postDecideNotes(api(), pr, read.notes, postedLog(folder)) : {};
+    const to = read.notes.length > 0 ? await postDecideNotes(api(), pr, read.notes, postedLog(folder, v)) : {};
     sent = read.notes.length;
     const was = rec.decideReadTo ?? {};
     const next = nextReadTo(was, read, to);
@@ -482,7 +482,7 @@ export async function reviewAnswers(argv: string[], gh?: ReviewClient): Promise<
   const secrets = secretValuesFrom();
   let read: Awaited<ReturnType<typeof readDismissals>>;
   try {
-    read = await readDismissals(api(), pr, rec, secrets);
+    read = await readDismissals(api(), pr, rec, identityFrom(v), secrets);
   } catch (e) {
     const why = scrubSecrets((e as Error).message).split('\n')[0]!.slice(0, 200);
     process.stderr.write(`dismissals could not be read: ${why}; the next run reads them again\n`);
@@ -490,7 +490,7 @@ export async function reviewAnswers(argv: string[], gh?: ReviewClient): Promise<
   }
   if (read.outcomes.length === 0) return 0;
   writeEvidence(folder, REVIEW_RECORD, JSON.stringify(read.rec, null, 2), secrets);
-  const log = postedLog(folder);
+  const log = postedLog(folder, v);
   for (const o of read.outcomes) {
     const body = dismissReply(o, read.rec);
     if (body === null) continue;
@@ -576,7 +576,7 @@ export async function reviewPaused(argv: string[], gh?: ReviewClient): Promise<n
   requireInitialised(folder);
   const rec = latestRecord(folder);
   if (rec === null) throw new Blocked(`no ${REVIEW_RECORD}: nothing to report`, [`no ${REVIEW_RECORD}: nothing to report`]);
-  const done = await postPaused(gh ?? ghClient(v), pr, rec, replies(folder), code, postedLog(folder), mention);
+  const done = await postPaused(gh ?? ghClient(v), pr, rec, replies(folder), code, postedLog(folder, v), mention);
   process.stdout.write(done ? 'paused comment posted\n' : 'paused comment already posted for this code\n');
   return 0;
 }
@@ -594,7 +594,7 @@ export async function reviewWaiting(argv: string[], gh?: ReviewClient): Promise<
   requireInitialised(folder);
   const rec = latestRecord(folder);
   if (rec === null) throw new Blocked(`no ${REVIEW_RECORD}: nothing to report`, [`no ${REVIEW_RECORD}: nothing to report`]);
-  const done = await postWaiting(gh ?? ghClient(v), pr, rec, decisions(folder), postedLog(folder), mention, v['local'] === true);
+  const done = await postWaiting(gh ?? ghClient(v), pr, rec, decisions(folder), postedLog(folder, v), mention, v['local'] === true);
   process.stdout.write(done ? 'waiting comment posted\n' : 'waiting comment not needed\n');
   return 0;
 }

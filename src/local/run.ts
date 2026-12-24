@@ -16,7 +16,8 @@ import { ConfigError, parseConfig } from '../config/load.js';
 import { approverWords, capital, OPENCODE_REMOVED, specPlanApprovers, type ZforgeConfig, type Harness, type Tier } from '../config/schema.js';
 import { stackCommandPrefixes } from '../ci/prefixes.js';
 import { requiredGates, type Stage } from '../gates/gates.js';
-import { WORKFLOW_BOT, type ChecksClient, type CommandRunner, type LocalGithubClient } from '../github/client.js';
+import { identityOf, isZforgeAuthorEmail, WORKFLOW_BOT, type Identity } from '../github/identity.js';
+import { type ChecksClient, type CommandRunner, type LocalGithubClient } from '../github/client.js';
 import { changedComment, changeSummary, deliveredStop, parentUnreadStop, readTicket, recordHasParent, snapshotRecord, TICKET_HEADER, ticketFile, ticketName, type TicketSnapshot } from '../github/ticket.js';
 import { compareVersions, getAdapter, localVersionOk, REVIEWER_HARNESSES } from '../harness/index.js';
 import { modelNeeds } from '../harness/model-needs.js';
@@ -547,7 +548,7 @@ const WAITING: Record<LocalStage, string> = {
  * and then posts "ready". Null when nothing is pending. The caller waits only when this is the stage localStage
  * computes: CI accepts no local commit of another stage either.
  */
-export async function pendingLocalRun(git: Git, start: string, baseSha: string, changeId: string): Promise<LocalStage | null> {
+export async function pendingLocalRun(git: Git, start: string, baseSha: string, changeId: string, who: Identity): Promise<LocalStage | null> {
   const PREFIX = 'zforge: evidence for ';
   // The ticket's records ("(ticket...)") are no stage: they must not hide a member's run (N2, as local_pushed).
   const line = (await git(['log', '--topo-order', '--format=%H %s', start, '--not', baseSha])).split('\n').find((l) => l.slice(41).startsWith(PREFIX) && !l.slice(41).startsWith(`${PREFIX}${changeId} (ticket`));
@@ -558,8 +559,12 @@ export async function pendingLocalRun(git: Git, start: string, baseSha: string, 
   const m = /^zforge: evidence for (\S+) \((build|verify|ai-review|ai-fix)\)$/.exec(line.slice(41));
   if (m === null || m[1] !== changeId) return null;
   const stage = m[2] as LocalStage;
-  // As local_stage: a review or fix commit made by the workflow bot is never a member's local run.
-  if ((stage === 'ai-review' || stage === 'ai-fix') && (await git(['log', '-1', '--format=%an%n%ae%n%cn%n%ce', commit])).includes(WORKFLOW_BOT)) return null;
+  // As local_stage: a review or fix commit made by a CI agent (the workflow bot as author or committer, or the App as
+  // author) is never a member's local run.
+  if (stage === 'ai-review' || stage === 'ai-fix') {
+    const names = await git(['log', '-1', '--format=%an%n%ae%n%cn%n%ce', commit]);
+    if (names.includes(WORKFLOW_BOT) || isZforgeAuthorEmail(names.split('\n')[1] ?? '', who)) return null;
+  }
   if (stage === 'ai-fix') {
     for (const n of [REPLIES_INPUT, FIX_EMPTY]) if ((await git(['ls-tree', '--name-only', commit, '--', `zforge-evidence/${changeId}/${n}`])).trim() !== '') return 'ai-fix';
     return (await verifiedAt(git, commit, changeId, baseSha)).verified ? null : 'ai-fix';
@@ -858,7 +863,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         let r: PendingResult = { line: 'none' };
         if (log !== null) {
           try {
-            r = await pendingCommand(d.gh, { pr, issue: issueNumber, changeId: id, stage: st.stage, facts: st.facts, log });
+            r = await pendingCommand(d.gh, { pr, issue: issueNumber, changeId: id, stage: st.stage, facts: st.facts, log, who: identityOf(config) });
           } catch (e) {
             err(`warning: the zforge commands on #${pr} could not be read: ${firstLine(e)}`);
           }
@@ -901,7 +906,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     if ((await wt(['ls-tree', '--name-only', start, '--', `zforge-evidence/${id}/${REPLIES_INPUT}`])).trim() !== '') {
       throw new Stop(`Waiting for CI to record the replies of ${id}.`, 0, true);
     }
-    const pending = await pendingLocalRun(wt, start, baseSha, id);
+    const pending = await pendingLocalRun(wt, start, baseSha, id, identityOf(config));
     if (pending !== null && pending === stage) throw new Stop(`${WAITING[pending]} ${id}.`, 0, true);
     // As CI: with jira.projectKey, a ticket without an id of that project gets no first spec run.
     const key = config.jira?.projectKey;

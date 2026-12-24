@@ -9,6 +9,7 @@
  */
 import { isJiraChange } from '../change-id.js';
 import { specPlanApprovers } from '../config/schema.js';
+import { identityOf } from '../github/identity.js';
 import { GhCliClient } from '../github/client.js';
 import { JIRA_REFUSED, JiraError, jiraClient, type JiraClient, type JiraClientOptions } from '../jira/client.js';
 import { gatherState, linkTitle, noticesFor, reconcile, type ReportGithub } from '../jira/report.js';
@@ -71,7 +72,7 @@ export async function jiraReport(argv: string[], deps: JiraCliDeps = {}): Promis
       deployNext: job === 'run' && outcome === 'success' && stage === 'deploy' && v['deploy-ask'] !== 'no',
       job,
       approvers: specPlanApprovers(cfg),
-    });
+    }, identityOf(cfg));
     const notices = noticesFor(state);
     const link = state.pr === null ? null : { url: `${server}/${repo}/pull/${state.pr.number}`, title: linkTitle(repo, state.pr.number) };
     const posted = await reconcile(jira, key, notices, notices.length === 0 ? null : link, warn);

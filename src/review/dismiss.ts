@@ -1,4 +1,5 @@
-import { APPROVER_ROLES, isBotLogin, WORKFLOW_BOT, type IssueComment, type ReviewClient } from '../github/client.js';
+import { isZforge, type Identity } from '../github/identity.js';
+import { APPROVER_ROLES, isBotLogin, type IssueComment, type ReviewClient } from '../github/client.js';
 import { clean, counts, isGreen, oneLine, type Dismissal, type Finding } from './findings.js';
 import type { ReviewRecord } from './records.js';
 import { TRUSTED_FINDING_IDS } from './prompt-facts.js';
@@ -61,7 +62,7 @@ const plainUrl = (u: string | undefined): string | undefined => (u !== undefined
  * Reads the `/dismiss` comments above `rec.dismissReadTo`, in id order, and applies those of people with write access.
  * Bots and logins that are not plain logins are passed over for free; a failed permission lookup stops the read.
  */
-export async function readDismissals(gh: Pick<ReviewClient, 'issueComments' | 'permissionStrict'>, pr: number, rec: ReviewRecord, secrets: string[] = []):
+export async function readDismissals(gh: Pick<ReviewClient, 'issueComments' | 'permissionStrict'>, pr: number, rec: ReviewRecord, who: Identity, secrets: string[] = []):
   Promise<{ rec: ReviewRecord; outcomes: DismissOutcome[] }> {
   const mark = rec.dismissReadTo ?? 0;
   const comments = (await gh.issueComments(pr))
@@ -77,7 +78,7 @@ export async function readDismissals(gh: Pick<ReviewClient, 'issueComments' | 'p
       outcomes.push({ comment: c.id, login: c.login, result, ...(id === undefined ? {} : { id }) });
       last = c.id;
     };
-    if (c.bot === true || c.login === WORKFLOW_BOT || isBotLogin(c.login) || !LOGIN_RE.test(c.login)) { out('ignored'); continue; }
+    if (c.bot === true || isZforge(c, who) || isBotLogin(c.login) || !LOGIN_RE.test(c.login)) { out('ignored'); continue; }
     if (counted >= DISMISS_MAX_PER_READ) break;
     counted++;
     if (!roles.has(c.login)) {

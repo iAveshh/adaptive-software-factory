@@ -23,7 +23,7 @@ const record = (over: Partial<ReviewRecord> = {}): ReviewRecord => ({
 /** postReview, readDecisionAnswers and postPaused with the pull request's record of what zforge posted. */
 const post = (gh: FakePr, pr: number, rec: ReviewRecord, replies: Parameters<typeof postReview>[3], o: { headSha?: string; code?: string; decisions?: Decisions } = {}) =>
   postReview(gh, pr, rec, replies, { ...o, log: gh.log });
-const answers = (gh: FakePr, pr: number, rec: ReviewRecord) => readDecisionAnswers(gh, pr, rec, gh.log.ids);
+const answers = (gh: FakePr, pr: number, rec: ReviewRecord) => readDecisionAnswers(gh, pr, rec, {}, gh.log.ids);
 const paused = (gh: FakePr, pr: number, rec: ReviewRecord, replies: Parameters<typeof postPaused>[3], code: string) => postPaused(gh, pr, rec, replies, code, gh.log);
 
 describe('the review names its level and model (B5)', () => {
@@ -749,7 +749,7 @@ describe('only zforge\'s own posts count (recorded ids, unedited bodies)', () =>
   it('records every post (reviews, comments, issue comments) with its body hash, saved after each post', async () => {
     const saved: number[] = [];
     const gh = new FakePr();
-    gh.log = new PostedLog(undefined, (ids) => saved.push(ids.reviews.length + ids.comments.length + ids.issueComments.length));
+    gh.log = new PostedLog({}, undefined, (ids) => saved.push(ids.reviews.length + ids.comments.length + ids.issueComments.length));
     const rec = record({ green: true, findings: [f({ status: 'fixed' })], bodyOnly: [pd] });
     await post(gh, 7, rec, {}, { code: rec.codeSig });
     expect(gh.log.ids.reviews).toHaveLength(1);
@@ -1602,7 +1602,7 @@ describe('the second look on the pull request (C5)', () => {
 describe('only /decide answers a decision (B1 to B3)', () => {
   const d1 = f({ id: 'd1', severity: 'decision', title: 'Which API?' });
   const d2 = f({ id: 'd2', severity: 'decision', title: 'Keep v1?', line: 12 });
-  const read = (gh: FakePr, rec: ReviewRecord, decisions: Decisions = {}) => readDecide(gh, 7, rec, gh.log.ids, decisions);
+  const read = (gh: FakePr, rec: ReviewRecord, decisions: Decisions = {}) => readDecide(gh, 7, rec, {}, gh.log.ids, decisions);
   async function posted(findings = [d1]): Promise<{ gh: FakePr; root: ReviewComment; rec: ReviewRecord }> {
     const gh = new FakePr();
     const rec = record({ findings });

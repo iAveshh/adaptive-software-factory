@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { sliceSafe, unmention } from '../cli/pr-body.js';
-import { APPROVER_ROLES, isBotLogin, unedited, WORKFLOW_BOT, type IssueComment, type ReviewClient, type ReviewComment, type ReviewThread } from '../github/client.js';
+import { isZforge, type Identity } from '../github/identity.js';
+import { APPROVER_ROLES, isBotLogin, unedited, type IssueComment, type ReviewClient, type ReviewComment, type ReviewThread } from '../github/client.js';
 import type { CriterionVerdict } from './criteria.js';
 import { clean, counts, fingerprint, oneLine, PR_DESCRIPTION, visibleCode, type Finding, type Severity } from './findings.js';
 import { CHANGED_FILES_ID } from './zforge-findings.js';
@@ -307,13 +308,14 @@ export function reviewPayload(rec: ReviewRecord, headSha: string, posted: Readon
 
 /**
  * zforge's own posts, as recorded in PostedIds, with the recording `save` called after each new post (so a job
- * that fails half way still knows what it posted). Only the workflow posts (local runs never do), so the bot login
- * is required too; but that login alone proves nothing (the CI builder holds the same token), so a post counts only
- * when its id was recorded and, for a comment, its body is still exactly a body zforge posted.
+ * that fails half way still knows what it posted). Only the workflow posts (local runs never do), so zforge's author
+ * (`who`: the bot or the project's App) is required too; but that alone proves nothing (the CI builder holds the job
+ * token), so a post counts only when its id was recorded and, for a comment, its body is still exactly a body zforge
+ * posted.
  */
 export class PostedLog {
   readonly ids: PostedIds;
-  constructor(ids: PostedIds = emptyPosted(), private readonly save: (ids: PostedIds) => void = () => {}) {
+  constructor(readonly who: Identity, ids: PostedIds = emptyPosted(), private readonly save: (ids: PostedIds) => void = () => {}) {
     this.ids = { reviews: [...ids.reviews], comments: [...ids.comments], issueComments: [...ids.issueComments], bodies: [...ids.bodies] };
   }
   private body(b: string): void {
@@ -345,17 +347,17 @@ export class PostedLog {
     this.save(this.ids);
   }
   /** A review zforge submitted. */
-  isReview(r: { id: number; login: string }): boolean {
-    return r.login === WORKFLOW_BOT && this.ids.reviews.includes(r.id);
+  isReview(r: { id: number; login: string; authorId?: number }): boolean {
+    return isZforge(r, this.who) && this.ids.reviews.includes(r.id);
   }
   /** A review comment zforge posted (inline in its review, a file comment or a reply), unedited. */
   isComment(c: ReviewComment): boolean {
     const ours = this.ids.comments.includes(c.id) || (c.reviewId !== undefined && this.ids.reviews.includes(c.reviewId));
-    return c.login === WORKFLOW_BOT && ours && this.same(c.body);
+    return isZforge(c, this.who) && ours && this.same(c.body);
   }
   /** An issue comment zforge posted, unedited. */
   isIssueComment(c: IssueComment): boolean {
-    return c.login === WORKFLOW_BOT && c.id !== undefined && this.ids.issueComments.includes(c.id) && this.same(c.body);
+    return isZforge(c, this.who) && c.id !== undefined && this.ids.issueComments.includes(c.id) && this.same(c.body);
   }
 }
 
@@ -544,8 +546,8 @@ const ID_TOKEN = /^[A-Za-z0-9_.-]{1,64}$/;
  * very start of an unedited comment, never one that holds a zforge marker. The latest wins. A failed permission lookup
  * stops the read of that kind of comment at that comment, and then no answer is recorded this time (`cut`).
  */
-export async function readDecide(gh: ReviewClient, pr: number, rec: ReviewRecord, posted: PostedIds = emptyPosted(), decisions: Decisions = {}): Promise<{ answers: Answers; notes: DecideNote[]; cut?: true; settled?: ReadTo; owed?: ReadTo }> {
-  const log = new PostedLog(posted);
+export async function readDecide(gh: ReviewClient, pr: number, rec: ReviewRecord, who: Identity, posted: PostedIds = emptyPosted(), decisions: Decisions = {}): Promise<{ answers: Answers; notes: DecideNote[]; cut?: true; settled?: ReadTo; owed?: ReadTo }> {
+  const log = new PostedLog(who, posted);
   const [{ threads }, comments, reviews] = await Promise.all([findingThreads(gh, pr, rec, log), gh.issueComments(pr), gh.reviewBodies(pr)]);
   const submitted = new Map<number, string | undefined>(reviews.map((r) => [r.id, r.at]));
   const posts = decisionIssueComments(comments, rec, log);
@@ -563,7 +565,7 @@ export async function readDecide(gh: ReviewClient, pr: number, rec: ReviewRecord
     if (!roles.has(login)) roles.set(login, await gh.permissionStrict(login));
     return roles.get(login) ?? null;
   };
-  const person = (login: string): boolean => login !== '' && login !== WORKFLOW_BOT && !isBotLogin(login) && PLAIN_LOGIN.test(login);
+  const person = (c: { login: string; authorId?: number }): boolean => c.login !== '' && !isZforge(c, who) && !isBotLogin(c.login) && PLAIN_LOGIN.test(c.login);
   const notes: DecideNote[] = [];
   const room = (): boolean => notes.length < DECIDE_NOTES_MAX;
   // The watermark of a kind: `settled` is the highest comment that already holds its note (a zforge comment with the
@@ -592,7 +594,7 @@ export async function readDecide(gh: ReviewClient, pr: number, rec: ReviewRecord
   const issue = comments.filter((c): c is IssueComment & { id: number } => c.id !== undefined && /^\/decide\s/.test(c.body))
     .sort((a, b) => a.id - b.id);
   for (const c of issue) {
-    if (c.bot === true || !person(c.login) || c.body.includes('<!-- zforge:')) continue;
+    if (c.bot === true || !person(c) || c.body.includes('<!-- zforge:')) continue;
     const m = /^\/decide\s+(\S+)([\s\S]*)$/.exec(c.body);
     if (m === null || !ID_TOKEN.test(m[1]!)) continue;
     const named = m[1]!;
@@ -632,7 +634,7 @@ export async function readDecide(gh: ReviewClient, pr: number, rec: ReviewRecord
   const plain: { f: Finding; t: FindingThread; r: ReviewComment }[] = [];
   for (const { f, t, r } of replies) {
     if (cut) break;
-    if (!person(r.login) || r.body.includes('<!-- zforge:') || COMMAND_REPLY.test(r.body)) continue;
+    if (!person(r) || r.body.includes('<!-- zforge:') || COMMAND_REPLY.test(r.body)) continue;
     let rl: string | null;
     try {
       rl = await role(r.login);
@@ -713,8 +715,8 @@ export function nextReadTo(was: ReadTo | undefined, read: { settled?: ReadTo; ow
  * The decision answers on the pull request (`readDecide`'s answers; the notes are read by `review answers`). The text is
  * raw: `review decisions` cleans it.
  */
-export async function readDecisionAnswers(gh: ReviewClient, pr: number, rec: ReviewRecord, posted: PostedIds = emptyPosted()): Promise<Answers> {
-  return (await readDecide(gh, pr, rec, posted)).answers;
+export async function readDecisionAnswers(gh: ReviewClient, pr: number, rec: ReviewRecord, who: Identity, posted: PostedIds = emptyPosted()): Promise<Answers> {
+  return (await readDecide(gh, pr, rec, who, posted)).answers;
 }
 
 /**
@@ -755,7 +757,7 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
   o: { headSha?: string | undefined; code?: string | undefined; log?: PostedLog; decisions?: Decisions; note?: string } = {}): Promise<{
   posted: boolean; resolved: number; replied: number; approved: boolean; answers: Answers;
 }> {
-  const log = o.log ?? new PostedLog();
+  const log = o.log ?? new PostedLog({});
   const [{ threads, stale }, comments] = await Promise.all([findingThreads(gh, pr, rec, log), gh.issueComments(pr)]);
   const posts = decisionIssueComments(comments, rec, log);
   // Ids with a visible (unresolved) thread: an open finding whose threads are all resolved is posted again.
@@ -895,7 +897,7 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
     }
   }
 
-  const { answers } = await readDecide(gh, pr, rec, log.ids, o.decisions);
+  const { answers } = await readDecide(gh, pr, rec, log.who, log.ids, o.decisions);
   return { posted, resolved, replied, approved, answers };
 }
 
@@ -972,7 +974,7 @@ export function pausedComment(rec: ReviewRecord, replies: Replies, code: string)
  * `mention`: the requester's logins (item 2), each matched against the login pattern here again; at most 5 are mentioned
  * after zforge's text (the only @mentions in the comment).
  */
-export async function postPaused(gh: ReviewClient, pr: number, rec: ReviewRecord, replies: Replies, code: string, log: PostedLog = new PostedLog(), mention: string[] = []): Promise<boolean> {
+export async function postPaused(gh: ReviewClient, pr: number, rec: ReviewRecord, replies: Replies, code: string, log: PostedLog = new PostedLog({}), mention: string[] = []): Promise<boolean> {
   const m = pausedCodeMarker(code);
   if ((await gh.issueComments(pr)).some((c) => c.body.includes(PAUSED_MARKER) && c.body.includes(m) && log.isIssueComment(c))) return false;
   const body = `${pausedComment(rec, replies, code)}${ccLine(mention)}`;
@@ -1026,7 +1028,7 @@ export function waitingComment(rec: ReviewRecord, decisions: Decisions, local = 
  * Posts the waiting comment, which lists all unanswered questions, only when at least one of them is in no earlier
  * comment of zforge's own, unedited. `mention` as in postPaused. True when it posted.
  */
-export async function postWaiting(gh: ReviewClient, pr: number, rec: ReviewRecord, decisions: Decisions, log: PostedLog = new PostedLog(), mention: string[] = [], local = false): Promise<boolean> {
+export async function postWaiting(gh: ReviewClient, pr: number, rec: ReviewRecord, decisions: Decisions, log: PostedLog = new PostedLog({}), mention: string[] = [], local = false): Promise<boolean> {
   const open = unanswered(rec, decisions);
   if (open.length === 0) return false;
   const own = (await gh.issueComments(pr)).filter((c) => c.body.includes(WAITING_MARKER) && log.isIssueComment(c));

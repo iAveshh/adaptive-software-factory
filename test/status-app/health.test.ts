@@ -350,12 +350,12 @@ describe('readClosed (recorded trial repository)', () => {
       const data = (path: string) => (path.includes('/comments') ? comments : path.includes('/runs?') ? { workflow_runs: [failed] } : serve(path));
       return { get: async <T>(path: string) => ({ status: 200 as const, data: data(path) as T, changed: true }), getAll: async <T>(path: string) => data(path) as T[], rateLimited: () => null };
     };
-    const of = async (comments: unknown[]) => (await readClosed(serving(comments), REPO, '2026-12-01T00:00:00Z')).changes[0]!.failedRun;
+    const of = async (comments: unknown[]) => (await readClosed(serving(comments), REPO, '2026-12-01T00:00:00Z', { who: {} })).changes[0]!.failedRun;
     expect(await of([])).toBe(true);
     expect(await of([{ id: 1, body, created_at: failed.updated_at, user: { login: 'github-actions[bot]' } }])).toBe(false);
   });
   it('takes the link from the pull request and the owner from the ticket, else from the pull request', async () => {
-    const first = (await readClosed(client, REPO, '2026-12-01T00:00:00Z')).changes[0]!;
+    const first = (await readClosed(client, REPO, '2026-12-01T00:00:00Z', { who: {} })).changes[0]!;
     expect(first.url).toBe(pr16.html_url);
     expect(first.owner).toBe(rec('issues_15').user.login);
     const noAuthor: ReadClient = {
@@ -365,7 +365,7 @@ describe('readClosed (recorded trial repository)', () => {
         return client.get<T>(path);
       },
     };
-    expect((await readClosed(noAuthor, REPO, '2026-12-01T00:00:00Z')).changes[0]?.owner).toBe(pr16.user?.login ?? null);
+    expect((await readClosed(noAuthor, REPO, '2026-12-01T00:00:00Z', { who: {} })).changes[0]?.owner).toBe(pr16.user?.login ?? null);
   });
 
   const client: ReadClient = {
@@ -391,7 +391,7 @@ describe('readClosed (recorded trial repository)', () => {
 
   it('a cost.json that says the cost was not reported reads as no cost and counts as missing', async () => {
     const unreported = { type: 'file', encoding: 'base64', content: Buffer.from('{"costUsd":0,"reported":false}').toString('base64') };
-    const { changes: got } = await readClosed(withOver((p) => (p.startsWith('/contents/zforge-evidence/issue-15/cost.json') ? unreported : undefined)), REPO, '2026-12-01T00:00:00Z');
+    const { changes: got } = await readClosed(withOver((p) => (p.startsWith('/contents/zforge-evidence/issue-15/cost.json') ? unreported : undefined)), REPO, '2026-12-01T00:00:00Z', { who: {} });
     expect(got[0].costUsd).toBeNull();
     const h = computeHealth(got.map((c) => ({ ...c, mergedAt: ago(D) })), [], now);
     expect(h).toMatchObject({ costTotal: 0, costMissing: 1, costPerChange: null });
@@ -405,9 +405,9 @@ describe('readClosed (recorded trial repository)', () => {
       asked.push(p);
       return { type: 'file', encoding: 'base64', content: Buffer.from(JSON.stringify(record)).toString('base64') };
     });
-    expect((await readClosed(over, REPO, '2026-12-01T00:00:00Z', { aiReview: true })).changes[0].reviewRounds).toBe(3);
+    expect((await readClosed(over, REPO, '2026-12-01T00:00:00Z', { who: {}, aiReview: true })).changes[0].reviewRounds).toBe(3);
     expect(asked).toEqual([`/contents/zforge-evidence/issue-15/ai-review.json?ref=${pr16.head.sha}`]);
-    expect('reviewRounds' in (await readClosed(over, REPO, '2026-12-01T00:00:00Z')).changes[0]!).toBe(false);
+    expect('reviewRounds' in (await readClosed(over, REPO, '2026-12-01T00:00:00Z', { who: {} })).changes[0]!).toBe(false);
     expect(asked).toHaveLength(1);
   });
 
@@ -418,19 +418,19 @@ describe('readClosed (recorded trial repository)', () => {
     // The head is the repository asked for, the base another: the pull request itself decides.
     const elsewhere = { ...pr16, number: 96, base: { ...pr16.base, repo: { full_name: 'someone/other' } } };
     const noBase = { ...pr16, number: 95, base: undefined };
-    const { changes: got } = await readClosed(withOver((p) => (p.startsWith('/pulls?') ? (p.includes('page=1') ? [same, fork, gone, elsewhere, noBase] : []) : undefined)), REPO, '2026-12-01T00:00:00Z');
+    const { changes: got } = await readClosed(withOver((p) => (p.startsWith('/pulls?') ? (p.includes('page=1') ? [same, fork, gone, elsewhere, noBase] : []) : undefined)), REPO, '2026-12-01T00:00:00Z', { who: {} });
     expect(got.map((c) => c.pr)).toEqual([16]);
   });
 
   it('keeps a merged change asked for by the old name of a renamed repository', async () => {
     const renamed = { full_name: 'iAveshh/renamed' };
     const moved = { ...pr16, head: { ...pr16.head, repo: renamed }, base: { ...pr16.base, repo: renamed } };
-    const { changes: got } = await readClosed(withOver((p) => (p.startsWith('/pulls?') ? (p.includes('page=1') ? [moved] : []) : undefined)), REPO, '2026-12-01T00:00:00Z');
+    const { changes: got } = await readClosed(withOver((p) => (p.startsWith('/pulls?') ? (p.includes('page=1') ? [moved] : []) : undefined)), REPO, '2026-12-01T00:00:00Z', { who: {} });
     expect(got.map((c) => c.pr)).toEqual([16]);
   });
 
   it('reads waits, agent runs, ticket time and cost of a merged change', async () => {
-    const { changes: got, leftOut } = await readClosed(client, REPO, '2026-12-01T00:00:00Z');
+    const { changes: got, leftOut } = await readClosed(client, REPO, '2026-12-01T00:00:00Z', { who: {} });
     expect(got).toHaveLength(1);
     expect(leftOut).toBe(0);
     const c = got[0];
@@ -481,7 +481,7 @@ describe('readClosed (recorded trial repository)', () => {
 
     it('at most 6 at once, in the list order, with the unreadable ones counted', async () => {
       const h = held();
-      const done = readClosed(h.c, REPO, '2026-12-01T00:00:00Z');
+      const done = readClosed(h.c, REPO, '2026-12-01T00:00:00Z', { who: {} });
       let most = 0;
       for (await h.settle(); h.waiting.size > 0; await h.settle()) {
         most = Math.max(most, h.waiting.size);
@@ -499,7 +499,7 @@ describe('readClosed (recorded trial repository)', () => {
     it('a rate limit starts no further read, and is thrown once those under way have ended', async () => {
       const h = held();
       let failed: unknown;
-      const done = readClosed(h.c, REPO, '2026-12-01T00:00:00Z').catch((e) => (failed = e));
+      const done = readClosed(h.c, REPO, '2026-12-01T00:00:00Z', { who: {} }).catch((e) => (failed = e));
       await h.settle();
       const limit = new GithubReadError(403, 'GitHub rate limit reached reading /pulls/102/commits');
       h.take(102).reject(limit);
@@ -538,25 +538,25 @@ describe('readClosed (recorded trial repository)', () => {
       ['malformed', () => [{ sha: 'x' }]],
       ['a commit without a date', () => [{ sha: 'x', commit: { message: 'fix: x', committer: {} } }]],
     ])('%s is left out and counted; the rest is read', async (_name, fail) => {
-      const { changes, leftOut } = await readClosed(twoWith(fail), REPO, '2026-12-01T00:00:00Z');
+      const { changes, leftOut } = await readClosed(twoWith(fail), REPO, '2026-12-01T00:00:00Z', { who: {} });
       expect(changes.map((c) => c.pr)).toEqual([16]);
       expect(leftOut).toBe(1);
     });
 
     it('a rate limit or a network failure still fails the read, so the store backs off', async () => {
       const limit = new GithubReadError(403, 'GitHub rate limit reached reading /pulls/17/commits');
-      await expect(readClosed(twoWith(thrower(limit)), REPO, '2026-12-01T00:00:00Z')).rejects.toBe(limit);
+      await expect(readClosed(twoWith(thrower(limit)), REPO, '2026-12-01T00:00:00Z', { who: {} })).rejects.toBe(limit);
       const quiet = new GithubReadError(403, 'GitHub read of /pulls/17/commits failed with status 403');
-      await expect(readClosed(twoWith(thrower(quiet), true), REPO, '2026-12-01T00:00:00Z')).rejects.toBe(quiet);
+      await expect(readClosed(twoWith(thrower(quiet), true), REPO, '2026-12-01T00:00:00Z', { who: {} })).rejects.toBe(quiet);
       const net = new TypeError('fetch failed');
-      await expect(readClosed(twoWith(thrower(net)), REPO, '2026-12-01T00:00:00Z')).rejects.toBe(net);
+      await expect(readClosed(twoWith(thrower(net)), REPO, '2026-12-01T00:00:00Z', { who: {} })).rejects.toBe(net);
       const server = new GithubReadError(502, 'GitHub read of /pulls/17/commits failed with status 502');
-      await expect(readClosed(twoWith(thrower(server)), REPO, '2026-12-01T00:00:00Z')).rejects.toBe(server);
+      await expect(readClosed(twoWith(thrower(server)), REPO, '2026-12-01T00:00:00Z', { who: {} })).rejects.toBe(server);
       const secondary = new GithubReadError(403, 'GitHub secondary rate limit reached reading /pulls/17/commits');
-      await expect(readClosed(twoWith(thrower(secondary)), REPO, '2026-12-01T00:00:00Z')).rejects.toBe(secondary);
+      await expect(readClosed(twoWith(thrower(secondary)), REPO, '2026-12-01T00:00:00Z', { who: {} })).rejects.toBe(secondary);
       // A bug (a plain TypeError, not malformed data) fails the read instead of shrinking the figures.
       const bug = new TypeError('x is not a function');
-      await expect(readClosed(twoWith(thrower(bug)), REPO, '2026-12-01T00:00:00Z')).rejects.toBe(bug);
+      await expect(readClosed(twoWith(thrower(bug)), REPO, '2026-12-01T00:00:00Z', { who: {} })).rejects.toBe(bug);
     });
 
     it('the health figures carry the count', () => {
@@ -582,7 +582,7 @@ describe('readClosed (recorded trial repository)', () => {
     };
     const {
       changes: [c],
-    } = await readClosed(withLocal, REPO, '2026-12-01T00:00:00Z');
+    } = await readClosed(withLocal, REPO, '2026-12-01T00:00:00Z', { who: {} });
     // The 21:32:46 run maps to verify but only checked the local verify commit.
     expect(c.stageMs.verify).toBeUndefined();
     expect(c.stageMs.plan).toEqual([92_000]);

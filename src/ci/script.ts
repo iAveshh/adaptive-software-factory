@@ -618,7 +618,9 @@ if [[ "$ZFORGE_CHANGE_ID" =~ ^${jiraKey}-[1-9][0-9]{0,9}$ ]] && { grep -qx ZFORG
   echo "::notice::the Jira ticket $ZFORGE_CHANGE_ID does not let the run start: $WHY; the agent was not run"
   echo "ZFORGE_SKIP=1" >> "$GITHUB_ENV"
   if [ -n "\${ZFORGE_PR:-}" ] && [ "$R" != sections ]; then
-    LAST="$(gh api "repos/$GITHUB_REPOSITORY/issues/$ZFORGE_PR/comments?per_page=100" --jq '[.[] | select(.user.login == "github-actions[bot]")] | last | .body // ""' 2> /dev/null)" || LAST=""
+    APP="$(${CLI} validate-config --app-bot-id --config "$RUNNER_TEMP/zforge.yaml" 2> /dev/null || true)"
+    [[ "$APP" =~ ^[0-9]+$ ]] || APP=0
+    LAST="$(gh api "repos/$GITHUB_REPOSITORY/issues/$ZFORGE_PR/comments?per_page=100" --jq '[.[] | select(.user.login == "github-actions[bot]" or .user.id == '"$APP"')] | last | .body // ""' 2> /dev/null)" || LAST=""
     case "$LAST" in
       *"<!-- zforge:jira-stop $R -->"*) ;;
       *) printf '%s\\n' "<!-- zforge:jira-stop $R -->" "Zforge stopped: the Jira ticket $ZFORGE_CHANGE_ID does not let the run go on: $WHY. Nothing is checked against it, and the agent was not run. Comment /zforge to try again." > "$T/c"
@@ -3108,7 +3110,12 @@ ${ai === null ? '' : `  # A local AI review counts only for the code it reviewed
     if [ -n "$LOCAL_COMMIT" ] && [ "$LOCAL_COMMIT" = "$LOCAL_TAKEN" ]; then LOCAL_COMMIT=""; fi
     # A commit made by the workflow bot (a CI agent run, e.g. before the change was switched to local mode) is never a
     # member's local run.
-    if [ -n "$LOCAL_COMMIT" ] && grep -q 'github-actions\\[bot\\]' <<< "$(fgit log -1 --format='%an%n%ae%n%cn%n%ce' "$LOCAL_COMMIT" 2> /dev/null || echo 'github-actions[bot]')"; then
+    # So is one the App authored (its bot user's number in GitHub's address; 0 without an App matches nothing).
+    local names app
+    app="$(tcli validate-config --app-bot-id --config "$ZFORGE_CONFIG" 2> /dev/null || true)"
+    [[ "$app" =~ ^[1-9][0-9]*$ ]] || app=0
+    names="$(fgit log -1 --format='%an%n%ae%n%cn%n%ce' "$LOCAL_COMMIT" 2> /dev/null || echo 'github-actions[bot]')"
+    if [ -n "$LOCAL_COMMIT" ] && { grep -q 'github-actions\\[bot\\]' <<< "$names" || grep -q "^$app+.*\\[bot\\]@users\\.noreply\\.github\\.com\$" <<< "$names"; }; then
       echo "::warning::$LOCAL_COMMIT was made by the workflow bot, not by a member's local run; it is not taken"
       LOCAL_COMMIT=""
     fi

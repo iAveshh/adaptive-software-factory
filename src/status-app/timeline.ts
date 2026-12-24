@@ -3,7 +3,7 @@ import { approvalsFromEvents, isBotLogin, limitApprovals, type LabelEvent, type 
 import { commitsListing, currentCodeCommits, type EvidenceCommit } from './trailers.js';
 
 /** What readChange reads from GitHub's runs and comments lists. */
-export type Login = { login?: string } | null;
+export type Login = { login?: string; id?: number } | null;
 export type RawRun = {
   id: number;
   status: string;

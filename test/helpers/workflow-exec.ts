@@ -73,6 +73,10 @@ else if (a[0] === 'command' && a[1] === 'pending' && process.env.CMD_PENDING && 
   else writeFileSync(d + '/feedback.md', 'UNTRUSTED FEEDBACK\\nmake it smaller\\n');
   console.log(process.env.CMD_PENDING);
 }
+else if (a[0] === 'validate-config' && a.includes('--app-bot-id') && process.env.REAL_CLI) {
+  const { spawnSync } = await import('node:child_process');
+  process.exit(spawnSync(process.execPath, [process.env.REAL_CLI, ...a], { stdio: 'inherit' }).status ?? 1);
+}
 else if (a[0] === 'validate-config' && a.includes('--ci-wait-minutes')) console.log('1');
 else if (a[0] === 'ci' && a[1] === 'results') { writeFileSync(flag('--out') + '/ci-results.md', 'UNTRUSTED CI RESULTS\\nbuild: failure\\n'); console.log(process.env.CI_NOW ?? 'failed'); }
 else if (a[0] === 'validate-config') console.log(a.includes('--baseline-tests') ? (process.env.BASELINE ?? 'false') : 'ok');

@@ -644,6 +644,15 @@ describe('lineStep', () => {
     expect(hub.merges).toHaveLength(1);
   });
 
+  it("a state comment of zforge's App counts for nothing: the merge line's records are the workflow bot's", async () => {
+    change('issue-1', 1, { 'a.txt': 'a\n' });
+    const id = ask(1);
+    hub.say(1, 'zforge-acme[bot]', `<!-- zforge:line-not-finished ${id} -->`);
+    hub.say(1, 'zforge-acme[bot]', `<!-- zforge:line-off ${id + 100} -->`);
+    await step(ended('issue-1'));
+    expect(hub.merges).toHaveLength(1);
+  });
+
   it('the merge comment is written once per request, not once per tip', async () => {
     change('issue-1', 1, { 'a.txt': 'a\n' });
     const one = ask(1);

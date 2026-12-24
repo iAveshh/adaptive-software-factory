@@ -657,6 +657,18 @@ exec "${join(bin, 'gh-stub')}" "$@"
         expect(readFileSync(join(s.dir, 'harness.out'), 'utf8')).toContain('was made by the workflow bot');
       });
 
+      it("(AIL6b) a review commit authored by zforge's App is not taken as a member's local run", () => {
+        const setup = localCommit('ai-review', { 'review-findings.json': JSON.stringify({ findings: [] }) })
+          .replace('git add -A && git commit -qm "zforge', 'git add -A && git commit --author="zforge-acme[bot] <4242+zforge-acme[bot]@users.noreply.github.com>" -qm "zforge');
+        expect(setup).toContain('--author');
+        const s = scenario('ail-app', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'ai-review', REAL_CLI: bundle, REAL_REVIEW: 'record', ANTHROPIC_API_KEY: '' },
+          { wf: wfAi, setup, yaml: (y) => `${y}network: { mode: report }\ngithub: { app: { slug: zforge-acme, clientId: Iv23liabc, botId: 4242 } }\n` });
+        labelLocal(s);
+        expect(s.run('run')).toBe(0);
+        expect(logOf(s)).not.toContain('cli review record');
+        expect(readFileSync(join(s.dir, 'harness.out'), 'utf8')).toContain('was made by the workflow bot');
+      });
+
       it('(AIL2) a committed findings file that claims green with an open high is recorded not green', () => {
         const findings = JSON.stringify({ green: true, findings: [{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'Broken', body: 'b', status: 'fixed' }], zforge: { reviewerChangedFiles: false, startFinding: null } });
         const s = scenario('ail-green', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'ai-review,await-decision', REAL_CLI: bundle, REAL_REVIEW: 'record', ANTHROPIC_API_KEY: '' },

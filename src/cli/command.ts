@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import { classifyComment, commandDone, pendingCommand } from '../github/command.js';
 import { GhCliClient } from '../github/client.js';
 import { STAGES, type Stage } from '../gates/gates.js';
-import { config, parse, parsePr, required, UsageError } from './context.js';
+import { config, identityFrom, parse, parsePr, required, UsageError } from './context.js';
 import { parseFacts } from './stage.js';
 import { spawnRunner } from './runner.js';
 import { issueNumberOf } from '../change-id.js';
@@ -35,11 +35,16 @@ const commentId = (s: string): number => {
   return Number(s);
 };
 
-/** The trusted config the config step saved. One that cannot be read says on: then nothing is answered here. */
-function mergeLineOn(v: Record<string, unknown>): boolean {
+/** `v` with the trusted config the config step saved, when the command names none. */
+function trusted(v: Record<string, unknown>): Record<string, unknown> {
   const temp = process.env['RUNNER_TEMP'];
+  return typeof v['config'] === 'string' || temp === undefined ? v : { ...v, config: join(temp, 'zforge.yaml') };
+}
+
+/** A config that cannot be read says on: then nothing is answered here. */
+function mergeLineOn(v: Record<string, unknown>): boolean {
   try {
-    return config(typeof v['config'] === 'string' || temp === undefined ? v : { config: join(temp, 'zforge.yaml') }).mergeLine.enabled;
+    return config(trusted(v)).mergeLine.enabled;
   } catch {
     return true;
   }
@@ -72,7 +77,7 @@ export async function commandPending(argv: string[]): Promise<number> {
   const issueNo = issueNumberOf(changeId);
   // --local: a zforge:local change; CI only says once that the member's zforge run answers the command (b3).
   const local = v['local'] === true ? { mention: (typeof v['mention'] === 'string' ? v['mention'] : '').split(' ').filter(Boolean) } : undefined;
-  const r = await pendingCommand(gh, { pr, issue: issueNo, changeId, stage, facts, log, ...(local === undefined ? {} : { local }), ...(blocked === undefined ? {} : { blocked }) });
+  const r = await pendingCommand(gh, { pr, issue: issueNo, changeId, stage, facts, log, who: identityFrom(trusted(v)), ...(local === undefined ? {} : { local }), ...(blocked === undefined ? {} : { blocked }) });
   if (r.feedback !== undefined) writeFileSync(join(out, 'feedback.md'), r.feedback, { mode: 0o600 });
   if (r.findings !== undefined) writeFileSync(join(out, 'human-findings.json'), r.findings, { mode: 0o600 });
   if (r.threads !== undefined) writeFileSync(join(out, 'threads.json'), JSON.stringify(r.threads), { mode: 0o600 });

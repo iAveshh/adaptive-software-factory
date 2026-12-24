@@ -61,6 +61,7 @@ describe('jira.tickets: the ticket step', () => {
     writeFileSync(node, `#!/bin/bash
 printf '%s\\n' "$@" > "$DIR/args"
 [ -z "\${FAKE_FAIL:-}" ] || exit 3
+case " $* " in *" --app-bot-id "*) echo "\${FAKE_APP:-0}" ;; esac
 a=("$@"); for i in "\${!a[@]}"; do [ "\${a[$i]}" = --env-out ] && printf '%b' "\${FAKE_ENV:-}" > "\${a[$((i + 1))]}"; done
 exit 0
 `);
@@ -109,6 +110,13 @@ exit 0
     const sec = ticketStep('ABC-12', { FAKE_ENV: `${SIG}\\nZFORGE_TICKET_STOP=ticket\\nZFORGE_JIRA_REASON=sections\\n`, ZFORGE_PR: '42' });
     expect(sec.env).toContain('ZFORGE_SKIP=1');
     expect(sec.log).not.toContain('gh pr comment');
+  });
+
+  it("the last comment is read among the workflow bot's and, with an App, the App's (by its number)", () => {
+    const stop = { FAKE_ENV: 'ZFORGE_TICKET_STOP=ticket\\nZFORGE_JIRA_REASON=unmarked\\n', ZFORGE_PR: '42' };
+    expect(ticketStep('ABC-12', { ...stop, FAKE_APP: '4242' }).log).toContain('.user.login == "github-actions[bot]" or .user.id == 4242');
+    expect(ticketStep('ABC-12', stop).log).toContain('.user.id == 0');
+    expect(ticketStep('ABC-12', { ...stop, FAKE_APP: '1) or (true' }).log).toContain('.user.id == 0');
   });
 
   it('blocked and parts stops end the run with a PR comment; the relations line reaches GITHUB_ENV, a forged one does not', () => {
