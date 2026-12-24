@@ -25,7 +25,7 @@ export function ageText(ms: number): string {
 }
 
 /** ` · resets 3:20am (UTC)` for a paused change whose reset time is known, else empty. */
-export const resetsText = (v: ChangeView): string => (v.limit?.resets ? ` · resets ${v.limit.resets}` : '');
+const resetsText = (v: ChangeView): string => (v.limit?.resets ? ` · resets ${v.limit.resets}` : '');
 
 /** A change paused at a usage limit, in words; the limit's name and reset only when known. */
 export const limitText = (v: ChangeView): string => `paused · ${v.limit?.name ? `${v.limit.name} ` : ''}usage limit${resetsText(v)}`;

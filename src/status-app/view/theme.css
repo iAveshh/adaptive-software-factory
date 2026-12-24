@@ -1259,6 +1259,11 @@ button.tl-row:focus-visible { outline-offset: -2px; }
   white-space: nowrap;
 }
 
+/* What to do about a usage limit is read in full. */
+.kv dd[data-resume] {
+  white-space: normal;
+}
+
 .acts {
   display: flex;
   flex-wrap: wrap;

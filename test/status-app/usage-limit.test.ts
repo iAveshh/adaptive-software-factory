@@ -122,7 +122,7 @@ describe('what a paused change says', () => {
     const v = paused(1);
     expect(shortStatus(v)).toBe('paused · usage limit');
     expect(rowStatus(v)).toEqual({ text: 'paused · 5-hour usage limit · resets 3:20am (UTC)', tone: 'y' });
-    expect(badgeText(v)).toBe('PAUSED · USAGE LIMIT · resets 3:20am (UTC)');
+    expect(badgeText(v)).toBe('PAUSED · USAGE LIMIT');
     expect(timerText(v, NOW)).toBe('4m00s ago');
     expect(rowTimer(v, NOW)).toEqual({ agent: false, timer: '4m ago' });
     expect(segments(v)).toContain('wait');

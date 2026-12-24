@@ -80,6 +80,19 @@ describe('status view', () => {
     expect(q('.chip')[0]?.dataset['tone']).toBe('y');
   });
 
+  it.each([
+    ['Dec 27, 6:11am (UTC)', 'resets Dec 27, 6:11am (UTC), then comment /zforge'],
+    [null, 'comment /zforge after the reset'],
+  ])('an opened paused change keeps the reset (%s) out of the badge and in the waiting fact', async (resets, words) => {
+    const paused = change(17, { status: 'limited', stage: 'build', waitingSince: null, current: { kind: 'limited', since: iso(4 * MIN) }, limit: { name: 'weekly', resets } });
+    await start(changeScreen(paused));
+    expect(q('[data-card] [data-badge]')[0]?.textContent).toBe('PAUSED · USAGE LIMIT');
+    const fact = q('[data-card] [data-resume]')[0];
+    expect(fact?.previousElementSibling?.textContent).toBe('waiting');
+    expect(fact?.textContent).toBe(words);
+    expect(fact?.className).toBe('tone-wait');
+  });
+
   it('the spend tile marks a total with a change that gave no full figure', async () => {
     await start(board({ ...health(), costPartial: 2 }));
     expect(q('[data-tile="spend"] [data-value]')[0]?.textContent).toBe('$0.94+');
