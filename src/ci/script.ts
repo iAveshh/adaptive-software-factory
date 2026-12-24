@@ -4148,7 +4148,7 @@ fi
  * Step \`deploy\` of the deploy job (trusted): re-checks, then runs the trusted \`deploy\` with ZFORGE_DEPLOY_ALLOWED=1
  * and without GH_TOKEN (the deploy command sees only the deploy.secrets environment secrets), then persists deploy.json.
  */
-export function deployStepScript(secretNames: string[] = [], ai: AiReviewRender | null = null, ci = false, net = false): string {
+export function deployStepScript(secretNames: string[] = [], ai: AiReviewRender | null = null, ci = false, net = false, install = false): string {
   const unset = secretNames.filter((n) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(n)).join(' ');
   return `${prelude('false', '', [], false, ai, false, false, [], false, net)}
 ${deployChecks(ci)}tcli checkpoint check --change "$ID" --before deploy --config "$ZFORGE_CONFIG"
@@ -4156,7 +4156,7 @@ if ! deploy_tree_ok; then
   [ -n "$COMMENTED" ] || comment "Zforge stopped: the code to deploy differs from the verified commit (a change after verification, or a dirty work tree); nothing was deployed."
   exit 1
 fi
-# The trusted tests run AGAIN, immediately before the deploy, on the exact tree being deployed; any agent-written
+${net && install ? '# The install\'s refused calls: recorded only now (a tracked file), before the tests move the proxy log\'s mark.\nnet_report "\${STAGE:-run}" deps proxy\n' : ''}# The trusted tests run AGAIN, immediately before the deploy, on the exact tree being deployed; any agent-written
 # test-result.json is discarded first. A failing or missing result refuses the deploy (and is persisted as failed).
 UNSET_FOR_TESTS="${unset}"
 if ! trusted_tests; then
@@ -4206,8 +4206,8 @@ export const STEP_SHELL = 'env -u BASH_ENV -u ENV bash --noprofile --norc -eo pi
  * restored (rf_restore), so nothing it writes there (BASH_ENV, LD_PRELOAD, PATH entries, outputs) reaches a later
  * step even when it found the file paths through /proc.
  */
-export function depsScript(cmd: string, net = false): string {
-  if (net) return depsNetScript();
+export function depsScript(cmd: string, net = false, deploy = false): string {
+  if (net) return depsNetScript(deploy);
   return `set -euo pipefail
 ${TRUSTED_TOOLS}${RUNNER_FILES}# The evidence folder is hidden from the install scripts (I-1; see hide_evidence in the harness steps).
 # A failed move stops the step (set -e) before anything is removed: the live folder is never deleted.
@@ -4245,8 +4245,9 @@ exit "$rc"
  * restored), but the install is `run-tests --install` as zforge-code, on the deps list, with the tree handed to that
  * account and taken back after its processes are killed. The step loads the prelude (the functions are there), so its
  * env holds the trusted step's token; the install never sees it (the CLI's child is `sudo -u zforge-code env -i`).
+ * In the deploy job the record is not written here: it is a tracked file, and deploy_tree_ok would refuse the changed tree.
  */
-function depsNetScript(): string {
+function depsNetScript(deploy: boolean): string {
   return `${prelude('false', '', [], false, null, false, false, [], false, true)}
 # The evidence folder is hidden from the install scripts (I-1). A failed move stops the step (set -e) before anything is removed.
 EVH="$(mktemp -d "$RUNNER_TEMP/evhold.XXXXXX")"
@@ -4272,8 +4273,7 @@ if [ -e zforge-evidence ] || [ -L zforge-evidence ]; then
 fi
 if [ -e "$EVH/fe" ] || [ -L "$EVH/fe" ]; then mv -T -- "$EVH/fe" zforge-evidence; fi
 rmdir -- "$EVH"
-net_report "\${STAGE:-run}" deps proxy
-exit "$rc"
+${deploy ? '' : 'net_report "\${STAGE:-run}" deps proxy\n'}exit "$rc"
 `;
 }
 

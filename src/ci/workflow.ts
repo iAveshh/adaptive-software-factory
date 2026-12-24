@@ -373,7 +373,7 @@ function noAgentHarnessStep(config: ZforgeConfig): Step {
 }
 
 /** Trusted dependency install BEFORE the harness: NO secrets and no token in its env (install scripts run repo code). */
-function depsStep(config: ZforgeConfig): Step[] {
+function depsStep(config: ZforgeConfig, deploy = false): Step[] {
   const cmd = config.stack.installCommand;
   if (cmd === undefined) return [];
   stackCommandPrefixes(config);
@@ -381,7 +381,7 @@ function depsStep(config: ZforgeConfig): Step[] {
   // loaded). So the step holds GH_TOKEN: the prelude signs gh in, and the stop comment needs it. The install never gets it
   // (run-tests starts the account's command with `env -i`, after `unset GH_TOKEN GITHUB_TOKEN`). A prelude without the
   // token was not feasible: the failure comment of net_stop could not be posted.
-  if (netOn(config)) return [{ id: 'deps', name: 'Install dependencies (as zforge-code; this step holds the job token, the install never gets it; isolated from later steps)', if: SKIP_GUARD, env: TRUSTED_ENV(), run: depsScript(cmd, true) }];
+  if (netOn(config)) return [{ id: 'deps', name: 'Install dependencies (as zforge-code; this step holds the job token, the install never gets it; isolated from later steps)', if: SKIP_GUARD, env: TRUSTED_ENV(), run: depsScript(cmd, true, deploy) }];
   return [{ id: 'deps', name: 'Install dependencies (no secrets, isolated from later steps)', if: SKIP_GUARD, run: depsScript(cmd) }];
 }
 
@@ -653,12 +653,12 @@ function renderDoc(config: ZforgeConfig, adapter: HarnessAdapter, ship: (script:
             run: restoreStepScript(netOn(config)),
           },
           // AFTER the agent step, so the agent cannot alter the installed dependencies the deploy uses.
-          ...depsStep(config),
+          ...depsStep(config, true),
           {
             // Environment secrets reach ONLY this trusted step (deploy.secrets), never the agent step.
             id: 'deploy', name: 'Deploy (trusted)', if: SKIP_GUARD,
             env: withEnvVars({ ...TRUSTED_ENV(config.ci.enabled), ZFORGE_VERIFIED_TIP: '${{ steps.predeploy.outputs.tip }}', ZFORGE_VERIFIED_CODE: VERIFIED_CODE, ...deploySecrets }),
-            run: deployStepScript(config.deploy.secrets, ai, config.ci.enabled, netOn(config)),
+            run: deployStepScript(config.deploy.secrets, ai, config.ci.enabled, netOn(config), config.stack.installCommand !== undefined),
           },
           artifactStep(),
         ],

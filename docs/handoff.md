@@ -86,13 +86,13 @@ Everything here is merged into `main`.
 | Status app | read-only cards | [`status-app.md`](status-app.md) |
 | Tokens and spend | what each agent used, on every pull request and in the status app; checked against real agents on a licence, not yet on a real pull request | [what a change used](daily-use.md#what-a-change-used) |
 | Evaluation | a known-bug set for the reviewer and a test-ticket bench | [maintainers](maintainers.md) |
-| Docs rewrite | new user pages, guides and picture | written on the docs branch, awaiting merge (plan `superpowers/plans/2026-12-24-docs-and-onboarding.md`) |
+| Docs rewrite | new user pages, guides and picture | merged 2026-12-23, PR 57 (plan `superpowers/plans/2026-12-24-docs-and-onboarding.md`) |
 
 ## 5. What is proven, and how
 
 Keep these levels apart: seen on real GitHub, tested offline only (against stand-ins for GitHub and the agent), and never run. Never describe the second as the first. The full lists are in [`status.md`](status.md).
 
-All real runs so far were made before the rename.
+All real tickets so far were run before the rename. What ran since then is in `acceptance/zenith-forge.md`.
 
 ## 6. What is pending
 
@@ -105,11 +105,11 @@ All real runs so far were made before the rename.
 
 ### The name zenith-forge
 
-Asked on 2026-12-22, decided on 2026-12-23: this repository is renamed to zenith-forge and every part to `zforge`. The code and the repository are renamed. The trial and bench repositories still have their old names and installs; they come last. Design: `docs/superpowers/specs/2026-12-23-zenith-forge-rename-design.md`.
+Asked on 2026-12-22, decided on 2026-12-23: this repository is renamed to zenith-forge and every part to `zforge`. The code and the repository are renamed. Release 2.0.0 is published. The Python trial and the bench are moved to it; the pastebin trial waits for its PR 160. The three repositories get their new names last. Rows: `acceptance/zenith-forge.md`; plan: `docs/superpowers/plans/2026-12-23-zenith-forge-rename.md`, tasks 6 and 7. Design: `docs/superpowers/specs/2026-12-23-zenith-forge-rename-design.md`.
 
 ### Docs
 
-The docs rewrite is written on its branch and waits for the owner's merge. It carries out the docs reminder (added 2026-12-21) in the plan `superpowers/plans/2026-12-13-close-decisions-and-real-system-checks.md`.
+The docs rewrite is merged (PR 57). It carries out the docs reminder (added 2026-12-21) in the plan `superpowers/plans/2026-12-13-close-decisions-and-real-system-checks.md`.
 
 ### Still to build or fix
 

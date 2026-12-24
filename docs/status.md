@@ -4,7 +4,7 @@ Up to 1.4.0 the product was called adaptive-software-factory and its command `fa
 
 This page says what was seen on real GitHub, what is untested and why, and what is proven only offline. It describes `main` at 8c1a24b (version 2.0.0). **New to this project?** Start with [`handoff.md`](handoff.md).
 
-**Read this first:** the runs below were made before the rename. No run of zforge 2.0.0 on real GitHub is recorded yet. The details of each run are in the files under `acceptance/`.
+**Read this first:** the runs below were made before the rename. For 2.0.0 the release itself, the move of two of our repositories and `zforge check` are seen (`acceptance/zenith-forge.md`); no ticket is recorded yet. The details of each run are in the files under `acceptance/`.
 
 The agents are Claude Code and Copilot. Cursor stays deferred. OpenCode support was removed on 2026-12-16 ([`decisions.md`](decisions.md)).
 
@@ -46,8 +46,8 @@ The known-bug set has planted bugs in a toy app, so it is easier than real work.
 
 | What | Why |
 |---|---|
-| zforge 2.0.0 itself on real GitHub | the trial and bench projects are not yet moved to the new name |
-| Tokens and spend on the pull request and in the status app | built after 2.0.0; one small ticket with real agents on a Claude licence: tokens and dollars equal to what Claude Code reported, subagents included (trial run 51480328552; GitHub itself was a stand-in). Not seen yet: a pull request on real GitHub, an API key, a whole `zforge run` on a machine, a failed run |
+| Whole tickets with zforge 2.0 on real GitHub | the runs since the rename are not written down yet; the pastebin trial is not yet moved |
+| Tokens and spend on the pull request and in the status app | built after 2.0.1; one small ticket with real agents on a Claude licence: tokens and dollars equal to what Claude Code reported, subagents included (trial run 51480328552; GitHub itself was a stand-in). Not seen yet: a pull request on real GitHub, an API key, a whole `zforge run` on a machine, a failed run |
 | Copilot, every sign-in (`copilot-licence`, `copilot-org`, `openrouter-key`, `openai-compatible`) | no Copilot licence |
 | `zforge setup` against real GitHub (rows FS1 to FS5) | they change repository settings and run on the maintainer's computer |
 | Other front door rows: FD1, FD3 to FD5, FC1 to FC3, FC5, FU5, FU6, and the download and attestation in `zforge update` | not run; the API key account has no credit for the API key rows |
