@@ -391,3 +391,17 @@ describe('m8: a command on a closed or merged pull request', () => {
     expect((await pendingCommand(open, { pr: 7, issue: 1, changeId: 'issue-1', log: '', stage: 'done', facts: F })).line).toBe('fix 40');
   });
 });
+
+describe('handledFromLog after a stop at the usage limit', () => {
+  const claim = 'Zforge-Command-Handled: revise-spec 7\n';
+  const back = 'Zforge-Usage-Limit: command 7\n';
+  it('a command given back is open again, also after more than one stop', () => {
+    expect(handledFromLog(claim + back)).toEqual([]);
+    expect(handledFromLog(claim + back + claim + back)).toEqual([]);
+    expect(handledFromLog(claim + back + claim)).toHaveLength(2);
+  });
+  it('gives back only the command it names', () => {
+    expect(handledFromLog(`${claim}Zforge-Command-Handled: fix 8\n${back}`)).toEqual([{ kind: 'fix', id: 8 }]);
+    expect(handledFromLog(`${claim}Zforge-Usage-Limit: ci-fix ${'a'.repeat(40)}\n`)).toHaveLength(1);
+  });
+});
