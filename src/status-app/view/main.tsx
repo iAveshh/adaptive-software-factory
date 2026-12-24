@@ -4,7 +4,7 @@ import type { ChangeView, ReviewText } from '../change.js';
 import type { Health, MergedChange } from '../health.js';
 import type { PollResult } from '../store.js';
 import { isMine, sortInFlight, sortWaiting } from '../waiting.js';
-import { createAppBridge, type Bridge, type Initial, type Theme } from './bridge.js';
+import { createAppBridge, type Bridge, type Initial, type PollAsk, type Theme } from './bridge.js';
 import { Board } from './board.js';
 import { Chips } from './chips.js';
 import { TOAST_MS, toastsFrom, useNow } from './live.js';
@@ -33,7 +33,7 @@ export interface Model {
   focus: number | null;
   /** Each running local agent's latest line, by PR: view-only text, replaced by every poll. */
   lines: ReadonlyMap<number, string>;
-  /** Each change's AI review and comment text, by PR: view-only untrusted text, kept from the poll that last sent the change. */
+  /** Each change's AI review and comment text, by PR: view-only untrusted text, kept from the poll that last sent it. */
   reviewText: ReadonlyMap<number, ReviewText>;
   /** The change whose stage timeline is open on the board or the chips. */
   open: number | null;
@@ -173,11 +173,9 @@ export function applyPoll(m: Model, p: PollResult, full: boolean): Model {
   const lines = new Map(Object.entries(p.lines ?? {}).map(([pr, line]) => [Number(pr), line]));
   // A changed change brings its whole text (none when it has no entry); a removed one takes its text away.
   const reviewText = new Map(full ? [] : m.reviewText);
-  for (const v of p.changed) {
-    const text = p.reviewText?.[v.pr];
-    if (text === undefined) reviewText.delete(v.pr);
-    else reviewText.set(v.pr, text);
-  }
+  for (const v of p.changed) if (p.reviewText?.[v.pr] === undefined) reviewText.delete(v.pr);
+  // Also the texts of changes that did not change, when the poll was asked for them.
+  for (const [pr, text] of Object.entries(p.reviewText ?? {})) reviewText.set(Number(pr), text);
   for (const pr of p.removed) reviewText.delete(pr);
   return { ...m, screen, repo, views, gone, mine, health, merged: p.merged ?? m.merged, order, lines, reviewText, toasts, updatedAt: p.updatedAt, paused: p.paused, error: p.error, lost: false };
 }
@@ -296,6 +294,8 @@ export function mount(root: HTMLElement, bridge: Bridge, opts: { pollMs?: number
   let ownTheme = storedTheme();
   /** The next poll comes at once. */
   let soon = false;
+  /** The first answer had no review text: ask for it until a poll has succeeded. */
+  let wantText = false;
 
   const applyTheme = () => {
     html.dataset['theme'] = ownTheme ?? hostTheme;
@@ -362,9 +362,14 @@ export function mount(root: HTMLElement, bridge: Bridge, opts: { pollMs?: number
     const asked = askAll ? null : cursor;
     askAll = false;
     try {
-      const wantMerged = model?.screen === 'board' && model.merged === null;
-      const p = await (wantMerged ? bridge.poll(asked, { merged: true }) : bridge.poll(asked));
+      const ask: PollAsk = {
+        ...(model?.screen === 'board' && model.merged === null ? { merged: true } : {}),
+        // A full answer (asked with no cursor) has every text anyway.
+        ...(wantText && asked !== null ? { reviewText: true } : {}),
+      };
+      const p = await (Object.keys(ask).length > 0 ? bridge.poll(asked, ask) : bridge.poll(asked));
       if (stopped || model === null) return;
+      wantText = false;
       cursor = p.cursor;
       update(applyPoll(model, p, asked === null));
     } catch {
@@ -384,8 +389,11 @@ export function mount(root: HTMLElement, bridge: Bridge, opts: { pollMs?: number
     if (timer !== null) clearTimeout(timer);
     cursor = from;
     update(next);
+    wantText = from !== null;
     // Polling starts either way: after a failed first answer it asks for everything and may still recover.
-    timer = setTimeout(() => void tick(), pollMs);
+    // With the AI reviewer on, the questions and findings are still to come: poll at once.
+    const textDue = wantText && [...next.views.values()].some((v) => v.aiReview === true);
+    timer = setTimeout(() => void tick(), textDue ? 0 : pollMs);
   };
   const failed = () => first({ ...blank, error: NOT_LOADED }, null);
   timer = setTimeout(failed, INITIAL_MS);

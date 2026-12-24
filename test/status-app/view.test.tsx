@@ -817,6 +817,7 @@ describe('AI review on the cards', () => {
 
   it('the board shows the "Decision needed" strip only with a decision waiting, and the avg rounds figure', async () => {
     await start(board(health(), { open: [...snapshot().open, aiChange(33)] }), [
+      quiet(), // the poll that comes at once
       quiet({ changed: [aiChange(33)], reviewText: { 33: reviewText() } }),
       quiet({ changed: [aiChange(33, { stage: 'ai-fix', status: 'agent', current: { kind: 'agent-ci', since: iso(0) }, review: review(33, { counts: { high: 0, medium: 1, low: 1, decision: 0 } }) })] }),
     ]);
@@ -925,6 +926,7 @@ describe('AI review on the cards', () => {
     const decided = aiChange(33, { stage: 'ai-fix', status: 'agent', current: { kind: 'agent-ci', since: iso(0) },
       review: review(33, { counts: { high: 0, medium: 1, low: 1, decision: 0 }, items: review(33).items.map((i) => (i.key === 'd1' ? { ...i, state: 'decided' as const } : i)) }) });
     await start(inFlight([{ v: reviewing(33), mine: true }]), [
+      quiet(), // the poll that comes at once
       quiet({ changed: [aiChange(33)] }),
       quiet({ changed: [decided], reviewText: { 33: reviewText([person(9, 'Keep 90 days', 'd1')]) } }),
     ]);
@@ -985,7 +987,7 @@ describe('the board: counts, tabs and theme', () => {
   it('asks for the merged changes while the board is without them, and at once when the Spend tab opens', async () => {
     const bridge = await start(board(), [quiet(), quiet({ cursor: 3, merged: [] })]);
     await vi.advanceTimersByTimeAsync(5000);
-    expect(bridge.poll).toHaveBeenLastCalledWith(1, { merged: true });
+    expect(bridge.poll).toHaveBeenLastCalledWith(1, { merged: true, reviewText: true });
     await spendTab();
     expect(bridge.poll).toHaveBeenCalledTimes(2);
     expect(bridge.poll).toHaveBeenLastCalledWith(2, { merged: true });
@@ -994,6 +996,21 @@ describe('the board: counts, tabs and theme', () => {
     await click('[data-tab="overview"]');
     await spendTab();
     expect(bridge.poll).toHaveBeenCalledTimes(3);
+  });
+
+  it('polls at once for the review text only with the AI reviewer on, and asks until a poll succeeds', async () => {
+    const plain = await start(board());
+    expect(plain.poll).not.toHaveBeenCalled();
+    unmount?.();
+    const ai = fakeBridge(inFlight([{ v: aiChange(33) }]));
+    ai.poll.mockRejectedValueOnce(new Error('down'));
+    unmount = mount(root, ai);
+    await flush();
+    expect(ai.poll.mock.calls).toEqual([[1, { reviewText: true }]]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(ai.poll).toHaveBeenLastCalledWith(1, { reviewText: true });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(ai.poll).toHaveBeenLastCalledWith(2);
   });
 
   it('arrow keys move between the tabs', async () => {

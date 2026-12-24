@@ -330,7 +330,7 @@ describe('motion', () => {
     await nextPoll();
     expect(q('[data-badge]')[0]?.textContent).toBe('DECISION');
     expect(q('[data-comments="33"] [data-item]')).toHaveLength(4);
-    await start(inFlight([{ v: reviewing, mine: true }]), [quiet({ changed: [aiChange(33)], reviewText: { 33: reviewText() } })]);
+    await start(inFlight([{ v: reviewing, mine: true }]), [quiet(), quiet({ changed: [aiChange(33)], reviewText: { 33: reviewText() } })]);
     await nextPoll();
     expect(q('.toast').map((e) => e.textContent)).toEqual(['#33 review r2: 0 high, 1 medium, 1 low']);
     await q('[data-pr="33"] .chip')[0]!.click();

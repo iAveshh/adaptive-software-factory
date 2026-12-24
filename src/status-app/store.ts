@@ -38,6 +38,7 @@ export interface PollResult {
   /**
    * Pull request number to the text of its AI review and pull request comments, for each change in `changed` that has
    * any (a changed change without an entry has none), for the view only: like `lines`, never on a ChangeView.
+   * With `reviewText` asked for, the texts of every open change, changed or not.
    */
   reviewText: Record<number, ReviewText>;
 }
@@ -363,7 +364,7 @@ export function createStore(o: {
     schedule(g);
   }
 
-  async function poll(cursor: number | null, o: { merged?: boolean } = {}): Promise<PollResult> {
+  async function poll(cursor: number | null, o: { merged?: boolean; reviewText?: boolean } = {}): Promise<PollResult> {
     lastPoll = now();
     if (!looping) {
       looping = true;
@@ -378,7 +379,8 @@ export function createStore(o: {
     const all = cursor === null || cursor > version;
     const changed = [...views.values()].filter((x) => all || x.v > cursor).map((x) => x.view);
     const reviewText: Record<number, ReviewText> = {};
-    for (const v of changed) {
+    // The first answer a card is opened with carries no text: it asks for that of the changes it already has.
+    for (const v of o.reviewText === true ? [...views.values()].map((x) => x.view) : changed) {
       const text = texts.get(v.pr);
       if (text !== undefined) reviewText[v.pr] = text;
     }

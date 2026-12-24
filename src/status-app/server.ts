@@ -139,11 +139,12 @@ export function createStatusServer(o: { store: Store; viewHtml: string }): McpSe
       inputSchema: z.object({
         cursor: z.number().int().nonnegative().nullable(),
         merged: z.boolean().optional().describe('Send the merged changes even when they did not change'),
+        reviewText: z.boolean().optional().describe('Send the review text of every open change, changed or not'),
       }),
       _meta: ui(['app']),
     },
-    async ({ cursor, merged }) => {
-      const p = await store.poll(cursor, { merged });
+    async ({ cursor, merged, reviewText }) => {
+      const p = await store.poll(cursor, { merged, reviewText });
       return result(pollText(p), p as unknown as Record<string, unknown>);
     },
   );

@@ -311,4 +311,18 @@ describe('status MCP server', () => {
       expect(text(r)).not.toContain('\n');
     }
   });
+
+  it('zforge_poll sends the review text of unchanged changes when asked; no model-visible result has it', async () => {
+    const SECRET = 'SECRET-FINDING-91c2';
+    const text: ReviewText = { findings: { d1: { id: 'd1', title: SECRET, body: SECRET } }, comments: [{ id: 1, author: 'a', at: '2026-12-14T11:00:00Z', body: SECRET, kind: 'person', url: 'u' }] };
+    const { client } = await connect('ok', { review: { 15: { view: { aiReview: true }, text } } });
+    const overview = await call(client, 'zforge_overview');
+    const visible = [overview, await call(client, 'zforge_in_flight'), await call(client, 'zforge_waiting'), await call(client, 'zforge_change', { pr: 15 })];
+    for (const r of visible) expect(JSON.stringify(r)).not.toContain(SECRET);
+    const cursor = overview.structuredContent?.['cursor'] as number;
+    expect((await call(client, 'zforge_poll', { cursor })).structuredContent?.['reviewText']).toEqual({});
+    const asked = await call(client, 'zforge_poll', { cursor, reviewText: true });
+    expect(asked.structuredContent?.['reviewText']).toEqual({ 15: text });
+    expect(JSON.stringify(asked.content)).not.toContain(SECRET);
+  });
 });

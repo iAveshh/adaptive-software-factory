@@ -75,7 +75,7 @@ export function fakeBridge(initial: Initial, polls: PollResult[] = []) {
   const cbs: ((t: 'light' | 'dark') => void)[] = [];
   return {
     initial: async () => initial,
-    poll: vi.fn(async (_cursor: number | null, _o?: { merged?: boolean }) => polls.shift() ?? quiet()),
+    poll: vi.fn(async (_cursor: number | null, _o?: { merged?: boolean; reviewText?: boolean }) => polls.shift() ?? quiet()),
     openLink: vi.fn(async (_url: string) => true),
     theme: () => theme,
     onTheme: (cb: (t: 'light' | 'dark') => void) => void cbs.push(cb),

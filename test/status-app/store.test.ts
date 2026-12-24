@@ -571,4 +571,15 @@ describe('withLocal', () => {
     expect(withLocal(base, undefined)).toBe(base);
     expect(withLocal(base, rec({ state: 'failed' }))).toBe(base);
   });
+
+  it('sends the review text of every open change when asked, whatever changed', async () => {
+    const { s, st } = setup();
+    const text = (title: string): ReviewText => ({ findings: { d1: { id: 'd1', title, body: '' } }, comments: [] });
+    st.text = { 15: text('one'), 17: text('two') };
+    const first = await s.poll(null);
+    expect((await s.poll(first.cursor)).reviewText).toEqual({});
+    const asked = await s.poll(first.cursor, { reviewText: true });
+    expect(asked).toMatchObject({ changed: [], reviewText: { 15: text('one'), 17: text('two') } });
+    expect((await s.poll(first.cursor)).reviewText).toEqual({});
+  });
 });
