@@ -120,7 +120,7 @@ The order is the five numbered points of design part 4. A lost lease on save: re
 
 ### Task 3: The workflow, without conflicts
 
-**Files:** Modify `src/ci/workflow.ts`, `src/ci/script.ts`, `src/cli/update.ts`, `src/git/branch-update.ts` (`updateReason` gains the reason `turn`), `src/cli/review.ts` (restart passes `turn` on, prints `restarted`), `src/review/restart.ts`; `test/helpers/workflow-exec-pipeline.ts` (fake `gh`: activity, merge, dispatch, repository settings; a second change); test `test/workflow-exec-pipeline-line.test.ts`, `test/workflow.test.ts`.
+**Files:** Modify `src/ci/workflow.ts`, `src/ci/script.ts`, `src/cli/update.ts`, `src/git/branch-update.ts` (`updateReason` gains the reason `turn`), `src/cli/review.ts` (restart passes `turn` on, prints `restarted`), `src/review/restart.ts`; `test/helpers/workflow-exec-pipeline.ts` (fake `gh`: activity, merge, dispatch, repository settings; a second change); test `test/workflow-exec-pipeline-line-*.test.ts`, `test/workflow.test.ts`.
 
 **Interfaces:** Consumes `line step`, `line wanted`. Produces run job outputs `line` (`done` | `turn` | `command`), `line_stage`, `line_tip`, `line_base`, `turn`; restart job output `restarted`; job `line`; workflow input `turn` (matched against `^[0-9a-f]{32}$`).
 
@@ -138,7 +138,7 @@ Decisions:
 
 ### Task 4: The builder solves text conflicts
 
-**Files:** Modify `src/git/branch-update.ts` (`markerMerge`, `unsolved`), `src/cli/update.ts` (`update resolve-check`), `src/gates/gates.ts` (`STAGES` gains `resolve`, never returned by `nextStage`), `src/ci/script.ts`, `src/config/schema.ts` if stages have settings, `core/skills/zforge-build/SKILL.md`, the verify and review skills; tests `test/branch-update.test.ts`, `test/workflow-exec-pipeline-line.test.ts`.
+**Files:** Modify `src/git/branch-update.ts` (`markerMerge`, `unsolved`), `src/cli/update.ts` (`update resolve-check`), `src/gates/gates.ts` (`STAGES` gains `resolve`, never returned by `nextStage`), `src/ci/script.ts`, `src/config/schema.ts` if stages have settings, `core/skills/zforge-build/SKILL.md`, the verify and review skills; tests `test/branch-update.test.ts`, `test/workflow-exec-pipeline-line-*.test.ts`.
 
 **Interfaces (produces):**
 
