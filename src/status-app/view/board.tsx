@@ -7,7 +7,7 @@ import type { Row } from '../timeline.js';
 import { countUp, stopCount } from './motion.js';
 import { filterChanges, NO_FILTERS, revealing, spendItems, stateOf, type Filters, type Sort, type StateFilter } from './controls.js';
 import { ChangeDetail, DecisionStrip, Empty, FlipList } from './screens.js';
-import { AgentBars, Money, moneyOf, SpendTab, type SpendView } from './spend.js';
+import { AgentBars, LeftOut, Money, moneyOf, SpendTab, type SpendView } from './spend.js';
 import { aiApproved, currentRow, rowStatus, SevBadges, StageBar, StatusIcon, stagesOf, timerText } from './timeline.js';
 
 export { barFill, rowStatus } from './timeline.js';
@@ -402,13 +402,15 @@ export function Board(p: BoardProps) {
 
   const owners = [...new Set(p.list.flatMap((v) => (v.owner === null ? [] : [v.owner])))].sort();
   const stages = stagesOf(p.list);
-  // A picked person or stage that no open change has any more is dropped, so the list is not silently empty.
+  const ai = p.list.some((v) => v.aiReview === true);
+  // A picked person, stage or count that the open changes no longer have is dropped, so the list is not silently empty.
+  const state = !ai && (filters.state === 'review' || filters.state === 'decision') ? null : filters.state;
   const owner = filters.owner !== null && owners.includes(filters.owner) ? filters.owner : null;
   const stage = filters.stage !== null && stages.includes(filters.stage) ? filters.stage : null;
-  const picked: Filters = { ...filters, owner, stage };
+  const picked: Filters = { ...filters, state, owner, stage };
   useLayoutEffect(() => {
-    if (owner !== filters.owner || stage !== filters.stage) setFilters({ ...filters, owner, stage });
-  }, [owner, stage]);
+    if (state !== filters.state || owner !== filters.owner || stage !== filters.stage) setFilters(picked);
+  }, [state, owner, stage]);
   useLayoutEffect(() => {
     const row = wanted.current === null ? null : lists.current?.querySelector<HTMLElement>(`li[data-pr="${wanted.current}"]:not([data-ghost])`);
     if (!row) return;
@@ -433,6 +435,7 @@ export function Board(p: BoardProps) {
       <>
         {head}
         <Empty title="No zforge changes yet" body="The board fills in when zforge opens its first pull request." />
+        <LeftOut n={h.closedLeftOut} />
       </>
     );
   }
@@ -445,6 +448,8 @@ export function Board(p: BoardProps) {
   const toSpend = () => {
     setSpendView({ scope: 'merged', days: 14, agent: null, open: null });
     openTab('spend');
+    // What was clicked goes away with the overview: the focus goes to the tab that opened.
+    nav.current?.querySelector<HTMLElement>('[data-tab="spend"]')?.focus({ preventScroll: true });
     nav.current?.scrollIntoView?.({ block: 'nearest' });
   };
   const onKey = (e: KeyboardEvent) => {
@@ -456,7 +461,6 @@ export function Board(p: BoardProps) {
     (e.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-tab="${next}"]`)?.focus();
   };
 
-  const ai = p.list.some((v) => v.aiReview === true);
   const states = p.list.map(stateOf);
   const all = filterChanges(p.list, NO_FILTERS);
   const shown = filterChanges(p.list, picked);
@@ -480,11 +484,11 @@ export function Board(p: BoardProps) {
         {tab === 'overview' ? (
           <>
             <div class="sec counts" data-section="counts">
-              {COUNTS.filter(([, , aiOnly]) => ai || !aiOnly).map(([state, label]) => {
-                const n = states.filter((s) => s === state).length;
+              {COUNTS.filter(([, , aiOnly]) => ai || !aiOnly).map(([of, label]) => {
+                const n = states.filter((s) => s === of).length;
                 return (
-                  <button key={state} type="button" data-count={state} data-zero={n === 0 ? '' : undefined} aria-pressed={filters.state === state}
-                    onClick={() => setFilters({ ...picked, state: filters.state === state ? null : state })}>
+                  <button key={of} type="button" data-count={of} data-zero={n === 0 ? '' : undefined} aria-pressed={state === of}
+                    onClick={() => setFilters({ ...picked, state: state === of ? null : of })}>
                     <b class="num">{n}</b>
                     <span>{label}</span>
                   </button>
@@ -497,6 +501,7 @@ export function Board(p: BoardProps) {
                 The last 14 days <span class="hint">against the 14 days before</span>
               </h2>
               {h === null ? <p class="note">Loading the 14-day figures…</p> : <Kpis h={h} aiReview={ai} onSpend={toSpend} />}
+              {h === null ? null : <LeftOut n={h.closedLeftOut} />}
             </div>
             <Lane list={all} stage={stage} onStage={(r) => setFilters({ ...picked, stage: stage === r ? null : r })} onPick={pick} />
             <div ref={lists} class="sec" data-section="flight">
@@ -515,7 +520,12 @@ export function Board(p: BoardProps) {
               {p.list.length > 0 && shown.length === 0 ? (
                 <p class="note">
                   Nothing matches.{' '}
-                  <button type="button" class="link" data-action="clear" onClick={() => setFilters({ ...NO_FILTERS, sort: filters.sort })}>
+                  <button type="button" class="link" data-action="clear"
+                    onClick={() => {
+                      // This button goes away with the filters.
+                      lists.current?.querySelector<HTMLElement>('[data-control="search"]')?.focus();
+                      setFilters({ ...NO_FILTERS, sort: filters.sort });
+                    }}>
                     Clear filters
                   </button>
                 </p>
@@ -532,6 +542,7 @@ export function Board(p: BoardProps) {
           <SpendTab
             items={spendItems(p.list, p.merged ?? [], { scope: spendView.scope, days: spendView.days, now: p.now })}
             loading={p.merged === null && spendView.scope !== 'open'}
+            leftOut={h?.closedLeftOut ?? 0}
             view={spendView}
             now={p.now}
             onView={(c) => setSpendView((v) => ({ ...v, ...c }))}

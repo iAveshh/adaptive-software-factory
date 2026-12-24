@@ -108,6 +108,11 @@ describe('computeHealth', () => {
     expect(h.spend?.total.costUsd.unknown).toBe(true);
     expect(computeHealth([closed(1, D, { costUsd: 0.5 })], [], now).costPartial).toBe(0);
   });
+  it('a change without a readable cost marks the tokens of the total too, not only the dollars', () => {
+    const cost = { costUsd: 0.5, runs: [{ stage: 'build', model: null, costUsd: 0.5, tokens: { input: 1, cacheWrite: 2, cacheRead: 3, output: 4 } }] };
+    const total = computeHealth([closed(1, D, { costUsd: 0.5, cost }), closed(2, D)], [], now).spend?.total;
+    for (const k of ['newInput', 'cached', 'output', 'costUsd'] as const) expect(total?.[k], k).toMatchObject({ unknown: true, none: false });
+  });
   it('a record total below the sum of its runs is not lost when the changes are added up', () => {
     const low = { costUsd: 0, runs: [{ stage: 'build', model: null, costUsd: 5 }] };
     const h = computeHealth([closed(1, D, { cost: low }), closed(2, D, { cost: { costUsd: 3 } })], [], now);

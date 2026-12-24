@@ -253,7 +253,10 @@ function spendOver(inWindow: ClosedChange[], missing: number): Spend | null {
     ...(records.every((r) => r.reported === false) ? { reported: false as const } : {}),
   });
   if (spend === null || missing === 0) return spend;
-  return { ...spend, noFigure: Math.max(spend.noFigure, missing), total: { ...spend.total, costUsd: { ...spend.total.costUsd, unknown: true } } };
+  // As sumSpends marks it: the missing part is missing from the tokens too.
+  const total = { ...spend.total };
+  for (const k of ['newInput', 'cached', 'output', 'costUsd'] as const) total[k] = { ...total[k], unknown: true };
+  return { ...spend, noFigure: Math.max(spend.noFigure, missing), total };
 }
 
 const sum = (spans: Span[]): number => spans.reduce((s, x) => s + Math.max(0, t(x.to) - t(x.from)), 0);

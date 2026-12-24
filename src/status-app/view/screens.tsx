@@ -273,7 +273,7 @@ export function ChangeDetail(p: {
             <p class="note">{costText(v.spend)}</p>
           </>
         ) : (
-          <p class="note">{v.costUsd === null ? 'Spend not reported.' : `${dollars(v.costUsd)}; no figures by agent.`}</p>
+          <p class="note">{!v.costUsd ? 'Spend not reported.' : `${dollars(v.costUsd)}; no figures by agent.`}</p>
         )}
       </div>
       <Links v={v} />
@@ -323,8 +323,8 @@ export function ChangeCard(p: { v: ChangeView; mine?: boolean; gone?: boolean })
         </dd>
         <AiReviewFact v={v} />
         <dt>cost</dt>
-        <dd class={!v.spend && v.costUsd === null ? 'tone-mut' : 'num'} data-cost="">
-          {v.spend ? costText(v.spend) : v.costUsd === null ? 'not reported' : `$${v.costUsd.toFixed(3)}`}
+        <dd class={!v.spend && !v.costUsd ? 'tone-mut' : 'num'} data-cost="">
+          {v.spend ? costText(v.spend) : !v.costUsd ? 'not reported' : `$${v.costUsd.toFixed(3)}`}
         </dd>
         <dt>waiting</dt>
         <dd class={waitFrom === null ? 'tone-mut' : 'tone-wait'}>{waitFrom === null ? '—' : <Age from={waitFrom} data="waiting" />}</dd>

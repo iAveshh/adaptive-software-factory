@@ -14,10 +14,10 @@ export const NO_FILTERS: Filters = { state: null, text: '', owner: null, stage: 
 const STATE_OF: Record<Tone, StateFilter | null> = { o: 'decision', y: 'waiting', b: 'working', p: 'review', r: 'failed', g: null, m: null };
 export const stateOf = (v: ChangeView): StateFilter | null => STATE_OF[rowStatus(v).tone];
 
-/** The known dollars: the spend's total, else the cost figure; null when there is none. */
+/** The known dollars: the spend's total, else the cost figure; null when there is none. A 0 without a run is not a figure. */
 export function dollarsOf(x: { spend?: Spend | null; costUsd: number | null }): number | null {
   const total = x.spend?.total.costUsd;
-  return total && !total.none ? total.sum : x.costUsd;
+  return total && !total.none ? total.sum : x.costUsd || null;
 }
 
 const since = (v: ChangeView): number => {

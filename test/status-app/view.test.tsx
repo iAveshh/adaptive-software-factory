@@ -1366,3 +1366,69 @@ describe('the Spend tab', () => {
     expect(text()).toContain('No changes in this period.');
   });
 });
+
+describe('what the card does not know, and where the focus goes', () => {
+  const note = (sel: string) => q(sel)[0]?.textContent;
+
+  it('says how many closed changes could not be read, under the figures and in the Spend tab but not for open ones', async () => {
+    await start(board(health({ closedLeftOut: 2 })), [quiet({ merged: done() })]);
+    const two = '2 closed changes could not be read and are not counted.';
+    expect(note('[data-section="figures"] [data-left-out]')).toBe(two);
+    await spendTab();
+    expect(note('[data-left-out]')).toBe(two);
+    await click('[data-scope="merged"]');
+    expect(note('[data-left-out]')).toBe(two);
+    await click('[data-scope="open"]');
+    expect(q('[data-left-out]')).toHaveLength(0);
+  });
+
+  it('says it for one, also on a board with nothing to show; says nothing when all were read', async () => {
+    await start(board(health({ closedLeftOut: 1, merged: 0, mergedPrior: 0, enoughHistory: false }), { open: [] }));
+    expect(note('[data-left-out]')).toBe('1 closed change could not be read and is not counted.');
+    unmount?.();
+    await start(board());
+    expect(q('[data-left-out]')).toHaveLength(0);
+  });
+
+  it('clears the review and decision filters when their counts go away', async () => {
+    const reviewing = aiChange(34, { stage: 'ai-review', status: 'agent', waitingSince: null, current: { kind: 'ai-review', since: iso(MIN) } });
+    for (const [state, v] of [['review', reviewing], ['decision', aiChange(33)]] as const) {
+      await start(board(health(), { open: [...snapshot().open, v] }), [quiet(), quiet({ removed: [v.pr] })]);
+      await click(`[data-count="${state}"]`);
+      expect(rows()).toEqual([String(v.pr)]);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(q(`[data-count="${state}"]`)).toHaveLength(0);
+      expect(rows()).toHaveLength(6);
+      expect(text()).not.toContain('Nothing matches.');
+      unmount?.();
+    }
+  });
+
+  it('a change that cost 0 without a run is "not reported", never $0.00', async () => {
+    const free = change(15, { costUsd: 0, spend: null });
+    await start(board(health(), { open: [free] }));
+    expect(money(15)).toBe('not reported');
+    await click('li[data-pr="15"] .row');
+    expect(text()).toContain('Spend not reported.');
+    expect(text()).not.toContain('$0.00');
+    unmount?.();
+    await start(changeScreen(free));
+    expect(q('[data-cost]')[0]?.textContent).toBe('not reported');
+  });
+
+  it('moves the focus to the Spend tab from the spend figure and "By pull request", and to the search box from "Clear filters"', async () => {
+    await start(board());
+    const focused = () => document.activeElement?.getAttribute('data-tab') ?? document.activeElement?.getAttribute('data-control');
+    for (const from of ['[data-tile="spend"]', '[data-action="spend"]']) {
+      await click('[data-tab="overview"]');
+      q(from)[0]!.focus();
+      await click(from);
+      expect(focused(), from).toBe('spend');
+    }
+    await click('[data-tab="overview"]');
+    await type('[data-control="search"]', 'nothing like it', 'input');
+    q('[data-action="clear"]')[0]!.focus();
+    await click('[data-action="clear"]');
+    expect(focused()).toBe('search');
+  });
+});

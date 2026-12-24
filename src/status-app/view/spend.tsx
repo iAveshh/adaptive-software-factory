@@ -18,7 +18,8 @@ const usdText = (r: SpendRow, reported: boolean): string => (r.costUsd.none ? (r
 
 export function moneyOf(spend: Spend | null | undefined, costUsd: number | null): MoneyText {
   if (spend) return { usd: usdText(spend.total, spend.reported), tokens: tokensText(spend.total) };
-  return costUsd === null ? { usd: 'not reported', tokens: '' } : { usd: dollars(costUsd), tokens: 'tokens not recorded' };
+  // Without runs behind it a 0 is no figure, as the totals treat it.
+  return !costUsd ? { usd: 'not reported', tokens: '' } : { usd: dollars(costUsd), tokens: 'tokens not recorded' };
 }
 
 export function Money(p: MoneyText) {
@@ -27,6 +28,16 @@ export function Money(p: MoneyText) {
       <b>{p.usd}</b>
       {p.tokens === '' ? null : <span>{p.tokens}</span>}
     </span>
+  );
+}
+
+/** The closed changes the server could not read: they are in none of the figures. */
+export function LeftOut(p: { n: number }) {
+  if (!(p.n > 0)) return null;
+  return (
+    <p class="note" data-left-out="">
+      {p.n === 1 ? '1 closed change could not be read and is not counted.' : `${p.n} closed changes could not be read and are not counted.`}
+    </p>
   );
 }
 
@@ -141,6 +152,8 @@ export function SpendTab(p: {
   items: readonly SpendItem[];
   /** The merged changes have not come yet. */
   loading: boolean;
+  /** Closed changes that could not be read. */
+  leftOut: number;
   view: SpendView;
   now: number;
   onView(change: Partial<SpendView>): void;
@@ -171,11 +184,14 @@ export function SpendTab(p: {
       </span>
     </div>
   );
+  // Only merged changes can be left out, so not under "Open".
+  const missing = p.view.scope === 'open' ? null : <LeftOut n={p.leftOut} />;
   if (p.loading || p.items.length === 0) {
     return (
       <>
         {controls}
         <p class="note">{p.loading ? 'Loading merged changes…' : 'No changes in this period.'}</p>
+        {missing}
       </>
     );
   }
@@ -196,6 +212,7 @@ export function SpendTab(p: {
           {each}
         </div>
         {total ? <div class="note">{costText(total)}</div> : null}
+        {missing}
       </div>
       {total && total.rows.length > 0 ? (
         <div>
