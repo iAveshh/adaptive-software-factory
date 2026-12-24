@@ -4,7 +4,7 @@ import type { ChangeView } from '../../src/status-app/change.js';
 import type { PullSummary } from '../../src/status-app/change.js';
 import type { ReadClient } from '../../src/status-app/github.js';
 import { GithubReadError } from '../../src/status-app/github.js';
-import { type ApprovalKind, computeHealth, type ClosedChange } from '../../src/status-app/health.js';
+import { type ApprovalKind, computeHealth, mergedChanges, type ClosedChange } from '../../src/status-app/health.js';
 import { readClosed } from '../../src/status-app/health.js';
 import { extraRunsOf, parseCommits } from '../../src/status-app/trailers.js';
 import { waitingFor } from '../../src/status-app/waiting.js';
@@ -39,6 +39,8 @@ const view = (o: Partial<ChangeView> & { pr: number }): ChangeView => ({
 const closed = (pr: number, mergedAgo: number | null, o: Partial<ClosedChange> = {}): ClosedChange => ({
   pr,
   title: `t${pr}`,
+  url: `https://github.com/o/r/pull/${pr}`,
+  owner: 'bob',
   failedRun: false,
   stageMs: {},
   mergedAt: mergedAgo === null ? null : ago(mergedAgo),
@@ -106,6 +108,11 @@ describe('computeHealth', () => {
     expect(h.spend?.total.costUsd.unknown).toBe(true);
     expect(computeHealth([closed(1, D, { costUsd: 0.5 })], [], now).costPartial).toBe(0);
   });
+  it('a change without a readable cost marks the tokens of the total too, not only the dollars', () => {
+    const cost = { costUsd: 0.5, runs: [{ stage: 'build', model: null, costUsd: 0.5, tokens: { input: 1, cacheWrite: 2, cacheRead: 3, output: 4 } }] };
+    const total = computeHealth([closed(1, D, { costUsd: 0.5, cost }), closed(2, D)], [], now).spend?.total;
+    for (const k of ['newInput', 'cached', 'output', 'costUsd'] as const) expect(total?.[k], k).toMatchObject({ unknown: true, none: false });
+  });
   it('a record total below the sum of its runs is not lost when the changes are added up', () => {
     const low = { costUsd: 0, runs: [{ stage: 'build', model: null, costUsd: 5 }] };
     const h = computeHealth([closed(1, D, { cost: low }), closed(2, D, { cost: { costUsd: 3 } })], [], now);
@@ -151,6 +158,17 @@ describe('computeHealth', () => {
     expect(h.recent.map((r) => r.pr)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     expect(h.recent[0]).toEqual({ pr: 1, title: 't1', leadMs: H });
     expect(computeHealth([closed(1, 8 * D)], [], now).recent).toEqual([]);
+  });
+
+  it('recent is the newest by merge time, however the changes come, and recentTotal counts all of the 7 days', () => {
+    // As GitHub lists them: by last update, which is not the order they merged in. #3 and #4 merged at the same time.
+    const hours = [5, 11, 2, 2, 9, 1, 12, 7, 3, 10];
+    const list = [...hours.map((h, i) => closed(i + 1, h * H)), closed(20, 8 * D), closed(21, null)];
+    const h = computeHealth(list, [], now);
+    expect(h.recent.map((r) => r.pr)).toEqual([6, 4, 3, 9, 1, 8, 5, 10]);
+    expect(h.recentTotal).toBe(10);
+    // The same order as the merged changes the card lists under "Show all".
+    expect(h.recent.map((r) => r.pr)).toEqual(mergedChanges(list, now).slice(0, 8).map((m) => m.pr));
   });
   it('medianStageMs is the median with 3 or more samples, else 180000', () => {
     const c = (pr: number, build: number[]) => closed(pr, D, { stageMs: { build } });
@@ -276,6 +294,33 @@ describe('computeHealth: AI review rounds', () => {
   });
 });
 
+describe('spend of merged changes', () => {
+  const record = (costUsd: number) => ({ costUsd, runs: [{ stage: 'build', model: null, costUsd }] });
+  it('lists those merged in the last 28 days, newest first, each with its spend', () => {
+    const list = mergedChanges(
+      [closed(1, 20 * D, { cost: record(1), costUsd: 1 }), closed(2, D), closed(3, 29 * D), closed(4, null), closed(5, 27 * D, { owner: null })],
+      now,
+    );
+    expect(list.map((m) => m.pr)).toEqual([2, 1, 5]);
+    expect(list[1]).toMatchObject({ title: 't1', url: 'https://github.com/o/r/pull/1', owner: 'bob', mergedAt: ago(20 * D), costUsd: 1 });
+    expect(list[1]?.spend?.total.costUsd.sum).toBe(1);
+    expect(list[0]).toMatchObject({ costUsd: null, spend: null });
+    expect(list[2]?.owner).toBeNull();
+  });
+  it('topSpend: the window’s merged changes with a cost above 0, highest first, at most 5', () => {
+    const paid = [3, 1, 7, 5, 2, 6].map((c, i) => closed(i + 1, D, { costUsd: c, cost: record(c) }));
+    const h = computeHealth([...paid, closed(7, D, { costUsd: 0 }), closed(8, D), closed(9, 20 * D, { costUsd: 99 })], [], now);
+    expect(h.topSpend).toEqual([
+      { pr: 3, title: 't3', costUsd: 7 }, { pr: 6, title: 't6', costUsd: 6 }, { pr: 4, title: 't4', costUsd: 5 },
+      { pr: 1, title: 't1', costUsd: 3 }, { pr: 5, title: 't5', costUsd: 2 },
+    ]);
+  });
+  it('topSpend marks a change with a run that gave no figure', () => {
+    const cost = { costUsd: 1, runs: [{ stage: 'build', model: null, costUsd: 1 }, { stage: 'verify', model: null, costUsd: null }] };
+    expect(computeHealth([closed(1, D, { costUsd: 1, cost })], [], now).topSpend).toEqual([{ pr: 1, title: 't1', costUsd: 1, partial: true }]);
+  });
+});
+
 describe('readClosed (recorded trial repository)', () => {
   const REPO = 'iAveshh/factory-trial-pastebin';
   const DIR = 'test/fixtures/status-app';
@@ -296,6 +341,20 @@ describe('readClosed (recorded trial repository)', () => {
     if (p === '/contents/zforge-evidence/issue-15/cost.json?ref=' + pr16.head.sha) return rec('contents_zforge-evidence_issue-15_cost.json_ref_f3393a6293cc67c2c58a8e7aad2002d95b61428a');
     throw new GithubReadError(404, `404 ${p}`);
   };
+  it('takes the link from the pull request and the owner from the ticket, else from the pull request', async () => {
+    const first = (await readClosed(client, REPO, '2026-12-01T00:00:00Z')).changes[0]!;
+    expect(first.url).toBe(pr16.html_url);
+    expect(first.owner).toBe(rec('issues_15').user.login);
+    const noAuthor: ReadClient = {
+      ...client,
+      async get<T>(path: string) {
+        if (path.endsWith('/issues/15')) return { status: 200 as const, data: { ...rec('issues_15'), user: null } as T, changed: true };
+        return client.get<T>(path);
+      },
+    };
+    expect((await readClosed(noAuthor, REPO, '2026-12-01T00:00:00Z')).changes[0]?.owner).toBe(pr16.user?.login ?? null);
+  });
+
   const client: ReadClient = {
     async get<T>(path: string) {
       return { status: 200 as const, data: serve(path) as T, changed: true };
@@ -364,6 +423,72 @@ describe('readClosed (recorded trial repository)', () => {
       { from: '2026-12-14T21:37:06Z', to: '2026-12-14T21:39:18Z' },
     ]);
     expect(Object.keys(c.stageMs).sort()).toEqual(['deploy', 'plan', 'verify']);
+  });
+
+  describe('reads several closed changes at a time', () => {
+    const NUMBERS = Array.from({ length: 14 }, (_, i) => 101 + i);
+    /** Fourteen copies of PR 16; each one's commits are held until the test lets them go. */
+    const held = () => {
+      const started: number[] = [];
+      const waiting = new Map<number, { resolve(): void; reject(e: unknown): void }>();
+      const c: ReadClient = {
+        async get<T>(path: string) {
+          const p = path.replace(`/repos/${REPO}`, '');
+          if (p.startsWith('/pulls?')) return { status: 200 as const, data: (p.includes('page=1') ? NUMBERS.map((number) => ({ ...pr16, number })) : []) as T, changed: true };
+          return client.get<T>(path);
+        },
+        async getAll<T>(path: string) {
+          const n = Number(/\/(?:pulls|issues)\/(\d+)\//.exec(path)![1]);
+          if (path.endsWith('/commits')) {
+            started.push(n);
+            await new Promise<void>((resolve, reject) => waiting.set(n, { resolve, reject }));
+          }
+          return serve(path.replace(`/${n}/`, '/16/')) as T[];
+        },
+        rateLimited: () => null,
+      };
+      const settle = () => new Promise((r) => setTimeout(r, 0));
+      const take = (n: number) => {
+        const w = waiting.get(n)!;
+        waiting.delete(n);
+        return w;
+      };
+      return { c, started, waiting, settle, take };
+    };
+
+    it('at most 6 at once, in the list order, with the unreadable ones counted', async () => {
+      const h = held();
+      const done = readClosed(h.c, REPO, '2026-12-01T00:00:00Z');
+      let most = 0;
+      for (await h.settle(); h.waiting.size > 0; await h.settle()) {
+        most = Math.max(most, h.waiting.size);
+        // The newest one first, so that they finish out of order.
+        const n = [...h.waiting.keys()].at(-1)!;
+        if (n === 103 || n === 110) h.take(n).reject(new GithubReadError(404, 'GitHub read failed with status 404'));
+        else h.take(n).resolve();
+      }
+      const { changes, leftOut } = await done;
+      expect(most).toBe(6);
+      expect(changes.map((x) => x.pr)).toEqual(NUMBERS.filter((n) => n !== 103 && n !== 110));
+      expect(leftOut).toBe(2);
+    });
+
+    it('a rate limit starts no further read, and is thrown once those under way have ended', async () => {
+      const h = held();
+      let failed: unknown;
+      const done = readClosed(h.c, REPO, '2026-12-01T00:00:00Z').catch((e) => (failed = e));
+      await h.settle();
+      const limit = new GithubReadError(403, 'GitHub rate limit reached reading /pulls/102/commits');
+      h.take(102).reject(limit);
+      await h.settle();
+      expect(failed).toBeUndefined();
+      const later = new GithubReadError(502, 'GitHub read failed with status 502');
+      h.take(101).reject(later);
+      for (const n of [...h.waiting.keys()]) h.take(n).resolve();
+      await done;
+      expect(failed).toBe(limit);
+      expect(h.started).toEqual(NUMBERS.slice(0, 6));
+    });
   });
 
   describe('one closed change that cannot be read', () => {
@@ -440,5 +565,32 @@ describe('readClosed (recorded trial repository)', () => {
     expect(c.stageMs.plan).toEqual([92_000]);
     expect(c.stageMs.deploy).toHaveLength(1);
     expect(c.agentRuns.map((r) => r.from)).toEqual(['2026-12-14T21:30:10Z', '2026-12-14T21:37:06Z']);
+  });
+});
+
+describe('mergedChanges: what the card drills into', () => {
+  it('carries ticket to merge, the wait summed per approval, failed run, extra runs and review rounds', () => {
+    const c = closed(7, D, { ticketAt: ago(D + 5 * H), waits: [span(H, 'spec'), span(2 * H, 'plan'), span(3 * H, 'plan')], failedRun: true, extraRuns: 2, reviewRounds: 3 });
+    expect(mergedChanges([c], now)[0]).toMatchObject({ leadMs: 5 * H, waits: { spec: H, plan: 5 * H }, failedRun: true, extraRuns: 2, reviewRounds: 3 });
+  });
+  it('unknown stays unknown: no waits, runs not counted, no review record', () => {
+    expect(mergedChanges([closed(8, D)], now)[0]).toMatchObject({ waits: {}, failedRun: false, extraRuns: null, reviewRounds: null });
+  });
+});
+
+describe('computeHealth: a cost of 0 without a run is no figure', () => {
+  it('counts it as missing, so the average and the total agree', () => {
+    const h = computeHealth([closed(1, D, { costUsd: 0.5 }), closed(2, 2 * D, { costUsd: 0 }), closed(3, 3 * D, { costUsd: 0, cost: { costUsd: 0, runs: [] } })], [], now);
+    expect(h).toMatchObject({ costTotal: 0.5, costPerChange: 0.5, costMissing: 2, costPartial: 2 });
+  });
+  it('keeps a 0 that a run gave', () => {
+    const h = computeHealth([closed(1, D, { costUsd: 0, cost: { costUsd: 0, runs: [{ stage: 'build', model: null, costUsd: 0 }] } })], [], now);
+    expect(h).toMatchObject({ costPerChange: 0, costMissing: 0, costPartial: 0 });
+  });
+  it('leaves the spend trend empty where merged changes gave no figure', () => {
+    const h = computeHealth([1, 2, 3, 4, 5].map((pr) => closed(pr, D, { costUsd: 0 })), [], now);
+    expect(h.enoughHistory).toBe(true);
+    expect(h.trends.spend[13]).toBeNull();
+    expect(h.trends.spend[0]).toBe(0);
   });
 });
