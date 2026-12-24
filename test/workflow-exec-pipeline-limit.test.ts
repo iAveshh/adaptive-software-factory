@@ -215,14 +215,15 @@ describe('a failed agent run says why on the change', { timeout: 600_000 }, () =
 
   it('stopped by the wall clock: a fixed sentence with the minutes', () => {
     const p = pipeline('why-clock');
-    const j = toVerified(p, { AGENT_EXIT_AT: 'verify' });
+    // The run is taken to have lasted as long as the deadline (HARNESS_TIMEOUT).
+    const j = toVerified(p, { AGENT_EXIT_AT: 'verify' }, (r) => r.replace('ran=$((SECONDS - began))', 'ran=$HARNESS_TIMEOUT'));
     expect(j.rc, j.out).not.toBe(0);
     expect(one(p)).toContain('): the agent was stopped after 20 minutes, before it finished. Comment /zforge to try the stage again. See ');
   });
 
-  it('a kill before the deadline is not called a timeout', () => {
-    const p = pipeline('why-killed');
-    const j = toVerified(p, { AGENT_EXIT_AT: 'verify', AGENT_EXIT: '137' });
+  it.each(['124', '137'])('exit %s before the deadline is not called a timeout', (code) => {
+    const p = pipeline(`why-early-${code}`);
+    const j = toVerified(p, { AGENT_EXIT_AT: 'verify', AGENT_EXIT: code });
     expect(j.rc, j.out).not.toBe(0);
     expect(one(p)).toMatch(/\(iteration [0-9]+\)\. Comment \/zforge to try/);
   });

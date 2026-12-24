@@ -13,7 +13,7 @@ Each release has a section here. Read "Needs your attention" before you update a
 - A builder's run of Claude Code now stops after 120 steps instead of 60: the `verify` stage could need more than 60 with Haiku and failed for that. The AI reviewer and the second look keep 60. The other limits of a run stay: 20 minutes and a cost cap of 10 US dollars.
 - Fixed: where the agent's account could not write the runner's state folder, the stop check told the agent about that (`EACCES`) instead of the missing checkpoint, and the agent gave up. It now says what is missing.
 - The `verify` skill no longer sends the agent to `/security-review`, which zforge's runs refuse: the agent reads the diff itself, and a refused command does not stop it. The pull request text carries no test counts or commit ids, and the AI reviewer raises no finding for one that is out of date.
-- The comment of a failed run says how to try again: comment `/zforge`, or before the pull request exists remove the label `zforge` from the issue and add it again. When the agent reached its limit of steps (120 for a builder's run) or was stopped after 20 minutes, it says so. After a failed CI fix round it names `/zforge fix`.
+- The comment of a failed run says how to try again: comment `/zforge`, or before the pull request exists remove the label `zforge` from the issue and add it again. When the agent reached its limit of steps (120 for a builder's run) or was stopped after 20 minutes, it says so. After a failed CI fix round it names `/zforge fix <what to do>`.
 
 ### Needs your attention
 

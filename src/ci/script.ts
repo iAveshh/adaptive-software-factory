@@ -2853,16 +2853,17 @@ ${rv === null ? '' : `  if [ -n "$REVIEW_SUM" ] && [ "$( { sha256sum < "$EV/ai-r
       why="."
       if node -e '${stepLimitCheck()}' "$result" 2> /dev/null; then
         why=": the agent reached its limit of steps before it finished."
-        [ -n "$TESTS_FAILED" ] || why="$why As far as zforge knows, nothing is wrong with the change itself."
-      # timeout gives 124 at the deadline, and 137 when it had to kill; another kill gives 137 sooner.
-      elif [ "$rc" -eq 124 ] || { [ "$rc" -eq 137 ] && [ "$ran" -ge "$HARNESS_TIMEOUT" ]; }; then
+        # A CI fix round (ai-fix) runs because the client's checks are red, so nothing there says the change is fine.
+        [ -n "$TESTS_FAILED" ] || [ "$stage" = ai-fix ] || why="$why As far as zforge knows, nothing is wrong with the change itself."
+      # timeout gives 124 at the deadline, and 137 when it had to kill; either code sooner is not the deadline.
+      elif { [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; } && [ "$ran" -ge "$HARNESS_TIMEOUT" ]; then
         why=": the agent was stopped after $((HARNESS_TIMEOUT / 60)) minutes, before it finished."
       fi
       # Only a comment on the pull request starts a run; a failed /zforge command has its own comment (cmd_failed).
       if [ -n "\${CMD:-}" ] && [ -z "\${CI_FIX_RUN:-}" ]; then again=""
       elif [ -z "\${PR:-}" ]; then again=" To try the stage again, remove the zforge label from this issue and add it again."
       # After a failed CI fix round with unchanged code, /zforge only ends at await-ci (ci_rounds).
-      elif [ -n "\${CI_FIX_RUN:-}" ]; then again=" Comment /zforge fix to try the stage again."
+      elif [ -n "\${CI_FIX_RUN:-}" ]; then again=' Comment \`/zforge fix <what to do>\` to try the stage again.'
       else again=" Comment /zforge to try the stage again."; fi
       comment "Zforge run failed at stage $stage (iteration $ITER)$why$again See $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
     else

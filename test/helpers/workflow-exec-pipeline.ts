@@ -814,7 +814,7 @@ const COMMENT = { EVENT_NAME: 'issue_comment', ISSUE_NUMBER: '5', COMMENT_ID: '7
 const EV = 'zforge-evidence/issue-1';
 
 /** Jobs 1-3 of the happy path: intake, plan, build+verify. Returns the pipeline after job 3. */
-function toVerified(p: Pipe, extra: NodeJS.ProcessEnv = {}): ReturnType<Pipe['job']> {
+function toVerified(p: Pipe, extra: NodeJS.ProcessEnv = {}, mutate?: (r: string) => string): ReturnType<Pipe['job']> {
   const j1 = p.job('run', ISSUE, extra);
   expect(j1.rc, j1.out).toBe(0);
   expect(j1.out).toContain('stage await-spec-approval');
@@ -823,7 +823,7 @@ function toVerified(p: Pipe, extra: NodeJS.ProcessEnv = {}): ReturnType<Pipe['jo
   expect(j2.rc, j2.out).toBe(0);
   expect(j2.out).toContain('stage await-plan-approval');
   p.approve('plan');
-  return p.job('run', LABELED, extra);
+  return p.job('run', LABELED, extra, mutate);
 }
 
 /**
