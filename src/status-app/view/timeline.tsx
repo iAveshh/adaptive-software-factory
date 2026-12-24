@@ -145,11 +145,13 @@ export function timerText(v: ChangeView, now: number): string {
   return v.current.kind === 'failed' ? `${clock(ms)} ago` : clock(ms);
 }
 
+/** Where a span ends: an open one at the card's clock, not at the time the server read it. */
+const endOf = (s: Span, now: number): number => (s.open ? now : (t(s.to) ?? now));
+
 const spanMs = (spans: Span[], now: number) =>
   spans.reduce((sum, s) => {
     const from = t(s.from);
-    const to = t(s.to) ?? now;
-    return from === null ? sum : sum + Math.max(0, to - from);
+    return from === null ? sum : sum + Math.max(0, endOf(s, now) - from);
   }, 0);
 
 /** The state of one stage segment in a stage bar. */
@@ -233,7 +235,7 @@ const DATE = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', 
 const at = (iso: string): string => (t(iso) === null ? 'unknown' : DATE.format(t(iso)!));
 const lasted = (span: Span, now: number): string => {
   const from = t(span.from);
-  return from === null ? 'unknown' : clock((t(span.to) ?? now) - from);
+  return from === null ? 'unknown' : clock(endOf(span, now) - from);
 };
 
 interface Agents { rows: readonly SpendRow[]; reported: boolean }
@@ -281,7 +283,9 @@ function Line(p: { e: TimelineEntry; v: ChangeView; tone: Tone; medianMs: number
   } else {
     time = '·';
   }
-  const deep = e.agent.length > 0 || e.wait.length > 0 || agents.rows.length > 0;
+  // A local run has no CI run to list: its start comes from the change's current state.
+  const localRun = e.state === 'current' && v.current.kind === 'agent-local';
+  const deep = localRun || e.agent.length > 0 || e.wait.length > 0 || agents.rows.length > 0;
   const body = (
     <>
       <span class="tl-n">{e.row}</span>
@@ -311,18 +315,29 @@ function Line(p: { e: TimelineEntry; v: ChangeView; tone: Tone; medianMs: number
       )}
       {deep && open ? (
         <div class="inner" data-stage-detail={e.row}>
-          {e.agent.length === 0 ? <p class="note">No agent run recorded.</p> : null}
+          {localRun ? (
+            <p class="note">{ms === null ? 'running locally' : `running locally since ${at(v.current.since!)} · ${clock(ms)}`}</p>
+          ) : null}
+          {e.agent.length > 0 ? null : agents.rows.length > 0 ? (
+            <p class="note">Start and length of the runs are not known.</p>
+          ) : localRun ? null : (
+            <p class="note">No agent run recorded.</p>
+          )}
           <ul class="spans">
             {e.agent.map((s, i) => (
               <li key={`run ${i}`} data-run="">
-                <span class="spans-k">agent run</span> <span class="num">{at(s.from)} · {lasted(s, now)}</span>
+                <span class="spans-k">{s.open ? 'running' : 'agent run'}</span>{' '}
+                <span class="num">
+                  {s.open ? 'since ' : ''}
+                  {at(s.from)} · {lasted(s, now)}
+                </span>
               </li>
             ))}
             {e.wait.map((s, i) => (
               <li key={`wait ${i}`} data-wait="">
-                <span class="spans-k">waited</span>{' '}
+                <span class="spans-k">{s.open ? 'waiting' : 'waited'}</span>{' '}
                 <span class="num">
-                  from {at(s.from)} · {lasted(s, now)}
+                  {s.open ? 'since' : 'from'} {at(s.from)} · {lasted(s, now)}
                 </span>
                 {e.approvedBy !== null && i === e.wait.length - 1 ? ` · approved by ${e.approvedBy}` : null}
               </li>

@@ -120,7 +120,7 @@ describe('buildTimeline', () => {
   it('a run in progress is the agent at work in CI since it started', () => {
     const r = buildTimeline(input({ runs: [run('11:50', '11:51', { status: 'in_progress', conclusion: null })], stage: 'build' }));
     expect(r.current).toEqual({ kind: 'agent-ci', since: T('11:50') });
-    expect(row(r, 'build').agent).toEqual([{ from: T('11:50'), to: new Date(NOW).toISOString() }]);
+    expect(row(r, 'build').agent).toEqual([{ from: T('11:50'), to: new Date(NOW).toISOString(), open: true }]);
   });
 
   it('a bot-started run is ignored', () => {
@@ -322,5 +322,16 @@ describe('buildTimeline', () => {
 describe('the client CI in the timeline', () => {
   it('await-ci has a marker (the zforge comment the wait starts at) and belongs to the verify row', () => {
     expect(MARKERS['await-ci']).toBe('<!-- zforge:await-ci');
+  });
+});
+
+describe('buildTimeline open spans', () => {
+  it('marks the running run and the open wait, whose end is only the time of the read', () => {
+    const running = run('11:50', '11:51', { status: 'in_progress', conclusion: null });
+    const working = buildTimeline(input({ stage: 'build', runs: [running] }));
+    expect(row(working, 'build').agent[0]?.open).toBe(true);
+    const waiting = buildTimeline(input({ stage: 'await-spec-approval', status: 'waiting', waitingSince: T('11:00'), runs: [run('10:00', '10:05')], commits: [commit('10:04', 'spec.md')] }));
+    expect(row(waiting, 'spec').wait.map((w) => w.open)).toEqual([true]);
+    expect(row(waiting, 'spec').agent.map((a) => a.open)).toEqual([undefined]);
   });
 });

@@ -1446,3 +1446,48 @@ describe('approvals.reviewersOnly on a row', () => {
     expect(rowStatus({ ...v, approvers: ['alice'] }).text).toBe('waiting on spec approval by a reviewer');
   });
 });
+
+describe('review findings', () => {
+  const line = (stage: string) => q(`[data-stage-line="${stage}"]`)[0]!;
+  const detail = (stage: string) => q(`[data-stage-detail="${stage}"]`)[0]!;
+  const at = (stage: 'spec' | 'build', over: Partial<TimelineEntry>) =>
+    timeline6(stage).filter((e) => e.row !== 'review').map((e) => (e.row === stage ? { ...e, ...over } : e));
+
+  it('an open wait and a running run are measured to the card’s clock, with no new view', async () => {
+    const from = iso(3 * 60 * MIN);
+    const open = { from, to: iso(3 * 60 * MIN - 20_000), open: true as const };
+    const v = change(15, { stage: 'await-spec-approval', timeline: at('spec', { agent: [open], wait: [open] }) });
+    await start(changeScreen(v));
+    await click('[data-stage-line="spec"]');
+    const words = (sel: string) => detail('spec').querySelector(sel)?.textContent;
+    expect(words('[data-wait]')).toMatch(/^waiting since .+ · 3h 0m$/);
+    expect(words('[data-run]')).toMatch(/^running since .+ · 3h 0m$/);
+    await vi.advanceTimersByTimeAsync(60 * MIN);
+    expect(words('[data-wait]')).toMatch(/· 4h 0m$/);
+    expect(words('[data-run]')).toMatch(/· 4h 0m$/);
+  });
+
+  it('a stage with agent figures and no known run does not say no run was recorded', async () => {
+    const v = change(15, { stage: 'await-spec-approval', timeline: at('spec', {}), ...spent(run('draft-spec', 0.5)) });
+    await start(changeScreen(v));
+    await click('[data-stage-line="spec"]');
+    expect(detail('spec').textContent).toContain('Start and length of the runs are not known.');
+    expect(detail('spec').textContent).not.toContain('No agent run recorded');
+  });
+
+  it('a local run in progress says since when', async () => {
+    const v = change(15, { status: 'agent', stage: 'build', waitingSince: null, current: { kind: 'agent-local', since: iso(2 * MIN) }, timeline: at('build', { local: true }) });
+    await start(changeScreen(v));
+    await click('[data-stage-line="build"]');
+    expect(detail('build').textContent).toMatch(/running locally since .+ · 2m00s/);
+    expect(detail('build').textContent).not.toContain('No agent run recorded');
+    expect(line('build')).toBeDefined();
+  });
+
+  it('a stage with a wait and neither runs nor figures keeps the old note', async () => {
+    const v = change(15, { stage: 'await-spec-approval', timeline: at('spec', { wait: [{ from: iso(MIN), to: iso(0), open: true }] }) });
+    await start(changeScreen(v));
+    await click('[data-stage-line="spec"]');
+    expect(detail('spec').textContent).toContain('No agent run recorded.');
+  });
+});
