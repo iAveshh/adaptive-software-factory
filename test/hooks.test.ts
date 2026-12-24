@@ -124,6 +124,27 @@ describe('hook stop', () => {
     expect(hook('stop', 'draft-plan', {}).code).toBe(2);
   });
 
+  // Seen on GitHub: the agent's account may not write ZFORGE_STATE_DIR, and the agent was told EACCES, not what is missing.
+  it('still blocks with the missing checkpoints when the counter cannot be written', () => {
+    init('c1');
+    const notADir = join(stateDir, 'file');
+    writeFileSync(notADir, '');
+    for (let i = 0; i < 3; i++) {
+      const r = hook('stop', 'draft-spec', {}, { ZFORGE_STATE_DIR: notADir });
+      expect(r.code).toBe(2);
+      expect(r.err).toContain('checkpoint:pre-design');
+      expect(r.err).not.toContain('failed closed');
+    }
+    expect(hook('stop', 'draft-spec', { stop_hook_active: true }, { ZFORGE_STATE_DIR: notADir }).code).toBe(0);
+  });
+
+  it('a counter that cannot be deleted does not block a stop with nothing missing', () => {
+    init('c1');
+    ckpt('c1', 'pre-design');
+    mkdirSync(counter('draft-spec'), { recursive: true });
+    expect(hook('stop', 'draft-spec', {}).code).toBe(0);
+  });
+
   it('satisfied checkpoints reset the counter', () => {
     init('c1');
     expect(hook('stop', 'draft-spec', {}).code).toBe(2);

@@ -1512,13 +1512,14 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (T9): the job deploy-check, and the deploy job's needs and if, are new (render diff checked).
     // Re-pinned 2026-12-24 (review fixes of T8 and T9): deploy-check passes the default branch (and, in the AI renders,
     // `review waiting` takes --local); render diff checked.
+    // Re-pinned 2026-12-24 (failure comment, third round): three lines of the failure comment in each copy; render diff checked.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' }, mergeLine: { enabled: false } };
-    // Re-pinned 2026-12-24 (main PRs 67 and 70 merged into the merge line branch): with the prelude's sha256 masked, these renders
+    // Re-pinned 2026-12-24 (main PRs 67, 70 and 71 merged into the merge line branch): with the prelude's sha256 masked, these renders
     // are byte for byte main's (checked for these six configs and one with the second look, ci and the network limits).
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '6840dd21542477f27dd560f169f72ff204438cbd1ecbf4c8078e4e43b47d89c3'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'dc34d5aca32f9afc712311a06a3001bfd889d60c9c6d57d1bb34ec60a97226de'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '9734fd35bea9dca41d97f07682d29c052dcb0a3f47672d8b30eca3e9c1c82ef9'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '938cb9cf900388101f3b10f05adc5fdb7317429606ff426d00888ee6f1831c33'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '1d5ee333d0763f3db0a90a3426b8e70d1a4b0882358608688b1bd0f77f3a92a3'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '7dc1e987c0178619e193946b5868b9c4fe58d9e9dbe5ba7d2517c933788d9f9d'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1644,12 +1645,13 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (T9): the job deploy-check, and the deploy job's needs and if, are new (render diff checked).
     // Re-pinned 2026-12-24 (review fixes of T8 and T9): deploy-check passes the default branch (and, in the AI renders,
     // `review waiting` takes --local); render diff checked.
-    // Re-pinned 2026-12-24 (main PRs 67 and 70 merged into the merge line branch): with the prelude's sha256 masked, these renders
+    // Re-pinned 2026-12-24 (failure comment, third round): three lines of the failure comment in each copy; render diff checked.
+    // Re-pinned 2026-12-24 (main PRs 67, 70 and 71 merged into the merge line branch): with the prelude's sha256 masked, these renders
     // are byte for byte main's (checked for these six configs and one with the second look, ci and the network limits).
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'bf4a7b33986a6f09ff3159b3ca287c9197299d6e7a8a7e77758bb8cf66e636ea'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'cb42d35c5b0a213d77e069753f3ec81c84245ffb20bed00c880b6a9474775b14'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '425924c2dba2d09a6ead0bfd51e26c221fad5b88081e4da534e104b3adb51d7a'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '4afbe37c5765e5937a457d939c390922643f2c6e56a2a8a18d3dc92067e406a1'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'e391eb04c9b7056e89f3d6dfddb4d4edc7f679efc8502134b89558c24b01cdda'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '905ec92ed2e01306b8d0f5c95e09f631e759b139ed8f9809e6f0667a39216ca7'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2106,10 +2108,11 @@ describe('shared prelude: loaded from .zforge/prelude.sh by its sha256, not carr
     }
   });
 
-  it('frees room: with everything on, the workflow is under 250,000 bytes', () => {
+  // Raised from 250,000 on 2026-12-24: the merge line adds a job and its part of the run loop, about 24,000 bytes. GitHub's limit is 500 KB.
+  it('frees room: with everything on, the workflow is under 275,000 bytes', () => {
     for (const a of [adapter, getAdapter('copilot')]) {
       const c = a === adapter ? FULL_ON : zforgeConfigSchema.parse({ ...FULL_ON, agents: undefined, harness: 'copilot', harnessVersion: '1.2.3' });
-      expect(Buffer.byteLength(renderWorkflow(c, a))).toBeLessThan(250_000);
+      expect(Buffer.byteLength(renderWorkflow(c, a))).toBeLessThan(275_000);
     }
   });
 
@@ -2158,12 +2161,19 @@ describe('off render pin (Batch B, network limits)', () => {
   // Re-pinned 2026-12-24 (T9): all four, by the job deploy-check and the deploy job's needs and if (render diff checked).
   // Re-pinned 2026-12-24 (review fixes of T8 and T9): deploy-check passes the default branch (and, in the AI renders,
   // `review waiting` takes --local); render diff checked.
+  // Re-pinned 2026-12-24 (failure comment, third round): three lines of the failure comment in each copy; render diff checked.
   const PINNED: Record<string, string> = {
-    'anthropic-key': '9868b17301496704f959dd1bab5cdc3ee0be56659e7a38e04476151ea3a5838e',
-    'claude-licence': 'c2ad8de2bb0df86515c58674c1f37170a24cc4c32917ce587ce85b8d0bd2696b',
-    'openrouter-key': '384a8fe1c7096e6b272fd4bd2f8533fe79bb3802d4dfb4ee9143127fbe1e8f22',
-    'copilot-licence': '7ae03ac0568f838470383a9a9cdf70b5cebfcbaedae2093c33f2803e57b0ab8a',
+    'anthropic-key': '08fde19e4416710c446a91f9d0b9dd9d882bba7f5db5392e33bdeec392ccb2b2',
+    'claude-licence': '48d389b2dd669188c8beffccebf4424659193c149a56da3bb1b1ed95b68a7d76',
+    'openrouter-key': 'fa17b6c00c886886664981bf4b0894012523ff43f067012c121a8c408bc9d1e5',
+    'copilot-licence': '24650ced1fc2433c8b205cd0aaa80eb213e0f379f5cbbfb3982086d24080792b',
   };
+  // Re-pinned 2026-12-24 (the builder's runs get 120 steps), here and above: only `--max-turns 60` became 120 on the builder's
+  // command line in the claude-code renders (render diff against the commit before checked). copilot-licence did not move.
+  // Re-pinned 2026-12-24 (the failure comment says why and how to try again), here and above: only run_harness's `again` local
+  // and the lines that build that comment (render diff against the commit before checked); all renders.
+  // Re-pinned 2026-12-24 (the failure comment, review), here and above: only run_harness's began and ran, and the lines that
+  // build that comment (render diff against the commit before checked); all renders.
   const pinOf = (c: Record<string, unknown>, h: 'claude-code' | 'copilot'): string =>
     createHash('sha256').update(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h)).split(PRELUDE_SHA256).join('PRELUDE')).digest('hex');
   // Merge of PR 11 (cloud integrations, 2026-12-21): the three claude-code kinds, and the pins above them, moved only by the agent's
@@ -3129,7 +3139,7 @@ describe('the merge line in the workflow', () => {
   // The pins above turn the line off; this one is the default render, line on. Moved only after reading the diff.
   it('on: the default render is pinned', () => {
     const text = renderWorkflow(zforgeConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } }), adapter);
-    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('37ff2b018e0d68583e0a7c2600c7dfa783db9ab8ccaf82da25005b32228643ff');
+    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('036942f95fade9fb566a8cf21723066ff26e29811445771a897383272a2d1251');
   });
 
   it('on: every script parses, and the widest render stays under 460,000 bytes', () => {

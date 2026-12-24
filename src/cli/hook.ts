@@ -85,13 +85,20 @@ export async function hookStop(_argv: string[]): Promise<number> {
     // Loop-guard state lives outside the evidence folder (which is committed and agent-writable), one file per stage.
     const counter = join(process.env['ZFORGE_STATE_DIR'] || tmpdir(), 'zforge-stop-blocks', folder.changeId, stage);
     if (missing.length === 0) {
-      rmSync(counter, { force: true });
+      // A counter that cannot be deleted never blocks a stop.
+      try {
+        rmSync(counter, { force: true });
+      } catch { /* left behind */ }
       return [];
     }
     const blocks = readCounter(counter);
     if (blocks >= MAX_BLOCKS) return [];
-    mkdirSync(join(counter, '..'), { recursive: true });
-    writeFileSync(counter, String(blocks + 1));
+    // The agent's account may not write the state folder: block all the same, with the true reasons. stop_hook_active (above)
+    // still ends the loop at the second stop.
+    try {
+      mkdirSync(join(counter, '..'), { recursive: true });
+      writeFileSync(counter, String(blocks + 1));
+    } catch { /* not counted */ }
     return [`cannot stop at stage ${stage}: missing checkpoints (record them with checkpoint record):`, ...missing];
   });
 }

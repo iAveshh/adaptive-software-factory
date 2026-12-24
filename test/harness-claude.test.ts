@@ -94,7 +94,7 @@ describe('headless', () => {
     for (const bad of ['git push --force', 'Bash(git *)', 'Bash(gh *)', 'gh pr merge', 'gh api', 'gh secret', 'git reset', 'git config']) {
       expect(allowed).not.toContain(bad);
     }
-    expect(r.args[r.args.indexOf('--max-turns') + 1]).toBe('60');
+    expect(r.args[r.args.indexOf('--max-turns') + 1]).toBe('120');
     expect(r.args[r.args.indexOf('--max-budget-usd') + 1]).toBe('10');
     expect(r.args[r.args.indexOf('--model') + 1]).toBe('sonnet');
     expect(r.args.filter((a) => a === prompt)).toHaveLength(1);
@@ -129,6 +129,17 @@ describe('headless', () => {
       expect(env({ local })).toEqual(NO_WAIT);
     }
     expect(REVIEW_MAX_OUTPUT_TOKENS).toBe('32000');
+  });
+  // Seen on GitHub: verify with Haiku needs 57 to 61+ steps and failed at 60.
+  it("the builder's runs get 120 steps, the reviewer's runs keep 60, and both keep the 10 USD cap", () => {
+    for (const local of [false, true]) {
+      const args = (extra: Partial<HeadlessOpts>) => adapter.headless('p', { cwd: '/x', advisorEnabled: false, local, ...extra }).args;
+      const value = (a: string[], flag: string) => a[a.indexOf(flag) + 1];
+      expect(value(args({}), '--max-turns')).toBe('120');
+      expect(value(args({ reviewer: { browser: false } }), '--max-turns')).toBe('60');
+      expect(value(args({}), '--max-budget-usd')).toBe('10');
+      expect(value(args({ reviewer: { browser: false }, maxTurns: 7 }), '--max-turns')).toBe('7');
+    }
   });
   it('overrides and advisor off', () => {
     const r = adapter.headless('p', { cwd: '/x', advisorEnabled: false, maxTurns: 5, maxBudgetUsd: 2 });

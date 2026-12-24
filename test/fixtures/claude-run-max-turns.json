@@ -1,0 +1,1 @@
+{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":121,"result":"AGENT-TEXT-never-in-a-comment","errors":["AGENT-TEXT-never-in-a-comment"],"total_cost_usd":0.5,"modelUsage":{"claude-haiku-5-5":{"inputTokens":1,"outputTokens":2,"cacheReadInputTokens":3,"cacheCreationInputTokens":4,"costUSD":0.5}}}
