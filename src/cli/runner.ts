@@ -53,27 +53,35 @@ export function toolPath(cmd: string, env: NodeJS.ProcessEnv = process.env, plat
   return findOnPath(cmd, env, platform) ?? (platform === 'win32' ? win32 : posix).join('/not-on-PATH', cmd);
 }
 
-/** Like CommandRunner, and also gives stderr and takes more environment (`undefined` removes a variable). */
-export type FullRunner = (cmd: string, args: string[], env?: Record<string, string | undefined>) => Promise<{ stdout: string; stderr: string; exitCode: number }>;
+/**
+ * Like CommandRunner, and also gives stderr, takes more environment (`undefined` removes a variable) and writes `input`
+ * to the program's standard input. `input` may be a secret: it is in no message of this runner.
+ */
+export type FullRunner = (cmd: string, args: string[], env?: Record<string, string | undefined>, input?: string) => Promise<{ stdout: string; stderr: string; exitCode: number }>;
 
 const running = new Set<ChildProcess>();
 /** Ends what fullRunner started and has not finished, for a program that is told to stop. */
 export const stopRunning = (): void => running.forEach((c) => void c.kill());
 
 /** Runs a command without a shell; resolves with what it printed and the exit code (1 on spawn failure). */
-export const fullRunner: FullRunner = (cmd, args, env) =>
+export const fullRunner: FullRunner = (cmd, args, env, input) =>
   new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
     const failed = (e: Error): void => resolve({ stdout: `spawn failed: ${e.message}`, stderr, exitCode: 1 });
     let child: ChildProcess;
     try {
-      child = spawn(toolPath(cmd), args, { stdio: ['ignore', 'pipe', 'pipe'], shell: false, ...(env === undefined ? {} : { env: { ...process.env, ...env } }) });
+      child = spawn(toolPath(cmd), args, { stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'], shell: false, ...(env === undefined ? {} : { env: { ...process.env, ...env } }) });
     } catch (e) {
       failed(e as Error);
       return;
     }
     running.add(child);
+    if (input !== undefined) {
+      // A program that ends without reading it breaks the pipe; its exit code says what happened.
+      child.stdin!.on('error', () => {});
+      child.stdin!.end(input);
+    }
     child.stdout!.setEncoding('utf8');
     child.stdout!.on('data', (d: string) => (stdout += d));
     // Always read, so the child never blocks; kept apart from stdout.

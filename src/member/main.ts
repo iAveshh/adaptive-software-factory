@@ -12,6 +12,7 @@ import { ZFORGE_VERSION } from '../version.js';
 import { Stopped } from './ask.js';
 import { assistant, assistantOptions, ASSISTANT_USAGE, type AssistantDeps } from './assistant.js';
 import { CLI_PATH, exitCode, inspect, render } from './check.js';
+import { identity, IDENTITY_USAGE, type IdentityDeps } from './identity.js';
 import { updateOpenChanges } from './open-changes.js';
 import { start } from './release.js';
 import { changeSettings, type Deps } from './set.js';
@@ -25,6 +26,7 @@ const COMMANDS: [string, string][] = [
   ['settings', "show the settings of the project's zforge.yaml, or change one (settings set, settings unset)"],
   ['update', 'move a project to a newer zforge version, with a pull request; --open-changes brings open changes up to date'],
   ['run', 'run the next stage of a change on this computer'],
+  ['identity', "give zforge its own name and logo on GitHub, with a GitHub App of the project's owner"],
 ];
 
 function help(all: boolean): string {
@@ -114,7 +116,7 @@ async function check(argv: string[], cwd: string, run: Runner): Promise<number |
   return exitCode(lines);
 }
 
-export async function memberMain(argv: string[], deps: Partial<Omit<Deps, 'run'>> & Pick<UpdateDeps, 'ask'> & SetupDeps & AssistantDeps & { run?: Runner; settingsRun?: FullRunner } = {}): Promise<number> {
+export async function memberMain(argv: string[], deps: Partial<Omit<Deps, 'run'>> & Pick<UpdateDeps, 'ask'> & SetupDeps & AssistantDeps & IdentityDeps & { run?: Runner; settingsRun?: FullRunner } = {}): Promise<number> {
   const run = deps.run ?? spawnRunner;
   const cwd = deps.cwd ?? process.cwd();
   const [command, ...rest] = argv;
@@ -141,11 +143,12 @@ export async function memberMain(argv: string[], deps: Partial<Omit<Deps, 'run'>
     if (bare && !(deps.tty ?? (process.stdin.isTTY === true && process.stdout.isTTY === true))) return showHelp(false);
     // zforge and its releases are on github.com, whatever host this member's gh is set to. Every gh call of these
     // commands, and what they start, gets it from here; `run` keeps the member's own.
-    if (bare || command === 'setup' || command === 'check' || command === 'settings' || command === 'update') process.env['GH_HOST'] = 'github.com';
+    if (bare || command === 'setup' || command === 'check' || command === 'settings' || command === 'update' || command === 'identity') process.env['GH_HOST'] = 'github.com';
     if (bare) return await assistant(argv, cwd, run, deps) ?? usage(ASSISTANT_USAGE);
     // zforge would take the last one, not the one checked here.
     if (command === 'run') return rest.filter(isRepo).length > 1 ? usage('give --repo once') : await runTrusted(rest, cwd, run);
     if (command === 'setup') return await setup(rest, cwd, deps.settingsRun ?? fullRunner, deps) ?? usage(SETUP_USAGE);
+    if (command === 'identity') return await identity(rest, cwd, deps.settingsRun ?? fullRunner, deps) ?? usage(IDENTITY_USAGE);
     if (command === 'check') return await check(rest, cwd, run) ?? usage(CHECK_USAGE);
     if (command === 'settings' && (rest[0] === 'set' || rest[0] === 'unset')) {
       return await changeSettings(rest.slice(1), rest[0] === 'unset', { ...deps, cwd, run: deps.settingsRun ?? fullRunner });

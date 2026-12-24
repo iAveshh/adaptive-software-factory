@@ -123,11 +123,11 @@ async function member(argv: string[], deps: Parameters<typeof memberMain>[1] = {
 const commandLines = (out: string): string[] => [...out.matchAll(/^ {2}(\S+)/gm)].map((m) => m[1]!);
 
 describe('zforge: help and version', () => {
-  it('lists the assistant, then the five commands', async () => {
+  it('lists the assistant, then the six commands', async () => {
     for (const argv of [[], ['--help'], ['-h']]) {
       const r = await member(argv);
       expect(r.code).toBe(0);
-      expect(commandLines(r.out), argv.join()).toEqual(['zforge', 'setup', 'check', 'settings', 'update', 'run']);
+      expect(commandLines(r.out), argv.join()).toEqual(['zforge', 'setup', 'check', 'settings', 'update', 'run', 'identity']);
       expect(r.out).not.toContain('not available');
       expect(r.out).not.toContain('evidence write');
     }
