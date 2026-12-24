@@ -116,6 +116,7 @@ The docs rewrite is merged (PR 57). It carries out the docs reminder (added 2026
 
 ### Still to build or fix
 
+- The learnings of the stress test (`acceptance/stress-test.md`, W1 to W19 so far). Owner, 2026-12-24: run all five waves first and record what each teaches, then decide on the repairs together. See "Stress test: learn first, then repair" in the plan.
 - The open points T1 to T13 of the team trial (`acceptance/team-trial.md`). T1 (a clear message at the usage limit), T8 (missed questions) and T9 (a second deploy request) are built and wait for the next release; T8 and T9 were seen working on real GitHub on 2026-12-24. T3 (a merge order) is next.
 - A local run posts no "spec ready" notice on a Jira ticket.
 - `zforge setup`: repair what a new user stumbles over (`acceptance/zenith-forge.md`, "What a new user stumbles over").
