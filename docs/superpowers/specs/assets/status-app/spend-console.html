@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>zforge status card draft</title>
+<meta name="claude:search" content="A clickable draft of the zforge status card: changes in flight, spend for each pull request and each agent, and 14-day trends. Filter, sort and open rows. Sample data. Also: dashboard mockup, spend counter.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light;--bg:#fff;--page:#f3f3f3;--soft:#f7f7f7;--ink:#262728;--mut:#66686b;--line:#e2e3e4;--track:#ececed;--bar:#5f8f86;--sel:#004e42;--selbg:#eef5f3;--need:#fe5000;--needfg:#b33800;--work:#2b7d70;--workfg:#1c665b;--bad:#b3261e;--badfg:#a3211a;--ok:#8fb5ad}
+:root[data-theme=dark]{color-scheme:dark;--bg:#1d1e1f;--page:#121313;--soft:#262829;--ink:#ececec;--mut:#a5a8ab;--line:#383a3c;--track:#323436;--bar:#5f9d91;--sel:#8fd6c7;--selbg:#22312e;--need:#ff7a3d;--needfg:#ff9c6b;--work:#6dcdb8;--workfg:#86d8c5;--bad:#f2726a;--badfg:#f58d86;--ok:#4d7a71}
+*{box-sizing:border-box;min-width:0}body{margin:0;background:var(--page);color:var(--ink);font:13px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;padding:16px}
+.app{max-width:760px;margin:auto;background:var(--bg);border:1px solid var(--line);padding:16px 18px;display:grid;gap:14px}
+button,input,select{font:inherit;color:inherit}button{cursor:pointer;background:none;border:0;padding:0;text-align:left}
+:focus-visible{outline:2px solid var(--sel);outline-offset:2px}
+.n{font-variant-numeric:tabular-nums}.mut{color:var(--mut)}
+header{display:flex;align-items:baseline;gap:10px}header b{font-size:15px}header .r{margin-left:auto;display:flex;gap:12px;color:var(--mut);font-size:12px}
+.sum{display:grid;grid-template-columns:repeat(4,1fr);border:1px solid var(--line)}
+.sum button{padding:9px 12px;border-left:1px solid var(--line)}.sum button:first-child{border:0}.sum button:hover{background:var(--soft)}
+.sum [aria-pressed=true]{background:var(--selbg);box-shadow:inset 0 -2px var(--sel)}
+.sum b{display:block;font-size:20px;line-height:26px;font-weight:600}.sum .need b{color:var(--needfg)}.sum .bad b{color:var(--badfg)}
+.sum span{color:var(--mut);font-size:12px}
+nav{display:flex;gap:20px;border-bottom:1px solid var(--line)}nav button{padding:4px 0 7px;color:var(--mut)}nav [aria-selected=true]{color:var(--ink);font-weight:600;box-shadow:0 2px var(--need)}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.ctl input,.ctl select{height:28px;padding:0 8px;background:var(--bg);border:1px solid var(--line)}.ctl input{flex:1 1 150px}
+.seg{display:inline-flex;border:1px solid var(--line)}.seg button{padding:4px 10px;border-left:1px solid var(--line);color:var(--mut)}.seg button:first-child{border:0}.seg [aria-pressed=true]{background:var(--selbg);color:var(--sel);font-weight:600}
+ul{list-style:none;margin:0;padding:0}li{border-top:1px solid var(--line)}li:first-child{border:0}
+.row{display:grid;grid-template-columns:12px minmax(0,1fr) 120px 86px 10px;gap:10px;align-items:center;width:100%;padding:8px 4px}.row:hover{background:var(--soft)}
+.t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}.sub{font-size:12px;color:var(--mut)}
+.i{width:9px;height:9px;border-radius:50%;background:var(--ok)}.i.need{background:var(--need)}.i.bad{background:var(--bad);border-radius:0;transform:rotate(45deg)}.i.work{background:none;border:2px solid var(--work)}
+.s-need{color:var(--needfg)}.s-bad{color:var(--badfg)}.s-work{color:var(--workfg)}
+.st{display:grid;grid-template-columns:repeat(6,1fr);gap:2px}.st i{height:5px;background:var(--track)}.st i.d{background:var(--ok)}.st i.need{background:var(--need)}.st i.bad{background:var(--bad)}.st i.work{background:var(--work)}
+.usd{text-align:right}.usd b{display:block;font-weight:600}.usd span{font-size:11.5px;color:var(--mut)}
+.det{padding:4px 4px 14px 26px;display:grid;gap:12px}
+h3{margin:0 0 6px;font-size:12px;font-weight:600}
+.ag{display:grid;grid-template-columns:112px minmax(0,1fr) 62px 64px 62px;gap:4px 10px;align-items:center;width:100%;padding:4px;font-size:12.5px}.ag>*:nth-child(n+3){text-align:right}
+button.ag:hover{background:var(--soft)}.ag[aria-pressed=true]{background:var(--selbg);box-shadow:inset 2px 0 var(--sel)}
+.bar{height:8px;background:var(--track);display:block}.bar i{display:block;height:100%;background:var(--bar)}
+.hd{color:var(--mut);font-size:11.5px}.tot{border-top:1px solid var(--line);font-weight:600}
+.btn{border:1px solid var(--line);padding:4px 11px;margin-right:6px}.btn:hover{background:var(--soft)}
+.big{font-size:26px;font-weight:600;line-height:32px}.k{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:var(--line);border:1px solid var(--line)}.k div{background:var(--bg);padding:10px 12px}.k b{display:block;font-size:18px}
+.lab{font-size:12px;color:var(--mut);max-width:760px;margin:0 auto 10px}
+@media(max-width:520px){.sum{grid-template-columns:1fr 1fr}.sum button:nth-child(3){border-left:0}.sum button:nth-child(n+3){border-top:1px solid var(--line)}.row{grid-template-columns:12px minmax(0,1fr) 70px 10px}.row .st{display:none}.ag{grid-template-columns:96px minmax(0,1fr) 56px}.ag .x{display:none}.k{grid-template-columns:1fr 1fr}.det{padding-left:4px}}
+</style></head><body>
+<p class="lab">Draft with sample data. Everything here can be clicked: the four counts, the tabs, a row, an agent.</p><div class="app" id="a"></div>
+<script>{
+const ST=['spec','plan','build','verify','review','deploy'],AG=['Spec','Plan','Build','Verify','AI review','AI review fixes','Deploy check'];
+// pr,title,owner,stage index,state,text,age(min),agent dollars,merged days ago
+const D=[[61,'Block leave over public holidays','asha',1,'need','waiting on plan approval',134,[.14,.22]],[58,'Carry over unused days to next year','avesh',4,'need','waiting on your decision',48,[.17,.31,1.62,.44,.71]],[63,'Show team calendar by month','ravi',2,'work','build, agent working',6,[.12,.19,.38]],[62,'Export balances as CSV','meera',4,'work','AI review, round 2',3,[.11,.16,.74,.29,.52,.33]],[60,'Half-day requests','ravi',2,'bad','build failed',22,[.13,.18,.95]],
+[57,'Reject overlapping requests','asha',6,'ok','merged',0,[.15,.24,1.21,.41,.58,.36,.08],1],[55,'Email the approver','meera',6,'ok','merged',0,[.12,.2,.88,.33,.4,0,.07],2],[52,'Sign in with a work account','avesh',6,'ok','merged',0,[.19,.36,2.44,.62,1.05,.81,.09],3],[49,'Sort requests by start date','ravi',6,'ok','merged',0,[.1,.13,.42,.21,.26,0,.07],6],[44,'Leave types per country','asha',6,'ok','merged',0,[.16,.29,1.37,.45,.66,.29,.08],9],[38,'Undo a withdrawn request','meera',6,'ok','merged',0,[.13,.21,.79,.31,.38,0,.07],19]]
+.map(([pr,title,own,at,state,text,age,c,days])=>({pr,title,own,at,state,text,age,c:AG.map((_,i)=>c[i]||0),days,sum:c.reduce((a,b)=>a+b,0)}));
+let S={tab:'changes',q:'',f:'',own:'',sort:'need',open:58,agent:-1,win:14,scope:'all'};
+const $=x=>'$'+x.toFixed(2),tok=x=>x*820>=1000?(x*.82).toFixed(1)+'M':Math.round(x*820)+'k',age=m=>m<60?m+'m':Math.floor(m/60)+'h '+m%60+'m';
+const bt=(k,v,h,on,c='')=>`<button class="${c}" data-k="${k}" data-v="${v}" aria-pressed="${on}">${h}</button>`;
+const agRow=(n,c,max,total,k,on)=>{const h=`<span>${n}</span><span class="bar"><i style="width:${c/max*100}%"></i></span><span class="n x">${n.includes('fix')?2:1*k} ${n.includes("fix")||k>1?"runs":"run"}</span><span class="n x mut">${tok(c)}</span><b class="n">${$(c)}</b>`;return on===undefined?`<div class="ag">${h}</div>`:`<button class="ag" data-k="agent" data-v="${AG.indexOf(n)}" aria-pressed="${on}">${h}</button>`};
+const row=(d,v,x)=>`<li><button class="row" data-k="open" data-v="${d.pr}" aria-expanded="${S.open==d.pr}"><i class="i ${d.state}"></i><span><span class="t"><span class="mut n">#${d.pr}</span> ${d.title}</span><span class="t sub">@${d.own} · <span class="s-${d.state}">${d.text}</span> ${d.age?age(d.age):d.days+'d ago'}</span></span>${x??`<span class="st">${ST.map((_,i)=>`<i class="${i<d.at?'d':i==d.at?d.state:''}"></i>`).join('')}</span>`}<span class="usd n"><b>${$(v)}</b><span>${tok(v)} tokens</span></span><span class="mut">${S.open==d.pr?'−':'+'}</span></button>${S.open==d.pr?det(d):''}</li>`;
+const det=d=>{const m=Math.max(...d.c);return `<div class="det"><div><h3>Spend by agent</h3>${AG.map((n,i)=>d.c[i]?agRow(n,d.c[i],m,d.sum,1):'').join('')}<div class="ag tot"><span>Total</span><span></span><span class="x"></span><span class="n x">${tok(d.sum)}</span><span class="n">${$(d.sum)}</span></div></div><div><button class="btn">Open PR</button><button class="btn">Diff</button><button class="btn">Evidence</button></div></div>`};
+function draw(){const open=D.filter(d=>!d.days),cnt=s=>open.filter(d=>d.state==s).length,m14=D.filter(d=>!d.days||d.days<=14);let b='';
+if(S.tab=='changes'){let l=open.filter(d=>(!S.f||d.state==S.f)&&(!S.own||d.own==S.own)&&(d.title+d.pr).toLowerCase().includes(S.q.toLowerCase()));const r={need:0,bad:1,work:2};l.sort((a,b)=>S.sort=='spend'?b.sum-a.sum:S.sort=='age'?b.age-a.age:S.sort=='new'?b.pr-a.pr:r[a.state]-r[b.state]||b.age-a.age);
+b=`<div class="ctl"><input id="q" aria-label="Search" placeholder="Search title or number" value="${S.q}"><select id="own" aria-label="Person"><option value="">Everyone</option>${[...new Set(open.map(d=>d.own))].map(o=>`<option ${S.own==o?'selected':''}>${o}</option>`).join('')}</select><select id="sort" aria-label="Sort">${[['need','Needs you first'],['spend','Highest spend'],['age','Longest in this state'],['new','Newest']].map(([v,t])=>`<option value="${v}" ${S.sort==v?'selected':''}>${t}</option>`).join('')}</select></div><ul>${l.map(d=>row(d,d.sum)).join('')||'<li class="mut" style="padding:14px 4px">Nothing matches.</li>'}</ul>`}
+if(S.tab=='spend'){const l=D.filter(d=>d.days?S.scope!='open'&&d.days<=S.win:S.scope!='merged'),T=AG.map((_,i)=>l.reduce((s,d)=>s+d.c[i],0)),tot=T.reduce((a,b)=>a+b,0),val=d=>S.agent<0?d.sum:d.c[S.agent],ls=l.filter(d=>val(d)>0).sort((a,b)=>val(b)-val(a)),mx=Math.max(...ls.map(val));
+b=`<div class="ctl"><span class="seg">${[['all','All'],['open','Open'],['merged','Merged']].map(([v,t])=>bt('scope',v,t,S.scope==v)).join('')}</span><span class="seg">${[7,14,28].map(v=>bt('win',v,v+' days',S.win==v)).join('')}</span></div>
+<div><div class="big n">${$(tot)}</div><div>${tok(tot)} tokens over ${l.length} changes, ${$(tot/l.length)} each</div><div class="mut">On a Claude licence: an estimate at API prices, not a bill.</div></div>
+<div><h3>By agent <span class="mut" style="font-weight:400">Pick one to see where it was spent</span></h3>${AG.map((n,i)=>T[i]?agRow(n,T[i],Math.max(...T),tot,l.length,S.agent==i):'').join('')}</div>
+<div><h3>By change${S.agent<0?'':`: ${AG[S.agent]} only`}</h3><ul>${ls.map(d=>row(d,val(d),`<span class="bar"><i style="width:${val(d)/mx*100}%"></i></span>`)).join('')}</ul></div>`}
+if(S.tab=='trends')b=`<div class="k">${[['17','merged','+5'],['5h','ticket to merge','−2h'],['61%','waiting on people','−4 pts'],['88%','merged without a failed run','+3 pts'],['2.1','AI review rounds',''],['$1.94','per merged change','']].map(([v,l,d])=>`<div><b class="n">${v} <span class="mut" style="font-size:12px;font-weight:400">${d}</span></b><span class="mut">${l}</span></div>`).join('')}</div><div><h3>Median wait at each approval</h3>${[['Spec',42],['Plan',65],['Deploy',12]].map(([n,m])=>`<div class="ag"><span>${n}</span><span class="bar"><i style="width:${m/65*100}%"></i></span><span class="x"></span><span class="x"></span><b class="n">${age(m)}</b></div>`).join('')}</div>`;
+a.innerHTML=`<header><b>acme/leave-planner</b><span class="r"><span>updated now</span><button data-k="theme" data-v="">${document.documentElement.dataset.theme=='dark'?'Light':'Dark'}</button></span></header>
+<div class="sum">${bt('f','need',`<b class="n">${cnt('need')}</b><span>waiting on people</span>`,S.tab=='changes'&&S.f=='need','need')}${bt('f','work',`<b class="n">${cnt('work')}</b><span>agents working</span>`,S.tab=='changes'&&S.f=='work')}${bt('f','bad',`<b class="n">${cnt('bad')}</b><span>failed</span>`,S.tab=='changes'&&S.f=='bad','bad')}${bt('tab','spend',`<b class="n">${$(m14.reduce((s,d)=>s+d.sum,0))}</b><span>spend, 14 days</span>`,S.tab=='spend')}</div>
+<nav role="tablist">${[['changes','Changes'],['spend','Spend'],['trends','Trends']].map(([v,t])=>`<button role="tab" data-k="tab" data-v="${v}" aria-selected="${S.tab==v}">${t}</button>`).join('')}</nav>${b}`}
+const a=document.getElementById('a');
+a.addEventListener('click',e=>{const x=e.target.closest('[data-k]');if(!x)return;const{k,v}=x.dataset;if(k=='theme')document.documentElement.dataset.theme=document.documentElement.dataset.theme=='dark'?'light':'dark';else if(k=='f'){S.f=S.tab=='changes'&&S.f==v?'':v;S.tab='changes'}else if(k=='open')S.open=S.open==v?0:+v;else if(k=='agent')S.agent=S.agent==v?-1:+v;else if(k=='win')S.win=+v;else{S[k]=v;if(k=='tab')S.open=0}draw()});
+a.addEventListener('input',e=>{const i=e.target.id;S[i]=e.target.value;draw();if(i=='q'){const q=document.getElementById('q');q.focus();q.setSelectionRange(99,99)}});draw()}
+</script></body></html>

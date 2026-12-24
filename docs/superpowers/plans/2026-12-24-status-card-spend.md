@@ -1,0 +1,104 @@
+# Status card with spend Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** The status card shows spend per pull request and per agent, and can be filtered, searched and sorted.
+
+**Architecture:** The server adds merged changes with their spend to `zforge_poll`. Pure functions (`src/evidence/spend.ts`, `src/status-app/view/controls.ts`) add up, filter and sort. The board becomes counts, three tabs and rows that open; tab and filter state is local to `Board`.
+
+**Tech Stack:** TypeScript, Preact 11, vitest with jsdom, esbuild.
+
+**Spec:** `docs/superpowers/specs/2026-12-24-status-card-spend-design.md`, and its draft `docs/superpowers/specs/assets/status-app/spend-console.html` for layout, spacing and colours.
+
+## Global Constraints
+
+- The app is read-only; no new GitHub request beyond what `readOne` already reads. No new dependency.
+- View code imports no runtime code from `../timeline.ts`, `../health.ts` or `../change.ts` (types only).
+- Unknown is never 0; `+` marks a sum with a missing part; use `cell`, `dollars`, `shortCount`, `costText` from `src/evidence/spend.ts`.
+- `lines`, `reviewText` and `merged` never reach a model-visible tool result.
+- Untrusted text is rendered as text. No `dangerouslySetInnerHTML`.
+- Animations only change `transform` and `opacity`; none with reduced motion, none on first paint.
+- Text contrast at least 4.5:1 in both themes. Usable from 320 px wide with no sideways page scroll.
+- Plain, simple English in the card and the docs.
+- Existing tests change only where the spec changes what they describe; never delete the behaviour they guard without a new test.
+
+## Review Focus
+
+1. A change with no `cost.json`, or with only runs without a figure: listed as "not reported" or `unknown`, never `$0.00`, and the totals get `+`.
+2. Old evidence (dollars, no tokens), as all of zforge-trial-leave: per agent dollars show, tokens say "not recorded".
+3. A poll arriving while a filter, search text, open row or picked agent is set: all of them stay.
+4. The picked agent or person no longer exists after a poll or a period change: the list is not silently empty; the pick clears.
+5. `localStorage` that throws (sandboxed frame): the theme switch still works for this view.
+
+---
+
+### Task 1: Adding up spend
+
+**Files:** Modify `src/evidence/spend.ts`; test: the existing spend test file under `test/`.
+
+**Interfaces — Produces:**
+- `sumSpends(spends: readonly (Spend | null)[]): Spend | null`: null when no entry has a figure or tokens. Rows by agent in stage order, then Other, then Earlier runs. Figures add their sums; `unknown` when any part is unknown or `none` beside a known part; `none` only when all are. `runs` add up; null only when all are null. A null entry (no readable cost) makes `total.costUsd.unknown` true and counts one in `noFigure`. `reported` is false only when every non-null entry's is.
+- `tokensOf(r: SpendRow): Figure` (today's private `allTokens`, exported under this name).
+
+- [ ] Tests first: two changes add up per agent and in total; order of agents is by stage whatever the input order; `[a, null]` gives a total with `+` and `costText` starting with "at least" or "worth at least"; `[null]` and `[]` give null; api + licence keep their `by` parts; for records without earlier runs, `sumSpends(records.map(summarize))` equals `summarize` of their joined runs.
+- [ ] See them fail, implement, see them pass, commit.
+
+### Task 2: Merged changes from the server
+
+**Files:** Modify `src/status-app/health.ts`, `store.ts`, `server.ts`, `text.ts`, `view/bridge.ts`; tests `test/status-app/{health,store,server,text}.test.ts`.
+
+**Interfaces — Produces:**
+- `ClosedChange` gains `url: string; owner: string | null` (the ticket's author, else the pull request's; from what `readOne` already reads).
+- `export interface MergedChange { pr: number; title: string; url: string; owner: string | null; mergedAt: string; costUsd: number | null; spend: Spend | null }` in `health.ts`.
+- `mergedChanges(closed: ClosedChange[], now: number): MergedChange[]`: merged in the last 28 days, newest first.
+- `Health.topSpend: { pr: number; title: string; costUsd: number }[]`: the window's merged changes with a cost above 0, highest first, at most 5.
+- `PollResult.merged?: MergedChange[]`; `store.poll(cursor: number | null, o?: { merged?: boolean })`. `merged` is sent when the cursor is null, when it changed since the cursor, or when asked for with `o.merged`; never before the closed changes were read.
+- `zforge_poll` input gains optional boolean `merged`. `Bridge.poll(cursor: number | null, o?: { merged?: boolean })`.
+- `overviewText` adds, after the agents: `Highest spend (merged, last 14 days):` and `- #12 Title: $1.40` lines.
+
+- [ ] Tests first: `mergedChanges` leaves out closed-unmerged and older than 28 days; owner falls back; `topSpend` order and limit; the store sends `merged` on a null cursor, not on the next poll, again after a changed closed read, and on request; a changed open pull request alone does not resend it; `zforge_overview`, `zforge_in_flight` and `zforge_waiting` results do not contain `mergedAt`; the text lines.
+- [ ] See them fail, implement, see them pass, commit.
+
+### Task 3: Controls as pure functions
+
+**Files:** Create `src/status-app/view/controls.ts`; test `test/status-app/controls.test.ts`.
+
+**Interfaces — Produces:**
+- `type StateFilter = 'waiting' | 'working' | 'failed'`; `type Sort = 'people' | 'spend' | 'longest' | 'newest'`
+- `interface Filters { state: StateFilter | null; text: string; owner: string | null; stage: Row | null; sort: Sort }`, `NO_FILTERS`
+- `stateOf(v: ChangeView): StateFilter | null`
+- `filterChanges(list: readonly ChangeView[], f: Filters): ChangeView[]` (filtered and sorted; `people` is today's `boardOrder`, which moves here)
+- `interface SpendItem { pr: number; title: string; url: string; owner: string | null; open: ChangeView | null; mergedAt: string | null; spend: Spend | null; costUsd: number | null }`
+- `spendItems(open: readonly ChangeView[], merged: readonly MergedChange[], o: { scope: 'all' | 'open' | 'merged'; days: 7 | 14 | 28; now: number }): SpendItem[]` (a pull request in both lists counts once, as merged)
+- `agentRow(i: SpendItem, agent: string | null): SpendRow | null` (the total row for null)
+- `rankBySpend(items: readonly SpendItem[], agent: string | null): SpendItem[]` (highest first, unknown last; with an agent only the items that have it)
+
+- [ ] Tests first: each filter alone and two together; search is case-blind, matches `#17`, `17` and part of a title; each sort, with unknown spend last; scope and days; the pull request in both lists; `agentRow` and `rankBySpend` with an unknown figure.
+- [ ] See them fail, implement, see them pass, commit.
+
+### Task 4: The board, the Spend tab and the rows
+
+**Files:** Create `src/status-app/view/spend.tsx` (the Spend tab, `AgentBars`, `Money`); modify `board.tsx`, `chips.tsx`, `screens.tsx`, `main.tsx`, `timeline.tsx`; tests `view.test.tsx`, `motion.test.tsx`, `view-fixtures.ts`, `bundle.test.ts`.
+
+**Interfaces — Consumes** Tasks 1 to 3. **Produces** these hooks for tests: `[data-count="waiting|working|failed|spend"]` (buttons, `aria-pressed`), `[role=tab][data-tab="changes|spend|trends"]` (`aria-selected`; arrow keys move between tabs), `[data-control="search|owner|stage|sort"]`, `[data-scope]`, `[data-days]`, `[data-agent]` (buttons in the Spend tab, `aria-pressed`), `[data-money]` on every row and chip, `[data-spend-list] > li[data-pr]`, `[data-spend-total]`, `[data-action="clear"]`, `[data-action="theme"]`.
+
+- `Model` gains `merged: readonly MergedChange[] | null`; the view polls with `{ merged: true }` while it is on the board without them, and opening the Spend tab without them polls at once.
+- `ChangeDetail` in `screens.tsx`: timeline, facts, agents, buttons, review panel; used by board rows and chips.
+- Selects and the search box are plain labelled controls (`aria-label`). A disappeared owner or agent pick clears.
+- Theme: `localStorage` key `zforge-status-theme`, every access in try/catch.
+
+- [ ] Tests first, one per line of the spec's board section and one per Review Focus line. Move the figure, wait and recent tests to the Trends tab; replace the lane tests by stage filter tests; keep every security test (HTML in titles, links refused).
+- [ ] See them fail, implement, see them pass, commit.
+
+### Task 5: The look
+
+**Files:** Modify `src/status-app/view/theme.css`; create `test/status-app/theme.test.ts`.
+
+- [ ] Test first: for both palettes, contrast of `--fg`, `--muted` and each `--*-fg` on `--bg`, `--surface` and the selected ground is at least 4.5; no `var(--color-` is left in the file.
+- [ ] Rewrite the palettes and the layout after the draft; remove rules nothing uses. Commit.
+
+### Task 6: Docs
+
+**Files:** Modify `docs/status-app.md` ("What it shows", "Tools and the live board", limits), `CHANGELOG.md` (Unreleased), `acceptance/status-app.md` (new rows, results empty), `docs/handoff.md` and the master plan where they list the status app.
+
+- [ ] Write only what the code does. Say that the app is rebuilt from a clone (`npm run bundle`) to get it. Commit.
