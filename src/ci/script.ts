@@ -2639,7 +2639,7 @@ limit_free() {
   LIMIT_FREED=1
 }
 ${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv, appNet, net)}${KEEP_UNPUSHED}run_harness() {
-  local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid pok attempt why built raced tell again
+  local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid pok attempt why built raced tell again began ran
   FIX_LOST=""
   # Set when this run stopped at a usage limit of the account: the comment to post, and whether its claim was taken back.
   LIMIT_TEXT=""
@@ -2680,7 +2680,8 @@ ${net ? '    chmod 700 -- "$RD" || return 1\n' : ''}${rv.secondLook === true ? '
 ${net ? '  net_agent_begin "$stage" || return 1\n' : ''}  rf_snap
   # From the launch until the evidence is persisted, any failure rewinds the own branch to its pre-run tip.
   REWIND_PENDING=1
-${rv !== null && (rv.e2eStart || rv.e2eCommand) ? '  if [ "$stage" = ai-review ]; then review_e2e; fi\n' : ''}${rv === null ? '' : '  if [ "$stage" = ai-review ]; then review_prompt || viol=1; fi\n'}  set +e
+${rv !== null && (rv.e2eStart || rv.e2eCommand) ? '  if [ "$stage" = ai-review ]; then review_e2e; fi\n' : ''}${rv === null ? '' : '  if [ "$stage" = ai-review ]; then review_prompt || viol=1; fi\n'}  began=$SECONDS
+  set +e
 ${rv === null ? `  ${net ? '"\${AGENT_CMD[@]}" setsid -w' : 'setsid'} timeout -k 30 "$HARNESS_TIMEOUT" ${STACK_ENV} "\${AGENT[@]}"${programArgs} > "$result" &
 ` : `  # The reviewer's command line comes from the trusted CLI (harness-args), never from the builder's allowance.
   if [ "$stage" = ai-review ]; then
@@ -2693,6 +2694,7 @@ ${rv === null ? `  ${net ? '"\${AGENT_CMD[@]}" setsid -w' : 'setsid'} timeout -k
   wait "$pid"
   rc=$?
   set -e
+  ran=$((SECONDS - began))
 ${net ? '  net_agent_end "$stage" || viol=1\n' : ''}  kill_session "$pid" || viol=1
 ${rv === null || rv.secondLook !== true ? '' : `  tools_dirty\n  rf_restore || true\n  if [ "$stage" = ai-review ] && [ "$rc" -eq 0 ] && [ "$viol" -eq 0 ] && node -e '${outputCheck()}' "$result" 2> /dev/null; then second_look || viol=1; fi\n`}${rv === null ? '' : '  if [ "$stage" = ai-review ] || [ "$stage" = ai-fix ]; then review_take "$stage" || viol=1; fi\n'}  work_close || viol=1
   tools_dirty
@@ -2849,10 +2851,18 @@ ${rv === null ? '' : `  if [ -n "$REVIEW_SUM" ] && [ "$( { sha256sum < "$EV/ai-r
   if [ "$bad" -ne 0 ]; then
     if [ -z "$LIMIT_TEXT" ]; then
       why="."
-      if node -e '${stepLimitCheck()}' "$result" 2> /dev/null; then why=": the agent reached its limit of steps before it finished. As far as zforge knows, nothing is wrong with the change itself."; fi
+      if node -e '${stepLimitCheck()}' "$result" 2> /dev/null; then
+        why=": the agent reached its limit of steps before it finished."
+        [ -n "$TESTS_FAILED" ] || why="$why As far as zforge knows, nothing is wrong with the change itself."
+      # timeout gives 124 at the deadline, and 137 when it had to kill; another kill gives 137 sooner.
+      elif [ "$rc" -eq 124 ] || { [ "$rc" -eq 137 ] && [ "$ran" -ge "$HARNESS_TIMEOUT" ]; }; then
+        why=": the agent was stopped after $((HARNESS_TIMEOUT / 60)) minutes, before it finished."
+      fi
       # Only a comment on the pull request starts a run; a failed /zforge command has its own comment (cmd_failed).
       if [ -n "\${CMD:-}" ] && [ -z "\${CI_FIX_RUN:-}" ]; then again=""
       elif [ -z "\${PR:-}" ]; then again=" To try the stage again, remove the zforge label from this issue and add it again."
+      # After a failed CI fix round with unchanged code, /zforge only ends at await-ci (ci_rounds).
+      elif [ -n "\${CI_FIX_RUN:-}" ]; then again=" Comment /zforge fix to try the stage again."
       else again=" Comment /zforge to try the stage again."; fi
       comment "Zforge run failed at stage $stage (iteration $ITER)$why$again See $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
     else

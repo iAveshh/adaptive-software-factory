@@ -179,6 +179,19 @@ describe('client CI in the loop', { timeout: 600_000 }, () => {
     expect(deployed(p)).toBe(false);
   });
 
+  it('a failed fix round: the comment names /zforge fix, since /zforge only ends at await-ci', () => {
+    const p = pipeline('ci-fix-failed', { ci: { requiredChecks: ['build'] } });
+    setChecks(p, { tip: [run('build', 'failure')] });
+    const j = toCi(p, { AGENT_ERROR_AT: 'ai-fix' });
+    expect(j.rc, j.out).not.toBe(0);
+    const failed = [...(p.gh()['comments'] as string[]), ...((p.gh()['issueComments'] ?? []) as string[])].filter((x) => x.includes('Zforge run failed'));
+    expect(failed).toHaveLength(1);
+    expect(failed[0]).toContain('Comment /zforge fix to try the stage again. See ');
+    const again = p.job('run', COMMENT, {}, FAST);
+    expect(again.out).toContain('stage await-ci');
+    expect(fixRuns(p)).toBe(0);
+  });
+
   it('failed: claim, fix run with the results file, then verify and the checks again', () => {
     const p = pipeline('ci-failed', { ci: { requiredChecks: ['build'] } });
     // The first code fails (two annotations, and a log nobody may read); the code after the fix passes.

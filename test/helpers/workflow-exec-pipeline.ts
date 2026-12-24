@@ -359,7 +359,12 @@ if [ "$ZFORGE_STAGE" = "\${AGENT_ONLY_PUSH_AT:-none}" ]; then
   cat "$ERROR_FIXTURE"
   exit 1
 fi
-if [ "$ZFORGE_STAGE" = "\${AGENT_ERROR_AT:-none}" ]; then cat "$ERROR_FIXTURE"; exit 1; fi
+# A run that prints no result and ends with this status (124: what timeout gives at the deadline).
+if [ "$ZFORGE_STAGE" = "\${AGENT_EXIT_AT:-none}" ]; then exit "\${AGENT_EXIT:-124}"; fi
+if [ "$ZFORGE_STAGE" = "\${AGENT_ERROR_AT:-none}" ]; then
+  if [ -n "\${AGENT_ERROR_BREAKS:-}" ]; then touch FAIL_TESTS && git add FAIL_TESTS && git commit -qm "chore: break" && git push -q origin HEAD; fi
+  cat "$ERROR_FIXTURE"; exit 1
+fi
 if [ "$ZFORGE_STAGE" = "\${AGENT_IDLE_AT:-none}" ]; then cat "$FIXTURE"; exit 0; fi
 case "$ZFORGE_STAGE" in
   draft-spec)

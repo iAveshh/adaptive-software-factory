@@ -1505,9 +1505,9 @@ describe('AI review in the workflow', () => {
     // `review waiting` takes --local); render diff checked.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'd7b44f17b38a82d30b9a955dee8e3f87591440a62e284ad274076bccd3869985'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'e488fcfbbf843adfdff0d8d04562c8a1421ebe155087aaeef6b1a27b971c9c35'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '13835cc3af9e9575f945eefada99e221e24492600c9bafa0ec730d05d692b5ac'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '5437dacb25f7e651ac14e60520c40d057f158ae625a7dd422a415ff136e5c39f'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '14583d6b6a92a9a93dc50c69eb7e59c5327a500542c85bb67c5b28e0f674a537'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '443fef86a350dd2d60f3bb506f552809dcc77768b9bc3ecf62586516e315b895'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1634,9 +1634,9 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (review fixes of T8 and T9): deploy-check passes the default branch (and, in the AI renders,
     // `review waiting` takes --local); render diff checked.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '5ccdb4e91af3e9bdb212875b1016e164f7e86c210a624a3ed878d1bbbfdc3284'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '490c2b154efbeaadd4133d1ce42929a179b178adaa00699df47beaf13e8ba6cb'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '3a1c2d959bf30b81147c1750124288e66774d8b4953050c3c4316e9c5591a471'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '67bcad42fd87414bb57908af98a0fd945650a0c4bcc34a4411df1c36a206db7f'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'e0fbcf7e4850f7f2f7e611bf3963b983a6385c90eed6cf50fcadde0f6cb3c4da'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'f8563b2c3c496a23276cf6b6f2eb3c41b1dd2736bb8ed9c96c22386fcf64491e'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2146,15 +2146,17 @@ describe('off render pin (Batch B, network limits)', () => {
   // Re-pinned 2026-12-24 (review fixes of T8 and T9): deploy-check passes the default branch (and, in the AI renders,
   // `review waiting` takes --local); render diff checked.
   const PINNED: Record<string, string> = {
-    'anthropic-key': '37596ce73396c0fd6d2f5a2832f41212256d43905c05aa63abdff175ff0db269',
-    'claude-licence': '9e1e8c3ce71b482dd56f4f691e189758842480205c3b131698a26b1c41e911e6',
-    'openrouter-key': 'fe3f9ebcf9a61ad8b7a938b9fd5be3cf236527b9393ca99f2756225a94e9a000',
-    'copilot-licence': 'fb6dc1e660e71a6e6f964319a310b4b5d76b03f11abec73ffb6386aa181e7f0f',
+    'anthropic-key': 'ef2a5aaaa88518d2578c1fa69705d7ac0ae3a0c848b4c165cf13a0c5f0509582',
+    'claude-licence': '12a2ea01e9a0a0519b94b8a7bed68c7bb1c57ce6c8e9da0acd659203b83a7e25',
+    'openrouter-key': 'ad3160a5ad1e54c6c7593bf635c62f0fbc175ce3eeff9530aa35188a41b2d346',
+    'copilot-licence': 'e961e38b42fd3dd1db4f0e6d80607d1b5f702c59da02d183f8cd236d9ae4eb60',
   };
   // Re-pinned 2026-12-24 (the builder's runs get 120 steps), here and above: only `--max-turns 60` became 120 on the builder's
   // command line in the claude-code renders (render diff against the commit before checked). copilot-licence did not move.
   // Re-pinned 2026-12-24 (the failure comment says why and how to try again), here and above: only run_harness's `again` local
   // and the lines that build that comment (render diff against the commit before checked); all renders.
+  // Re-pinned 2026-12-24 (the failure comment, review), here and above: only run_harness's began and ran, and the lines that
+  // build that comment (render diff against the commit before checked); all renders.
   const pinOf = (c: Record<string, unknown>, h: 'claude-code' | 'copilot'): string =>
     createHash('sha256').update(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h)).split(PRELUDE_SHA256).join('PRELUDE')).digest('hex');
   // Merge of PR 11 (cloud integrations, 2026-12-21): the three claude-code kinds, and the pins above them, moved only by the agent's
