@@ -145,5 +145,6 @@ export const spent = (...runs: RunCost[]) => {
 
 export const mergedChange = (pr: number, daysAgo: number, runs: RunCost[] | null, over: Partial<MergedChange> = {}): MergedChange => ({
   pr, title: `Merged change ${pr}`, url: `https://github.com/${REPO}/pull/${pr}`, owner: 'meera', mergedAt: iso(daysAgo * 24 * 60 * MIN),
+  leadMs: 5 * 3600_000, waits: {}, failedRun: false, extraRuns: 0, reviewRounds: null,
   ...(runs === null ? { costUsd: null, spend: null } : spent(...runs)), ...over,
 });

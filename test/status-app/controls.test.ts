@@ -51,6 +51,7 @@ describe('filterChanges', () => {
 const merged = (pr: number, ago: number, usd: number | null): MergedChange => ({
   pr, title: `m${pr}`, url: `https://github.com/o/r/pull/${pr}`, owner: 'meera', mergedAt: new Date(NOW - ago).toISOString(),
   costUsd: usd, spend: usd === null ? null : spendOf(run('verify', usd)),
+  leadMs: DAY, waits: {}, failedRun: false, extraRuns: 0, reviewRounds: null,
 });
 const done = [merged(9, DAY, 5), merged(8, 10 * DAY, null), merged(7, 20 * DAY, 4), merged(20, 2 * DAY, 2.5)];
 const items = (scope: 'all' | 'open' | 'merged', days: 7 | 14 | 28 = 14) => spendItems(list, done, { scope, days, now: NOW }).map((i) => i.pr).sort((a, b) => a - b);

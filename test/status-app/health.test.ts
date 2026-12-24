@@ -490,3 +490,13 @@ describe('readClosed (recorded trial repository)', () => {
     expect(c.agentRuns.map((r) => r.from)).toEqual(['2026-12-14T21:30:10Z', '2026-12-14T21:37:06Z']);
   });
 });
+
+describe('mergedChanges: what the card drills into', () => {
+  it('carries ticket to merge, the wait summed per approval, failed run, extra runs and review rounds', () => {
+    const c = closed(7, D, { ticketAt: ago(D + 5 * H), waits: [span(H, 'spec'), span(2 * H, 'plan'), span(3 * H, 'plan')], failedRun: true, extraRuns: 2, reviewRounds: 3 });
+    expect(mergedChanges([c], now)[0]).toMatchObject({ leadMs: 5 * H, waits: { spec: H, plan: 5 * H }, failedRun: true, extraRuns: 2, reviewRounds: 3 });
+  });
+  it('unknown stays unknown: no waits, runs not counted, no review record', () => {
+    expect(mergedChanges([closed(8, D)], now)[0]).toMatchObject({ waits: {}, failedRun: false, extraRuns: null, reviewRounds: null });
+  });
+});

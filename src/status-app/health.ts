@@ -46,6 +46,15 @@ export interface MergedChange {
   mergedAt: string;
   costUsd: number | null;
   spend: Spend | null;
+  /** Ticket to merge. */
+  leadMs: number;
+  /** The time spent at each approval, summed; an approval it did not wait at has no entry. */
+  waits: Partial<Record<ApprovalKind, number>>;
+  failedRun: boolean;
+  /** Null when the runs cannot be counted. */
+  extraRuns: number | null;
+  /** Null without a review record. */
+  reviewRounds: number | null;
 }
 
 export interface Health {
@@ -288,7 +297,21 @@ export function mergedChanges(closed: ClosedChange[], now: number): MergedChange
   return closed
     .filter((c) => mergedTime(c) > now - MERGED_DAYS * DAY && mergedTime(c) <= now)
     .sort((a, b) => mergedTime(b) - mergedTime(a) || b.pr - a.pr)
-    .map((c) => ({ pr: c.pr, title: c.title, url: c.url, owner: c.owner, mergedAt: c.mergedAt!, costUsd: c.costUsd, spend: spendOf(c.cost ?? null) }));
+    .map((c) => ({
+      pr: c.pr, title: c.title, url: c.url, owner: c.owner, mergedAt: c.mergedAt!, costUsd: c.costUsd, spend: spendOf(c.cost ?? null),
+      leadMs: mergedTime(c) - t(c.ticketAt),
+      waits: waitsByKind(c),
+      failedRun: c.failedRun,
+      extraRuns: c.extraRuns ?? null,
+      reviewRounds: c.reviewRounds ?? null,
+    }));
+}
+
+function waitsByKind(c: ClosedChange): MergedChange['waits'] {
+  return Object.fromEntries(APPROVAL_KINDS.flatMap((kind) => {
+    const spans = c.waits.filter((w) => w.kind === kind);
+    return spans.length === 0 ? [] : [[kind, sum(spans)]];
+  }));
 }
 
 function topSpend(inWindow: ClosedChange[]): Health['topSpend'] {
