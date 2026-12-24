@@ -402,7 +402,17 @@ describe('readClosed (recorded trial repository)', () => {
     const fork = { ...pr16, number: 97, head: { ...pr16.head, repo: { full_name: 'someone/fork' } } };
     const gone = { ...pr16, number: 98, head: { ...pr16.head, repo: null } };
     const same = { ...pr16, head: { ...pr16.head, repo: { full_name: REPO.toUpperCase() } } };
-    const { changes: got } = await readClosed(withOver((p) => (p.startsWith('/pulls?') ? (p.includes('page=1') ? [same, fork, gone] : []) : undefined)), REPO, '2026-12-01T00:00:00Z');
+    // The head is the repository asked for, the base another: the pull request itself decides.
+    const elsewhere = { ...pr16, number: 96, base: { ...pr16.base, repo: { full_name: 'someone/other' } } };
+    const noBase = { ...pr16, number: 95, base: undefined };
+    const { changes: got } = await readClosed(withOver((p) => (p.startsWith('/pulls?') ? (p.includes('page=1') ? [same, fork, gone, elsewhere, noBase] : []) : undefined)), REPO, '2026-12-01T00:00:00Z');
+    expect(got.map((c) => c.pr)).toEqual([16]);
+  });
+
+  it('keeps a merged change asked for by the old name of a renamed repository', async () => {
+    const renamed = { full_name: 'iAveshh/renamed' };
+    const moved = { ...pr16, head: { ...pr16.head, repo: renamed }, base: { ...pr16.base, repo: renamed } };
+    const { changes: got } = await readClosed(withOver((p) => (p.startsWith('/pulls?') ? (p.includes('page=1') ? [moved] : []) : undefined)), REPO, '2026-12-01T00:00:00Z');
     expect(got.map((c) => c.pr)).toEqual([16]);
   });
 

@@ -701,6 +701,13 @@ describe('status view', () => {
 
 });
 
+describe('applyPoll repository name', () => {
+  it('takes the name each poll sends, so the header follows a rename', () => {
+    const m = applyPoll(fromInitial(board()), quiet({ repo: 'o/renamed' }), false);
+    expect(m.repo).toBe('o/renamed');
+  });
+});
+
 describe('applyPoll review text', () => {
   const text = (title: string) => ({ findings: { h1: { id: 'h1', title, body: 'b' } }, comments: [] });
   it('keeps each change\'s text from the poll that last sent it, and drops it when the change goes or comes without any', () => {

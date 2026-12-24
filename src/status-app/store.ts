@@ -18,6 +18,8 @@ export interface Snapshot {
 }
 
 export interface PollResult {
+  /** The repository's name now (a renamed one changes it), for the card's header. */
+  repo: string;
   cursor: number;
   changed: ChangeView[];
   removed: number[];
@@ -269,22 +271,13 @@ export function createStore(o: {
       }
       headSha = head;
     }
-    const pulls = await client.getAll<PullSummary>(`/repos/${repo}/pulls?state=open&per_page=100`);
-    const ours = (): PullSummary[] => pulls.filter((p) => p.head.ref.startsWith('zforge/') && fromRepo(p, repo));
+    const prs = (await client.getAll<PullSummary>(`/repos/${repo}/pulls?state=open&per_page=100`)).filter((p) => p.head.ref.startsWith('zforge/') && fromRepo(p));
     let runs: Run[] = [];
     try {
       runs = (await client.get<{ workflow_runs?: Run[] }>(`/repos/${repo}/actions/workflows/zforge.yml/runs?per_page=20`)).data.workflow_runs ?? [];
     } catch (e) {
       if (!(e instanceof GithubReadError && e.status === 404)) throw e;
     }
-    // Whenever the closed changes are due (by time, or a change seems to have left), the name is checked first: after a
-    // rename the heads carry the new one, and no change has left.
-    const leaving = (): boolean => {
-      const listed = new Set(ours().map((p) => p.number));
-      return [...read.keys()].some((n) => !listed.has(n));
-    };
-    if (!first && (closedDue || closedAt === null || now() - closedAt >= CLOSED_EVERY_MS || leaving())) await readRepo();
-    const prs = ours();
     const open = new Set(prs.map((p) => p.number));
     // Every change read is also in `views` once overlaid; `read` is the fuller of the two after a pass that failed midway.
     for (const [n] of read) {
@@ -299,6 +292,8 @@ export function createStore(o: {
       closedDue = true;
       healthStale = true;
     }
+    // Whenever the closed changes are due (by time, or a change left), the name is read again first.
+    if (!first && (closedDue || closedAt === null || now() - closedAt >= CLOSED_EVERY_MS)) await readRepo();
     const unreadable: string[] = [];
     for (const p of prs) {
       const run = Math.max(0, ...runs.filter((r) => r.head_branch === p.head.ref).map((r) => t(r.updated_at)));
@@ -422,6 +417,7 @@ export function createStore(o: {
       if (text !== undefined) reviewText[v.pr] = text;
     }
     return {
+      repo,
       cursor: version,
       changed,
       removed: all ? [] : removals.filter((r) => r.v > cursor).map((r) => r.pr),

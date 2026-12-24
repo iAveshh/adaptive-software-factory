@@ -131,6 +131,7 @@ export interface PullSummary {
   title: string;
   html_url: string;
   head: { ref: string; sha: string; repo?: { full_name?: string } | null };
+  base: { repo?: { full_name?: string } | null };
   updated_at: string;
   created_at: string;
   merged_at: string | null;
@@ -163,9 +164,15 @@ export async function evidence(c: ReadClient, repo: string, id: string, name: st
   }
 }
 
-/** The pull request's branch lives in `repo` itself: fork pull requests (and those of deleted forks) are not zforge changes. */
-export const fromRepo = (pr: PullSummary, repo: string): boolean =>
-  typeof pr.head.repo?.full_name === 'string' && pr.head.repo.full_name.toLowerCase() === repo.toLowerCase();
+/**
+ * The pull request's branch lives in the repository it asks to merge into: fork pull requests (and those of deleted
+ * forks) are not zforge changes. Both names come from the same GitHub answer, so a renamed repository changes nothing.
+ */
+export const fromRepo = (pr: PullSummary): boolean => {
+  const head = pr.head.repo?.full_name;
+  const base = pr.base?.repo?.full_name;
+  return typeof head === 'string' && typeof base === 'string' && head.toLowerCase() === base.toLowerCase();
+};
 
 /** `cost.json`'s cost: null when it is missing, not a number, damaged, or says it was not reported. */
 export function costOf(cost: unknown): number | null {

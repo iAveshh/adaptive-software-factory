@@ -14,7 +14,7 @@ const TOKEN = 'tok_secret';
 const cfg = { reviewers: ['iAveshh'], deploy: { approval: 'environment' }, gates: {} } as never;
 
 const pull = (n: number): PullSummary => ({
-  number: n, title: `Change ${n}`, html_url: `https://github.com/${REPO}/pull/${n}`, head: { ref: `zforge/issue-${n}`, sha: 's', repo: { full_name: REPO } },
+  number: n, title: `Change ${n}`, html_url: `https://github.com/${REPO}/pull/${n}`, head: { ref: `zforge/issue-${n}`, sha: 's', repo: { full_name: REPO } }, base: { repo: { full_name: REPO } },
   updated_at: '2026-12-14T11:00:00Z', created_at: '2026-12-14T10:00:00Z', merged_at: null, state: 'open',
 });
 

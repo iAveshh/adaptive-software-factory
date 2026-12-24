@@ -30,7 +30,7 @@ function setup() {
     zforgeLogins: [] as (string | undefined)[],
   };
   const pr = (n: number, updated = '2026-12-14T11:00:00Z'): PullSummary => ({
-    number: n, title: `t${n}`, html_url: '', head: { ref: `zforge/issue-${n}`, sha: 'x', repo: { full_name: 'o/r' } },
+    number: n, title: `t${n}`, html_url: '', head: { ref: `zforge/issue-${n}`, sha: 'x', repo: { full_name: 'o/r' } }, base: { repo: { full_name: 'o/r' } },
     updated_at: updated, created_at: updated, merged_at: null, state: 'open',
   });
   st.prs = [pr(15), pr(16), pr(17)];
@@ -236,7 +236,7 @@ describe('store', () => {
     expect(snap.error).toBe('Cannot read zforge.yaml on main of o/r: bad yaml: line 3');
     expect(snap.paused).toBe(false);
     const boom = createStore({
-      client: { get: async () => ({ status: 200 as const, data: { login: 'me', default_branch: 'main', commit: { sha: 'a' } } as never, changed: true }), getAll: async () => [{ number: 1, head: { ref: 'zforge/x', repo: { full_name: 'o/r' } }, updated_at: 'z' }] as never, rateLimited: () => null } as ReadClient,
+      client: { get: async () => ({ status: 200 as const, data: { login: 'me', default_branch: 'main', commit: { sha: 'a' } } as never, changed: true }), getAll: async () => [{ number: 1, head: { ref: 'zforge/x', repo: { full_name: 'o/r' } }, base: { repo: { full_name: 'o/r' } }, updated_at: 'z' }] as never, rateLimited: () => null } as ReadClient,
       repo: 'o/r',
       deps: { readConfig: async () => cfg, readClosed: async () => ({ changes: [], leftOut: 0 }), readChange: async () => { throw new Error('kaboom\nmore'); } },
     });
@@ -348,7 +348,12 @@ describe('store', () => {
     const fork = { ...pr(20), head: { ...pr(20).head, repo: { full_name: 'someone/r' } } };
     const gone = { ...pr(21), head: { ...pr(21).head, repo: null } };
     const upper = { ...pr(22), head: { ...pr(22).head, repo: { full_name: 'O/R' } } };
-    st.prs = [pr(15), fork, gone, upper] as PullSummary[];
+    // The head carries the app's name for the repository, the base another: the head decides nothing on its own.
+    const elsewhere = { ...pr(23), base: { repo: { full_name: 'o/other' } } };
+    const noBase = { ...pr(24), base: undefined };
+    const noBaseRepo = { ...pr(25), base: { repo: null } };
+    const neither = { ...pr(26), head: { ...pr(26).head, repo: null }, base: { repo: null } };
+    st.prs = [pr(15), fork, gone, upper, elsewhere, noBase, noBaseRepo, neither] as PullSummary[];
     const snap = await s.refresh();
     expect(snap.open.map((c) => c.pr).sort()).toEqual([15, 22]);
   });
@@ -504,7 +509,7 @@ describe('a renamed repository', () => {
   beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(T0); });
   afterEach(() => vi.useRealTimers());
 
-  /** GitHub after a rename: every read by an earlier name is redirected, and heads and links carry the name now. */
+  /** GitHub after a rename: every read by an earlier name is redirected; heads, bases and links carry the name now. */
   function world(first: unknown = 'o/new') {
     const st = { fullName: first, paths: [] as string[], open: [15, 16], closed: [9], head: 'o/new' };
     const changeReads: string[] = [];
@@ -521,7 +526,7 @@ describe('a renamed repository', () => {
       },
       async getAll<T>(path: string) {
         st.paths.push(path);
-        return st.open.map((n) => ({ number: n, head: { ref: `zforge/issue-${n}`, repo: { full_name: st.head } }, updated_at: 'u' })) as unknown as T[];
+        return st.open.map((n) => ({ number: n, head: { ref: `zforge/issue-${n}`, repo: { full_name: st.head } }, base: { repo: { full_name: st.head } }, updated_at: 'u' })) as unknown as T[];
       },
       rateLimited: () => null,
     };
@@ -537,10 +542,8 @@ describe('a renamed repository', () => {
         },
         readClosed: async (_c, r) => {
           closedReads.push(r);
-          // As the real read: only pull requests whose head is in the repository asked for.
-          const mine = r.toLowerCase() === st.head.toLowerCase();
           return {
-            changes: mine ? st.closed.map((pr) => ({ pr, title: `m${pr}`, url: '', owner: 'me', failedRun: false, stageMs: {}, mergedAt: new Date(T0 - 3600_000).toISOString(), ticketAt: new Date(T0 - 7200_000).toISOString(), costUsd: 1, waits: [], agentRuns: [] })) : [],
+            changes: st.closed.map((pr) => ({ pr, title: `m${pr}`, url: '', owner: 'me', failedRun: false, stageMs: {}, mergedAt: new Date(T0 - 3600_000).toISOString(), ticketAt: new Date(T0 - 7200_000).toISOString(), costUsd: 1, waits: [], agentRuns: [] })),
             leftOut: 0,
           };
         },
@@ -583,17 +586,46 @@ describe('a renamed repository', () => {
     s.stop();
   });
 
-  it('a rename seen before the closed changes are due by time removes no change', async () => {
+  it('a rename between the repository read and the pull list on first load hides no change', async () => {
+    const { s, st, changeReads } = world('o/old');
+    st.head = 'o/new';
+    const r = await s.poll(null);
+    expect(r.changed.map((c) => c.pr)).toEqual([15, 16]);
+    expect(changeReads).toEqual(['o/old#15', 'o/old#16']);
+    s.stop();
+  });
+
+  it('a rename between two passes removes no change, shows one opened just after, and takes the name when due', async () => {
     const { s, st } = world('o/old');
     st.head = 'o/old';
     const a = await s.poll(null);
     s.stop();
     st.fullName = st.head = 'o/new';
+    st.open = [15, 16, 17];
+    const reads = () => st.paths.filter((p) => /^\/repos\/[^/]+\/[^/]+$/.test(p)).length;
     await s.refresh();
     const b = await s.poll(a.cursor);
     expect(b.removed).toEqual([]);
+    expect(s.snapshot()!.open.map((c) => c.pr)).toEqual([15, 16, 17]);
+    expect(reads()).toBe(1);
+    expect(b.repo).toBe('o/old');
+    vi.setSystemTime(T0 + 10 * 60_000);
+    await s.refresh();
+    expect(reads()).toBe(2);
+    expect((await s.poll(b.cursor)).repo).toBe('o/new');
+    s.stop();
+  });
+
+  it('reads the name again in the pass in which a change leaves', async () => {
+    const { s, st, closedReads } = world('o/old');
+    st.head = 'o/old';
+    await s.refresh();
+    st.fullName = st.head = 'o/new';
+    st.open = [15];
+    await s.refresh();
     expect(s.snapshot()).toMatchObject({ repo: 'o/new' });
-    expect(s.snapshot()!.open.map((c) => c.pr)).toEqual([15, 16]);
+    expect(s.snapshot()!.open.map((c) => c.pr)).toEqual([15]);
+    expect(closedReads).toEqual(['o/old', 'o/new']);
     s.stop();
   });
 
