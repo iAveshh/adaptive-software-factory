@@ -1499,9 +1499,9 @@ describe('AI review in the workflow', () => {
     // byte for byte those of the commit before.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '9683e8758686c00ce9345c2c0e8d8ba100e689e61ff92e2b11208d29aed25afd'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '028d21c3e613d72e7f3204ef948ab2ed6760ed4c2bc724c022df6903517c5ff8'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '95e4bf9c261a52d5463ed3f4001658692e4ce656dbc4c57b7781c21038b22fa7'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '08871a682d4e4fc5b08aeb23f7db428fbac110bbfa3d079fe6190bdf8727d33d'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '52d02dd4ddff60428e3d1fdf505f08dc0a4fba0f2b18cfc11563c432270fa2d6'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '17d056d016ee2d1068432909dbefd82e1ecdf1e26f664f00790aa35e9b94ad80'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1623,9 +1623,9 @@ describe('AI review in the workflow', () => {
     // byte for byte those of the commit before.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '4614dae9dfb47ed926b6cafbd6cf89142f1874d1e929a1b353c56efc98e2dee4'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'a6456f5d7a630f55a1e9df0626fc46d8d255d5b5199394ca08151f441e475451'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'bac72c986db021e0a7ffe28890eb2a65b94f0f0fa3895f6779d247242c444333'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '3b575b7960325eca2f5301f6e49066b2868e534f260e0d934534d6f8b2cbc5a8'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'cb58ae723cc6eff2b7244af0f55a5fb0677c48d5fe48f3ed6f784b72e51fea0f'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '0aec2457ed5b9da39967f051a4a9d427d2c9f1669215b7b8c26e5d70fd79bc8a'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -1830,7 +1830,7 @@ describe('AI review in the workflow', () => {
       const run = runScript(SL);
       const fn = run.indexOf('run_harness() {');
       const check = run.indexOf('review_check || viol=1', fn);
-      const own = run.indexOf('if [ -n "$TDIR" ] && ! tcli cost record --change "$ID" --from "$result" --config "$ZFORGE_CONFIG" --stage "$stage"; then', fn);
+      const own = run.indexOf('if [ -n "$TDIR" ] && ! tcli cost record --change "$ID" --from "$result" --config "$ZFORGE_CONFIG" --stage "$stage" ${agent:+--agent "$agent"}; then', fn);
       const second = run.indexOf('  if [ -n "$SL_RESULT" ] && [ -n "$TDIR" ]; then tcli cost record --change "$ID" --from "$SL_RESULT" --config "$ZFORGE_CONFIG" --stage second-look || echo "::warning::the cost of the second look could not be recorded"; fi\n', fn);
       const viol = run.indexOf('rewind_unpersisted "the agent run could not be contained"', fn);
       expect(check).toBeGreaterThan(fn);
@@ -1845,7 +1845,7 @@ describe('AI review in the workflow', () => {
     it('cost record gets --tier only with aiReview.levelByTier, as the review commands do (both records)', () => {
       expect(runScript(SL)).not.toContain('--stage "$stage" ${TIER:+--tier "$TIER"}');
       const tiered = runScript(ai({}, { enabled: true, secondLook: { enabled: true }, levelByTier: { high: 'max' } }));
-      expect(tiered).toContain('--config "$ZFORGE_CONFIG" --stage "$stage" ${TIER:+--tier "$TIER"}; then');
+      expect(tiered).toContain('--config "$ZFORGE_CONFIG" --stage "$stage" ${TIER:+--tier "$TIER"} ${agent:+--agent "$agent"}; then');
       expect(tiered).toContain('--config "$ZFORGE_CONFIG" --stage second-look ${TIER:+--tier "$TIER"} || echo');
     });
     it('second look on: a local round passes its findings file as the verdict file', () => {
@@ -2128,10 +2128,10 @@ describe('off render pin (Batch B, network limits)', () => {
     ['copilot-licence', { ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot'],
   ];
   const PINNED: Record<string, string> = {
-    'anthropic-key': '375b3c3f152b610ad3db4c5d25ca7420f6841127175e8dc295f7d0345e1ddeb4',
-    'claude-licence': '7645309415c0950782d76c30c2be0908c500d099eecaac30842114118cba7777',
-    'openrouter-key': '22332a555957d34757db55ca4a6da9ba1fbffc418233374f7f86050f2a2929d1',
-    'copilot-licence': 'e83b31d0085b4c96429815fc137e8506fe3e9b7f5e030f3a6b7fe1036997ee75',
+    'anthropic-key': '8423575a64515304c9ec539d721c2fe3e224784231a6ca25303722a3095416d9',
+    'claude-licence': 'f2a15751225678e7b92f219241bb5cd21d5ca384246384011855b249f2e2030e',
+    'openrouter-key': '65eaf25097d7b0148cdc8450466cbe2aae93c62fb6d1cba5a315528957b12c02',
+    'copilot-licence': 'd400b7efb2b021cd2de2aea720b290ddec09fe221a8fad80d5c5133653e9da95',
   };
   const pinOf = (c: Record<string, unknown>, h: 'claude-code' | 'copilot'): string =>
     createHash('sha256').update(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h)).split(PRELUDE_SHA256).join('PRELUDE')).digest('hex');
@@ -2157,8 +2157,12 @@ describe('off render pin (Batch B, network limits)', () => {
   // browser install's split into install-deps under sudo and the download (the old pins pass with those undone).
   // Re-pinned 2026-12-23 (row R6, PR 158), here and above: only keep_unpushed's comment after it put the fix on top (one
   // post_why line; the old pins pass with that line taken out).
+  // Re-pinned for the spend counter (2026-12-23), here and above: pr_text reads cost.json too and the deploy comment ends with
+  // the spend line of `cost show` (the only differences in the six renders against the commit before).
   // Re-pinned for the name zenith-forge (2.0.0), here and above: with the script's replacements and the bot's new address applied
   // to the render of the commit before, the only differences are "the" put back (or left out at a line wrap) by hand.
+  // Re-pinned for the spend counter's review fixes (2026-12-23), here and above: run_harness passes --agent for a CI fix round and a
+  // person's fix, and the deploy comment carries the table (render diff against the commit before checked: only those lines).
   it('off render, prelude hash aside, is the render before Batch B', () => {
     for (const [name, c, h] of kinds) expect(pinOf(c, h), name).toBe(PINNED[name]);
   });
@@ -2574,7 +2578,7 @@ describe('aiReview.levelByTier in the workflow (C3)', () => {
   it('set: four calls carry it, six with the second look', () => {
     const run = runOf(byTier);
     expect(count(run)).toBe(4);
-    expect(run).toContain(`--config "$ZFORGE_CONFIG" --stage "$stage" ${T}; then`);
+    expect(run).toContain(`--config "$ZFORGE_CONFIG" --stage "$stage" ${T} \${agent:+--agent "$agent"}; then`);
     expect(run).toContain(`tcli harness-args --stage ai-review --harness claude-code --config "$ZFORGE_CONFIG" ${T}`);
     expect(run).toContain(`tcli review facts --change "$ID" --app-started "$REVIEW_APP_STARTED" --config "$ZFORGE_CONFIG" ${T}`);
     expect(run).toContain(`--code "$TIP_CODE" --config "$ZFORGE_CONFIG" ${T} --e2e-log`);

@@ -4,7 +4,7 @@ import type { Health } from '../health.js';
 import { ageText, changesText, extraRunsText } from '../text.js';
 import type { Row } from '../timeline.js';
 import { countUp, stopCount } from './motion.js';
-import { DecisionStrip, Empty, FlipList, ReviewPanel } from './screens.js';
+import { DecisionStrip, Empty, FlipList, ReviewPanel, SpendTable } from './screens.js';
 import { aiApproved, currentRow, laneRows, Pill, rowStatus, SevBadges, StageBar, StatusIcon, Timeline, timerText, type Tone } from './timeline.js';
 
 export { barFill, rowStatus } from './timeline.js';
@@ -130,6 +130,10 @@ function Kpis(p: { h: Health; aiReview: boolean }) {
   const waiting = known(h.waitingShare);
   const clean = known(h.cleanShare);
   const mergedDelta = h.merged - h.mergedPrior;
+  // A merged change without a full figure: the spend figures are lower bounds.
+  const plus = h.costPartial > 0 ? '+' : '';
+  const spent = (x: number) => `${usd(x)}${plus}`;
+  const without = plus === '' ? '' : ` · ${h.costPartial} without a full figure`;
   return (
     <div class={p.aiReview ? 'kpis six' : 'kpis'}>
       <Kpi id="merged" label="merged" value={String(h.merged)} n={h.merged} fmt={whole} enough={e} points={h.trends.merged}
@@ -140,8 +144,8 @@ function Kpis(p: { h: Health; aiReview: boolean }) {
         delta={e ? delta(waiting, h.prior.waitingShare, pts, true) : null} />
       <Kpi id="clean" label="merged without a failed run" value={clean === null ? '—' : pct(clean)} n={clean} fmt={pct} enough={e} points={h.trends.cleanShare}
         delta={e ? delta(clean, h.prior.cleanShare, pts, false) : null} />
-      <Kpi id="spend" label="spend" value={usd(h.costTotal)} n={h.costTotal} fmt={usd} enough={e} points={h.trends.spend} plain
-        delta={{ text: h.costPerChange === null ? 'none reported' : `${usd(h.costPerChange)}/change`, better: null }} />
+      <Kpi id="spend" label="spend at API prices" value={spent(h.costTotal)} n={h.costTotal} fmt={spent} enough={e} points={h.trends.spend} plain
+        delta={{ text: `${h.costPerChange === null ? 'none reported' : `${h.costMissing === 0 ? spent(h.costPerChange) : `about ${usd(h.costPerChange)}`}/change`}${without}`, better: null }} />
       {p.aiReview ? (
         <Kpi id="rounds" label="AI review · avg rounds" value={h.avgReviewRounds == null ? '—' : rounds(h.avgReviewRounds)} n={h.avgReviewRounds ?? null} fmt={rounds}
           enough={e} points={h.trends.reviewRounds ?? []} delta={null} />
@@ -335,6 +339,7 @@ export function Board(p: BoardProps) {
       <section class="screen board">
         {h === null ? <p class="note">Loading the 14-day figures…</p> : <Kpis h={h} aiReview={ai} />}
         {h === null ? null : <Waits h={h} />}
+        {h?.spend ? <SpendTable title="By agent · merged in the last 14 days, at API prices" spend={h.spend} /> : null}
         <DecisionStrip list={rows} reviewText={p.reviewText} />
         <Lane list={rows} />
         <div class="inflight">

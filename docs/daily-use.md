@@ -77,9 +77,22 @@ Each part is one change and one pull request. The agent reads the parent and the
 
 ## What the pull request description holds
 
-First comes a block of facts that zforge measures itself: the issue it closes, size, tests, risk tier and evidence. The agent cannot write it. A change over 400 changed lines gets a warning to split it.
+First comes a block of facts that zforge measures itself: the issue it closes, size, tests, what the agents used, risk tier and evidence. The agent cannot write it. A change over 400 changed lines gets a warning to split it.
 
 Then comes the agent's text: **Why**, **What changed**, **How verified**, **Risk and rollback**, and **Out of scope**. "How verified" has one line per acceptance criterion. Those lines are the agent's claims, so check them.
+
+## What a change used
+
+The pull request description has a `Spend:` line and a table with one row for each agent: tokens (new input, cached input, output) and dollars. The deploy comment repeats the line and the table with the deploy agent in them. The status app and the assistant show the same. Nothing has to be set up.
+
+The dollars are Claude Code's estimate at API prices. With an API key that is about what you pay. With a Claude licence nothing is charged per run: the line says "worth about" and "an estimate, not a bill". "At least" means a run gave no figure (it failed or was stopped). Copilot reports no figures.
+
+The total can be low without saying "at least" in two cases:
+
+- A local run failed or was not pushed. Its figures stay on that member's machine until their next pushed run of the change.
+- A CI run was cancelled part-way, or its branch was rewound. Its entry was never written, or went with the rest of its evidence.
+
+A local run is listed as licence use unless the environment shows an API (an API key, a cloud provider such as `CLAUDE_CODE_USE_BEDROCK`, `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_BASE_URL`). zforge does not see a provider that is set only in a settings file, so such a run is listed as licence use too. When zforge cannot tell, the line says "billing not recorded".
 
 ## Change a setting
 

@@ -92,6 +92,25 @@ describe('computeHealth', () => {
     expect(h.waitingShare).toBeCloseTo(8 / 13, 2);
     expect(h.splitLeftOut).toBe(1);
   });
+  it('totals tokens and spend for each agent over the merged changes of the window', () => {
+    const record = (stage: string, costUsd: number) => ({ costUsd, runs: [{ stage, model: null, costUsd, tokens: { input: 1, cacheWrite: 2, cacheRead: 3, output: 4 } }] });
+    const h = computeHealth([closed(1, D, { cost: record('build', 0.5) }), closed(2, D, { cost: record('build', 0.25) }), closed(3, D, { cost: { costUsd: 1 } }), closed(4, 20 * D, { cost: record('verify', 9) })], [], now);
+    expect(h.spend?.rows.map((r) => [r.agent, r.runs, r.costUsd.sum])).toEqual([['Build', 2, 0.75], ['Earlier runs', null, 1]]);
+    expect(h.spend?.total.output).toMatchObject({ sum: 8, unknown: true });
+    expect('spend' in computeHealth([closed(1, D)], [], now)).toBe(false);
+  });
+  it('counts the merged changes that gave no full figure', () => {
+    const partial = { costUsd: 0.5, runs: [{ stage: 'build', model: null, costUsd: 0.5 }, { stage: 'verify', model: null, costUsd: null }] };
+    const h = computeHealth([closed(1, D, { costUsd: 0.5, cost: partial }), closed(2, D, { costUsd: 0.44 }), closed(3, D), closed(4, 20 * D)], [], now);
+    expect(h).toMatchObject({ costPartial: 2, costTotal: 0.94 });
+    expect(h.spend?.total.costUsd.unknown).toBe(true);
+    expect(computeHealth([closed(1, D, { costUsd: 0.5 })], [], now).costPartial).toBe(0);
+  });
+  it('a record total below the sum of its runs is not lost when the changes are added up', () => {
+    const low = { costUsd: 0, runs: [{ stage: 'build', model: null, costUsd: 5 }] };
+    const h = computeHealth([closed(1, D, { cost: low }), closed(2, D, { cost: { costUsd: 3 } })], [], now);
+    expect(h.spend?.total.costUsd.sum).toBe(8);
+  });
   it('cost total and per change, counting changes without a cost', () => {
     const h = computeHealth([closed(1, D, { costUsd: 0.5 }), closed(2, D, { costUsd: 0.44 }), closed(3, D), closed(4, 20 * D, { costUsd: 9 })], [], now);
     expect(h).toMatchObject({ costTotal: 0.94, costMissing: 1 });

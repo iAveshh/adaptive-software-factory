@@ -1,4 +1,6 @@
 import { isJiraChange } from '../change-id.js';
+import { parseCost, type CostRecord } from '../evidence/cost.js';
+import { nothingReported, summarize, totalOf, type Spend } from '../evidence/spend.js';
 import { ConfigError, parseConfig } from '../config/load.js';
 import type { ZforgeConfig, Tier } from '../config/schema.js';
 import { AI_REVIEW_OVERRIDE, aiReviewFactsOf } from '../gates/facts.js';
@@ -38,6 +40,8 @@ export interface ChangeView {
   tests: 'passed' | 'failed' | 'unknown';
   verdict: string;
   costUsd: number | null;
+  /** Tokens and spend for each agent and in total; null (or absent) when the agent reported nothing. */
+  spend?: Spend | null;
   deployed: boolean | null;
   tier: Tier;
   branch: string;
@@ -161,11 +165,43 @@ export async function evidence(c: ReadClient, repo: string, id: string, name: st
 export const fromRepo = (pr: PullSummary, repo: string): boolean =>
   typeof pr.head.repo?.full_name === 'string' && pr.head.repo.full_name.toLowerCase() === repo.toLowerCase();
 
-/** `cost.json`'s cost: null when it is missing, not a number, or says it was not reported. */
+/** `cost.json`'s cost: null when it is missing, not a number, damaged, or says it was not reported. */
 export function costOf(cost: unknown): number | null {
-  const c = cost as { costUsd?: unknown; reported?: unknown } | undefined | null;
+  const c = cost as { costUsd?: unknown; reported?: unknown; runs?: unknown } | undefined | null;
   if (c?.reported === false) return null;
-  return typeof c?.costUsd === 'number' ? c.costUsd : null;
+  // Runs that all gave no figure add up to 0, which is not what they cost.
+  if (c?.costUsd === 0 && Array.isArray(c.runs) && c.runs.length > 0 && c.runs.every((r) => (r as { costUsd?: unknown } | null)?.costUsd === null)) return null;
+  if (typeof c?.costUsd !== 'number') return null;
+  try {
+    return totalOf(parseCost(JSON.stringify(cost)));
+  } catch {
+    return null;
+  }
+}
+
+/** `cost.json` as zforge reads it; null when it is missing, of another shape or damaged. */
+export function costRecordOf(cost: unknown): CostRecord | null {
+  if (cost === undefined) return null;
+  try {
+    const record = parseCost(JSON.stringify(cost));
+    totalOf(record);
+    return record;
+  } catch {
+    return null;
+  }
+}
+
+/** The tokens and spend of a cost record; null when there is none or the harness reports nothing. */
+export function spendOf(record: CostRecord | null): Spend | null {
+  if (record === null) return null;
+  let spend: Spend;
+  try {
+    spend = summarize(record);
+  } catch {
+    return null;
+  }
+  // Runs of a harness that reports costs are shown even without a figure: their spend is unknown.
+  return nothingReported(spend) && (!spend.reported || spend.total.runs === 0) ? null : spend;
 }
 
 /** A read refused with 403 or 404 (no permission for that endpoint, or gone) gives `fallback`; any other failure is thrown. */
@@ -343,6 +379,7 @@ export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSum
     tests: testsOf(testResult),
     verdict: verdictOf(checkpoints),
     costUsd: costOf(cost),
+    spend: spendOf(costRecordOf(cost)),
     deployed: deploy === undefined ? null : (deploy as { success?: unknown } | null)?.success === true,
     tier,
     branch: pr.head.ref,

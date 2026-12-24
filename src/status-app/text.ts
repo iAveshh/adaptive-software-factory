@@ -1,3 +1,4 @@
+import { costText, rowText, spendTable } from '../evidence/spend.js';
 import type { ChangeView } from './change.js';
 import type { Health } from './health.js';
 import type { Snapshot } from './store.js';
@@ -38,7 +39,7 @@ function stateText(v: ChangeView, now: number): string {
 }
 
 function lines(v: ChangeView, now: number, mine: boolean): string {
-  const cost = v.costUsd === null ? 'cost not reported' : `$${v.costUsd.toFixed(3)}`;
+  const cost = v.spend ? costText(v.spend) : v.costUsd === null ? 'cost not reported' : `$${v.costUsd.toFixed(3)}`;
   return `#${v.pr} ${v.title}${mine ? ' (yours)' : ''} — ${stateText(v, now)}\ntests ${v.tests} · review ${v.verdict}${aiReviewText(v)} · ${cost} · ${v.url}${v.ticket ? ` · Jira ${v.ticket.key}${v.ticket.url === null ? '' : ` ${v.ticket.url}`}` : ''}`;
 }
 
@@ -52,9 +53,10 @@ function aiReviewText(v: ChangeView): string {
   return ` · AI review round ${r.round}: ${c.high} high, ${c.medium} medium, ${c.low} low, ${c.decision} decisions waiting${e2e}`;
 }
 
-/** One change: its state line, then tests, review, cost and link. */
+/** One change: its state line, then tests, review, cost and link, then tokens and spend for each agent. */
 export function changeText(v: ChangeView, now: number = Date.now()): string {
-  return lines(v, now, false);
+  const table = v.spend ? spendTable(v.spend) : '';
+  return table === '' ? lines(v, now, false) : `${lines(v, now, false)}\n${table}`;
 }
 
 /** What waits on a person, one change per paragraph. */
@@ -94,9 +96,11 @@ export function overviewText(s: Snapshot, now: number = Date.now()): string {
   const waiting = s.open.filter((c) => c.status === 'waiting').length;
   const failed = s.open.filter((c) => c.status === 'failed').length;
   out.push(`${s.repo}: ${s.open.length} open, ${waiting} waiting on people, ${failed} failed.${s.paused ? ' (updates paused)' : ''}`);
-  const cost = h.costTotal.toFixed(2);
+  const least = h.costPartial > 0 ? 'at least ' : '';
+  const cost = `${least}$${h.costTotal.toFixed(2)}`;
+  const without = h.costPartial > 0 ? `; ${changesText(h.costPartial)} gave no full figure` : '';
   if (!h.enoughHistory || h.medianTicketToMergeMs === null) {
-    out.push(`Last 14 days: ${h.merged} merged, $${cost} spent; not enough history yet for the other figures.`);
+    out.push(`Last 14 days: ${h.merged} merged, ${cost} at API prices${without}; not enough history yet for the other figures.`);
   } else {
     out.push(
       'Last 14 days:',
@@ -106,9 +110,10 @@ export function overviewText(s: Snapshot, now: number = Date.now()): string {
       ...(h.approvalWaits.length === 0 ? [] : [`- median wait at each approval: ${h.approvalWaits.map((w) => `${w.kind} ${ageText(w.medianMs)} (${changesText(w.changes)})`).join(', ')}`]),
       `- merged without a failed run: ${h.cleanShare === null ? 'not measured' : pct(h.cleanShare)}`,
       `- extra agent runs: ${extraRunsText(h.extraRuns)}`,
-      `- spend: $${cost}${h.costPerChange === null ? '' : ` ($${h.costPerChange.toFixed(3)} per change)`}`,
+      `- spend: ${cost} at API prices${h.costPerChange === null ? '' : ` (${h.costMissing === 0 ? least : 'about '}$${h.costPerChange.toFixed(3)} per change)`}${without}`,
     );
   }
+  if (h.spend) out.push(`By agent, at API prices (merged, last 14 days):`, ...h.spend.rows.map((r) => `- ${rowText(r)}`));
   if (leftOut) out.push(leftOut);
   if (s.open.length > 0) out.push('Open changes:', inFlightText(inFlightOrder(s.open, s.login, s.reviewers, now), now));
   return out.join('\n');

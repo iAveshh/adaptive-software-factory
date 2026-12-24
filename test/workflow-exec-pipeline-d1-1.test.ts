@@ -82,12 +82,23 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     expect(j2.rc, j2.out).not.toBe(0);
     expect(j2.out).toContain('its cost was recorded');
     // The successful intake run (the fixture's 0.0123) plus the failed run.
-    expect(JSON.parse(p.remoteFile(`${EV}/cost.json`))).toEqual({ costUsd: 0.2623, runs: [{ stage: 'draft-spec', model: null, costUsd: 0.0123 }, { stage: 'draft-plan', model: null, costUsd: 0.25 }] });
+    expect(JSON.parse(p.remoteFile(`${EV}/cost.json`))).toEqual({ costUsd: 0.2623, runs: [{ stage: 'draft-spec', model: null, costUsd: 0.0123, billing: 'api' }, { stage: 'draft-plan', model: null, costUsd: 0.25, billing: 'api', failed: true }] });
+  });
+  it('a run that ends without output is listed with no figure, and the pull request says so', () => {
+    const p = pipeline('nooutput');
+    expect(p.job('run', ISSUE).rc).toBe(0);
+    p.approve('spec');
+    const j2 = p.job('run', LABELED, { AGENT_SILENT_AT: 'draft-plan' });
+    expect(j2.rc, j2.out).not.toBe(0);
+    const runs = (JSON.parse(p.remoteFile(`${EV}/cost.json`)!) as { runs: Obj[] }).runs;
+    expect(runs.at(-1)).toEqual({ stage: 'draft-plan', model: null, costUsd: null, billing: 'api', failed: true });
+    expect(p.gh()['prBody']).toContain('Spend: at least $0.01 by API key; tokens not recorded; 2 agent runs; 1 run gave no figure\n');
+    expect(p.gh()['prBody']).toContain('| Plan | 1 (1 failed) | — | — | — | — |');
   });
   it('an agent that rewrites and pushes cost.json during its run does not change the record', () => {
     const p = pipeline('forgecost');
     const forged = { AGENT_FORGE_COST: '1' };
-    const own = (stage: string) => ({ stage, model: null, costUsd: 0.0123 });
+    const own = (stage: string) => ({ stage, model: null, costUsd: 0.0123, billing: 'api' });
     const j1 = p.job('run', ISSUE, forged);
     expect(j1.rc, j1.out).toBe(0);
     expect(JSON.parse(p.remoteFile(`${EV}/cost.json`))).toEqual({ costUsd: 0.0123, runs: [own('draft-spec')] });
@@ -113,7 +124,7 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     const j2 = p.job('run', LABELED);
     expect(j2.rc, j2.out).toBe(0);
     expect(used('draft-plan')).toEqual(['claude-second']);
-    expect(JSON.parse(p.remoteFile(`${EV}/cost.json`))).toEqual({ costUsd: 0.0246, runs: [{ stage: 'draft-spec', model: 'claude-first', costUsd: 0.0123 }, { stage: 'draft-plan', model: 'claude-second', costUsd: 0.0123 }] });
+    expect(JSON.parse(p.remoteFile(`${EV}/cost.json`))).toEqual({ costUsd: 0.0246, runs: [{ stage: 'draft-spec', model: 'claude-first', costUsd: 0.0123, billing: 'api' }, { stage: 'draft-plan', model: 'claude-second', costUsd: 0.0123, billing: 'api' }] });
   });
   it('the ticket and drafts live in zforge-work/, which is gone after the agent and never committed', () => {
     const p = pipeline('work');
@@ -221,7 +232,7 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     expect(j1.out).toContain('tier medium stage await-spec-approval');
     // A3: the evidence reached the remote through the trusted persist commit, and the workflow opened the PR.
     expect(p.remoteFile(`${EV}/spec.md`)).toContain('# Spec');
-    expect(JSON.parse(p.remoteFile(`${EV}/cost.json`))).toEqual({ costUsd: 0.0123, runs: [{ stage: 'draft-spec', model: null, costUsd: 0.0123 }] });
+    expect(JSON.parse(p.remoteFile(`${EV}/cost.json`))).toEqual({ costUsd: 0.0123, runs: [{ stage: 'draft-spec', model: null, costUsd: 0.0123, billing: 'api' }] });
     expect(sh(p.dir, `git --git-dir="${p.origin}" log -1 --format='%an %s' refs/heads/zforge/issue-1`)).toBe('zforge-bot zforge: evidence for issue-1 (draft-spec)');
     expect(p.gh()['pr']).toBe(5);
     // The workflow set the title and body from pr.md and what it measured itself.
@@ -247,6 +258,9 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     expect(j3.out).toContain('stage verify');
     expect(j3.stage).toBe('deploy');
     expect(j3.out).not.toContain('stage draft-plan');
+    expect(p.gh()['prBody']).toContain('Spend: about $0.05 by API key; tokens not recorded; 4 agent runs\n');
+    expect(p.gh()['prBody']).toContain('| Agent | Runs | New input | Cached input | Output | At API prices |\n|---|---:|---:|---:|---:|---:|\n| Spec | 1 | — | — | — | $0.01 |');
+    expect(p.gh()['prBody']).toContain('| **Total** | 4 | — | — | — | **$0.05** |');
     // A2: the authoritative test result comes from the trusted run-tests, with a minimal env.
     expect(JSON.parse(p.remoteFile(`${EV}/test-result.json`))).toMatchObject({ command: 'npm test', exitCode: 0 });
     expect(p.remoteFile(`${EV}/test-output.txt`)).toContain('all tests pass');
@@ -270,6 +284,10 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     expect(deployed).toEqual({ hasToken: true, gh: null, sawEvidence: false });
     const rec = JSON.parse(p.remoteFile(`${EV}/deploy.json`));
     expect(rec.success).toBe(true);
+    // The deploy comment carries the line and the table, with the deploy agent's row.
+    const said = (p.gh()['comments'] as string[]).find((c) => c.startsWith('Zforge: deployed'))!;
+    expect(said).toContain('Zforge: deployed (see zforge-evidence/issue-1/deploy.json).\n\nSpend: about $0.06 by API key; tokens not recorded; 5 agent runs\n\n| Agent | Runs |');
+    expect(said).toContain('| Deploy check | 1 | — | — | — | $0.01 |\n| **Total** | 5 | — | — | — | **$0.06** |');
     // B: deploy.json records the commit that was deployed: the remote tip before deploy.json was persisted.
     expect(rec.commit).toBe(sh(p.dir, `git --git-dir="${p.origin}" rev-parse refs/heads/zforge/issue-1~1`));
     expect(rec.output).not.toContain('dep-secret-value');

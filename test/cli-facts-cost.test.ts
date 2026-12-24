@@ -734,7 +734,7 @@ describe('cost record', () => {
       expect(record('r1', 'build').code).toBe(0);
       config('    model: claude-b');
       expect(record('r1', 'verify').code).toBe(0);
-      expect(file('r1')).toEqual({ costUsd: 0.0246, runs: [{ stage: 'build', model: 'claude-a', costUsd: 0.0123 }, { stage: 'verify', model: 'claude-b', costUsd: 0.0123 }] });
+      expect(file('r1')).toEqual({ costUsd: 0.0246, runs: [{ stage: 'build', model: 'claude-a', costUsd: 0.0123, billing: 'api' }, { stage: 'verify', model: 'claude-b', costUsd: 0.0123, billing: 'api' }] });
     });
     it('a review run records the model of its review level, and the second look the model of its own', () => {
       init('r2');
@@ -757,7 +757,7 @@ describe('cost record', () => {
       init('r4');
       writeFileSync(join(dir, 'failed.json'), JSON.stringify({ type: 'result', is_error: true, result: 'API Error: 402', total_cost_usd: 0.25 }));
       expect(record('r4', 'build', [], 'failed.json').code).toBe(1);
-      expect(file('r4')).toEqual({ costUsd: 0.25, runs: [{ stage: 'build', model: null, costUsd: 0.25 }] });
+      expect(file('r4')).toEqual({ costUsd: 0.25, runs: [{ stage: 'build', model: null, costUsd: 0.25, billing: 'api', failed: true }] });
     });
     it('without --stage it adds the cost and keeps the list that is there', () => {
       init('r5');
@@ -769,7 +769,55 @@ describe('cost record', () => {
       init('r6');
       writeFileSync(ev('r6', 'cost.json'), '{"costUsd":1}');
       expect(record('r6', 'verify').code).toBe(0);
-      expect(file('r6')).toEqual({ costUsd: 1.0123, runs: [{ stage: 'verify', model: null, costUsd: 0.0123 }] });
+      expect(file('r6')).toEqual({ costUsd: 1.0123, runs: [{ stage: 'verify', model: null, costUsd: 0.0123, billing: 'api' }] });
+    });
+    it('records the tokens, and licence billing from the auth of the agent', () => {
+      writeFileSync(join(dir, 'zforge.yaml'), readFileSync(FIXTURE, 'utf8').replace(/^harness: claude-code$/m, 'agents:\n  - harness: claude-code\n    auth: claude-licence'));
+      writeFileSync(join(dir, 'u.json'), JSON.stringify({ type: 'result', is_error: false, total_cost_usd: 0.5, modelUsage: { m: { inputTokens: 1, outputTokens: 2, cacheReadInputTokens: 3, cacheCreationInputTokens: 4 } } }));
+      init('t1');
+      expect(record('t1', 'build', [], 'u.json').code).toBe(0);
+      expect(file('t1').runs).toEqual([{ stage: 'build', model: null, costUsd: 0.5, tokens: { input: 1, cacheWrite: 4, cacheRead: 3, output: 2 }, billing: 'licence' }]);
+    });
+    it('with --stage a run that states no cost is added with costUsd null, and still refused', () => {
+      writeFileSync(join(dir, 'empty.json'), '');
+      writeFileSync(join(dir, 'nocost.json'), '{"type":"result","is_error":false,"result":"ok"}');
+      writeFileSync(join(dir, 'crash.json'), '{"type":"result","subtype":"error_during_execution","is_error":true,"total_cost_usd":0,"modelUsage":{}}');
+      init('t2');
+      for (const from of ['empty.json', 'nocost.json', 'crash.json', 'no-such-file.json']) expect(record('t2', 'build', [], from).code, from).toBe(1);
+      const lost = { stage: 'build', model: null, costUsd: null, billing: 'api' };
+      expect(file('t2')).toEqual({ costUsd: 0, runs: [{ ...lost, failed: true }, lost, { ...lost, failed: true }, { ...lost, failed: true }] });
+    });
+    it('without --stage a run that states no cost changes nothing', () => {
+      writeFileSync(join(dir, 'empty.json'), '');
+      init('t3');
+      expect(rec('t3', 'empty.json').code).toBe(1);
+      expect(rec('t3', 'no-such-file.json').code).toBe(1);
+      expect(existsSync(ev('t3', 'cost.json'))).toBe(false);
+    });
+    it('--agent lists the run under that name, with the model of --stage', () => {
+      init('a1');
+      config('    model: claude-agent', '  level: max\n  levels:\n    max:\n      model: claude-max\n');
+      expect(record('a1', 'ai-fix', ['--agent', 'human-fix']).code).toBe(0);
+      expect(record('a1', 'ai-review', ['--agent', 'ci-fix']).code).toBe(0);
+      expect(file('a1').runs!.map((r) => [r.stage, r.model])).toEqual([['human-fix', 'claude-agent'], ['ci-fix', 'claude-max']]);
+    });
+    it('refuses --agent without --stage, or one that is no name', () => {
+      init('a2');
+      for (const argv of [['--agent', 'ci-fix'], ['--stage', 'ai-fix', '--agent', 'CI fix']]) {
+        const r = run(['cost', 'record', '--change', 'a2', '--from', OK_RUN, ...argv]);
+        expect(r.code, argv.join(' ')).not.toBe(0);
+        expect(r.err).toContain('--agent');
+      }
+      expect(existsSync(ev('a2', 'cost.json'))).toBe(false);
+    });
+    it('cost show prints the spend line, and nothing without a record', () => {
+      init('s1');
+      const show = () => run(['cost', 'show', '--change', 's1']);
+      expect(show()).toMatchObject({ code: 0, out: '' });
+      expect(record('s1', 'build').code).toBe(0);
+      expect(show()).toMatchObject({ code: 0, out: expect.stringMatching(/^Spend: about \$0\.01 by API key; tokens not recorded; 1 agent run\n\n\| Agent \|[\s\S]*\| \*\*Total\*\* \| 1 \|.*\n$/) });
+      writeFileSync(ev('s1', 'cost.json'), '{"costUsd":"@all"}');
+      expect(show()).toMatchObject({ code: 0, out: 'Spend: unknown (cost.json could not be read)\n' });
     });
     it('a run of a harness without cost reporting is listed with no cost', () => {
       writeFileSync(join(dir, 'zforge.yaml'), readFileSync(FIXTURE, 'utf8').replace('harness: claude-code', 'harness: copilot\nharnessVersion: 1.2.3'));

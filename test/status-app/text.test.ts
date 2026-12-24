@@ -3,6 +3,7 @@ import type { ChangeView } from '../../src/status-app/change.js';
 import type { Health } from '../../src/status-app/health.js';
 import type { Snapshot } from '../../src/status-app/store.js';
 import { ageText, changeText, inFlightText, overviewText, waitingText } from '../../src/status-app/text.js';
+import { summarize } from '../../src/evidence/spend.js';
 import { inFlightOrder } from '../../src/status-app/waiting.js';
 
 const NOW = Date.parse('2026-12-14T12:12:00Z');
@@ -15,7 +16,7 @@ const view = (o: Partial<ChangeView> = {}): ChangeView => ({
 });
 const health = (o: Partial<Health> = {}): Health => ({
   windowDays: 14, merged: 0, mergedPrior: 0, medianTicketToMergeMs: null, waitingShare: null, costTotal: 0,
-  costPerChange: null, costMissing: 0, splitLeftOut: 0, closedLeftOut: 0, enoughHistory: false, cleanShare: null, avgReviewRounds: null, approvalWaits: [], extraRuns: null,
+  costPerChange: null, costMissing: 0, costPartial: 0, splitLeftOut: 0, closedLeftOut: 0, enoughHistory: false, cleanShare: null, avgReviewRounds: null, approvalWaits: [], extraRuns: null,
   trends: { merged: [], leadMs: [], waitingShare: [], cleanShare: [], spend: [], reviewRounds: [] }, prior: { leadMs: null, waitingShare: null, cleanShare: null }, recent: [],
   medianStageMs: { spec: 180_000, plan: 180_000, build: 180_000, verify: 180_000, review: 180_000, deploy: 180_000 }, ...o,
 });
@@ -43,6 +44,23 @@ describe('text answers', () => {
     expect(changeText(view({ status: 'failed' }), NOW).split('\n')[0]).toMatch(/ — failed$/);
     expect(changeText(view({ status: 'done' }), NOW).split('\n')[0]).toMatch(/ — done$/);
   });
+  const spend = summarize({ costUsd: 1.4, runs: [{ stage: 'build', model: null, costUsd: 1.4, billing: 'licence', tokens: { input: 1, cacheWrite: 1199, cacheRead: 2000, output: 30 } }] });
+  it('changeText of a run that gave no figure says unknown', () => {
+    const t = changeText(view({ costUsd: null, spend: summarize({ costUsd: 0, runs: [{ stage: 'build', model: null, costUsd: null }] }) }), NOW);
+    expect(t).toContain(' · unknown; 1 run gave no figure · ');
+    expect(t).not.toContain('not reported');
+  });
+  it('changeText says who is billed and lists each agent', () => {
+    const t = changeText(view({ spend }), NOW).split('\n');
+    expect(t[1]).toContain(' · worth about $1.40 at API prices, on a Claude licence (an estimate, not a bill) · ');
+    expect(t.slice(2)).toEqual(['| Agent | Runs | New input | Cached input | Output | At API prices |', '|---|---:|---:|---:|---:|---:|', '| Build | 1 | 1.2k | 2.0k | 30 | $1.40 |', '| **Total** | 1 | 1.2k | 2.0k | 30 | **$1.40** |']);
+    expect(waitingText([{ ...view({ spend }), mine: true }], NOW)).not.toContain('| Agent |');
+  });
+  it('overviewText lists each agent over the merged changes', () => {
+    const t = overviewText(snap({ open: [view()], health: health({ merged: 2, costTotal: 1.4, spend }) }), NOW);
+    expect(t).toContain('By agent, at API prices (merged, last 14 days):\n- Build: 1 run, 3.2k tokens, $1.40\n');
+    expect(t).not.toContain('spent');
+  });
   it('waitingText', () => {
     expect(waitingText([])).toBe('Nothing is waiting on a person.');
     const t = waitingText([{ ...view(), mine: true }, { ...view({ pr: 17, title: 'B' }), mine: false }], NOW);
@@ -58,7 +76,7 @@ describe('text answers', () => {
     expect(overviewText(snap())).toBe('iAveshh/x: no zforge changes yet.');
     const few = overviewText(snap({ open: [view()], health: health({ merged: 2, costTotal: 0.5 }) }));
     expect(few).toContain('not enough history yet');
-    expect(few).toContain('Last 14 days: 2 merged, $0.50 spent;');
+    expect(few).toContain('Last 14 days: 2 merged, $0.50 at API prices;');
     const full = overviewText(snap({
       open: [view(), view({ pr: 3, title: 'Broken', status: 'failed', issueAuthor: 'other' })], paused: true, error: 'rate limited',
       health: health({ merged: 5, mergedPrior: 3, medianTicketToMergeMs: 26 * 3600_000, waitingShare: 0.62, cleanShare: 0.8, costTotal: 1.234, costPerChange: 0.247, enoughHistory: true,
@@ -75,7 +93,7 @@ describe('text answers', () => {
       '- median wait at each approval: spec 2h (5 changes), review 12m (1 change)',
       '- merged without a failed run: 80%',
       '- extra agent runs: at least 7 over 4 changes (a stage run again, or a fix run; a run that left no commit is not seen)',
-      '- spend: $1.23 ($0.247 per change)',
+      '- spend: $1.23 at API prices ($0.247 per change)',
     ]);
     expect(out.slice(10)).toEqual([
       'Open changes:',
@@ -83,6 +101,15 @@ describe('text answers', () => {
       '#3 Broken — failed',
     ]);
     expect(full).not.toContain('tests passed');
+  });
+  it('overviewText says "at least" and how many changes gave no full figure', () => {
+    const t = overviewText(snap({ health: health({ merged: 5, medianTicketToMergeMs: 3600_000, enoughHistory: true, costTotal: 1.234, costPerChange: 0.247, costPartial: 2 }) }));
+    expect(t).toContain('- spend: at least $1.23 at API prices (at least $0.247 per change); 2 changes gave no full figure');
+    // The average leaves a change without any cost out, so it is no lower bound.
+    const missing = overviewText(snap({ health: health({ merged: 5, medianTicketToMergeMs: 3600_000, enoughHistory: true, costTotal: 1.234, costPerChange: 0.247, costPartial: 1, costMissing: 1 }) }));
+    expect(missing).toContain('at least $1.23 at API prices (about $0.247 per change)');
+    const few = overviewText(snap({ health: health({ merged: 1, costTotal: 0, costPartial: 1 }) }));
+    expect(few).toContain('Last 14 days: 1 merged, at least $0.00 at API prices; 1 change gave no full figure; not enough history yet');
   });
   it('overviewText leaves out approvals without data and says when extra runs could not be counted', () => {
     const t = overviewText(snap({ health: health({ merged: 5, medianTicketToMergeMs: 3600_000, enoughHistory: true }) }));

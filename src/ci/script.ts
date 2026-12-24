@@ -2647,7 +2647,10 @@ ${net ? '  net_agent_report "$stage"\n' : ''}${rv === null ? '' : '  if [ "$stag
     echo "::error::the $stage agent run failed (exit status $rc); what it reported follows"
     node -e '${reportSay(600)}${REPORT_ERROR}' "$result" 2> /dev/null || echo "agent: no readable output"
   fi
-  if [ -n "$TDIR" ] && ! tcli cost record --change "$ID" --from "$result" --config "$ZFORGE_CONFIG" --stage "$stage"${costTier}; then
+  # A CI fix round and a person's /zforge fix both run as ai-fix: cost.json lists them under their own names.
+  local agent=""
+  if [ "$stage" = ai-fix ] && [ -n "\${CI_FIX_RUN:-}" ]; then agent=ci-fix; elif [ "$stage" = ai-fix ] && [ -n "\${HUMAN_FIX:-}" ]; then agent=human-fix; fi
+  if [ -n "$TDIR" ] && ! tcli cost record --change "$ID" --from "$result" --config "$ZFORGE_CONFIG" --stage "$stage"${costTier} \${agent:+--agent "$agent"}; then
     if [ "$bad" -eq 0 ] && [ "$viol" -eq 0 ]; then
       echo "::error::cost record failed after a successful run"
       bad=1
@@ -4181,7 +4184,11 @@ if ! persist_evidence deploy ""; then
   comment "Zforge: the deploy ran (exit $DRC) but deploy.json could not be persisted. See the workflow logs."
   exit 1
 fi
-if [ "$DRC" -eq 0 ]; then comment "Zforge: deployed (see zforge-evidence/$ID/deploy.json)."; else comment "Zforge: the deploy failed (exit $DRC); see zforge-evidence/$ID/deploy.json."; fi
+# The pull request's description was built before the deploy: the spend with the deploy agent goes here. Only text for the
+# comment: a failure here changes nothing about the deploy.
+SPEND="$(tcli cost show --change "$ID" --config "$ZFORGE_CONFIG" 2> /dev/null || true)"
+[ -z "$SPEND" ] || SPEND=$'\\n\\n'"$SPEND"
+if [ "$DRC" -eq 0 ]; then comment "Zforge: deployed (see zforge-evidence/$ID/deploy.json).$SPEND"; else comment "Zforge: the deploy failed (exit $DRC); see zforge-evidence/$ID/deploy.json.$SPEND"; fi
 exit "$DRC"
 `;
 }
