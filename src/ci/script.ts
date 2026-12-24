@@ -65,6 +65,7 @@ WORKTREE="$(pwd -P)"
  * git for the AUTHENTICATED fresh repo ($FR, a bare repo created after each agent run). The workspace object
  * database is untrusted once an agent has run (loose objects are not re-hashed on read), but objects received by
  * `git fetch` are hash-verified, so anything read here is authenticated by the SHA it was fetched under.
+ * No automatic maintenance: its background gc rewrites `shallow` while the next fetch reads it.
  */
 export const FGIT = `fgit_once() {
   # The network limit on: diff-files never runs git inside a nested repository (submodules are not supported then).
@@ -73,7 +74,8 @@ export const FGIT = `fgit_once() {
     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_NO_REPLACE_OBJECTS=1 \\
     git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.sshCommand=false -c core.pager=cat \\
     -c core.editor=true -c core.attributesFile=/dev/null -c diff.external= \\
-    -c credential.helper= -c 'credential.helper=!"$ZFORGE_GH" auth git-credential' -c protocol.ext.allow=never -c fetch.recurseSubmodules=false "$@"
+    -c credential.helper= -c 'credential.helper=!"$ZFORGE_GH" auth git-credential' -c protocol.ext.allow=never -c fetch.recurseSubmodules=false \\
+    -c gc.auto=0 -c maintenance.auto=false "$@"
 }
 # A read of the remote goes through net_try; everything else, a push above all, runs once.
 fgit() {
@@ -264,7 +266,7 @@ net_try() {
       break
     fi
     if [ "$rc" -ne 124 ] && [ "$rc" -ne 137 ] && { grep -qE 'returned error: 4[0-9][0-9]' "$err" \\
-      || ! grep -qE 'unable to access|Could not resolve|timed out|Connection (reset|refused)|early EOF|RPC failed|unexpected disconnect' "$err"; }; then break; fi
+      || ! grep -qE 'unable to access|Could not resolve|timed out|Connection (reset|refused)|early EOF|RPC failed|unexpected disconnect|shallow file has changed since we read it' "$err"; }; then break; fi
     if [ "$n" -eq 3 ] || [ -e "$down" ] || [ $((SECONDS - t0)) -gt 320 ]; then
       touch -- "$down" 2> /dev/null || true
       echo "::warning::could not reach GitHub (try $n, the last)" >&2
