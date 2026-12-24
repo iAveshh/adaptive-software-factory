@@ -41,10 +41,11 @@ describe('GhCliClient', () => {
     await expect(new GhCliClient(fake('', 1).run, 'o/r').branchPull('zforge/x')).rejects.toThrow();
   });
 
-  it('mergeMethods reads what the repository allows, and rejects when it does not say', async () => {
+  it('mergeMethods reads what the repository allows, null where it does not say', async () => {
     const { run } = fake(JSON.stringify({ allow_merge_commit: false, allow_squash_merge: true, allow_rebase_merge: false }));
     expect(await new GhCliClient(run, 'o/r').mergeMethods()).toEqual({ merge: false, squash: true, rebase: false });
-    await expect(new GhCliClient(fake('{}').run, 'o/r').mergeMethods()).rejects.toThrow();
+    expect(await new GhCliClient(fake('{}').run, 'o/r').mergeMethods()).toEqual({ merge: null, squash: null, rebase: null });
+    await expect(new GhCliClient(fake('null').run, 'o/r').mergeMethods()).rejects.toThrow();
   });
 
   it('mergePull merges one commit, and gives the reason of a refusal in one line', async () => {

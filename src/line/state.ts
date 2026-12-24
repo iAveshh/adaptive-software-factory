@@ -7,7 +7,8 @@ import { z } from 'zod';
 const changeId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/);
 const request = z.number().int().positive();
 const lineSchema = z.strictObject({
-  turn: z.strictObject({ change: changeId, request, since: z.string(), token: z.string() }).nullable(),
+  // `dispatched`: the turn's run was started. A turn saved without it is started again, with the same token.
+  turn: z.strictObject({ change: changeId, request, since: z.string(), token: z.string(), dispatched: z.boolean() }).nullable(),
   entries: z.record(changeId, z.strictObject({ request, state: z.enum(['queued', 'held']) })),
 });
 

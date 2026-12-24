@@ -72,8 +72,7 @@ function command(p: Pipe, n: number, body: string): { run: ReturnType<Pipe['job'
 }
 
 /** The dispatched run of the newest turn, and its job `line`. */
-function turn(p: Pipe, extra: NodeJS.ProcessEnv = {}): { run: ReturnType<Pipe['job']>; line: string; change: string } {
-  const d = dispatched(p).at(-1)!;
+function turn(p: Pipe, extra: NodeJS.ProcessEnv = {}, d = dispatched(p).at(-1)!): { run: ReturnType<Pipe['job']>; line: string; change: string } {
   const event = { EVENT_NAME: 'workflow_dispatch', GITHUB_EVENT_NAME: 'workflow_dispatch', DISPATCH_CHANGE: d.change, INPUT_TURN: d.turn };
   const run = p.job('run', event, { AGENT_FILE: 'src/unused.js', ...extra });
   return { run, line: ok(p.job('line', event)).out, change: d.change };
@@ -138,6 +137,11 @@ describe('the merge line in the workflow', { timeout: 900_000 }, () => {
     expect(t.line).toContain('issue-2: gave up its turn');
     expect(bodies(p, 2, 'zforge:line-held')).toHaveLength(1);
     expect(dispatched(p).map((d) => d.change)).toEqual(['issue-2', 'issue-3']);
+    // The first turn's run a second time (the same token): the line merges, starts and says nothing again.
+    const before = { line: lineState(p), main: main(p), comments: bodies(p, 2, 'zforge:line-').length };
+    turn(p, {}, dispatched(p)[0]!);
+    expect({ line: lineState(p), main: main(p), comments: bodies(p, 2, 'zforge:line-').length }).toEqual(before);
+    expect(dispatched(p)).toHaveLength(2);
     const next = turn(p);
     ok(next.run);
     expect(next.line).toContain('issue-3: merged');

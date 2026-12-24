@@ -506,19 +506,15 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
     return all[0] ?? null;
   }
 
-  /** The merge methods the repository allows; rejects when GitHub does not say. */
-  async mergeMethods(): Promise<Record<MergeMethod, boolean>> {
+  /** What the repository allows; null where GitHub does not say (it may not tell a job token). */
+  async mergeMethods(): Promise<Record<MergeMethod, boolean | null>> {
     const o = JSON.parse(await this.gh(['api', `repos/${this.repo}`])) as { allow_merge_commit?: unknown; allow_squash_merge?: unknown; allow_rebase_merge?: unknown } | null;
-    const [merge, squash, rebase] = [o?.allow_merge_commit, o?.allow_squash_merge, o?.allow_rebase_merge];
-    if (typeof merge !== 'boolean' || typeof squash !== 'boolean' || typeof rebase !== 'boolean') throw new Error('GitHub named no merge methods');
-    return { merge, squash, rebase };
+    if (typeof o !== 'object' || o === null) throw new Error('unexpected repository answer');
+    const said = (v: unknown): boolean | null => (typeof v === 'boolean' ? v : null);
+    return { merge: said(o.allow_merge_commit), squash: said(o.allow_squash_merge), rebase: said(o.allow_rebase_merge) };
   }
 
-  /**
-   * Merges the pull request if its head is still `sha`. `merged: false`: GitHub refused (a 4xx answer), with its
-   * message. Any other failure rejects: then nobody knows whether it merged.
-   */
-  async mergePull(pr: number, o: { sha: string; method: MergeMethod }): Promise<{ merged: true; sha: string } | { merged: false; reason: string }> {
+  async mergePull(pr: number, o: { sha: string; method: MergeMethod }): Promise<{ merged: true; sha: string } | { merged: false; status: number; reason: string }> {
     if (!/^[0-9a-f]{40}$/.test(o.sha)) throw new Error('mergePull: sha must be a full commit sha');
     const { stdout, exitCode } = await withInput({ sha: o.sha, merge_method: o.method }, (f) => this.run('gh', ['api', '-X', 'PUT', `repos/${this.repo}/pulls/${pr}/merge`, '--input', f]));
     type Answer = { merged?: unknown; sha?: unknown; message?: unknown; status?: unknown } | null;
@@ -533,7 +529,7 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
     if (isRateLimit(message)) throw new RateLimited('rate limit while merging');
     if (exitCode === 0 || !/^4[0-9]{2}$/.test(String(body?.status))) throw new Error(`no answer to the merge of pull request ${pr} (exit ${exitCode})`);
     const reason = scrubSecrets(message).replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim().slice(0, 300);
-    return { merged: false, reason: reason.replace(/[\ud800-\udbff]$/, '') };
+    return { merged: false, status: Number(body?.status), reason: reason.replace(/[\ud800-\udbff]$/, '') };
   }
 
   async createReview(pr: number, r: ReviewSubmission): Promise<number> {

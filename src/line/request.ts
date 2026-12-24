@@ -7,19 +7,21 @@ import { parseCommand, type CommandKind } from '../github/command.js';
 import { isBotLogin, unedited, WORKFLOW_BOT, type BranchPush, type IssueComment } from '../github/client.js';
 
 export type RequestState =
-  /** `codeAt`: the branch tip when the comment was written. */
-  | { counts: true; id: number; login: string; at: string; codeAt: string }
-  | { counts: false; why: 'none' | 'off' | 'edited' | 'fix-after' | 'pushed-after' | 'unreadable'; id?: number };
+  /** `codeAt`: the branch tip when the comment was written. `offAt`: the newest `merge off` before it. */
+  | { counts: true; id: number; login: string; at: string; codeAt: string; offAt?: number }
+  /** `early`: the only merge comment was written before the change was finished. */
+  | { counts: false; why: 'none' | 'off' | 'early' | 'edited' | 'fix-after' | 'pushed-after' | 'unreadable'; id?: number };
 
 const COMMANDS: readonly CommandKind[] = ['merge', 'merge-off', 'fix', 'revise'];
 
 /**
  * `comments`: the pull request's conversation; `pushes`: the branch's activity, newest first; `tip`: the branch now.
  * `isPerson` must reject when it cannot tell (a `merge off` must not be lost to a failed lookup); `sameTree` compares
- * the files of two commits.
+ * the files of two commits. `early`: ids of merge comments zforge answered with "not finished": never a request.
  */
 export async function requestOf(o: {
   comments: IssueComment[]; pushes: BranchPush[]; isPerson: (l: string) => Promise<boolean>; sameTree: (a: string, b: string) => Promise<boolean>; tip: string;
+  early?: ReadonlySet<number>;
 }): Promise<RequestState> {
   const commands = o.comments
     .flatMap((c) => {
@@ -29,21 +31,33 @@ export async function requestOf(o: {
     .sort((a, b) => Date.parse(b.c.at) - Date.parse(a.c.at) || (b.c.id ?? 0) - (a.c.id ?? 0));
   let found: IssueComment | null = null;
   let fixed = false;
+  let early: number | undefined;
+  let offAt: number | undefined;
+  const tooEarly = (): RequestState => (early === undefined ? { counts: false, why: 'none' } : { counts: false, why: 'early', id: early });
   try {
     for (const { c, kind } of commands) {
+      // Past the request only an earlier `merge off` matters.
+      if (found !== null && kind !== 'merge-off') continue;
       if (!(await o.isPerson(c.login))) continue;
+      if (found !== null) {
+        offAt = c.id;
+        break;
+      }
       if (kind === 'fix' || kind === 'revise') {
         fixed = true;
         continue;
       }
-      if (kind === 'merge-off') return { counts: false, why: 'off', ...(c.id === undefined ? {} : { id: c.id }) };
+      if (kind === 'merge-off') return early !== undefined ? tooEarly() : { counts: false, why: 'off', ...(c.id === undefined ? {} : { id: c.id }) };
+      if (c.id !== undefined && o.early?.has(c.id) === true) {
+        early ??= c.id;
+        continue;
+      }
       found = c;
-      break;
     }
   } catch {
     return { counts: false, why: 'unreadable' };
   }
-  if (found === null) return { counts: false, why: 'none' };
+  if (found === null) return tooEarly();
   const id = found.id;
   const asked = Date.parse(found.at);
   if (id === undefined || Number.isNaN(asked)) return { counts: false, why: 'unreadable' };
@@ -64,5 +78,5 @@ export async function requestOf(o: {
   } catch {
     return unreadable;
   }
-  return { counts: true, id, login: found.login, at: found.at, codeAt: before.after };
+  return { counts: true, id, login: found.login, at: found.at, codeAt: before.after, ...(offAt === undefined ? {} : { offAt }) };
 }

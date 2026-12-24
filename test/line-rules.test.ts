@@ -80,7 +80,7 @@ describe('requestOf', () => {
 
 describe('the line state', () => {
   const state: LineState = {
-    turn: { change: 'issue-1', request: 5, since: '2026-12-24T10:00:00Z', token: 'a'.repeat(32) },
+    turn: { change: 'issue-1', request: 5, since: '2026-12-24T10:00:00Z', token: 'a'.repeat(32), dispatched: true },
     entries: { 'issue-1': { request: 5, state: 'queued' }, 'ABC-2': { request: 9, state: 'held' } },
   };
 

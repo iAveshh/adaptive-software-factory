@@ -22,6 +22,11 @@ export function notFinishedComment(o: { id: number; stage: string }): string {
   return `${notFinishedMarker(o.id)}\nZforge: not finished yet (stage ${stage}). Nothing was put in the merge line: ${AGAIN} when zforge says the change is ready.`;
 }
 
+/** Told once, when the change is finished, to a merge comment that came too early. */
+export function earlyComment(o: { id: number }): string {
+  return `${marker('early', o.id)}\nZforge: the \`/zforge merge\` comment was written before this change was finished, so it does not count. It is finished now: ${AGAIN}.`;
+}
+
 /** Why a request no longer counts, told once per comment (per branch tip when no comment can be named). */
 export function outComment(o: { why: 'off' | 'edited' | 'fix-after' | 'pushed-after' | 'unreadable'; id?: number; tip: string; changeId: string }): string {
   const [what, text] = {
@@ -41,20 +46,20 @@ export function gaveUpComment(o: { token: string; changeId: string; outcome: str
   return `${marker('held', o.token)}\nZforge: zforge/${o.changeId} gave up its turn in the merge line: ${why}. The other changes go on. When it is finished again it goes back to its place by itself.`;
 }
 
-export function scopeComment(o: { tip: string; changeId: string; files: string[]; defaultBranch: string }): string {
+export function scopeComment(o: { id: number; tip: string; changeId: string; files: string[]; defaultBranch: string }): string {
   return [
-    marker('scope', o.tip),
+    marker('scope', `${o.tip} ${o.id}`),
     `Zforge: zforge/${o.changeId} was not merged. Since the \`/zforge merge\` comment, files changed that did not conflict with ${o.defaultBranch}:`,
     fenced(o.files),
     `Look at them; when they are right, ${AGAIN}.`,
   ].join('\n');
 }
 
-export function mergingComment(o: { tip: string; changeId: string; defaultBranch: string; base: string; commits: string[]; solved: string[]; deployed: string | null }): string {
+export function mergingComment(o: { id: number; tip: string; changeId: string; defaultBranch: string; base: string; commits: string[]; solved: string[]; deployed: string | null }): string {
   const shown = o.commits.slice(0, 20).map(short);
   const more = o.commits.length - shown.length;
   return [
-    marker('merging', o.tip),
+    marker('merging', `${o.tip} ${o.id}`),
     `Zforge: merging zforge/${o.changeId} into ${o.defaultBranch} (commit ${short(o.tip)}, tested with ${o.defaultBranch} at ${short(o.base)}).`,
     o.commits.length === 0 ? `${o.defaultBranch} had not moved since the request.` : `Merged in since the request: ${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}.`,
     ...(o.solved.length === 0 ? [] : ['Files with solved conflicts:', fenced(o.solved)]),
@@ -62,17 +67,17 @@ export function mergingComment(o: { tip: string; changeId: string; defaultBranch
   ].join('\n');
 }
 
-export function refusedMergeComment(o: { tip: string; changeId: string; reason: string }): string {
+export function refusedMergeComment(o: { id: number; tip: string; changeId: string; reasons: string[] }): string {
   return [
-    marker('refused', o.tip),
-    `Zforge: GitHub did not merge zforge/${o.changeId}. Its answer:`,
-    fenced([inert(o.reason, [], 300)]),
+    marker('refused', `${o.tip} ${o.id}`),
+    `Zforge: zforge/${o.changeId} was not merged. What GitHub answered, by merge method:`,
+    fenced(o.reasons.map((r) => inert(r, [], 320))),
     `The other changes go on. When that is sorted out, ${AGAIN}.`,
   ].join('\n');
 }
 
-export function failedMergeComment(o: { tip: string; changeId: string }): string {
-  return `${marker('error', o.tip)}\nZforge: zforge/${o.changeId} could not be checked or merged (see the workflow logs). The other changes go on: ${AGAIN} to retry.`;
+export function failedMergeComment(o: { id: number; tip: string; changeId: string }): string {
+  return `${marker('error', `${o.tip} ${o.id}`)}\nZforge: zforge/${o.changeId} could not be checked or merged (see the workflow logs). The other changes go on: ${AGAIN} to retry.`;
 }
 
 export function movedComment(o: { merge: string; defaultBranch: string; base: string }): string {

@@ -1,7 +1,7 @@
 /**
  * `zforge line ...` (trusted, workflow only; docs/superpowers/specs/2026-12-24-merge-line-design.md):
  * - `step --repo R --default-branch B --git-dir <dir> [--protected-file <file>] [--config C] [--change <id> --token <t>
- *   --outcome <success|failure|cancelled> --stage <stage> --tip <sha> --base <sha> --restarted yes|no --command yes|no]`:
+ *   --outcome <success|failure|cancelled> --stage <stage> --tip <sha> --base <sha> --restarted yes|no --command <comment id>]`:
  *   one step of the merge line after a run (without --change: after a closed pull request, or the weekly sweep). Prints
  *   what it did.
  * - `wanted --repo R --pr n --change <id> [--token <t>] --git-dir <dir> [--config C]`: prints `turn <request id>` (this run
@@ -16,7 +16,7 @@ import { bareGit, type RunGit } from '../git/branch-update.js';
 import { GhCliClient, type CommandRunner } from '../github/client.js';
 import { dispatchArgs } from '../review/restart.js';
 import { PROTECTED_PATHS } from '../install/install.js';
-import { lineStep, readRequest, type RunEnd } from '../line/step.js';
+import { lineStep, readAgain, readRequest, type RunEnd } from '../line/step.js';
 import { gitLineStore } from '../line/store.js';
 import { config, parse, parsePr, required, UsageError } from './context.js';
 import { spawnRunner } from './runner.js';
@@ -36,6 +36,7 @@ const matching = (v: Record<string, unknown>, k: string, re: RegExp, what: strin
 const changeId = (v: Record<string, unknown>): string => matching(v, 'change', /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, 'a change id');
 const token = (v: Record<string, unknown>): string => matching(v, 'token', /^([0-9a-f]{32})?$/, 'a turn token');
 const sha = (v: Record<string, unknown>, k: string): string => matching(v, k, /^([0-9a-f]{40})?$/, 'a full commit id');
+const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const yes = (v: Record<string, unknown>, k: string): boolean => matching(v, k, /^(yes|no)?$/, 'yes or no') === 'yes';
 
 function client(run: CommandRunner, repo: string): GhCliClient {
@@ -61,7 +62,7 @@ async function lineGit(v: Record<string, unknown>, repo: string): Promise<RunGit
   return (args) => bare(['-c', 'credential.helper=', '-c', helper, ...args]);
 }
 
-export async function lineStepCmd(argv: string[], exec: CommandRunner = spawnRunner, write: (s: string) => void = print): Promise<number> {
+export async function lineStepCmd(argv: string[], exec: CommandRunner = spawnRunner, write: (s: string) => void = print, sleep = pause): Promise<number> {
   const v = parse(argv, {
     repo: { type: 'string' }, 'default-branch': { type: 'string' }, 'git-dir': { type: 'string' }, 'protected-file': { type: 'string' },
     change: { type: 'string' }, token: { type: 'string' }, outcome: { type: 'string' }, stage: { type: 'string' }, tip: { type: 'string' },
@@ -77,7 +78,7 @@ export async function lineStepCmd(argv: string[], exec: CommandRunner = spawnRun
     if (outcome !== 'success' && outcome !== 'failure' && outcome !== 'cancelled') throw new UsageError('--outcome must be success, failure or cancelled');
     run = {
       change: changeId(v), token: token(v), outcome, stage: matching(v, 'stage', /^[a-z-]{0,40}$/, 'a stage'), tip: sha(v, 'tip'), base: sha(v, 'base'),
-      restarted: yes(v, 'restarted'), command: yes(v, 'command'),
+      restarted: yes(v, 'restarted'), command: Number(matching(v, 'command', /^([1-9][0-9]{0,18})?$/, 'a comment id')) || null,
     };
   }
   if (!config(v).mergeLine.enabled) {
@@ -95,6 +96,7 @@ export async function lineStepCmd(argv: string[], exec: CommandRunner = spawnRun
       dispatch: async (change, t) => (await exec('gh', [...dispatchArgs(change, defaultBranch, t), '--repo', repo])).exitCode === 0,
       token: () => randomBytes(16).toString('hex'),
       now: () => new Date(),
+      sleep,
     },
     { run, defaultBranch, protectedPaths },
   );
@@ -102,7 +104,7 @@ export async function lineStepCmd(argv: string[], exec: CommandRunner = spawnRun
   return 0;
 }
 
-export async function lineWantedCmd(argv: string[], exec: CommandRunner = spawnRunner, write: (s: string) => void = print): Promise<number> {
+export async function lineWantedCmd(argv: string[], exec: CommandRunner = spawnRunner, write: (s: string) => void = print, sleep = pause): Promise<number> {
   const v = parse(argv, { repo: { type: 'string' }, pr: { type: 'string' }, change: { type: 'string' }, token: { type: 'string' }, 'git-dir': { type: 'string' } });
   const repo = required(v, 'repo');
   const gh = client(exec, repo);
@@ -114,7 +116,7 @@ export async function lineWantedCmd(argv: string[], exec: CommandRunner = spawnR
   if (!config(v).mergeLine.enabled) return say('no disabled');
   try {
     const git = await lineGit(v, repo);
-    const { request } = await readRequest({ gh, git }, change, pr);
+    const { request } = await readAgain(sleep, () => readRequest({ gh, git }, change, pr), (x) => !x.request.counts && x.request.why === 'unreadable');
     if (!request.counts) return say(`no ${request.why}`);
     const { turn } = (await gitLineStore(git, warn).load()).state;
     return say(`${t !== '' && turn?.change === change && turn.token === t ? 'turn' : 'queue'} ${request.id}`);

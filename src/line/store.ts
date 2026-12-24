@@ -50,7 +50,10 @@ export function gitLineStore(git: RunGit, warn: (m: string) => void): LineStore 
       // An empty lease value: the ref must not exist yet.
       const pushed = await git(['push', '-q', `--force-with-lease=${LINE_REF}:${at ?? ''}`, 'origin', `${commit}:${LINE_REF}`]);
       if (pushed.code === 0) return true;
-      if ((await remote()) !== at) return false;
+      // A push that landed and was reported as failed: the ref is ours.
+      const now = await remote();
+      if (now === commit) return true;
+      if (now !== at) return false;
       throw new Error(`${LINE_REF} could not be pushed (exit ${pushed.code})`);
     },
   };

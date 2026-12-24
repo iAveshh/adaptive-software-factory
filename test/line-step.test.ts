@@ -26,9 +26,16 @@ class Hub implements LineClient {
   pulls = new Map<string, { number: number; open: boolean; merged: boolean; base: string; head?: string }>();
   comments = new Map<number, IssueComment[]>();
   pushes = new Map<string, BranchPush[]>();
-  methods: Record<MergeMethod, boolean> = { merge: true, squash: true, rebase: true };
+  methods: Record<MergeMethod, boolean | null> = { merge: true, squash: true, rebase: true };
   merges: { pr: number; sha: string; method: MergeMethod }[] = [];
   refuse: string | null = null;
+  status = 405;
+  /** Methods refused (all when null). */
+  refused: MergeMethod[] | null = null;
+  /** The merge gives no answer: before it is made, or after. */
+  silent: 'lost' | 'made' | null = null;
+  /** Reads that fail, or show no activity, before they work again. */
+  flaky = { comments: 0, activity: 0, pull: 0 };
   down = false;
   activityDown = false;
   /** Runs before the merge is made (somebody else merging in the same second). */
@@ -36,11 +43,13 @@ class Hub implements LineClient {
   private ids = 100;
 
   async branchPull(branch: string): Promise<BranchPull | null> {
+    if (this.flaky.pull > 0 && this.flaky.pull--) throw new Error('502');
     const p = this.pulls.get(branch);
     return p === undefined ? null : { number: p.number, open: p.open, merged: p.merged, base: p.base, head: p.head ?? tipOf(branch) };
   }
   async issueComments(pr: number): Promise<IssueComment[]> {
     if (this.down) throw new Error('down');
+    if (this.flaky.comments > 0 && this.flaky.comments--) throw new Error('502');
     return [...(this.comments.get(pr) ?? [])];
   }
   async comment(pr: number, body: string): Promise<void> {
@@ -57,18 +66,20 @@ class Hub implements LineClient {
   }
   async branchActivity(branch: string): Promise<BranchPush[]> {
     if (this.activityDown) throw new Error('403');
+    if (this.flaky.activity > 0 && this.flaky.activity--) return [];
     return [...(this.pushes.get(branch) ?? [])].reverse();
   }
   moved(branch: string, before: string, actor: string = BOT): void {
     this.pushes.set(branch, [...(this.pushes.get(branch) ?? []), { actor, at: stamp(), before, after: tipOf(branch) }]);
   }
-  async mergeMethods(): Promise<Record<MergeMethod, boolean>> {
+  async mergeMethods(): Promise<Record<MergeMethod, boolean | null>> {
     return this.methods;
   }
-  async mergePull(pr: number, o: { sha: string; method: MergeMethod }): Promise<{ merged: true; sha: string } | { merged: false; reason: string }> {
+  async mergePull(pr: number, o: { sha: string; method: MergeMethod }): Promise<{ merged: true; sha: string } | { merged: false; status: number; reason: string }> {
     this.merges.push({ pr, ...o });
     this.beforeMerge?.();
-    if (this.refuse !== null) return { merged: false, reason: this.refuse };
+    if (this.silent === 'lost') throw new Error('no answer');
+    if (this.refuse !== null && (this.refused === null || this.refused.includes(o.method))) return { merged: false, status: this.status, reason: this.refuse };
     const [branch, pull] = [...this.pulls].find(([, p]) => p.number === pr)!;
     run(['fetch', '-q', 'origin']);
     run(['switch', '-q', '--detach', 'origin/main']);
@@ -78,6 +89,7 @@ class Hub implements LineClient {
     } else run(['merge', '-q', '--no-ff', '--no-edit', o.sha]);
     run(['push', '-q', 'origin', 'HEAD:main']);
     Object.assign(pull, { open: false, merged: true, head: tipOf(branch) });
+    if (this.silent === 'made') throw new Error('no answer');
     return { merged: true, sha: tipOf('main') };
   }
   /** The bodies zforge posted on a pull request. */
@@ -112,6 +124,7 @@ let dispatched: [string, string][];
 let dispatchWorks: boolean;
 let tokens: number;
 let fresh: string;
+let slept: number[];
 
 function commit(files: Record<string, string>, message = 'c'): string {
   for (const [p, t] of Object.entries(files)) {
@@ -151,10 +164,10 @@ function onChange(id: string, files: Record<string, string>, actor = BOT): strin
   return c;
 }
 /** A run of the change that ended at `done`, successfully. */
-const ended = (id: string, o: Partial<RunEnd> = {}): RunEnd => ({ change: id, token: '', outcome: 'success', stage: 'done', tip: tipOf(`zforge/${id}`), base: tipOf('main'), restarted: false, command: false, ...o });
+const ended = (id: string, o: Partial<RunEnd> = {}): RunEnd => ({ change: id, token: '', outcome: 'success', stage: 'done', tip: tipOf(`zforge/${id}`), base: tipOf('main'), restarted: false, command: null, ...o });
 function step(r: RunEnd | null): Promise<string[]> {
   return lineStep(
-    { gh: hub, git: bareGit(fresh), store, dispatch: async (c, t) => (dispatched.push([c, t]), dispatchWorks), token: () => String(++tokens).padStart(32, '0'), now: () => new Date(clock) },
+    { gh: hub, git: bareGit(fresh), store, dispatch: async (c, t) => (dispatched.push([c, t]), dispatchWorks), token: () => String(++tokens).padStart(32, '0'), now: () => new Date(clock), sleep: async (ms) => void slept.push(ms) },
     { run: r, defaultBranch: 'main', protectedPaths: PROTECTED_PATHS },
   );
 }
@@ -172,6 +185,7 @@ beforeEach(() => {
   dispatched = [];
   dispatchWorks = true;
   tokens = 0;
+  slept = [];
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin], { env: env() });
   execFileSync('git', ['config', 'uploadpack.allowAnySHA1InWant', 'true'], { cwd: origin, env: env() });
   execFileSync('git', ['clone', '-q', origin, work], { env: env(), stdio: 'ignore' });
@@ -196,16 +210,16 @@ function two(): { a: number; b: number } {
 function turn(): number {
   change('issue-1', 1, { 'a.txt': 'a\n' });
   const id = ask(1);
-  store.state = { turn: { change: 'issue-1', request: id, since: new Date(clock).toISOString(), token: TOKEN1 }, entries: { 'issue-1': { request: id, state: 'queued' } } };
+  store.state = { turn: { change: 'issue-1', request: id, since: new Date(clock).toISOString(), token: TOKEN1, dispatched: true }, entries: { 'issue-1': { request: id, state: 'queued' } } };
   tokens = 1;
   return id;
 }
 
 describe('lineStep', () => {
   it('merges the current finished change and gives the next one its turn', async () => {
-    two();
+    const { a } = two();
     const tip = tipOf('zforge/issue-1');
-    await step(ended('issue-1', { command: true }));
+    await step(ended('issue-1', { command: a }));
     expect(hub.merges).toEqual([{ pr: 1, sha: tip, method: 'merge' }]);
     expect(dispatched).toEqual([['issue-2', TOKEN1]]);
     expect(store.state.turn).toMatchObject({ change: 'issue-2', token: TOKEN1 });
@@ -355,7 +369,7 @@ describe('lineStep', () => {
   it('merge off while it has the turn: not merged, the entry goes, one answer', async () => {
     turn();
     const off = ask(1, '/zforge merge off');
-    await step(ended('issue-1', { command: true }));
+    await step(ended('issue-1', { command: off }));
     expect(store.state.entries).toEqual({});
     await step(ended('issue-1', { token: TOKEN1 }));
     expect(store.state.turn).toBeNull();
@@ -378,18 +392,21 @@ describe('lineStep', () => {
 
   it('a merge command on a change that is not finished: one comment with the stage, no entry, and it never counts later', async () => {
     change('issue-1', 1, { 'a.txt': 'a\n' });
-    ask(1);
-    const r = ended('issue-1', { command: true, stage: 'await-plan-approval' });
+    const early = ask(1);
+    const r = ended('issue-1', { command: early, stage: 'await-plan-approval' });
     await step(r);
     await step(r);
     expect(store.state.entries).toEqual({});
     expect(hub.told(1)).toHaveLength(1);
     expect(hub.told(1)[0]).toContain('not finished yet (stage await-plan-approval)');
     await step(ended('issue-1'));
+    await step(ended('issue-1'));
     expect(store.state.entries).toEqual({});
     expect(hub.merges).toEqual([]);
-    ask(1);
-    await step(ended('issue-1', { command: true }));
+    // Told once, now that it is finished, why the early comment does not count.
+    expect(hub.told(1)).toHaveLength(2);
+    expect(hub.told(1)[1]).toContain(`<!-- zforge:line-early ${early} -->`);
+    await step(ended('issue-1', { command: ask(1) }));
     expect(hub.merges).toHaveLength(1);
   });
 
@@ -397,7 +414,7 @@ describe('lineStep', () => {
     turn();
     change('issue-2', 2, { 'b.txt': 'b\n' });
     const b = ask(2);
-    const r = ended('issue-2', { command: true });
+    const r = ended('issue-2', { command: b });
     onMain({ 'm.txt': 'm\n' });
     await step(r);
     await step(r);
@@ -446,6 +463,306 @@ describe('lineStep', () => {
     expect(hub.told(1)).toHaveLength(2);
     expect(hub.told(1)[1]).toContain('in the same moment');
     expect(store.state.entries).toEqual({});
+  });
+
+  it('a `merge off` that was answered stays one when its comment is edited or deleted', async () => {
+    turn();
+    const off = ask(1, '/zforge merge off');
+    await step(ended('issue-1', { command: off }));
+    const all = hub.comments.get(1)!;
+    for (const change of [all.filter((c) => c.id !== off), all.map((c) => (c.id === off ? { ...c, body: 'never mind' } : c))]) {
+      hub.comments.set(1, change);
+      await step(ended('issue-1'));
+      expect(store.state.entries).toEqual({});
+      expect(hub.merges).toEqual([]);
+    }
+    ask(1);
+    await step(ended('issue-1'));
+    expect(hub.merges).toHaveLength(1);
+  });
+
+  it('a `merge off` written between the first read and the merge is obeyed', async () => {
+    change('issue-1', 1, { 'a.txt': 'a\n' });
+    ask(1);
+    const post = hub.comment.bind(hub);
+    // Written just as zforge says it is merging.
+    hub.comment = async (pr, body) => {
+      await post(pr, body);
+      if (body.includes('line-merging')) ask(1, '/zforge merge off');
+    };
+    await step(ended('issue-1'));
+    expect(hub.merges).toEqual([]);
+    expect(store.state.entries).toEqual({});
+    expect(hub.told(1).at(-1)).toContain('taken out of the merge line');
+  });
+
+  it('a newer `/zforge merge` or a push between the first read and the merge: not merged on the old one', async () => {
+    for (const [n, late] of [[1, () => void ask(1)], [2, () => void onChange('issue-2', { 'zforge-evidence/issue-2/x.md': 'x\n' })]] as const) {
+      change(`issue-${n}`, n, { [`${n}.txt`]: 'a\n' });
+      ask(n);
+      const post = hub.comment.bind(hub);
+      hub.comment = async (pr, body) => {
+        await post(pr, body);
+        if (body.includes('line-merging')) late();
+      };
+      store.state = { turn: null, entries: {} };
+      await step(ended(`issue-${n}`));
+      hub.comment = post;
+      expect(hub.merges).toEqual([]);
+      expect(store.state.entries[`issue-${n}`]!.state).toBe('queued');
+    }
+  });
+
+  it('a push of the state that landed and was reported as failed still counts as saved', async () => {
+    const real = bareGit(fresh, { name: 'zforge-bot', email: 'f@x' });
+    const s = gitLineStore(async (args) => {
+      const r = await real(args);
+      return args[0] === 'push' ? { ...r, code: 1 } : r;
+    }, () => {});
+    expect(await s.save({ turn: null, entries: {} }, null)).toBe(true);
+  });
+
+  it('a turn is saved as not started, then started, then saved as started', async () => {
+    change('issue-1', 1, { 'a.txt': 'a\n' });
+    store.state.entries = { 'issue-1': { request: ask(1), state: 'queued' } };
+    const seen: (boolean | undefined)[] = [];
+    await lineStep(
+      { gh: hub, git: bareGit(fresh), store, dispatch: async () => (seen.push(store.state.turn?.dispatched), true), token: () => TOKEN1, now: () => new Date(clock), sleep: async () => {} },
+      { run: null, defaultBranch: 'main', protectedPaths: PROTECTED_PATHS },
+    );
+    expect(seen).toEqual([false]);
+    expect(store.state.turn).toMatchObject({ dispatched: true });
+  });
+
+  it('a turn that was saved and never started is started again with the same token', async () => {
+    turn();
+    store.state.turn!.dispatched = false;
+    await step(null);
+    expect(dispatched).toEqual([['issue-1', TOKEN1]]);
+    expect(store.state.turn).toMatchObject({ token: TOKEN1, dispatched: true });
+    await step(null);
+    expect(dispatched).toHaveLength(1);
+  });
+
+  it('a second run of one token changes nothing', async () => {
+    const a = turn();
+    onMain({ 'm.txt': 'm\n' });
+    await step(ended('issue-1', { token: TOKEN1, outcome: 'failure' }));
+    const after = structuredClone(store.state);
+    onChange('issue-1', { 'zforge-evidence/issue-1/x.md': 'x\n' });
+    run(['fetch', '-q', 'origin']);
+    // The duplicate ends well and current: the change stays held, nothing is merged, started or said.
+    await step(ended('issue-1', { token: TOKEN1 }));
+    expect(store.state).toEqual(after);
+    expect(store.state.entries['issue-1']).toEqual({ request: a, state: 'held' });
+    expect(dispatched).toEqual([]);
+    expect(hub.merges).toEqual([]);
+    expect(hub.told(1)).toHaveLength(1);
+  });
+
+  it.each(['comments', 'activity', 'pull'] as const)('a read that fails or lags is tried again: %s', async (what) => {
+    change('issue-1', 1, { 'a.txt': 'a\n' });
+    ask(1);
+    hub.flaky[what] = 4;
+    await step(ended('issue-1'));
+    expect(hub.merges).toHaveLength(1);
+    expect(slept).toEqual([2000, 2000, 2000, 2000]);
+  });
+
+  it('a second `/zforge merge` keeps the place; `merge off` gives it up', async () => {
+    turn();
+    change('issue-2', 2, { 'b.txt': 'b\n' });
+    change('issue-3', 3, { 'c.txt': 'c\n' });
+    const b = ask(2);
+    const c = ask(3);
+    store.state.entries = { ...store.state.entries, 'issue-2': { request: b, state: 'queued' }, 'issue-3': { request: c, state: 'queued' } };
+    const again = ask(2);
+    await step(ended('issue-2', { command: again }));
+    expect(store.state.entries['issue-2']).toEqual({ request: b, state: 'queued' });
+    expect(hub.told(2)).toEqual([expect.stringContaining(`<!-- zforge:line-place ${again} -->`)]);
+    expect(hub.told(2)[0]).toContain('place 2 of 3');
+    ask(2, '/zforge merge off');
+    const fresh2 = ask(2);
+    await step(ended('issue-2', { command: fresh2 }));
+    expect(store.state.entries['issue-2']).toEqual({ request: fresh2, state: 'queued' });
+    expect(hub.told(2).at(-1)).toContain('place 3 of 3');
+  });
+
+  it('"not finished" answers only the comment that started the run', async () => {
+    change('issue-1', 1, { 'a.txt': 'a\n' });
+    const first = ask(1);
+    const second = ask(1);
+    await step(ended('issue-1', { command: first, stage: 'await-plan-approval' }));
+    expect(hub.told(1)).toEqual([expect.stringContaining(`line-not-finished ${first} `)]);
+    await step(ended('issue-1', { command: second }));
+    expect(hub.merges).toHaveLength(1);
+  });
+
+  it('a marker quoted inside a comment of the bot is no marker', async () => {
+    change('issue-1', 1, { 'a.txt': 'a\n' });
+    const id = ask(1);
+    hub.say(1, BOT, `The agent quotes <!-- zforge:line-not-finished ${id} --> and <!-- zforge:line-off ${id + 100} -->`);
+    await step(ended('issue-1'));
+    expect(hub.merges).toHaveLength(1);
+  });
+
+  it('the merge comment is written once per request, not once per tip', async () => {
+    change('issue-1', 1, { 'a.txt': 'a\n' });
+    const one = ask(1);
+    hub.refuse = 'no';
+    await step(ended('issue-1'));
+    const two_ = ask(1);
+    await step(ended('issue-1'));
+    for (const what of ['merging', 'refused']) {
+      for (const id of [one, two_]) expect(hub.told(1).filter((c) => c.startsWith(`<!-- zforge:line-${what} ${tipOf('zforge/issue-1')} ${id} -->`))).toHaveLength(1);
+    }
+  });
+
+  it('methods GitHub does not name are tried in turn after a 405', async () => {
+    change('issue-1', 1, { 'a.txt': 'a\n' });
+    ask(1);
+    hub.methods = { merge: null, squash: null, rebase: null };
+    hub.refuse = 'Merge commits are not allowed on this repository.';
+    hub.refused = ['merge'];
+    await step(ended('issue-1'));
+    expect(hub.merges.map((m) => m.method)).toEqual(['merge', 'squash']);
+    expect(store.state.entries).toEqual({});
+  });
+
+  it('every method refused: held, with each reason', async () => {
+    change('issue-1', 1, { 'a.txt': 'a\n' });
+    ask(1);
+    hub.methods = { merge: true, squash: null, rebase: true };
+    hub.refuse = 'not this way';
+    await step(ended('issue-1'));
+    expect(hub.merges.map((m) => m.method)).toEqual(['merge', 'squash', 'rebase']);
+    expect(store.state.entries['issue-1']!.state).toBe('held');
+    for (const m of ['merge', 'squash', 'rebase']) expect(hub.told(1).at(-1)).toContain(`${m}: not this way`);
+  });
+
+  it('a refusal other than 405 tries no other method', async () => {
+    change('issue-1', 1, { 'a.txt': 'a\n' });
+    ask(1);
+    hub.refuse = 'Resource not accessible by integration';
+    hub.status = 403;
+    await step(ended('issue-1'));
+    expect(hub.merges).toHaveLength(1);
+    expect(store.state.entries['issue-1']!.state).toBe('held');
+  });
+
+  it('"Base branch was modified" is tried twice more while nothing moved', async () => {
+    change('issue-1', 1, { 'a.txt': 'a\n' });
+    ask(1);
+    hub.methods = { merge: true, squash: false, rebase: false };
+    hub.refuse = 'Base branch was modified. Review and try the merge again.';
+    await step(ended('issue-1'));
+    expect(hub.merges.map((m) => m.method)).toEqual(['merge', 'merge', 'merge']);
+    expect(slept).toEqual([5000, 5000]);
+    expect(store.state.entries['issue-1']!.state).toBe('held');
+  });
+
+  it.each([['lost', 'held'], ['made', undefined]] as const)('no answer to the merge (%s): read back, and no other method is tried', async (silent, state) => {
+    turn();
+    onChange('issue-1', { 'zforge-evidence/issue-1/x.md': 'x\n' });
+    hub.silent = silent;
+    await step(ended('issue-1', { token: TOKEN1 }));
+    expect(hub.merges).toHaveLength(1);
+    expect(store.state.entries['issue-1']?.state).toBe(state);
+    expect(hub.told(1).some((c) => c.includes('could not be checked or merged'))).toBe(silent === 'lost');
+  });
+
+  it('solved conflicts are never rebased: held, and the comment says why', async () => {
+    change('issue-1', 1, { 'page.txt': 'mine\n' });
+    ask(1);
+    const theirs = onMain({ 'page.txt': 'theirs\n' });
+    run(['switch', '-q', '-C', 'zforge/issue-1', 'origin/zforge/issue-1']);
+    const before = tipOf('zforge/issue-1');
+    expect(() => run(['merge', '-q', '--no-edit', theirs])).toThrow();
+    commit({ 'page.txt': 'both\n' });
+    run(['push', '-q', 'origin', 'zforge/issue-1']);
+    hub.moved('zforge/issue-1', before);
+    hub.methods = { merge: false, squash: false, rebase: true };
+    await step(ended('issue-1'));
+    expect(hub.merges).toEqual([]);
+    expect(store.state.entries['issue-1']!.state).toBe('held');
+    expect(hub.told(1).at(-1)).toContain('would drop the merge commit');
+  });
+
+  // Rules that must each be seen to matter.
+  it('the state is saved before the merge: a step that cannot save merges nothing', async () => {
+    change('issue-1', 1, { 'a.txt': 'a\n' });
+    ask(1);
+    store.lose = 3;
+    await expect(step(ended('issue-1'))).rejects.toThrow(/refs\/zforge\/line/);
+    expect(hub.merges).toEqual([]);
+  });
+
+  it('the save before the merge keeps the turn', async () => {
+    turn();
+    onChange('issue-1', { 'zforge-evidence/issue-1/x.md': 'x\n' });
+    let atMerge: LineState | null = null;
+    hub.beforeMerge = () => void (atMerge = structuredClone(store.state));
+    // A new request, so that the save before the merge has something to write.
+    ask(1);
+    await step(ended('issue-1', { token: TOKEN1 }));
+    expect(atMerge!.turn).toMatchObject({ change: 'issue-1', token: TOKEN1 });
+  });
+
+  it('nothing is merged while another change has the turn', async () => {
+    turn();
+    change('issue-2', 2, { 'b.txt': 'b\n' });
+    ask(2);
+    await step(ended('issue-2'));
+    expect(hub.merges).toEqual([]);
+    expect(store.state.turn).toMatchObject({ change: 'issue-1' });
+  });
+
+  it('a pull request into another branch is not merged', async () => {
+    change('issue-1', 1, { 'a.txt': 'a\n' });
+    ask(1);
+    hub.pulls.get('zforge/issue-1')!.base = 'develop';
+    await step(ended('issue-1'));
+    expect(hub.merges).toEqual([]);
+  });
+
+  it('a failed merge in a turn holds the change', async () => {
+    turn();
+    onChange('issue-1', { 'zforge-evidence/issue-1/x.md': 'x\n' });
+    hub.silent = 'lost';
+    await step(ended('issue-1', { token: TOKEN1 }));
+    expect(store.state.entries['issue-1']!.state).toBe('held');
+    expect(store.state.turn).toBeNull();
+    expect(dispatched).toEqual([]);
+  });
+
+  it.each([['failure', 'done'], ['success', 'await-review']] as const)('a current, asked change whose run ended %s at %s is neither queued again nor merged', async (outcome, stage) => {
+    change('issue-1', 1, { 'a.txt': 'a\n' });
+    const id = ask(1);
+    // Held: it must not come back. Queued: it must not be merged.
+    for (const state of ['held', 'queued'] as const) {
+      store.state = { turn: null, entries: { 'issue-1': { request: id, state } } };
+      dispatched = [];
+      dispatchWorks = false;
+      await step(ended('issue-1', { outcome, stage }));
+      expect(hub.merges).toEqual([]);
+      expect(store.state.entries['issue-1']!.state).toBe(state);
+    }
+  });
+
+  it.each([['failure', 'done'], ['success', 'await-review']] as const)('a turn that ended %s at %s is held even when its tip has the default branch', async (outcome, stage) => {
+    turn();
+    onChange('issue-1', { 'zforge-evidence/issue-1/x.md': 'x\n' });
+    await step(ended('issue-1', { token: TOKEN1, outcome, stage }));
+    expect(store.state.entries['issue-1']!.state).toBe('held');
+    expect(hub.merges).toEqual([]);
+  });
+
+  it('the pull request head is not the reported tip, though the branch is: not merged', async () => {
+    change('issue-1', 1, { 'a.txt': 'a\n' });
+    ask(1);
+    hub.pulls.get('zforge/issue-1')!.head = tipOf('main');
+    await step(ended('issue-1'));
+    expect(hub.merges).toEqual([]);
   });
 
   it('what cannot be read merges nothing and drops nothing', async () => {
@@ -557,7 +874,15 @@ describe('zforge line', () => {
     const protectedFile = join(dir, 'protected');
     writeFileSync(protectedFile, `${PROTECTED_PATHS.join('\0')}\0`);
     const base = ['--repo', 'o/r', '--default-branch', 'main', '--git-dir', fresh, '--protected-file', protectedFile];
-    expect(await lineStepCmd([...base, '--config', cfg('\nmergeLine:\n  enabled: false\n')], gh, (s) => out.push(s))).toBe(0);
+    // Off in the trusted config: a workflow that still has the job changes nothing, whatever it passes.
+    out.length = 0;
+    const calls: string[][] = [];
+    const counted = async (c: string, args: string[]) => (calls.push(args), gh(c, args));
+    const done = ['--change', 'issue-1', '--outcome', 'success', '--stage', 'done', '--command', '5'];
+    expect(await lineStepCmd([...base, ...done, '--config', cfg('\nmergeLine:\n  enabled: false\n')], counted, (s) => out.push(s))).toBe(0);
+    expect(out.join('')).toBe('the merge line is off (mergeLine.enabled: false)\n');
+    expect(calls).toEqual([]);
+    await expect(lineStepCmd([...base, '--config', cfg(), '--change', 'issue-1', '--outcome', 'success', '--command', 'yes'], gh)).rejects.toThrow(/--command/);
     await expect(lineStepCmd([...base, '--config', cfg(), '--change', 'issue-1', '--outcome', 'done'], gh)).rejects.toThrow(/--outcome/);
     await expect(lineStepCmd([...base, '--config', cfg(), '--change', 'issue-1', '--outcome', 'success', '--tip', 'main'], gh)).rejects.toThrow(/--tip/);
     await expect(lineStepCmd([...base, '--config', cfg(), '--change', '../x', '--outcome', 'success'], gh)).rejects.toThrow(/--change/);

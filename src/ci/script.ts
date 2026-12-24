@@ -3951,15 +3951,15 @@ const LINE_LOCAL_TURN = `  if [ -n "$TURN_ON" ] && [ -n "$LOCAL_MODE" ] && ! { b
 /**
  * Step `line` of the job `line`: one step of the merge line (`zforge line step`) from the default branch's CLI. A run of
  * a change is passed on only when it was a turn or gave a line output; a closed pull request and the weekly sweep are not.
- * env: GH_TOKEN, DEFAULT_BRANCH, CHANGE, TURN, JOB_OUTCOME, RUN_LINE, RUN_STAGE, RUN_TIP, RUN_BASE, RESTARTED.
+ * env: GH_TOKEN, DEFAULT_BRANCH, CHANGE, TURN, JOB_OUTCOME, RUN_LINE, RUN_STAGE, RUN_TIP, RUN_BASE, RESTARTED, COMMENT_ID.
  */
 export const LINE_SCRIPT = `set -euo pipefail
 ${TRUSTED_TOOLS}args=(--repo "$GITHUB_REPOSITORY" --default-branch "$DEFAULT_BRANCH" --git-dir "$(mktemp -d "$RUNNER_TEMP/line.XXXXXX")" --config "$RUNNER_TEMP/zforge.yaml")
 if [ -n "$CHANGE" ] && [ -n "$TURN$RUN_LINE" ]; then
   [[ "$TURN" =~ ^[0-9a-f]{32}$ ]] || TURN=""
   case "$JOB_OUTCOME" in success | failure | cancelled) ;; *) JOB_OUTCOME=failure ;; esac
-  COMMAND=no
-  if [ "$RUN_LINE" = command ]; then COMMAND=yes; fi
+  COMMAND=""
+  if [ "$RUN_LINE" = command ] && [[ "\${COMMENT_ID:-}" =~ ^[1-9][0-9]{0,18}$ ]]; then COMMAND="$COMMENT_ID"; fi
   args+=(--change "$CHANGE" --token "$TURN" --outcome "$JOB_OUTCOME" --stage "$RUN_STAGE" --tip "$RUN_TIP" --base "$RUN_BASE" --restarted "\${RESTARTED:-no}" --command "$COMMAND")
 fi
 ${CLI} line step "\${args[@]}"

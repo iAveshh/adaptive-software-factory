@@ -7,14 +7,15 @@
  */
 import type { RunGit } from '../git/branch-update.js';
 import { APPROVER_ROLES, isBotLogin, WORKFLOW_BOT, type BranchPull, type BranchPush, type IssueComment, type MergeMethod } from '../github/client.js';
+import { parseCommand } from '../github/command.js';
 import { LOGIN_RE } from '../github/ticket.js';
-import { failedMergeComment, gaveUpComment, mergingComment, movedComment, notFinishedComment, notFinishedMarker, outComment, placeComment, refusedMergeComment, scopeComment } from './comments.js';
+import { earlyComment, failedMergeComment, gaveUpComment, mergingComment, movedComment, notFinishedComment, outComment, placeComment, refusedMergeComment, scopeComment } from './comments.js';
 import { requestOf, type RequestState } from './request.js';
 import { turnScope } from './scope.js';
 import { nextInLine, turnLost, type LineState } from './state.js';
 import type { LineStore } from './store.js';
 
-/** The run this step follows. `token`: the turn it was dispatched with (''), `command`: a merge comment started it. */
+/** The run this step follows. `token`: the turn it was dispatched with (''), `command`: the merge comment that started it. */
 export interface RunEnd {
   change: string;
   token: string;
@@ -24,7 +25,7 @@ export interface RunEnd {
   /** The default branch commit the run saw. */
   base: string;
   restarted: boolean;
-  command: boolean;
+  command: number | null;
 }
 
 export interface LineClient {
@@ -33,8 +34,8 @@ export interface LineClient {
   comment(pr: number, body: string): Promise<void>;
   permissionStrict(login: string): Promise<string | null>;
   branchActivity(branch: string): Promise<BranchPush[]>;
-  mergeMethods(): Promise<Record<MergeMethod, boolean>>;
-  mergePull(pr: number, o: { sha: string; method: MergeMethod }): Promise<{ merged: true; sha: string } | { merged: false; reason: string }>;
+  mergeMethods(): Promise<Record<MergeMethod, boolean | null>>;
+  mergePull(pr: number, o: { sha: string; method: MergeMethod }): Promise<{ merged: true; sha: string } | { merged: false; status: number; reason: string }>;
 }
 
 export interface LineDeps {
@@ -45,6 +46,30 @@ export interface LineDeps {
   dispatch(change: string, token: string): Promise<boolean>;
   token(): string;
   now(): Date;
+  sleep(ms: number): Promise<void>;
+}
+
+const READ_RETRIES = 4;
+const READ_PAUSE_MS = 2000;
+/** GitHub refuses a merge with this while it still works out an earlier push. */
+const BUSY = /^Base branch was modified/;
+const BUSY_RETRIES = 2;
+const BUSY_PAUSE_MS = 5000;
+
+/**
+ * `read` again, after a short pause, while it rejects or finds the request unreadable: GitHub's activity list lags
+ * behind the run's own push, and one failed read would strand the change.
+ */
+export async function readAgain<T>(sleep: (ms: number) => Promise<void>, read: () => Promise<T>, unreadable: (t: T) => boolean): Promise<T> {
+  for (let i = 0; ; i++) {
+    try {
+      const t = await read();
+      if (i === READ_RETRIES || !unreadable(t)) return t;
+    } catch (e) {
+      if (i === READ_RETRIES) throw e;
+    }
+    await sleep(READ_PAUSE_MS);
+  }
 }
 
 const SHA = /^[0-9a-f]{40}$/;
@@ -113,11 +138,18 @@ export async function readRequest(d: { gh: LineClient; git: RunGit }, change: st
   };
   // An unreadable list is an empty one: a merge comment is then `unreadable` (and said so), a `merge off` still counts.
   const pushes = await d.gh.branchActivity(branch).catch(() => []);
-  let request = await requestOf({ comments, pushes, isPerson, sameTree, tip });
-  // zforge answered that comment with "not finished": it was never a request. (Such a marker can only take away.)
+  /** The ids in zforge's own markers of one kind (such a marker can only take a request away). */
+  const marked = (what: string): number[] => comments.flatMap((c) => {
+    const m = c.login === WORKFLOW_BOT ? new RegExp(`^<!-- zforge:line-${what} ([0-9]+) -->`).exec(c.body) : null;
+    return m === null ? [] : [Number(m[1])];
+  });
+  let request = await requestOf({ comments, pushes, isPerson, sameTree, tip, early: new Set(marked('not-finished')) });
   if (request.counts) {
-    const early = notFinishedMarker(request.id);
-    if (comments.some((c) => c.login === WORKFLOW_BOT && c.body.includes(early))) request = { counts: false, why: 'none' };
+    const id = request.id;
+    // An answered `merge off` stays one, also when its comment was edited or deleted afterwards.
+    const offs = marked('off');
+    const before = Math.max(request.offAt ?? 0, ...offs.filter((o) => o < id));
+    request = offs.some((o) => o > id) ? { counts: false, why: 'none' } : { ...request, ...(before === 0 ? {} : { offAt: before }) };
   }
   return { request, tip, comments };
 }
@@ -163,11 +195,11 @@ async function attempt(d: LineDeps, o: { run: RunEnd | null; defaultBranch: stri
   /** 'gone': no open pull request. null: it could not be read, so nothing is decided about the change. */
   const view = (change: string): Promise<View> => {
     if (!views.has(change)) {
-      views.set(change, (async (): Promise<View> => {
+      views.set(change, readAgain(d.sleep, async (): Promise<View> => {
         const pull = await d.gh.branchPull(branchOf(change));
         if (pull === null || !pull.open) return 'gone';
         return { ...(await readRequest(d, change, pull.number)), pull };
-      })().catch((e: unknown) => {
+      }, (v) => v !== null && v !== 'gone' && !v.request.counts && v.request.why === 'unreadable').catch((e: unknown) => {
         log(`${change}: could not be read (${why(e)}); nothing is merged`);
         return null;
       }));
@@ -180,25 +212,31 @@ async function attempt(d: LineDeps, o: { run: RunEnd | null; defaultBranch: stri
       const pull = await d.gh.branchPull(branchOf(change));
       if (pull === null) return;
       const first = text.split('\n')[0]!;
-      if ((await d.gh.issueComments(pull.number)).some((c) => c.login === WORKFLOW_BOT && c.body.includes(first))) return;
+      if ((await d.gh.issueComments(pull.number)).some((c) => c.login === WORKFLOW_BOT && c.body.startsWith(first))) return;
       await d.gh.comment(pull.number, text);
     } catch (e) {
       log(`${change}: a comment could not be posted (${why(e)})`);
     }
   };
   /** A request that does not count: the entry goes (not when GitHub could not tell), and a person hears why. */
-  const out = async (change: string, v: Request): Promise<void> => {
+  const out = async (change: string, v: Request, finished = false): Promise<void> => {
     const r = v.request;
     if (r.counts) return;
     if (r.why !== 'unreadable' && has(change)) {
       delete s.entries[change];
       log(`${change}: taken out (${r.why})`);
     }
-    if (r.why !== 'none') await tell(change, outComment({ why: r.why, ...(r.id === undefined ? {} : { id: r.id }), tip: v.tip, changeId: change }));
+    if (r.why === 'early') {
+      if (finished && r.id !== undefined) await tell(change, earlyComment({ id: r.id }));
+    } else if (r.why !== 'none') await tell(change, outComment({ why: r.why, ...(r.id === undefined ? {} : { id: r.id }), tip: v.tip, changeId: change }));
   };
 
-  const run = o.run;
-  const turnRun = run !== null && s.turn !== null && s.turn.change === run.change && run.token !== '' && s.turn.token === run.token;
+  const current = o.run !== null && s.turn !== null && s.turn.change === o.run.change && o.run.token !== '' && s.turn.token === o.run.token;
+  // A run with another token is a second run of a turn that is over (or was given anew): it changes nothing.
+  const run = o.run !== null && o.run.token !== '' && !current ? null : o.run;
+  const turnRun = run !== null && current;
+  // The turn's run exists, so it was started.
+  if (turnRun) s.turn = { ...s.turn!, dispatched: true };
   const turnBefore = s.turn;
 
   // 1. Take in this run.
@@ -206,11 +244,20 @@ async function attempt(d: LineDeps, o: { run: RunEnd | null; defaultBranch: stri
     const v = await view(run.change);
     if (v === 'gone') delete s.entries[run.change];
     else if (v !== null) {
-      if (!v.request.counts) await out(run.change, v);
-      else if (run.outcome === 'success' && run.stage === 'done') s.entries[run.change] = { request: v.request.id, state: 'queued' };
-      else if (run.command && run.outcome === 'success') {
-        delete s.entries[run.change];
-        await tell(run.change, notFinishedComment({ id: v.request.id, stage: run.stage }));
+      const finished = run.outcome === 'success' && run.stage === 'done';
+      // The answer goes to the comment that started the run, and to no other.
+      const early = !finished && run.outcome === 'success' && run.command !== null
+        && v.comments.some((c) => c.id === run.command && c.bot !== true && parseCommand(c.body)?.kind === 'merge');
+      if (early) {
+        await tell(run.change, notFinishedComment({ id: run.command!, stage: run.stage }));
+        views.delete(run.change);
+      } else if (!v.request.counts) await out(run.change, v, finished);
+      else if (finished) {
+        const { id, offAt } = v.request;
+        const old = has(run.change) ? s.entries[run.change]!.request : undefined;
+        // The order keeps the oldest request since the last `merge off`; everything else uses the newest.
+        const keep = old !== undefined && !(offAt !== undefined && offAt > old);
+        s.entries[run.change] = { request: keep ? Math.min(old, id) : id, state: 'queued' };
       }
     }
   }
@@ -256,52 +303,84 @@ async function attempt(d: LineDeps, o: { run: RunEnd | null; defaultBranch: stri
 
   async function merge(r: RunEnd, v: Request & { pull: BranchPull }, request: RequestState & { counts: true }): Promise<void> {
     const change = r.change;
+    const branch = branchOf(change);
+    const key = { id: request.id, tip: r.tip, changeId: change };
     const hold = async (text: string): Promise<void> => {
       s.entries[change]!.state = 'held';
       log(`${change}: not merged, held`);
       await tell(change, text);
     };
+    const moved = (): void => log(`${change}: ${o.defaultBranch} or the branch moved; it stays in the line`);
     try {
       const base = await fetchTip(d.git, o.defaultBranch);
       if (v.pull.base !== o.defaultBranch) throw new Error(`its pull request does not go into ${o.defaultBranch}`);
-      if (!(await contains(d.git, r.tip, base)) || v.tip !== r.tip || v.pull.head !== r.tip) {
-        log(`${change}: ${o.defaultBranch} or the branch moved; it stays in the line`);
-        return;
-      }
+      if (!(await contains(d.git, r.tip, base)) || v.tip !== r.tip || v.pull.head !== r.tip) return moved();
       await ensure(d.git, request.codeAt);
       const scope = await turnScope(d.git, { codeAt: request.codeAt, base, tip: r.tip, changeId: change, protectedPaths: o.protectedPaths });
-      if (!scope.ok) return await hold(scopeComment({ tip: r.tip, changeId: change, files: scope.extra, defaultBranch: o.defaultBranch }));
-      const methods = await d.gh.mergeMethods();
-      // Each is safe: no change holds another open one.
-      const method = (['merge', 'squash', 'rebase'] as const).find((m) => methods[m]);
-      if (method === undefined) throw new Error('the repository allows no merge method');
+      if (!scope.ok) return await hold(scopeComment({ ...key, files: scope.extra, defaultBranch: o.defaultBranch }));
+      const allowed = await d.gh.mergeMethods();
+      // Each is safe (no change holds another open one) but for a rebase after solved conflicts. Null: GitHub did not say.
+      let methods = (['merge', 'squash', 'rebase'] as const).filter((m) => allowed[m] !== false);
+      const reasons: string[] = [];
+      if (scope.solved.length > 0 && methods.includes('rebase')) {
+        methods = methods.filter((m) => m !== 'rebase');
+        reasons.push("rebase: not tried, it would drop the merge commit that holds the solved conflicts");
+      }
+      if (methods.length === 0) return await hold(refusedMergeComment({ ...key, reasons: reasons.length > 0 ? reasons : ['the repository allows no merge method'] }));
       // Saved with the turn as it was, so a step that is done again still knows its turn.
       await save(turnRun ? { ...s, turn: turnBefore } : s);
-      await tell(change, mergingComment({ tip: r.tip, changeId: change, defaultBranch: o.defaultBranch, base, ...(await mergedIn(request.codeAt, base, r.tip, change)), solved: scope.solved }));
-      let merged: string | null = null;
-      try {
-        const answer = await d.gh.mergePull(v.pull.number, { sha: r.tip, method });
-        if (!answer.merged) {
-          const head = (await d.gh.branchPull(branchOf(change)))?.head;
-          if ((await fetchTip(d.git, o.defaultBranch)) !== base || head !== r.tip) {
-            log(`${change}: ${o.defaultBranch} or the branch moved; it stays in the line`);
-            return;
+      await tell(change, mergingComment({ ...key, defaultBranch: o.defaultBranch, base, ...(await mergedIn(request.codeAt, base, r.tip, change)), solved: scope.solved }));
+      let done: { method: MergeMethod; sha: string | null } | null = null;
+      for (const method of methods) {
+        for (let busy = 0; done === null; busy++) {
+          // Asked again right before the merge: a `merge off` since the first read counts.
+          const now = await readAgain(d.sleep, () => readRequest(d, change, v.pull.number), (x) => !x.request.counts && x.request.why === 'unreadable');
+          views.delete(change);
+          if (!now.request.counts) {
+            if (now.request.why === 'unreadable') throw new Error('the request could not be read again');
+            return await out(change, now);
           }
-          return await hold(refusedMergeComment({ tip: r.tip, changeId: change, reason: answer.reason }));
+          if (now.request.id !== request.id || now.tip !== r.tip) return moved();
+          let answer: Awaited<ReturnType<LineClient['mergePull']>>;
+          try {
+            answer = await d.gh.mergePull(v.pull.number, { sha: r.tip, method });
+          } catch (e) {
+            // No answer: it may be merged. Read back; never just try the next method.
+            if ((await d.gh.branchPull(branch))?.merged !== true) throw e;
+            done = { method, sha: null };
+            continue;
+          }
+          if (answer.merged) {
+            done = { method, sha: answer.sha };
+            continue;
+          }
+          const pull = await d.gh.branchPull(branch);
+          if (pull?.merged === true) {
+            done = { method, sha: null };
+            continue;
+          }
+          if ((await fetchTip(d.git, o.defaultBranch)) !== base || pull?.head !== r.tip) return moved();
+          if (answer.status === 405 && BUSY.test(answer.reason) && busy < BUSY_RETRIES) {
+            await d.sleep(BUSY_PAUSE_MS);
+            continue;
+          }
+          reasons.push(`${method}: ${answer.reason}`);
+          // Only "not allowed this way" leaves another way to try.
+          if (answer.status !== 405) return await hold(refusedMergeComment({ ...key, reasons }));
+          break;
         }
-        merged = answer.sha;
-      } catch (e) {
-        if ((await d.gh.branchPull(branchOf(change)))?.merged !== true) throw e;
+        if (done !== null) break;
       }
+      if (done === null) return await hold(refusedMergeComment({ ...key, reasons }));
       delete s.entries[change];
       if (s.turn?.change === change) s.turn = null;
       log(`${change}: merged`);
-      if (merged !== null) await checkMerge(change, merged, method, base, r.tip);
+      if (done.sha !== null) await checkMerge(change, done.sha, done.method, base, r.tip);
     } catch (e) {
       if (e instanceof LostLease) throw e;
       log(`${change}: could not be checked or merged (${why(e)})`);
       // A turn that ends here would be given again and again.
-      if (turnRun) await hold(failedMergeComment({ tip: r.tip, changeId: change }));
+      if (turnRun) await hold(failedMergeComment(key));
     }
   }
 
@@ -342,27 +421,27 @@ async function attempt(d: LineDeps, o: { run: RunEnd | null; defaultBranch: stri
     if (v === null) continue;
     if (v === 'gone') delete s.entries[change];
     else if (!v.request.counts) await out(change, v);
-    else {
-      s.entries[change]!.request = v.request.id;
-      s.turn = { change, request: v.request.id, since: d.now().toISOString(), token: d.token() };
-    }
+    else s.turn = { change, request: v.request.id, since: d.now().toISOString(), token: d.token(), dispatched: false };
   }
-  const given = s.turn !== null && s.turn.token !== turnBefore?.token ? s.turn : null;
   // Written before the run is started: that run reads its turn from here.
   await save(s);
-  if (given !== null) {
-    if (await d.dispatch(given.change, given.token).catch(() => false)) log(`${given.change}: it is its turn`);
-    else {
-      log(`${given.change}: its turn could not be started; it stays in the line`);
+  // Also a turn an earlier step saved and did not start. A second run of one token changes nothing.
+  const open = s.turn;
+  if (open !== null && !open.dispatched) {
+    if (await d.dispatch(open.change, open.token).catch(() => false)) {
+      s.turn = { ...open, dispatched: true };
+      log(`${open.change}: it is its turn`);
+    } else {
       s.turn = null;
-      await save(s);
+      log(`${open.change}: its turn could not be started; it stays in the line`);
     }
+    await save(s);
   }
 
   // The answer to the command: the place in the line.
-  if (run?.command === true && has(run.change) && s.entries[run.change]!.state === 'queued') {
+  if (run !== null && run.command !== null && has(run.change) && s.entries[run.change]!.state === 'queued') {
     const queued = Object.entries(s.entries).filter(([c, e]) => e.state === 'queued' && c !== s.turn?.change).sort(([, a], [, b]) => a.request - b.request).map(([c]) => c);
     const order = [...(s.turn === null ? [] : [s.turn.change]), ...queued];
-    await tell(run.change, placeComment({ id: s.entries[run.change]!.request, place: order.indexOf(run.change) + 1, of: order.length, defaultBranch: o.defaultBranch }));
+    await tell(run.change, placeComment({ id: run.command, place: order.indexOf(run.change) + 1, of: order.length, defaultBranch: o.defaultBranch }));
   }
 }
