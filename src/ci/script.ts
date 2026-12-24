@@ -3196,7 +3196,7 @@ fi
  * decision answers and the /dismiss commands on the pull request, persists them when new, and posts when a dismissal
  * changed the review record. ai_post: `review post` of the latest round on the
  * remote tip, for the tip's CODE SIG. ai_wait (await-decision, await-ai-review-help): posts (which reads decision
- * answers), posts the paused comment once per CODE SIG, and when new answers were recorded persists them and computes
+ * answers), posts the paused comment once per CODE SIG (or the waiting comment once per set of open questions), and when new answers were recorded persists them and computes
  * the stage again (AI_AGAIN). ai_round_open: when the loop ran out of iterations or time while the review round is open (the next stage
  * is ai-review or ai-fix, or the verify of a fix), sets the job outputs the restart job reads.
  */
@@ -3269,6 +3269,13 @@ ai_wait() {
   if [ "$STAGE" = await-ai-review-help ]; then
     posts="$(ai_post_sig)"
     tcli review paused --change "$ID" --pr "$PR" --repo "$GITHUB_REPOSITORY" --code "$TIP_CODE" \${REQUESTERS:+--mention "$REQUESTERS"} --config "$ZFORGE_CONFIG" || rc=$?
+    ai_persist_posts "$posts" || return 1
+    [ "$rc" -eq 0 ] || return 1
+  fi
+  # The change waits for decisions and no new answer was read: one comment for each set of open questions.
+  if [ "$STAGE" = await-decision ] && [ "$before" = "$(cat -- "$EV/ai-review-decisions.json" 2> /dev/null || true)" ]; then
+    posts="$(ai_post_sig)"
+    tcli review waiting --change "$ID" --pr "$PR" --repo "$GITHUB_REPOSITORY" \${REQUESTERS:+--mention "$REQUESTERS"} --config "$ZFORGE_CONFIG" || rc=$?
     ai_persist_posts "$posts" || return 1
     [ "$rc" -eq 0 ] || return 1
   fi

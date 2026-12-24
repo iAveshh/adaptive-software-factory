@@ -11,7 +11,7 @@ import { hookPreDeploy, hookStop } from './hook.js';
 import { evidenceInit, evidenceRaiseTier, evidenceVerify, evidenceWrite } from './evidence.js';
 import { prBodyCmd } from './pr-body.js';
 import { harnessArgsCmd } from './harness-args.js';
-import { reviewAnswers, reviewDecisions, reviewE2e, reviewFacts, reviewFixNoop, reviewHttp, reviewIntegrity, reviewPaused, reviewPost, reviewRecord, reviewReplies, reviewRestart, reviewScreenshot, reviewSecondLook } from './review.js';
+import { reviewAnswers, reviewDecisions, reviewE2e, reviewFacts, reviewFixNoop, reviewHttp, reviewIntegrity, reviewPaused, reviewPost, reviewRecord, reviewReplies, reviewRestart, reviewScreenshot, reviewSecondLook, reviewWaiting } from './review.js';
 import { runCmd } from './run.js';
 import { runFormatCmd } from './run-format.js';
 import { runTestsCmd } from './run-tests.js';
@@ -65,6 +65,7 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'review http': (argv: string[]) => reviewHttp(argv),
   'review screenshot': (argv: string[]) => reviewScreenshot(argv),
   'review paused': (argv: string[]) => reviewPaused(argv),
+  'review waiting': (argv: string[]) => reviewWaiting(argv),
   'review restart': (argv: string[]) => reviewRestart(argv),
   'review answers': (argv: string[]) => reviewAnswers(argv),
   'review fix-noop': reviewFixNoop,

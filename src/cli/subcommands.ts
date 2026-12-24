@@ -34,6 +34,7 @@ export const SUBCOMMANDS = [
   'review http',
   'review screenshot',
   'review paused',
+  'review waiting',
   'review restart',
   'review answers',
   'review fix-noop',
