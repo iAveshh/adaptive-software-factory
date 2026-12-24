@@ -2771,12 +2771,15 @@ describe('network limits in the workflow (Phase 3, Tasks 11 and 12)', () => {
     const tf = h.slice(h.indexOf('\ntrusted_format() {'), h.indexOf('\n}\n', h.indexOf('\ntrusted_format() {')));
     expect(tf).toContain('net_report "${STAGE:-run}" format proxy');
     expect(tf.indexOf('net_report')).toBeGreaterThan(tf.indexOf('net_end'));
-    for (const job of ['run', 'deploy']) {
-      const d = stepOf(on, job, 'deps')!['run'] as string;
-      expect(d).toContain('net_report "${STAGE:-run}" deps proxy');
-      // The evidence folder is back where it was before the record is written.
-      expect(d.indexOf('net_report')).toBeGreaterThan(d.indexOf('mv -T -- "$EVH/fe" zforge-evidence'));
-    }
+    const d = stepOf(on, 'run', 'deps')!['run'] as string;
+    // The evidence folder is back where it was before the record is written.
+    expect(d.indexOf('net_report "${STAGE:-run}" deps proxy')).toBeGreaterThan(d.indexOf('mv -T -- "$EVH/fe" zforge-evidence'));
+    // The deploy job writes it in the deploy step: after the tree check (the record is tracked), before the tests.
+    expect(stepOf(on, 'deploy', 'deps')!['run']).not.toContain('net_report "${STAGE:-run}" deps proxy\nexit');
+    const dep = stepOf(on, 'deploy', 'deploy')!['run'] as string;
+    const rep = dep.indexOf('\nnet_report "${STAGE:-run}" deps proxy\n');
+    expect(rep).toBeGreaterThan(dep.indexOf('if ! deploy_tree_ok; then'));
+    expect(rep).toBeLessThan(dep.indexOf('if ! trusted_tests; then'));
     // With the limit off the deps step has none of it.
     expect(stepOf(w({ mode: 'off' }, {}, true), 'run', 'deps')!['run']).not.toContain('net_report');
   });
