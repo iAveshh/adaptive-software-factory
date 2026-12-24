@@ -164,5 +164,5 @@ Decisions: marker labels are unique per merge (`<<<<<<< zforge/<id> <tip>` and `
 
 ### Final check
 
-- [ ] `npm run typecheck`, the whole suite and the pipeline tests, as `tester`, output saved to a file.
-- [ ] A reviewer who built nothing reads the whole branch against the design.
+- [x] `npm run typecheck`, the whole suite and the pipeline tests, as `tester`, output saved to a file.
+- [x] A reviewer who built nothing reads the whole branch against the design.
