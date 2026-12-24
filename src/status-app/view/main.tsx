@@ -1,7 +1,7 @@
 import { render } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ChangeView, ReviewText } from '../change.js';
-import type { Health } from '../health.js';
+import type { Health, MergedChange } from '../health.js';
 import type { PollResult } from '../store.js';
 import { isMine, sortInFlight, sortWaiting } from '../waiting.js';
 import { createAppBridge, type Bridge, type Initial, type Theme } from './bridge.js';
@@ -27,6 +27,8 @@ export interface Model {
   login: string | null;
   reviewers: readonly string[];
   health: Health | null;
+  /** The changes merged in the last 28 days; null until a poll brings them. */
+  merged: readonly MergedChange[] | null;
   /** The change shown as a card on the change screen. */
   focus: number | null;
   /** Each running local agent's latest line, by PR: view-only text, replaced by every poll. */
@@ -57,8 +59,19 @@ const isView = (x: unknown): x is ChangeView => isObj(x) && typeof x['pr'] === '
 
 const blank: Model = {
   screen: 'error', repo: null, views: new Map(), gone: new Set(), order: [], mine: new Map(), login: null, reviewers: [],
-  health: null, focus: null, lines: new Map(), reviewText: new Map(), open: null, toasts: [], toastsShown: 0, updatedAt: null, paused: false, error: null, lost: false,
+  health: null, merged: null, focus: null, lines: new Map(), reviewText: new Map(), open: null, toasts: [], toastsShown: 0, updatedAt: null, paused: false, error: null, lost: false,
 };
+
+const THEME_KEY = 'zforge-status-theme';
+/** The theme the person picked before; null without one, or where storage cannot be read. */
+function storedTheme(): Theme | null {
+  try {
+    const t = localStorage.getItem(THEME_KEY);
+    return t === 'light' || t === 'dark' ? t : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Toasts that may wait behind the one on screen. */
 const MAX_PENDING = 3;
@@ -166,7 +179,7 @@ export function applyPoll(m: Model, p: PollResult, full: boolean): Model {
     else reviewText.set(v.pr, text);
   }
   for (const pr of p.removed) reviewText.delete(pr);
-  return { ...m, screen, repo, views, gone, mine, health, order, lines, reviewText, toasts, updatedAt: p.updatedAt, paused: p.paused, error: p.error, lost: false };
+  return { ...m, screen, repo, views, gone, mine, health, merged: p.merged ?? m.merged, order, lines, reviewText, toasts, updatedAt: p.updatedAt, paused: p.paused, error: p.error, lost: false };
 }
 
 /** The screen's list without changes that left it, in the order they came (the board sorts it itself). */
@@ -193,6 +206,10 @@ interface Actions {
   toggle(pr: number): void;
   /** Shows the full board in place of the chips. */
   board(): void;
+  /** Switches between the light and the dark theme, and keeps the choice. */
+  theme(): void;
+  /** Polls now, for the merged changes. */
+  needMerged(): void;
 }
 
 /** The toast on screen, over the card's top-right corner (absolutely placed, so the card keeps its height). */
@@ -208,7 +225,7 @@ function Toast(p: { text: string }) {
   );
 }
 
-function App(p: { model: Model | null; on: Actions }) {
+function App(p: { model: Model | null; theme: Theme; on: Actions }) {
   // One clock for the whole card: timers and running bars advance every second with no extra polls.
   const now = useNow(1000);
   // The waiting stripe starts moving after the first tick, so nothing moves on first paint.
@@ -220,7 +237,10 @@ function App(p: { model: Model | null; on: Actions }) {
   let body = null;
   if (m.screen === 'board') {
     // The board draws its own header, with live counts.
-    body = <Board repo={m.repo} health={m.health} list={listed(m)} open={m.open} lines={m.lines} reviewText={m.reviewText} now={now} onToggle={p.on.toggle} />;
+    body = (
+      <Board repo={m.repo} health={m.health} merged={m.merged} list={listed(m)} open={m.open} lines={m.lines} reviewText={m.reviewText} now={now}
+        theme={p.theme} onTheme={p.on.theme} onToggle={p.on.toggle} onNeedMerged={p.on.needMerged} />
+    );
   } else if (m.screen === 'waiting' || m.screen === 'in-flight') {
     // The view objects themselves go to the chips (not copies).
     const items = chipItems(m, now);
@@ -271,19 +291,23 @@ export function mount(root: HTMLElement, bridge: Bridge, opts: { pollMs?: number
   /** Drops the toast on screen once it has had its 2.5 s. */
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const theme = (t: Theme) => {
-    if (stopped) return;
-    html.dataset['theme'] = t;
-    html.style.colorScheme = t;
+  // The card follows the host's theme until the person picks one; the pick is kept where storage works.
+  let hostTheme = bridge.theme();
+  let ownTheme = storedTheme();
+  /** The next poll comes at once. */
+  let soon = false;
+
+  const applyTheme = () => {
+    html.dataset['theme'] = ownTheme ?? hostTheme;
+    html.style.colorScheme = ownTheme ?? hostTheme;
   };
-  theme(bridge.theme());
-  bridge.onTheme(theme);
+  applyTheme();
 
   const openLink = (url: string) => bridge.openLink(url);
   const draw = () =>
     render(
       <OpenLink.Provider value={openLink}>
-        <App model={model} on={on} />
+        <App model={model} theme={ownTheme ?? hostTheme} on={on} />
       </OpenLink.Provider>,
       root,
     );
@@ -298,7 +322,31 @@ export function mount(root: HTMLElement, bridge: Bridge, opts: { pollMs?: number
       }, TOAST_MS);
     }
   };
+  bridge.onTheme((t) => {
+    if (stopped) return;
+    hostTheme = t;
+    applyTheme();
+    draw();
+  });
   const on: Actions = {
+    theme: () => {
+      ownTheme = (ownTheme ?? hostTheme) === 'dark' ? 'light' : 'dark';
+      try {
+        localStorage.setItem(THEME_KEY, ownTheme);
+      } catch {
+        // A sandboxed frame: the pick holds for this view.
+      }
+      applyTheme();
+      draw();
+    },
+    needMerged: () => {
+      // A poll under way (no timer) is followed by another at once.
+      if (timer === null) soon = true;
+      else {
+        clearTimeout(timer);
+        void tick();
+      }
+    },
     toggle: (pr) => model && update({ ...model, open: model.open === pr ? null : pr }),
     board: () => {
       if (model === null) return;
@@ -314,7 +362,8 @@ export function mount(root: HTMLElement, bridge: Bridge, opts: { pollMs?: number
     const asked = askAll ? null : cursor;
     askAll = false;
     try {
-      const p = await bridge.poll(asked);
+      const wantMerged = model?.screen === 'board' && model.merged === null;
+      const p = await (wantMerged ? bridge.poll(asked, { merged: true }) : bridge.poll(asked));
       if (stopped || model === null) return;
       cursor = p.cursor;
       update(applyPoll(model, p, asked === null));
@@ -322,7 +371,8 @@ export function mount(root: HTMLElement, bridge: Bridge, opts: { pollMs?: number
       if (stopped || model === null) return;
       update({ ...model, lost: true });
     } finally {
-      if (!stopped) timer = setTimeout(() => void tick(), pollMs);
+      if (!stopped) timer = setTimeout(() => void tick(), soon && model?.merged === null ? 0 : pollMs);
+      soon = false;
     }
   };
 

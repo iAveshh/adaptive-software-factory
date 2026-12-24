@@ -1,4 +1,4 @@
-import { App, applyDocumentTheme, applyHostFonts, applyHostStyleVariables, type McpUiHostContext } from '@modelcontextprotocol/ext-apps';
+import { App, applyHostFonts, applyHostStyleVariables, type McpUiHostContext } from '@modelcontextprotocol/ext-apps';
 import type { PollResult } from '../store.js';
 
 export type Theme = 'light' | 'dark';
@@ -55,7 +55,6 @@ export function createAppBridge(): Bridge {
     if (ctx.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
     if (ctx.styles?.css?.fonts) applyHostFonts(ctx.styles.css.fonts);
     if (ctx.theme === 'light' || ctx.theme === 'dark') {
-      applyDocumentTheme(ctx.theme);
       if (ctx.theme !== theme) {
         theme = ctx.theme;
         for (const cb of themeCbs) cb(theme);

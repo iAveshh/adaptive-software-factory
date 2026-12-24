@@ -10,8 +10,8 @@ const ROWS_OFF: readonly Row[] = ROWS.filter((r) => r !== 'review');
 
 /** The rows a change shows: the review row only when its repository has the AI reviewer on. */
 export const rowsOf = (v: ChangeView): readonly Row[] => (v.aiReview === true ? ROWS : ROWS_OFF);
-/** The lane's columns: a review column when any listed change's repository has the AI reviewer on. */
-export const laneRows = (list: readonly ChangeView[]): readonly Row[] => (list.some((v) => v.aiReview === true) ? ROWS : ROWS_OFF);
+/** The stages of a list: a review stage when any listed change's repository has the AI reviewer on. */
+export const stagesOf = (list: readonly ChangeView[]): readonly Row[] => (list.some((v) => v.aiReview === true) ? ROWS : ROWS_OFF);
 export const ROW_OF_STAGE: Record<ChangeView['stage'], Row | null> = {
   'draft-spec': 'spec',
   'await-spec-approval': 'spec',

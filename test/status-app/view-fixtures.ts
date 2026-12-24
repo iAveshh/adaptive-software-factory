@@ -1,6 +1,8 @@
 import { vi } from 'vitest';
+import { summarize } from '../../src/evidence/spend.js';
+import type { RunCost } from '../../src/evidence/cost.js';
 import type { ChangeView, ReviewText } from '../../src/status-app/change.js';
-import type { Health } from '../../src/status-app/health.js';
+import type { Health, MergedChange } from '../../src/status-app/health.js';
 import type { PollResult } from '../../src/status-app/store.js';
 import type { Current, TimelineEntry } from '../../src/status-app/timeline.js';
 import type { Bridge } from '../../src/status-app/view/bridge.js';
@@ -73,7 +75,7 @@ export function fakeBridge(initial: Initial, polls: PollResult[] = []) {
   const cbs: ((t: 'light' | 'dark') => void)[] = [];
   return {
     initial: async () => initial,
-    poll: vi.fn(async (_cursor: number | null) => polls.shift() ?? quiet()),
+    poll: vi.fn(async (_cursor: number | null, _o?: { merged?: boolean }) => polls.shift() ?? quiet()),
     openLink: vi.fn(async (_url: string) => true),
     theme: () => theme,
     onTheme: (cb: (t: 'light' | 'dark') => void) => void cbs.push(cb),
@@ -127,4 +129,21 @@ export const reviewText = (comments: ReviewText['comments'] = []): ReviewText =>
     d1: { id: 'd1', title: 'Expiry limit: spec says 30 days, config allows 90', body: 'b' },
   },
   comments,
+});
+
+/** One agent run; `tokens`: thousands of input tokens, none when 0. */
+export const run = (stage: string, costUsd: number | null, tokens = 100, failed = false): RunCost => ({
+  stage, model: null, costUsd, billing: 'api', ...(failed ? { failed } : {}),
+  ...(tokens === 0 ? {} : { tokens: { input: tokens * 1000, cacheWrite: 0, cacheRead: 0, output: 0 } }),
+});
+
+/** A change's `spend` and `costUsd` from its runs. */
+export const spent = (...runs: RunCost[]) => {
+  const costUsd = runs.reduce((a, r) => a + (r.costUsd ?? 0), 0);
+  return { costUsd: runs.every((r) => r.costUsd === null) ? null : costUsd, spend: summarize({ costUsd, runs }) };
+};
+
+export const mergedChange = (pr: number, daysAgo: number, runs: RunCost[] | null, over: Partial<MergedChange> = {}): MergedChange => ({
+  pr, title: `Merged change ${pr}`, url: `https://github.com/${REPO}/pull/${pr}`, owner: 'meera', mergedAt: iso(daysAgo * 24 * 60 * MIN),
+  ...(runs === null ? { costUsd: null, spend: null } : spent(...runs)), ...over,
 });

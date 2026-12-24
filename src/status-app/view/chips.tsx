@@ -1,7 +1,8 @@
 import type { ChangeView, ReviewText } from '../change.js';
 import type { Row } from '../timeline.js';
-import { Empty, FlipList, ReviewPanel } from './screens.js';
-import { aiApproved, rowStatus, SevBadges, StageBar, StatusIcon, Timeline, timerText } from './timeline.js';
+import { ChangeDetail, Empty, FlipList } from './screens.js';
+import { Money, moneyOf } from './spend.js';
+import { aiApproved, rowStatus, SevBadges, StageBar, StatusIcon, timerText } from './timeline.js';
 
 export interface ChipsProps {
   items: { v: ChangeView; mine: boolean }[];
@@ -18,7 +19,7 @@ export interface ChipsProps {
   onBoard(): void;
 }
 
-/** One compact row: icon, `#pr`, mini stage bar, title, AI review badges (with the reviewer on), status and timer. */
+/** One compact row: icon, `#pr`, mini stage bar, title, AI review badges (with the reviewer on), status and timer, spend. */
 export function Chip(p: { v: ChangeView; mine: boolean; now: number; medianMs: Partial<Record<Row, number>> | null; open: boolean; onToggle(pr: number): void }) {
   const { v } = p;
   const st = rowStatus(v);
@@ -40,11 +41,12 @@ export function Chip(p: { v: ChangeView; mine: boolean; now: number; medianMs: P
       <span class="st num" data-status="" data-tone={st.tone} data-green={aiApproved(v) ? '' : undefined}>
         {timer === '' ? st.text : `${st.text} · ${timer}`}
       </span>
+      <Money {...moneyOf(v.spend, v.costUsd)} />
     </button>
   );
 }
 
-/** Every change in list order as chips; a chip opens its stage timeline under it and, with the AI reviewer on, its comments panel. */
+/** Every change in list order as chips; a chip opens to the same detail as a board row. */
 export function Chips(p: ChipsProps) {
   const now = p.now;
   return (
@@ -53,8 +55,7 @@ export function Chips(p: ChipsProps) {
         {p.items.map(({ v, mine }) => (
           <li key={v.pr} data-pr={String(v.pr)}>
             <Chip v={v} mine={mine} now={now} medianMs={p.medianMs} open={p.open === v.pr} onToggle={p.onToggle} />
-            {p.open === v.pr ? <Timeline v={v} line={p.lines.get(v.pr)} medianMs={p.medianMs} now={now} /> : null}
-            {p.open === v.pr && v.aiReview === true ? <ReviewPanel v={v} text={p.reviewText.get(v.pr)} /> : null}
+            {p.open === v.pr ? <ChangeDetail v={v} line={p.lines.get(v.pr)} text={p.reviewText.get(v.pr)} medianMs={p.medianMs} now={now} /> : null}
           </li>
         ))}
       </FlipList>
