@@ -1641,6 +1641,7 @@ ci_rounds() {
   # A round that ran on this very code and left it unchanged is not repeated by the next event. Its proof is the builder's
   # evidence commit after the claim (the first "ai-fix" one; later ones belong to later runs) with the same code. A claim
   # without one never got its builder run or its evidence, also when other commits came after it: that round is retried.
+  # With another claim between them, that evidence is the later claim's, which is judged by its own pass.
   local hit
   if [[ "$TIP_CODE" =~ ^[0-9a-f]{64}$ ]]; then
     while IFS= read -r hit; do
@@ -1648,7 +1649,8 @@ ci_rounds() {
       [[ " $freed " != *" $hit "* ]] || continue
       c=""
       IFS= read -r c < <(fgit log --topo-order --reverse --format=%H --grep="^zforge: evidence for $ID (ai-fix)\\$" "$hit..refs/remotes/tip" --not "$BASE_SHA" 2> /dev/null || true) || true
-      if [ -n "$c" ] && [ "$(code_sig "$c")" = "$TIP_CODE" ]; then CI_ROUNDS=2; break; fi
+      [ -n "$c" ] && [ -z "$(fgit log -E --format=%H --grep='^Zforge-Ci-Fix: [0-9a-f]{64}$' "$hit..$c" --not "$BASE_SHA" 2> /dev/null || true)" ] || continue
+      if [ "$(code_sig "$c")" = "$TIP_CODE" ]; then CI_ROUNDS=2; break; fi
     done < <(fgit log --format=%H --grep="^Zforge-Ci-Fix: $TIP_CODE\\$" refs/remotes/tip --not "$BASE_SHA" 2> /dev/null || true)
   fi
   if [ -n "\${LOCAL_MODE:-}" ]; then CI_ROUNDS=2; fi

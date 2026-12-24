@@ -358,6 +358,19 @@ describe('client CI in the loop', { timeout: 600_000 }, () => {
     expect(fixRuns(p)).toBe(1);
   });
 
+  it('a crashed claim does not take the evidence of a later claim that stopped at the usage limit for its own', () => {
+    const p = pipeline('ci-crash-limit', { ci: { requiredChecks: ['build'] } });
+    setChecks(p, { tip: [run('build', 'failure', { id: 7 })] });
+    toCi(p, {}, (r) => FAST(r).replace('if ! ci_claim; then', 'if ! { ci_claim; false; }; then'));
+    expect(claimCommits(p)).toHaveLength(1);
+    const stopped = p.job('run', COMMENT, { AGENT_LIMIT_AT: 'ai-fix' }, FAST);
+    expect(stopped.rc, stopped.out).not.toBe(0);
+    expect(claimCommits(p)).toHaveLength(2);
+    const next = p.job('run', COMMENT, {}, FAST);
+    expect(next.out).toContain('stage ci-fix');
+    expect(claimCommits(p)).toHaveLength(3);
+  });
+
   /** The run ends right after the claim is pushed (stands for a crash there): the claim is the tip, no builder ran. */
   const CRASH = (r: string): string => FAST(r).replace('if ! ci_claim; then', 'if ! { ci_claim; false; }; then');
 
