@@ -10,6 +10,7 @@ Each release has a section here. Read "Needs your attention" before you update a
 - With `deploy.approval: environment`, an extra run no longer asks for a second deploy approval of the same code: a new job, `deploy-check`, finds the request that already waits, and the deploy job is skipped. Both were seen working on real GitHub.
 - The status app's board keeps its look and adds spend: dollars on every change, the total in flight, the spend of each agent, and a Spend view for open and merged changes. A figure opens the merged changes behind it, a stage of a change opens its runs, waits and agents, a decision opens its details, and a View menu picks the sections, compact rows and light or dark. It only shows and filters; it changes nothing on GitHub. The app is not in the release package: build it again from a clone (`npm run bundle`).
 - The status app follows a renamed repository. Before, started with the old name, it showed no changes and no error. It is in the app only: build it again from a clone.
+- A builder's run of Claude Code now stops after 120 steps instead of 60: the `verify` stage could need more than 60 with Haiku and failed for that. The AI reviewer and the second look keep 60. The cost cap of 10 US dollars per run stays.
 
 ### Needs your attention
 
