@@ -1,7 +1,11 @@
+import { addRows, type SpendRow } from '../../evidence/spend.js';
 import type { ChangeView } from '../change.js';
 import { ageText } from '../text.js';
 import type { Row, Span, TimelineEntry } from '../timeline.js';
+import { stageSpend } from './controls.js';
 import { reducedMotion } from './motion.js';
+import { useOpened } from './opened.js';
+import { AgentBars, usdText } from './spend.js';
 
 // Types only from ../timeline.js: its runtime code reads GitHub and must stay out of the view bundle.
 export const ROWS: readonly Row[] = ['spec', 'plan', 'build', 'verify', 'review', 'deploy'];
@@ -10,8 +14,8 @@ const ROWS_OFF: readonly Row[] = ROWS.filter((r) => r !== 'review');
 
 /** The rows a change shows: the review row only when its repository has the AI reviewer on. */
 export const rowsOf = (v: ChangeView): readonly Row[] => (v.aiReview === true ? ROWS : ROWS_OFF);
-/** The lane's columns: a review column when any listed change's repository has the AI reviewer on. */
-export const laneRows = (list: readonly ChangeView[]): readonly Row[] => (list.some((v) => v.aiReview === true) ? ROWS : ROWS_OFF);
+/** The stages of a board: with a review stage when the AI reviewer is on. */
+export const stagesFor = (ai: boolean): readonly Row[] => (ai ? ROWS : ROWS_OFF);
 export const ROW_OF_STAGE: Record<ChangeView['stage'], Row | null> = {
   'draft-spec': 'spec',
   'await-spec-approval': 'spec',
@@ -141,11 +145,13 @@ export function timerText(v: ChangeView, now: number): string {
   return v.current.kind === 'failed' ? `${clock(ms)} ago` : clock(ms);
 }
 
+/** Where a span ends: an open one at the card's clock, not at the time the server read it. */
+const endOf = (s: Span, now: number): number => (s.open ? now : (t(s.to) ?? now));
+
 const spanMs = (spans: Span[], now: number) =>
   spans.reduce((sum, s) => {
     const from = t(s.from);
-    const to = t(s.to) ?? now;
-    return from === null ? sum : sum + Math.max(0, to - from);
+    return from === null ? sum : sum + Math.max(0, endOf(s, now) - from);
   }, 0);
 
 /** The state of one stage segment in a stage bar. */
@@ -189,20 +195,62 @@ export function StatusIcon(p: { tone: Tone }) {
   return spins(p.tone) ? <span class="spin" data-tone={p.tone} aria-hidden="true" /> : <span class="dot" data-tone={p.tone} aria-hidden="true" />;
 }
 
-/** A header count: `3 working` with a spinner (a still dot when nothing works), or a toned dot. */
-export function Pill(p: { id: string; tone: Tone; n: number; label: string }) {
-  return (
-    <span class="pill" data-pill={p.id}>
+/** A header count: `3 working` with a spinner (a still dot when nothing works), or a toned dot; with `onClick` a filter. */
+export function Pill(p: { id: string; tone: Tone; n: number; label: string; pressed?: boolean; onClick?(): void }) {
+  const body = (
+    <>
       {spins(p.tone) && p.n > 0 ? <span class="spin" data-tone={p.tone} aria-hidden="true" /> : <span class="dot" data-tone={p.tone} aria-hidden="true" />}
       {p.n} {p.label}
+    </>
+  );
+  return p.onClick ? (
+    <button type="button" class="pill" data-pill={p.id} aria-pressed={p.pressed === true} onClick={p.onClick}>
+      {body}
+    </button>
+  ) : (
+    <span class="pill" data-pill={p.id}>
+      {body}
     </span>
   );
 }
 
+/** A wait as `48m` under an hour, `2h 14m` under a day, then `1d 2h`. */
+export function waitText(ms: number): string {
+  const minutes = Math.max(0, Math.floor(ms / 60_000));
+  return minutes >= 60 && minutes < 1440 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : ageText(ms);
+}
+
+/** A row's state in a few words with its timer: seconds only while an agent works. */
+export function rowTimer(v: ChangeView, now: number): { agent: boolean; timer: string } {
+  const agent = agentAtWork(v);
+  const ms = elapsed(v.current.since, now);
+  if (ms === null) return { agent, timer: agent ? 'running' : '' };
+  if (v.current.kind === 'done') return { agent, timer: '' };
+  return { agent, timer: agent ? clock(ms) : v.current.kind === 'failed' ? `${waitText(ms)} ago` : waitText(ms) };
+}
+
 const MARK: Record<string, string> = { done: '✓', b: '◌', p: '◌', y: '●', o: '◆', r: '✕' };
 
-function Line(p: { e: TimelineEntry; v: ChangeView; tone: Tone; medianMs: number; now: number }) {
-  const { e, v, now } = p;
+const DATE = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const at = (iso: string): string => (t(iso) === null ? 'unknown' : DATE.format(t(iso)!));
+const lasted = (span: Span, now: number): string => {
+  const from = t(span.from);
+  return from === null ? 'unknown' : clock(endOf(span, now) - from);
+};
+
+interface Agents { rows: readonly SpendRow[]; reported: boolean }
+
+/** The dollars of some agents together; empty without one, so a stage with no figure says nothing. */
+const agentsUsd = (a: Agents): string => (a.rows.length === 0 ? '' : usdText(addRows('Total', a.rows), a.reported));
+
+/** A line's agents as the card's usual table. */
+function AgentTable(p: Agents) {
+  return p.rows.length === 0 ? null : <AgentBars spend={{ rows: [...p.rows], total: addRows('Total', p.rows), by: { api: 0, licence: 0, unrecorded: 0 }, noFigure: 0, reported: p.reported }} />;
+}
+
+function Line(p: { e: TimelineEntry; v: ChangeView; tone: Tone; medianMs: number; now: number; agents: Agents }) {
+  const { e, v, now, agents } = p;
+  const [open, toggle] = useOpened(`stage:${v.pr}:${e.row}`);
   const ms = elapsed(v.current.since, now);
   let bar = null;
   let time = '';
@@ -235,8 +283,11 @@ function Line(p: { e: TimelineEntry; v: ChangeView; tone: Tone; medianMs: number
   } else {
     time = '·';
   }
-  return (
-    <li class="tl-row" data-row={e.row} data-state={e.state}>
+  // A local run has no CI run to list: its start comes from the change's current state.
+  const localRun = e.state === 'current' && v.current.kind === 'agent-local';
+  const deep = localRun || e.agent.length > 0 || e.wait.length > 0 || agents.rows.length > 0;
+  const body = (
+    <>
       <span class="tl-n">{e.row}</span>
       <span class="tl-bar">{bar}</span>
       <span class="tl-t num">{time}</span>
@@ -246,23 +297,100 @@ function Line(p: { e: TimelineEntry; v: ChangeView; tone: Tone; medianMs: number
       <span class="tl-m" data-tone={e.state === 'done' ? 'g' : p.tone}>
         {mark}
       </span>
+      <span class="tl-usd num" data-stage-usd="">
+        {agentsUsd(agents)}
+      </span>
+    </>
+  );
+  return (
+    <li data-row={e.row} data-state={e.state} class="tl-item">
+      {deep ? (
+        <button type="button" class="tl-row" data-stage-line={e.row} data-row={e.row} data-state={e.state} aria-expanded={open} onClick={toggle}>
+          {body}
+        </button>
+      ) : (
+        <div class="tl-row" data-stage-line={e.row} data-row={e.row} data-state={e.state}>
+          {body}
+        </div>
+      )}
+      {deep && open ? (
+        <div class="inner" data-stage-detail={e.row}>
+          {localRun ? (
+            <p class="note">{ms === null ? 'running locally' : `running locally since ${at(v.current.since!)} · ${clock(ms)}`}</p>
+          ) : null}
+          {e.agent.length > 0 ? null : agents.rows.length > 0 ? (
+            <p class="note">Start and length of the runs are not known.</p>
+          ) : localRun ? null : (
+            <p class="note">No agent run recorded.</p>
+          )}
+          <ul class="spans">
+            {e.agent.map((s, i) => (
+              <li key={`run ${i}`} data-run="">
+                <span class="spans-k">{s.open ? 'running' : 'agent run'}</span>{' '}
+                <span class="num">
+                  {s.open ? 'since ' : ''}
+                  {at(s.from)} · {lasted(s, now)}
+                </span>
+              </li>
+            ))}
+            {e.wait.map((s, i) => (
+              <li key={`wait ${i}`} data-wait="">
+                <span class="spans-k">{s.open ? 'waiting' : 'waited'}</span>{' '}
+                <span class="num">
+                  {s.open ? 'since' : 'from'} {at(s.from)} · {lasted(s, now)}
+                </span>
+                {e.approvedBy !== null && i === e.wait.length - 1 ? ` · approved by ${e.approvedBy}` : null}
+              </li>
+            ))}
+          </ul>
+          <AgentTable rows={agents.rows} reported={agents.reported} />
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+/** Other, Earlier runs and agents with no stage line of their own: a line each after the stages. */
+function RestLine(p: { pr: number; row: SpendRow; reported: boolean }) {
+  const key = p.row.agent.toLowerCase();
+  const [open, toggle] = useOpened(`stage:${p.pr}:${key}`);
+  const agents = { rows: [p.row], reported: p.reported };
+  return (
+    <li class="tl-item">
+      <button type="button" class="tl-row tl-rest" data-stage-line={key} aria-expanded={open} onClick={toggle}>
+        <span class="tl-n">{p.row.agent}</span>
+        <span class="tl-usd num" data-stage-usd="">
+          {agentsUsd(agents)}
+        </span>
+      </button>
+      {open ? (
+        <div class="inner" data-stage-detail={key}>
+          <AgentTable {...agents} />
+        </div>
+      ) : null}
     </li>
   );
 }
 
 /**
- * One line per stage: a bar, the time it took (or has taken so far), who approved its gate, and a mark.
- * Under them, a running agent's latest line, as plain text (it is untrusted agent output).
+ * One line per stage: a bar, the time it took (or has taken so far), who approved its gate, a mark and the dollars of its
+ * agents. A line opens to its runs, waits and agents. Under them, a running agent's latest line, as plain text (it is
+ * untrusted agent output).
  */
 export function Timeline(p: { v: ChangeView; line: string | undefined; medianMs: Partial<Record<Row, number>> | null; now: number }) {
   const { v } = p;
   const tone = rowStatus(v).tone;
   const running = agentAtWork(v);
+  const spend = stageSpend(v);
+  const reported = v.spend?.reported !== false;
   return (
     <div class="timeline" data-timeline={String(v.pr)}>
       <ol class="tl-rows">
         {v.timeline.map((e) => (
-          <Line key={e.row} e={e} v={v} tone={tone} medianMs={p.medianMs?.[e.row] ?? DEFAULT_MEDIAN_MS} now={p.now} />
+          <Line key={e.row} e={e} v={v} tone={tone} medianMs={p.medianMs?.[e.row] ?? DEFAULT_MEDIAN_MS} now={p.now} agents={{ rows: spend.byRow.get(e.row) ?? [], reported }} />
+        ))}
+        {spend.rest.map((r) => (
+          <RestLine key={r.agent} pr={v.pr} row={r} reported={reported} />
         ))}
       </ol>
       {running && p.line !== undefined && p.line !== '' ? (
@@ -277,10 +405,10 @@ export function Timeline(p: { v: ChangeView; line: string | undefined; medianMs:
 }
 
 /**
- * The AI review's open counts as badges: `◆n` (only with a decision waiting), then `Hn Mn Ln`; a zero count is dimmed.
- * Nothing without a review (or with the reviewer off).
+ * The AI review's open counts as badges: `◆n` (only with a decision waiting), then `Hn Mn Ln`; a zero count is dimmed, or
+ * left out with `short`. Nothing without a review (or with the reviewer off).
  */
-export function SevBadges(p: { v: ChangeView }) {
+export function SevBadges(p: { v: ChangeView; short?: boolean }) {
   const r = p.v.aiReview === true ? p.v.review : undefined;
   if (r === undefined) return null;
   const c = r.counts;
@@ -289,7 +417,9 @@ export function SevBadges(p: { v: ChangeView }) {
       {k === 'D' ? `◆${n}` : `${k}${n}`}
     </i>
   );
-  const parts = [...(c.decision > 0 ? [one('D', c.decision)] : []), one('H', c.high), one('M', c.medium), one('L', c.low)];
+  const all: [string, number][] = [...(c.decision > 0 ? [['D', c.decision] as [string, number]] : []), ['H', c.high], ['M', c.medium], ['L', c.low]];
+  const parts = all.filter(([, n]) => !p.short || n > 0).map(([k, n]) => one(k, n));
+  if (parts.length === 0) return null;
   return (
     <span class="sev num" data-sev-badges="" title={`AI review round ${r.round}`}>
       {parts.flatMap((x, i) => (i === 0 ? [x] : [' ', x]))}
