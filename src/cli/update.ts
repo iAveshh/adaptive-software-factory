@@ -210,10 +210,11 @@ export async function updateResolveCheck(argv: string[]): Promise<number> {
     return 0;
   }
   const back = result === tip || (await onlyBotSince(gh, `zforge/${id}`, result, async (p) => p.before === tip));
-  if (facts !== null) {
-    const kept = back ? '' : ` The branch was not put back, because somebody else pushed meanwhile or GitHub did not show who pushed: look at zforge/${id}.`;
-    await once(gh, pr, conflictComment({ changeId: id, defaultBranch, tip, base, facts, why: `${why}.${kept}` }));
-  }
+  const kept = back ? '' : ` The branch was not put back, because somebody else pushed meanwhile or GitHub did not show who pushed: look at zforge/${id}.`;
+  await once(gh, pr, facts !== null
+    ? conflictComment({ changeId: id, defaultBranch, tip, base, facts, why: `${why}.${kept}` })
+    // Git could not even measure the merge, so there are no files to name.
+    : `<!-- zforge:resolve-help ${tip} ${base} -->\nZforge: ${why}.${kept} A person merges ${defaultBranch} into zforge/${id}, resolves the conflicts and pushes (a merge, never a rebase); the next run goes on from there.`);
   process.stdout.write(`${back ? 'back' : 'keep'}\n`);
   return 0;
 }

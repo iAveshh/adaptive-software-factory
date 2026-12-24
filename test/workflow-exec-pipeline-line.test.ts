@@ -18,6 +18,7 @@ const write = (p: Pipe, n: number, f: (s: Obj) => void): void => {
 const tick = (): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1100);
 const git = (p: Pipe, args: string): string => sh(p.dir, `git --git-dir="${p.origin}" ${args}`);
 const main = (p: Pipe): string => git(p, 'rev-parse refs/heads/main');
+const tipOfBranch = (p: Pipe, n: number): string => git(p, `rev-parse refs/heads/${branchOf(n)}`);
 const onMain = (p: Pipe, path: string): boolean => git(p, `ls-tree --name-only main -- ${path}`) !== '';
 const agentRuns = (p: Pipe): number => readFileSync(p.log, 'utf8').split('\n').filter((l) => l.startsWith('claude stage=')).length;
 const bodies = (p: Pipe, n: number, marker: string): string[] => (read(p, n).comments as string[]).filter((c) => c.includes(marker));
@@ -59,14 +60,18 @@ function finish(p: Pipe, n: number, file: string, o: { high?: boolean; content?:
 
 let commentId = 1000;
 /** A person's comment on change `n`'s pull request and the run it starts, with the job `line` when GitHub would run it. */
-function command(p: Pipe, n: number, body: string): { run: ReturnType<Pipe['job']>; line: string } {
+function say(p: Pipe, n: number, body: string): number {
   tick();
   const id = commentId++;
   const at = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
   write(p, n, (s) => { (s.commentLog = s.commentLog || []).push({ id, body, user: { login: 'alice', type: 'User' }, created_at: at, updated_at: at }); });
   tick();
-  const event = { EVENT_NAME: 'issue_comment', ISSUE_NUMBER: String(prOf(n)), COMMENT_ID: String(id) };
-  const run = p.job('run', event);
+  return id;
+}
+function command(p: Pipe, n: number, body: string, o: { mutate?: (run: string) => string; between?: () => void } = {}): { run: ReturnType<Pipe['job']>; line: string } {
+  const event = { EVENT_NAME: 'issue_comment', ISSUE_NUMBER: String(prOf(n)), COMMENT_ID: String(say(p, n, body)) };
+  const run = p.job('run', event, {}, o.mutate);
+  o.between?.();
   const line = p.runOut['line'] === '' ? '' : ok(p.job('line', event)).out;
   return { run, line };
 }
@@ -271,6 +276,53 @@ describe('the merge line in the workflow', { timeout: 900_000 }, () => {
     expect(t.line).toContain('issue-3: it is its turn');
   });
 
+  it.each([
+    ['before', 'both'],
+    ['after', 'markers'],
+  ])('a person pushes %s the builder pushes: the branch is not put back over their commit', (when, mode) => {
+    const p = conflicting(`line-person-${when}`);
+    const t = turn(p, { AGENT_PERSON: when, AGENT_RESOLVE: mode });
+    expect(git(p, `show ${branchOf(2)}:person.txt`)).toBe('mine');
+    const comment = bodies(p, 2, 'zforge:resolve-help');
+    expect(comment, t.run.out).toHaveLength(1);
+    expect(comment[0]).toContain('The branch was not put back');
+    expect(onMain(p, 'person.txt')).toBe(false);
+    // Their push ends the request, so the change leaves the line.
+    expect(t.line).toContain('issue-2: taken out (pushed-after)');
+  });
+
+  it('a dead run left conflict markers and a person pushed since: their commit stays and a person is asked', () => {
+    const p = conflicting('line-left-person');
+    tick();
+    sh(p.dir, `git clone -q -b ${branchOf(2)} "${p.origin}" left && cd left && git config user.email b@b && git config user.name bot && ! git merge -q origin/main >/dev/null 2>&1 && git add -A && git commit -qm "zforge: merge with conflicts: zforge/issue-2" && git push -q origin HEAD && echo mine > person.txt && git add person.txt && git commit -qm person && PUSHER=alice git push -q origin HEAD`);
+    const tip = tipOfBranch(p, 2);
+    const t = turn(p);
+    ok(t.run);
+    expect(bodies(p, 2, 'zforge:resolve-left')[0]).toContain('was not put back');
+    expect(git(p, `show ${branchOf(2)}:person.txt`)).toBe('mine');
+    expect(sh(p.dir, `git --git-dir="${p.origin}" merge-base --is-ancestor ${tip} ${branchOf(2)} && echo kept`)).toBe('kept');
+    expect(resolveRuns(p)).toBe(0);
+  });
+
+  it.each([
+    ['--marker "$RESOLVE_AT"', `--marker ${'0'.repeat(39)}1`],
+    ['--tip "$RESOLVE_OLD"', `--tip ${'0'.repeat(39)}1`],
+  ])('a git failure while checking the solution (%s) posts the conflict comment', (from, to) => {
+    const p = conflicting(`line-check-fails-${from.slice(2, 5)}`);
+    const d = dispatched(p).at(-1)!;
+    const event = { EVENT_NAME: 'workflow_dispatch', GITHUB_EVENT_NAME: 'workflow_dispatch', DISPATCH_CHANGE: d.change, INPUT_TURN: d.turn };
+    const run = p.job('run', event, {}, (r) => {
+      expect(r).toContain(from);
+      return r.replace(from, () => to);
+    });
+    ok(run);
+    const comment = bodies(p, 2, 'zforge:resolve-help');
+    expect(comment, run.out).toHaveLength(1);
+    expect(comment[0]).toContain('could not be checked');
+    expect(onMain(p, 'src/page.js') && git(p, 'show main:src/page.js')).toBe('// one');
+    expect(ok(p.job('line', event)).out).toContain('issue-2: gave up its turn');
+  });
+
   it('a builder that fails without a push leaves the branch as it was, and the spend is recorded', () => {
     const p = conflicting('line-resolve-fails');
     const code = git(p, `rev-parse ${branchOf(2)}:src/page.js`);
@@ -310,4 +362,112 @@ describe('the merge line in the workflow', { timeout: 900_000 }, () => {
     expect(t.line).toContain('issue-2: merged');
     expect(git(p, 'show main:src/page.js').split('\n')).toEqual(['// two', '// one']);
   });
+
+  it('a person pushes right before the description is updated and asks again: the pushed file does not reach main', () => {
+    const p = pipeline('line-late-push');
+    finish(p, 1, 'one.js');
+    const hook = join(p.dir, 'push.sh');
+    writeFileSync(hook, `cd "${p.dir}" && git clone -q -b ${branchOf(1)} "${p.origin}" late && cd late && git config user.email h@h && git config user.name human && echo x > person.txt && git add person.txt && git commit -qm person && PUSHER=alice git push -q origin HEAD\n`);
+    const anchor = '[ -z "$PR" ] || { pr_text && gh pr edit';
+    const main0 = main(p);
+    const first = command(p, 1, '/zforge merge', {
+      mutate: (run) => {
+        expect(run).toContain(anchor);
+        return run.replace(anchor, () => `bash "${hook}"\n${anchor}`);
+      },
+      between: () => void say(p, 1, '/zforge merge'),
+    });
+    ok(first.run);
+    expect(tipOfBranch(p, 1)).not.toBe('');
+    expect(git(p, `ls-tree --name-only ${branchOf(1)} -- person.txt`)).toBe('person.txt');
+    expect(main(p)).toBe(main0);
+    expect(onMain(p, 'person.txt')).toBe(false);
+    expect(first.line).toContain('issue-1: main or the branch moved');
+  });
+
+  it('a turn dispatched for a closed pull request ends and opens no new one (AI reviewer off)', () => {
+    const p = pipeline('line-closed');
+    finish(p, 1, 'one.js');
+    finish(p, 2, 'two.js');
+    ok(command(p, 1, '/zforge merge').run);
+    command(p, 2, '/zforge merge');
+    expect(dispatched(p).map((d) => d.change)).toEqual(['issue-2']);
+    write(p, 2, (s) => { s.merged = true; });
+    const before = { agents: agentRuns(p), tip: tipOfBranch(p, 2) };
+    const t = turn(p);
+    ok(t.run);
+    expect(t.run.out).toContain('has no open pull request; the dispatched run stops');
+    expect(readFileSync(p.log, 'utf8').split('\n').filter((l) => l.startsWith('gh pr create'))).toHaveLength(2);
+    expect(agentRuns(p)).toBe(before.agents);
+    expect(tipOfBranch(p, 2)).toBe(before.tip);
+  });
+
+  it('a merge command on a local change with a missing stamp pushes nothing and answers not finished', () => {
+    const p = pipeline('line-stamp');
+    finish(p, 1, 'one.js');
+    write(p, 1, (s) => { s.issueLabels = ['zforge:local']; });
+    const labeled = { EVENT_NAME: 'pull_request', PR_NUMBER: String(prOf(1)), PR_HEAD_REF: branchOf(1) };
+    ok(p.job('run', labeled));
+    approve(p, 1, 'spec');
+    approve(p, 1, 'plan');
+    expect(ok(p.job('run', labeled)).out).toContain('stage done');
+    // The member changes the plan and pushes: CI has not stamped it.
+    p.human('echo "one more step" >> zforge-evidence/issue-1/plan.md');
+    const tip = tipOfBranch(p, 1);
+    const main0 = main(p);
+    const asked = command(p, 1, '/zforge merge');
+    ok(asked.run);
+    expect(tipOfBranch(p, 1)).toBe(tip);
+    expect(bodies(p, 1, 'zforge:line-not-finished'), asked.run.out).toHaveLength(1);
+    expect(main(p)).toBe(main0);
+  });
+
+
+  it('an AI review that runs out of time in a turn is restarted with the same turn, which the line does not end', () => {
+    const p = pipeline('line-restart', { aiReview: true });
+    finish(p, 1, 'one.js');
+    finish(p, 2, 'two.js');
+    ok(command(p, 1, '/zforge merge').run);
+    command(p, 2, '/zforge merge');
+    const d = dispatched(p).at(-1)!;
+    const event = { EVENT_NAME: 'workflow_dispatch', GITHUB_EVENT_NAME: 'workflow_dispatch', DISPATCH_CHANGE: d.change, INPUT_TURN: d.turn };
+    const handed = ok(p.job('run', event, {}, (run) => run.replace('AI_TIME_BUDGET=1800', 'AI_TIME_BUDGET=0')));
+    expect(p.runOut['ai_stage'], handed.out).toBe('ai-review');
+    expect(p.runOut['line']).toBe('turn');
+    ok(p.job('restart', event));
+    expect(p.restarted).toBe('yes');
+    expect(dispatched(p).at(-1)).toEqual(d);
+    expect(dispatched(p)).toHaveLength(2);
+    ok(p.job('line', event));
+    expect((lineState(p).turn as Obj).token).toBe(d.turn);
+    const next = turn(p);
+    ok(next.run);
+    expect(next.line).toContain('issue-2: merged');
+    expect(onMain(p, 'src/two.js')).toBe(true);
+  });
+
+
+  it('a turn whose client checks never start is held, and the next change starts', () => {
+    const p = pipeline('line-ci', { ci: { requiredChecks: ['build'] } });
+    const green = { tip: [{ kind: 'run', name: 'build', status: 'completed', conclusion: 'success', at: '2026-12-20T10:00:00Z' }] };
+    write(p, 1, (s) => { s.checks = green; });
+    finish(p, 1, 'one.js');
+    finish(p, 2, 'two.js');
+    finish(p, 3, 'three.js');
+    ok(command(p, 1, '/zforge merge').run);
+    command(p, 2, '/zforge merge');
+    command(p, 3, '/zforge merge');
+    expect(dispatched(p).map((d) => d.change)).toEqual(['issue-2']);
+    // The bot's push of the turn starts no checks. Short polls: the wait ends after two seconds.
+    write(p, 2, (s) => { s.checks = {}; });
+    const d = dispatched(p).at(-1)!;
+    const event = { EVENT_NAME: 'workflow_dispatch', GITHUB_EVENT_NAME: 'workflow_dispatch', DISPATCH_CHANGE: d.change, INPUT_TURN: d.turn };
+    const run = ok(p.job('run', event, {}, (r) => r.replace('CI_POLL=45', 'CI_POLL=1').replace('ci_wait_checks "$CI_LEFT" "$CI_GRACE"', 'ci_wait_checks 2 2')));
+    expect(run.out).toContain('stage await-ci');
+    const line = ok(p.job('line', event)).out;
+    expect(line).toContain('issue-2: gave up its turn');
+    expect(line).toContain('issue-3: it is its turn');
+    expect(onMain(p, 'src/two.js')).toBe(false);
+  });
+
 });

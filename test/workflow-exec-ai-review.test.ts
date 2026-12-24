@@ -46,6 +46,16 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
       expect(readFileSync(s.env['GITHUB_OUTPUT']!, 'utf8')).not.toContain('ai_stage=ai');
     });
 
+    it('(AI1b) in a turn of the merge line the reviewer hears which changes were merged in; without the turn it does not', () => {
+      const prompt = 'printf "%s\\n" "$2" >> "$LOG.prompt"; ' + REVIEWER;
+      const note = 'merged in since this change was last verified: issue-9.';
+      for (const [name, env, seen] of [['ai-turn', { ZFORGE_TURN: 'a'.repeat(32), LINE_WANTED: 'turn 7' }, true], ['ai-no-turn', { LINE_WANTED: 'turn 7' }, false]] as const) {
+        const s = scenario(name, 'fake', prompt, { STUB_PR: '42', STAGES: 'ai-review,await-decision', MERGED_NOTE: note, ...env }, { preBranch: true, wf: wfAi });
+        expect(s.run('run'), s.out()).toBe(0);
+        expect(readFileSync(`${s.log}.prompt`, 'utf8').includes(note), name).toBe(seen);
+      }
+    });
+
     it('(AI2) a reviewer that changes a file outside zforge-work/ is undone and recorded as one high finding instead', () => {
       const s = scenario('ai-tamper', 'fake', 'echo evil >> legit.txt; ' + REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,await-decision' }, { preBranch: true, wf: wfAi });
       expect(s.run('run')).toBe(0);

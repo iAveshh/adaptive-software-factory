@@ -105,6 +105,8 @@ const jiraEnv = (config: ZforgeConfig): Record<string, string> => ({
 });
 /** The workflow has a workflow_dispatch trigger: the AI reviewer's restart job, jira.tickets, or a turn of the merge line. */
 const hasDispatch = (config: ZforgeConfig): boolean => config.aiReview.enabled || jiraTicketsKey(config) !== undefined || config.mergeLine.enabled;
+/** What the run loop needs to know of that trigger: null when there is none. */
+const dispatchRender = (config: ZforgeConfig): { jiraStart: boolean } | null => (hasDispatch(config) ? { jiraStart: jiraTicketsKey(config) !== undefined } : null);
 
 function aiRender(config: ZforgeConfig): AiReviewRender | null {
   const r = config.aiReview;
@@ -313,7 +315,7 @@ function credentialEnv(auth: CiAuth): string | null {
  * resolve) in local mode. For such a change GitHub gives it an EMPTY credential (the expression below), so no model
  * credential reaches the runner; the script refuses to go on if one arrives anyway, and never starts the agent then.
  */
-function harnessStep(config: ZforgeConfig, adapter: HarnessAdapter, auth: CiAuth, script: (cmd: string, head: string, credential: string | null, projectCommands: string[], mode: LoopMode, format: boolean, ai: AiReviewRender | null, envNames: string[], ci: boolean, net: boolean, jiraId: boolean, line: boolean) => string, extraIf = '', runJob = false): Step {
+function harnessStep(config: ZforgeConfig, adapter: HarnessAdapter, auth: CiAuth, script: (cmd: string, head: string, credential: string | null, projectCommands: string[], mode: LoopMode, format: boolean, ai: AiReviewRender | null, envNames: string[], ci: boolean, net: boolean, jiraId: boolean, line: boolean, dispatch: { jiraStart: boolean } | null) => string, extraIf = '', runJob = false): Step {
   // Throws for adapters without a headless implementation; the error propagates to the caller.
   const prefixes = stackCommandPrefixes(config);
   const entry = config.agents[0]!;
@@ -344,7 +346,7 @@ function harnessStep(config: ZforgeConfig, adapter: HarnessAdapter, auth: CiAuth
     // The only places the agent credential appears: this step, in the run and deploy jobs, under the env name the
     // adapter's ciAuth gives it.
     env: withEnvVars({ ...fixed, ...authEnv, ...h.env, ...tools }),
-    run: script(harnessCommand(h), cred === null ? '' : agentSecretCheck(cred, auth.secretName!, runJob), cred, prefixes, runJob ? 'either' : 'agent', runJob && config.stack.formatCommand !== undefined, aiRender(config), envVarNames(), config.ci.enabled, netOn(config), runJob && config.jira?.projectKey !== undefined, runJob && config.mergeLine.enabled),
+    run: script(harnessCommand(h), cred === null ? '' : agentSecretCheck(cred, auth.secretName!, runJob), cred, prefixes, runJob ? 'either' : 'agent', runJob && config.stack.formatCommand !== undefined, aiRender(config), envVarNames(), config.ci.enabled, netOn(config), runJob && config.jira?.projectKey !== undefined, runJob && config.mergeLine.enabled, runJob ? dispatchRender(config) : null),
   };
 }
 
@@ -375,7 +377,7 @@ function noAgentHarnessStep(config: ZforgeConfig): Step {
   return {
     id: 'harness', name: 'Run the zforge harness (no CI agent)', if: SKIP_GUARD,
     env: withEnvVars({ ...harnessFixedEnv(config, null), ...(config.aiReview.enabled ? { ZFORGE_ANSWER_RUN: ANSWER_RUN, ZFORGE_DISMISS_RUN: DISMISS_RUN } : {}), ...(config.mergeLine.enabled ? { ZFORGE_TURN: TURN_INPUT } : {}) }),
-    run: runHarnessScript('false', '', null, prefixes, 'local', config.stack.formatCommand !== undefined, aiRender(config), envVarNames(), config.ci.enabled, netOn(config), false, config.mergeLine.enabled),
+    run: runHarnessScript('false', '', null, prefixes, 'local', config.stack.formatCommand !== undefined, aiRender(config), envVarNames(), config.ci.enabled, netOn(config), false, config.mergeLine.enabled, dispatchRender(config)),
   };
 }
 

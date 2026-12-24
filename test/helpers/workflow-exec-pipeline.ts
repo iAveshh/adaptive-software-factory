@@ -225,7 +225,10 @@ const MAIN = process.env.GHSTATE;
 const laneFile = (n) => (n === 1 ? MAIN : MAIN + '.issue-' + n);
 const named = /zforge(?:\\/|%2F)issue-(\\d+)/.exec(k) || /(?:issues|pulls)\\/(\\d+)\\b/.exec(k) || /^(?:pr|issue) \\w+ (\\d+)\\b/.exec(k);
 const num = named ? Number(named[1]) : 1;
-const lane = num === 5 ? 1 : num > 10 ? num - 10 : num;
+// A check or status read names only a commit: the change whose branch points at it.
+const at = !named && /commits\\/([0-9a-f]{40})\\//.exec(k);
+const points = at ? /zforge\\/issue-(\\d+)/.exec(cp.spawnSync('git', ['--git-dir=' + process.env.ORIGIN_PATH, 'for-each-ref', '--points-at', at[1], '--format=%(refname)', 'refs/heads/zforge'], { encoding: 'utf8', env: Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_'))) }).stdout) : null;
+const lane = points ? Number(points[1]) : num === 5 ? 1 : num > 10 ? num - 10 : num;
 const N = fs.existsSync(laneFile(lane)) ? lane : 1;
 const STATE = laneFile(N);
 const BRANCH = 'zforge/issue-' + N;
@@ -367,6 +370,10 @@ if (a[0] === 'api' && /^repos\\/o\\/r\\/commits\\/[0-9a-f]{40}\\/status/.test(a[
 if (a[0] === 'api' && /^repos\\/o\\/r\\/check-runs\\/\\d+\\/annotations/.test(a[1])) out((S.annotations || {})[a[1].split('/')[4]] || []);
 if (a[0] === 'api' && /^repos\\/o\\/r\\/rules\\/branches\\//.test(a[1])) { if (S.required === null) process.exit(1); out([[{ type: 'required_status_checks', parameters: { required_status_checks: (S.required || []).map((context) => ({ context })) } }]]); }
 if (a[0] === 'api' && /^repos\\/o\\/r\\/branches\\/[^/]+$/.test(a[1])) out({ protected: false });
+// What the AI review's post reads and writes: no review comments, no threads, and every post is accepted.
+if (a[0] === 'api' && /^repos\\/o\\/r\\/pulls\\/\\d+\\/comments$/.test(a[1])) out([[]]);
+if (a[0] === 'api' && a[1] === 'graphql' && k.includes('reviewThreads')) out([{ data: { repository: { pullRequest: { reviewThreads: { nodes: [], pageInfo: { hasNextPage: false } } } } } }]);
+if (a[0] === 'api' && a[1] === '-X' && a[2] === 'POST' && /\\/(reviews|comments)$/.test(a[3])) out({ id: 1 });
 fs.appendFileSync(process.env.LOG + '.refused-gh', k + '\\n');
 process.stderr.write('stub gh: unexpected ' + k + '\\n'); process.exit(9);
 `;
@@ -398,6 +405,10 @@ fi
 if [ "$ZFORGE_STAGE" = "\${AGENT_ERROR_AT:-none}" ]; then cat "$ERROR_FIXTURE"; exit 1; fi
 if [ "$ZFORGE_STAGE" = "\${AGENT_IDLE_AT:-none}" ]; then cat "$FIXTURE"; exit 0; fi
 case "$ZFORGE_STAGE" in
+  ai-review)
+    mkdir -p zforge-work/review
+    echo '{"findings":[],"criteria":[{"criterion":1,"verdict":"met","evidence":"test.js"},{"criterion":2,"verdict":"met","evidence":"test.js"}]}' > zforge-work/review/findings.json
+    ;;
   draft-spec)
     git status | head -1 | grep -q "zforge/$ID"
     printf '${PIPE_SPEC}' > "$T"
@@ -470,6 +481,13 @@ case "$ZFORGE_STAGE" in
   resolve)
     # The builder in a turn with text conflicts. Keeps what it was given; solves by keeping both sides' lines.
     cp zforge-work/conflicts.md "$LOG.conflicts"
+    # AGENT_PERSON=before|after: a person pushes person.txt before or after the builder's push.
+    person() {
+      R="$(mktemp -d)/person"
+      git clone -q -b "zforge/$ID" "$(dirname "$LOG")/origin.git" "$R"
+      (cd "$R" && git config user.email h@h && git config user.name human && echo mine > person.txt && git add person.txt && git commit -qm person && PUSHER=alice git push -q origin HEAD)
+    }
+    if [ "\${AGENT_PERSON:-}" = before ]; then person; fi
     case "\${AGENT_RESOLVE:-both}" in
       markers) git commit -q --allow-empty -m "fix: left as it is" ;;
       nothing) ;;
@@ -479,7 +497,9 @@ case "$ZFORGE_STAGE" in
         git commit -qam "fix: keep both sides"
         ;;
     esac
-    if [ "\${AGENT_RESOLVE:-}" != nothing ]; then git push -q origin HEAD; fi
+    # A refused push does not end a real agent's run.
+    if [ "\${AGENT_RESOLVE:-}" != nothing ]; then git push -q origin HEAD || true; fi
+    if [ "\${AGENT_PERSON:-}" = after ]; then person; fi
     ;;
   ai-fix)
     # A CI fix round (or a person's fix): keeps a copy of what it was given, and changes the code when asked to.
@@ -546,7 +566,7 @@ interface Pipe {
   /** The rendered workflow the jobs run. */
   wf: Obj;
   /** secrets: per step that ran, the secret-holding env entries as GitHub would resolve them for it. */
-  job: (kind: 'run' | 'deploy' | 'line', event: Obj, extra?: NodeJS.ProcessEnv, mutate?: (run: string) => string) => { rc: number; out: string; ws: string; stage: string; secrets: Record<string, Record<string, string>> };
+  job: (kind: 'run' | 'deploy' | 'line' | 'restart', event: Obj, extra?: NodeJS.ProcessEnv, mutate?: (run: string) => string) => { rc: number; out: string; ws: string; stage: string; secrets: Record<string, Record<string, string>> };
   gh: () => Obj; setGh: (f: (s: Obj) => void) => void;
   approve: (gate: 'spec' | 'plan' | 'deploy', login?: string) => void;
   remoteFile: (path: string) => string;
@@ -554,6 +574,8 @@ interface Pipe {
   runOut: Record<string, string>;
   /** `needs.run.result` of the last run job. */
   runResult: string;
+  /** `needs.restart.outputs.restarted` of the last restart job ('' before one). */
+  restarted: string;
   gateChange: string;
   tip: () => string;
   /** CODE SIG of a commit on origin: sha256 of its ls-tree -r -z records outside zforge-evidence/. */
@@ -619,7 +641,7 @@ fs.writeFileSync(path.join(top, 'SHADOW_RAN'), '1');
  */
 const RECORD_RE = `^100644 blob [0-9a-f]+$(printf '\\t')zforge-evidence/issue-1/(meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md|ticket\\.md|baseline\\.json)$`;
 
-function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; failTests?: boolean; priorEvidence?: boolean; hostileInstall?: boolean; installProbe?: boolean; shadow?: boolean; nodeCopy?: boolean; deployApproval?: 'label'; redactProbe?: boolean; redBase?: boolean; seedDir?: string; yaml?: string; agentBin?: string; isolateEnv?: string[]; environments?: string; ci?: { requiredChecks?: string[]; waitMinutes?: number } } = {}): Pipe {
+function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; failTests?: boolean; priorEvidence?: boolean; hostileInstall?: boolean; installProbe?: boolean; shadow?: boolean; nodeCopy?: boolean; deployApproval?: 'label'; redactProbe?: boolean; redBase?: boolean; seedDir?: string; yaml?: string; agentBin?: string; isolateEnv?: string[]; environments?: string; ci?: { requiredChecks?: string[]; waitMinutes?: number }; aiReview?: boolean } = {}): Pipe {
   const dir = mkdtempSync(join(root, `${name}-`));
   const origin = join(dir, 'origin.git');
   const seed = join(dir, 'seed');
@@ -650,7 +672,8 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
     mkdirSync(join(seed, '.claude/agents'), { recursive: true });
     for (const a of core.agents) writeFileSync(join(seed, '.claude/agents', `${a.name}.md`), a.content);
   }
-  const baseYaml = opts.yaml ?? (opts.seedDir && existsSync(join(opts.seedDir, 'zforge.yaml')) ? readFileSync(join(opts.seedDir, 'zforge.yaml'), 'utf8') : zforgeYaml(opts.deployApproval));
+  const baseYaml0 = opts.yaml ?? (opts.seedDir && existsSync(join(opts.seedDir, 'zforge.yaml')) ? readFileSync(join(opts.seedDir, 'zforge.yaml'), 'utf8') : zforgeYaml(opts.deployApproval));
+  const baseYaml = opts.aiReview === true ? baseYaml0.replace('aiReview:\n  enabled: false', 'aiReview:\n  enabled: true') : baseYaml0;
   const yaml = opts.noAgent ? baseYaml.replace('harness: claude-code', 'agents: []\nlocalHarnesses: [claude-code]') : baseYaml;
   const yaml2 = opts.format ? yaml.replace('testCommand: npm test\n', 'testCommand: npm test\n  formatCommand: node fmt.js\n') : yaml;
   if (opts.format) writeFileSync(join(seed, 'fmt.js'), FMT_JS);
@@ -727,6 +750,7 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
     remoteFile: (path) => sh(dir, `git --git-dir="${origin}" show refs/heads/zforge/issue-1:${path}`),
     runOut: {},
     runResult: 'success',
+    restarted: '',
     gateChange: '',
     tip: () => sh(dir, `git --git-dir="${origin}" rev-parse refs/heads/zforge/issue-1`),
     codeSig: (c) => sh(dir, `git --git-dir="${origin}" ls-tree -r -z ${c} | { grep -z -v -E "${RECORD_RE}" || true; } | sha256sum | cut -c1-64`),
@@ -792,7 +816,9 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
       // The run job's declared outputs (jobs.run.outputs), resolved like the runner does after the job.
       let failed = false;
       const jobOutputs = (): void => {
+        if (kind === 'restart') p.restarted = outputs['restart']?.['restarted'] ?? '';
         if (kind !== 'run') return;
+        p.restarted = '';
         p.runResult = failed ? 'failure' : 'success';
         p.runOut = {};
         for (const [k, v] of Object.entries((wf['jobs']['run']['outputs'] ?? {}) as Record<string, string>)) {
@@ -814,6 +840,7 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
           if (v === '${{ github.event.inputs.turn }}') cur[k] = event['INPUT_TURN'] ?? '';
           if (v === '${{ needs.gate.outputs.change || github.event.inputs.change }}') cur[k] = p.gateChange || (event['DISPATCH_CHANGE'] ?? '');
           if (v === '${{ needs.run.result }}') cur[k] = p.runResult;
+          if (v === '${{ needs.restart.outputs.restarted }}') cur[k] = p.restarted;
           const n = /^\$\{\{ needs\.run\.outputs\.([\w-]+) \}\}$/.exec(String(v));
           if (n) cur[k] = p.runOut[n[1]!] ?? '';
         }

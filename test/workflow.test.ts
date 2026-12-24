@@ -1335,7 +1335,8 @@ describe('a change labelled zforge:local with a CI agent configured', () => {
     expect(run).toContain('[ "${ZFORGE_LOCAL:-0}" = 1 ] || [ -n "${ANTHROPIC_API_KEY:-}" ]');
     expect(run).toContain('if [ -n "$LOCAL_MODE" ] && [ -n "${ANTHROPIC_API_KEY:-}" ]; then');
     expect(run).toContain('local_records');
-    expect(spawnSync('bash', ['-n', '-c', run]).status).toBe(0);
+    // From stdin, not -c: with the prelude in the step, the script is over the kernel's limit for one argument.
+    expect(spawnSync('bash', ['-n'], { input: run }).status).toBe(0);
   });
   it('the deploy agent step never runs for it, keeps its plain credential, and predeploy fails instead', () => {
     const dh = (doc['jobs']['deploy'].steps as Obj[]).find((s) => s['id'] === 'harness')!;
@@ -1500,11 +1501,13 @@ describe('AI review in the workflow', () => {
     // Without the merge line (2026-12-24): its renders are the ones from before it, byte for byte; with it, see 'the merge line in the workflow'.
     // Re-pinned for the builder that solves conflicts (merge line Task 4): guard_after in the shared prelude learned RESOLVING; with the
     // prelude's sha256 masked, the renders without the line are byte for byte those of the commit before (checked by diff).
+    // Re-pinned for the second review of the merge line: evidence_times in the shared prelude keeps TIP_SHA; masked renders
+    // unchanged (checked the same way). The three off renders below moved for the same reason.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' }, mergeLine: { enabled: false } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '2b2867a3b53070be478b3b6d356999551ba36a28c37c933f55db905cc4525896'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'd551934248793930d54235bec3b1323b98a2d0a9e293e4143dc7064880500ade'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '2f33216852c4303bdf49db25f18bb08d226c383750018e692c74956ac87ca5ed'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'b0edd31d94e578bdec48b4f4548f7c2cd7950a715ab20510525ef1e0e84fd87d'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '3e86d0971b74af9d1b78d4521894c0469d04eea8a007b455a5f39914d9f573d9'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '0eb5b04d852ce67d0232d19012995b1eb21a62ccfa003cff989726a8f842c4dc'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1626,9 +1629,9 @@ describe('AI review in the workflow', () => {
     // byte for byte those of the commit before.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' }, mergeLine: { enabled: false } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '597d34f4539b39b485e381e5b5f70f22c71aac1e8498ea7b098d15ca840b4914'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '5c81eb9a64048740a705e9187aa4d956ddb9824c8ff82dcd3b005fa18fd94077'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'c35312fe4c649952dc1718c2588e37ef3d5143aa78792728298641716defe487'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '4d1cc248092b75a9be8645cb1334f39effc6def7cfacb7404c77197d0d7100cc'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '6abcf5b404f946ec529f3a430d6288546be9137fcf70d931ffdd43640fbacd4b'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '7b99b826961d3c60324071db503e642c5936940c6073ba63aeb3afc3b4445061'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -3086,6 +3089,12 @@ describe('the merge line in the workflow', () => {
     expect(stepOf(onAi, 'restart', 'restart')['run']).toContain('--turn="${ZFORGE_TURN:-}" --output "$GITHUB_OUTPUT"');
     // A turn is no restart of an AI review.
     expect(stepOf(onAi, 'run', 'harness')['run']).toContain('[ -z "${ZFORGE_TURN:-}" ]; then');
+  });
+
+  // The pins above turn the line off; this one is the default render, line on. Moved only after reading the diff.
+  it('on: the default render is pinned', () => {
+    const text = renderWorkflow(zforgeConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } }), adapter);
+    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('3f1c21473ac50ca581ffc416a17e97ac8cdf1e2c06756cf60a6a2895690dc553');
   });
 
   it('on: every script parses, and the widest render stays under 460,000 bytes', () => {
