@@ -558,7 +558,7 @@ _No longer applies: OpenCode support removed (2026-12-16); the open steps below 
 
 ## Team trial: missed questions and the second deploy request (2026-12-24)
 
-T8 and T9 of `acceptance/team-trial.md` are repaired on a branch (plan `2026-12-24-missed-questions-and-second-deploy.md`) and not yet seen on real GitHub.
+T8 and T9 of `acceptance/team-trial.md` are repaired on a branch (plan `2026-12-24-missed-questions-and-second-deploy.md`) and were seen working on real GitHub on 2026-12-24 (runs in the same file).
 
 ## Not in this plan
 
