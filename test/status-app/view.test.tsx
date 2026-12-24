@@ -978,6 +978,8 @@ describe('the board: counts, tabs and theme', () => {
     expect(q('.kpi').filter((e) => e.tagName === 'BUTTON').map((e) => e.dataset['tile'])).toEqual(['spend']);
     await click('[data-tile="spend"]');
     expect(q('[data-tab="spend"]')[0]?.getAttribute('aria-selected')).toBe('true');
+    // The same changes as the figure clicked: merged, 14 days.
+    expect(q('[data-scope][aria-pressed="true"], [data-days][aria-pressed="true"]').map((e) => e.dataset['scope'] ?? e.dataset['days'])).toEqual(['merged', '14']);
   });
 
   it('asks for the merged changes while the board is without them, and at once when the Spend tab opens', async () => {

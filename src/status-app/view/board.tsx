@@ -441,8 +441,9 @@ export function Board(p: BoardProps) {
     setTab(t);
     if (t === 'spend' && p.merged === null) p.onNeedMerged();
   };
-  /** From further down the overview: the Spend tab starts at the tabs. */
+  /** From the overview's 14-day figures: the Spend tab opens on the same merged changes, so its total is the one clicked. */
   const toSpend = () => {
+    setSpendView({ scope: 'merged', days: 14, agent: null, open: null });
     openTab('spend');
     nav.current?.scrollIntoView?.({ block: 'nearest' });
   };
