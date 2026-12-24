@@ -116,7 +116,7 @@ The docs rewrite is merged (PR 57). It carries out the docs reminder (added 2026
 
 ### Still to build or fix
 
-- zforge's own name and logo on GitHub, in place of `github-actions[bot]`: designed (`superpowers/specs/2026-12-24-github-identity-design.md`), waits for the owner's approval, built after the merge order (T3).
+- zforge's own name and logo on GitHub, in place of `github-actions[bot]`: designed (`superpowers/specs/2026-12-24-github-identity-design.md`), approved; the workflow part is built after the merge order (T3).
 - The open points T1 to T13 of the team trial (`acceptance/team-trial.md`). T1 (a clear message at the usage limit) is built and waits for its merge and the next release; T3 (a merge order) is next.
 - A local run posts no "spec ready" notice on a Jira ticket.
 - `zforge setup`: repair what a new user stumbles over (`acceptance/zenith-forge.md`, "What a new user stumbles over").

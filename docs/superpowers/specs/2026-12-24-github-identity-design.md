@@ -1,6 +1,6 @@
 # zforge's own name and logo on GitHub: design
 
-Status: waiting for the owner's approval. The owner asked for it on 2026-12-24 ("yes lets rename github actions to zforge with a logo") and chose the logo (the anvil, `docs/images/zforge-logo.svg`) the same day. Two independent reviews (Opus) found 12 and 6 points; this version answers them. Nothing is built.
+Status: approved by the owner on 2026-12-24. The owner asked for it on 2026-12-24 ("yes lets rename github actions to zforge with a logo") and chose the logo (the anvil, `docs/images/zforge-logo.svg`) the same day. Two independent reviews (Opus) found 12 and 6 points; this version answers them. Nothing is built.
 
 ## Why
 
@@ -50,7 +50,7 @@ A person runs `zforge identity` in the project, signed in with `gh`:
 3. It opens the App's install page (the person chooses the repositories) and its settings page for the logo, with the path of the PNG.
 4. It writes `github.app` to `zforge.yaml` and opens a pull request with the new workflow, as `zforge settings` does.
 
-For a second repository of the same account, GitHub does not show the key again. `zforge identity --key-file <pem>` takes a new key made on the App's page; an organisation can instead store the secret once for all its repositories (`--org`).
+For a second repository of the same account, GitHub does not show the key again. `zforge identity --key-file <pem>` takes a new key made on the App's page. An organisation can store the secret once for its repositories by hand; the command does not, because GitHub's own command would replace the list of repositories that may read it.
 
 ```yaml
 github:
