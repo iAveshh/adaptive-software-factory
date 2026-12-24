@@ -102,3 +102,21 @@
 **Files:** Modify `docs/status-app.md` ("What it shows", "Tools and the live board", limits), `CHANGELOG.md` (Unreleased), `acceptance/status-app.md` (new rows, results empty), `docs/handoff.md` and the master plan where they list the status app.
 
 - [ ] Write only what the code does. Say that the app is rebuilt from a clone (`npm run bundle`) to get it. Commit.
+
+### Task 7: The overview combines the original board with spend
+
+Replaces what Tasks 4 and 5 built for the Changes and Trends tabs. The spec's section "The board" was rewritten after the owner's feedback and decides.
+
+**Files:** Modify `src/status-app/view/{board,screens,spend,controls,main}.tsx|ts`, `theme.css`, `docs/status-app.md`, `CHANGELOG.md`, `acceptance/status-app.md`; tests `view.test.tsx`, `motion.test.tsx`, `controls.test.ts`, `theme.test.ts`.
+
+**Interfaces:**
+- `[data-tab="overview|spend"]`; `StateFilter = 'waiting' | 'decision' | 'working' | 'review' | 'failed'`, one per tone `y o b p r`; `[data-count]` uses these names and no longer has `spend`.
+- `[data-tile="spend"]` is a button that opens the Spend tab. The other tiles are not buttons.
+- The lane: `[data-lane] [data-col]` with a head button `[data-stage]` (`aria-pressed`), and chips `[data-tok]` as buttons. `[data-control="stage"]` goes.
+- `[data-decision]` holds the wait (`Age` or `clock` of `current.since`); `[data-action="all-decisions"]` with more than three.
+- `[data-flight-total]`: the open changes' spend by `sumSpends`, `cell` and `dollars`.
+- `[data-agents-14]`: `AgentBars` of `health.spend`, with `[data-action="spend"]`.
+- `[data-recent] [data-pr]` has title and time, and dollars from `merged` when known.
+
+- [ ] Bring back the lane tests of `git show 1f9bc54:test/status-app/view.test.tsx` with the new hooks. New tests: every section of the overview is on the first screen in the spec's order; each count and stage filter; a chip click opens a row that a filter hid; several decisions, each with its question and wait; four decisions show three and a button; the spend tile opens the tab; a poll keeps filters and the open row; without the AI reviewer no decision and review counts, five lane columns; a missing health shows the lane and rows with one loading line.
+- [ ] See them fail, implement, see them pass, check with screenshots, commit.

@@ -18,21 +18,32 @@ Not goals: acting on GitHub from the card (the app stays read-only; asked of the
 
 ## Approaches
 
-1. **One board with three tabs (taken).** Counts on top that are also filters; tabs Changes, Spend and Trends. Each tab fits a chat pane, and what exists today keeps a place.
+1. **One overview and a Spend tab (taken).** The original board with spend added where it belongs, and a tab for the questions that only spend raises. A first draft had three tabs (Changes, Spend, Trends); it hid the figures and the lane, and the owner turned it down.
 2. A pull request by agent grid. The most compact answer to the question, but ten possible agents do not fit a chat pane or a phone.
 3. Only a dollar column and a longer page. Smallest change, but the board is already long and it adds no control.
 
 ## The board
 
-**Header:** repository; a theme switch ("Light" or "Dark", names what a click gives). The card follows the host's theme until the person switches; the choice is kept in `localStorage` when that works and wins over the host from then on.
+Changed after the owner saw the draft: "this is only spends, the original card also had decisions call out etc.. i want a combination of both". So the first screen holds everything the original board had, with spend beside it. Two tabs: **Overview** and **Spend**.
 
-**Counts**, four buttons: waiting on people (tones `y` and `o`), agents working (`b` and `p`), failed (`r`), spend. The first three open Changes filtered to that state; a second click clears the filter. Spend opens the Spend tab. Its figure is the open changes plus those merged in the last 14 days, whatever period the tab is set to.
+**Header:** repository; "last 14 days"; a theme switch ("Light" or "Dark", names what a click gives). The card follows the host's theme until the person switches; the choice is kept in `localStorage` when that works and wins over the host from then on.
 
-**Changes** (first tab): search in title, number and id; person (the owners of the open changes); stage; sort: needs people first (today's order), highest spend, longest in this state, newest. When a filter leaves nothing it says so and offers "Clear filters". A row has the title, owner, state and timer, review badges, stage bar, dollars and tokens. An open row has the stage timeline, tests and review verdict, spend by agent, the buttons Open PR, Diff, Evidence (and the Jira ticket), and the AI review panel. The decision strip stays above the list. The stage lane goes: the stage bars and the stage filter say the same.
+**Overview**, top to bottom:
+
+1. *Counts*, buttons that filter the list below; a second click clears: waiting on people (tone `y`), waiting on a decision (`o`), agents working (`b`), in AI review (`p`), failed (`r`). The decision and AI review counts only with the AI reviewer on. The same groups as the original header.
+2. *Decision needed*, one call-out per decision that waits: the pull request, the question itself, who is asked, how long it has waited, "answer with /decide" and Reply on GitHub. More than three: the rest behind "Show all".
+3. *The 14-day figures* with their lines and the change against the 14 days before: merged, ticket to merge, waiting on people, merged without a failed run, spend, AI review rounds. The spend figure opens the Spend tab.
+4. *Where everything is right now*, the stage lane: a column per stage with its count and each change as a chip in its state's colour. A column's head filters the list to that stage; a chip opens that change in the list and scrolls to it, clearing filters that hide it.
+5. *In flight*, with the number of changes and what they have used so far. Search, person and sort (needs people first, highest spend, longest in this state, newest). A row has the title, owner, state and live timer, review badges, stage bar, dollars and tokens. An open row has the stage timeline with the agent's latest line, tests and review verdict, spend by agent, the buttons, and the AI review comments panel. When a filter leaves nothing it says so and offers "Clear filters".
+6. *Spend by agent*, the changes merged in the last 14 days (as the spend figure above it): one bar per agent; "By pull request" opens the Spend tab.
+7. *Waits and extra runs*: the median wait at each approval, extra agent runs.
+8. *Recently merged*: number, title, ticket-to-merge time, and dollars once the merged changes have arrived.
+
+Toasts, sliding rows and the live timers stay as they were.
 
 **Spend:** All, Open or Merged; 7, 14 or 28 days (days since the merge; open changes always count under All and Open). The total, tokens, number of changes, average per change, and the billing words of `costText`. Then one bar per agent with runs, tokens and dollars; an agent is a button that limits the list below to its spend. Then the changes, highest first, each opening to its agents and an Open PR button. A change without a figure is listed last as "not reported".
 
-**Trends:** the figures with their 14-day lines, the waits, extra runs and recently merged, as today.
+Nothing the original board showed is left out.
 
 **Other screens:** a chip shows its dollars, and opens to the same detail as a row. The one-change screen keeps its card and its token table.
 
@@ -40,7 +51,7 @@ Not goals: acting on GitHub from the card (the app stays read-only; asked of the
 
 - Same rules as `2026-12-23-spend-counter-design.md`: unknown is never 0; a sum with a missing part has a `+`; licence use is never called a charge.
 - An average is shown over the changes that have a figure. With a missing part it says "about".
-- The Changes tab ends with one line: "Dollars are Claude Code's estimate at API prices. On a Claude licence they are not a bill."
+- The Overview ends with one line: "Dollars are Claude Code's estimate at API prices. On a Claude licence they are not a bill."
 - Merged changes reach the card only through `zforge_poll` (app-only), with an own version so that they are sent only when they changed. They stay out of the model-visible answers, which would grow with every merge. For the model, `zforge_overview`'s text lists the five merged changes with the highest spend.
 - Titles are untrusted text: rendered as text only. Links go through the existing allow-list.
 
