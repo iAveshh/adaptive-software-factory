@@ -802,6 +802,11 @@ function outputCheck(): string {
   return `${parse}if(o.length===0||o.some((x)=>${marker}))process.exit(1)`;
 }
 
+/** Exit 0 when the run's result says that the agent ran out of steps. Only the subtype is read: no text of the result is used. */
+function stepLimitCheck(): string {
+  return 'const t=require("fs").readFileSync(process.argv[1],"utf8");let o;try{o=[JSON.parse(t)]}catch{o=t.split("\\n").map((l)=>{try{return JSON.parse(l)}catch{return null}})}process.exit(o.some((x)=>x&&x.type==="result"&&x.subtype==="error_max_turns")?0:1)';
+}
+
 /**
  * Prints why a run was bad: the error fields of its events (or the unparsed output). The text comes from the agent and
  * its provider, so each line is prefixed and short, with workflow-command markers and control characters blanked.
@@ -2634,7 +2639,7 @@ limit_free() {
   LIMIT_FREED=1
 }
 ${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv, appNet, net)}${KEEP_UNPUSHED}run_harness() {
-  local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid pok attempt why built raced tell
+  local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid pok attempt why built raced tell again
   FIX_LOST=""
   # Set when this run stopped at a usage limit of the account: the comment to post, and whether its claim was taken back.
   LIMIT_TEXT=""
@@ -2843,7 +2848,13 @@ ${rv === null ? '' : `  if [ -n "$REVIEW_SUM" ] && [ "$( { sha256sum < "$EV/ai-r
   fi
   if [ "$bad" -ne 0 ]; then
     if [ -z "$LIMIT_TEXT" ]; then
-      comment "Zforge run failed at stage $stage (iteration $ITER). See $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+      why="."
+      if node -e '${stepLimitCheck()}' "$result" 2> /dev/null; then why=": the agent reached its limit of steps before it finished. As far as zforge knows, nothing is wrong with the change itself."; fi
+      # Only a comment on the pull request starts a run; a failed /zforge command has its own comment (cmd_failed).
+      if [ -n "\${CMD:-}" ] && [ -z "\${CI_FIX_RUN:-}" ]; then again=""
+      elif [ -z "\${PR:-}" ]; then again=" To try the stage again, remove the zforge label from this issue and add it again."
+      else again=" Comment /zforge to try the stage again."; fi
+      comment "Zforge run failed at stage $stage (iteration $ITER)$why$again See $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
     else
       if ! limit_free; then
         echo "::warning::the stop could not be left uncounted (the branch moved or the push was refused)"
