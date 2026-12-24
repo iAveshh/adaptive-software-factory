@@ -104,6 +104,7 @@ Most real tickets were run before the rename. What ran since then is in `accepta
 2. **API credit.** The API key account has no credit, so the rows that need the key are open (`acceptance/front-door.md`, `acceptance/assistant.md`).
 3. **Rows that change repository settings** (`zforge setup`, FS1 to FS5) run on the owner's computer.
 4. **Real cloud accounts:** put off. It needs a first cloud and a monthly spending limit.
+5. **Two real developer accounts and API credit** for the second round of the team trial (`acceptance/team-trial.md`, "Not covered").
 
 ### The name zenith-forge
 
@@ -115,6 +116,7 @@ The docs rewrite is merged (PR 57). It carries out the docs reminder (added 2026
 
 ### Still to build or fix
 
+- The open points T1 to T13 of the team trial (`acceptance/team-trial.md`). Start with T1 (a clear message at the usage limit) and T3 (a merge order).
 - A local run posts no "spec ready" notice on a Jira ticket.
 - A second user account for untrusted code would close the last gap of the trusted copy: a process that outlives its run could swap a file between the check and its use.
 - Known-bug set: fix four case faults, and decide how a pull request line that names a wrong test is rated (`acceptance/review-bench-results.md`, "Next").

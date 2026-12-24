@@ -14,6 +14,7 @@ The agents are Claude Code and Copilot. Cursor stays deferred. OpenCode support 
 |---|---|
 | Claude Code with an API key | tickets from issue to sandbox deploy and merge, including a high-risk change, a stale approval, the guard that stops before the agent and the rewind of a protected-file change (`acceptance/phase1-results.md`, `acceptance/ci-agent-trial.md`) |
 | Claude Code with a licence in CI | one ticket from start to merge, with the model changed by one line on the way (`acceptance/front-door.md`, FD2); another up to the deploy approval, with one CI fix round (`acceptance/cloud-local.md`, R6) |
+| Many tickets at once | 52 tickets on the licence, 49 merged; one account played three developers and an owner, so nothing about people with different rights (`acceptance/team-trial.md`) |
 | Claude Code with OpenRouter | the early stages of one run only |
 | Local runs | tickets from issue to merge on a member's login, on Linux and on Windows, with no AI secret in the workflow (`acceptance/phase1-results.md`, rows L1 to L7; `acceptance/cloud-local.md`) |
 | Deploy approval | `label` many times; `environment` with a required reviewer once, on a public repository |
