@@ -2,6 +2,14 @@
 
 Each release has a section here. Read "Needs your attention" before you update a project.
 
+## 2.0.1 (2026-12-24)
+
+- Fixed: with the network limit on (`network.mode` `report` or `enforce`) and an install command, every deploy was refused with "the work tree differs from the verified commit".
+
+### Needs your attention
+
+- New TypeScript and JavaScript projects have the limit on (`report`) by default, so they cannot deploy with 2.0.0. Run `zforge update` and merge its pull request. Then run `zforge update --open-changes` for the changes that are open; they are verified again before they deploy.
+
 ## 2.0.0 (2026-12-24)
 
 The product is now called zenith-forge, and its command is `zforge`.
