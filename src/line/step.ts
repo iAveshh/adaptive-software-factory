@@ -11,8 +11,8 @@ import { parseCommand } from '../github/command.js';
 import { LOGIN_RE } from '../github/ticket.js';
 import { earlyComment, failedMergeComment, gaveUpComment, mergingComment, movedComment, notFinishedComment, outComment, placeComment, refusedMergeComment, scopeComment } from './comments.js';
 import { requestOf, type RequestState } from './request.js';
-import { turnScope } from './scope.js';
-import { nextInLine, turnLost, type LineState } from './state.js';
+import { sameCode, turnScope } from './scope.js';
+import { lineOrder, nextInLine, turnLost, type LineState } from './state.js';
 import type { LineStore } from './store.js';
 
 /** The run this step follows. `token`: the turn it was dispatched with (''), `command`: the merge comment that started it. */
@@ -28,6 +28,8 @@ export interface RunEnd {
   command: number | null;
   /** The run stopped at a usage limit of the account. Comes from the agent's result: it only makes zforge quieter and pauses the line. */
   limited: boolean;
+  /** The run job itself (or the run it restarted from) recorded the verification of the code of `tip`. */
+  verified: boolean;
 }
 
 export interface LineClient {
@@ -156,6 +158,12 @@ export async function readRequest(d: { gh: LineClient; git: RunGit }, change: st
   return { request, tip, comments };
 }
 
+/** The tip's code is the code that was there when the merge was asked for. */
+export async function codeAsAsked(git: RunGit, o: { codeAt: string; tip: string; change: string }): Promise<boolean> {
+  await ensure(git, o.codeAt);
+  return sameCode(git, o.codeAt, o.tip, o.change);
+}
+
 class LostLease extends Error {}
 const ATTEMPTS = 3;
 
@@ -264,6 +272,9 @@ async function attempt(d: LineDeps, o: { run: RunEnd | null; defaultBranch: stri
     }
   }
 
+  // A run that ended without a usage limit: the change is no longer behind the others.
+  if (run !== null && !run.limited && has(run.change)) delete s.entries[run.change]!.paused;
+
   // 2. The end of a turn. A restarted AI review goes on with the same turn.
   /** The turn stopped at a usage limit: every other turn would stop there too, so this step gives none. */
   let paused = false;
@@ -276,6 +287,7 @@ async function attempt(d: LineDeps, o: { run: RunEnd | null; defaultBranch: stri
     if (!done && run.limited) {
       // Not the change's fault: it stays queued, and its own comment already says what happened.
       paused = true;
+      if (has(run.change)) s.entries[run.change]!.paused = d.now().toISOString();
       log(`${run.change}: its run stopped at a usage limit; it keeps its place and no turn is given now`);
     } else if (!took && has(run.change)) {
       s.entries[run.change]!.state = 'held';
@@ -326,6 +338,14 @@ async function attempt(d: LineDeps, o: { run: RunEnd | null; defaultBranch: stri
       await ensure(d.git, request.codeAt);
       const scope = await turnScope(d.git, { codeAt: request.codeAt, base, tip: r.tip, changeId: change, protectedPaths: o.protectedPaths });
       if (!scope.ok) return await hold(scopeComment({ ...key, files: scope.extra, ...(scope.marked === undefined ? {} : { marked: scope.marked }), defaultBranch: o.defaultBranch }));
+      // Code that came after the request lands only when the run that reports it verified it: a record on the branch
+      // alone could be forged by an agent whose run was then killed.
+      if (!r.verified && !(await codeAsAsked(d.git, { codeAt: request.codeAt, tip: r.tip, change }))) {
+        // A turn verifies; one that did not is not given again and again.
+        if (turnRun) return await hold(gaveUpComment({ token: r.token, changeId: change, outcome: r.outcome, stage: r.stage, defaultBranch: o.defaultBranch, unverified: true }));
+        log(`${change}: this run did not verify the code that came after the request; it gets a turn`);
+        return;
+      }
       const allowed = await d.gh.mergeMethods();
       // Each is safe (no change holds another open one) but for a rebase after solved conflicts. Null: GitHub did not say.
       let methods = (['merge', 'squash', 'rebase'] as const).filter((m) => allowed[m] !== false);
@@ -448,7 +468,7 @@ async function attempt(d: LineDeps, o: { run: RunEnd | null; defaultBranch: stri
 
   // The answer to the command: the place in the line.
   if (run !== null && run.command !== null && has(run.change) && s.entries[run.change]!.state === 'queued') {
-    const queued = Object.entries(s.entries).filter(([c, e]) => e.state === 'queued' && c !== s.turn?.change).sort(([, a], [, b]) => a.request - b.request).map(([c]) => c);
+    const queued = Object.entries(s.entries).filter(([c, e]) => e.state === 'queued' && c !== s.turn?.change).sort(lineOrder).map(([c]) => c);
     const order = [...(s.turn === null ? [] : [s.turn.change]), ...queued];
     await tell(run.change, placeComment({ id: run.command, place: order.indexOf(run.change) + 1, of: order.length, defaultBranch: o.defaultBranch }));
   }

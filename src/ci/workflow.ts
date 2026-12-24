@@ -92,6 +92,7 @@ const DISMISS_RUN = "${{ github.event_name == 'issue_comment' && startsWith(gith
 
 /** The turn token of a dispatched run of the merge line ('' in every other run); the shell matches it before use. */
 const TURN_INPUT = '${{ github.event.inputs.turn }}';
+const VERIFIED_INPUT = '${{ github.event.inputs.verified }}';
 
 /** The AI reviewer's part of the render, or null when it is off (the workflow is then exactly as without it). */
 /** The Jira project key when jira.tickets is on (a person's dispatch may start a Jira change), else undefined. */
@@ -342,6 +343,7 @@ function harnessStep(config: ZforgeConfig, adapter: HarnessAdapter, auth: CiAuth
     tools['ZFORGE_DISMISS_RUN'] = DISMISS_RUN;
   }
   if (runJob && config.mergeLine.enabled) tools['ZFORGE_TURN'] = TURN_INPUT;
+  if (runJob && config.mergeLine.enabled && config.aiReview.enabled) tools['ZFORGE_VERIFIED_SIG'] = VERIFIED_INPUT;
   return {
     id: 'harness', name: 'Run the zforge harness', if: SKIP_GUARD + extraIf,
     // The only places the agent credential appears: this step, in the run and deploy jobs, under the env name the
@@ -466,7 +468,7 @@ function restartJob(config: ZforgeConfig): Record<string, unknown> {
           GH_TOKEN: '${{ github.token }}', DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}',
           JOB_OUTCOME: '${{ needs.run.result }}', CHANGE: '${{ needs.run.outputs.change }}',
           AI_STAGE: '${{ needs.run.outputs.ai_stage }}', ITERATIONS: '${{ needs.run.outputs.iterations }}', OUT_OF_TIME: '${{ needs.run.outputs.out_of_time }}',
-          ...(line ? { ZFORGE_TURN: TURN_INPUT } : {}),
+          ...(line ? { ZFORGE_TURN: TURN_INPUT, ZFORGE_VERIFIED_SIG: '${{ needs.run.outputs.line_verified }}' } : {}),
         },
         run: restartScript(line),
       },
@@ -578,7 +580,7 @@ function lineJob(config: ZforgeConfig, restart: boolean): Record<string, unknown
           CHANGE: '${{ needs.gate.outputs.change || github.event.inputs.change }}', TURN: TURN_INPUT, JOB_OUTCOME: '${{ needs.run.result }}',
           RUN_LINE: '${{ needs.run.outputs.line }}', RUN_STAGE: '${{ needs.run.outputs.line_stage }}', RUN_TIP: '${{ needs.run.outputs.line_tip }}',
           RUN_BASE: '${{ needs.run.outputs.line_base }}', RESTARTED: restart ? '${{ needs.restart.outputs.restarted }}' : '',
-          RUN_LIMITED: '${{ needs.run.outputs.line_limited }}',
+          RUN_LIMITED: '${{ needs.run.outputs.line_limited }}', RUN_VERIFIED: '${{ needs.run.outputs.line_verified }}',
           COMMENT_ID: '${{ github.event.comment.id }}',
         },
         run: LINE_SCRIPT,
@@ -674,6 +676,7 @@ function renderDoc(config: ZforgeConfig, adapter: HarnessAdapter, ship: (script:
         workflow_dispatch: { inputs: {
           change: { description: jiraTicketsKey(config) === undefined ? `Zforge change id (${ai === null ? 'the merge line' : 'the restart job'} sets it)` : `Zforge change id: a Jira key such as ${jiraTicketsKey(config)}-123 to start a change${ai === null ? '' : ' (the restart job sets it too)'}`, required: true, type: 'string' },
           ...(config.mergeLine.enabled ? { turn: { description: 'The merge line sets it', required: false, type: 'string' } } : {}),
+          ...(config.mergeLine.enabled && ai !== null ? { verified: { description: 'The restart job sets it', required: false, type: 'string' } } : {}),
         } },
       }),
     },
@@ -717,7 +720,7 @@ function renderDoc(config: ZforgeConfig, adapter: HarnessAdapter, ship: (script:
           ...(config.mergeLine.enabled ? {
             line: '${{ steps.harness.outputs.line }}', line_stage: '${{ steps.harness.outputs.line_stage }}',
             line_tip: '${{ steps.harness.outputs.line_tip }}', line_base: '${{ steps.harness.outputs.line_base }}',
-            line_limited: '${{ steps.harness.outputs.line_limited }}',
+            line_limited: '${{ steps.harness.outputs.line_limited }}', line_verified: '${{ steps.harness.outputs.line_verified }}',
           } : {}),
           // jira.tickets: resolve refused a dispatch of a delivered ticket (the run-side jira-report says so on the ticket).
           ...(jiraTicketsKey(config) === undefined ? {} : { jira_stop: '${{ steps.resolve.outputs.jira_stop }}' }),

@@ -60,7 +60,8 @@ in `zforge.yaml` turns it off: then only people merge.
 ### 1. The command
 
 `parseCommand` gets the kinds `merge` (`/zforge merge`) and `merge-off` (`/zforge merge off`). Another word after `merge` is an
-unknown command. Neither ever starts an agent by itself: a run that such a comment started acts only at stage `done`, and
+unknown command. With `mergeLine.enabled: false` a person's merge command gets one comment saying so (from `command classify`), and the
+command list does not offer it. Neither ever starts an agent by itself: a run that such a comment started acts only at stage `done`, and
 otherwise ends with one comment ("not finished yet, stage ...; comment it again when zforge says it is ready"). So the
 person could always see the finished code.
 
@@ -79,6 +80,16 @@ before the merge (`turnScope`): zforge computes again what merging the default b
 (`git merge-tree`). The final tip may differ from that result only in the files that conflicted, and in this change's
 `zforge-evidence/` folder. If the builder changed anything else (a fix after the review or the client's checks, a clash of two
 changes), the change is not merged: one comment lists those files and asks a person to look and comment `/zforge merge` again.
+
+**Only verified code lands.** `Zforge-Verified-Code` on the branch is a record, and an agent can write one and have its run
+killed before trusted code clears it. So when the tip's code differs from the code at the request (the change's evidence
+folder aside), the merge needs the run job's own word: the job verified exactly this code in a verify stage (output
+`line_verified`), or a run before it in the same AI review did and the restart job handed the code signature on
+(dispatch input `verified`; never through `refs/zforge/line`). Without it the change stays `queued` and gets a turn. A
+turn whose code differs from the request (`line wanted`: `turn <id> verify`) ignores inherited records until it has
+verified. A turn that still ends `done` without it is `held`, so there is no loop. The price is one more verify run when
+a finished change comes back through another run, for example after the high-risk review. A locally run change (no agent in
+CI) is not affected: its record is written by CI's own test run.
 
 Approvals: spec and plan approvals stay, as for `/zforge update`. The high-risk review is bound to the code (existing rule),
 so it is asked for again. The comment before the merge names what was merged in, the files with solved conflicts and the
@@ -113,10 +124,11 @@ a change is checked out or run. Permissions `contents`, `pull-requests`, `issues
    If the restart job started the next run of an AI review, the turn goes on (that run gets the same `turn` input). Not ended at `done`,
    or failed or cancelled: the entry is `held`, the turn is free, one comment says that the others go on.
    A turn that stopped at a usage limit (run output `line_limited`) is not held: the entry stays `queued`, nothing is said beyond the
-   limit's own comment, and this step gives no next turn. A later step gives turns again.
+   limit's own comment, and this step gives no next turn. A later step gives turns again. The entry gets `paused: <time>`:
+   changes without it go first, then paused ones by that time, until a run of the change ends without a limit.
    `held` ends when a later run of the change reaches `done`, or with a new `/zforge merge`.
 3. **Merge** this run's change when it ended at `done`, the request counts, nobody else has the turn, the reported tip contains the default
-   branch's present tip, the pull request's head is that tip, and `turnScope` holds. `PUT pulls/<n>/merge` with `sha`. Method: the first
+   branch's present tip, the pull request's head is that tip, `turnScope` holds and the code is verified (part 2). `PUT pulls/<n>/merge` with `sha`. Method: the first
    the repository allows of merge commit, squash, rebase (each is safe, since no change holds another open one).
    Refused by GitHub: `held`, with GitHub's reason. The default branch moved meanwhile: stays `queued`.
    Then it reads the merge back. If somebody merged something else in the same second, it says so on the pull request.
@@ -149,6 +161,9 @@ Then the ordinary stages up to `done`. The prompts of verify and AI review name 
 - Afterwards trusted code checks the pushed tip: it contains both parents, it builds on the commit with the markers and adds no merge commit,
   no conflict block that the merge wrote is left (compared with the exact marker lines, so a document that shows markers is no problem), no
   conflicting file has a `<<<<<<< ` or `>>>>>>> ` line or a file mode that neither side had, and only the conflicting files differ from the merge.
+- Until the builder pushes, the branch lacks what the default branch changed. While it does, and no protected file moved
+  since the run began, the containment check raises no protected-file violation (so a person's push there is not rewound).
+- When the check itself fails to run, the branch is kept and a comment says it may hold unchecked builder code.
 - Any check fails: when something was pushed, the branch is put back to the tip before the run, with a lease on exactly the result that was
   checked. A lost lease (a person pushed) keeps the branch and asks. A branch that cannot be read after the run is kept, and a person is asked.
 - A solution never carries the verification of the earlier code (`resolve` records none, also when the code is the same as before): verify and

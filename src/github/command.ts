@@ -70,7 +70,7 @@ const answeredMarker = (id: number): string => `<!-- zforge:command-answered ${i
 const localMarker = (id: number): string => `<!-- zforge:command-local ${id} -->`;
 const failedMarker = (id: number): string => `<!-- zforge:command-failed ${id} -->`;
 
-export const COMMANDS_HELP = [
+const HELP = [
   'The zforge commands (a person with write access, on the pull request, as the first line of a comment):',
   '- `/zforge`: run zforge again (and resume a paused AI review);',
   '- `/zforge revise [what to change]`: redraft the spec or plan that waits for approval, with this comment and the comments since it was drafted;',
@@ -78,7 +78,10 @@ export const COMMANDS_HELP = [
   '- `/zforge update`: merge the default branch into the change\'s branch now (the code is verified again afterwards).',
   '- `/zforge merge`: once the change is finished, put it in the merge line: zforge tests it with everything before it and merges it;',
   '- `/zforge merge off`: take the change out of the merge line.',
-].join('\n');
+];
+export const COMMANDS_HELP = HELP.join('\n');
+/** Without the merge line (mergeLine.enabled: false) its commands are not offered. */
+const commandsHelp = (line: boolean): string => (line ? COMMANDS_HELP : HELP.filter((h) => !h.startsWith('- `/zforge merge')).join('\n'));
 
 const LIMITED_RE = /^Zforge-Usage-Limit: command ([1-9][0-9]{0,18})$/;
 
@@ -510,18 +513,24 @@ export async function commandDone(gh: Pick<CommandClient, 'issueComments' | 'com
  * The comment that triggered a run (`zforge command classify`, M4): resume, revise, fix, update, merge or merge-off;
  * a comment that is not a `/zforge` command (a `/decide` answer) is `other`; an unknown command gets one comment
  * listing the commands and ends the run; any of those of someone without write access is `denied` (no
- * comment). An unknown command of someone without write access is `denied` too.
+ * comment). An unknown command of someone without write access is `denied` too. With the merge line off (`line`
+ * false) a merge command of a person gets one comment saying so.
  */
-export async function classifyComment(gh: Pick<CommandClient, 'issueComments' | 'permission' | 'comment'>, c: { pr: number; id: number; login: string; body: string; bot: boolean }): Promise<CommandKind | 'other' | 'denied'> {
+export async function classifyComment(gh: Pick<CommandClient, 'issueComments' | 'permission' | 'comment'>, c: { pr: number; id: number; login: string; body: string; bot: boolean }, o: { line?: boolean } = {}): Promise<CommandKind | 'other' | 'denied'> {
+  const line = o.line !== false;
   const p = parseCommand(c.body);
   if (p === null) return 'other';
   if (p.kind === 'resume') return 'resume';
   const person = !c.bot && (await personOf((l) => gh.permission(l))(c.login));
   if (!person) return 'denied';
-  if (p.kind !== 'unknown') return p.kind;
+  const off = !line && (p.kind === 'merge' || p.kind === 'merge-off');
+  if (p.kind !== 'unknown' && !off) return p.kind;
   const marker = answeredMarker(c.id);
   if (!(await gh.issueComments(c.pr)).some((x) => x.body.includes(marker))) {
-    await gh.comment(c.pr, `${marker}\nZforge: that is not a zforge command (comment ${c.id}); nothing was run.\n\n${COMMANDS_HELP}`);
+    const text = off
+      ? 'Zforge: the merge line is switched off in this project (mergeLine.enabled: false), so nothing was put in it: merge the pull request yourself, as before.'
+      : `Zforge: that is not a zforge command (comment ${c.id}); nothing was run.\n\n${commandsHelp(line)}`;
+    await gh.comment(c.pr, `${marker}\n${text}`);
   }
   return p.kind;
 }

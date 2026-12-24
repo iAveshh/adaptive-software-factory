@@ -164,7 +164,7 @@ function onChange(id: string, files: Record<string, string>, actor = BOT): strin
   return c;
 }
 /** A run of the change that ended at `done`, successfully. */
-const ended = (id: string, o: Partial<RunEnd> = {}): RunEnd => ({ change: id, token: '', outcome: 'success', stage: 'done', tip: tipOf(`zforge/${id}`), base: tipOf('main'), restarted: false, command: null, limited: false, ...o });
+const ended = (id: string, o: Partial<RunEnd> = {}): RunEnd => ({ change: id, token: '', outcome: 'success', stage: 'done', tip: tipOf(`zforge/${id}`), base: tipOf('main'), restarted: false, command: null, limited: false, verified: true, ...o });
 function step(r: RunEnd | null): Promise<string[]> {
   return lineStep(
     { gh: hub, git: bareGit(fresh), store, dispatch: async (c, t) => (dispatched.push([c, t]), dispatchWorks), token: () => String(++tokens).padStart(32, '0'), now: () => new Date(clock), sleep: async (ms) => void slept.push(ms) },
@@ -293,14 +293,14 @@ describe('lineStep', () => {
     store.state.entries['issue-2'] = { request: b, state: 'queued' };
     onMain({ 'm.txt': 'm\n' });
     const log = await step(ended('issue-1', { token: TOKEN1, outcome, stage, limited: true }));
-    expect(store.state).toEqual({ turn: null, entries: { 'issue-1': { request: a, state: 'queued' }, 'issue-2': { request: b, state: 'queued' } } });
+    expect(store.state).toEqual({ turn: null, entries: { 'issue-1': { request: a, state: 'queued', paused: expect.any(String) }, 'issue-2': { request: b, state: 'queued' } } });
     expect(dispatched).toEqual([]);
     expect(hub.told(1)).toEqual([]);
     expect(hub.told(2)).toEqual([]);
     expect(log).toContain('issue-1: its run stopped at a usage limit; it keeps its place and no turn is given now');
-    // Any later step gives turns again: to the oldest.
+    // Any later step gives turns again: to the others first, so that one change at the limit does not starve them.
     await step(null);
-    expect(dispatched.map((d) => d[0])).toEqual(['issue-1']);
+    expect(dispatched.map((d) => d[0])).toEqual(['issue-2']);
   });
 
   it('a limit of a run that does not have the turn changes nothing', async () => {
@@ -841,6 +841,71 @@ describe('lineStep', () => {
   });
 });
 
+describe('lineStep: the verification of the code that lands', () => {
+  /** The change was asked for, then zforge merged the moved default branch in: a tip that the scope check allows. */
+  function askedThenChanged(): number {
+    change('a', 1, { 'a.txt': 'a\n' });
+    const id = ask(1);
+    onMain({ 'other.txt': 'new\n' });
+    run(['fetch', '-q', 'origin']);
+    run(['switch', '-q', '-C', 'zforge/a', 'origin/zforge/a']);
+    const before = run(['rev-parse', 'HEAD']);
+    run(['merge', '-q', '--no-edit', 'origin/main']);
+    run(['push', '-q', 'origin', 'zforge/a']);
+    hub.moved('zforge/a', before);
+    return id;
+  }
+
+  it('a run that did not verify code that differs from the request does not merge: the change gets a turn', async () => {
+    askedThenChanged();
+    store.state = { turn: null, entries: {} };
+    const log = await step(ended('a', { verified: false }));
+    expect(hub.merges, log.join()).toEqual([]);
+    expect(dispatched.map((d) => d[0])).toEqual(['a']);
+    expect(store.state.entries['a']?.state).toBe('queued');
+  });
+
+  it('the code of the request needs no verification of this run; the change\'s evidence does not count', async () => {
+    change('a', 1, { 'a.txt': 'a\n' });
+    ask(1);
+    onChange('a', { 'zforge-evidence/a/cost.json': '{}\n' });
+    const log = await step(ended('a', { verified: false }));
+    expect(hub.merges, log.join()).toHaveLength(1);
+  });
+
+  it('a turn run that did not verify changed code is held, not given its turn again and again', async () => {
+    const id = askedThenChanged();
+    store.state = { turn: { change: 'a', request: id, since: new Date(clock).toISOString(), token: TOKEN1, dispatched: true }, entries: { a: { request: id, state: 'queued' } } };
+    const log = await step(ended('a', { token: TOKEN1, verified: false }));
+    expect(hub.merges, log.join()).toEqual([]);
+    expect(dispatched).toEqual([]);
+    expect(store.state.entries['a']?.state).toBe('held');
+  });
+
+  it('a turn stopped at the limit goes behind the others until a run of it ends without one', async () => {
+    change('a', 1, { 'a.txt': 'a\n' });
+    change('b', 2, { 'b.txt': 'b\n' });
+    const a = ask(1);
+    const b = ask(2);
+    store.state = { turn: { change: 'a', request: a, since: new Date(clock).toISOString(), token: TOKEN1, dispatched: true }, entries: { a: { request: a, state: 'queued' }, b: { request: b, state: 'queued' } } };
+    await step(ended('a', { token: TOKEN1, outcome: 'failure', stage: 'verify', limited: true }));
+    expect(store.state.entries['a']?.paused).toBeDefined();
+    onMain({ 'other.txt': 'new\n' });
+    await step(null);
+    expect(dispatched.map((d) => d[0])).toEqual(['b']);
+    await step(ended('a', { outcome: 'failure', stage: 'verify' }));
+    expect(store.state.entries['a']?.paused).toBeUndefined();
+  });
+
+  it('a turn that ends over conflicts is named in the comment', async () => {
+    change('a', 1, { 'a.txt': 'a\n' });
+    const id = ask(1);
+    store.state = { turn: { change: 'a', request: id, since: new Date(clock).toISOString(), token: TOKEN1, dispatched: true }, entries: { a: { request: id, state: 'queued' } } };
+    await step(ended('a', { token: TOKEN1, stage: 'await-conflict-help' }));
+    expect(hub.told(1).join()).toContain('its run stopped at stage await-conflict-help');
+  });
+});
+
 describe('gitLineStore', () => {
   it('keeps line.json in refs/zforge/line and saves only over what it read', async () => {
     const store = gitLineStore(bareGit(fresh, { name: 'zforge-bot', email: 'f@x' }), () => {});
@@ -906,6 +971,17 @@ describe('zforge line', () => {
     ask(1, '/zforge merge off');
     expect(await wanted(TOKEN1)).toBe('no off');
     expect(await wanted(TOKEN1, '\nmergeLine:\n  enabled: false\n')).toBe('no disabled');
+  });
+
+  it('wanted: a turn whose code differs from the request asks for a verification', async () => {
+    change('issue-1', 1, { 'a.txt': 'a\n' });
+    const id = ask(1);
+    onChange('issue-1', { 'zforge-evidence/issue-1/cost.json': '{}\n' });
+    await gitLineStore(bareGit(fresh, { name: 'zforge-bot', email: 'f@x' }), () => {}).save({ turn: { change: 'issue-1', request: id, since: new Date(clock).toISOString(), token: TOKEN1, dispatched: true }, entries: {} }, null);
+    expect(await wanted(TOKEN1)).toBe(`turn ${id}`);
+    onChange('issue-1', { 'b.txt': 'b\n' });
+    expect(await wanted(TOKEN1)).toBe(`turn ${id} verify`);
+    expect(await wanted('')).toBe(`queue ${id}`);
   });
 
   it.each([['yes', true], ['no', false], ['', false], ['maybe', false]])('step: --limited %j reaches the step', async (value, limited) => {

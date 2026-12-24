@@ -100,6 +100,17 @@ describe('the line state', () => {
     expect(nextInLine({ turn: null, entries: { a: { request: 1, state: 'held' } } })).toBeNull();
   });
 
+  it('next in line: a change paused by a usage limit comes after the others, the longest paused first', () => {
+    const entries: LineState['entries'] = {
+      a: { request: 1, state: 'queued', paused: '2026-12-24T11:00:00Z' }, b: { request: 2, state: 'queued', paused: '2026-12-24T10:00:00Z' }, c: { request: 30, state: 'queued' },
+    };
+    expect(nextInLine({ turn: null, entries })).toBe('c');
+    delete entries['c'];
+    expect(nextInLine({ turn: null, entries })).toBe('b');
+    const file = JSON.stringify({ turn: null, entries });
+    expect(parseLine(file)).toEqual({ state: { turn: null, entries }, bad: false });
+  });
+
   it('a turn older than 6 hours is lost, and so is one with a time nobody can read', () => {
     const since = (ms: number): LineState => ({ turn: { ...state.turn!, since: new Date(Date.parse('2026-12-24T10:00:00Z') - ms).toISOString() }, entries: {} });
     const now = new Date('2026-12-24T10:00:00Z');

@@ -1,11 +1,12 @@
 /**
  * `zforge line ...` (trusted, workflow only; docs/superpowers/specs/2026-12-24-merge-line-design.md):
  * - `step --repo R --default-branch B --git-dir <dir> [--protected-file <file>] [--config C] [--change <id> --token <t>
- *   --outcome <success|failure|cancelled> --stage <stage> --tip <sha> --base <sha> --restarted yes|no --command <comment id> --limited yes|no]`:
+ *   --outcome <success|failure|cancelled> --stage <stage> --tip <sha> --base <sha> --restarted yes|no --command <comment id> --limited yes|no --verified <code sig>]`:
  *   one step of the merge line after a run (without --change: after a closed pull request, or the weekly sweep). Prints
  *   what it did.
  * - `wanted --repo R --pr n --change <id> [--token <t>] --git-dir <dir> [--config C]`: prints `turn <request id>` (this run
- *   has the turn), `queue <request id>` (the request counts) or `no <why>`.
+ *   has the turn; with ` verify` after it when the code is no longer that of the request), `queue <request id>` (the
+ *   request counts) or `no <why>`.
  * `--git-dir`: a bare repository of zforge's own, made here when missing, with the repository as `origin`.
  */
 import { randomBytes } from 'node:crypto';
@@ -16,7 +17,7 @@ import { bareGit, type RunGit } from '../git/branch-update.js';
 import { GhCliClient, type CommandRunner } from '../github/client.js';
 import { dispatchArgs } from '../review/restart.js';
 import { PROTECTED_PATHS } from '../install/install.js';
-import { lineStep, readAgain, readRequest, type RunEnd } from '../line/step.js';
+import { codeAsAsked, lineStep, readAgain, readRequest, type RunEnd } from '../line/step.js';
 import { gitLineStore } from '../line/store.js';
 import { config, parse, parsePr, required, UsageError } from './context.js';
 import { spawnRunner } from './runner.js';
@@ -66,7 +67,7 @@ export async function lineStepCmd(argv: string[], exec: CommandRunner = spawnRun
   const v = parse(argv, {
     repo: { type: 'string' }, 'default-branch': { type: 'string' }, 'git-dir': { type: 'string' }, 'protected-file': { type: 'string' },
     change: { type: 'string' }, token: { type: 'string' }, outcome: { type: 'string' }, stage: { type: 'string' }, tip: { type: 'string' },
-    base: { type: 'string' }, restarted: { type: 'string' }, command: { type: 'string' }, limited: { type: 'string' },
+    base: { type: 'string' }, restarted: { type: 'string' }, command: { type: 'string' }, limited: { type: 'string' }, verified: { type: 'string' },
   });
   const repo = required(v, 'repo');
   const gh = client(exec, repo);
@@ -79,6 +80,8 @@ export async function lineStepCmd(argv: string[], exec: CommandRunner = spawnRun
     run = {
       change: changeId(v), token: token(v), outcome, stage: matching(v, 'stage', /^[a-z-]{0,40}$/, 'a stage'), tip: sha(v, 'tip'), base: sha(v, 'base'),
       restarted: yes(v, 'restarted'), // Anything but yes is no.
+      // The trusted shell passes the signature only when it is that of --tip.
+      verified: matching(v, 'verified', /^([0-9a-f]{64})?$/, 'a code signature') !== '',
       limited: v['limited'] === 'yes', command: Number(matching(v, 'command', /^([1-9][0-9]{0,18})?$/, 'a comment id')) || null,
     };
   }
@@ -117,10 +120,11 @@ export async function lineWantedCmd(argv: string[], exec: CommandRunner = spawnR
   if (!config(v).mergeLine.enabled) return say('no disabled');
   try {
     const git = await lineGit(v, repo);
-    const { request } = await readAgain(sleep, () => readRequest({ gh, git }, change, pr), (x) => !x.request.counts && x.request.why === 'unreadable');
+    const { request, tip } = await readAgain(sleep, () => readRequest({ gh, git }, change, pr), (x) => !x.request.counts && x.request.why === 'unreadable');
     if (!request.counts) return say(`no ${request.why}`);
     const { turn } = (await gitLineStore(git, warn).load()).state;
-    return say(`${t !== '' && turn?.change === change && turn.token === t ? 'turn' : 'queue'} ${request.id}`);
+    if (t === '' || turn?.change !== change || turn.token !== t) return say(`queue ${request.id}`);
+    return say(`turn ${request.id}${(await codeAsAsked(git, { codeAt: request.codeAt, tip, change })) ? '' : ' verify'}`);
   } catch (e) {
     warn(`the merge request could not be read: ${(e as Error).message.split('\n')[0]}`);
     return say('no unreadable');

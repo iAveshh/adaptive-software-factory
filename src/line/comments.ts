@@ -17,8 +17,11 @@ export function placeComment(o: { id: number; place: number; of: number; default
   return `${marker('place', o.id)}\nZforge: this change is in the merge line, place ${o.place} of ${o.of}. At its turn zforge merges ${o.defaultBranch} in, tests and reviews the result again, and merges the pull request. \`/zforge merge off\` takes it out.`;
 }
 
+/** A stage a run may name: the stage machine's, and the run loop's own stop over conflicts. */
+const named = (stage: string): string => (stage === 'await-conflict-help' || (STAGES as readonly string[]).includes(stage) ? stage : 'unknown');
+
 export function notFinishedComment(o: { id: number; stage: string }): string {
-  const stage = (STAGES as readonly string[]).includes(o.stage) ? o.stage : 'unknown';
+  const stage = named(o.stage);
   return `${notFinishedMarker(o.id)}\nZforge: not finished yet (stage ${stage}). Nothing was put in the merge line: ${AGAIN} when zforge says the change is ready.`;
 }
 
@@ -40,9 +43,9 @@ export function outComment(o: { why: 'off' | 'edited' | 'fix-after' | 'pushed-af
 }
 
 /** The turn's run did not get the change finished with the default branch in it. */
-export function gaveUpComment(o: { token: string; changeId: string; outcome: string; stage: string; defaultBranch: string }): string {
-  const stage = (STAGES as readonly string[]).includes(o.stage) ? o.stage : 'unknown';
-  const why = o.outcome !== 'success' ? `its run ${o.outcome === 'cancelled' ? 'was cancelled' : 'failed'}` : stage === 'done' ? `its run did not take ${o.defaultBranch} in` : `its run stopped at stage ${stage}`;
+export function gaveUpComment(o: { token: string; changeId: string; outcome: string; stage: string; defaultBranch: string; unverified?: boolean }): string {
+  const stage = named(o.stage);
+  const why = o.unverified === true ? 'its run did not verify the code it finished with' : o.outcome !== 'success' ? `its run ${o.outcome === 'cancelled' ? 'was cancelled' : 'failed'}` : stage === 'done' ? `its run did not take ${o.defaultBranch} in` : `its run stopped at stage ${stage}`;
   return `${marker('held', o.token)}\nZforge: zforge/${o.changeId} gave up its turn in the merge line: ${why}. The other changes go on. When it is finished again it goes back to its place by itself.`;
 }
 

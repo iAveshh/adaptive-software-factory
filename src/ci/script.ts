@@ -659,7 +659,7 @@ fi
 export const restartScript = (line: boolean): string => `set -euo pipefail
 ${TRUSTED_TOOLS}export GH_REPO="$GITHUB_REPOSITORY"
 export GH_CONFIG_DIR="$(mktemp -d "$RUNNER_TEMP/gh.XXXXXX")"
-${CLI} review restart --change "$CHANGE" --stage "$AI_STAGE" --outcome "$JOB_OUTCOME" --iterations-used "$ITERATIONS" --max-iterations ${MAX_ITERATIONS} --out-of-time "$OUT_OF_TIME" --ref "$DEFAULT_BRANCH" --config "$RUNNER_TEMP/zforge.yaml"${line ? ' --turn="${ZFORGE_TURN:-}" --output "$GITHUB_OUTPUT"' : ''}
+${CLI} review restart --change "$CHANGE" --stage "$AI_STAGE" --outcome "$JOB_OUTCOME" --iterations-used "$ITERATIONS" --max-iterations ${MAX_ITERATIONS} --out-of-time "$OUT_OF_TIME" --ref "$DEFAULT_BRANCH" --config "$RUNNER_TEMP/zforge.yaml"${line ? ' --turn="${ZFORGE_TURN:-}" --output "$GITHUB_OUTPUT" --verified="${ZFORGE_VERIFIED_SIG:-}"' : ''}
 `;
 
 /**
@@ -1623,6 +1623,8 @@ evidence_times() {
       CODE_OK=yes
       VERIFIED_AT="$(verified_since "$TIP_CODE")"
     fi
+    # A turn of the merge line with changed code (NEEDS_VERIFY): only this job's own verification counts.
+    if [ -n "\${NEEDS_VERIFY:-}" ] && [ "$TIP_CODE" != "\${OWN_VERIFIED:-}" ]; then CODE_OK=no; VERIFIED_AT=""; fi
     review_commits
     # The client's CI (ZFORGE_CI=1): the commits whose checks count, and the fix rounds spent.
     if [ "\${ZFORGE_CI:-}" = 1 ] && [ "$CODE_OK" = yes ]; then
@@ -2353,8 +2355,15 @@ remote_check() {
   if [ -n "$tip" ]; then
     fetch_base || OWN_BAD=1
     if fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/zforge/$ID:refs/remotes/tip"; then
-      # RESOLVING: a builder that pushed nothing leaves the branch as it was before the turn's merge.
-      { [ -n "\${RESOLVING:-}" ] && [ "$tip" = "$PRE_REMOTE_TIP" ]; } || fgit diff --quiet "$BASE_SHA" refs/remotes/tip -- "\${PROTECTED[@]}" || OWN_BAD=1
+      # RESOLVING: until the builder pushes its solution, the branch is the one of before the turn's merge and lacks what
+      # the default branch changed. That is no violation, also with a person's push on it, while no protected file moved
+      # since the run began (resolve_check refuses such a tip anyway, turnScope any protected difference). Only git's
+      # "no ancestor" (exit 1) counts: after any other failure the files are compared.
+      local main_in=0
+      if [ -n "\${RESOLVING:-}" ] && base_full; then fgit merge-base --is-ancestor "$BASE_SHA" refs/remotes/tip || main_in=$?; fi
+      if [ "$main_in" -ne 1 ] || [ "$(prot_sig refs/remotes/tip)" != "$(prot_sig "$PRE_REMOTE_TIP")" ]; then
+        fgit diff --quiet "$BASE_SHA" refs/remotes/tip -- "\${PROTECTED[@]}" || OWN_BAD=1
+      fi
       # The own branch only moves forward: a rewrite could drop trusted evidence commits (spec/plan timestamps).
       if [ -n "$PRE_REMOTE_TIP" ] && ! fgit merge-base --is-ancestor "$PRE_REMOTE_TIP" refs/remotes/tip 2> /dev/null; then OWN_BAD=1; fi
     else
@@ -2848,7 +2857,7 @@ ${line ? `  # A failed turn that left the branch as it was keeps the record of i
     return 1
   fi
   REWIND_PENDING=""
-  # A verify run whose verification could not be recorded says why (the next iteration repeats verify).
+${line ? '  [ "$stage" != verify ] || own_verified\n' : ''}  # A verify run whose verification could not be recorded says why (the next iteration repeats verify).
   FORGED_WHY="a commit pushed during the run carries a Zforge-Verified-Code line, which only zforge's own evidence commits may carry (or the commits pushed during the run could not be read); it was not trusted and the code is verified again by a later run"
   if [ "$stage" != verify ] && [ -n "\${PERSIST_FORGED:-}" ]; then
     comment "Zforge: the verification record of stage $stage was cleared: $FORGED_WHY."
@@ -4045,6 +4054,14 @@ RESOLVING=""
 RESOLVE_FAILED=""
 RESOLVE_BACK=""
 UNSTAMPED=""
+# The CODE SIG a verify stage of this job recorded, or one of the run it restarts from (the same AI review). A recorded
+# verification found on the branch is not enough to merge: a run that was killed may have left a forged one.
+OWN_VERIFIED=""
+NEEDS_VERIFY=""
+own_verified() {
+  OWN_VERIFIED=""
+  [ "\${PERSIST_VCODE:-none}" = none ] || OWN_VERIFIED="$PERSIST_VCODE"
+}
 turn_note() {
   TURN_NOTE=""
   { fetch_tip && base_full && TURN_NOTE="$(tcli update merged-note --git-dir "$FR" --tip "$RTIP" --base "$BASE_SHA" --change "$ID")"; } \\
@@ -4074,6 +4091,11 @@ resolve_turn() {
 }
 # The commit with the markers, from the workspace repository (it was never pushed).
 resolve_marker() { fgit -c uploadpack.allowAnySHA1InWant=true fetch -q --no-tags "$GITDIR" "$RESOLVE_AT"; }
+# The check itself failed: the branch stays as it is, and a person has to know that nobody looked at it.
+resolve_unchecked() {
+  comment "<!-- zforge:resolve-kept $RESOLVE_OLD $BASE_SHA -->
+Zforge: what the builder pushed to zforge/$ID could not be checked (see the workflow logs). The branch was not put back, so it may hold builder code that nothing checked: look at it, solve what is left of the merge of $DEFAULT_BRANCH and push."
+}
 # $1: the run's bad flag. A solution that does not hold is taken off the branch again: only off exactly the result that
 # was checked (never over a person's push). RESOLVE_BACK: the branch is as it was before the turn.
 resolve_check() {
@@ -4085,12 +4107,13 @@ resolve_check() {
     fresh_repo
     resolve_marker || true
     tcli update resolve-check --git-dir "$FR" --marker "$RESOLVE_AT" --tip "$RESOLVE_OLD" --base "$BASE_SHA" --result "$RESOLVE_OLD" --failed unread \\
-      --change "$ID" --default-branch "$DEFAULT_BRANCH" --repo "$GITHUB_REPOSITORY" --pr "$PR" > /dev/null || echo "::warning::the conflict comment could not be posted"
+      --change "$ID" --default-branch "$DEFAULT_BRANCH" --repo "$GITHUB_REPOSITORY" --pr "$PR" > /dev/null || resolve_unchecked
     return 0
   fi
   result="$RTIP"
   verdict="$(tcli update resolve-check --git-dir "$FR" --marker "$RESOLVE_AT" --tip "$RESOLVE_OLD" --base "$BASE_SHA" --result "$result" --failed "$failed" \\
-    --change "$ID" --default-branch "$DEFAULT_BRANCH" --repo "$GITHUB_REPOSITORY" --pr "$PR")" || verdict=keep
+    --change "$ID" --default-branch "$DEFAULT_BRANCH" --repo "$GITHUB_REPOSITORY" --pr "$PR")" \\
+    || { verdict=keep; [ "$result" = "$RESOLVE_OLD" ] || resolve_unchecked; }
   [ "$verdict" != ok ] || return 0
   RESOLVE_FAILED=1
   [ "$verdict" = back ] || return 0
@@ -4123,6 +4146,11 @@ line_wanted() {
 }
 line_out() {
   local line=""
+  # For the job line, and for the restart job to hand on: what this job verified, when that is the code of line_tip. A
+  # locally run change has no agent in CI: the record on its branch is CI's own.
+  if [[ "\${TIP_CODE:-}" =~ ^[0-9a-f]{64}$ ]] && { [ "$TIP_CODE" = "$OWN_VERIFIED" ] || { [ -n "$LOCAL_MODE" ] && [ "\${CODE_OK:-}" = yes ]; }; }; then
+    echo "line_verified=$TIP_CODE" >> "$GITHUB_OUTPUT"
+  fi
   if [ -n "$TURN" ]; then line=turn
   elif [ -n "$MERGE_RUN" ]; then line=command
   elif [ "\${STAGE:-}" = done ] && [ -n "$PR" ]; then
@@ -4150,8 +4178,21 @@ const LINE_HEAD = `  if [ "$i" = 1 ] && [ -n "$MERGE_RUN" ]; then
     DONE=1
     break
   fi
+  # A restarted AI review hands on what its run verified; it counts for exactly the code that is here.
+  if [ "$i" = 1 ] && [ "\${GITHUB_EVENT_NAME:-}" = workflow_dispatch ] && [[ "$TIP_CODE" =~ ^[0-9a-f]{64}$ ]] && [ "\${ZFORGE_VERIFIED_SIG:-}" = "$TIP_CODE" ]; then
+    OWN_VERIFIED="$TIP_CODE"
+  fi
   if [ "$i" = 1 ] && [ -n "$TURN" ] && [ -n "$PR" ]; then
-    case "$(line_wanted)" in "turn "*) TURN_ON=1 ;; esac
+    case "$(line_wanted)" in
+      "turn "*" verify")
+        TURN_ON=1
+        if [ -z "$LOCAL_MODE" ]; then
+          NEEDS_VERIFY=1
+          [ "$TIP_CODE" = "$OWN_VERIFIED" ] || { CODE_OK=no; VERIFIED_AT=""; }
+        fi
+        ;;
+      "turn "*) TURN_ON=1 ;;
+    esac
   fi
   if [ "$i" = 1 ] && [ -z "$LOCAL_MODE" ] && [ -n "$PR" ]; then
     resolve_left || { comment "Zforge stopped: zforge/$ID holds an unfinished merge with conflicts that could not be looked at (see the workflow logs). The agent was not run. Comment /zforge to try again."; FAILED=1; break; }
@@ -4178,7 +4219,7 @@ if [ -n "$CHANGE" ] && [ -n "$TURN$RUN_LINE" ]; then
   case "$JOB_OUTCOME" in success | failure | cancelled) ;; *) JOB_OUTCOME=failure ;; esac
   COMMAND=""
   if [ "$RUN_LINE" = command ] && [[ "\${COMMENT_ID:-}" =~ ^[1-9][0-9]{0,18}$ ]]; then COMMAND="$COMMENT_ID"; fi
-  args+=(--change "$CHANGE" --token "$TURN" --outcome "$JOB_OUTCOME" --stage "$RUN_STAGE" --tip "$RUN_TIP" --base "$RUN_BASE" --restarted "\${RESTARTED:-no}" --command "$COMMAND" --limited "\${RUN_LIMITED:-}")
+  args+=(--change "$CHANGE" --token "$TURN" --outcome "$JOB_OUTCOME" --stage "$RUN_STAGE" --tip "$RUN_TIP" --base "$RUN_BASE" --restarted "\${RESTARTED:-no}" --command "$COMMAND" --limited "\${RUN_LIMITED:-}" --verified "\${RUN_VERIFIED:-}")
 fi
 ${CLI} line step "\${args[@]}"
 `;

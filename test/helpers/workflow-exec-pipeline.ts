@@ -268,7 +268,7 @@ if (a[0] === 'api' && a[1] === '-X' && a[2] === 'PUT' && /^repos\\/o\\/r\\/pulls
 }
 if (a[0] === 'workflow' && a[1] === 'run') {
   const M = JSON.parse(fs.readFileSync(MAIN, 'utf8'));
-  (M.dispatched = M.dispatched || []).push(Object.fromEntries(a.filter((x) => /^(change|turn)=/.test(x)).map((x) => x.split('='))));
+  (M.dispatched = M.dispatched || []).push(Object.fromEntries(a.filter((x) => /^(change|turn|verified)=/.test(x)).map((x) => x.split('='))));
   fs.writeFileSync(MAIN, JSON.stringify(M, null, 1));
   process.exit(0);
 }
@@ -657,7 +657,7 @@ fs.writeFileSync(path.join(top, 'SHADOW_RAN'), '1');
  */
 const RECORD_RE = `^100644 blob [0-9a-f]+$(printf '\\t')zforge-evidence/issue-1/(meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md|ticket\\.md|baseline\\.json)$`;
 
-function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; failTests?: boolean; priorEvidence?: boolean; hostileInstall?: boolean; installProbe?: boolean; shadow?: boolean; nodeCopy?: boolean; deployApproval?: 'label'; redactProbe?: boolean; redBase?: boolean; seedDir?: string; yaml?: string; agentBin?: string; isolateEnv?: string[]; environments?: string; ci?: { requiredChecks?: string[]; waitMinutes?: number }; aiReview?: boolean } = {}): Pipe {
+function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; failTests?: boolean; priorEvidence?: boolean; hostileInstall?: boolean; installProbe?: boolean; shadow?: boolean; nodeCopy?: boolean; deployApproval?: 'label'; redactProbe?: boolean; redBase?: boolean; seedDir?: string; yaml?: string; agentBin?: string; isolateEnv?: string[]; environments?: string; ci?: { requiredChecks?: string[]; waitMinutes?: number }; aiReview?: boolean; mergeLine?: false } = {}): Pipe {
   const dir = mkdtempSync(join(root, `${name}-`));
   const origin = join(dir, 'origin.git');
   const seed = join(dir, 'seed');
@@ -698,7 +698,8 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
   const yaml4 = opts.environments === undefined ? yaml3 : `${yaml3}  - name: image:postgres\n    version: sha256:${'a'.repeat(64)}\n    license: PostgreSQL\n    reviewedAt: "${today()}"\n    source: https://hub.docker.com/_/postgres\n${opts.environments}`;
   // ci: the client's CI block (the last top-level key, after the thirdParty list).
   const yaml5 = opts.ci === undefined ? yaml4 : `${yaml4}ci:\n  enabled: true\n${opts.ci.requiredChecks === undefined ? '' : `  requiredChecks: [${opts.ci.requiredChecks.join(', ')}]\n`}  waitMinutes: ${opts.ci.waitMinutes ?? 10}\n`;
-  writeFileSync(join(seed, 'zforge.yaml'), opts.redactProbe ? yaml5.replace('testCommand: npm test', 'testCommand: sh probe.sh') : yaml5);
+  const yaml6 = opts.mergeLine === false ? `${yaml5}mergeLine:\n  enabled: false\n` : yaml5;
+  writeFileSync(join(seed, 'zforge.yaml'), opts.redactProbe ? yaml6.replace('testCommand: npm test', 'testCommand: sh probe.sh') : yaml6);
   // A default branch whose tests already fail (the committed FAIL_TESTS); the build removes it (AGENT_FIX_BASE).
   if (opts.redBase) writeFileSync(join(seed, 'FAIL_TESTS'), '');
   if (opts.redactProbe) {
@@ -854,6 +855,7 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
           if (v === '${{ needs.gate.outputs.change }}') cur[k] = p.gateChange;
           // The merge line: the turn input, and what the job `line` reads of the jobs before it.
           if (v === '${{ github.event.inputs.turn }}') cur[k] = event['INPUT_TURN'] ?? '';
+          if (v === '${{ github.event.inputs.verified }}') cur[k] = event['INPUT_VERIFIED'] ?? '';
           if (v === '${{ needs.gate.outputs.change || github.event.inputs.change }}') cur[k] = p.gateChange || (event['DISPATCH_CHANGE'] ?? '');
           if (v === '${{ needs.run.result }}') cur[k] = p.runResult;
           if (v === '${{ needs.restart.outputs.restarted }}') cur[k] = p.restarted;

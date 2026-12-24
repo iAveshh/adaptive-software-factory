@@ -14,6 +14,11 @@ const names = async (git: RunGit, args: string[]): Promise<string[]> => {
   return r.stdout.split('\0').filter(Boolean);
 };
 
+/** The two commits hold the same code: nothing differs outside the change's own evidence folder. Rejects when git cannot tell. */
+export async function sameCode(git: RunGit, a: string, b: string, changeId: string): Promise<boolean> {
+  return (await names(git, [a, b])).every((n) => n.startsWith(`zforge-evidence/${changeId}/`));
+}
+
 /**
  * `codeAt`: the tip when the request was written; `base`: the default branch tip the change is about to land on.
  * `solved`: the conflicting files the tip changed. `extra`: files that must not differ, or (also in `marked`) that still

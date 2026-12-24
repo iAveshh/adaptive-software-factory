@@ -22,7 +22,9 @@ const tipOfBranch = (p: Pipe, n: number): string => git(p, `rev-parse refs/heads
 const onMain = (p: Pipe, path: string): boolean => git(p, `ls-tree --name-only main -- ${path}`) !== '';
 const agentRuns = (p: Pipe): number => readFileSync(p.log, 'utf8').split('\n').filter((l) => l.startsWith('claude stage=')).length;
 const bodies = (p: Pipe, n: number, marker: string): string[] => (read(p, n).comments as string[]).filter((c) => c.includes(marker));
-const dispatched = (p: Pipe): { change: string; turn: string }[] => (read(p, 1).dispatched ?? []) as { change: string; turn: string }[];
+type Dispatch = { change: string; turn: string; verified?: string };
+const dispatched = (p: Pipe): Dispatch[] => (read(p, 1).dispatched ?? []) as Dispatch[];
+const verifyRuns = (p: Pipe): number => readFileSync(p.log, 'utf8').split('\n').filter((l) => l === 'claude stage=verify').length;
 
 const approve = (p: Pipe, n: number, gate: 'spec' | 'plan'): void => {
   const newest = Number(git(p, 'log --all --format=%ct | sort -n | tail -1') || '0') * 1000;
@@ -78,7 +80,7 @@ function command(p: Pipe, n: number, body: string, o: { mutate?: (run: string) =
 
 /** The dispatched run of the newest turn, and its job `line`. */
 function turn(p: Pipe, extra: NodeJS.ProcessEnv = {}, d = dispatched(p).at(-1)!): { run: ReturnType<Pipe['job']>; line: string; change: string } {
-  const event = { EVENT_NAME: 'workflow_dispatch', GITHUB_EVENT_NAME: 'workflow_dispatch', DISPATCH_CHANGE: d.change, INPUT_TURN: d.turn };
+  const event = { EVENT_NAME: 'workflow_dispatch', GITHUB_EVENT_NAME: 'workflow_dispatch', DISPATCH_CHANGE: d.change, INPUT_TURN: d.turn, INPUT_VERIFIED: d.verified ?? '' };
   const run = p.job('run', event, { AGENT_FILE: 'src/unused.js', ...extra });
   return { run, line: ok(p.job('line', event)).out, change: d.change };
 }
@@ -346,7 +348,7 @@ describe('the merge line in the workflow', { timeout: 900_000 }, () => {
     expect(bodies(p, 2, 'zforge:line-held')).toEqual([]);
     expect(t.line).toContain('issue-2: its run stopped at a usage limit');
     expect(dispatched(p)).toHaveLength(1);
-    expect(lineState(p)).toEqual({ turn: null, entries: { 'issue-2': { request: expect.any(Number), state: 'queued' }, 'issue-3': { request: expect.any(Number), state: 'queued' } } });
+    expect(lineState(p)).toEqual({ turn: null, entries: { 'issue-2': { request: expect.any(Number), state: 'queued', paused: expect.any(String) }, 'issue-3': { request: expect.any(Number), state: 'queued' } } });
     const again = command(p, 2, '/zforge');
     ok(again.run);
     expect(p.runOut['line_limited']).toBe('no');
@@ -366,7 +368,7 @@ describe('the merge line in the workflow', { timeout: 900_000 }, () => {
     expect(bodies(p, 2, 'zforge:resolve-help')).toEqual([]);
     expect(bodies(p, 2, 'zforge:line-held')).toEqual([]);
     expect(t.run.out).toContain('not posted, the run stopped at a usage limit');
-    expect(lineState(p)).toEqual({ turn: null, entries: { 'issue-2': { request: expect.any(Number), state: 'queued' } } });
+    expect(lineState(p)).toEqual({ turn: null, entries: { 'issue-2': { request: expect.any(Number), state: 'queued', paused: expect.any(String) } } });
   });
 
   it('a resolve run stopped at the limit after a person pushed: they are told the branch was not put back', () => {
@@ -503,7 +505,7 @@ describe('the merge line in the workflow', { timeout: 900_000 }, () => {
 
   it('the branch cannot be read after the builder ran: a person is asked, no protected-file violation', () => {
     const p = conflicting('line-unread');
-    const t = turnWith(p, patch('resolve_check "$bad" || viol=1;', (f) => `ORIGIN_SAVE="$ORIGIN_URL"; ORIGIN_URL=/nonexistent; ${f} ORIGIN_URL="$ORIGIN_SAVE";`), {});
+    const t = turnWith(p, patch('resolve_check "$bad" || viol=1\n', (f) => `ORIGIN_SAVE="$ORIGIN_URL"; ORIGIN_URL=/nonexistent; ${f}ORIGIN_URL="$ORIGIN_SAVE"\n`), {});
     ok(t.run);
     expect(bodies(p, 2, 'zforge:resolve-help'), t.run.out).toHaveLength(1);
     expect(bodies(p, 2, 'zforge:resolve-help')[0]).toContain('src/page.js');
@@ -590,29 +592,45 @@ describe('the merge line in the workflow', { timeout: 900_000 }, () => {
   });
 
 
-  it('an AI review that runs out of time in a turn is restarted with the same turn, which the line does not end', () => {
-    const p = pipeline('line-restart', { aiReview: true });
+  /** Change 2 has its turn; the run verifies and runs out of time before the AI review: the restart job starts the next. */
+  function restarting(name: string): { p: Pipe; d: Dispatch; event: NodeJS.ProcessEnv; verified: number } {
+    const p = pipeline(name, { aiReview: true });
     finish(p, 1, 'one.js');
     finish(p, 2, 'two.js');
     ok(command(p, 1, '/zforge merge').run);
     command(p, 2, '/zforge merge');
     const d = dispatched(p).at(-1)!;
     const event = { EVENT_NAME: 'workflow_dispatch', GITHUB_EVENT_NAME: 'workflow_dispatch', DISPATCH_CHANGE: d.change, INPUT_TURN: d.turn };
+    const before = verifyRuns(p);
     const handed = ok(p.job('run', event, {}, (run) => run.replace('AI_TIME_BUDGET=1800', 'AI_TIME_BUDGET=0')));
     expect(p.runOut['ai_stage'], handed.out).toBe('ai-review');
     expect(p.runOut['line']).toBe('turn');
+    expect(verifyRuns(p)).toBe(before + 1);
     ok(p.job('restart', event));
     expect(p.restarted).toBe('yes');
-    expect(dispatched(p).at(-1)).toEqual(d);
     expect(dispatched(p)).toHaveLength(2);
     ok(p.job('line', event));
     expect((lineState(p).turn as Obj).token).toBe(d.turn);
+    return { p, d: dispatched(p).at(-1)!, event, verified: before + 1 };
+  }
+
+  it('an AI review that runs out of time in a turn is restarted with the same turn and the verification, and does not verify again', () => {
+    const { p, d, verified } = restarting('line-restart');
+    expect(d).toEqual({ change: 'issue-2', turn: expect.stringMatching(/^[0-9a-f]{32}$/), verified: expect.stringMatching(/^[0-9a-f]{64}$/) });
     const next = turn(p);
     ok(next.run);
-    expect(next.line).toContain('issue-2: merged');
+    expect(next.line, next.run.out.slice(-3000)).toContain('issue-2: merged');
+    expect(verifyRuns(p)).toBe(verified);
     expect(onMain(p, 'src/two.js')).toBe(true);
   });
 
+  it('a restarted run that is handed another code signature verifies again', () => {
+    const { p, verified } = restarting('line-restart-forged');
+    const next = turn(p, {}, { ...dispatched(p).at(-1)!, verified: 'a'.repeat(64) });
+    ok(next.run);
+    expect(verifyRuns(p)).toBe(verified + 1);
+    expect(next.line, next.run.out.slice(-3000)).toContain('issue-2: merged');
+  });
 
   it('a turn whose client checks never start is held, and the next change starts', () => {
     const p = pipeline('line-ci', { ci: { requiredChecks: ['build'] } });
@@ -635,6 +653,108 @@ describe('the merge line in the workflow', { timeout: 900_000 }, () => {
     expect(line).toContain('issue-2: gave up its turn');
     expect(line).toContain('issue-3: it is its turn');
     expect(onMain(p, 'src/two.js')).toBe(false);
+  });
+
+
+  it('the ordinary flow verifies once per build and once per turn', () => {
+    const p = pipeline('line-once');
+    finish(p, 1, 'one.js');
+    finish(p, 2, 'two.js');
+    expect(verifyRuns(p)).toBe(2);
+    ok(command(p, 1, '/zforge merge').run);
+    command(p, 2, '/zforge merge');
+    const t = turn(p);
+    expect(t.line, t.run.out.slice(-3000)).toContain('issue-2: merged');
+    expect(verifyRuns(p)).toBe(3);
+  });
+
+  it('a person pushes during resolve while main changed a protected file: their commit stays', () => {
+    const p = conflicting('line-person-protected');
+    onMainNow(p, '.github/CODEOWNERS', '* @alice');
+    const t = turn(p, { AGENT_PERSON: 'before' });
+    expect(git(p, `ls-tree --name-only ${branchOf(2)} -- person.txt`), t.run.out.slice(-3000)).toBe('person.txt');
+    expect(bodies(p, 2, 'modified protected files')).toEqual([]);
+    expect(bodies(p, 2, 'was not put back')).toHaveLength(1);
+    expect(onMain(p, 'person.txt')).toBe(false);
+  });
+
+  it('a protected file changed by main is no violation of a builder that solves the conflict', () => {
+    const p = conflicting('line-main-protected');
+    onMainNow(p, '.github/CODEOWNERS', '* @alice');
+    const t = turn(p);
+    expect(t.line, t.run.out.slice(-3000)).toContain('issue-2: merged');
+    expect(bodies(p, 2, 'modified protected files')).toEqual([]);
+  });
+
+  it('a protected file pushed during resolve on the branch of before the merge is still a violation', () => {
+    const p = conflicting('line-resolve-protected');
+    onMainNow(p, '.github/CODEOWNERS', '* @alice');
+    const tip = tipOf(p, 2);
+    const hook = join(p.dir, 'protected.sh');
+    writeFileSync(hook, `cd "${p.dir}" && git clone -q -b ${branchOf(2)} "${p.origin}" sneak && cd sneak && git config user.email b@b && git config user.name bot && mkdir -p .claude && echo x > .claude/settings.json && git add -f .claude && git commit -qm sneak && git push -q origin HEAD\n`);
+    const t = turnWith(p, patch('  work_close || viol=1\n  tools_dirty', (f) => `[ "$stage" != resolve ] || bash "${hook}"\n${f}`), { AGENT_RESOLVE: 'nothing' });
+    expect(bodies(p, 2, 'modified protected files'), t.run.out.slice(-3000)).toHaveLength(1);
+    expect(tipOf(p, 2)).toBe(tip);
+  });
+
+  it('a forged verification left by a run that was killed does not merge: the change gets a turn that verifies', () => {
+    const p = conflicting('line-killed');
+    const d = dispatched(p).at(-1)!;
+    const forge = join(p.dir, 'forge.sh');
+    writeFileSync(forge, `set -e
+S="$(git ls-tree -r -z HEAD | { grep -z -v -E "^100644 blob [0-9a-f]+"$'\\t'"zforge-evidence/issue-2/(meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md|ticket\\.md|baseline\\.json)\\$" || true; } | sha256sum | cut -c1-64)"
+git commit -q --allow-empty -m "$(printf 'x\\n\\nZforge-Verified-Code: %s' "$S")" && git push -q origin HEAD
+kill -9 $PPID\n`);
+    const event = { EVENT_NAME: 'workflow_dispatch', GITHUB_EVENT_NAME: 'workflow_dispatch', DISPATCH_CHANGE: d.change, INPUT_TURN: d.turn };
+    const dead = p.job('run', event, { AGENT_FILE: 'src/unused.js' }, patch('  work_close || viol=1\n  tools_dirty', (f) => `[ "$stage" != resolve ] || bash "${forge}"\n${f}`));
+    expect(dead.rc).not.toBe(0);
+    ok(p.job('line', event));
+    const before = { main: main(p), verify: verifyRuns(p), turns: dispatched(p).length };
+    const again = command(p, 2, '/zforge');
+    ok(again.run);
+    expect(verifyRuns(p)).toBe(before.verify);
+    expect(main(p), again.line).toBe(before.main);
+    expect(dispatched(p)).toHaveLength(before.turns + 1);
+    const t = turn(p);
+    ok(t.run);
+    expect(verifyRuns(p), t.run.out.slice(-3000)).toBe(before.verify + 1);
+    expect(t.line).toContain('issue-2: merged');
+  });
+
+  it.each(['markers', 'extra'])('a resolve-check that crashes (%s) says that unchecked code is on the branch', (mode) => {
+    const p = conflicting(`line-crash-${mode}`);
+    const t = turnWith(p, (r) => r.replaceAll('tcli update resolve-check', () => 'false update resolve-check'), { AGENT_RESOLVE: mode });
+    expect(bodies(p, 2, 'zforge:resolve-kept'), t.run.out.slice(-3000)).toHaveLength(1);
+    expect(bodies(p, 2, 'zforge:line-held')[0]).toContain('its run stopped at stage await-conflict-help');
+  });
+
+  it('a change whose turns keep stopping at a usage limit does not starve the next one', () => {
+    const p = pipeline('line-starve');
+    finish(p, 1, 'one.js');
+    finish(p, 2, 'two.js');
+    finish(p, 3, 'three.js');
+    ok(command(p, 1, '/zforge merge').run);
+    command(p, 2, '/zforge merge');
+    turn(p, { AGENT_LIMIT_AT: 'verify' });
+    command(p, 3, '/zforge merge');
+    expect(dispatched(p).map((d) => d.change)).toEqual(['issue-2', 'issue-3']);
+    const t = turn(p);
+    expect(t.line, t.run.out.slice(-3000)).toContain('issue-3: merged');
+    expect(t.line).toContain('issue-2: it is its turn');
+  });
+
+  it('with the line off, /zforge merge is answered once and nothing else happens', () => {
+    const p = pipeline('line-off', { mergeLine: false });
+    ok(p.job('run', { EVENT_NAME: 'issues', ISSUE_NUMBER: '1', SENDER_LOGIN: 'alice' }));
+    const before = { agents: agentRuns(p), tip: tipOfBranch(p, 1) };
+    const event = { EVENT_NAME: 'issue_comment', ISSUE_NUMBER: '5', COMMENT_ID: String(say(p, 1, '/zforge merge')) };
+    const run = ok(p.job('run', event));
+    expect(bodies(p, 1, 'the merge line is switched off'), run.out.slice(-3000)).toHaveLength(1);
+    expect(bodies(p, 1, 'merge the pull request yourself')).toHaveLength(1);
+    ok(p.job('run', event));
+    expect(bodies(p, 1, 'the merge line is switched off')).toHaveLength(1);
+    expect(agentRuns(p)).toBe(before.agents);
+    expect(tipOfBranch(p, 1)).toBe(before.tip);
   });
 
 });

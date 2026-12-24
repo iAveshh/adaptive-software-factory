@@ -365,6 +365,24 @@ describe('classifyComment', () => {
   });
 });
 
+describe('classifyComment with the merge line off', () => {
+  it('answers a merge command once and does not advertise the merge commands', async () => {
+    const gh = client();
+    expect(await classifyComment(gh, { pr: 7, id: 80, login: 'alice', body: '/zforge merge', bot: false }, { line: false })).toBe('merge');
+    expect(gh.posted).toHaveLength(1);
+    const again = client({ comments: [{ id: 1, login: 'github-actions[bot]', at: '2026-12-24T10:00:00Z', body: gh.posted[0]! }] });
+    expect(await classifyComment(again, { pr: 7, id: 80, login: 'alice', body: '/zforge merge', bot: false }, { line: false })).toBe('merge');
+    expect(again.posted).toEqual([]);
+    expect(gh.posted[0]).toContain('the merge line is switched off in this project');
+    expect(gh.posted[0]).toContain('merge the pull request yourself');
+    expect(await classifyComment(gh, { pr: 7, id: 81, login: 'tri', body: '/zforge merge off', bot: false }, { line: false })).toBe('denied');
+    expect(await classifyComment(gh, { pr: 7, id: 82, login: 'alice', body: '/zforge please', bot: false }, { line: false })).toBe('unknown');
+    expect(gh.posted).toHaveLength(2);
+    expect(gh.posted[1]).toContain('`/zforge update`');
+    expect(gh.posted[1]).not.toContain('/zforge merge');
+  });
+});
+
 describe('/zforge update (item 8)', () => {
   const ctx = { pr: 7, issue: 1, changeId: 'issue-1', log: '' };
   const F = { specDrafted: true, specApproved: true, planDrafted: true, planApproved: true, built: true, verified: true } as never;

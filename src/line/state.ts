@@ -9,7 +9,8 @@ const request = z.number().int().positive();
 const lineSchema = z.strictObject({
   // `dispatched`: the turn's run was started. A turn saved without it is started again, with the same token.
   turn: z.strictObject({ change: changeId, request, since: z.string(), token: z.string(), dispatched: z.boolean() }).nullable(),
-  entries: z.record(changeId, z.strictObject({ request, state: z.enum(['queued', 'held']) })),
+  // `paused`: when a turn of the change last stopped at a usage limit; it waits behind the others until a run ends without one.
+  entries: z.record(changeId, z.strictObject({ request, state: z.enum(['queued', 'held']), paused: z.string().optional() })),
 });
 
 export type LineState = z.infer<typeof lineSchema>;
@@ -28,10 +29,16 @@ export function parseLine(text: string | null): { state: LineState; bad: boolean
   return { state: empty(), bad: true };
 }
 
-/** Who gets the next turn: the queued change with the oldest request (comment ids grow with time). Null during a turn. */
+type Entry = LineState['entries'][string];
+
+/** The order of the line: the oldest request first (comment ids grow with time); paused changes last, the longest paused first. */
+export const lineOrder = ([, a]: [string, Entry], [, b]: [string, Entry]): number =>
+  Number(a.paused !== undefined) - Number(b.paused !== undefined) || (a.paused ?? '').localeCompare(b.paused ?? '') || a.request - b.request;
+
+/** Who gets the next turn: the first queued change in the line's order. Null during a turn. */
 export function nextInLine(s: LineState): string | null {
   if (s.turn !== null) return null;
-  const queued = Object.entries(s.entries).filter(([, e]) => e.state === 'queued').sort(([, a], [, b]) => a.request - b.request);
+  const queued = Object.entries(s.entries).filter(([, e]) => e.state === 'queued').sort(lineOrder);
   return queued[0]?.[0] ?? null;
 }
 
