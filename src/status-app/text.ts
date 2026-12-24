@@ -98,10 +98,12 @@ export function overviewText(s: Snapshot, now: number = Date.now()): string {
   const failed = s.open.filter((c) => c.status === 'failed').length;
   out.push(`${s.repo}: ${s.open.length} open, ${waiting} waiting on people, ${failed} failed.${s.paused ? ' (updates paused)' : ''}`);
   const least = h.costPartial > 0 ? 'at least ' : '';
-  const cost = `${least}$${h.costTotal.toFixed(2)}`;
-  const without = h.costPartial > 0 ? `; ${changesText(h.costPartial)} gave no full figure` : '';
+  // No merged change with a figure: unknown, which is not $0.00.
+  const none = h.merged > 0 && h.costMissing === h.merged;
+  const cost = none ? 'spend not reported' : `${least}$${h.costTotal.toFixed(2)} at API prices`;
+  const without = !none && h.costPartial > 0 ? `; ${changesText(h.costPartial)} gave no full figure` : '';
   if (!h.enoughHistory || h.medianTicketToMergeMs === null) {
-    out.push(`Last 14 days: ${h.merged} merged, ${cost} at API prices${without}; not enough history yet for the other figures.`);
+    out.push(`Last 14 days: ${h.merged} merged, ${cost}${without}; not enough history yet for the other figures.`);
   } else {
     out.push(
       'Last 14 days:',
@@ -111,7 +113,7 @@ export function overviewText(s: Snapshot, now: number = Date.now()): string {
       ...(h.approvalWaits.length === 0 ? [] : [`- median wait at each approval: ${h.approvalWaits.map((w) => `${w.kind} ${ageText(w.medianMs)} (${changesText(w.changes)})`).join(', ')}`]),
       `- merged without a failed run: ${h.cleanShare === null ? 'not measured' : pct(h.cleanShare)}`,
       `- extra agent runs: ${extraRunsText(h.extraRuns)}`,
-      `- spend: ${cost} at API prices${h.costPerChange === null ? '' : ` (${h.costMissing === 0 ? least : 'about '}$${h.costPerChange.toFixed(3)} per change)`}${without}`,
+      `- spend: ${none ? 'not reported' : cost}${h.costPerChange === null ? '' : ` (${h.costMissing === 0 ? least : 'about '}$${h.costPerChange.toFixed(3)} per change)`}${without}`,
     );
   }
   if (h.spend) out.push(`By agent, at API prices (merged, last 14 days):`, ...h.spend.rows.map((r) => `- ${rowText(r)}`));

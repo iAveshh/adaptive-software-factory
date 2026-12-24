@@ -187,10 +187,12 @@ function Item(p: { i: SpendItem; agent: string | null; share: number; open: bool
 /** A picked agent in one line: runs, failed runs, dollars a run and share of the total. */
 function agentLine(r: SpendRow, total: SpendRow): string {
   const about = r.costUsd.unknown ? 'about ' : '';
+  // Dollars a run are over the runs with a figure; a row without that count gives one only when no figure is missing.
+  const priced = r.priced ?? (r.costUsd.unknown ? 0 : (r.runs ?? 0));
   const parts =
     r.runs === null
       ? ['number of runs not known']
-      : [`${r.runs} run${r.runs === 1 ? '' : 's'}`, `${r.failed === 0 ? 'none' : r.failed} failed`, ...(r.costUsd.none || r.runs === 0 ? [] : [`${about}${dollars(r.costUsd.sum / r.runs)} a run`])];
+      : [`${r.runs} run${r.runs === 1 ? '' : 's'}`, `${r.failed === 0 ? 'none' : r.failed} failed`, ...(r.costUsd.none || priced === 0 ? [] : [`${about}${dollars(r.costUsd.sum / priced)} a run`])];
   if (!r.costUsd.none && total.costUsd.sum > 0) {
     parts.push(`${r.costUsd.unknown || total.costUsd.unknown ? 'about ' : ''}${Math.round((r.costUsd.sum / total.costUsd.sum) * 100)}% of the total`);
   }

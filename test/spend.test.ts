@@ -152,3 +152,11 @@ describe('sumSpends', () => {
     expect(sumSpends(records.map(summarize))).toEqual(summarize({ costUsd: 2.25, runs: records.flatMap((r) => r.runs) }));
   });
 });
+
+describe('how many runs gave a dollar figure', () => {
+  it('is counted per row and survives adding changes up', () => {
+    const a = summarize({ costUsd: 2, runs: [{ stage: 'build', model: null, costUsd: 2 }, { stage: 'build', model: null, costUsd: null }] });
+    expect(a.rows[0]).toMatchObject({ runs: 2, priced: 1 });
+    expect(sumSpends([a, a])!.rows[0]).toMatchObject({ runs: 4, priced: 2 });
+  });
+});

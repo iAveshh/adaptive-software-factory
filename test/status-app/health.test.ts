@@ -500,3 +500,20 @@ describe('mergedChanges: what the card drills into', () => {
     expect(mergedChanges([closed(8, D)], now)[0]).toMatchObject({ waits: {}, failedRun: false, extraRuns: null, reviewRounds: null });
   });
 });
+
+describe('computeHealth: a cost of 0 without a run is no figure', () => {
+  it('counts it as missing, so the average and the total agree', () => {
+    const h = computeHealth([closed(1, D, { costUsd: 0.5 }), closed(2, 2 * D, { costUsd: 0 }), closed(3, 3 * D, { costUsd: 0, cost: { costUsd: 0, runs: [] } })], [], now);
+    expect(h).toMatchObject({ costTotal: 0.5, costPerChange: 0.5, costMissing: 2, costPartial: 2 });
+  });
+  it('keeps a 0 that a run gave', () => {
+    const h = computeHealth([closed(1, D, { costUsd: 0, cost: { costUsd: 0, runs: [{ stage: 'build', model: null, costUsd: 0 }] } })], [], now);
+    expect(h).toMatchObject({ costPerChange: 0, costMissing: 0, costPartial: 0 });
+  });
+  it('leaves the spend trend empty where merged changes gave no figure', () => {
+    const h = computeHealth([1, 2, 3, 4, 5].map((pr) => closed(pr, D, { costUsd: 0 })), [], now);
+    expect(h.enoughHistory).toBe(true);
+    expect(h.trends.spend[13]).toBeNull();
+    expect(h.trends.spend[0]).toBe(0);
+  });
+});

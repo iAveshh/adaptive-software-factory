@@ -13,6 +13,8 @@ export interface SpendRow {
   /** Null for "Earlier runs": their number is not known. */
   runs: number | null;
   failed: number;
+  /** The runs that gave a dollar figure; absent where the number of runs is not known. */
+  priced?: number;
   /** input + cache writes. */
   newInput: Figure;
   cached: Figure;
@@ -71,6 +73,7 @@ function row(agent: string, runs: readonly RunCost[]): SpendRow {
   const token = (f: (t: NonNullable<RunCost['tokens']>) => number): Figure => figure(runs.map((r) => (r.tokens === undefined ? null : f(r.tokens))));
   return {
     agent, runs: runs.length, failed: runs.filter((r) => r.failed === true).length,
+    priced: runs.filter((r) => r.costUsd !== null).length,
     newInput: token((t) => t.input + t.cacheWrite), cached: token((t) => t.cacheRead), output: token((t) => t.output),
     costUsd: figure(runs.map((r) => r.costUsd)),
   };
@@ -105,7 +108,9 @@ function addFigures(parts: readonly Figure[]): Figure {
 export function addRows(agent: string, rows: readonly SpendRow[]): SpendRow {
   const counted = rows.flatMap((r) => (r.runs === null ? [] : [r.runs]));
   const of = (k: 'newInput' | 'cached' | 'output' | 'costUsd'): Figure => addFigures(rows.map((r) => r[k]));
+  const priced = rows.flatMap((r) => (r.runs === null ? [] : [r.priced]));
   return {
+    ...(priced.length > 0 && priced.every((n) => n !== undefined) ? { priced: priced.reduce((a, b) => a + b, 0) } : {}),
     agent, runs: counted.length === 0 ? null : counted.reduce((a, b) => a + b, 0), failed: rows.reduce((a, r) => a + r.failed, 0),
     newInput: of('newInput'), cached: of('cached'), output: of('output'), costUsd: of('costUsd'),
   };
@@ -143,6 +148,12 @@ export function shortCount(n: number): string {
 }
 
 export const dollars = (n: number): string => `$${n.toFixed(2)}`;
+
+/** A change's known dollars: the spend's total, else the cost figure; null when there is none. A 0 without a run is not a figure. */
+export function dollarsOf(x: { spend?: Spend | null; costUsd: number | null }): number | null {
+  const total = x.spend?.total.costUsd;
+  return total && !total.none ? total.sum : x.costUsd || null;
+}
 
 const runsText = (n: number): string => `${n} run${n === 1 ? '' : 's'}`;
 

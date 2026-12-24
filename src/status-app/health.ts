@@ -2,7 +2,7 @@ import { approvalsFromEvents, isBotLogin, labelEventsFromRest, REVOKE_MARKER, ty
 import type { ChangeView, PullSummary, RawComment, RawCommit, RawRun } from './change.js';
 import { costOf, costRecordOf, evidence as evidenceFile, fromRepo, later, MARKERS, newestMarked, notFound, spendOf } from './change.js';
 import type { CostRecord } from '../evidence/cost.js';
-import { totalOf, type Spend } from '../evidence/spend.js';
+import { dollarsOf, totalOf, type Spend } from '../evidence/spend.js';
 import type { ReadClient } from './github.js';
 import { GithubReadError, isRateLimitError } from './github.js';
 import { checksLocalCommit, pair, type Row, ROWS, rowOfRun, type Span } from './timeline.js';
@@ -253,7 +253,9 @@ export async function readClosed(c: ReadClient, repo: string, since: string, o: 
   return { changes, leftOut };
 }
 
-const partial = (c: ClosedChange): boolean => c.costUsd === null || (c.cost?.runs ?? []).some((r) => r.costUsd === null);
+/** A merged change's dollars, by the rule the card's drill-down uses. */
+const figureOf = (c: ClosedChange): number | null => dollarsOf({ spend: spendOf(c.cost ?? null), costUsd: c.costUsd });
+const partial = (c: ClosedChange): boolean => figureOf(c) === null || (c.cost?.runs ?? []).some((r) => r.costUsd === null);
 
 /** The agents' totals over these changes' records, read as one; `missing` changes without a full figure mark the total. */
 function spendOver(inWindow: ClosedChange[], missing: number): Spend | null {
@@ -367,13 +369,18 @@ export function computeHealth(closed: ClosedChange[], open: ChangeView[], now: n
   const before = figures(prior);
 
   const split = inWindow.filter((c) => c.waits.length > 0 && c.agentRuns.length > 0);
-  const costs = inWindow.map((c) => c.costUsd).filter((x): x is number => x !== null);
+  const costs = inWindow.map(figureOf).filter((x): x is number => x !== null);
   const costTotal = cents(costs.reduce((s, x) => s + x, 0));
 
   const days = Array.from({ length: POINTS }, (_, i) => now - (POINTS - 1 - i) * DAY);
   const points = days.map((end) => figures(mergedIn(closed, end)));
   const gap = (f: (p: Figures) => number | null): (number | null)[] => points.map((p) => (enoughHistory ? f(p) : null));
-  const spend = days.map((end) => (enoughHistory ? cents(inWindow.filter((c) => mergedTime(c) <= end).reduce((s, c) => s + (c.costUsd ?? 0), 0)) : null));
+  // Null, not 0, where the changes merged by then gave no figure at all.
+  const spend = days.map((end) => {
+    const by = inWindow.filter((c) => mergedTime(c) <= end);
+    const known = by.map(figureOf).filter((x): x is number => x !== null);
+    return enoughHistory && (by.length === 0 || known.length > 0) ? cents(known.reduce((s, x) => s + x, 0)) : null;
+  });
 
   const recent = closed
     .filter((c) => mergedTime(c) > now - RECENT_DAYS * DAY && mergedTime(c) <= now)

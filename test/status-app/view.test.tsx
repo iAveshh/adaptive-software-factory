@@ -819,7 +819,7 @@ describe('AI review on the cards', () => {
   });
 
   it('the board shows the "Decision needed" strip only with a decision waiting, and the avg rounds figure', async () => {
-    await start(board(health(), { open: [...snapshot().open, aiChange(33)] }), [
+    await start(board(health({ avgReviewRounds: 2.3 }), { open: [...snapshot().open, aiChange(33)] }), [
       quiet(), // the poll that comes at once
       quiet({ changed: [aiChange(33)], reviewText: { 33: reviewText() } }),
       quiet({ changed: [aiChange(33, { stage: 'ai-fix', status: 'agent', current: { kind: 'agent-ci', since: iso(0) }, review: review(33, { counts: { high: 0, medium: 1, low: 1, decision: 0 } }) })] }),
@@ -1489,5 +1489,44 @@ describe('review findings', () => {
     await start(changeScreen(v));
     await click('[data-stage-line="spec"]');
     expect(detail('spec').textContent).toContain('No agent run recorded.');
+  });
+
+  it('the spend tile says "not reported" when no merged change has a figure', async () => {
+    await start(board(health({ merged: 3, costTotal: 0, costPerChange: null, costMissing: 3, costPartial: 3 })));
+    expect(q('[data-tile="spend"] [data-value]')[0]?.textContent).toBe('—');
+    expect(q('[data-tile="spend"] [data-delta]')[0]?.textContent).toBe('not reported');
+  });
+
+  it('the spend tile keeps $0.00 for no merged change at all', async () => {
+    await start(board(health({ merged: 0, costTotal: 0, costPerChange: null, costMissing: 0, costPartial: 0 })));
+    expect(q('[data-tile="spend"] [data-value]')[0]?.textContent).toBe('$0.00');
+  });
+
+  it('a picked agent’s dollars a run are over the runs with a figure', async () => {
+    await start(board(health(), { open: [] }), [quiet({ merged: [mergedChange(9, 1, [run('build', 2), run('build', null)])] })]);
+    await spendTab();
+    await click('[data-agent="Build"]');
+    expect(q('[data-agent-line]')[0]?.textContent).toContain('2 runs, none failed, about $2.00 a run');
+  });
+
+  it('extra runs are a lower bound, in the drill-down and in the detail', async () => {
+    const merged = [mergedChange(9, 1, [run('build', 1)], { failedRun: true, extraRuns: 0 }), mergedChange(8, 2, [run('build', 1)], { failedRun: true, extraRuns: 2 })];
+    await start(board(health(), { open: [] }), [quiet({ merged })]);
+    await click('[data-tile="clean"]');
+    expect(q('[data-drill-line] .line-v').map((e) => e.textContent)).toEqual(['at least 2 extra runs', 'none seen']);
+    await click('[data-drill-line][data-pr="8"]');
+    expect(q('[data-merged-detail]')[0]?.textContent).toContain('extra runsat least 2 extra runs');
+  });
+
+  it('the Review rounds tile stays when no change is open', async () => {
+    await start(board(health({ avgReviewRounds: 2.3 }), { open: [] }));
+    expect(q('[data-tile="rounds"] [data-value]')[0]?.textContent).toBe('2.3');
+  });
+
+  it('a long unbroken title in a drill-down line can wrap', () => {
+    const css = readFileSync(join(process.cwd(), 'src/status-app/view/theme.css'), 'utf8');
+    const rule = /\.line \.title\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(rule).toContain('min-width: 0');
+    expect(rule).toContain('overflow-wrap: anywhere');
   });
 });

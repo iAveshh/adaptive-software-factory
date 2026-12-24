@@ -4,7 +4,7 @@ import { dollars } from '../../evidence/spend.js';
 import type { Health, MergedChange } from '../health.js';
 import { ageText } from '../text.js';
 import { drillDown, type Tile } from './controls.js';
-import { MergedDetail, waitsText } from './merged.js';
+import { extraRunsSeen, MergedDetail, waitsText } from './merged.js';
 import { countUp, stopCount } from './motion.js';
 import { moneyOf } from './spend.js';
 
@@ -130,6 +130,8 @@ function Tiles(p: { h: Health; aiReview: boolean; open: Tile | null; onOpen(tile
   // A merged change without a full figure: the spend figures are lower bounds.
   const plus = h.costPartial > 0 ? '+' : '';
   const spent = (x: number) => `${dollars(x)}${plus}`;
+  // No merged change with a figure: unknown, which is not $0.00.
+  const none = h.merged > 0 && h.costMissing === h.merged;
   const tile = (id: Tile) => ({ id, open: p.open === id, onOpen: () => p.onOpen(id) });
   return (
     <div class={p.aiReview ? 'kpis six' : 'kpis'}>
@@ -141,8 +143,8 @@ function Tiles(p: { h: Health; aiReview: boolean; open: Tile | null; onOpen(tile
         delta={e ? delta(waiting, h.prior.waitingShare, pts, true) : null} />
       <Kpi {...tile('clean')} label="No failed run" value={clean === null ? '—' : pct(clean)} n={clean} fmt={pct} enough={e} points={h.trends.cleanShare}
         delta={e ? delta(clean, h.prior.cleanShare, pts, false) : null} />
-      <Kpi {...tile('spend')} label="Spend · 14d" value={spent(h.costTotal)} n={h.costTotal} fmt={spent} enough={e} points={h.trends.spend} plain note={plus === '' ? undefined : `${h.costPartial} merged without a full figure`}
-        delta={{ text: `${h.costPerChange === null ? 'none reported' : `${h.costMissing === 0 ? spent(h.costPerChange) : `~${dollars(h.costPerChange)}`} each`}`, better: null }} />
+      <Kpi {...tile('spend')} label="Spend · 14d" value={none ? '—' : spent(h.costTotal)} n={none ? null : h.costTotal} fmt={spent} enough={e} points={h.trends.spend} plain note={plus === '' ? undefined : `${h.costPartial} merged without a full figure`}
+        delta={{ text: none ? 'not reported' : h.costPerChange === null ? 'none reported' : `${h.costMissing === 0 ? spent(h.costPerChange) : `~${dollars(h.costPerChange)}`} each`, better: null }} />
       {p.aiReview ? (
         <Kpi {...tile('rounds')} label="Review rounds" value={h.avgReviewRounds == null ? '—' : rounds(h.avgReviewRounds)} n={h.avgReviewRounds ?? null} fmt={rounds}
           enough={e} points={h.trends.reviewRounds ?? []} delta={null} />
@@ -169,7 +171,7 @@ function valueOf(tile: Tile, m: MergedChange, now: number): string {
     case 'waiting':
       return waitsText(m);
     case 'clean':
-      return m.extraRuns === null ? 'extra runs not counted' : `${m.extraRuns} extra run${m.extraRuns === 1 ? '' : 's'}`;
+      return extraRunsSeen(m.extraRuns);
     case 'spend':
       return moneyOf(m.spend, m.costUsd).usd;
     case 'rounds':

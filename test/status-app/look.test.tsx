@@ -96,7 +96,7 @@ describe('the figures', () => {
     await click('[data-tile="waiting"]');
     expect(lines()).toEqual(['#9Merged change 9spec 2m']);
     await click('[data-tile="clean"]');
-    expect(lines()).toEqual(['#8Merged change 82 extra runs']);
+    expect(lines()).toEqual(['#8Merged change 8at least 2 extra runs']);
     await click('[data-tile="spend"]');
     expect(lines()).toEqual(['#9Merged change 9$2.50', '#8Merged change 8not reported']);
     expect(one('[data-tab="overview"]').getAttribute('aria-selected')).toBe('true');
@@ -124,7 +124,7 @@ describe('the figures', () => {
     await click('[data-merged-detail] [data-action="pr"]');
     expect(bridge.openLink).toHaveBeenLastCalledWith(`https://github.com/${REPO}/pull/9`);
     await click('[data-drill-line][data-pr="8"]');
-    expect(one('[data-merged-detail]').textContent).toContain('extra runs2');
+    expect(one('[data-merged-detail]').textContent).toContain('extra runsat least 2 extra runs');
     expect(one('[data-merged-detail]').textContent).toContain('failed runyes');
     expect(one('[data-merged-detail]').textContent).toContain('review rounds3');
     expect(one('[data-merged-detail]').textContent).toContain('Spend not reported.');

@@ -606,6 +606,7 @@ button.pill[aria-pressed="true"] { border-color: var(--edge); background: var(--
 
 .line:hover,
 .line[aria-expanded="true"] { background: var(--lit); }
+.line .title { min-width: 0; overflow-wrap: anywhere; }
 .line-v { font-size: 11.5px; }
 
 /* An opened thing inside a change: a merged change, a stage, a decision. */

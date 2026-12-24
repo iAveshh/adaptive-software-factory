@@ -108,8 +108,11 @@ describe('text answers', () => {
     // The average leaves a change without any cost out, so it is no lower bound.
     const missing = overviewText(snap({ health: health({ merged: 5, medianTicketToMergeMs: 3600_000, enoughHistory: true, costTotal: 1.234, costPerChange: 0.247, costPartial: 1, costMissing: 1 }) }));
     expect(missing).toContain('at least $1.23 at API prices (about $0.247 per change)');
-    const few = overviewText(snap({ health: health({ merged: 1, costTotal: 0, costPartial: 1 }) }));
-    expect(few).toContain('Last 14 days: 1 merged, at least $0.00 at API prices; 1 change gave no full figure; not enough history yet');
+    const few = overviewText(snap({ health: health({ merged: 1, costTotal: 0, costPartial: 1, costMissing: 1 }) }));
+    expect(few).toContain('Last 14 days: 1 merged, spend not reported; not enough history yet');
+    const all = overviewText(snap({ health: health({ merged: 5, medianTicketToMergeMs: 3600_000, enoughHistory: true, costTotal: 0, costPerChange: null, costPartial: 5, costMissing: 5 }) }));
+    expect(all).toContain('- spend: not reported');
+    expect(all).not.toContain('$0.00');
   });
   it('overviewText lists the merged changes with the highest spend after the agents', () => {
     const topSpend = [{ pr: 12, title: 'Big one', costUsd: 1.4 }, { pr: 11, title: 'Partial', costUsd: 0.5, partial: true as const }];

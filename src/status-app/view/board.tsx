@@ -279,7 +279,8 @@ export function Board(p: BoardProps) {
   };
   const owners = [...new Set(p.list.flatMap((v) => (v.owner === null ? [] : [v.owner])))].sort();
   const stages = stagesOf(p.list);
-  const ai = p.list.some((v) => v.aiReview === true);
+  // The figures carry review rounds only with the AI reviewer on, which holds with no change open too.
+  const ai = p.list.some((v) => v.aiReview === true) || h?.avgReviewRounds !== undefined;
   // A picked person, stage or pill that the open changes no longer have is dropped, so the list is not silently empty.
   const state = !ai && (filters.state === 'review' || filters.state === 'decision') ? null : filters.state;
   const owner = filters.owner !== null && owners.includes(filters.owner) ? filters.owner : null;

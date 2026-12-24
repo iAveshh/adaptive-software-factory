@@ -12,13 +12,17 @@ const duration = (ms: number): string => (Number.isFinite(ms) ? ageText(ms) : 'u
 export const waitsText = (m: MergedChange): string =>
   APPROVALS.flatMap((k) => (m.waits[k] === undefined ? [] : [`${k} ${ageText(m.waits[k]!)}`])).join(' · ');
 
+/** A merged change's extra runs: a run that left no commit is not seen, so a count is a lower bound. */
+export const extraRunsSeen = (n: number | null): string =>
+  n === null ? 'extra runs not counted' : n === 0 ? 'none seen' : `at least ${n} extra run${n === 1 ? '' : 's'}`;
+
 export function MergedDetail(p: { m: MergedChange }) {
   const { m } = p;
   const { go, refused } = useGo();
   const facts: [string, string][] = [
     ['ticket → merge', duration(m.leadMs)],
     ['wait at approvals', waitsText(m) || 'none recorded'],
-    ['extra runs', m.extraRuns === null ? 'not counted' : m.extraRuns === 0 ? 'none seen' : String(m.extraRuns)],
+    ['extra runs', m.extraRuns === null ? 'not counted' : extraRunsSeen(m.extraRuns)],
     ['failed run', m.failedRun ? 'yes' : 'no'],
     ['review rounds', m.reviewRounds === null ? 'not recorded' : String(m.reviewRounds)],
   ];
