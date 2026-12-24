@@ -2369,6 +2369,32 @@ ${GOOD_SPEC.replace('## Problem', '## Problem\nRevised.')}SPEC`;
     expect(s.lastCommitMessage(BR)).toContain('Zforge-Usage-Limit: command 501');
   }, 60_000);
 
+  it.each([
+    ['an uncommitted source file', 'echo x > new.js'],
+    ['a changed tracked file', 'echo x >> zforge.yaml.note && git add zforge.yaml.note'],
+    ['a draft in the evidence folder', `mkdir -p zforge-evidence/${ID} && echo half > zforge-evidence/${ID}/spec.md`],
+  ])('keeps the worktree with %s, and the next run works once it is removed', async (_name, work) => {
+    const s = scenario('limit-dirty', limitOnce(DRAFT_SPEC, work));
+    const r = await run(s);
+    expect(r.code).toBe(1);
+    expect(s.worktrees()).toHaveLength(1);
+    const wt = join(s.tmp, s.worktrees()[0]!);
+    expect(r.err).toContain(`Run the same command again after the reset. First remove the kept worktree (git worktree remove --force ${wt}). The worktree holds work that was not pushed: copy what you want to keep first.\n`);
+    expect(r.err).not.toContain('git branch -D');
+    expect(s.remoteTip(BR)).toBeNull();
+    sh(s.work, `git worktree remove --force "${wt}"`);
+    const again = await run(s);
+    expect(again.code, again.err).toBe(0);
+  }, 60_000);
+
+  it('removes the worktree when the only files are under zforge-work/ or are ignored', async () => {
+    const s = scenario('limit-ignored', limitOnce(DRAFT_SPEC, `mkdir -p zforge-work out && echo x > zforge-work/draft.md && printf '*\\n' > out/.gitignore && echo x > out/built.js`));
+    const r = await run(s);
+    expect(r.code).toBe(1);
+    expect(s.worktrees()).toEqual([]);
+    expect(r.err).not.toContain('worktree');
+  }, 60_000);
+
   it('an agent commit with a Zforge-Usage-Limit line is refused', async () => {
     const s = scenario('limit-forged', `${DRAFT_SPEC}
 git commit -q --allow-empty -m 'note' -m 'Zforge-Usage-Limit: command 5'`);

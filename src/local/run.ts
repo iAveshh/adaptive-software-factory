@@ -1062,7 +1062,10 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     }
     // The work tree outside zforge-work/ before the reviewer (and the app, which is the branch's code) runs.
     const withIndex = (idx: string): Git => ((r: Git): Git => (args) => r([...hardArgs, ...args]))(gitIn(path, { ...snap!.env, GIT_INDEX_FILE: idx }));
+    // What the work tree holds before the agent: zforge's own files (meta.json) are not work of the agent. Null: unreadable.
+    const workState = async (): Promise<string> => `${await treeOutsideWork(withIndex, tmp)}\n${await hw(['status', '--porcelain', '--untracked-files=all', '--', '.', ':(exclude)zforge-work'])}`;
     const treeBefore = reviewing ? await treeOutsideWork(withIndex, tmp) : null;
+    const stateBefore = await workState().catch(() => null);
     out(`Running ${stage} for ${id} with ${cli} ${version.found} in ${path}`);
     keepWorktree = true;
     const minutes = o.timeoutMinutes ?? 30;
@@ -1251,10 +1254,13 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
             err(`warning: the /zforge command could not be given back: ${firstLine(e)}; comment it again`);
           }
         }
-        // Without commits of the agent nothing is worth keeping, and a kept worktree would block the next run.
+        // As after every failed run, work is never deleted: a commit, or anything the agent left uncommitted outside
+        // zforge-work/ (ignored files do not count; a state that cannot be read counts). Only an unchanged worktree goes:
+        // it holds the branch, so a kept one blocks the next run.
         const committed = (await hw(['rev-parse', 'HEAD'])).trim() !== (await hw(['rev-parse', `${start}^{commit}`])).trim();
-        keepWorktree = o.keep || committed;
-        const clear = !keepWorktree ? '' : ` First remove the kept worktree (git worktree remove --force ${path})${committed ? ` and your local branch (git branch -D ${branch})` : ''}.`;
+        const work = committed || stateBefore === null || await workState().then((s) => s !== stateBefore, () => true);
+        keepWorktree = o.keep || work;
+        const clear = !keepWorktree ? '' : ` First remove the kept worktree (git worktree remove --force ${path})${committed ? ` and your local branch (git branch -D ${branch})` : ''}.${work ? ' The worktree holds work that was not pushed: copy what you want to keep first.' : ''}`;
         throw new Stop(`the ${stage} run stopped: ${limitLine({ limit, licence: run.billing === 'licence' })}. Nothing was pushed. Run the same command again after the reset.${clear}`);
       }
       const raw = adapter.runFailure?.(result.stdout) ?? null;

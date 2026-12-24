@@ -48,7 +48,7 @@ It starts with the marker `<!-- zforge:usage-limit <run id> -->`. Without a rese
 
 **Jira.** The run's notice says that the usage limit was reached, not that a run failed. It is read from the marker with this run's id.
 
-**Local runs.** The message in the terminal says the same. A claimed command is taken back the same way.
+**Local runs.** The message in the terminal says the same. A claimed command is taken back the same way. The worktree is removed only when the agent changed nothing: a commit, or a file it left uncommitted outside `zforge-work/` (ignored files do not count), keeps it, and the message says how to clear it.
 
 ## Risks
 
