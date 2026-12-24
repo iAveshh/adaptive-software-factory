@@ -142,7 +142,7 @@ function Tiles(p: { h: Health; aiReview: boolean; open: Tile | null; onOpen(tile
       <Kpi {...tile('clean')} label="No failed run" value={clean === null ? '—' : pct(clean)} n={clean} fmt={pct} enough={e} points={h.trends.cleanShare}
         delta={e ? delta(clean, h.prior.cleanShare, pts, false) : null} />
       <Kpi {...tile('spend')} label="Spend · 14d" value={spent(h.costTotal)} n={h.costTotal} fmt={spent} enough={e} points={h.trends.spend} plain note={plus === '' ? undefined : `${h.costPartial} merged without a full figure`}
-        delta={{ text: `${h.costPerChange === null ? 'none reported' : `${h.costMissing === 0 ? spent(h.costPerChange) : `about ${dollars(h.costPerChange)}`}/change`}`, better: null }} />
+        delta={{ text: `${h.costPerChange === null ? 'none reported' : `${h.costMissing === 0 ? spent(h.costPerChange) : `~${dollars(h.costPerChange)}`} each`}`, better: null }} />
       {p.aiReview ? (
         <Kpi {...tile('rounds')} label="Review rounds" value={h.avgReviewRounds == null ? '—' : rounds(h.avgReviewRounds)} n={h.avgReviewRounds ?? null} fmt={rounds}
           enough={e} points={h.trends.reviewRounds ?? []} delta={null} />

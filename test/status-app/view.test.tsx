@@ -75,7 +75,7 @@ describe('status view', () => {
   it('the spend tile marks a total with a change that gave no full figure', async () => {
     await start(board({ ...health(), costPartial: 2 }));
     expect(q('[data-tile="spend"] [data-value]')[0]?.textContent).toBe('$0.94+');
-    expect(q('[data-tile="spend"] [data-delta]')[0]?.textContent).toBe('$0.09+/change');
+    expect(q('[data-tile="spend"] [data-delta]')[0]?.textContent).toBe('$0.09+ each');
     // What does not fit on the tile is its tooltip.
     expect(q('[data-tile="spend"]')[0]?.title).toBe('2 merged without a full figure');
   });
@@ -112,7 +112,7 @@ describe('status view', () => {
     expect(d('waiting')?.className).toContain('tone-ok');
     expect(d('clean')?.textContent).toBe('−5 pts'); // 90% now, 95% before: worse, so not green
     expect(d('clean')?.className).not.toContain('tone-ok');
-    expect(d('spend')?.textContent).toBe('$0.09/change');
+    expect(d('spend')?.textContent).toBe('$0.09 each');
     expect(d('spend')?.className).not.toMatch(/tone-(ok|bad)/);
   });
 
