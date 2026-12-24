@@ -47,7 +47,7 @@ export const health = (over: Partial<Health> = {}): Health => ({
   costPerChange: 0.09, topSpend: [], costMissing: 0, costPartial: 0, splitLeftOut: 0, closedLeftOut: 0, enoughHistory: true,
   cleanShare: 0.9, trends: { merged: trend(3, 0.6), leadMs: trend(40 * 3600_000, -900_000), waitingShare: trend(0.7, -0.006), cleanShare: trend(0.8, 0.008), spend: trend(0.05, 0.07), reviewRounds: trend(2, 0.05) },
   prior: { leadMs: 34 * 3600_000, waitingShare: 0.67, cleanShare: 0.95 },
-  recent: [{ pr: 12, title: 'Merged change 12', leadMs: 26 * 3600_000 }, { pr: 11, title: 'Merged change 11', leadMs: 5 * 3600_000 }],
+  recent: [{ pr: 12, title: 'Merged change 12', leadMs: 26 * 3600_000 }, { pr: 11, title: 'Merged change 11', leadMs: 5 * 3600_000 }], recentTotal: 2,
   medianStageMs: { spec: 180_000, plan: 180_000, build: 180_000, verify: 180_000, review: 180_000, deploy: 180_000 },
   approvalWaits: [{ kind: 'spec', medianMs: 2 * 3600_000, changes: 9 }, { kind: 'plan', medianMs: 45 * MIN, changes: 8 }, { kind: 'deploy', medianMs: 12 * MIN, changes: 1 }],
   extraRuns: { total: 7, changes: 10 },

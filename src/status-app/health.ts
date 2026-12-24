@@ -87,6 +87,8 @@ export interface Health {
   prior: { leadMs: number | null; waitingShare: number | null; cleanShare: number | null };
   /** Merged in the last 7 days, newest first, at most 8. */
   recent: { pr: number; title: string; leadMs: number }[];
+  /** How many merged in the last 7 days, of which `recent` holds the newest. */
+  recentTotal: number;
   /** Median agent duration per row; 3 minutes when fewer than 3 samples. The review row only with the AI reviewer on. */
   medianStageMs: Record<Exclude<Row, 'review'>, number> & { review?: number };
   costTotal: number;
@@ -306,11 +308,13 @@ interface Figures {
 const mergedTime = (c: ClosedChange): number => (c.mergedAt === null ? NaN : t(c.mergedAt));
 const mergedIn = (closed: ClosedChange[], end: number): ClosedChange[] => closed.filter((c) => mergedTime(c) > end - WINDOW && mergedTime(c) <= end);
 
+const newestMerged = (a: ClosedChange, b: ClosedChange): number => mergedTime(b) - mergedTime(a) || b.pr - a.pr;
+
 /** The changes merged in the last 28 days, newest first. */
 export function mergedChanges(closed: ClosedChange[], now: number): MergedChange[] {
   return closed
     .filter((c) => mergedTime(c) > now - MERGED_DAYS * DAY && mergedTime(c) <= now)
-    .sort((a, b) => mergedTime(b) - mergedTime(a) || b.pr - a.pr)
+    .sort(newestMerged)
     .map((c) => ({
       pr: c.pr, title: c.title, url: c.url, owner: c.owner, mergedAt: c.mergedAt!, costUsd: c.costUsd, spend: spendOf(c.cost ?? null),
       leadMs: mergedTime(c) - t(c.ticketAt),
@@ -394,9 +398,9 @@ export function computeHealth(closed: ClosedChange[], open: ChangeView[], now: n
     return enoughHistory && (by.length === 0 || known.length > 0) ? cents(known.reduce((s, x) => s + x, 0)) : null;
   });
 
-  const recent = closed
-    .filter((c) => mergedTime(c) > now - RECENT_DAYS * DAY && mergedTime(c) <= now)
-    .sort((a, b) => mergedTime(b) - mergedTime(a))
+  // In the order of mergedChanges, so the card's full list starts with these.
+  const lastDays = closed.filter((c) => mergedTime(c) > now - RECENT_DAYS * DAY && mergedTime(c) <= now).sort(newestMerged);
+  const recent = lastDays
     .slice(0, RECENT_MAX)
     .map((c) => ({ pr: c.pr, title: c.title, leadMs: mergedTime(c) - t(c.ticketAt) }));
 
@@ -428,6 +432,7 @@ export function computeHealth(closed: ClosedChange[], open: ChangeView[], now: n
     },
     prior: { leadMs: before.leadMs, waitingShare: before.waitingShare, cleanShare: before.cleanShare },
     recent,
+    recentTotal: lastDays.length,
     medianStageMs,
     costTotal,
     topSpend: topSpend(inWindow),

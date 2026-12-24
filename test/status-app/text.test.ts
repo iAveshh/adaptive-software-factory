@@ -17,7 +17,7 @@ const view = (o: Partial<ChangeView> = {}): ChangeView => ({
 const health = (o: Partial<Health> = {}): Health => ({
   windowDays: 14, merged: 0, mergedPrior: 0, medianTicketToMergeMs: null, waitingShare: null, costTotal: 0,
   costPerChange: null, costMissing: 0, topSpend: [], costPartial: 0, splitLeftOut: 0, closedLeftOut: 0, enoughHistory: false, cleanShare: null, avgReviewRounds: null, approvalWaits: [], extraRuns: null,
-  trends: { merged: [], leadMs: [], waitingShare: [], cleanShare: [], spend: [], reviewRounds: [] }, prior: { leadMs: null, waitingShare: null, cleanShare: null }, recent: [],
+  trends: { merged: [], leadMs: [], waitingShare: [], cleanShare: [], spend: [], reviewRounds: [] }, prior: { leadMs: null, waitingShare: null, cleanShare: null }, recent: [], recentTotal: 0,
   medianStageMs: { spec: 180_000, plan: 180_000, build: 180_000, verify: 180_000, review: 180_000, deploy: 180_000 }, ...o,
 });
 const snap = (o: Partial<Snapshot> = {}): Snapshot => ({
@@ -43,6 +43,9 @@ describe('text answers', () => {
       '#16 Show sensible file sizes for empty and one-byte pastes — agent working (implement)\ntests unknown · review APPROVE · cost not reported · https://github.com/iAveshh/factory-trial-pastebin/pull/16');
     expect(changeText(view({ status: 'failed' }), NOW).split('\n')[0]).toMatch(/ — failed$/);
     expect(changeText(view({ status: 'done' }), NOW).split('\n')[0]).toMatch(/ — done$/);
+  });
+  it('a cost of 0 without a run is not a figure', () => {
+    for (const spend of [undefined, null]) expect(changeText(view({ costUsd: 0, spend }), NOW)).toContain(' · cost not reported · ');
   });
   const spend = summarize({ costUsd: 1.4, runs: [{ stage: 'build', model: null, costUsd: 1.4, billing: 'licence', tokens: { input: 1, cacheWrite: 1199, cacheRead: 2000, output: 30 } }] });
   it('changeText of a run that gave no figure says unknown', () => {

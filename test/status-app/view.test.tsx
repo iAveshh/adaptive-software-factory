@@ -1242,6 +1242,58 @@ describe('the overview', () => {
     expect(q('[data-recent] [data-pr="11"]')[0]?.textContent).toBe('#11 · 5h · not reported');
   });
 
+  /** Ten merges in the last 7 days (#110 newest), of which the figures carry the eight newest; #90 is older. */
+  const many = () => {
+    const merged = [...Array.from({ length: 10 }, (_, i) => mergedChange(110 - i, i / 2, [run('build', 1)])), mergedChange(90, 9, null)];
+    const recent = merged.slice(0, 8).map((m) => ({ pr: m.pr, title: m.title, leadMs: m.leadMs }));
+    return { merged, h: health({ recent, recentTotal: 10 }) };
+  };
+  const chips = () => q('[data-recent] [data-pr]').map((e) => e.dataset['pr']);
+  const EIGHT = ['110', '109', '108', '107', '106', '105', '104', '103'];
+  const heading = () => q('[data-recent] h2')[0]?.textContent;
+  const showAll = () => q('[data-action="all-recent"]')[0]!;
+
+  it('recently merged says when it shows only the newest, and "Show all" lists the rest once they arrive', async () => {
+    const { merged, h } = many();
+    const bridge = await start(board(h), [quiet({ merged })]);
+    expect(heading()).toBe('Recently merged · 8 newest of 10 in the last 7 daysShow all 10');
+    expect(showAll().getAttribute('aria-expanded')).toBe('false');
+    expect(chips()).toEqual(EIGHT);
+    await click('[data-action="all-recent"]');
+    await flush();
+    expect(bridge.poll).toHaveBeenCalledWith(1, expect.objectContaining({ merged: true }));
+    expect(chips()).toEqual([...EIGHT, '102', '101']);
+    expect(heading()).toBe('Recently merged · all 10 in the last 7 daysShow fewer');
+    expect(showAll().getAttribute('aria-expanded')).toBe('true');
+    await click('[data-recent] [data-pr="101"]');
+    expect(q('[data-recent] [data-merged-detail="101"]')).toHaveLength(1);
+    await click('[data-action="all-recent"]');
+    expect(chips()).toEqual(EIGHT);
+    expect(q('[data-recent] [data-merged-detail]')).toHaveLength(0);
+  });
+
+  it('recently merged keeps "Show all" open across a poll, and says so while the merged changes load', async () => {
+    const { merged, h } = many();
+    const newer = [mergedChange(111, 0, [run('build', 1)]), ...merged];
+    const later = health({ recent: newer.slice(0, 8).map((m) => ({ pr: m.pr, title: m.title, leadMs: m.leadMs })), recentTotal: 11 });
+    await start(board(h), [quiet(), quiet({ merged }), quiet({ health: later, merged: newer })]);
+    await click('[data-action="all-recent"]');
+    expect(chips()).toEqual(EIGHT);
+    expect(q('[data-recent] .note')[0]?.textContent).toBe('Loading merged changes…');
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(chips()).toHaveLength(10);
+    expect(q('[data-recent] .note')).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(chips()).toHaveLength(11);
+    expect(heading()).toBe('Recently merged · all 11 in the last 7 daysShow fewer');
+  });
+
+  it('recently merged with nothing left out has the plain heading and no "Show all"', async () => {
+    await start(board());
+    expect(heading()).toBe('Recently merged · last 7 days');
+    expect(q('[data-action="all-recent"]')).toHaveLength(0);
+  });
+
   it('a poll keeps the stage filter and the open row', async () => {
     await start(board(), [quiet({ changed: [change(17, { status: 'failed', stage: 'build', waitingSince: null, title: 'Change 17 renamed' })] })]);
     await click('[data-stage="build"]');
@@ -1521,6 +1573,21 @@ describe('review findings', () => {
   it('the Review rounds tile stays when no change is open', async () => {
     await start(board(health({ avgReviewRounds: 2.3 }), { open: [] }));
     expect(q('[data-tile="rounds"] [data-value]')[0]?.textContent).toBe('2.3');
+  });
+
+  it('with the AI reviewer on and no change open, the lane keeps its review column and the legend its marks', async () => {
+    await start(board(health({ avgReviewRounds: null }), { open: [] }));
+    expect(q('[data-lane] [data-col]').map((c) => c.dataset['col'])).toEqual(['spec', 'plan', 'build', 'verify', 'review', 'deploy']);
+    expect(q('[data-lane]')[0]?.dataset['n']).toBe('6');
+    expect(q('[data-lane-legend]')[0]?.textContent).toBe('○ blue = agent working · ↻ purple = AI review · ● amber = waiting on a person · ◆ orange = decision · ✕ red = failed');
+    await click('[data-stage="review"]');
+    expect(q('[data-stage="review"]')[0]?.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('with the AI reviewer off and no change open, the lane has no review column', async () => {
+    await start(board(health(), { open: [] }));
+    expect(q('[data-lane] [data-col]')).toHaveLength(5);
+    expect(q('[data-lane-legend]')[0]?.textContent).not.toContain('purple');
   });
 
   it('a long unbroken title in a drill-down line can wrap', () => {

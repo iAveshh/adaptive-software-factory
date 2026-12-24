@@ -12,7 +12,7 @@ import { Recent } from './merged.js';
 import { loadPrefs, savePrefs, type Prefs, type Section } from './prefs.js';
 import { ChangeDetail, DecisionStrip, decisionsOf, Empty, FlipList } from './screens.js';
 import { AgentBars, LeftOut, Money, moneyOf, SpendTab, type SpendView } from './spend.js';
-import { aiApproved, currentRow, Pill, rowStatus, rowTimer, SevBadges, StageBar, StatusIcon, stagesOf, type Tone } from './timeline.js';
+import { aiApproved, currentRow, Pill, rowStatus, rowTimer, SevBadges, StageBar, StatusIcon, stagesFor, type Tone } from './timeline.js';
 import { ViewMenu } from './view-menu.js';
 
 export { barFill, rowStatus } from './timeline.js';
@@ -49,14 +49,14 @@ const LEGEND_AI: readonly (readonly [Tone, string])[] = [
 ];
 
 /** One column per stage with each open change as a chip where it sits now; a head filters the list, a chip opens. */
-function Lane(p: { list: readonly ChangeView[]; stage: Row | null; onStage(stage: Row): void; onPick(v: ChangeView): void }) {
-  const rows = stagesOf(p.list);
+function Lane(p: { list: readonly ChangeView[]; ai: boolean; stage: Row | null; onStage(stage: Row): void; onPick(v: ChangeView): void }) {
+  const rows = stagesFor(p.ai);
   return (
     <div class="sec" data-section="lane">
       <div class="flow-l">
         <h2>Where everything is right now</h2>
         <p class="legend" data-lane-legend="">
-          {(rows.length === 6 ? LEGEND_AI : LEGEND).map(([tone, words], i) => (
+          {(p.ai ? LEGEND_AI : LEGEND).map(([tone, words], i) => (
             <Fragment key={tone}>
               {i === 0 ? null : ' · '}
               <span data-tone={tone}>
@@ -66,7 +66,7 @@ function Lane(p: { list: readonly ChangeView[]; stage: Row | null; onStage(stage
           ))}
         </p>
       </div>
-      <div class="lane" data-lane="" data-n={rows.length === 6 ? '6' : undefined}>
+      <div class="lane" data-lane="" data-n={p.ai ? '6' : undefined}>
         {rows.map((r) => {
           const here = p.list.filter((v) => currentRow(v) === r);
           return (
@@ -265,6 +265,7 @@ export function Board(p: BoardProps) {
   const [drill, setDrill] = useState<{ tile: Tile | null; pr: number | null }>({ tile: null, pr: null });
   const [recent, setRecent] = useState<number | null>(null);
   const [allDecisions, setAllDecisions] = useState(false);
+  const [allRecent, setAllRecent] = useState(false);
   const [spendView, setSpendView] = useState<SpendView>({ scope: 'all', days: 14, agent: null, open: null });
   const h = p.health;
   const nav = useRef<HTMLElement | null>(null);
@@ -278,9 +279,9 @@ export function Board(p: BoardProps) {
     savePrefs(next);
   };
   const owners = [...new Set(p.list.flatMap((v) => (v.owner === null ? [] : [v.owner])))].sort();
-  const stages = stagesOf(p.list);
   // The figures carry review rounds only with the AI reviewer on, which holds with no change open too.
   const ai = p.list.some((v) => v.aiReview === true) || h?.avgReviewRounds !== undefined;
+  const stages = stagesFor(ai);
   // A picked person, stage or pill that the open changes no longer have is dropped, so the list is not silently empty.
   const state = !ai && (filters.state === 'review' || filters.state === 'decision') ? null : filters.state;
   const owner = filters.owner !== null && owners.includes(filters.owner) ? filters.owner : null;
@@ -422,7 +423,7 @@ export function Board(p: BoardProps) {
             {h === null ? null : <LeftOut n={h.closedLeftOut} />}
             {h === null || !show('waits') ? null : <Waits h={h} />}
             {show('decisions') ? <DecisionStrip list={all} reviewText={p.reviewText} now={p.now} all={allDecisions} onAll={() => setAllDecisions(!allDecisions)} /> : null}
-            {show('lane') ? <Lane list={all} stage={stage} onStage={(r) => { toList(); setFilters({ ...picked, stage: stage === r ? null : r }); }} onPick={pick} /> : null}
+            {show('lane') ? <Lane list={all} ai={ai} stage={stage} onStage={(r) => { toList(); setFilters({ ...picked, stage: stage === r ? null : r }); }} onPick={pick} /> : null}
             {!show('flight') ? null : (
               <div ref={lists} class="sec inflight" data-section="flight">
                 <h2 class="sub">
@@ -458,7 +459,11 @@ export function Board(p: BoardProps) {
             )}
             {h === null || !show('agents') ? null : <Agents spend={h.spend} onSpend={toSpend} />}
             {h === null || !show('recent') ? null : (
-              <Recent recent={h.recent} merged={p.merged} open={recent}
+              <Recent recent={h.recent} total={h.recentTotal} all={allRecent} merged={p.merged} open={recent}
+                onAll={() => {
+                  need();
+                  setAllRecent(!allRecent);
+                }}
                 onOpen={(pr) => {
                   need();
                   setRecent(recent === pr ? null : pr);

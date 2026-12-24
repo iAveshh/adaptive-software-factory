@@ -1,4 +1,4 @@
-import { costText, dollars, rowText, spendTable } from '../evidence/spend.js';
+import { costText, dollars, dollarsOf, rowText, spendTable } from '../evidence/spend.js';
 import type { ChangeView } from './change.js';
 import type { Health } from './health.js';
 import type { Snapshot } from './store.js';
@@ -40,7 +40,9 @@ function stateText(v: ChangeView, now: number): string {
 }
 
 function lines(v: ChangeView, now: number, mine: boolean): string {
-  const cost = v.spend ? costText(v.spend) : v.costUsd === null ? 'cost not reported' : `$${v.costUsd.toFixed(3)}`;
+  // Without a run, a cost of 0 is no figure (dollarsOf).
+  const usd = dollarsOf(v);
+  const cost = v.spend ? costText(v.spend) : usd === null ? 'cost not reported' : `$${usd.toFixed(3)}`;
   return `#${v.pr} ${v.title}${mine ? ' (yours)' : ''} — ${stateText(v, now)}\ntests ${v.tests} · review ${v.verdict}${aiReviewText(v)} · ${cost} · ${v.url}${v.ticket ? ` · Jira ${v.ticket.key}${v.ticket.url === null ? '' : ` ${v.ticket.url}`}` : ''}`;
 }
 

@@ -55,15 +55,35 @@ export function MergedDetail(p: { m: MergedChange }) {
  * Changes merged in the last 7 days as chips with their ticket-to-merge time and, once the merged changes are there, their
  * dollars. A chip opens the change's detail under them.
  */
-export function Recent(p: { recent: Health['recent']; merged: readonly MergedChange[] | null; open: number | null; onOpen(pr: number): void }) {
-  const picked = p.recent.some((r) => r.pr === p.open) ? p.open : null;
+export function Recent(p: {
+  recent: Health['recent'];
+  total: number;
+  all: boolean;
+  merged: readonly MergedChange[] | null;
+  open: number | null;
+  onAll(): void;
+  onOpen(pr: number): void;
+}) {
+  // When more merged than the figures carry, the heading says so and "Show all" lists the rest from the merged changes,
+  // which are newest first: the last 7 days' are the first `total` of them.
+  const more = p.total > p.recent.length;
+  const listed: Health['recent'] = more && p.all && p.merged !== null ? p.merged.slice(0, p.total) : p.recent;
+  const picked = listed.some((r) => r.pr === p.open) ? p.open : null;
   const detail = p.merged?.find((m) => m.pr === picked);
   return (
     <div class="sec" data-section="recent" data-recent="">
-      <h2 class="sub">Recently merged · last 7 days</h2>
+      <h2 class="sub">
+        {!more ? 'Recently merged · last 7 days' : `Recently merged · ${listed.length < p.total ? `${listed.length} newest of` : 'all'} ${p.total} in the last 7 days`}
+        {more ? (
+          <button type="button" class="link sub-r" data-action="all-recent" aria-expanded={p.all} onClick={p.onAll}>
+            {p.all ? 'Show fewer' : `Show all ${p.total}`}
+          </button>
+        ) : null}
+      </h2>
+      {more && p.all && p.merged === null ? <p class="note">Loading merged changes…</p> : null}
       {p.recent.length === 0 ? <p class="note">Nothing merged in the last 7 days.</p> : null}
       <div class="merged">
-        {p.recent.map((r) => {
+        {listed.map((r) => {
           const m = p.merged?.find((x) => x.pr === r.pr);
           return (
             <button key={r.pr} type="button" class="m num" data-pr={String(r.pr)} title={r.title} aria-expanded={picked === r.pr} onClick={() => p.onOpen(r.pr)}>

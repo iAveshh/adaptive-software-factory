@@ -159,6 +159,17 @@ describe('computeHealth', () => {
     expect(h.recent[0]).toEqual({ pr: 1, title: 't1', leadMs: H });
     expect(computeHealth([closed(1, 8 * D)], [], now).recent).toEqual([]);
   });
+
+  it('recent is the newest by merge time, however the changes come, and recentTotal counts all of the 7 days', () => {
+    // As GitHub lists them: by last update, which is not the order they merged in. #3 and #4 merged at the same time.
+    const hours = [5, 11, 2, 2, 9, 1, 12, 7, 3, 10];
+    const list = [...hours.map((h, i) => closed(i + 1, h * H)), closed(20, 8 * D), closed(21, null)];
+    const h = computeHealth(list, [], now);
+    expect(h.recent.map((r) => r.pr)).toEqual([6, 4, 3, 9, 1, 8, 5, 10]);
+    expect(h.recentTotal).toBe(10);
+    // The same order as the merged changes the card lists under "Show all".
+    expect(h.recent.map((r) => r.pr)).toEqual(mergedChanges(list, now).slice(0, 8).map((m) => m.pr));
+  });
   it('medianStageMs is the median with 3 or more samples, else 180000', () => {
     const c = (pr: number, build: number[]) => closed(pr, D, { stageMs: { build } });
     expect(computeHealth([c(1, [1000, 9000]), c(2, [5000])], [], now).medianStageMs).toMatchObject({ build: 5000, spec: 180000 });
