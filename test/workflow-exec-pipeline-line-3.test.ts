@@ -192,6 +192,6 @@ kill -9 $PPID\n`);
     const p = conflicting(`line-crash-${mode}`);
     const t = turnWith(p, (r) => r.replaceAll('tcli update resolve-check', () => 'false update resolve-check'), { AGENT_RESOLVE: mode });
     expect(bodies(p, 2, 'zforge:resolve-kept'), t.run.out.slice(-3000)).toHaveLength(1);
-    expect(bodies(p, 2, 'zforge:line-held')[0]).toContain('its run stopped at stage await-conflict-help');
+    expect(bodies(p, 2, 'zforge:line-held')[0]).toContain('its run stopped at zforge\'s step `await-conflict-help`');
   });
 });
