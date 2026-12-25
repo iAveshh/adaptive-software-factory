@@ -63,7 +63,7 @@ Not hands-off: main was merged by hand into 9 changes to solve conflicts, and tw
 | W36 | A comment that settles an open point of a plan, written just before the approval label, never reaches the build. | Open |
 | W37 | The first `/zforge fix` on the admin page was counted as handled, but the agent only answered the old findings of the AI review and did not mention the person's four points, one of them serious. Sent again in sharper words, it worked. | Open |
 | W38 | The same evidence (tests and reading the code, no session) was called "unverified" in two review rounds and "met" in the next two. So it is luck whether the change is stopped or passes. | Open, with W33 |
-| W39 | `/zforge update` answered that the branch already had everything from main, minutes after a change had been merged there. The answer came from a run that was queued before the merge, and the command was used up. | Open |
+| W39 | `/zforge update` answered that the branch already had everything from main, minutes after a change had been merged there. The answer came from a run that was queued before the merge, and the command was used up. | Repaired, waits for wave 4: `/zforge update` reads the default branch again before it compares |
 
 What went well:
 

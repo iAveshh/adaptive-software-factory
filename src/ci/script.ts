@@ -3809,6 +3809,23 @@ branch_update() {
   own="$(own_sha)" || return 1
   [ -n "$own" ] || return 0
   fetch_tip && base_full && d="$(mktemp -d "$RUNNER_TEMP/upd.XXXXXX")" || return 1
+  # W39: a /zforge update is compared with the default branch as it is now, not as it was when this job started. A newer
+  # one is taken as BASE_SHA only with the same protected files (the guard's baseline, the CLI and the config are theirs).
+  if [ -n "$cmd" ]; then
+    local now=""
+    if ! { fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/$DEFAULT_BRANCH:refs/remotes/now" && now="$(fgit rev-parse refs/remotes/now)"; }; then
+      echo "::warning::$DEFAULT_BRANCH could not be read; /zforge update (comment $cmd) is left for a later run"
+      return 0
+    fi
+    if [ "$now" != "$BASE_SHA" ]; then
+      if [ "$(prot_sig "$now")" != "$BASE_LS" ]; then
+        comment "<!-- zforge:update-later $cmd -->
+Zforge: $DEFAULT_BRANCH changed zforge's protected files while this run was working, so zforge/$ID was not updated. The \\\`/zforge update\\\` is not used up: the next run answers it (comment \\\`/zforge\\\` to start one)."
+        return 0
+      fi
+      BASE_SHA="$now"
+    fi
+  fi
   printf '%s\\0' "\${PROTECTED[@]}" > "$d/p"
   r="$(tcli update plan --git-dir "$FR" --tip "$RTIP" --base "$BASE_SHA" --change "$ID" --stage "$STAGE" --default-branch "$DEFAULT_BRANCH" --protected-file "$d/p" --repo "$GITHUB_REPOSITORY" --pr "$PR" --config "$ZFORGE_CONFIG" \${cmd:+--command "$cmd"}${line ? ' ${TURN_ON:+--turn --conflicts-out "$d/conflicts.md"}' : ''})" || return 1
   case "$r" in
@@ -4338,6 +4355,21 @@ if [ -n "$CHANGE" ] && [ -n "$TURN$RUN_LINE" ]; then
   args+=(--change "$CHANGE" --token "$TURN" --outcome "$JOB_OUTCOME" --stage "$RUN_STAGE" --tip "$RUN_TIP" --base "$RUN_BASE" --restarted "\${RESTARTED:-no}" --command "$COMMAND" --limited "\${RUN_LIMITED:-}" --verified "\${RUN_VERIFIED:-}")
 fi
 ${CLI} line step "\${args[@]}"
+`;
+
+/**
+ * The job line ended badly: the person hears it on the change's pull request, once per run. Plain gh: what failed may be
+ * a step before zforge's own tools. Without a change (the sweep) only the log tells.
+ */
+export const LINE_FAILED_SCRIPT = `set -euo pipefail
+[[ "$CHANGE" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || exit 0
+PR="$(${prOfHead('"zforge/$CHANGE"')})"
+[ -n "$PR" ] || exit 0
+MARK="<!-- zforge:line-failed $GITHUB_RUN_ID -->"
+SEEN="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate --jq '.[] | select(.user.login == "github-actions[bot]") | .body' || true)"
+[[ "$SEEN" != *"$MARK"* ]] || exit 0
+gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "$MARK
+Zforge: merging could not be finished (see the workflow logs). Nothing is known to be lost: comment \\\`/zforge merge\\\` again."
 `;
 
 /**

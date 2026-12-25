@@ -10,7 +10,10 @@ import { isGateRecord } from '../github/identity.js';
 import { APPROVER_ROLES, isBotLogin, type BranchPull, type BranchPush, type IssueComment, type MergeMethod } from '../github/client.js';
 import { parseCommand } from '../github/command.js';
 import { LOGIN_RE } from '../github/ticket.js';
-import { earlyComment, failedMergeComment, gaveUpComment, mergingComment, movedComment, notFinishedComment, outComment, placeComment, refusedMergeComment, scopeComment } from './comments.js';
+import { earlyComment, failedMergeComment, gaveUpComment, lostTurnComment, mergingComment, movedComment, notFinishedComment, outComment, placeComment, refusedMergeComment, reviewComment, scopeComment } from './comments.js';
+import { issueNumberOf } from '../change-id.js';
+import type { ZforgeConfig } from '../config/schema.js';
+import { objection, type ReviewClientOfLine } from './reviews.js';
 import { requestOf, type RequestState } from './request.js';
 import { sameCode, turnScope } from './scope.js';
 import { lineOrder, nextInLine, turnLost, type LineState } from './state.js';
@@ -33,11 +36,12 @@ export interface RunEnd {
   verified: boolean;
 }
 
-export interface LineClient {
+export interface LineClient extends ReviewClientOfLine {
+  issueInfo(n: number): Promise<{ state: string; isPr: boolean }>;
+  closeIssue(n: number): Promise<void>;
   branchPull(branch: string): Promise<BranchPull | null>;
   issueComments(pr: number): Promise<IssueComment[]>;
   comment(pr: number, body: string): Promise<void>;
-  permissionStrict(login: string): Promise<string | null>;
   branchActivity(branch: string): Promise<BranchPush[]>;
   mergeMethods(): Promise<Record<MergeMethod, boolean | null>>;
   mergePull(pr: number, o: { sha: string; method: MergeMethod }): Promise<{ merged: true; sha: string } | { merged: false; status: number; reason: string }>;
@@ -76,6 +80,10 @@ export async function readAgain<T>(sleep: (ms: number) => Promise<void>, read: (
     await sleep(READ_PAUSE_MS);
   }
 }
+
+/** git whose reads of the remote are tried again: one dropped connection decides nothing. */
+export const patient = (git: RunGit, sleep: (ms: number) => Promise<void>): RunGit => (args) =>
+  args.includes('fetch') || args.includes('ls-remote') ? readAgain(sleep, () => git(args), (r) => r.code !== 0) : git(args);
 
 const SHA = /^[0-9a-f]{40}$/;
 const branchOf = (change: string): string => `zforge/${change}`;
@@ -168,12 +176,15 @@ export async function codeAsAsked(git: RunGit, o: { codeAt: string; tip: string;
 class LostLease extends Error {}
 const ATTEMPTS = 3;
 
+/** `config`: the default branch's. */
+export interface StepInput { run: RunEnd | null; defaultBranch: string; protectedPaths: readonly string[]; config: ZforgeConfig }
+
 /** Resolves to what it did, for the log. */
-export async function lineStep(d: LineDeps, o: { run: RunEnd | null; defaultBranch: string; protectedPaths: readonly string[] }): Promise<string[]> {
+export async function lineStep(d: LineDeps, o: StepInput): Promise<string[]> {
   const log: string[] = [];
   for (let i = 1; ; i++) {
     try {
-      await attempt(d, o, (m) => log.push(m));
+      await attempt({ ...d, git: patient(d.git, d.sleep) }, o, (m) => log.push(m));
       return log;
     } catch (e) {
       if (!(e instanceof LostLease)) throw e;
@@ -185,7 +196,7 @@ export async function lineStep(d: LineDeps, o: { run: RunEnd | null; defaultBran
 
 type View = (Request & { pull: BranchPull }) | 'gone' | null;
 
-async function attempt(d: LineDeps, o: { run: RunEnd | null; defaultBranch: string; protectedPaths: readonly string[] }, log: (m: string) => void): Promise<void> {
+async function attempt(d: LineDeps, o: StepInput, log: (m: string) => void): Promise<void> {
   const loaded = await d.store.load();
   const s: LineState = structuredClone(loaded.state);
   let at = loaded.at;
@@ -220,10 +231,11 @@ async function attempt(d: LineDeps, o: { run: RunEnd | null; defaultBranch: stri
   /** Posts `text` on the change's pull request unless the bot's comment with its first line is there. */
   const tell = async (change: string, text: string): Promise<void> => {
     try {
-      const pull = await d.gh.branchPull(branchOf(change));
+      const again = <T>(read: () => Promise<T>): Promise<T> => readAgain(d.sleep, read, () => false);
+      const pull = await again(() => d.gh.branchPull(branchOf(change)));
       if (pull === null) return;
       const first = text.split('\n')[0]!;
-      if ((await d.gh.issueComments(pull.number)).some((c) => isGateRecord(c) && c.body.startsWith(first))) return;
+      if ((await again(() => d.gh.issueComments(pull.number))).some((c) => isGateRecord(c) && c.body.startsWith(first))) return;
       await d.gh.comment(pull.number, text);
     } catch (e) {
       log(`${change}: a comment could not be posted (${why(e)})`);
@@ -311,8 +323,10 @@ async function attempt(d: LineDeps, o: { run: RunEnd | null; defaultBranch: stri
     log(`${change}: no open pull request, taken out`);
   }
   if (turnLost(s, d.now())) {
-    log(`${s.turn!.change}: its turn was lost and is free again`);
+    const { change, token } = s.turn!;
+    log(`${change}: its turn was lost and is free again`);
     s.turn = null;
+    if (has(change)) await tell(change, lostTurnComment({ token, changeId: change }));
   }
 
   // 3. Merge this run's change.
@@ -320,6 +334,26 @@ async function attempt(d: LineDeps, o: { run: RunEnd | null; defaultBranch: stri
     && (s.turn === null || s.turn.change === run.change)) {
     const v = await view(run.change);
     if (v !== null && v !== 'gone' && v.request.counts) await merge(run, v, v.request);
+  }
+
+  /**
+   * The reviewers allow it: else the change is held and told why, also when they cannot be read.
+   */
+  async function reviewed(change: string, key: { id: number; tip: string; pr: number }): Promise<boolean> {
+    const about = { id: key.id, tip: key.tip, changeId: change };
+    let text: string;
+    try {
+      const found = await readAgain(d.sleep, () => objection(d, { pr: key.pr, change, tip: key.tip, config: o.config }), () => false);
+      if (found === null) return true;
+      text = reviewComment({ ...about, objection: found });
+      log(`${change}: not merged, held (${found.why === 'changes' ? 'changes requested' : 'no approval'})`);
+    } catch (e) {
+      text = failedMergeComment(about);
+      log(`${change}: the reviews could not be read (${why(e)}); held`);
+    }
+    s.entries[change]!.state = 'held';
+    await tell(change, text);
+    return false;
   }
 
   async function merge(r: RunEnd, v: Request & { pull: BranchPull }, request: RequestState & { counts: true }): Promise<void> {
@@ -347,7 +381,9 @@ async function attempt(d: LineDeps, o: { run: RunEnd | null; defaultBranch: stri
         log(`${change}: this run did not verify the code that came after the request; it gets a turn`);
         return;
       }
-      const allowed = await d.gh.mergeMethods();
+      const review = { id: request.id, tip: r.tip, pr: v.pull.number };
+      if (!(await reviewed(change, review))) return;
+      const allowed = await readAgain(d.sleep, () => d.gh.mergeMethods(), () => false);
       // Each is safe (no change holds another open one) but for a rebase after solved conflicts. Null: GitHub did not say.
       let methods = (['merge', 'squash', 'rebase'] as const).filter((m) => allowed[m] !== false);
       const reasons: string[] = [];
@@ -370,6 +406,8 @@ async function attempt(d: LineDeps, o: { run: RunEnd | null; defaultBranch: stri
             return await out(change, now);
           }
           if (now.request.id !== request.id || now.tip !== r.tip) return moved();
+          // And the reviews: "request changes" or a dismissed approval since the first read.
+          if (!(await reviewed(change, review))) return;
           let answer: Awaited<ReturnType<LineClient['mergePull']>>;
           try {
             answer = await d.gh.mergePull(v.pull.number, { sha: r.tip, method });
@@ -383,7 +421,7 @@ async function attempt(d: LineDeps, o: { run: RunEnd | null; defaultBranch: stri
             done = { method, sha: answer.sha };
             continue;
           }
-          const pull = await d.gh.branchPull(branch);
+          const pull = await readAgain(d.sleep, () => d.gh.branchPull(branch), () => false);
           if (pull?.merged === true) {
             done = { method, sha: null };
             continue;
@@ -404,12 +442,25 @@ async function attempt(d: LineDeps, o: { run: RunEnd | null; defaultBranch: stri
       delete s.entries[change];
       if (s.turn?.change === change) s.turn = null;
       log(`${change}: merged`);
+      await closeTicket(change);
       if (done.sha !== null) await checkMerge(change, done.sha, done.method, base, r.tip);
     } catch (e) {
       if (e instanceof LostLease) throw e;
       log(`${change}: could not be checked or merged (${why(e)})`);
       // A turn that ends here would be given again and again.
       if (turnRun) await hold(failedMergeComment(key));
+    }
+  }
+
+  /** GitHub does not close the issue for a merge by the job's token. Only an `issue-<n>` change; a failure is logged. */
+  async function closeTicket(change: string): Promise<void> {
+    const issue = issueNumberOf(change);
+    if (issue === null) return;
+    try {
+      const found = await readAgain(d.sleep, () => d.gh.issueInfo(issue), () => false);
+      if (found.state === 'open' && !found.isPr) await d.gh.closeIssue(issue);
+    } catch (e) {
+      log(`${change}: issue #${issue} could not be closed (${why(e)})`);
     }
   }
 
@@ -450,7 +501,8 @@ async function attempt(d: LineDeps, o: { run: RunEnd | null; defaultBranch: stri
     if (v === null) continue;
     if (v === 'gone') delete s.entries[change];
     else if (!v.request.counts) await out(change, v);
-    else s.turn = { change, request: v.request.id, since: d.now().toISOString(), token: d.token(), dispatched: false };
+    // No whole run on a change that cannot land.
+    else if (await reviewed(change, { id: v.request.id, tip: v.tip, pr: v.pull.number })) s.turn = { change, request: v.request.id, since: d.now().toISOString(), token: d.token(), dispatched: false };
   }
   // Written before the run is started: that run reads its turn from here.
   await save(s);
