@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { box, cell, closer, fold, stopText } from '../src/github/layout.js';
+import { box, cell, closer, fold, stopText, tameFences } from '../src/github/layout.js';
 
 describe('layout', () => {
   it('box: every line behind the quote mark, an empty line as a bare mark', () => {
@@ -13,10 +13,23 @@ describe('layout', () => {
     expect(fold('<b>Cost</b>', '\n\none\n\n')).toBe('<details>\n<summary><b>Cost</b></summary>\n\none\n\n</details>');
   });
 
-  it('fold: a fence left open is closed inside the fold, also with CRLF', () => {
-    expect(fold('s', '```sh\nls')).toBe('<details>\n<summary>s</summary>\n\n```sh\nls\n```\n\n</details>');
-    expect(fold('s', '~~~~\r\nls\r\n')).toBe('<details>\n<summary>s</summary>\n\n~~~~\nls\n~~~~\n\n</details>');
+  it('fold: a fence left open is broken, a balanced one stays, also with CRLF', () => {
+    expect(fold('s', '```sh\nls')).toBe('<details>\n<summary>s</summary>\n\n``\u200b`sh\nls\n\n</details>');
     expect(fold('s', '```\r\nx\r\n```\r\ny')).toBe('<details>\n<summary>s</summary>\n\n```\nx\n```\ny\n\n</details>');
+  });
+
+  it('tameFences: balanced fences stay, in text and in lists', () => {
+    for (const t of ['```\nx\n```', '~~~~\nls\n~~~~', '- ```\n  code\n  ```\ntext', '1. a\n   ```sh\n   ls\n\n   ```', '```\nx\n  ```', 'inline ``` a` b']) {
+      expect(tameFences(t), t).toBe(t);
+    }
+    expect(tameFences('```\r\nx\r\n```')).toBe('```\nx\n```');
+  });
+
+  it('tameFences: any doubt breaks every fence, so nothing after it is swallowed', () => {
+    for (const t of ['- a\n  ```\n  code\ntext\n```\nmore', '```\nunclosed', '~~~\ncode', '```\r\nunclosed\r\n', '- ```\ncode\n```', '  ```\n  x\n```', '```\nx\n    ```', '`````md\n```\ncode']) {
+      expect(tameFences(t), t).not.toMatch(/```|~~~/);
+      expect(tameFences(t).replace(/\u200b/g, ''), t).toBe(t.replace(/\r\n?/g, '\n'));
+    }
   });
 
   it('closer: the fence still open, or nothing', () => {
