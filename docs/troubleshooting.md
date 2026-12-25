@@ -48,7 +48,7 @@ Start here: run `zforge check` in your clone. It changes nothing and prints the 
 | `Zforge run failed at stage ...` | open the linked run, then comment `/zforge` (before the pull request exists: remove the label `zforge` from the issue and add it again; a failed `/zforge revise` or `/zforge fix`: comment that command again; a failed CI fix round: comment `/zforge fix <what to do>`) |
 | `... the agent reached its limit of steps before it finished` | try the stage again, as in the `Zforge run failed` row |
 | `... the agent was stopped after 20 minutes, before it finished` | try the stage again, as in the `Zforge run failed` row |
-| `Zforge paused at stage ...: the Claude licence reached its ... limit` | your change is not at fault. Wait for the reset time in the comment, then comment `/zforge` (before the pull request exists: remove the label `zforge` from the issue and add it again) |
+| `zforge stopped: the Claude licence reached its ... limit` | your change is not at fault. Wait for the reset time in the comment, then comment `/zforge` (before the pull request exists: remove the label `zforge` from the issue and add it again) |
 | `verification of stage verify was not recorded` | follow the reason given; often failing tests or a new push |
 | `AI review paused after round ...` | the comment lists the ways on; see [AI review](guides/ai-review.md) |
 | `nothing was deployed` | add required reviewers to the environment, or see [deploy](guides/deploy.md) |

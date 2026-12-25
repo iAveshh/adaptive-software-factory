@@ -55,6 +55,28 @@ describe('usageLimitOf', () => {
   });
 });
 
+describe('the words of 2.x and of now', () => {
+  it('reads a limit comment an older zforge wrote', () => {
+    const old = [
+      '<!-- zforge:usage-limit 123 -->',
+      'Zforge paused at stage build: the Claude licence reached its 5-hour limit. The limit is what stopped it, not this change.',
+      '',
+      'The limit resets at 3:20am (UTC). After that, comment `/zforge` and zforge goes on from this stage. A run started earlier stops again.',
+      '',
+      'This stop is not counted: it uses up no fix round and no redraft. [Open the run](https://github.com/o/r/actions/runs/123)',
+    ].join('\n');
+    expect(read(old)).toEqual({ name: '5-hour', resets: '3:20am (UTC)' });
+  });
+  it('a stop in either form after a pause is a failed run; a conflict to solve is not', () => {
+    const at = (min: number) => new Date(Date.parse('2026-12-14T11:00:00Z') + min * 60_000).toISOString();
+    const after = (body: string) => stopOf([comment(limitComment(base), { created_at: at(4) }), comment(body, { created_at: at(20) })], {}, [], at(0), Date.parse(at(25)))?.status;
+    expect(after('Zforge stopped: spec.md or plan.md on the branch is a symlink.')).toBe('failed');
+    expect(after('<!-- zforge:update-off a b -->\n**zforge stopped: automatic updates are off.**')).toBe('failed');
+    expect(after('<!-- zforge:command-failed 7 -->\n**zforge stopped: the run for `/zforge fix` failed.**')).toBe('failed');
+    expect(after('<!-- zforge:conflict-help a b -->\n**zforge stopped: merging main into this change conflicts in 1 file.**')).toBeUndefined();
+  });
+});
+
 describe('stopOf', () => {
   const at = (min: number) => new Date(Date.parse('2026-12-14T11:00:00Z') + min * 60_000).toISOString();
   const limit = { name: '5-hour', resets: '3:20am (UTC)' };

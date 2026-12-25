@@ -36,7 +36,7 @@ describe('the merge line in the workflow (1)', { timeout: 900_000 }, () => {
     expect(second.line).toContain('issue-2: it is its turn');
     expect(dispatched(p)).toEqual([{ change: 'issue-2', turn: expect.stringMatching(/^[0-9a-f]{32}$/) }]);
     const agents = agentRuns(p);
-    const asked = bodies(p, 2, 'Change verified').length;
+    const asked = bodies(p, 2, '<!-- zforge:review-ready ').length;
     const t = turn(p);
     ok(t.run);
     expect(t.run.out).toContain('stage verify');
@@ -46,10 +46,10 @@ describe('the merge line in the workflow (1)', { timeout: 900_000 }, () => {
     expect(t.line).toContain('issue-2: merged');
     expect(onMain(p, 'src/two.js')).toBe(true);
     // The request already counts: the ready comment of the turn does not ask for it again.
-    const ready = bodies(p, 2, 'Change verified').slice(asked);
+    const ready = bodies(p, 2, '<!-- zforge:review-ready ').slice(asked);
     expect(ready).toHaveLength(1);
     expect(ready[0]).not.toContain('Comment `/zforge merge`');
-    expect(ready[0]).toContain('it is in the merge line');
+    expect(ready[0]).toContain('It is in the merge line');
     // The trusted tests of the turn saw the first one's file.
     expect(readFileSync(join(p.dir, 'TESTED_SRC'), 'utf8').trim().split('\n').at(-1)).toBe('["one.js","two.js"]');
     expect(lineState(p)).toEqual({ turn: null, entries: {} });
@@ -187,7 +187,7 @@ describe('the merge line in the workflow (1)', { timeout: 900_000 }, () => {
     const event = { EVENT_NAME: 'issue_comment', ISSUE_NUMBER: '5', COMMENT_ID: String(say(p, 1, '/zforge merge')) };
     const run = ok(p.job('run', event));
     expect(bodies(p, 1, 'the merge line is switched off'), run.out.slice(-3000)).toHaveLength(1);
-    expect(bodies(p, 1, 'merge the pull request yourself')).toHaveLength(1);
+    expect(bodies(p, 1, 'Merge the pull request yourself')).toHaveLength(1);
     ok(p.job('run', event));
     expect(bodies(p, 1, 'the merge line is switched off')).toHaveLength(1);
     expect(agentRuns(p)).toBe(before.agents);

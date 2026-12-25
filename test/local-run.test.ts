@@ -513,7 +513,8 @@ echo forged > zforge-evidence/${ID}/ticket.md`);
     const s = scenario('relabel', DRAFT_SPEC);
     const r = await run(s, {}, Object.assign(fakeGh(), { pullsByHead: async () => [{ number: 12, state: 'closed', merged: true, headRepo: 'o/r' }] }));
     expect(r.code).toBe(1);
-    expect(r.err).toContain('this ticket was already delivered (its pull request #12 was merged)');
+    expect(r.err).toContain('this ticket was already delivered. What to do:')
+    expect(r.err).toContain('its pull request #12 was merged');
     expect(r.err).not.toContain('<!--');
     expect(s.ran()).toBe(false);
     expect(s.remoteTip(BR)).toBeNull();
@@ -1349,7 +1350,7 @@ git push -q origin ${BR} && git switch -q main`);
     const gh = { ...fakeGh(), ...rel({ blockers: [{ number: 9, title: 'Nine', body: '', state: 'open', reason: null, sameRepo: true }] }), postComment: async (n: number, body: string) => (posted.push(`${n} ${body}`), 1) };
     const r = await run(b, {}, gh);
     expect(r.code).toBe(1);
-    expect(r.err).toContain('this ticket is blocked by #9, not closed yet. Nothing was run. When the blocking issue is closed (merged), remove the label zforge from this ticket and add it again.');
+    expect(r.err).toContain('this ticket is blocked by #9, not closed yet. What to do: when the blocking issue is closed (merged), remove the label `zforge` from this ticket and add it again. Nothing was run.');
     expect(posted).toHaveLength(1);
     expect(posted[0]).toMatch(/^1 <!-- zforge:blocked 9 -->\n/);
     expect(b.ran()).toBe(false);

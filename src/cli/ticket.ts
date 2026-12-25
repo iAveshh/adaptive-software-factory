@@ -34,7 +34,7 @@ import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, required, requ
 import { GATE_KINDS, gateInputProblems, notCountedApproval, postGate, type GateInput, type GateKind } from '../github/gate.js';
 import { spawnRunner } from './runner.js';
 import { isJiraChange, issueNumberOf } from '../change-id.js';
-import { specPlanApprovers } from '../config/schema.js';
+import { hasCiAgent, specPlanApprovers } from '../config/schema.js';
 import { JiraError, jiraClient } from '../jira/client.js';
 import { jiraEnvProblem, jiraFromEnv, jiraNumber, postJiraOnce, readJiraTicket } from '../jira/ticket.js';
 import { encodeFacts, jiraRelationsClient } from '../jira/relations.js';
@@ -349,6 +349,8 @@ export async function gateCmd(argv: string[]): Promise<number> {
   const str = (k: string): string | undefined => (typeof v[k] === 'string' && v[k] !== '' ? (v[k] as string) : undefined);
   const g: GateInput = { kind, pr, requesters: (str('requesters') ?? '').split(' ').filter(Boolean) };
   for (const k of ['at', 'tier', 'code', 'stage', 'id', 'deployed'] as const) if (str(k) !== undefined) g[k] = str(k);
+  // A change run on a member's computer (the job's ZFORGE_LOCAL), or an install with no CI agent: a label starts nothing.
+  if (process.env['ZFORGE_LOCAL'] === '1' || ((kind === 'spec-ready' || kind === 'plan-ready') && str('config') !== undefined && !hasCiAgent(config(v)))) g.local = true;
   if (kind === 'await-review') {
     const cfg = config(v);
     g.reviewers = cfg.reviewers;
@@ -410,6 +412,11 @@ export async function gateCmd(argv: string[]): Promise<number> {
     }
   }
   const bad = gateInputProblems(g);
+  // The document on the change's branch, for the reader of the spec-ready or plan-ready comment.
+  const server = process.env['GITHUB_SERVER_URL'] ?? 'https://github.com';
+  if ((kind === 'spec-ready' || kind === 'plan-ready') && bad.length === 0 && g.id !== undefined && /^https:\/\/[A-Za-z0-9.-]+(:[0-9]+)?$/.test(server)) {
+    g.docUrl = `${server}/${required(v, 'repo')}/blob/zforge/${g.id}/zforge-evidence/${g.id}/${kind === 'spec-ready' ? 'spec' : 'plan'}.md`;
+  }
   if (bad.length > 0) throw new UsageError(bad.join('; '));
   try {
     process.stdout.write(`${kind}: ${await postGate(gh, g, warn)}\n`);

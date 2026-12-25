@@ -19,7 +19,7 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     expect(p.gh()['comments'].filter((c: string) => c.includes('<!-- zforge:await-review -->'))).toHaveLength(1);
     // Environment mode (default): the deploy step of the comment names the protected environment.
     const asked = (p.gh()['comments'] as string[]).find((c) => c.includes('<!-- zforge:await-review -->'));
-    expect(asked).toContain('(2) comment /zforge to resume; (3) approve the protected environment for the deploy. An approval counts only');
+    expect(asked).toContain('2. Comment `/zforge`, so zforge goes on.\n> 3. Approve the protected environment for the deploy.\n\nAn approval counts only');
     expect(asked).not.toContain('zforge:deploy-approved');
     // A non-reviewer approval does not count; a second trigger does not comment again.
     p.review('alice', 'APPROVED');

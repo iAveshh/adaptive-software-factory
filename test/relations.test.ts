@@ -68,7 +68,7 @@ describe('relations (item 5)', () => {
   it('a blocker not closed stops with one comment saying to re-add the label; closed (even not planned) does not', async () => {
     const r = await readRelations(fake({ blockers: [iss(55, 'One'), iss(53, 'Three', { state: 'closed', reason: 'not_planned' })] }), 52, iss(50, 'F'), 'o/r');
     expect(relationLines(r)).toContain('Depends on: #55 (open), #53 (closed, not planned)');
-    expect(blockedStop(r)).toBe('<!-- zforge:blocked 55 -->\nZforge stopped: this ticket is blocked by #55, not closed yet. The agent was not run. When the blocking issue is closed (merged), remove the label zforge from this ticket and add it again.');
+    expect(blockedStop(r)).toBe('<!-- zforge:blocked 55 -->\n**zforge stopped: this ticket is blocked by #55, not closed yet.**\n\n> [!WARNING]\n> **What to do:** when the blocking issue is closed (merged), remove the label `zforge` from this ticket and add it again.\n\nThe agent was not run.');
     // c5: the marker names the label event, so a re-label of a still-blocked ticket is answered again.
     expect(blockedStop(r, '123')!.split('\n')[0]).toBe('<!-- zforge:blocked 55 label 123 -->');
     expect(blockedStop(r, '456')!.split('\n')[0]).not.toBe(blockedStop(r, '123')!.split('\n')[0]);
@@ -78,7 +78,7 @@ describe('relations (item 5)', () => {
 
   it('the zforge label on an issue with open parts in this repository is refused; all parts closed: an ordinary ticket', async () => {
     const parent = await readRelations(fake({ own: [iss(60, 'a'), iss(61, 'b', { state: 'closed' }), iss(62, 'c', { sameRepo: false })], parts: null }), 59, null, 'o/r');
-    expect(partsStop(parent)).toContain('this ticket has 1 open sub-issue: it is a feature split into parts. Label the parts with zforge');
+    expect(partsStop(parent)).toContain('this ticket is a feature split into parts, with 1 open sub-issue.**\n\n> [!WARNING]\n> **What to do:** add the label `zforge` to the parts');
     const closed = await readRelations(fake({ own: [iss(61, 'b', { state: 'closed' })], parts: null }), 59, null, 'o/r');
     expect(partsStop(closed)).toBeNull();
   });
@@ -176,7 +176,7 @@ describe('the ticket signature with the parent (M8)', () => {
     expect(relationLines(f.relations)).toEqual(['Relations: not read (the sub-issues and dependencies could not be read from GitHub)']);
     expect(recordHasParent(snapshotRecord(snapshotOf(info, iss(50, 'F'))))).toBe(true);
     expect(recordHasParent(snapshotRecord(snapshotOf(info)))).toBe(false);
-    expect(parentUnreadStop(52)).toContain('the parent issue of #52 could not be read');
+    expect(parentUnreadStop(52)).toContain('it could not read the parent issue of #52');
     expect((await readTicket(base, 52)).snapshot.sig).toBe(ticketSig('Part two', 'Do B'));
   });
 });

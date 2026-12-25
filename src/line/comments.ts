@@ -5,6 +5,7 @@
 import { inert } from '../checks/results.js';
 import { fenced } from '../git/branch-update.js';
 import { STAGES } from '../gates/gates.js';
+import { box } from '../github/layout.js';
 
 const marker = (what: string, key: string | number): string => `<!-- zforge:line-${what} ${key} -->`;
 const short = (sha: string): string => sha.slice(0, 12);
@@ -13,81 +14,97 @@ export const notFinishedMarker = (id: number): string => marker('not-finished', 
 
 const AGAIN = 'comment `/zforge merge` again';
 
+/** The marker, what happened, what the reader does (when something is needed), then the facts. */
+const say = (mark: string, head: string, todo: string | null, ...more: string[]): string =>
+  [`${mark}\n${head}`, ...(todo === null ? [] : [box('IMPORTANT', `**Your turn: ${todo}`)]), ...more].join('\n\n');
+
 export function placeComment(o: { id: number; place: number; of: number; defaultBranch: string }): string {
-  return `${marker('place', o.id)}\nZforge: this change is in the merge line, place ${o.place} of ${o.of}. At its turn zforge merges ${o.defaultBranch} in, tests and reviews the result again, and merges the pull request. \`/zforge merge off\` takes it out.`;
+  return say(marker('place', o.id), `**This change is in the merge line: place ${o.place} of ${o.of}.** Nothing is needed from you.`, null,
+    `At its turn zforge merges ${o.defaultBranch} in, tests and reviews the result again, and merges the pull request. To take it out, comment \`/zforge merge off\`.`);
 }
 
 /** A stage a run may name: the stage machine's, and the run loop's own stop over conflicts. */
 const named = (stage: string): string => (stage === 'await-conflict-help' || (STAGES as readonly string[]).includes(stage) ? stage : 'unknown');
 
 export function notFinishedComment(o: { id: number; stage: string }): string {
-  const stage = named(o.stage);
-  return `${notFinishedMarker(o.id)}\nZforge: not finished yet (stage ${stage}). Nothing was put in the merge line: ${AGAIN} when zforge says the change is ready.`;
+  return say(notFinishedMarker(o.id), `**Nothing was put in the merge line: this change is not finished yet** (zforge's current step: \`${named(o.stage)}\`).`, null,
+    `Comment \`/zforge merge\` again when zforge says the change is ready.`);
 }
 
 /** Told once, when the change is finished, to a merge comment that came too early. */
 export function earlyComment(o: { id: number }): string {
-  return `${marker('early', o.id)}\nZforge: the \`/zforge merge\` comment was written before this change was finished, so it does not count. It is finished now: ${AGAIN}.`;
+  return say(marker('early', o.id), '**Your `/zforge merge` does not count: you wrote it before this change was finished.**', `${AGAIN}.** It is finished now.`);
 }
 
 /** Why a request no longer counts, told once per comment (per branch tip when no comment can be named). */
 export function outComment(o: { why: 'off' | 'edited' | 'fix-after' | 'pushed-after' | 'unreadable'; id?: number; tip: string; changeId: string }): string {
-  const [what, text] = {
-    off: ['off', 'this change was taken out of the merge line.'],
-    edited: ['edited', `the \`/zforge merge\` comment was edited after it was written, so it does not count. ${AGAIN[0]!.toUpperCase()}${AGAIN.slice(1)} as a new comment.`],
-    'fix-after': ['fix', `this change was taken out of the merge line: a \`/zforge fix\` or \`/zforge revise\` came after the request. When it is finished again, ${AGAIN}.`],
-    'pushed-after': ['pushed', `this change was taken out of the merge line: somebody pushed to zforge/${o.changeId} after the \`/zforge merge\` comment, which does not cover that code. Look at it, then ${AGAIN}.`],
-    unreadable: ['unreadable', `nothing was merged: GitHub did not show what is needed to tell that the \`/zforge merge\` comment covers this code (who pushed, and when). ${AGAIN[0]!.toUpperCase()}${AGAIN.slice(1)}.`],
-  }[o.why];
-  return `${marker(what!, o.id ?? o.tip)}\nZforge: ${text}`;
+  const [what, head, todo, more] = ({
+    off: ['off', '**This change was taken out of the merge line.**', null, null],
+    edited: ['edited', '**Your `/zforge merge` does not count: the comment was edited after it was written.**', 'write `/zforge merge` again as a new comment.**', null],
+    'fix-after': ['fix', '**This change was taken out of the merge line:** a `/zforge fix` or `/zforge revise` came after the request.', null, `When it is finished again, ${AGAIN}.`],
+    'pushed-after': ['pushed', `**This change was taken out of the merge line:** somebody pushed to \`zforge/${o.changeId}\` after the \`/zforge merge\` comment, which does not cover that code.`, `look at the new code, then ${AGAIN}.**`, null],
+    unreadable: ['unreadable', '**Nothing was merged:** GitHub did not show who pushed and when, so zforge cannot tell that the `/zforge merge` comment covers this code.', `${AGAIN}.**`, null],
+  } as const)[o.why];
+  return say(marker(what, o.id ?? o.tip), head, todo, ...(more === null ? [] : [more]));
 }
 
 /** The turn's run did not get the change finished with the default branch in it. */
 export function gaveUpComment(o: { token: string; changeId: string; outcome: string; stage: string; defaultBranch: string; unverified?: boolean }): string {
   const stage = named(o.stage);
-  const held = `${marker('held', o.token)}\nZforge: zforge/${o.changeId} gave up its turn in the merge line:`;
+  const mark = marker('held', o.token);
+  const head = `**\`zforge/${o.changeId}\` gave up its turn in the merge line:**`;
   // Another finished run would not change this one: only a new request covers the code without a verification.
-  if (o.unverified === true) return `${held} its run did not verify the code it finished with. The other changes go on. That code may never have been tested by zforge. Look at what changed since the \`/zforge merge\` comment; when the code is right, ${AGAIN}: the new comment covers the code as it is then.`;
-  const why = o.outcome !== 'success' ? `its run ${o.outcome === 'cancelled' ? 'was cancelled' : 'failed'}` : stage === 'done' ? `its run did not take ${o.defaultBranch} in` : `its run stopped at stage ${stage}`;
-  return `${held} ${why}. The other changes go on. When it is finished again it goes back to its place by itself.`;
+  if (o.unverified === true) {
+    return say(mark, `${head} its run did not verify the code it finished with.`, `check the code, then ${AGAIN}.** The new comment covers the code as it is then.`,
+      'That code may never have been tested by zforge: look at what changed since the `/zforge merge` comment. The other changes go on.');
+  }
+  const why = o.outcome !== 'success' ? `its run ${o.outcome === 'cancelled' ? 'was cancelled' : 'failed'}` : stage === 'done' ? `its run did not take ${o.defaultBranch} in` : `its run stopped at zforge's step \`${stage}\``;
+  return say(mark, `${head} ${why}.`, null, 'The other changes go on. When it is finished again it goes back to its place by itself.');
 }
 
 export function scopeComment(o: { id: number; tip: string; changeId: string; files: string[]; marked?: string[]; defaultBranch: string }): string {
-  return [
+  return say(
     marker('scope', `${o.tip} ${o.id}`),
     o.marked === undefined
-      ? `Zforge: zforge/${o.changeId} was not merged. Since the \`/zforge merge\` comment, files changed that did not conflict with ${o.defaultBranch}:`
-      : `Zforge: zforge/${o.changeId} was not merged. Conflict markers are left in, or files changed that did not conflict with ${o.defaultBranch}:`,
+      ? `**\`zforge/${o.changeId}\` was not merged:** files changed after your \`/zforge merge\` comment that did not conflict with ${o.defaultBranch}.`
+      : `**\`zforge/${o.changeId}\` was not merged:** conflict markers are left in, or files changed after your \`/zforge merge\` comment that did not conflict with ${o.defaultBranch}.`,
+    `look at the files below. When they are right, ${AGAIN}.**`,
     fenced(o.files),
-    `Look at them; when they are right, ${AGAIN}.`,
-  ].join('\n');
+  );
 }
 
 export function mergingComment(o: { id: number; tip: string; changeId: string; defaultBranch: string; base: string; commits: string[]; solved: string[]; deployed: string | null }): string {
   const shown = o.commits.slice(0, 20).map(short);
   const more = o.commits.length - shown.length;
-  return [
+  return say(
     marker('merging', `${o.tip} ${o.id}`),
-    `Zforge: merging zforge/${o.changeId} into ${o.defaultBranch} (commit ${short(o.tip)}, tested with ${o.defaultBranch} at ${short(o.base)}).`,
-    o.commits.length === 0 ? `${o.defaultBranch} had not moved since the request.` : `Merged in since the request: ${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}.`,
-    ...(o.solved.length === 0 ? [] : ['Files with solved conflicts:', fenced(o.solved)]),
-    ...(o.deployed === null || o.deployed === o.tip ? [] : [`The last deploy was of commit ${short(o.deployed)}: it did not have what came after.`]),
-  ].join('\n');
+    `**zforge is merging \`zforge/${o.changeId}\` into ${o.defaultBranch}.** Nothing is needed from you.`,
+    null,
+    [
+      `It merges commit ${short(o.tip)}, tested with ${o.defaultBranch} at ${short(o.base)}.`,
+      o.commits.length === 0 ? `${o.defaultBranch} had not moved since the request.` : `Merged in since the request: ${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}.`,
+      ...(o.solved.length === 0 ? [] : ['Files with solved conflicts:', fenced(o.solved)]),
+      ...(o.deployed === null || o.deployed === o.tip ? [] : [`The last deploy was of commit ${short(o.deployed)}: it did not have what came after.`]),
+    ].join('\n\n'),
+  );
 }
 
 export function refusedMergeComment(o: { id: number; tip: string; changeId: string; reasons: string[] }): string {
-  return [
+  return say(
     marker('refused', `${o.tip} ${o.id}`),
-    `Zforge: zforge/${o.changeId} was not merged. What GitHub answered, by merge method:`,
+    `**\`zforge/${o.changeId}\` was not merged: GitHub refused the merge.**`,
+    `sort out what GitHub answered below, then ${AGAIN}.**`,
+    'What GitHub answered, by merge method:',
     fenced(o.reasons.map((r) => inert(r, [], 320))),
-    `The other changes go on. When that is sorted out, ${AGAIN}.`,
-  ].join('\n');
+    'The other changes go on.',
+  );
 }
 
 export function failedMergeComment(o: { id: number; tip: string; changeId: string }): string {
-  return `${marker('error', `${o.tip} ${o.id}`)}\nZforge: zforge/${o.changeId} could not be checked or merged (see the workflow logs). The other changes go on: ${AGAIN} to retry.`;
+  return say(marker('error', `${o.tip} ${o.id}`), `**\`zforge/${o.changeId}\` was not merged: it could not be checked or merged** (see the workflow logs).`, `${AGAIN} to retry.**`, 'The other changes go on.');
 }
 
 export function movedComment(o: { merge: string; defaultBranch: string; base: string }): string {
-  return `${marker('moved', o.merge)}\nZforge: something else was merged into ${o.defaultBranch} in the same moment as this pull request. The merge (commit ${short(o.merge)}) was not tested with it: check ${o.defaultBranch} (tested with it at ${short(o.base)}).`;
+  return say(marker('moved', o.merge), `**This pull request was merged, but something else was merged into ${o.defaultBranch} in the same moment.**`, `check ${o.defaultBranch}.**`,
+    `The merge (commit ${short(o.merge)}) was not tested with that other change. It was tested with ${o.defaultBranch} at ${short(o.base)}.`);
 }
