@@ -2,7 +2,7 @@
  * `zforge line ...` (trusted, workflow only; docs/superpowers/specs/2026-12-24-merge-line-design.md):
  * - `step --repo R --default-branch B --git-dir <dir> [--protected-file <file>] [--config C] [--change <id> --token <t>
  *   --outcome <success|failure|cancelled> --stage <stage> --tip <sha> --base <sha> --restarted yes|no --command <comment id> --limited yes|no --verified <code sig>]`:
- *   one step of the merge line after a run (without --change: after a closed pull request, or the weekly sweep). Prints
+ *   one step of the merge line after a run (without --change: after a closed pull request, or the daily sweep). Prints
  *   what it did.
  * - `wanted --repo R --pr n --change <id> [--token <t>] --git-dir <dir> [--config C]`: prints `turn <request id>` (this run
  *   has the turn; with ` verify` after it when the code is no longer that of the request), `queue <request id>` (the

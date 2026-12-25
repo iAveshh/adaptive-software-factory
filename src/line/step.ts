@@ -10,7 +10,7 @@ import { isGateRecord } from '../github/identity.js';
 import { APPROVER_ROLES, isBotLogin, type BranchPull, type BranchPush, type IssueComment, type MergeMethod } from '../github/client.js';
 import { parseCommand } from '../github/command.js';
 import { LOGIN_RE } from '../github/ticket.js';
-import { earlyComment, failedMergeComment, gaveUpComment, mergingComment, movedComment, notFinishedComment, outComment, placeComment, refusedMergeComment, reviewComment, scopeComment } from './comments.js';
+import { earlyComment, failedMergeComment, gaveUpComment, lostTurnComment, mergingComment, movedComment, notFinishedComment, outComment, placeComment, refusedMergeComment, reviewComment, scopeComment } from './comments.js';
 import type { ZforgeConfig } from '../config/schema.js';
 import { objection, type ReviewClientOfLine } from './reviews.js';
 import { requestOf, type RequestState } from './request.js';
@@ -320,8 +320,10 @@ async function attempt(d: LineDeps, o: StepInput, log: (m: string) => void): Pro
     log(`${change}: no open pull request, taken out`);
   }
   if (turnLost(s, d.now())) {
-    log(`${s.turn!.change}: its turn was lost and is free again`);
+    const { change, token } = s.turn!;
+    log(`${change}: its turn was lost and is free again`);
     s.turn = null;
+    if (has(change)) await tell(change, lostTurnComment({ token, changeId: change }));
   }
 
   // 3. Merge this run's change.

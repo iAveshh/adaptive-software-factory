@@ -579,10 +579,14 @@ function jiraReportJob(config: ZforgeConfig, after: 'run' | 'deploy'): Record<st
   };
 }
 
+/** Monday's run, and the other days' at the same time. */
+const WEEKLY_CRON = '17 5 * * 1';
+const OTHER_DAYS_CRON = '17 5 * * 0,2-6';
+
 /**
  * The merge line's job (mergeLine.enabled): the only writer of refs/zforge/line, and the one that merges and starts the
  * next turn. After every job of a run, whatever their result, when the run was a turn or gave a line output; after a
- * closed pull request of a zforge branch; and in the weekly run (a lost turn). One at a time; no agent credential, and
+ * closed pull request of a zforge branch; and in the daily run (a lost turn). One at a time; no agent credential, and
  * nothing of a change is checked out or run.
  */
 function lineJob(config: ZforgeConfig, restart: boolean): Record<string, unknown> {
@@ -718,7 +722,8 @@ function renderDoc(config: ZforgeConfig, adapter: HarnessAdapter, ship: (script:
       // closed (the merge line): a pull request merged or closed by hand frees its turn.
       pull_request: { types: ['labeled', 'synchronize', ...(config.mergeLine.enabled ? ['closed'] : [])] },
       issue_comment: { types: ['created'] },
-      schedule: [{ cron: '17 5 * * 1' }],
+      // With the merge line every day, once: a lost turn is freed only by a step that runs. The health job stays weekly.
+      schedule: [{ cron: WEEKLY_CRON }, ...(config.mergeLine.enabled ? [{ cron: OTHER_DAYS_CRON }] : [])],
       // The restart job's next run of a change whose AI review round is still open.
       ...(ai === null ? {} : {
         // A decision answer in a review thread.
@@ -826,7 +831,7 @@ function renderDoc(config: ZforgeConfig, adapter: HarnessAdapter, ship: (script:
       ...(jiraTicketsKey(config) === undefined ? {} : { 'jira-report': jiraReportJob(config, 'run'), 'jira-report-deploy': jiraReportJob(config, 'deploy') }),
       ...(config.mergeLine.enabled ? { line: lineJob(config, ai !== null) } : {}),
       health: {
-        if: "github.event_name == 'schedule'",
+        if: config.mergeLine.enabled ? `github.event_name == 'schedule' && github.event.schedule == '${WEEKLY_CRON}'` : "github.event_name == 'schedule'",
         permissions: { contents: 'read' },
         'runs-on': 'ubuntu-latest',
         'timeout-minutes': 5,

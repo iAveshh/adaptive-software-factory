@@ -1131,6 +1131,29 @@ describe('lineStep: one failed read of Git or GitHub', () => {
   });
 });
 
+describe('lineStep: a lost turn', () => {
+  it('is said on the change once; the change keeps its place and gets a turn again', async () => {
+    change('issue-1', 1, { 'a.txt': 'a\n' });
+    const id = ask(1);
+    store.state = { turn: { change: 'issue-1', request: id, since: new Date(clock - 7 * 3600_000).toISOString(), token: 'a'.repeat(32), dispatched: true }, entries: { 'issue-1': { request: id, state: 'queued' } } };
+    await step(null);
+    await step(null);
+    const lost = hub.told(1).filter((b) => b.startsWith('<!-- zforge:line-lost '));
+    expect(lost).toHaveLength(1);
+    expect(lost[0]).toContain('keeps its place');
+    expect(dispatched.map(([c]) => c)).toEqual(['issue-1']);
+  });
+
+  it('a token that is not one of zforge never reaches the comment', async () => {
+    change('issue-1', 1, { 'a.txt': 'a\n' });
+    const id = ask(1);
+    store.state = { turn: { change: 'issue-1', request: id, since: 'x', token: '--> @everyone', dispatched: true }, entries: { 'issue-1': { request: id, state: 'queued' } } };
+    await step(null);
+    expect(hub.told(1).join('\n')).not.toContain('@everyone');
+    expect(hub.told(1).some((b) => b.startsWith('<!-- zforge:line-lost '))).toBe(true);
+  });
+});
+
 describe('gitLineStore and lineWanted with a failing connection', () => {
   const identity = { name: 'zforge-bot', email: 'f@x' };
   const made = (): LineStore => gitLineStore(flaky(bareGit(fresh, identity)), () => {}, async (ms) => void slept.push(ms));
