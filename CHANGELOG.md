@@ -4,6 +4,7 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 ## Unreleased
 
+- Fixed: `/zforge fix` could count as handled when the agent did not look at your points. The run now has to answer each point as fixed or not fixed, and zforge lists the answers on the pull request. With a point missing the run stops, nothing is verified, reviewed, deployed or merged, and `/zforge` tries again, at most twice. The text of `/zforge fix` and `revise` is now passed on up to 16,000 characters (before: 2,000), and zforge says when something was cut.
 - **zforge says who it is.** Every pull request description starts, and every comment and review ends, with a small logo and **zforge**. It is built and tested against stand-ins only.
 - **zforge's own name and logo on GitHub** (optional, `github.app`). `zforge identity` makes a GitHub App of your own, and zforge then opens pull requests, comments, reviews and commits as it. It needs `network.mode` `report` or `enforce`. Not seen on real GitHub yet. See [the guide](docs/guides/identity.md).
 - The agent no longer comments with `gh`. `gh pr comment`, `gh pr edit` and `gh pr create` left its allowed commands. It writes `zforge-work/say.md`, and zforge posts it as "Agent summary", with mentions and hidden markers made harmless. `zforge run` prints it on your terminal instead.
