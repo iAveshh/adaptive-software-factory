@@ -63,14 +63,27 @@ export function sectionOf(text: string, name: string): { body: string; empty: bo
 
 /**
  * How many open questions the spec lists: the top-level list items of its "## Open questions" section (a plain
- * paragraph counts as one); 0 when the section is missing or says None/N/A (the documentation standard's emptiness rule).
+ * paragraph counts as one), without those that say there is none; 0 when the section is missing or is empty.
  */
 export function openQuestionCount(text: string): number {
   const s = parse(text).sections.find((x) => x.name === 'Open questions');
   if (s === undefined || isFiller(s.body)) return 0;
-  const items = s.body.split('\n').filter((l) => LIST_ITEM.test(l)).length;
-  return Math.max(1, items);
+  const items: string[] = [];
+  for (const line of s.body.split('\n')) {
+    if (LIST_ITEM.test(line)) items.push(line);
+    else if (items.length > 0) items[items.length - 1] += `\n${line}`;
+  }
+  return (items.length > 0 ? items : [s.body]).filter((x) => !saysNone(x)).length;
 }
+
+/**
+ * An entry that begins with None, No open questions or N/A (after bullet, case and punctuation) and holds no question
+ * mark asks nothing (W9: "None for the build. If ..."). "None of ..." stays a question: it may well be one.
+ */
+const saysNone = (entry: string): boolean => {
+  const t = entry.trim().replace(/^(?:[-*+]|\d+[.)])\s+/, '').replace(/^[^\p{L}\p{N}]+/u, '');
+  return !entry.includes('?') && /^(?:none(?!\s+of\b)|no open questions|n\/a)(?![\p{L}\p{N}])/iu.test(t);
+};
 
 /** A top-level list item (as `openQuestionCount` counts them); `- [ ] x` is one too. */
 const LIST_ITEM = /^ ?(?:[-*+]|\d+[.)])\s+\S/;

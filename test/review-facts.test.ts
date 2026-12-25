@@ -107,6 +107,18 @@ describe('open questions in the facts', () => {
     expect(t('# Spec\n\n## Problem\nx\n')).toBe('');
     expect(t(undefined)).toBe('');
   });
+  it('W9: an entry that begins with None, No open questions or N/A and asks nothing is no question', () => {
+    for (const oq of [
+      '- None.', '* **None**', 'None.', 'None for the build. If the requester wants more, they can say so.',
+      'None for the requester to decide.\nThe limit is assumed.', '- None for the build.\n- No open questions remain.\n- N/A here, see Assumptions.',
+      '_No open questions._', '1. N/A: nothing to ask',
+    ]) expect(t(SPEC(oq)), JSON.stringify(oq)).toBe('');
+  });
+  it('W9: after such a start, a question mark still makes it a question', () => {
+    for (const oq of ['None, except: should the limit be 10?', '- None.\n  Or should X?', 'None for the build.\n\nShould we hash the IP?', 'None of the retention rules are decided.'])
+      expect(t(SPEC(oq)), JSON.stringify(oq)).toContain('The spec lists 1 open question;');
+    expect(t(SPEC('- None for the build.\n- Which units?'))).toContain('The spec lists 1 open question;');
+  });
   it('does not count questions inside a code fence or another section', () => {
     expect(t('# Spec\n\n## Design\n- a\n- b\n\n## Open questions\nNone\n')).toBe('');
   });

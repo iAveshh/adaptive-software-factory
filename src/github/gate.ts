@@ -11,7 +11,7 @@ import { approverWords, capital } from '../config/schema.js';
 import { DOCS } from '../docs-url.js';
 import { LOGIN_RE, PEOPLE_MAX } from './ticket.js';
 import { STAGES } from '../gates/gates.js';
-import { sectionOf } from '../evidence/document.js';
+import { openQuestionCount, sectionOf } from '../evidence/document.js';
 import { defang, sliceSafe, unmention } from '../cli/pr-body.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { inert } from '../checks/results.js';
@@ -80,12 +80,12 @@ export const QUESTIONS_CAP = 2000;
  * Item 4 (S2): the document's "Open questions" section for the spec- and plan-ready comments, as zforge-built text: the
  * agent's words scrubbed, defanged (no links, closing keywords or HTML: every `<` broken by a zero-width space, so no hidden marker), without
  * mentions, cut at QUESTIONS_CAP and fenced with a backtick run longer than any in it, so the quote cannot close the
- * block. '' when the document has no such section (a plan need not); a line saying there are none when it says None.
+ * block. '' when the document has no such section (a plan need not); a line saying there are none when it asks nothing.
  */
 export function openQuestions(doc: string, kind: 'spec' | 'plan', secrets: string[] = []): string {
   const s = sectionOf(doc, 'Open questions');
   if (s === null) return '';
-  if (s.empty) return `Open questions in the ${kind}: none.`;
+  if (s.empty || openQuestionCount(doc) === 0) return `Open questions in the ${kind}: none.`;
   // Inside the fence an entity prints as typed (b6): `<` is followed by a zero-width space instead of escaped, which
   // keeps it visible and still forges no hidden marker.
   const text = sliceSafe(unmention(defang(scrubSecrets(s.body.trim(), secrets))).replace(/&lt;/g, '<\u200b'), QUESTIONS_CAP);

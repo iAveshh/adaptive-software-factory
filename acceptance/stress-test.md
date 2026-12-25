@@ -20,7 +20,7 @@ All 10 merged, 24 of 24 hidden tests pass on the main branch. 100 recorded agent
 | W6 | A person pushed a branch with a workflow change while an agent ran for another change. zforge stopped that change and dropped 20 minutes of work. | Open, a repair is prepared but not proposed |
 | W7 | An old deploy request holds the queue: the run for newer code waits until a person rejects it, and no comment says so. | Open |
 | W8 | Each answer (`/decide`) starts its own run. Four queued runs (three answers and one update) held one deploy request back for 20 minutes. | Open |
-| W9 | Questions that a person settled at the spec come back as blocking questions at the review. A section that says "None" is counted as a question too. | Open |
+| W9 | Questions that a person settled at the spec come back as blocking questions at the review. A section that says "None" is counted as a question too. | Partly repaired, waits for wave 4: "None" is no longer counted. The other half is W24 |
 | W10 | A deploy approval is asked for a change that conflicts with main. | Open |
 | W11 | A wrong sentence in the pull request text is a finding that the builder may not repair, so only `/dismiss` helps. | Partly repaired, PR 71: test counts and commit ids no longer stand in the text |
 | W12 | A small finding costs a fix run, a whole second verify and a second review. | Open |
