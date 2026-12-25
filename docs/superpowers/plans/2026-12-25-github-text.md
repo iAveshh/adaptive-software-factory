@@ -76,6 +76,13 @@ signature, so the description can say what is needed and what was reviewed.
 - [ ] Tests first: a decision equals sample `decision.md` in form; the summary starts with the box when a person must act; a thread and an issue comment with the old tags (`**HIGH**`, `**◆ DECISION NEEDED**`) are still matched to their finding.
 - [ ] Implement, run `npx vitest run test/review*.test.ts`, commit.
 
+### Task 4b: The zforge line at the top of every text
+
+**Files:** `src/github/signature.ts`, every place that writes or reads a comment (`src/github/client.ts`, `src/review/post.ts`, `src/ci/script.ts`, `src/ci/voice-shell.ts`, `src/cli/*`, `src/status-app/*`, `src/line/step.ts`) and their tests.
+
+- [ ] Tests first: `signed` puts the line after leading marker lines and before the visible text, once, and leaves a text alone that has it at the end; `unsigned` removes it from either place; each reader finds its text with the line at the top, at the end and absent.
+- [ ] Implement, run the tests of the files touched, commit.
+
 ### Task 5: Stop messages of the workflow
 
 **Files:** Modify `src/ci/script.ts`, `src/ci/net-shell.ts`, `src/ci/voice-shell.ts` (fragments must still match), `src/local/run.ts` (old marker), `src/status-app/change.ts` (`RUN_FAILED`), tests and the snapshot.

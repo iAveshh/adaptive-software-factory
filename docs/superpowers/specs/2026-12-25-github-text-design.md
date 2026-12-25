@@ -30,7 +30,9 @@ rest black and white.
 - Nothing needed (working, done, noted): plain text, no box.
 - One box in a text, at the top. No other colours. `⚠️` only in front of a measured problem.
 - Folds: `<details><summary>…</summary>`, blank line, content, blank line, `</details>`.
-- The signature line keeps its place: first in a pull request description, last in a comment.
+- The signature line (logo and name) is the first thing a reader sees in every text: description, comment, review, reply.
+  The owner asked for this on 2026-12-25 ("have the zforge branding at the top like in the snap"). Hidden markers may stand
+  before it. Texts of older versions have it at the end; readers accept both places.
 - The name is written `zforge` in new text. Command words, labels and file names stand in backticks.
 
 ### Pull request description
