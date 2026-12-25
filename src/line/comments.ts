@@ -88,6 +88,18 @@ export function failedMergeComment(o: { id: number; tip: string; changeId: strin
   return `${marker('error', `${o.tip} ${o.id}`)}\nZforge: zforge/${o.changeId} could not be checked or merged (see the workflow logs). The other changes go on: ${AGAIN} to retry.`;
 }
 
+/** `token`: from the line's state, which an agent can write: only one that zforge makes is shown. */
+export function lostTurnComment(o: { token: string; changeId: string }): string {
+  return `${marker('lost', /^[0-9a-f]{32}$/.test(o.token) ? o.token : 'turn')}\nZforge: the turn of zforge/${o.changeId} in the merge line was lost (its run did not report back). It keeps its place, and zforge gives it a turn again.`;
+}
+
+export function reviewComment(o: { id: number; tip: string; changeId: string; objection: { why: 'changes'; logins: string[] } | { why: 'approval' } }): string {
+  const text = o.objection.why === 'changes'
+    ? `${o.objection.logins.map((l) => `\`${l}\``).join(', ')} requested changes, and that is still open. Resolve it with them (they approve or dismiss their review), then ${AGAIN}.`
+    : `this change needs the approval of a named reviewer, and there is none for its code (it may have been dismissed). When a reviewer has approved it, ${AGAIN}.`;
+  return `${marker('review', `${o.tip} ${o.id}`)}\nZforge: zforge/${o.changeId} was not merged: ${text}`;
+}
+
 export function movedComment(o: { merge: string; defaultBranch: string; base: string }): string {
   return `${marker('moved', o.merge)}\nZforge: something else was merged into ${o.defaultBranch} in the same moment as this pull request. The merge (commit ${short(o.merge)}) was not tested with it: check ${o.defaultBranch} (tested with it at ${short(o.base)}).`;
 }
