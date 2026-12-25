@@ -1,7 +1,8 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { missingCheckpoints, requiredCheckpointsBefore, type CheckpointId } from '../checkpoints/checkpoints.js';
+import { seenIn, unansweredIn } from '../checkpoints/answers.js';
+import { missingCheckpoints, requiredCheckpointsBefore, unaskedCheckpoints, type CheckpointId } from '../checkpoints/checkpoints.js';
 import { loadConfig } from '../config/load.js';
 import type { EvidenceFolder } from '../evidence/folder.js';
 import { verifyEvidence } from '../evidence/verify.js';
@@ -57,6 +58,25 @@ async function guarded(body: (folder: EvidenceFolder, input: Record<string, unkn
   }
 }
 
+const MAX_TRANSCRIPT = 64 * 1024 * 1024;
+
+/**
+ * The checkpoints whose record in this session has no answer behind it, from the transcript the hook input names. A
+ * transcript that cannot be read, or has a shape zforge does not know, gives none: `checkpoint confirm` decides later.
+ */
+function unanswered(input: Record<string, unknown>): string[] {
+  const path = input['transcript_path'];
+  if (typeof path !== 'string' || path === '') return [];
+  try {
+    const st = statSync(path);
+    if (!st.isFile() || st.size > MAX_TRANSCRIPT) return [];
+    const seen = seenIn(readFileSync(path, 'utf8'));
+    return seen.conversation ? unansweredIn(seen) : [];
+  } catch {
+    return [];
+  }
+}
+
 const STAGE_BEFORE = { 'draft-spec': 'plan', 'draft-plan': 'build', verify: 'done', deploy: 'deploy' } as const;
 
 /** Stages that need no checkpoints at stop. */
@@ -81,10 +101,11 @@ export async function hookStop(_argv: string[]): Promise<number> {
     if (NO_CHECKPOINT_STAGES.has(stage)) return [];
     const before = STAGE_BEFORE[stage as keyof typeof STAGE_BEFORE];
     const required: CheckpointId[] = requiredCheckpointsBefore(before, tierFromMeta(folder));
-    const missing = missingCheckpoints(folder, required).map((id) => `checkpoint:${id}`);
+    const unseen = unanswered(input).filter((id) => (required as string[]).includes(id));
+    const missing = unaskedCheckpoints(folder, required).filter((id) => !unseen.includes(id)).map((id) => `checkpoint:${id}`);
     // Loop-guard state lives outside the evidence folder (which is committed and agent-writable), one file per stage.
     const counter = join(process.env['ZFORGE_STATE_DIR'] || tmpdir(), 'zforge-stop-blocks', folder.changeId, stage);
-    if (missing.length === 0) {
+    if (missing.length === 0 && unseen.length === 0) {
       // A counter that cannot be deleted never blocks a stop.
       try {
         rmSync(counter, { force: true });
@@ -99,7 +120,10 @@ export async function hookStop(_argv: string[]): Promise<number> {
       mkdirSync(join(counter, '..'), { recursive: true });
       writeFileSync(counter, String(blocks + 1));
     } catch { /* not counted */ }
-    return [`cannot stop at stage ${stage}: missing checkpoints (record them with checkpoint record):`, ...missing];
+    return [
+      ...unseen.map((id) => `zforge saw no answer of the advisor or the reviewer for ${id}: ask the reviewer subagent and record its answer with checkpoint record`),
+      ...(missing.length === 0 ? [] : [`cannot stop at stage ${stage}: missing checkpoints (record them with checkpoint record):`, ...missing]),
+    ];
   });
 }
 

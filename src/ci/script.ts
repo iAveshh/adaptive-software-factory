@@ -812,10 +812,13 @@ export function agentSecretCheck(envName: string, secretName: string, localSkip 
 }
 
 /** The inline check of a harness run's output: bad when no JSON object parses, or any object carries an error marker. */
-function outputCheck(): string {
+export function outputCheck(): string {
   const marker = 'x.is_error===true||x.type==="error"||x.level==="error"||x.status==="error"||(typeof x.error==="string"&&x.error!=="")||(typeof x.error==="object"&&x.error!==null)';
   const parse = 'const t=require("fs").readFileSync(process.argv[1],"utf8");let o;try{o=[JSON.parse(t)]}catch{o=t.split("\\n").map((l)=>{try{return JSON.parse(l)}catch{return null}})}o=o.filter((x)=>x&&typeof x==="object"&&!Array.isArray(x));';
-  return `${parse}if(o.length===0||o.some((x)=>${marker}))process.exit(1)`;
+  // Claude Code's result line decides: a stream also has `system` lines with an `error` (a retried API call) in a run that
+  // went well. Without one (Copilot, a run cut off) any marker makes the run bad.
+  const decides = 'const r=o.filter((x)=>x.type==="result"&&typeof x.subtype==="string").slice(-1);if(r.length)o=r;';
+  return `${parse}${decides}if(o.length===0||o.some((x)=>${marker}))process.exit(1)`;
 }
 
 /** Exit 0 when the run's result says that the agent ran out of steps. Only the subtype is read: no text of the result is used. */
@@ -1915,6 +1918,24 @@ persist_landed() {
   tgit update-ref "refs/remotes/origin/zforge/$ID" "$1" || return 1
   tgit reset -q --mixed "$1" || return 1
 }
+# A reviewer's STOP in checkpoints.json (checkpoint stops) holds back the step $1 (plan, build or done): returns 0 then,
+# its comment posted once; 1 when none holds. A person's /dismiss stop read here is persisted. A failed check holds back.
+ckpt_blocked() {
+  local was note tip rc=0
+  grep -q '"stop"' "$EV/checkpoints.json" 2> /dev/null || return 1
+  was="$(sha256sum < "$EV/checkpoints.json")"
+  note="$(mktemp "$RUNNER_TEMP/stop.XXXXXX")" || return 0
+  tcli checkpoint stops --change "$ID" --code "\${TIP_CODE:-unknown}" --before "$1" --note-out "$note" \${PR:+--pr "$PR" --repo "$GITHUB_REPOSITORY"} --config "$ZFORGE_CONFIG" >&2 || rc=$?
+  if [ "$was" != "$(sha256sum < "$EV/checkpoints.json")" ]; then
+    TESTS_RAN=""
+    if tip="$(own_sha)" && persist_evidence await-decision "$tip"; then evidence_times; else echo "::warning::the STOP records could not be persisted"; fi
+  fi
+  case "$rc" in
+    0) return 1 ;;
+    3) [ ! -s "$note" ] || comment "$(cat -- "$note")" ;;
+    *) comment "Zforge stopped: the STOP records of zforge/$ID could not be checked (see the workflow logs). Comment /zforge to try again." ;;
+  esac
+}
 # The work tree's code (everything outside zforge-evidence/) equals commit $1 (in $FR): every tracked file re-hashed
 # with a fresh index and no untracked, non-ignored file. Ignored files (dependencies, build output) are not compared.
 worktree_code_is() {
@@ -2693,7 +2714,23 @@ limit_free() {
   fgit push -q --force-with-lease="refs/heads/zforge/$ID:$tip" "$ORIGIN_URL" "$commit:refs/heads/zforge/$ID" || return 1
   LIMIT_FREED=1
 }
-${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv, appNet, net)}${KEEP_UNPUSHED}run_harness() {
+${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv, appNet, net)}${KEEP_UNPUSHED}# Trusted: what the checkpoint records of this run are worth, judged by its output (checkpoint confirm). Sets CKPT (ok,
+# stop, unconfirmed) and writes CKPT_NOTE, the comment about records that do not count.
+ckpt_confirm() {
+  local code=unknown before="$RUNS/ckpt-$ITER-before.json"
+  if fetch_tip; then
+    code="$(code_sig "$RTIP" || echo unknown)"
+    # A checkpoints.json the agent pushed and did not keep would stay on the branch: it is judged like any other.
+    if [ ! -e "$EV/checkpoints.json" ] && fgit cat-file -e "$RTIP:$EV/checkpoints.json" 2> /dev/null; then echo '[]' > "$EV/checkpoints.json" || :; fi
+  fi
+  if CKPT="$(tcli checkpoint confirm --change "$ID" --from "$result" --before "$before" --stage "$stage" --code "$code" --note-out "$CKPT_NOTE" --config "$ZFORGE_CONFIG")"; then return 0; fi
+  CKPT=ok
+  echo "::error::the checkpoint records of this run could not be checked; the records from before the run are kept"
+  rm -rf -- "$EV/checkpoints.json"
+  if [ -f "$before" ]; then cp -- "$before" "$EV/checkpoints.json" || :; else echo '[]' > "$EV/checkpoints.json" || :; fi
+  return 1
+}
+run_harness() {
   local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid pok attempt why built raced tell again began ran
   FIX_LOST=""
   SAY=""
@@ -2711,6 +2748,14 @@ ${command.includes(MODEL_ARGS) ? READ_MODEL : ''}  # Verify runs for code that i
     comment "Zforge stopped: $EV/checkpoints.json on zforge/$ID cannot be read as a list of checkpoints (it was changed by hand or by the agent). The agent was not run. Restore the file from an earlier commit of the branch, or delete it, and comment /zforge."
     return 1
   fi
+  # A STOP about other code must not hold the agent's own checks.
+  if grep -q '"stop"' "$EV/checkpoints.json" 2> /dev/null; then
+    tcli checkpoint stops --change "$ID" --code "\${TIP_CODE:-unknown}" --config "$ZFORGE_CONFIG" > /dev/null || echo "::warning::the STOP records could not be refreshed"
+  fi
+  CKPT=ok
+  CKPT_NOTE="$RUNS/ckpt-$ITER-note"
+  rm -f -- "$CKPT_NOTE" "$RUNS/ckpt-$ITER-before.json"
+  if [ -f "$EV/checkpoints.json" ] && [ ! -L "$EV/checkpoints.json" ]; then cp -- "$EV/checkpoints.json" "$RUNS/ckpt-$ITER-before.json" || return 1; fi
   agent_program ${program} || return 1
 ${line ? '  if [ -n "\${TURN_ON:-}" ]; then turn_note; fi\n' : ''}  guard_before || return 1
   records_save || return 1
@@ -2779,7 +2824,9 @@ ${line ? `  # What the builder pushed for the conflicts is checked before anythi
     # Not contained: that is what the comment has to say, not the limit.
     [ "$viol" -eq 0 ] || LIMIT_TEXT=""
   fi
-` : ''}  # A CI fix round and a person's /zforge fix both run as ai-fix: cost.json lists them under their own names.
+` : ''}  # An advisor or reviewer answer counts only when the run shows it, and a reviewer's STOP is kept.
+  if [ "$stage" != ai-review ] && [ "$viol" -eq 0 ] && [ -n "$TDIR" ]; then ckpt_confirm || bad=1; fi
+  # A CI fix round and a person's /zforge fix both run as ai-fix: cost.json lists them under their own names.
   local agent=""
   if [ "$stage" = ai-fix ] && [ -n "\${CI_FIX_RUN:-}" ]; then agent=ci-fix; elif [ "$stage" = ai-fix ] && [ -n "\${HUMAN_FIX:-}" ]; then agent=human-fix; fi
   if [ -n "$TDIR" ] && ! tcli cost record --change "$ID" --from "$result" --config "$ZFORGE_CONFIG" --stage "$stage"${costTier} \${agent:+--agent "$agent"}; then
@@ -2849,7 +2896,7 @@ ${format ? `    # The formatter could have rewritten the trusted copy. No new on
       echo "::warning::tests failed or produced no result; recorded in test-result.json"
     fi
     # A verify run that did not finish reviewed nothing: its passing tests alone record no verification.
-    if [ "$stage" = verify ] && [ "$bad" -ne 0 ]; then TESTED_SIG=""; fi
+    if [ "$stage" = verify ] && { [ "$bad" -ne 0 ] || [ "$CKPT" = unconfirmed ]; }; then TESTED_SIG=""; fi
   fi
   # A branch created by this run is compared with BASE_SHA, so everything the agent pushed is named in the trailer.
   # A lease lost to a concurrent push is retried ON TOP of the new tip (never forcing): the trusted commit then names
@@ -2905,7 +2952,8 @@ ${line ? '  [ "$stage" != verify ] || own_verified\n' : ''}  # A verify run whos
   if [ "$stage" != verify ] && [ -n "\${PERSIST_FORGED:-}" ]; then
     comment "Zforge: the verification record of stage $stage was cleared: $FORGED_WHY."
   fi
-  if [ "$stage" = verify ] && [ "\${PERSIST_VCODE:-none}" = none ]; then
+  # An unconfirmed checkpoint has its own comment (CKPT_NOTE), unless there is another reason too.
+  if [ "$stage" = verify ] && [ "\${PERSIST_VCODE:-none}" = none ] && { [ "$CKPT" != unconfirmed ] || [ "$bad" -ne 0 ] || [ -n "$TESTS_FAILED" ]; }; then
     # Only a reason that is the stop itself goes to the log after a usage limit; every other one is a comment.
     tell=comment
     ${format ? `if [ -n "$FMT_COMMITTED" ] && [ "$bad" -eq 0 ]; then why="zforge's format step committed formatting changes after the verify run reviewed the code, so that review does not cover them; verify runs again on the formatted code"
@@ -3801,6 +3849,8 @@ ${line ? `    "resolve "*)
 ${line ? LINE_FUNCTIONS : ''}${ci ? ciFunctions(ai) : ''}${ai === null ? (dispatch === null ? '' : noPrGuard(dispatch.jiraStart)) : aiLoopFunctions(ai.jiraStart === true, line)}FAILED=0
 DONE=0
 LAST=""
+CKPT=ok
+CKPT_NOTE=""
 if [ -n "$LOCAL_MODE" ] && [ -z "$PR" ]; then PR="$(${prOfHead('"zforge/$ID"')})"; fi
 if [ -n "$LOCAL_MODE" ] && ! local_records; then
   echo "::error::the spec, plan or verification record of zforge/$ID could not be stamped"
@@ -3911,6 +3961,12 @@ ${line ? LINE_LOCAL_TURN : ''}  if [ -z "$LOCAL_MODE" ] && [ -n "$PR" ] && { [ "
       stop) FAILED=1; break ;;
     esac
   fi
+  # A reviewer's STOP: no plan, no build, no deploy and no "ready for review" (ckpt_blocked says why, once).
+  case "$STAGE" in
+    draft-plan) if ckpt_blocked plan; then DONE=1; break; fi ;;
+    build) if ckpt_blocked build; then DONE=1; break; fi ;;
+    await-review | await-deploy-approval | deploy | done) if ckpt_blocked done; then DONE=1; break; fi ;;
+  esac
   case "$STAGE" in
     draft-spec) SKILL=zforge-intake ;;
     draft-plan) SKILL=zforge-plan ;;
@@ -4062,6 +4118,12 @@ ${ci ? `  # The fix round of the client's CI (ci-fix) ran as the stage ai-fix wi
   # Persisted above; now the round goes on the pull request.
   if [ "$STAGE" = ai-review ]; then ai_post || { FAILED=1; break; }; fi
 `}  if [ "$STAGE" = draft-spec ] && [ -z "$PR" ]; then open_pr || { echo "::error::could not open the pull request"; FAILED=1; break; }; fi
+  [ ! -s "$CKPT_NOTE" ] || comment "$(cat -- "$CKPT_NOTE")"
+  # A STOP or a verification without its checkpoint ends the job here: a person reads why, /zforge goes on.
+  case "$CKPT" in
+    stop) evidence_times; if ckpt_blocked done; then DONE=1; break; fi ;;
+    unconfirmed) DONE=1; break ;;
+  esac
 done
 if [ "$DONE" -eq 0 ] && [ "$FAILED" -eq 0 ]; then
 ${ai === null ? `  echo "::error::iteration cap reached"
@@ -4202,6 +4264,8 @@ line_out() {
   # empty otherwise. A record found on the branch never counts, also not of a locally run change. Written last and
   # always, so an earlier line in the output file never stands.
   if [[ "\${TIP_CODE:-}" =~ ^[0-9a-f]{64}$ ]] && [ "$TIP_CODE" = "$OWN_VERIFIED" ]; then verified="$TIP_CODE"; fi
+  # A change held by a STOP is not finished: the merge line must not merge it.
+  [ "\${STAGE:-}" != done ] || ! ckpt_blocked done || STAGE=stopped
   if [ -n "$TURN" ]; then line=turn
   elif [ -n "$MERGE_RUN" ]; then line=command
   elif [ "\${STAGE:-}" = done ] && [ -n "$PR" ]; then
@@ -4449,6 +4513,7 @@ ${ci ? `  # The client's CI is the reason: say so on the pull request, once per 
   case "$STAGE" in ci-fix | await-ci) tcli gate --repo "$GITHUB_REPOSITORY" --pr "$PR" --requesters "" --id "$ID" --tier "$TIER" --config "$ZFORGE_CONFIG" --kind ci --code "\${TIP_CODE:-unknown}" --commits "$CI_COMMITS" --rounds 2 --waited yes \${LOCAL_MODE:+--local} || echo "::warning::the CI comment could not be posted" ;; esac
 ` : ''}  exit 1
 fi
+if ckpt_blocked done; then exit 1; fi
 tcli evidence verify --change "$ID" --exclude deploy.json --config "$ZFORGE_CONFIG"
 `;
 
@@ -4521,8 +4586,11 @@ compute_facts
 ITER=1
 run_harness deploy zforge-deploy
 extract_trusted
+[ ! -s "$CKPT_NOTE" ] || comment "$(cat -- "$CKPT_NOTE")"
+evidence_times
+if ckpt_blocked done; then exit 1; fi
 if ! tcli checkpoint check --change "$ID" --before deploy --config "$ZFORGE_CONFIG"; then
-  comment "Zforge stopped: the pre-deploy checkpoint was not recorded."
+  [ -s "$CKPT_NOTE" ] || comment "Zforge stopped: the pre-deploy checkpoint was not recorded."
   exit 1
 fi
 `;

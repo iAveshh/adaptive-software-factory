@@ -1,6 +1,6 @@
 import { agentModelCmd } from './agent-model.js';
 import { ConfigError } from '../config/load.js';
-import { checkpointCheck, checkpointRecord, checkpointDrop } from './checkpoint.js';
+import { checkpointCheck, checkpointConfirm, checkpointRecord, checkpointDrop, checkpointStops } from './checkpoint.js';
 import { Blocked, UsageError } from './context.js';
 import { costRecord, costShow, factsCmd } from './facts.js';
 import { deployCmd } from './deploy.js';
@@ -47,6 +47,8 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'checkpoint record': checkpointRecord,
   'checkpoint check': checkpointCheck,
   'checkpoint drop': checkpointDrop,
+  'checkpoint confirm': checkpointConfirm,
+  'checkpoint stops': checkpointStops,
   deploy: deployCmd,
   'hook stop': hookStop,
   'hook pre-deploy': hookPreDeploy,

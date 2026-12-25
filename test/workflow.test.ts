@@ -561,9 +561,9 @@ describe('the inline output check', () => {
   };
   const RETRY = '{"type":"retry","attempt":2,"error":{"type":"provider.internal","message":"mock error 500","status":500}}';
   const OK = '{"type":"step_start","part":{}}\n{"type":"text","part":{"text":"done"}}\n{"type":"step_finish","part":{"reason":"stop"}}\n';
-  /** The strict inline output check, byte for byte (OpenCode's retry exemption, commit d00965d, went with OpenCode). */
-  const STRICT_CHECK = "if ! node -e 'const t=require(\"fs\").readFileSync(process.argv[1],\"utf8\");let o;try{o=[JSON.parse(t)]}catch{o=t.split(\"\\n\").map((l)=>{try{return JSON.parse(l)}catch{return null}})}o=o.filter((x)=>x&&typeof x===\"object\"&&!Array.isArray(x));if(o.length===0||o.some((x)=>x.is_error===true||x.type===\"error\"||x.level===\"error\"||x.status===\"error\"||(typeof x.error===\"string\"&&x.error!==\"\")||(typeof x.error===\"object\"&&x.error!==null)))process.exit(1)' \"$result\" 2> /dev/null; then bad=1; fi";
-  it('Claude Code and Copilot render the strict inline check byte for byte as before', () => {
+  /** The strict inline output check, byte for byte (OpenCode's retry exemption, commit d00965d, went with OpenCode). A stream's result line decides. */
+  const STRICT_CHECK = "if ! node -e 'const t=require(\"fs\").readFileSync(process.argv[1],\"utf8\");let o;try{o=[JSON.parse(t)]}catch{o=t.split(\"\\n\").map((l)=>{try{return JSON.parse(l)}catch{return null}})}o=o.filter((x)=>x&&typeof x===\"object\"&&!Array.isArray(x));const r=o.filter((x)=>x.type===\"result\"&&typeof x.subtype===\"string\").slice(-1);if(r.length)o=r;if(o.length===0||o.some((x)=>x.is_error===true||x.type===\"error\"||x.level===\"error\"||x.status===\"error\"||(typeof x.error===\"string\"&&x.error!==\"\")||(typeof x.error===\"object\"&&x.error!==null)))process.exit(1)' \"$result\" 2> /dev/null; then bad=1; fi";
+  it('Claude Code and Copilot render the strict inline check byte for byte', () => {
     expect(harnessStep('run')['run']).toContain(STRICT_CHECK);
     expect(harnessStep('deploy')['run']).toContain(STRICT_CHECK);
     const cp = render(mk({ harness: 'copilot', harnessVersion: '1.2.3' }), getAdapter('copilot'));
@@ -1521,9 +1521,9 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (merge line, fifth review: remote_check compares the protected files with git diff): with the prelude's
     // sha256 masked, the six renders without the line are byte for byte d4cef26's.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '62ee38c933380d65bd70cf52edff3df57e7d81e6feacb2516d85b43018561343'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'e93e2f3123927976e1371f3fdf82e397279d2b73f9a3eacdc27c8827b39c0223'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'a7b7b2b5c08e9238b46e6b8d70baa5d380cfa3cdfdcb61b1595486d6ac01532f'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '5b8a87e28155dbb7191e3a773637934c339b25bd1b98e6a4e3dc8360efd15afe'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '502ac805e312f5659d11800e7c903804aea40b4d96d420774f6690ae690d9949'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '1f8c5cf3d289e726b3866d3b911ac7b5711df7051d16d11b180f40ff24a6cdd2'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1656,9 +1656,9 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (merge line, fifth review: remote_check compares the protected files with git diff): with the prelude's
     // sha256 masked, the six renders without the line are byte for byte d4cef26's.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '20de09e3e5735031677fa49efc3c66ff1cbd9a8a4f0c23a6a9cde8ddfafbba86'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'b7af2e8479de636d3800eef1a1afd1c6a551b489ca063435efbe5048017c916b'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '4ed3f86c5bf96f5e0f64377ca428f0778ba23f32ef219037d822adce6ab1d180'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'e285b70a724e9562bd28a7f3a14fae956f4730da468a357362d2e00a70e1407d'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'c755d649029e834ddf6cc968ca2235282fcc66c69d2638d8167161d9dfc09338'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '561d7d84916cf3dbe64af6a46eddcf587eb3f6188d14b01846a465a9ae4ec3b6'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2171,10 +2171,10 @@ describe('off render pin (Batch B, network limits)', () => {
   // `review waiting` takes --local); render diff checked.
   // Re-pinned 2026-12-24 (failure comment, third round): three lines of the failure comment in each copy; render diff checked.
   const PINNED: Record<string, string> = {
-    'anthropic-key': '56116d56e6b79baa26838e41fae37a87afbe30b5dc4b74def0bc5dec668c7024',
-    'claude-licence': '2ab1afcbde2e50249f9f0d4eebd5b10237ef0b3773ffec394e4d20a4c3017484',
-    'openrouter-key': '354ba4bf69421847db6f9db3dd2075d5e69410e775505fad978263d3fc23e5fe',
-    'copilot-licence': '0d23e3d0cb3555bafb9278fe6ccd1bd2dc173869b3d2ff7c6cdc574f3702dd1f',
+    'anthropic-key': 'ccfe8b237c3df1c341e6c8625f52fdde90ac5d7d3edcfe483f84e36975b26a00',
+    'claude-licence': '12b361416ad8b42133272410322ae419e7ee9ff92ef359e6f754d7e75defe5f1',
+    'openrouter-key': '1fb28a093f9c52b69d4c0e696b912990cf15847c327984076996fd4520f99646',
+    'copilot-licence': '294c783ded7083a5065015a4de6fe290d94e66cc19218e9feded2ca4df45b6d1',
   };
   // Re-pinned 2026-12-24 (the builder's runs get 120 steps), here and above: only `--max-turns 60` became 120 on the builder's
   // command line in the claude-code renders (render diff against the commit before checked). copilot-licence did not move.
@@ -2216,6 +2216,8 @@ describe('off render pin (Batch B, network limits)', () => {
   // failed verify run records nothing, and a refused agent commit line includes Zforge-Usage-Limit (render diff against the commit
   // before checked: only those lines, and the prelude's ci_rounds).
     // Re-pinned 2026-12-24 (GitHub identity B2): the zforge line at the end of each shell comment, and say_take and say_post.
+  // Re-pinned 2026-12-25 (checkpoints, W3 and W4): the builder's run is streamed, checkpoint confirm and the STOP gate are
+  // new, and a stream's result line decides the output check (render diff checked).
 it('off render, prelude hash aside, is the render before Batch B', () => {
     for (const [name, c, h] of kinds) expect(pinOf(c, h), name).toBe(PINNED[name]);
   });
@@ -3150,7 +3152,7 @@ describe('the merge line in the workflow', () => {
     // Re-pinned 2026-12-24 (merge line, fourth review: line_verified, NEEDS_VERIFY, resolve_unchecked; render diff checked).
     // Re-pinned 2026-12-24 (merge line, fifth review: line_verified only from this job's own tests, always written; render diff checked).
     const text = renderWorkflow(zforgeConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } }), adapter);
-    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('ced211e121db4327c024425db3d555463e482ff3f6582faf45c568b47800dce5');
+    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('c5516e97e6884550f4d3c940f2ba8342f04358fd67c9e00677e01c8258670557');
   });
 
   it('on: every script parses, and the widest render stays under 460,000 bytes', () => {

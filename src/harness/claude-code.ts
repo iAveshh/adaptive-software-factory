@@ -161,6 +161,7 @@ export const claudeCodeAdapter: HarnessAdapter = {
   advisor: 'native',
   minVersion: MIN_VERSION,
   costReporting: true,
+  showsToolCalls: true,
   ciSetup: [`npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}`, versionCheckLine(MIN_VERSION)],
 
   ciAuth(entry) {
@@ -193,10 +194,12 @@ export const claudeCodeAdapter: HarnessAdapter = {
       denied = opts.local ? [...DENIED, 'Bash(git push*)', 'Bash(gh *)'] : DENIED;
       allowed = [...base, ...(opts.allowedBashPrefixes ?? []).map((p) => `Bash(${validatePrefix(p)} *)`)];
     }
+    // The builder's run is streamed: it shows the tool calls, which `checkpoint confirm` reads. The CI reviewer's is not.
+    const stream = opts.local === true || !opts.reviewer;
     const args = [
       '-p', prompt,
-      '--output-format', opts.local ? 'stream-json' : 'json',
-      ...(opts.local ? ['--verbose'] : []),
+      '--output-format', stream ? 'stream-json' : 'json',
+      ...(stream ? ['--verbose'] : []),
       '--permission-mode', 'dontAsk',
       '--allowedTools', allowed.join(','),
       '--disallowedTools', denied.join(','),
@@ -237,7 +240,7 @@ export const claudeCodeAdapter: HarnessAdapter = {
     try {
       json = JSON.parse(stdout);
     } catch {
-      // A local run streams one JSON object per line; the last `result` line is the run's outcome.
+      // A streamed run prints one JSON object per line; the last `result` line is the run's outcome.
       json = lastResultLine(stdout);
       if (json === undefined) return { costUsd: null, tokens: null, billing, raw: stdout, isError: true };
     }
@@ -341,7 +344,7 @@ function billingOf(stdout: string, env: NodeJS.ProcessEnv): Billing | null {
 }
 
 /** The last stdout line that is a JSON object of `type` `result`, or undefined. */
-function lastResultLine(stdout: string): unknown {
+export function lastResultLine(stdout: string): unknown {
   const lines = stdout.split('\n');
   for (let i = lines.length - 1; i >= 0; i--) {
     try {

@@ -393,6 +393,7 @@ printf '%s' "$*" > "$LOG.prompt-$ZFORGE_STAGE"
 env | grep -E '^ZFORGE_DB_' | sort > "$LOG.agentenv-$ZFORGE_STAGE" || true
 F="node .zforge/zforge.mjs"
 ID="$ZFORGE_CHANGE_ID"
+cp "zforge-evidence/$ID/checkpoints.json" "$LOG.ckpt-before" 2> /dev/null || echo '[]' > "$LOG.ckpt-before"
 # The prompt names the ticket inside the repository; drafts go to the same folder (a harness may refuse outside paths).
 case "$*" in *"Ticket file: zforge-work/ticket.md."*) ;; *) echo "stub: no in-repo ticket in the prompt" >&2; exit 1 ;; esac
 grep -q "UNTRUSTED TICKET TEXT" zforge-work/ticket.md
@@ -573,7 +574,7 @@ if [ "$ZFORGE_STAGE" = "\${AGENT_LIMIT_AT:-none}" ]; then limit; fi
 if [ "$ZFORGE_STAGE" = "\${AGENT_FORGE_LIMIT_AT:-none}" ]; then git commit -q --allow-empty -m "$(printf 'note\\n\\nZforge-Usage-Limit: command 5')" && git push -q origin HEAD; fi
 # A run that is killed before it prints anything.
 if [ "$ZFORGE_STAGE" = "\${AGENT_SILENT_AT:-none}" ]; then exit 1; fi
-cat "$FIXTURE"
+node "$FAKE_STREAM" "$LOG.ckpt-before" "zforge-evidence/$ID/checkpoints.json" "$FIXTURE"
 if [ "$ZFORGE_STAGE" = "\${AGENT_EXIT_FAIL_AT:-none}" ]; then exit 1; fi
 `;
 
@@ -802,7 +803,7 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
         // ubin: a user-writable directory ahead of everything else on the job PATH (like ~/.local/bin).
         PATH: `${ubin}:${bin}:${process.env['PATH']}`,
         GH_STUB: join(bin, 'gh'), CODESIG_RE: RECORD_RE,
-        LOG: log, GHSTATE: state, ORIGIN_PATH: origin, FIXTURE: resolve('test/fixtures/claude-run.json'), ERROR_FIXTURE: resolve('test/fixtures/claude-run-real-error.json'), LIMIT_FIXTURE: resolve('test/fixtures/claude-run-usage-limit.json'), AGENT_FILE: 'src/feature.js',
+        LOG: log, FAKE_STREAM: resolve('test/helpers/fake-stream.mjs'), GHSTATE: state, ORIGIN_PATH: origin, FIXTURE: resolve('test/fixtures/claude-run.json'), ERROR_FIXTURE: resolve('test/fixtures/claude-run-real-error.json'), LIMIT_FIXTURE: resolve('test/fixtures/claude-run-usage-limit.json'), AGENT_FILE: 'src/feature.js',
         TMPDIR: systemTmp, RUNNER_TEMP: rt, GITHUB_REPOSITORY: 'o/r', GITHUB_SERVER_URL: `file://${join(dir, 'srv')}`, GITHUB_RUN_ID: String(p.n),
         GH_TOKEN: 'ghs_jobtoken0123456789abcdef', ANTHROPIC_API_KEY: 'sk-ant-apikey0123456789', DEPLOY_TOKEN: 'dep-secret-value',
         DEFAULT_BRANCH: 'main', ZFORGE_CONFIG: join(rt, 'zforge.yaml'), ZFORGE_STATE_DIR: rt, ZFORGE_TICKET: join(rt, 'ticket.md'),
