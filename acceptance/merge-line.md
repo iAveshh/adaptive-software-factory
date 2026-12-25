@@ -25,10 +25,11 @@ Design: `docs/superpowers/specs/2026-12-24-merge-line-design.md`. Rows to run on
 | ML-17 | A closed pull request's dispatched turn opens no new pull request | |
 | ML-18 | The default branch got a direct commit to the conflicting file and the builder keeps its own side: verify runs before the merge | |
 | ML-19 | A person requests changes on a finished change, then comments `/zforge merge`: not merged, told who; after they approve, a new comment merges it | |
-| ML-20 | The named reviewer's approval of a high-risk change is dismissed before the merge: not merged | |
+| ML-20 | A person dismisses the named reviewer's approval of a high-risk change before the merge: not merged, and the pull request says why and what to do | |
 | ML-21 | The job `line` fails: one comment on the pull request asks for `/zforge merge` again | |
 | ML-22 | The daily run frees a lost turn and says so once; the weekly health job runs on Mondays only | |
 | ML-23 | After the line merges, the GitHub issue is closed as completed | |
+| ML-24 | With "dismiss stale approvals" on, the deploy record dismisses the approval of a high-risk change: zforge still counts it, and `/zforge merge` takes the change (what GitHub's own merge rule then answers is recorded here) | |
 
 ## To confirm on real GitHub
 
@@ -38,3 +39,4 @@ Design: `docs/superpowers/specs/2026-12-24-merge-line-design.md`. Rows to run on
 | MC-2 | Does the job token write `refs/zforge/line`? | |
 | MC-3 | Does the job token read the repository activity list, and does the list name who pushed? | |
 | MC-4 | Does a merge made with the job token close the ticket (`Closes #n`)? | |
+| MC-5 | Does the `review_dismissed` issue event carry `dismissed_review.dismissal_commit_id` after a push dismissed the review, and not after a person did? | |
