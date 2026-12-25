@@ -40,7 +40,7 @@ import { PROTECTED_PATHS } from '../install/install.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { readCi } from '../checks/read.js';
 import { writeCiResults } from '../checks/results.js';
-import { codeSig, ciCommits, localStage, ticketSnap, verifiedAt, type Git } from './trusted-facts.js';
+import { codeSig, ciCommits, localStage, ownSubject, ticketSnap, verifiedAt, type Git } from './trusted-facts.js';
 import {
   CI_OWNED, clearReviewOutputs, commitEvidence, makeReadOnly, prepareEvidence, protectedSig, protectedViolations, recordRun, REPLIES_INPUT, FIX_EMPTY, writeFixEmpty,
   readSecondLook, restoreOutsideWork, restoreReviewOutputs, snapshotReviewOutputs, takeReplies, treeOutsideWork, writeReviewEvidence, writeReviewInputs, writeWorkFiles, agentSaid } from './run-steps.js';
@@ -798,7 +798,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       pr = await openPr(d.gh, branch, defaultBranch, id, await prText(wt, path, baseSha, start, id, config, env, { relations, runGit: rg }), o.repo);
     }
     // The ticket against its snapshot on this change (item 1), as CI's loop does before any agent.
-    const snapSig = await ticketSnap(wt, start, baseSha);
+    const snapSig = await ticketSnap(wt, start, baseSha, id);
     if (issueNumber !== null && snapSig !== null && snapshot === null) {
       throw new Stop(`the ticket #${issueNumber} could not be read, so it cannot be checked against the ticket the spec was approved for; nothing was run`);
     }
@@ -859,7 +859,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       command = null;
       let update: number | null = null;
       if (pr !== null) {
-        const log = await wt(['log', '--format=%B', start, '--not', baseSha]).catch(() => null);
+        const log = await wt(['log', '-E', `--grep=${ownSubject(id)}`, '--format=%B', start, '--not', baseSha]).catch(() => null);
         let r: PendingResult = { line: 'none' };
         if (log !== null) {
           try {

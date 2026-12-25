@@ -166,6 +166,13 @@ export async function verifiedAt(git: Git, tip: string, changeId: string, base: 
 }
 
 /**
+ * As own_re: matches the subject of the commits zforge makes for this change. Another open change merged into the branch
+ * brings its own such commits, which are not on the default branch: its records must never count for this one.
+ */
+export const ownSubject = (changeId: string): string =>
+  `^zforge: (command for |evidence for |stamp for |usage limit for |ci fix for |update zforge/)${reEscape(changeId)}( |$)`;
+
+/**
  * As path_time: the newest committer date (ISO, seconds, Z) among the commits on tip that touched
  * zforge-evidence/<id>/<file> or that name the file in a Zforge-Evidence-Changed trailer; null when none. The workflow
  * always passes `--not BASE_SHA` (M1: only this change's own commits), and localStage passes `notBase`.
@@ -174,19 +181,18 @@ export async function pathTime(git: Git, tip: string, changeId: string, file: 's
   // notBase: only this change's own commits (path_time ticket.md --not "$BASE_SHA").
   const range = notBase === undefined ? [tip] : [tip, '--not', notBase];
   const touched = await git(['log', '--format=%ct', ...range, '--', `zforge-evidence/${changeId}/${file}`]);
-  const named = await git(['log', '-E', '--format=%ct', `--grep=^Zforge-Evidence-Changed:.* ${file}( |$)`, ...range]);
+  const named = await git(['log', '-E', '--all-match', '--format=%ct', `--grep=^Zforge-Evidence-Changed:.* ${file}( |$)`, `--grep=${ownSubject(changeId)}`, ...range]);
   const times = `${touched}\n${named}`.split('\n').filter((l) => l.trim() !== '').map(Number);
   return times.length > 0 ? isoSeconds(Math.max(...times)) : null;
 }
 
 /**
- * As ticket_snap: the newest Zforge-Ticket-Sig on tip's own commits (tip --not base, never another change's commits on
- * the default branch), or null.
+ * As ticket_snap: the newest Zforge-Ticket-Sig on this change's own commits (tip --not base, and ownSubject), or null.
  */
-export async function ticketSnap(git: Git, tip: string, base: string): Promise<string | null> {
+export async function ticketSnap(git: Git, tip: string, base: string, changeId: string): Promise<string | null> {
   let body = '';
   try {
-    body = await git(['log', '--topo-order', '-1', '--format=%B', '--grep=^Zforge-Ticket-Sig: ', tip, '--not', base]);
+    body = await git(['log', '-E', '--all-match', '--topo-order', '-1', '--format=%B', '--grep=^Zforge-Ticket-Sig: ', `--grep=${ownSubject(changeId)}`, tip, '--not', base]);
   } catch {
     /* none */
   }
