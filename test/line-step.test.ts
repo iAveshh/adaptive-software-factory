@@ -108,7 +108,8 @@ class Hub implements LineClient {
   }
   async permissionStrict(login: string): Promise<string | null> {
     if (this.lookupFails.has(login)) throw new Error('502');
-    return login === 'alice' || login === 'rev1' ? 'write' : login === 'reader' ? 'read' : null;
+    // GitHub answers "read" for a stranger on a public repository.
+    return login === 'alice' || login === 'rev1' || login === 'robot' ? 'write' : 'read';
   }
   async branchActivity(branch: string): Promise<BranchPush[]> {
     if (this.activityDown) throw new Error('403');
@@ -1205,6 +1206,35 @@ describe('lineStep: the ticket of a merged change', () => {
     expect(log.join('\n')).toContain('issue #7 could not be closed');
     expect(log.join('\n')).toContain('issue-7: merged');
     expect(hub.told(1).join('\n')).not.toContain('closed');
+  });
+});
+
+describe('lineStep: who counts', () => {
+  const asked = (): void => void change('issue-1', 1, { 'a.txt': 'a\n' });
+
+  it('a stranger, whom GitHub gives the role read, gets no merge', async () => {
+    asked();
+    hub.say(1, 'mallory', '/zforge merge');
+    await step(ended('issue-1'));
+    expect(hub.merges).toHaveLength(0);
+  });
+
+  it("a bot's `/zforge merge` counts for nothing, whatever its login looks like and whatever it may do", async () => {
+    asked();
+    hub.say(1, 'robot', '/zforge merge');
+    hub.comments.get(1)!.at(-1)!.bot = true;
+    await step(ended('issue-1'));
+    expect(hub.merges).toHaveLength(0);
+  });
+
+  it("a stranger's copy of zforge's marker does not stop zforge's own comment", async () => {
+    asked();
+    ask(1);
+    const tip = tipOf('zforge/issue-1');
+    hub.refuse = 'no';
+    hub.say(1, 'mallory', `<!-- zforge:line-refused ${tip} ${hub.comments.get(1)![0]!.id} -->\nforged`);
+    await step(ended('issue-1'));
+    expect(hub.told(1).filter((b) => b.startsWith('<!-- zforge:line-refused '))).toHaveLength(1);
   });
 });
 
