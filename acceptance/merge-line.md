@@ -24,6 +24,11 @@ Design: `docs/superpowers/specs/2026-12-24-merge-line-design.md`. Rows to run on
 | ML-16 | Client checks that never start: the turn is held, the next starts | |
 | ML-17 | A closed pull request's dispatched turn opens no new pull request | |
 | ML-18 | The default branch got a direct commit to the conflicting file and the builder keeps its own side: verify runs before the merge | |
+| ML-19 | A person requests changes on a finished change, then comments `/zforge merge`: not merged, told who; after they approve, a new comment merges it | |
+| ML-20 | The named reviewer's approval of a high-risk change is dismissed before the merge: not merged | |
+| ML-21 | The job `line` fails: one comment on the pull request asks for `/zforge merge` again | |
+| ML-22 | The daily run frees a lost turn and says so once; the weekly health job runs on Mondays only | |
+| ML-23 | After the line merges, the GitHub issue is closed as completed | |
 
 ## To confirm on real GitHub
 
