@@ -3159,7 +3159,8 @@ describe('the merge line in the workflow', () => {
   it('on: a job line that ends badly tells the person on the pull request, once per run; a step that succeeded says nothing', () => {
     const step = stepOf(on, 'line', 'line-failed');
     expect(step['if']).toBe("(failure() || cancelled()) && steps.line.outcome != 'success'");
-    expect(step['env']).toMatchObject({ GH_TOKEN: '${{ github.token }}', CHANGE: '${{ needs.gate.outputs.change || github.event.inputs.change }}' });
+    // GH_REPO: it must also speak when the checkout is what failed.
+    expect(step['env']).toMatchObject({ GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}', CHANGE: '${{ needs.gate.outputs.change || github.event.inputs.change }}' });
     const dir = mkdtempSync(join(tmpdir(), 'line-failed-'));
     const log = join(dir, 'log');
     writeFileSync(join(dir, 'gh'), `#!/bin/bash
@@ -3197,7 +3198,7 @@ esac
     // Re-pinned 2026-12-25 (the job line says on the pull request when it ends badly: one new step; render diff checked).
     // Re-pinned 2026-12-25 (the line runs daily: a second cron, and the health job takes only Monday's; render diff checked).
     const text = renderWorkflow(zforgeConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } }), adapter);
-    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('7719d23d33c54674825b7284879a24cce919c8b0277529cfcc77c81d75425c46');
+    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('c6a265e4aff7bdff4e07ee20bdfddccc004910b0a94c007c2e789e2c20050072');
   });
 
   it('on: every script parses, and the widest render stays under 460,000 bytes', () => {

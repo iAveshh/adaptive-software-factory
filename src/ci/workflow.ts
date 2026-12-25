@@ -620,7 +620,7 @@ function lineJob(config: ZforgeConfig, restart: boolean): Record<string, unknown
       },
       {
         id: 'line-failed', name: 'Say that merging could not be finished', if: "(failure() || cancelled()) && steps.line.outcome != 'success'",
-        env: { GH_TOKEN: '${{ github.token }}', CHANGE: '${{ needs.gate.outputs.change || github.event.inputs.change }}' },
+        env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}', CHANGE: '${{ needs.gate.outputs.change || github.event.inputs.change }}' },
         run: LINE_FAILED_SCRIPT,
       },
     ],
