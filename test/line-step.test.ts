@@ -7,7 +7,7 @@ import { lineStepCmd, lineWantedCmd } from '../src/cli/line.js';
 import { bareGit, type RunGit } from '../src/git/branch-update.js';
 import { GhCliClient, type BranchPull, type BranchPush, type IssueComment, type MergeMethod, type Review } from '../src/github/client.js';
 import { loadConfig } from '../src/config/load.js';
-import { notFinishedComment } from '../src/line/comments.js';
+import { notFinishedComment, scopeComment } from '../src/line/comments.js';
 import { objection } from '../src/line/reviews.js';
 import { PROTECTED_PATHS } from '../src/install/install.js';
 import type { LineState } from '../src/line/state.js';
@@ -423,11 +423,43 @@ describe('lineStep', () => {
     expect(store.state.entries['issue-1']!.state).toBe('held');
     expect(hub.told(1)).toHaveLength(1);
     expect(hub.told(1)[0]).toContain('```text\nother.txt\n```');
-    expect(hub.told(1)[0]).toContain('comment `/zforge merge` again');
+    expect(hub.told(1)[0]).toContain('`/zforge merge` accepts exactly this code');
     // A new request covers it.
     ask(1);
     await step(ended('issue-1'));
     expect(hub.merges).toHaveLength(1);
+  });
+
+  it('after that refusal a new /zforge merge lands exactly this code with no further turn, while main has not moved', async () => {
+    change('issue-1', 1, { 'a.txt': 'a\n' });
+    ask(1);
+    onChange('issue-1', { 'other.txt': 'fixed in the turn\n' });
+    await step(ended('issue-1'));
+    expect(hub.told(1)[0]).toContain('```text\nother.txt\n```');
+    expect(hub.told(1)[0]).toContain('`/zforge merge` accepts exactly this code, and lands at once if main has not moved');
+    // The merge command's own run verifies nothing.
+    const tip = tipOf('zforge/issue-1');
+    await step(ended('issue-1', { command: ask(1), verified: false }));
+    expect(hub.merges).toEqual([{ pr: 1, sha: tip, method: 'merge' }]);
+    expect(dispatched).toEqual([]);
+  });
+
+  it('conflict markers that are left in: the comment does not offer to land that code', () => {
+    const text = scopeComment({ id: 1, tip: 'a'.repeat(40), changeId: 'issue-1', files: ['page.txt'], marked: ['page.txt'], defaultBranch: 'main' });
+    expect(text).not.toContain('accepts exactly this code');
+    expect(text).toContain('Remove the markers and push, comment `/zforge` so zforge verifies it, then comment `/zforge merge` again');
+  });
+
+  it('a protected file that differs from main: the comment does not offer to land it', async () => {
+    change('issue-1', 1, { 'a.txt': 'a\n' });
+    ask(1);
+    onChange('issue-1', { 'zforge.yaml': 'slipped in\n' });
+    await step(ended('issue-1'));
+    expect(hub.told(1)[0]).toContain('zforge.yaml');
+    expect(hub.told(1)[0]).not.toContain('accepts exactly this code');
+    expect(hub.told(1)[0]).toContain('must be as on main');
+    await step(ended('issue-1', { command: ask(1), verified: false }));
+    expect(hub.merges).toEqual([]);
   });
 
   it('GitHub refuses the merge: held, with its reason made inert', async () => {

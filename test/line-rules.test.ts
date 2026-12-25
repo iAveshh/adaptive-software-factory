@@ -230,7 +230,7 @@ describe('turnScope: what zforge added during a turn', () => {
     const base = commit({ 'zforge.yaml': 'x: theirs\n' });
     on('zforge/issue-1');
     const tip = mergeMain({ 'zforge.yaml': 'x: both\n' });
-    expect(await scope(codeAt, base, tip)).toEqual({ ok: false, extra: ['zforge.yaml'] });
+    expect(await scope(codeAt, base, tip)).toEqual({ ok: false, extra: ['zforge.yaml'], guarded: ['zforge.yaml'] });
   });
 
   it('rejects when git cannot compare', async () => {

@@ -70,14 +70,17 @@ export function gaveUpComment(o: { token: string; changeId: string; outcome: str
   return `${held} ${why}.${next} The other changes go on. When it is finished again it goes back to its place by itself. After a push by a person, or a \`/zforge fix\` or \`/zforge revise\`, it does not: ${AGAIN} then.`;
 }
 
-export function scopeComment(o: { id: number; tip: string; changeId: string; files: string[]; marked?: string[]; defaultBranch: string }): string {
+export function scopeComment(o: { id: number; tip: string; changeId: string; files: string[]; marked?: string[]; guarded?: string[]; defaultBranch: string }): string {
   return [
     marker('scope', `${o.tip} ${o.id}`),
     o.marked === undefined
       ? `Zforge: zforge/${o.changeId} was not merged. Since the \`/zforge merge\` comment, files changed that did not conflict with ${o.defaultBranch}:`
       : `Zforge: zforge/${o.changeId} was not merged. Conflict markers are left in, or files changed that did not conflict with ${o.defaultBranch}:`,
     fenced(o.files),
-    `Look at them; when they are right, ${AGAIN}.`,
+    // A new request takes the code as it is: not offered for code with markers, and it would not help a protected file.
+    o.guarded !== undefined || o.marked !== undefined
+      ? `${[...(o.marked === undefined ? [] : ['Remove the markers']), ...(o.guarded === undefined ? [] : [`Protected files (${o.guarded.length} of the list) must be as on ${o.defaultBranch}`])].join('. ')}${o.marked !== undefined && o.guarded === undefined ? ' and push' : '. Change that and push'}, comment \`/zforge\` so zforge verifies it, then ${AGAIN}.`
+      : `Look at them. When they are right, comment on this pull request: \`/zforge merge\` accepts exactly this code, and lands at once if ${o.defaultBranch} has not moved.`,
   ].join('\n');
 }
 
