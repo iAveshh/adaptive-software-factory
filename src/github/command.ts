@@ -47,6 +47,27 @@ export function parseCommand(body: string): ParsedCommand | null {
   return { kind: 'unknown', text: '' };
 }
 
+/** Earlier commands passed on with the newest one, at most. */
+const EARLIER_MAX = 10;
+
+/**
+ * N3: the commands of `cmd`'s kind by people with write access written before it that no run has seen: after the last
+ * handled command of that kind, neither handled nor refused. Oldest first, the newest EARLIER_MAX of them.
+ */
+async function earlierCommands(comments: IssueComment[], isPerson: IsPerson, cmd: CommandComment, handled: { id: number; kind: HandledKind }[], refused: ReadonlySet<number>): Promise<CommandComment[]> {
+  const same = (k: HandledKind): boolean => (cmd.kind === 'fix' ? k === 'fix' : k.startsWith('revise-'));
+  const last = Math.max(0, ...handled.filter((h) => same(h.kind)).map((h) => h.id));
+  const found: CommandComment[] = [];
+  for (const c of [...comments].sort((a, b) => (b.id ?? 0) - (a.id ?? 0))) {
+    if (found.length >= EARLIER_MAX) break;
+    if (typeof c.id !== 'number' || c.id >= cmd.id || c.id <= last || c.bot || isBotLogin(c.login)) continue;
+    const p = parseCommand(c.body);
+    if (p?.kind !== cmd.kind || handled.some((h) => h.id === c.id) || refused.has(c.id) || !(await isPerson(c.login))) continue;
+    found.unshift({ id: c.id, login: c.login, at: c.at, kind: cmd.kind, text: p.text, edited: !unedited(c) });
+  }
+  return found;
+}
+
 /** True for a bare `/zforge` (the only form that resumes a paused AI review, M4). */
 export const isResume = (body: string): boolean => parseCommand(body)?.kind === 'resume';
 
@@ -72,7 +93,7 @@ export const UNANSWERED_RETRIES = 2;
 /** Distinct authors whose permission is looked up per read; text of later authors is left out. */
 export const COMMAND_LOOKUPS = 10;
 
-export const HANDLED_RE = /^Zforge-Command-Handled: (revise-spec|revise-plan|fix|update|refused) ([1-9][0-9]{0,18})$/;
+export const HANDLED_RE = /^Zforge-Command-Handled: (revise-spec|revise-plan|fix|update|refused|with-[1-9][0-9]{0,18}) ([1-9][0-9]{0,18})$/;
 const handledMarker = (id: number): string => `<!-- zforge:command-handled ${id} -->`;
 const startedMarker = (id: number): string => `<!-- zforge:command-started ${id} -->`;
 const answeredMarker = (id: number): string => `<!-- zforge:command-answered ${id} -->`;
@@ -95,6 +116,8 @@ const commandsHelp = (line: boolean): string => (line ? COMMANDS_HELP : HELP.fil
 /** The lines that give a claimed command back: a usage limit, or a fix that left points without an answer. */
 const GIVEN_RE = /^Zforge-(?:Usage-Limit|Fix-Unanswered): command ([1-9][0-9]{0,18})$/;
 
+export type HandledKind = 'revise-spec' | 'revise-plan' | 'fix' | 'update' | 'refused' | `with-${number}`;
+
 /**
  * The whole lines of `log` that match `re`. Lines end at \n only, as in the guards that refuse these trailers from an
  * agent's commit: with the `m` flag a \r, U+2028 or U+2029 would also start a line, and such a line passes the guards.
@@ -107,10 +130,12 @@ const trailerLines = (log: string, re: RegExp): RegExpExecArray[] => log.split('
  * Zforge-Fix-Unanswered line): the command is open again while there are at least as many of those lines as claims of it
  * (it can happen more than once).
  */
-export function handledFromLog(log: string): { id: number; kind: 'revise-spec' | 'revise-plan' | 'fix' | 'update' | 'refused' }[] {
-  const all = trailerLines(log, HANDLED_RE).map((m) => ({ kind: m[1] as 'revise-spec' | 'revise-plan' | 'fix' | 'update' | 'refused', id: Number(m[2]) }));
+export function handledFromLog(log: string): { id: number; kind: HandledKind }[] {
+  const all = trailerLines(log, HANDLED_RE).map((m) => ({ kind: m[1] as HandledKind, id: Number(m[2]) }));
   const given = trailerLines(log, GIVEN_RE).map((m) => Number(m[1]));
-  return all.filter((h) => given.filter((id) => id === h.id).length < all.filter((o) => o.id === h.id).length);
+  const open = all.filter((h) => given.filter((id) => id === h.id).length < all.filter((o) => o.id === h.id).length);
+  // `with-<id>`: an earlier command passed on with command <id> (N3): handled as long as that one is.
+  return open.filter((h) => !h.kind.startsWith('with-') || open.some((o) => !o.kind.startsWith('with-') && o.id === Number(h.kind.slice(5))));
 }
 
 /** The fix commands that were given back and not claimed again: their points still wait for an answer. */
@@ -277,6 +302,8 @@ async function byPeople(items: TextItem[], isPerson: IsPerson): Promise<{ kept: 
  */
 export async function feedbackFile(o: {
   cmd: CommandComment; doc: 'spec' | 'plan'; since?: string | undefined;
+  /** Earlier revise commands no run has seen, unedited, oldest first (N3). */
+  earlier?: CommandComment[];
   prComments: IssueComment[]; issueComments: IssueComment[]; reviewComments: ReviewComment[]; reviews: ReviewBody[]; isPerson: IsPerson;
 }): Promise<{ text: string; count: number; commandCut: boolean; textsCut: number; left: number }> {
   const after = (at: string): boolean => o.since === undefined || Number.isNaN(Date.parse(o.since)) || Date.parse(at) > Date.parse(o.since);
@@ -288,7 +315,13 @@ export async function feedbackFile(o: {
   ].filter((x) => x.body.trim() !== '' && !zforgeText(x.body) && after(x.at));
   const { kept, left } = await byPeople(items, o.isPerson);
   const top = kept.slice(0, FEEDBACK_MAX);
-  const own = commandText(o.cmd.text, (t) => Buffer.byteLength(t, 'utf8'), FEEDBACK_CAP - 1024);
+  const asked = [...(o.earlier ?? []), o.cmd].filter((c) => c.text !== '');
+  // Each command's text gets its share of the file, under its own heading when there are several.
+  const texts = asked.map((c) => ({ c, t: commandText(c.text, (x) => Buffer.byteLength(x, 'utf8'), Math.floor((FEEDBACK_CAP - 1024) / asked.length)) }));
+  const own = {
+    text: (o.earlier ?? []).length === 0 ? texts[0]?.t.text ?? '' : texts.map((x) => `### ${x.c.login}, ${x.c.at}\n${x.t.text}`).join('\n\n'),
+    cut: texts.some((x) => x.t.cut),
+  };
   const head = [
     FEEDBACK_HEADER,
     '',
@@ -296,7 +329,7 @@ export async function feedbackFile(o: {
     '',
     '## What the command asks (the requester\'s text)',
     '',
-    o.cmd.text === '' ? '(no text: read the comments below)' : own.text,
+    asked.length === 0 ? '(no text: read the comments below)' : own.text,
     '',
     `## Comments of people with write access since the ${o.doc} was drafted (oldest first)`,
     '',
@@ -390,7 +423,7 @@ export interface HumanFinding {
  * which finding came from which thread (its first comment's id), for the replies after the run.
  */
 export async function humanFindings(o: {
-  cmd: CommandComment; threads: ReviewThread[]; reviewComments: ReviewComment[]; reviews: ReviewBody[]; isPerson: IsPerson; who: Identity;
+  cmd: CommandComment; earlier?: CommandComment[]; threads: ReviewThread[]; reviewComments: ReviewComment[]; reviews: ReviewBody[]; isPerson: IsPerson; who: Identity;
 }): Promise<{ text: string; findings: HumanFinding[]; threads: { finding: string; comment: number }[]; left: number; cut: { command: boolean; texts: number } }> {
   const byRoot = new Map<number, ReviewComment[]>();
   for (const c of o.reviewComments) {
@@ -408,13 +441,14 @@ export async function humanFindings(o: {
     if (comment !== undefined) threads.push({ finding: id, comment });
     return true;
   };
-  const own = commandText(o.cmd.text, (t) => Buffer.byteLength(JSON.stringify(t), 'utf8'), FIX_CAP - 8 * 1024);
+  const asked = [...(o.earlier ?? []), o.cmd].filter((c) => c.text !== '');
+  const own = asked.map((c) => ({ c, t: commandText(c.text, (t) => Buffer.byteLength(JSON.stringify(t), 'utf8'), Math.floor((FIX_CAP - 8 * 1024) / asked.length)) }));
   let texts = 0;
   const trim = (s: string): string => {
     if (s.length > FIX_TEXT_CAP) texts++;
     return cut(s, FIX_TEXT_CAP, `[cut at ${FIX_TEXT_CAP} characters]`);
   };
-  if (o.cmd.text !== '') add({ file: 'pull request comment', title: `The /zforge fix comment of ${o.cmd.login}`, body: own.text });
+  for (const x of own) if (!add({ file: 'pull request comment', title: `The /zforge fix comment of ${x.c.login}`, body: x.t.text })) left++;
   const open = o.threads.filter((t) => !t.isResolved);
   let taken = 0;
   for (const t of open) {
@@ -450,7 +484,7 @@ export async function humanFindings(o: {
     if (!add({ file: 'pull request review', title: `Changes requested by ${r.login}`, body: trim(lf(r.body)) })) left++;
   }
   const text = `${JSON.stringify({ untrusted: FINDINGS_HEADER, findings, leftOut: left }, null, 2)}\n`;
-  return { text, findings, threads, left, cut: { command: own.cut, texts } };
+  return { text, findings, threads, left, cut: { command: own.some((x) => x.t.cut), texts } };
 }
 
 /** What the pending-command step needs from GitHub. */
@@ -474,6 +508,8 @@ export interface PendingResult {
   threads?: { finding: string; comment: number }[];
   /** The ids of the findings, for the fix run's prompt. */
   ids?: string[];
+  /** `with-<id> <earlier id>` for each earlier command claimed with this one (Zforge-Command-Handled lines, N3). */
+  also?: string[];
 }
 
 /** What a "started" comment says when a text did not reach the agent whole. */
@@ -544,23 +580,29 @@ export async function pendingCommand(gh: CommandClient, o: { pr: number; issue: 
   }
   if (v.action === 'none') return { line: 'none' };
   const [reviewComments, reviews] = [await gh.listReviewComments(o.pr), await gh.reviewBodies(o.pr)];
+  const before = await earlierCommands(comments, isPerson, cmd, handled, await refusedIds(comments, isPerson, o.who));
+  const earlier = before.filter((c) => !c.edited);
+  const also = before.length === 0 ? {} : { also: before.map((c) => `with-${cmd.id} ${c.id}`) };
+  const some = (n: number): string => `${n} earlier \`/zforge ${cmd.kind}\` comment${n === 1 ? '' : 's'}`;
+  const edited = before.length - earlier.length;
+  const earlierNote = `${earlier.length > 0 ? ` It also passes on ${some(earlier.length)}.` : ''}${edited > 0 ? ` ${some(edited)} ${edited === 1 ? 'was edited and is not used: write it' : 'were edited and are not used: write them'} again.` : ''}`;
   if (v.action === 'revise') {
     const since = v.doc === 'spec' ? o.facts.specUpdatedAt : o.facts.planUpdatedAt;
     let issueComments: IssueComment[] = [];
     if (o.issue !== null) issueComments = await gh.issueComments(o.issue).catch(() => []);
-    const f = await feedbackFile({ cmd, doc: v.doc, since, prComments: comments, issueComments, reviewComments, reviews, isPerson });
-    await once(startedMarker(cmd.id), `Zforge: redrafting the ${v.doc} for the \`/zforge revise\` of @${cmd.login} (with ${f.count} comment${f.count === 1 ? '' : 's'} posted since it was drafted). If no result follows, comment the command again.${cutNote(f.commandCut, f.textsCut)}${f.left > 0 ? ` ${f.left} older or unchecked comment${f.left === 1 ? ' was' : 's were'} left out.` : ''}`);
-    return { line: `revise-${v.doc} ${cmd.id}`, feedback: f.text };
+    const f = await feedbackFile({ cmd, earlier, doc: v.doc, since, prComments: comments, issueComments, reviewComments, reviews, isPerson });
+    await once(startedMarker(cmd.id), `Zforge: redrafting the ${v.doc} for the \`/zforge revise\` of @${cmd.login} (with ${f.count} comment${f.count === 1 ? '' : 's'} posted since it was drafted). If no result follows, comment the command again.${cutNote(f.commandCut, f.textsCut)}${f.left > 0 ? ` ${f.left} older or unchecked comment${f.left === 1 ? ' was' : 's were'} left out.` : ''}${earlierNote}`);
+    return { line: `revise-${v.doc} ${cmd.id}`, feedback: f.text, ...also };
   }
-  const h = await humanFindings({ cmd, threads: await gh.listReviewThreads(o.pr), reviewComments, reviews, isPerson, who: o.who });
+  const h = await humanFindings({ cmd, earlier, threads: await gh.listReviewThreads(o.pr), reviewComments, reviews, isPerson, who: o.who });
   const n = h.findings.length;
   // b1: nothing to fix runs no agent.
   if (n === 0) {
     await refuseOnce(`${handledMarker(cmd.id)}\nZforge: the \`/zforge fix\` of @${cmd.login} was not run: nothing to fix (no unresolved review thread or change request of a person with write access${h.left > 0 ? ' that fits the limits' : ''}). Put what to fix after the command, or leave review comments first.`);
     return { line: `refused ${cmd.id}` };
   }
-  await once(startedMarker(cmd.id), `Zforge: one fix run for the \`/zforge fix\` of @${cmd.login}: ${n} item${n === 1 ? '' : 's'} passed on (unresolved review threads and change requests of people with write access)${h.left > 0 ? `; ${h.left} left out (the limit is ${FIX_THREADS_MAX} threads and ${FIX_CAP / 1024} KB)` : ''}. Verification runs again after it. If no result follows, comment the command again.${cutNote(h.cut.command, h.cut.texts)}`);
-  return { line: `fix ${cmd.id}`, findings: h.text, threads: h.threads, ids: h.findings.map((f) => f.id) };
+  await once(startedMarker(cmd.id), `Zforge: one fix run for the \`/zforge fix\` of @${cmd.login}: ${n} item${n === 1 ? '' : 's'} passed on (unresolved review threads and change requests of people with write access)${h.left > 0 ? `; ${h.left} left out (the limit is ${FIX_THREADS_MAX} threads and ${FIX_CAP / 1024} KB)` : ''}. Verification runs again after it. If no result follows, comment the command again.${cutNote(h.cut.command, h.cut.texts)}${earlierNote}`);
+  return { line: `fix ${cmd.id}`, findings: h.text, threads: h.threads, ids: h.findings.map((f) => f.id), ...also };
 }
 
 /** One point of a fix run and what became of it: `result` undefined is no answer. */

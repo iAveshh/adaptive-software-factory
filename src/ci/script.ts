@@ -3733,12 +3733,14 @@ ${ci ? `    fix)
 # subject is outside "zforge: evidence for", so no stage or local-run lookup takes it for a run. The guard's pre-run
 # tip is taken after it (run_harness), so a rewind keeps the claim.
 cmd_claim() {
-  local commit
+  local commit also=""
+  # N3: the earlier commands this one passes on are claimed with it.
+  if [ -n "\${CMD_IN:-}" ] && [ -f "$CMD_IN/also" ]; then also="$(sed -En 's/^with-[1-9][0-9]{0,18} [1-9][0-9]{0,18}$/Zforge-Command-Handled: &/p' "$CMD_IN/also")"; fi
   fresh_repo
   [ "$(own_sha)" = "$CMD_TIP" ] || return 1
   fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/zforge/$ID:refs/remotes/tip" || return 1
   [ "$(fgit rev-parse refs/remotes/tip)" = "$CMD_TIP" ] || return 1
-  commit="$(printf 'zforge: command for %s\\n\\nZforge-Command-Handled: %s\\n' "$ID" "$CMD" | GIT_AUTHOR_NAME=${BOT_NAME} GIT_AUTHOR_EMAIL=${BOT_EMAIL} \\
+  commit="$(printf 'zforge: command for %s\\n\\nZforge-Command-Handled: %s\\n%s' "$ID" "$CMD" "\${also:+$also$'\\n'}" | GIT_AUTHOR_NAME=${BOT_NAME} GIT_AUTHOR_EMAIL=${BOT_EMAIL} \\
     GIT_COMMITTER_NAME=${BOT_NAME} GIT_COMMITTER_EMAIL=${BOT_EMAIL} fgit commit-tree "$CMD_TIP^{tree}" -p "$CMD_TIP")" || return 1
   fgit push -q --force-with-lease="refs/heads/zforge/$ID:$CMD_TIP" "$ORIGIN_URL" "$commit:refs/heads/zforge/$ID" || return 1
   tgit fetch -q --no-tags "$FR" "$commit" || return 1

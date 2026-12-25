@@ -95,6 +95,7 @@ export async function commandPending(argv: string[]): Promise<number> {
   if (r.findings !== undefined) writeFileSync(join(out, 'human-findings.json'), r.findings, { mode: 0o600 });
   if (r.ids !== undefined) writeFileSync(join(out, 'ids'), idsNote(r.ids), { mode: 0o600 });
   if (r.threads !== undefined) writeFileSync(join(out, 'threads.json'), JSON.stringify(r.threads), { mode: 0o600 });
+  if (r.also !== undefined) writeFileSync(join(out, 'also'), r.also.map((l) => `${l}\n`).join(''), { mode: 0o600 });
   process.stdout.write(`${r.line}\n`);
   return 0;
 }

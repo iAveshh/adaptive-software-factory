@@ -44,6 +44,18 @@ describe('a person\'s /zforge fix', { timeout: 900_000 }, () => {
     expect(r.out).toContain('stage verify');
   });
 
+  it('two comments before a run (N3): both texts reach it, and one claim commit marks both', () => {
+    const p = ready('fix-two');
+    say(p, 1, '/zforge fix first point');
+    const r = run(p, '/zforge fix second point', { AGENT_FIX_CODE: '1', AGENT_ANSWERS: answers({ h1: ['fixed', 'did the first'], h2: ['fixed', 'did the second'], h3: ['fixed', 'renamed'] }) });
+    expect(r.rc, r.out).toBe(0);
+    expect(lines(p, CLAIM)).toBe(1);
+    expect(lines(p, /^Zforge-Command-Handled: with-[0-9]+ [0-9]+$/)).toBe(1);
+    expect(marked(p, 'fix-answers')[0]).toContain('h2, The /zforge fix comment of alice: fixed. The agent says: did the second');
+    // Nothing is pending any more.
+    expect(run(p, '/zforge').out).not.toContain('answering /zforge fix');
+  });
+
   it('that the agent ignores: the run stops, the command stays open, at most twice', () => {
     const p = ready('fix-none');
     const first = run(p, '/zforge fix do not deadlock');

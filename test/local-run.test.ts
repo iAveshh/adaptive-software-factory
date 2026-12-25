@@ -866,7 +866,7 @@ node .zforge/zforge.mjs evidence write --change ${ID} --name spec.md <<'SPEC' > 
 ${GOOD_SPEC.replace('## Problem', '## Problem\nRevised.')}SPEC`;
     const s = scenario('revise', redraft);
     sh(s.work, `git switch -q -c ${BR} && mkdir -p zforge-evidence/${ID} && echo '{"zforgeVersion":"0","harness":null,"auth":null,"tier":"medium","gates":["spec","plan","deploy"]}' > zforge-evidence/${ID}/meta.json && printf '%s' '${GOOD_SPEC}' > zforge-evidence/${ID}/spec.md && git add -A && git commit -qm spec && git push -q origin ${BR} && git switch -q main && git branch -q -D ${BR}`);
-    const gh = fakeGh({ pr: 7, prComments: [{ id: 501, login: 'alice', at: '2099-01-01T00:00:00Z', updatedAt: '2099-01-01T00:00:00Z', body: '/zforge revise call it Size' }] });
+    const gh = fakeGh({ pr: 7, prComments: [{ id: 500, login: 'alice', at: '2098-01-01T00:00:00Z', updatedAt: '2098-01-01T00:00:00Z', body: '/zforge revise keep bytes' }, { id: 501, login: 'alice', at: '2099-01-01T00:00:00Z', updatedAt: '2099-01-01T00:00:00Z', body: '/zforge revise call it Size' }] });
     const r = await run(s, {}, gh);
     expect(r.code, r.err).toBe(0);
     expect(r.out).toContain('Answering /zforge revise (comment 501) on #7: stage draft-spec.');
@@ -877,7 +877,8 @@ ${GOOD_SPEC.replace('## Problem', '## Problem\nRevised.')}SPEC`;
     expect(msg).toMatch(/^zforge: evidence for issue-1 \(draft-spec\)\n/);
     expect(msg).not.toContain('Zforge-Command-Handled');
     // B1: claimed before the agent ran, by a commit of its own under the evidence commit.
-    expect(sh(s.dir, `git --git-dir="${s.origin}" log -1 --format=%B "refs/heads/${BR}~1"`)).toBe('zforge: command for issue-1\n\nZforge-Command-Handled: revise-spec 501');
+    expect(sh(s.dir, `git --git-dir="${s.origin}" log -1 --format=%B "refs/heads/${BR}~1"`)).toBe('zforge: command for issue-1\n\nZforge-Command-Handled: revise-spec 501\nZforge-Command-Handled: with-501 500');
+    expect(readFileSync(join(s.dir, 'feedback-copy'), 'utf8')).toContain('keep bytes');
     expect(s.remoteFile(BR, `zforge-evidence/${ID}/spec.md`)).toContain('Revised.');
     expect(gh.bodies[0]).toContain('<!-- zforge:command-started 501 -->');
     // Handled: the next run has nothing to answer and stops at the gate.

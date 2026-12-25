@@ -946,7 +946,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     // Zforge-Command-Handled line pushed as a fast-forward of the tip read; a push that is refused (another run
     // claimed it, or the branch moved) runs nothing. The agent works on top of the claim.
     if (command !== null && pr !== null) {
-      await wt(['-c', 'core.hooksPath=/dev/null', 'commit', '-q', '--no-verify', '--allow-empty', '-m', `zforge: command for ${id}`, '-m', `Zforge-Command-Handled: ${command.kind} ${command.id}`]);
+      await wt(['-c', 'core.hooksPath=/dev/null', 'commit', '-q', '--no-verify', '--allow-empty', '-m', `zforge: command for ${id}`, '-m', [`${command.kind} ${command.id}`, ...(command.result.also ?? [])].map((l) => `Zforge-Command-Handled: ${l}`).join('\n')]);
       try {
         await wt(['-c', 'core.hooksPath=/dev/null', 'push', '--quiet', '--no-verify', 'origin', `refs/heads/${branch}:refs/heads/${branch}`]);
       } catch (e) {
