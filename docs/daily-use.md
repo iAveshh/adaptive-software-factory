@@ -78,7 +78,7 @@ If merging cannot be finished, zforge says so on the pull request: comment `/zfo
 
 A turn that stops at the Claude usage limit is different: the change keeps its place and the line waits. After the limit resets, comment `/zforge` on it. Any later step of the line also gives turns again.
 
-The command counts only from a person with write access, on an unedited comment. It does not cover code that a person pushes later, and a later `/zforge fix` or `/zforge revise` takes the change out. If the builder changed more than the conflicting files and the change's own records, zforge does not merge: it lists those files and asks you to look and comment `/zforge merge` again.
+The command counts only from a person with write access, on an unedited comment. If the change is not finished, the answer names the next step. A push starts no run by itself: after your own push comment `/zforge`, and `/zforge merge` again when the change is ready. It does not cover code that a person pushes later, and a later `/zforge fix` or `/zforge revise` takes the change out. If the builder changed more than the conflicting files and the change's own records, zforge does not merge: it lists those files and asks you to look and comment `/zforge merge` again.
 
 A change built on a member's computer that is behind at its turn is not merged: comment `/zforge update`, run `zforge run <id>`, then comment `/zforge merge` again.
 

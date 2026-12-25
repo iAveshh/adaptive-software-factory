@@ -64,6 +64,15 @@ describe('requestOf', () => {
     expect(await ask([merge], [push(null, 20, 'b', 'c')])).toMatchObject({ counts: false, why: 'pushed-after' });
   });
 
+  it('a comment answered "not finished" is what counts as the last one when the request before it is dead', async () => {
+    const run = (comments: IssueComment[], after: BranchPush[]) => requestOf({ comments, pushes: [...after, ...early], tip: after[0]?.after ?? early[0]!.after, isPerson: async () => true, sameTree: async () => false, early: new Set([30]) });
+    const again = say(30, 'alice', 30, '/zforge merge');
+    expect(await run([merge, again], [push('carol', 20, 'b', 'c')])).toEqual({ counts: false, why: 'early', id: 30 });
+    expect(await run([merge, say(11, 'alice', 11, '/zforge fix'), again], [])).toEqual({ counts: false, why: 'early', id: 30 });
+    // An older request that still stands goes on counting.
+    expect(await run([merge, again], [])).toMatchObject({ counts: true, id: 10 });
+  });
+
   it('what cannot be told does not count', async () => {
     const unreadable = { counts: false, why: 'unreadable', id: 10 };
     expect(await ask([merge], [], { tip: sha('e') })).toEqual(unreadable);

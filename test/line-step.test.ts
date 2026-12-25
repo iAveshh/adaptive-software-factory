@@ -7,6 +7,7 @@ import { lineStepCmd, lineWantedCmd } from '../src/cli/line.js';
 import { bareGit, type RunGit } from '../src/git/branch-update.js';
 import { GhCliClient, type BranchPull, type BranchPush, type IssueComment, type MergeMethod, type Review } from '../src/github/client.js';
 import { loadConfig } from '../src/config/load.js';
+import { notFinishedComment } from '../src/line/comments.js';
 import { objection } from '../src/line/reviews.js';
 import { PROTECTED_PATHS } from '../src/install/install.js';
 import type { LineState } from '../src/line/state.js';
@@ -516,6 +517,43 @@ describe('lineStep', () => {
     await step(ended('issue-1'));
     expect(hub.merges).toEqual([]);
     expect(store.state.entries).toEqual({});
+  });
+
+  it('after a person pushed: the early merge comment names the next step, and they hear when it is finished', async () => {
+    const id = turn();
+    store.state.turn = null;
+    onChange('issue-1', { 'a.txt': 'fixed\n' }, 'alice');
+    const again = ask(1);
+    await step(ended('issue-1', { command: again, stage: 'verify' }));
+    expect(store.state.entries).toEqual({});
+    expect(hub.told(1)).toHaveLength(1);
+    expect(hub.told(1)[0]).toContain('not finished yet (stage verify)');
+    expect(hub.told(1)[0]).toContain('comment `/zforge`');
+    // The run that `/zforge` started ends finished.
+    await step(ended('issue-1'));
+    expect(hub.told(1)).toHaveLength(2);
+    expect(hub.told(1)[1]).toContain(`<!-- zforge:line-early ${again} -->`);
+    expect(hub.merges).toEqual([]);
+    expect(id).toBeLessThan(again);
+  });
+
+  it.each([
+    ['verify', 'comment `/zforge`'],
+    ['build', 'comment `/zforge`'],
+    ['ai-review', 'comment `/zforge`'],
+    ['deploy', 'comment `/zforge`'],
+    ['await-spec-approval', 'label zforge:spec-approved'],
+    ['await-plan-approval', 'label zforge:plan-approved'],
+    ['await-decision', '`/decide`'],
+    ['await-review', 'a named reviewer approves this pull request, then comment `/zforge`'],
+    ['await-deploy-approval', 'label zforge:deploy-approved'],
+    ['await-conflict-help', 'solve the conflicts and push, then comment `/zforge`'],
+    ['await-ai-review-help', "zforge's last comment"],
+  ])('"not finished" at %s names the next step', (stage, next) => {
+    const text = notFinishedComment({ id: 1, stage });
+    expect(text).toContain(`(stage ${stage})`);
+    expect(text).toContain(next);
+    expect(text).toContain('comment `/zforge merge` again');
   });
 
   it('the place is told once per command', async () => {

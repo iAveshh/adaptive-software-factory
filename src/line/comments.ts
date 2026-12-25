@@ -22,7 +22,22 @@ const named = (stage: string): string => (stage === 'await-conflict-help' || (ST
 
 export function notFinishedComment(o: { id: number; stage: string }): string {
   const stage = named(o.stage);
-  return `${notFinishedMarker(o.id)}\nZforge: not finished yet (stage ${stage}). Nothing was put in the merge line: ${AGAIN} when zforge says the change is ready.`;
+  return `${notFinishedMarker(o.id)}\nZforge: not finished yet (stage ${stage}). Nothing was put in the merge line. Next: ${nextStep(stage)}. When zforge says the change is ready (and deployed, where it deploys), ${AGAIN}.`;
+}
+
+/** What a person does for a change that waits at `stage`: a push or an old run starts nothing by itself. */
+function nextStep(stage: string): string {
+  switch (stage) {
+    case 'await-spec-approval': return 'a person approves the spec with the label zforge:spec-approved';
+    case 'await-plan-approval': return 'a person approves the plan with the label zforge:plan-approved';
+    case 'await-decision': return 'answer the open questions of the AI review (`/decide`)';
+    case 'await-review': return 'a named reviewer approves this pull request, then comment `/zforge`';
+    case 'await-deploy-approval': return 'a person with write access adds the label zforge:deploy-approved';
+    case 'await-conflict-help': return 'solve the conflicts and push, then comment `/zforge`';
+    case 'await-ai-review-help':
+    case 'unknown': return "do what zforge's last comment asks";
+    default: return 'comment `/zforge`, which goes on from there';
+  }
 }
 
 /** Told once, when the change is finished, to a merge comment that came too early. */
