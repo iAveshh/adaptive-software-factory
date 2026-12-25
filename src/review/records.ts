@@ -68,6 +68,7 @@ const findingSchema = z.object({
   file: z.string(),
   line: z.number().int().positive().optional(),
   criterion: z.number().int().positive().optional(),
+  dependsOn: z.string().optional(),
   title: z.string(),
   body: z.string(),
   suggestion: z.string().optional(),
@@ -208,6 +209,15 @@ export function answeredIds(decisions: Decisions, current: Finding[]): Set<strin
 }
 
 /**
+ * The findings that wait for a person's answer: not a decision, naming in `dependsOn` a decision of `current` that is
+ * open and not answered. The builder cannot fix them yet, so they start no fix and count toward no pause.
+ */
+export function waitingFindings(current: Finding[], answered: ReadonlySet<string>): Set<Finding> {
+  const asked = new Set(current.filter((f) => f.severity === 'decision' && f.status === 'open' && !answered.has(f.id)).map((f) => f.id));
+  return new Set(current.filter((f) => f.severity !== 'decision' && f.dependsOn !== undefined && asked.has(f.dependsOn)));
+}
+
+/**
  * A low that is open and has a builder reply (a text that is not blank) is closed by the reply: `accepted`, closed in
  * this record's round by `reply`; green is computed again with no decision answered. Only a recorded low counts, and
  * never a zforge-computed finding. A reply counts only when it was written after the record (`reply.at` parses and is
@@ -324,10 +334,14 @@ export function nextRecord(prev: ReviewRecord | null, input: {
     out.closedBy = TRUSTED_FINDING_IDS.includes(f.id) ? 'trusted' : f.status === 'accepted' ? 'reply' : !validatedIds.has(f.id) ? 'left-change' : 'fix';
     return out;
   };
-  const findings = rf.findings.map(stamp);
-  const bodyOnly = rf.bodyOnly.map(stamp);
-  const all = [...findings, ...bodyOnly];
-  const open = all.filter((f) => f.status === 'open' && f.severity !== 'decision');
+  const stamped = [...rf.findings, ...rf.bodyOnly].map(stamp);
+  // dependsOn stays only where it names an open, unanswered decision of this round.
+  const waiting = waitingFindings(stamped, input.answered);
+  for (const f of stamped) if (!waiting.has(f)) delete f.dependsOn;
+  const findings = stamped.slice(0, rf.findings.length);
+  const bodyOnly = stamped.slice(rf.findings.length);
+  const all = stamped;
+  const open = all.filter((f) => f.status === 'open' && f.severity !== 'decision' && !waiting.has(f));
   const entry: ReviewRound = {
     round,
     codeSig: input.codeSig,

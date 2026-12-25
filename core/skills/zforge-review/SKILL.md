@@ -171,7 +171,8 @@ Write only `zforge-work/review/findings.json`, `zforge-work/review/e2e.md`, `zfo
 - `criterion`: optional, the acceptance criterion's number in the spec;
 - `title`: one line, at most 120 characters; `body`: at most 2000; `suggestion`: optional replacement text for the lines, at most 4000;
 - `evidence`: at most 1000 characters; what shows the problem (Before you report). A `high` or `medium` without it is posted with "No evidence given.";
-- `status`: `open`, `fixed` or `accepted` (see Previous findings).
+- `status`: `open`, `fixed` or `accepted` (see Previous findings);
+- `dependsOn`: optional, the `id` of an open `decision` finding when this one cannot be fixed before a person answers it (the fix would differ with the answer). zforge then waits for the answer before it asks the builder. Leave it out when any part can be fixed now.
 
 Each entry of `criteria`:
 

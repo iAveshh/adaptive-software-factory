@@ -768,3 +768,48 @@ describe('the review level in the record (B5)', () => {
     expect(parseReviewRecord({ ...good, model: 'x y' })).toBeNull();
   });
 });
+
+describe('a finding that depends on an open decision (R6)', () => {
+  const ctx = { changedFiles: ['src/a.ts'], hunks: { 'src/a.ts': [[10, 13]] as [number, number][] } };
+  const opts = { codeSig: SIG1, depth: 'balanced' as const, current: ctx, e2e: { passed: 0, failed: 0 }, answered: new Set<string>() };
+  const d1 = finding({ id: 'd1', severity: 'decision', title: 'Which?' });
+  const dep = finding({ id: 'h1', dependsOn: 'd1' });
+  const round = (entries: Record<string, unknown>[], prev: ReviewRecord | null = null, at = '2026-12-16T09:00:00Z'): ReviewRecord =>
+    nextRecord(prev, { ...opts, at, validated: validateFindings(entries, { ...ctx, previous: prev === null ? [] : [...prev.findings, ...prev.bodyOnly] }) });
+  const find = (r: ReviewRecord, id: string): Finding => [...r.findings, ...r.bodyOnly].find((f) => f.id === id)!;
+  const answer = { d1: { login: 'a', at: '2026-12-16T10:00:00Z', text: 'A', fingerprint: 'src/a.ts\u0000Which?' } };
+  const stageOf = (r: ReviewRecord, decisions = {}) => {
+    const ai = aiReviewFactsOf(r, {}, decisions, SIG1);
+    return nextStage([], [], [], { specDrafted: true, planDrafted: true, built: true, verified: true, deployed: false, aiReview: ai }, 'low');
+  };
+
+  it('keeps dependsOn only when it names a decision of the round that is open and unanswered', () => {
+    expect(find(round([d1, dep]), 'h1').dependsOn).toBe('d1');
+    expect(parseReviewRecord(JSON.parse(JSON.stringify(round([d1, dep]))))!.findings.concat(round([d1, dep]).bodyOnly).some((f) => f.dependsOn === 'd1')).toBe(true);
+    for (const bad of [[dep], [d1, finding({ id: 'h1', dependsOn: 'nope' })], [finding({ id: 'm9', severity: 'medium', title: 'other' }), finding({ id: 'h1', dependsOn: 'm9' })]])
+      expect(find(round(bad), 'h1')).not.toHaveProperty('dependsOn');
+    expect(find(nextRecord(null, { ...opts, at: 't', answered: new Set(['d1']), validated: validateFindings([d1, dep], ctx) }), 'h1')).not.toHaveProperty('dependsOn');
+  });
+
+  it('waits for the answer instead of starting ai-fix, and does not pause over it; an answer reviews again, then fixes', () => {
+    const r1 = round([d1, dep]);
+    const r2 = round([d1, dep], r1, '2026-12-16T09:30:00Z');
+    const r3 = round([d1, dep], r2, '2026-12-16T09:40:00Z');
+    expect(stageOf(r3)).toBe('await-decision');
+    expect(stageOf(r3, answer)).toBe('ai-review');
+    // After the answer the reviewer still lists the finding: one fix, not a pause.
+    const r4 = nextRecord(r3, { ...opts, at: '2026-12-16T11:00:00Z', answered: new Set(['d1']), validated: validateFindings([d1, dep], { ...ctx, previous: [...r3.findings, ...r3.bodyOnly] }) });
+    expect(stageOf(r4, answer)).toBe('ai-fix');
+  });
+
+  it('a finding that does not depend on it still starts ai-fix', () => {
+    expect(stageOf(round([d1, dep, finding({ id: 'm2', severity: 'medium', title: 'Other' })]))).toBe('ai-fix');
+    expect(stageOf(round([d1, dep, finding({ id: 'l2', severity: 'low', title: 'Low' })]))).toBe('ai-fix');
+  });
+
+  it('waits also beside a finding only the reviewer can clear', () => {
+    const r = round([d1, dep]);
+    r.bodyOnly.push({ id: 'criteria-unverified', severity: 'high', file: 'PR description', title: 'x', body: 'y', status: 'open' });
+    expect(stageOf(r)).toBe('await-decision');
+  });
+});

@@ -7,7 +7,7 @@ import { verifyEvidence } from '../evidence/verify.js';
 import { readCi } from '../checks/read.js';
 import type { CiCommit } from '../checks/state.js';
 import { approverCheck, reviewApproved, type ChecksClient, type GithubClient, type LabelEvent, type Review } from '../github/client.js';
-import { answeredIds, readDecisions, readReplies, readReviewRecord, reviewerOwed, startBlocked, type Decisions, type Replies, type ReviewRecord } from '../review/records.js';
+import { answeredIds, readDecisions, readReplies, readReviewRecord, reviewerOwed, startBlocked, waitingFindings, REVIEWER_OWED_IDS, type Decisions, type Replies, type ReviewRecord } from '../review/records.js';
 import { fingerprint, noProgress } from '../review/findings.js';
 import { requiredGates, type AiReviewFacts, type CiFacts, type RunFacts } from './gates.js';
 
@@ -144,7 +144,10 @@ export function aiReviewFactsOf(rec: ReviewRecord | null, replies: Replies, deci
   out.repliesNewer = answers.some((t) => t > ms(rec.at));
   const all = [...rec.findings, ...rec.bodyOnly];
   const answered = answeredIds(decisions, all);
-  const restDone = all.every((f) => f.severity === 'decision' || (f.severity === 'low' ? f.status !== 'open' : f.status === 'fixed'));
+  // What waits for an answer is not the builder's yet; beside it, nor are the findings only the reviewer can clear.
+  const waiting = waitingFindings(all, answered);
+  const restDone = all.every((f) => f.severity === 'decision' || (f.severity === 'low' ? f.status !== 'open' : f.status === 'fixed')
+    || waiting.has(f) || (waiting.size > 0 && REVIEWER_OWED_IDS.includes(f.id)));
   out.onlyDecisionsOpen = restDone && all.some((f) => f.severity === 'decision' && !answered.has(f.id));
   const asked = all.filter((f) => f.severity === 'decision');
   out.onlyAnsweredDecisions = reviewedCode && !rec.green && restDone && asked.length > 0 && asked.every((f) => answered.has(f.id));
