@@ -154,7 +154,7 @@ describe('next-stage flags and gh stub', () => {
       join(d, 'gh'),
       `#!/bin/sh
 case "$*" in
-  "pr diff 7 --repo o/r --name-only") printf 'src/payments/a.ts\\nREADME.md\\n';;
+  "api repos/o/r/pulls/7/files?per_page=100 --paginate --jq "*) printf '["src/payments/a.ts",null]\\n["README.md",null]\\n';;
   "pr view 7 --repo o/r --json labels") echo '{"labels":[{"name":"x"}]}';;
   "api repos/o/r/issues/7/events --paginate --slurp") echo '${JSON.stringify(events)}';;
   "api repos/o/r/collaborators/alice/permission") echo '{"permission":"write","role_name":"write"}';;

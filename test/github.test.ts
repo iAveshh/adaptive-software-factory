@@ -207,10 +207,17 @@ describe('GhCliClient', () => {
     expect(await new GhCliClient(r2, 'o/r').staleReviewDismissal('main')).toEqual({ classic: 'no', rules: 'no' });
   });
 
-  it('changedPaths uses gh pr diff --name-only', async () => {
-    const { run, calls } = fake('a.ts\nb/c.ts\n');
-    expect(await new GhCliClient(run, 'o/r').changedPaths(3)).toEqual(['a.ts', 'b/c.ts']);
-    expect(calls[0]).toEqual({ cmd: 'gh', args: ['pr', 'diff', '3', '--repo', 'o/r', '--name-only'] });
+  it('changedPaths reads the PR files API: both names of a rename, names as they are', async () => {
+    const out = ['["src/util/login.ts","src/auth/login.ts"]', '["src/auth/caf\u00e9.ts",null]', '["b/c.ts",null]'].join('\n') + '\n';
+    const { run, calls } = fake(out);
+    expect(await new GhCliClient(run, 'o/r').changedPaths(3)).toEqual(['src/util/login.ts', 'src/auth/login.ts', 'src/auth/caf\u00e9.ts', 'b/c.ts']);
+    expect(calls[0]).toEqual({ cmd: 'gh', args: ['api', 'repos/o/r/pulls/3/files?per_page=100', '--paginate', '--jq', '.[] | [.filename, .previous_filename] | @json'] });
+  });
+
+  it('changedPaths cannot tell at the 3000 files the API stops at (null)', async () => {
+    const files = (n: number): string => Array.from({ length: n }, (_, i) => `["f${i}",null]`).join('\n') + '\n';
+    expect(await new GhCliClient(fake(files(2999)).run, 'o/r').changedPaths(3)).toHaveLength(2999);
+    expect(await new GhCliClient(fake(files(3000)).run, 'o/r').changedPaths(3)).toBeNull();
   });
 
   it('labels uses gh pr view --json labels', async () => {

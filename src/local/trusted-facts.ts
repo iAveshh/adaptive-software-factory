@@ -212,7 +212,7 @@ function metaTier(folder: EvidenceFolder): Tier {
  * meta.json.
  */
 async function effectiveTier(o: { git: Git; gh: GithubClient; tip: string; base: string; changeId: string; pr: number | null; config: ZforgeConfig; folder: EvidenceFolder }): Promise<Tier> {
-  let changedPaths: string[] = [];
+  let changedPaths: string[] | null = [];
   let labels: string[] = [];
   if (o.pr !== null) {
     changedPaths = await o.gh.changedPaths(o.pr);
@@ -224,7 +224,7 @@ async function effectiveTier(o: { git: Git; gh: GithubClient; tip: string; base:
   let tier = classifyRisk(o.config, { changedPaths, labels });
   if (o.pr === null) {
     // The workflow's classify has no paths here; the diff paths may only raise that (a low rule must not lower it).
-    const diff = (await o.git(['diff', '--name-only', '-z', `${o.base}...${o.tip}`])).split('\0').filter(Boolean);
+    const diff = (await o.git(['diff', '--name-only', '-z', '--no-renames', `${o.base}...${o.tip}`])).split('\0').filter(Boolean);
     tier = raiseOnly(tier, classifyRisk(o.config, { changedPaths: diff, labels }));
   }
   return raiseOnly(tier, metaTier(o.folder));

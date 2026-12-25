@@ -2117,7 +2117,7 @@ deploy_tree_ok() {
   [[ "\${ZFORGE_VERIFIED_CODE:-}" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::no verified code signature from the run job"; return 1; }
   fetch_tip || { echo "::error::cannot read the remote tip"; return 1; }
   fgit merge-base --is-ancestor "$ZFORGE_VERIFIED_TIP" "$RTIP" 2> /dev/null || { echo "::error::the remote tip differs from the verified commit (not a descendant)"; return 1; }
-  outside="$(fgit diff --name-only "$ZFORGE_VERIFIED_TIP" "$RTIP" | { grep -v -E "^zforge-evidence/$ID/[^/]+\\$" || true; })" || return 1
+  outside="$(fgit diff --name-only --no-renames "$ZFORGE_VERIFIED_TIP" "$RTIP" | { grep -v -E "^zforge-evidence/$ID/[^/]+\\$" || true; })" || return 1
   if [ -n "$outside" ]; then
     echo "::error::the remote tip differs from the verified commit outside the evidence folder"
     return 1

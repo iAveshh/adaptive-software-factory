@@ -315,6 +315,23 @@ describe('localStage', () => {
     expect(await stageFor('alice')).toBe('draft-plan');
   });
 
+  it('localStage: without a PR a file renamed out of a high-risk folder still counts', async () => {
+    const b = commit('base', { 'src/payments/x.ts': 'export const x = 1;\nexport const y = 2;\n' });
+    mkdirSync(join(dir, 'src/util'), { recursive: true });
+    run(['mv', 'src/payments/x.ts', 'src/util/x.ts']);
+    const tip = commit('move', { [`${EV}/spec.md`]: 's', [`${EV}/meta.json`]: '{"tier":"low"}' });
+    const c = { ...cfg(), tiers: { ...cfg().tiers, default: 'low' as const } };
+    expect((await localStage({ git, gh: fakeGh(), tip, base: b, changeId: ID, pr: null, config: c, evidenceDir: join(dir, 'zforge-evidence') })).tier).toBe('high');
+  });
+
+  it('localStage: with a PR whose files cannot all be read the tier is high', async () => {
+    const b = base();
+    const tip = commit('spec', { [`${EV}/spec.md`]: 's', [`${EV}/meta.json`]: '{"tier":"low"}' });
+    const gh = { ...fakeGh(), changedPaths: async () => null };
+    const c = { ...cfg(), tiers: { ...cfg().tiers, default: 'low' as const } };
+    expect((await localStage({ git, gh, tip, base: b, changeId: ID, pr: 3, config: c, evidenceDir: join(dir, 'zforge-evidence') })).tier).toBe('high');
+  });
+
   it('localStage: tier floor from meta.json and raised by the changed paths', async () => {
     const b = base();
     const tip = commit('pay', { 'src/payments/x.ts': 'p', [`${EV}/spec.md`]: 's', [`${EV}/meta.json`]: '{"tier":"low"}' });
@@ -462,5 +479,27 @@ describe('localStage', () => {
     expect(isZforgeMessage('format: files')).toBe(true);
     expect(isZforgeMessage('fix the zforge: thing')).toBe(false);
     expect(isZforgeMessage('retry CI')).toBe(false);
+  });
+});
+
+describe('deploy_tree_ok: only evidence files may change after verification', () => {
+  it('a code file renamed into the evidence folder is refused (rename detection would list the new name only)', () => {
+    const verified = commit('verified', { 'src/a.ts': 'export const a = 1;\nexport const b = 2;\n', [`${EV}/meta.json`]: '{}' });
+    run(['mv', 'src/a.ts', `${EV}/a.ts`]);
+    const tip = commit('move');
+    const script = runHarnessScript('cmd');
+    const body = [
+      'set -euo pipefail',
+      'fgit() { git "$@"; }',
+      `fetch_tip() { RTIP=${tip}; }`,
+      // Reached only when the rename got past the check.
+      'protected_as_default() { echo past-the-outside-check; return 1; }',
+      'comment() { :; }',
+      `ID='${ID}'; ZFORGE_VERIFIED_TIP=${verified}; ZFORGE_VERIFIED_CODE=${'a'.repeat(64)}; MERGE_DEFAULT=x`,
+      fragment(script, 'deploy_tree_ok'),
+      'deploy_tree_ok || true',
+    ].join('\n');
+    const out = execFileSync('bash', ['-c', body], { cwd: dir, env: env(), encoding: 'utf8' });
+    expect(out).toContain('outside the evidence folder');
   });
 });

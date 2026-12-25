@@ -4,6 +4,7 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 ## Unreleased
 
+- Fixed: the risk tier missed a file moved out of a high-risk folder and a file with non-ASCII letters in its name, and a change of more than 300 files could not go on at all. From 3000 files on the tier is high. The deploy step's last check now also sees a file moved into the evidence folder.
 - **zforge says who it is.** Every pull request description starts, and every comment and review ends, with a small logo and **zforge**. It is built and tested against stand-ins only.
 - **zforge's own name and logo on GitHub** (optional, `github.app`). `zforge identity` makes a GitHub App of your own, and zforge then opens pull requests, comments, reviews and commits as it. It needs `network.mode` `report` or `enforce`. Not seen on real GitHub yet. See [the guide](docs/guides/identity.md).
 - The agent no longer comments with `gh`. `gh pr comment`, `gh pr edit` and `gh pr create` left its allowed commands. It writes `zforge-work/say.md`, and zforge posts it as "Agent summary", with mentions and hidden markers made harmless. `zforge run` prints it on your terminal instead.
