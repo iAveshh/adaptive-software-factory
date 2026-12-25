@@ -1255,6 +1255,19 @@ printf '%s' "$ZFORGE_PROMPT"`);
       expect(withCmd, kind).toContain(kind === 'fix' ? 'human-findings.json' : 'zforge-work/feedback.md');
       expect(stagePrompt({ ...o, pr: 12, local: false, command: kind }), kind).toBe(withCmd);
     }
+    // A verify run is told that the test results on disk are from before it (both paths).
+    const added = /\n {2}(if \[ "\$stage" = verify \]; then ZFORGE_PROMPT=.*; fi)\n/.exec(script)?.[1] ?? '';
+    const verify = sh(root, `PROJECT_COMMANDS=${cmds}
+skill=zforge-verify; ID=issue-1; stage=verify; PR='12'; TIER=high; FACTS='${JSON.stringify(facts)}'
+${prompt}
+${added}
+printf '%s' "$ZFORGE_PROMPT"`);
+    const asVerify = { ...o, skill: 'zforge-verify', stage: 'verify' as const };
+    expect(verify).toContain('are from before this run');
+    expect(verify).toContain('holds the change when they fail');
+    expect(stagePrompt({ ...asVerify, pr: 12, local: false })).toBe(verify);
+    expect(stagePrompt({ ...asVerify, pr: 12, local: true })).toBe(`${verify} Local run: never push; zforge pushes for you.`);
+    expect(shellText('12')).not.toContain('are from before this run');
   });
 
   // A branch at build with spec and plan approved; `more` adds further commands (run on the zforge branch).

@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { command, onMain } from './helpers/merge-line.js';
+import { bodies, branchOf, command, dispatched, finish, git, ok, onMain, say as sayOn, turn } from './helpers/merge-line.js';
 import { COMMENT, EV, ISSUE, LABELED, comments, pipeline, toVerified, trailer, usePipelineBundle, zforgeYaml, type Obj, type Pipe } from './helpers/workflow-exec-pipeline.js';
 
 usePipelineBundle();
@@ -33,6 +33,36 @@ describe('a checkpoint record without an answer (W3)', { timeout: 600_000 }, () 
     expect(again.stage, again.out).toBe('deploy');
     expect(trailer(p)).toMatch(/^[0-9a-f]{64}$/);
     expect(about(p, 'zforge saw no answer')).toHaveLength(1);
+  });
+});
+
+describe('a STOP at the turn in the merge line', { timeout: 900_000 }, () => {
+  it('the verify agent is told the results on disk are old, and /dismiss stop and /zforge go on to the merge', () => {
+    const p = pipeline('ck-turn');
+    finish(p, 1, 'one.js');
+    finish(p, 2, 'two.js');
+    expect(readFileSync(`${p.log}.prompt-build`, 'utf8')).not.toContain('are from before this run');
+    ok(command(p, 1, '/zforge merge').run);
+    command(p, 2, '/zforge merge');
+    expect(dispatched(p).map((d) => d.change)).toEqual(['issue-2']);
+    const t = turn(p, { AGENT_STOP: 'verify' });
+    ok(t.run);
+    const prompt = readFileSync(`${p.log}.prompt-verify`, 'utf8');
+    expect(prompt).toContain('changes of other tickets were merged in');
+    expect(prompt).toContain('are from before this run');
+    expect(onMain(p, 'src/two.js')).toBe(false);
+    expect(bodies(p, 2, 'The migration drops the accounts table.'), t.run.out.slice(-3000)).toHaveLength(1);
+    sayOn(p, 2, '/dismiss stop the results are written after the review');
+    const go = command(p, 2, '/zforge');
+    ok(go.run);
+    expect(go.run.stage, go.run.out.slice(-3000)).toBe('deploy');
+    const kept = JSON.parse(git(p, `show ${branchOf(2)}:zforge-evidence/issue-2/checkpoints.json`)) as Obj[];
+    expect(kept.find((r) => r['verdict'] === 'stop')?.['overruled']?.['login']).toBe('alice');
+    ok(p.job('deploy', { EVENT_NAME: 'pull_request', PR_NUMBER: '12', PR_HEAD_REF: branchOf(2) }));
+    const merge = command(p, 2, '/zforge merge');
+    ok(merge.run);
+    expect(merge.line, merge.run.out.slice(-3000)).toContain('issue-2: merged');
+    expect(onMain(p, 'src/two.js')).toBe(true);
   });
 });
 

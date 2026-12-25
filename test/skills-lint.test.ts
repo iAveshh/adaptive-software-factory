@@ -163,6 +163,19 @@ describe('core skills content versus the library', () => {
         for (const id of requiredCheckpointsBefore(stage, tier)) expect(CHECKPOINT_IDS).toContain(id);
   });
 
+  it('a reviewer is told that old test results are no reason for STOP, since zforge runs the tests again', () => {
+    const texts = {
+      'zforge-verify': bundle.skills.find((x) => x.name === 'zforge-verify')!.content,
+      'zforge-checkpoint': bundle.skills.find((x) => x.name === 'zforge-checkpoint')!.content,
+      reviewer: bundle.agents.find((x) => x.name === 'reviewer')!.content,
+    };
+    for (const [name, text] of Object.entries(texts)) {
+      expect(text, name).toMatch(/runs the tests again/);
+      expect(text, name).toMatch(/no reason (for|to say) STOP/);
+      expect(text, name).toMatch(/failing result[^.]*present code/i);
+    }
+  });
+
   it('a checkpoint reviewer is told which files the change touches (D12)', () => {
     const skill = bundle.skills.find((x) => x.name === 'zforge-checkpoint')!.content;
     const reviewer = bundle.agents.find((x) => x.name === 'reviewer')!.content;

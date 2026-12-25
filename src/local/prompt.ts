@@ -30,6 +30,12 @@ export function promptText(p: PromptParts): string {
  */
 export const FORMAT_NOTE = " Formatting: zforge formats the change's files after the build and verify runs; do not plan a formatting step, and do not list formatting as unverified.";
 
+/**
+ * The verify run's prompt: the test results it reads are from before it (the trusted tests run after the agent), so a
+ * reviewer must not hold a change for their age. No double quote, dollar, backtick or backslash.
+ */
+export const TEST_RESULTS_NOTE = ' Test results: test-output.txt and test-result.json on disk are from before this run. After this run zforge runs the tests again on the final code, overwrites both files and holds the change when they fail. So their age, or that they are from before a merge of the default branch, is no reason to say STOP or to raise concerns; a failing result that is still true of the present code is. Tell this to whoever you ask at a checkpoint.';
+
 /** The project commands as the prompt lists them (each JSON-quoted, comma-separated), as the workflow's PROJECT_COMMANDS. */
 export function projectCommandsText(commands: readonly string[]): string {
   return commands.map((c) => JSON.stringify(c)).join(', ');
@@ -79,7 +85,8 @@ export function stagePrompt(o: { skill: string; changeId: string; stage: Stage; 
     format: (o.format === true ? FORMAT_NOTE : '') + envNote(o.envNames ?? []),
     note: (o.command === undefined ? '' : COMMAND_NOTES[o.command]) + (o.ciResults === true ? CI_RESULTS_NOTE : ''),
   });
-  return o.local ? `${text} ${LOCAL_RUN_NOTE}` : text;
+  const full = o.stage === 'verify' ? `${text}${TEST_RESULTS_NOTE}` : text;
+  return o.local ? `${full} ${LOCAL_RUN_NOTE}` : full;
 }
 
 /** The builder's turn with text conflicts (the merge line, stage resolve). No double quote, dollar, backtick or backslash. */
