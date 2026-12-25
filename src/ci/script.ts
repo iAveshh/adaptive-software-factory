@@ -3760,6 +3760,23 @@ branch_update() {
   own="$(own_sha)" || return 1
   [ -n "$own" ] || return 0
   fetch_tip && base_full && d="$(mktemp -d "$RUNNER_TEMP/upd.XXXXXX")" || return 1
+  # W39: a /zforge update is compared with the default branch as it is now, not as it was when this job started. A newer
+  # one is taken as BASE_SHA only with the same protected files (the guard's baseline, the CLI and the config are theirs).
+  if [ -n "$cmd" ]; then
+    local now=""
+    if ! { fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/$DEFAULT_BRANCH:refs/remotes/now" && now="$(fgit rev-parse refs/remotes/now)"; }; then
+      echo "::warning::$DEFAULT_BRANCH could not be read; /zforge update (comment $cmd) is left for a later run"
+      return 0
+    fi
+    if [ "$now" != "$BASE_SHA" ]; then
+      if [ "$(prot_sig "$now")" != "$BASE_LS" ]; then
+        comment "<!-- zforge:update-later $cmd -->
+Zforge: $DEFAULT_BRANCH changed zforge's protected files while this run was working, so zforge/$ID was not updated. The \\\`/zforge update\\\` is not used up: the next run answers it (comment \\\`/zforge\\\` to start one)."
+        return 0
+      fi
+      BASE_SHA="$now"
+    fi
+  fi
   printf '%s\\0' "\${PROTECTED[@]}" > "$d/p"
   r="$(tcli update plan --git-dir "$FR" --tip "$RTIP" --base "$BASE_SHA" --change "$ID" --stage "$STAGE" --default-branch "$DEFAULT_BRANCH" --protected-file "$d/p" --repo "$GITHUB_REPOSITORY" --pr "$PR" --config "$ZFORGE_CONFIG" \${cmd:+--command "$cmd"}${line ? ' ${TURN_ON:+--turn --conflicts-out "$d/conflicts.md"}' : ''})" || return 1
   case "$r" in
