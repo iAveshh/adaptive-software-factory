@@ -4276,6 +4276,21 @@ ${CLI} line step "\${args[@]}"
 `;
 
 /**
+ * The job line ended badly: the person hears it on the change's pull request, once per run. Plain gh: what failed may be
+ * a step before zforge's own tools. Without a change (the sweep) only the log tells.
+ */
+export const LINE_FAILED_SCRIPT = `set -euo pipefail
+[[ "$CHANGE" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || exit 0
+PR="$(${prOfHead('"zforge/$CHANGE"')})"
+[ -n "$PR" ] || exit 0
+MARK="<!-- zforge:line-failed $GITHUB_RUN_ID -->"
+SEEN="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate --jq '.[] | select(.user.login == "github-actions[bot]") | .body' || true)"
+[[ "$SEEN" != *"$MARK"* ]] || exit 0
+gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "$MARK
+Zforge: merging could not be finished (see the workflow logs). Nothing is known to be lost: comment \\\`/zforge merge\\\` again."
+`;
+
+/**
  * The client's CI in the run loop (ci.enabled): the job's age (the config step records its start in
  * `zforge-job-start`), the wait budget read from zforge.yaml at run time, and the claim of a fix round.
  */

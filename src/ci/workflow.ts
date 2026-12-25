@@ -4,7 +4,7 @@ import { appInUse, type App } from '../github/app.js';
 import { configVoice, harnessVoice, resolveAuthor, resolveVoice, ticketVoice, withAuthor } from './voice-shell.js';
 import type { CiAuth, HarnessAdapter } from '../harness/types.js';
 import {
-  CONFIG_SCRIPT, DEPLOY_CHECK_SCRIPT, EARLY_FAILURE_SCRIPT, HEALTH_SCRIPT, JIRA_CHECK_SCRIPT, JIRA_REPORT_SCRIPT, LINE_SCRIPT, PROMPT_PLACEHOLDER, restartScript, REVIEW_TOOLS_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT, ticketScript, agentSecretCheck,
+  CONFIG_SCRIPT, DEPLOY_CHECK_SCRIPT, EARLY_FAILURE_SCRIPT, HEALTH_SCRIPT, JIRA_CHECK_SCRIPT, JIRA_REPORT_SCRIPT, LINE_FAILED_SCRIPT, LINE_SCRIPT, PROMPT_PLACEHOLDER, restartScript, REVIEW_TOOLS_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT, ticketScript, agentSecretCheck,
   STEP_SHELL, stackToolsScript, type AiReviewRender, type LoopMode, deployHarnessScript, restoreStepScript, deployStepScript, depsScript, harnessCommand, MODEL_PLACEHOLDER, predeployScript, gateScript,
   resolveScript, runHarnessScript, PRELUDE_CORE, PRELUDE_LOADER, PRELUDE_SHA256, envStartScript, netSetupScript,
 } from './script.js';
@@ -613,6 +613,11 @@ function lineJob(config: ZforgeConfig, restart: boolean): Record<string, unknown
           COMMENT_ID: '${{ github.event.comment.id }}',
         },
         run: LINE_SCRIPT,
+      },
+      {
+        id: 'line-failed', name: 'Say that merging could not be finished', if: "(failure() || cancelled()) && steps.line.outcome != 'success'",
+        env: { GH_TOKEN: '${{ github.token }}', CHANGE: '${{ needs.gate.outputs.change || github.event.inputs.change }}' },
+        run: LINE_FAILED_SCRIPT,
       },
     ],
   };
