@@ -4,6 +4,7 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 ## Unreleased
 
+- The AI reviewer can now check an address with several query parameters: `review http --query name=value`, repeatable.
 - Fixed: of two `/zforge fix` (or `revise`) comments written before a run started, only the newest was used and the first was lost. The earlier ones are now passed on too, oldest first, and zforge says how many. An edited one is not used, and zforge says so.
 - The AI review, the verification and the build now read what people with write access wrote on the pull request (`/zforge revise` and `/zforge fix` texts, `/decide` answers; the build also their comments on the plan before its approval), so a settled point is not asked again.
 - Fixed: a finding about the pull request description could be repaired by no stage. The fix run now rewrites the description, and the reviewer looks at it again on the same code.
