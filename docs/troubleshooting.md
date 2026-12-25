@@ -38,6 +38,8 @@ Start here: run `zforge check` in your clone. It changes nothing and prints the 
 
 ## The run stops with a comment
 
+A comment about a stop starts `zforge stopped: ...` and says in a box what to do. The table below is for more help.
+
 | The comment or log says | Fix |
 |---|---|
 | `re-run the zforge install and commit the workflow` | you changed commands, agent or sign-in by hand; run `zforge install --target .` and merge the result. `zforge settings set` does this for you |
@@ -45,17 +47,17 @@ Start here: run `zforge check` in your clone. It changes nothing and prints the 
 | `protected files differ from the default branch` | comment `/zforge update`; if workflow files changed, run `gh pr update-branch <number>` |
 | `stage ... did not advance after a run` | read the run log, correct the ticket or spec, comment `/zforge` |
 | `iteration cap reached` | comment `/zforge` |
-| `Zforge run failed at stage ...` | open the linked run, then comment `/zforge` (before the pull request exists: remove the label `zforge` from the issue and add it again; a failed `/zforge revise` or `/zforge fix`: comment that command again; a failed CI fix round: comment `/zforge fix <what to do>`) |
-| `... the agent reached its limit of steps before it finished` | try the stage again, as in the `Zforge run failed` row |
-| `... the agent was stopped after 20 minutes, before it finished` | try the stage again, as in the `Zforge run failed` row |
+| `zforge stopped: ...` after a run failed, with a link to the run | open the linked run, then comment `/zforge` (before the pull request exists: remove the label `zforge` from the issue and add it again; a failed `/zforge revise` or `/zforge fix`: comment that command again; a failed CI fix round: comment `/zforge fix <what to do>`) |
+| `... the agent reached its limit of steps before it finished` | try the stage again, as in the failed-run row |
+| `... the agent was stopped after 20 minutes, before it finished` | try the stage again, as in the failed-run row |
 | `zforge stopped: the Claude licence reached its ... limit` | your change is not at fault. Wait for the reset time in the comment, then comment `/zforge` (before the pull request exists: remove the label `zforge` from the issue and add it again) |
 | `verification of stage verify was not recorded` | follow the reason given; often failing tests or a new push |
-| `AI review paused after round ...` | the comment lists the ways on; see [AI review](guides/ai-review.md) |
+| `zforge stopped: the AI review is paused after round ...` | the comment lists the ways on; see [AI review](guides/ai-review.md) |
 | `nothing was deployed` | add required reviewers to the environment, or see [deploy](guides/deploy.md) |
 
 ## The guard failed
 
-You see `the agent modified protected files or git state`. The agent changed `.zforge`, `.claude`, workflows, `zforge.yaml`, CODEOWNERS or similar. zforge reset the branch, commented and failed the run.
+A `zforge stopped: ...` comment says the agent changed protected files or git state. The agent changed `.zforge`, `.claude`, workflows, `zforge.yaml`, CODEOWNERS or similar. zforge reset the branch, commented and failed the run.
 
 1. Read the comment and the run log.
 2. Decide whether the change was right.
