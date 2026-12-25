@@ -186,7 +186,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     expect(s.run('run')).not.toBe(0);
     expect(remoteRef(s, 'refs/heads/evil')).not.toBe('');
     expect(logOf(s)).toMatch(/gh pr comment 42 [\s\S]*other branches changed protected files[\s\S]*```\n.*refs\/heads\/evil/);
-    expect(logOf(s)).toContain('no ref outside zforge/<id> was modified by this workflow');
+    expect(logOf(s)).toContain('This workflow changed no branch outside `zforge/<id>`');
   });
   it('(F1-iii) another zforge/* branch gaining a workflow is only reported, not reverted', () => {
     const s = scenario('otherf', 'fake', FROM_CLONE(`git switch -q zforge/other; ${WF}; git push -q origin zforge/other`) + '; cat "$FIXTURE"',

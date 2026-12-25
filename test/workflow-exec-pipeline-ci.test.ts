@@ -155,7 +155,7 @@ describe('client CI in the loop', { timeout: 600_000 }, () => {
     expect(subjects.indexOf('fix: failed checks (0)')).toBeLessThan(subjects.indexOf('start CI'));
     expect(subjects.indexOf('start CI')).toBeGreaterThan(-1);
     expect(git(p, "log -1 --format=%an --grep='^fix: failed checks' refs/heads/zforge/issue-1")).not.toBe('zforge-bot');
-    expect(p.gh()['comments'].join('\n')).not.toContain('are not on zforge/issue-1');
+    expect(p.gh()['comments'].join('\n')).not.toContain('are not on `zforge/issue-1`');
   });
 
   it('a commit with other files pushed while the fix run works: the fix is not kept, and a comment says that', () => {
@@ -165,7 +165,7 @@ describe('client CI in the loop', { timeout: 600_000 }, () => {
     expect(j.rc, j.out).toBe(0);
     expect(git(p, 'log --format=%s main..refs/heads/zforge/issue-1')).not.toContain('fix: failed checks (0)');
     expect(git(p, 'log --format=%s main..refs/heads/zforge/issue-1')).toContain('by hand');
-    expect((p.gh()['comments'] as string[]).join('\n')).toContain('are not on zforge/issue-1');
+    expect((p.gh()['comments'] as string[]).join('\n')).toContain('are not on `zforge/issue-1`');
   });
 
   it('still running after the wait: await-ci, "running" comment', () => {

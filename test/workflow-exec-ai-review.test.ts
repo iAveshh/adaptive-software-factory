@@ -704,7 +704,7 @@ exec "${join(bin, 'gh-stub')}" "$@"
         expect(log).toContain('cli review record --change issue-1');
         expect(readFileSync(join(s.dir, 'harness.out'), 'utf8')).toContain('review-findings.json carries no zforge facts (it was written by an older zforge): pull the default branch so .zforge/ is current');
         expect(log).toContain('could not be recorded');
-        expect(log).toContain('Run the stage locally again: node .zforge/zforge.mjs run');
+        expect(log).toContain('run `node .zforge/zforge.mjs run issue-1` on your computer again');
         expect(sh(s.work, `git --git-dir="${s.origin}" ls-tree --name-only -r zforge/issue-1`)).not.toContain('ai-review.json');
       });
 
