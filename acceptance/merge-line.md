@@ -1,6 +1,6 @@
 # Acceptance: the merge line
 
-Design: `docs/superpowers/specs/2026-12-24-merge-line-design.md`. Rows to run on a trial repository, on the owner's licence, after the release that holds the merge line. A result is recorded only if observed; an empty cell stays empty. So far every row is tested against stand-ins only (`test/workflow-exec-pipeline-line.test.ts`, `test/line-step.test.ts`).
+Design: `docs/superpowers/specs/2026-12-24-merge-line-design.md`. Rows to run on a trial repository, on the owner's licence, after the release that holds the merge line. A result is recorded only if observed; an empty cell stays empty. So far every row is tested against stand-ins only (`test/workflow-exec-pipeline-line-*.test.ts`, `test/line-step.test.ts`).
 
 ## Rows
 

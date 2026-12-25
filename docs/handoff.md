@@ -73,7 +73,7 @@ The second look of the AI reviewer and the other review rules are trusted code t
 
 ## 4. What is completed
 
-Everything here is merged into `main`, except the merge line, which is on its own branch until the owner approves the merge.
+Everything here is merged into `main`.
 
 | Piece | What it gives | Read |
 |---|---|---|

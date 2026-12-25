@@ -45,8 +45,11 @@ export function outComment(o: { why: 'off' | 'edited' | 'fix-after' | 'pushed-af
 /** The turn's run did not get the change finished with the default branch in it. */
 export function gaveUpComment(o: { token: string; changeId: string; outcome: string; stage: string; defaultBranch: string; unverified?: boolean }): string {
   const stage = named(o.stage);
-  const why = o.unverified === true ? 'its run did not verify the code it finished with' : o.outcome !== 'success' ? `its run ${o.outcome === 'cancelled' ? 'was cancelled' : 'failed'}` : stage === 'done' ? `its run did not take ${o.defaultBranch} in` : `its run stopped at stage ${stage}`;
-  return `${marker('held', o.token)}\nZforge: zforge/${o.changeId} gave up its turn in the merge line: ${why}. The other changes go on. When it is finished again it goes back to its place by itself.`;
+  const held = `${marker('held', o.token)}\nZforge: zforge/${o.changeId} gave up its turn in the merge line:`;
+  // Another finished run would not change this one: only a new request covers the code without a verification.
+  if (o.unverified === true) return `${held} its run did not verify the code it finished with. The other changes go on. That code may never have been tested by zforge. Look at what changed since the \`/zforge merge\` comment; when the code is right, ${AGAIN}: the new comment covers the code as it is then.`;
+  const why = o.outcome !== 'success' ? `its run ${o.outcome === 'cancelled' ? 'was cancelled' : 'failed'}` : stage === 'done' ? `its run did not take ${o.defaultBranch} in` : `its run stopped at stage ${stage}`;
+  return `${held} ${why}. The other changes go on. When it is finished again it goes back to its place by itself.`;
 }
 
 export function scopeComment(o: { id: number; tip: string; changeId: string; files: string[]; marked?: string[]; defaultBranch: string }): string {

@@ -1518,10 +1518,12 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (main PRs 67, 70 and 71 merged into the merge line branch): with the prelude's sha256 masked, these renders
     // are byte for byte main's (checked for these six configs and one with the second look, ci and the network limits).
     // Re-pinned 2026-12-24 (merge line, fourth review: remote_check's RESOLVING exception in the shared prelude, evidence_times' NEEDS_VERIFY): with the prelude's sha256 masked, the six renders without the line are byte for byte cfa22c9's (checked by diff).
+    // Re-pinned 2026-12-24 (merge line, fifth review: remote_check compares the protected files with git diff): with the prelude's
+    // sha256 masked, the six renders without the line are byte for byte d4cef26's.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '2db4a67c11e3bac58e8ee1a02c6d8239fc71331cd5da1a26181b48892961a040'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'a219be3c4f2d2c34cdbba55089b5de06c192b002dadc7014028c3867d21f9891'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'efe3619160b80606dc4e1088019d5c83859befeb27585c16c55ebe7b26afd12c'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '62ee38c933380d65bd70cf52edff3df57e7d81e6feacb2516d85b43018561343'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'e93e2f3123927976e1371f3fdf82e397279d2b73f9a3eacdc27c8827b39c0223'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'a7b7b2b5c08e9238b46e6b8d70baa5d380cfa3cdfdcb61b1595486d6ac01532f'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1651,10 +1653,12 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (main PRs 67, 70 and 71 merged into the merge line branch): with the prelude's sha256 masked, these renders
     // are byte for byte main's (checked for these six configs and one with the second look, ci and the network limits).
     // Re-pinned 2026-12-24 (merge line, fourth review: remote_check's RESOLVING exception in the shared prelude, evidence_times' NEEDS_VERIFY): with the prelude's sha256 masked, the six renders without the line are byte for byte cfa22c9's (checked by diff).
+    // Re-pinned 2026-12-24 (merge line, fifth review: remote_check compares the protected files with git diff): with the prelude's
+    // sha256 masked, the six renders without the line are byte for byte d4cef26's.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'c79a2dcd990e70ae5670dab12eaffbb39d80cc167f57b416e7acdc0d080224e3'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'c79fb1251e12b372bf136be94d49b11130bce71707f0f414aa9ece23d89831b3'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '9c39738f032909b4f361ec3315c016ae155dbffe18673f3bc66b5dcf093d9378'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '20de09e3e5735031677fa49efc3c66ff1cbd9a8a4f0c23a6a9cde8ddfafbba86'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'b7af2e8479de636d3800eef1a1afd1c6a551b489ca063435efbe5048017c916b'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '4ed3f86c5bf96f5e0f64377ca428f0778ba23f32ef219037d822adce6ab1d180'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -3144,8 +3148,9 @@ describe('the merge line in the workflow', () => {
   // The pins above turn the line off; this one is the default render, line on. Moved only after reading the diff.
   it('on: the default render is pinned', () => {
     // Re-pinned 2026-12-24 (merge line, fourth review: line_verified, NEEDS_VERIFY, resolve_unchecked; render diff checked).
+    // Re-pinned 2026-12-24 (merge line, fifth review: line_verified only from this job's own tests, always written; render diff checked).
     const text = renderWorkflow(zforgeConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } }), adapter);
-    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('df915c3ffb329f090ae6dd0344801ac9657c20e4d810e7f741465fcc965894c6');
+    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('ced211e121db4327c024425db3d555463e482ff3f6582faf45c568b47800dce5');
   });
 
   it('on: every script parses, and the widest render stays under 460,000 bytes', () => {

@@ -2374,7 +2374,7 @@ remote_check() {
       # "no ancestor" (exit 1) counts: after any other failure the files are compared.
       local main_in=0
       if [ -n "\${RESOLVING:-}" ] && base_full; then fgit merge-base --is-ancestor "$BASE_SHA" refs/remotes/tip || main_in=$?; fi
-      if [ "$main_in" -ne 1 ] || [ "$(prot_sig refs/remotes/tip)" != "$(prot_sig "$PRE_REMOTE_TIP")" ]; then
+      if [ "$main_in" -ne 1 ] || ! fgit diff --quiet "$PRE_REMOTE_TIP" refs/remotes/tip -- "\${PROTECTED[@]}"; then
         fgit diff --quiet "$BASE_SHA" refs/remotes/tip -- "\${PROTECTED[@]}" || OWN_BAD=1
       fi
       # The own branch only moves forward: a rewrite could drop trusted evidence commits (spec/plan timestamps).
@@ -3211,7 +3211,7 @@ ${format ? `  # As in run_harness: a new copy after the formatter.
     echo "::warning::tests failed or produced no result; recorded in test-result.json"
   fi
   local_persist "$stage" "$RTIP" || return 1
-${format ? `  # Owner's ruling: formatting committed after the local verify reviewed the code is not covered by that review.
+${line ? '  # This job ran the trusted tests of this code itself.\n  [ "$stage" != verify ] || own_verified\n' : ''}${format ? `  # Owner's ruling: formatting committed after the local verify reviewed the code is not covered by that review.
   if [ "$stage" = verify ] && [ -n "$FMT_COMMITTED" ]; then
     comment "Zforge: zforge's format step committed formatting changes to the code the local verify run reviewed, so that review does not cover them and no verification was recorded. Run the stage locally again: node .zforge/zforge.mjs run $ID"
     return 2
@@ -4197,19 +4197,17 @@ line_wanted() {
   tcli line wanted --repo "$GITHUB_REPOSITORY" --pr "$PR" --change "$ID" --token "$TURN" --git-dir "$d" --config "$ZFORGE_CONFIG" || true
 }
 line_out() {
-  local line=""
-  # For the job line, and for the restart job to hand on: what this job verified, when that is the code of line_tip. A
-  # locally run change has no agent in CI: the record on its branch is CI's own.
-  if [[ "\${TIP_CODE:-}" =~ ^[0-9a-f]{64}$ ]] && { [ "$TIP_CODE" = "$OWN_VERIFIED" ] || { [ -n "$LOCAL_MODE" ] && [ "\${CODE_OK:-}" = yes ]; }; }; then
-    echo "line_verified=$TIP_CODE" >> "$GITHUB_OUTPUT"
-  fi
+  local line="" verified=""
+  # For the job line, and for the restart job to hand on: what this job verified, when that is the code of line_tip,
+  # empty otherwise. A record found on the branch never counts, also not of a locally run change. Written last and
+  # always, so an earlier line in the output file never stands.
+  if [[ "\${TIP_CODE:-}" =~ ^[0-9a-f]{64}$ ]] && [ "$TIP_CODE" = "$OWN_VERIFIED" ]; then verified="$TIP_CODE"; fi
   if [ -n "$TURN" ]; then line=turn
   elif [ -n "$MERGE_RUN" ]; then line=command
   elif [ "\${STAGE:-}" = done ] && [ -n "$PR" ]; then
     case "$(line_wanted)" in "" | "no none" | "no off" | "no disabled") ;; *) line=done ;; esac
   fi
-  [ -n "$line" ] || return 0
-  {
+  [ -z "$line" ] || {
     echo "line=$line"
     echo "line_stage=\${STAGE:-}"
     echo "line_tip=\${TIP_SHA:-}"
@@ -4217,6 +4215,7 @@ line_out() {
     # A run stopped at a usage limit (LIMIT_TEXT; unset when no agent ran): the line then pauses.
     [ -n "\${LIMIT_TEXT:-}" ] && echo line_limited=yes || echo line_limited=no
   } >> "$GITHUB_OUTPUT"
+  echo "line_verified=$verified" >> "$GITHUB_OUTPUT"
 }
 `;
 /** Before anything that may push: a merge command's run only reads the stage; a turn run asks whether it has the turn. */

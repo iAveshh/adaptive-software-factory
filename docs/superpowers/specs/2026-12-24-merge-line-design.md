@@ -88,8 +88,12 @@ folder aside), the merge needs the run job's own word: the job verified exactly 
 (dispatch input `verified`; never through `refs/zforge/line`). Without it the change stays `queued` and gets a turn. A
 turn whose code differs from the request (`line wanted`: `turn <id> verify`) ignores inherited records until it has
 verified. A turn that still ends `done` without it is `held`, so there is no loop. The price is one more verify run when
-a finished change comes back through another run, for example after the high-risk review. A locally run change (no agent in
-CI) is not affected: its record is written by CI's own test run.
+a finished change comes back through another run, for example after the high-risk review.
+
+A locally run change (no agent in CI) is under the same rule: the agent's job token can set the label `zforge:local` and
+forge the record. Its job verifies only when it checks a member's `zforge run` verify with the trusted tests. Its turn
+does not force a verify; changed code that this job did not verify is `held`, and the comment asks a person to look and
+comment `/zforge merge` again. The new request covers the code as it is then, whatever tested it.
 
 Approvals: spec and plan approvals stay, as for `/zforge update`. The high-risk review is bound to the code (existing rule),
 so it is asked for again. The comment before the merge names what was merged in, the files with solved conflicts and the
@@ -149,7 +153,8 @@ The loop is unchanged but for this. With `turn` set and the request counting (`z
 
 Then the ordinary stages up to `done`. The prompts of verify and AI review name the changes merged in, point to their specs under
 `zforge-evidence/`, and ask to look for clashes: same names or numbers, rules that contradict, a layout that no longer fits.
-`turn` without a CI agent, or on a `zforge:local` change: a clean, current change is merged, otherwise zforge asks for `zforge run`.
+`turn` without a CI agent, or on a `zforge:local` change: a current change is merged under part 2 (its code as at the request, or
+verified by this job); one behind the default branch makes zforge ask for `zforge run`.
 
 ### 6. Conflicts
 

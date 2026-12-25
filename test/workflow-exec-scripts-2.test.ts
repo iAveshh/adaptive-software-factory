@@ -59,7 +59,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     const s = scenario('wg-review', 'fake', 'true', { STUB_PR: '42', STAGES: 'done', ZFORGE_REQUESTERS: 'amy bo', PR_AUTHOR: 'BO', REAL_CLI: bundle });
     expect(s.run('run', {}, verified)).toBe(0);
     expect(logOf(s)).toContain('gh pr edit 42 --repo o/r --add-reviewer amy\n');
-    expect(logOf(s)).toMatch(/gh pr comment 42 --repo o\/r --body <!-- zforge:review-ready c{64} -->\nChange verified .*ready for review and merge\.\n\ncc @amy @bo/s);
+    expect(logOf(s)).toMatch(/gh pr comment 42 --repo o\/r --body <!-- zforge:review-ready c{64} -->\nChange verified .*ready for review and merge\. Comment `\/zforge merge` and zforge merges it in its turn, .*\n\ncc @amy @bo/s);
     // Already asked for this code: nothing again.
     const posted = JSON.stringify([[{ id: 1, body: `<!-- zforge:review-ready ${'c'.repeat(64)} -->`, user: { login: 'github-actions[bot]' }, created_at: '2026-01-01T00:00:00Z' }]]);
     const again = scenario('wg-review-again', 'fake', 'true', { STUB_PR: '42', STAGES: 'done', ZFORGE_REQUESTERS: 'amy', REAL_CLI: bundle, COMMENTS_JSON: posted });
