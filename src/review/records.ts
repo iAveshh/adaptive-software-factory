@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -54,6 +55,8 @@ export interface ReviewRecord {
   dismissReadTo?: number;
   /** The highest issue-comment and review-comment id already answered with a `/decide` note (set by trusted code). */
   decideReadTo?: { issue?: number; review?: number };
+  /** sha256 of the pr.md this round reviewed (set by trusted code; absent when there was none). */
+  prSha?: string | undefined;
   /** What the second look did in this round; written only when aiReview.secondLook is on. */
   secondLook?: SecondLookSummary | undefined;
 }
@@ -112,6 +115,7 @@ const recordSchema = z.object({
     criterion: z.number().int().positive(), verdict: z.enum(['met', 'not-met', 'unverified']), evidence: z.string(),
     by: z.enum(['live', 'test', 'code']).optional(), proofFailed: z.literal(true).optional(),
   })).optional(),
+  prSha: z.string().optional(),
   dismissReadTo: z.number().int().positive().optional(),
   decideReadTo: z.object({ issue: z.number().int().positive().optional(), review: z.number().int().positive().optional() }).optional(),
   secondLook: z.object({
@@ -247,6 +251,25 @@ export function closeRepliedLows(rec: ReviewRecord, replies: Replies, now?: stri
  */
 export const REVIEWER_OWED_IDS: readonly string[] = [DROPPED_ID, CRITERIA_UNVERIFIED_ID, CHANGED_FILES_ID, LOAD_UNCHECKED_ID];
 
+/** sha256 of the pull request description (pr.md) in the evidence folder `root`; undefined when there is none. */
+export function prSha(root: string): string | undefined {
+  try {
+    return createHash('sha256').update(readFileSync(join(root, 'pr.md'))).digest('hex');
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A finding about the description itself is open and pr.md is not the one the round reviewed (W29): no code changed,
+ * yet there is something new to review. A finding moved there from a file outside the change is about code: not this.
+ */
+export function descriptionRepaired(root: string, rec: ReviewRecord): boolean {
+  const now = prSha(root);
+  return rec.prSha !== undefined && now !== undefined && now !== rec.prSha
+    && blockingFindings(rec).some((f) => f.file === PR_DESCRIPTION && f.outside !== true && !TRUSTED_FINDING_IDS.includes(f.id));
+}
+
 /** The findings that block green, decisions aside, as in isGreen: a low that is open, a high or medium not fixed. */
 const blockingFindings = (rec: ReviewRecord): Finding[] =>
   [...rec.findings, ...rec.bodyOnly].filter((f) => f.severity !== 'decision' && (f.severity === 'low' ? f.status === 'open' : f.status !== 'fixed'));
@@ -308,7 +331,7 @@ export function nextRecord(prev: ReviewRecord | null, input: {
   codeSig: string; at: string; depth: Depth; level?: ReviewLevel | undefined; model?: string | undefined; validated: ReturnType<typeof validateFindings>;
   current: { changedFiles: string[]; hunks: Record<string, [number, number][]> };
   e2e: { passed: number; failed: number }; answered: ReadonlySet<string>;
-  dropped?: number | undefined; criteria?: CriterionVerdict[] | undefined; secondLook?: SecondLookSummary | undefined;
+  dropped?: number | undefined; criteria?: CriterionVerdict[] | undefined; secondLook?: SecondLookSummary | undefined; prSha?: string | undefined;
 }): ReviewRecord {
   const round = (prev?.round ?? 0) + 1;
   const rf = roundFindings(prev, input.validated, input.current);
@@ -368,5 +391,6 @@ export function nextRecord(prev: ReviewRecord | null, input: {
     ...(prev?.dismissReadTo !== undefined ? { dismissReadTo: prev.dismissReadTo } : {}),
     ...(prev?.decideReadTo !== undefined ? { decideReadTo: prev.decideReadTo } : {}),
     ...(input.secondLook !== undefined ? { secondLook: input.secondLook } : {}),
+    ...(input.prSha !== undefined ? { prSha: input.prSha } : {}),
   };
 }

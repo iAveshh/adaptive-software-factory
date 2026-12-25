@@ -25,8 +25,7 @@ import { commitFile, logObjects, proofChecker } from '../review/proof.js';
 import { criteriaCount } from '../evidence/document.js';
 import {
   answeredIds, closeRepliedLows, DECISIONS_RECORD, nextRecord, POSTED_RECORD, readDecisions, readPosted, readReplies, readReviewRecord, REPLIES_RECORD, REVIEW_RECORD,
-  roundFindings, type Decisions, type PostedIds, type Replies, type ReviewRecord,
-} from '../review/records.js';
+  roundFindings, type Decisions, type PostedIds, type Replies, type ReviewRecord, descriptionRepaired, prSha } from '../review/records.js';
 import { Blocked, COMMON_OPTS, config, folderFor, identityFrom, parse, parsePr, required, requireInitialised, tierFlag, UsageError } from './context.js';
 import { ghClient } from './stage.js';
 import type { ReviewClient } from '../github/client.js';
@@ -339,7 +338,7 @@ export async function reviewRecord(argv: string[]): Promise<number> {
     ...(levelsInUse(cfgAll.aiReview) ? { level, model: recordedModel(cfgAll, level, folder.root) } : {}),
     validated, current, e2e: { passed, failed },
     answered: answeredIds(recordedAnswers, [...round.findings, ...round.bodyOnly]),
-    dropped, criteria: checked.criteria, secondLook,
+    dropped, criteria: checked.criteria, secondLook, prSha: prSha(folder.root),
   });
   writeEvidence(folder, REVIEW_RECORD, JSON.stringify(rec, null, 2), secrets);
   const c = rec.history[rec.history.length - 1]!.counts;
@@ -580,6 +579,10 @@ export async function reviewFixNoop(argv: string[]): Promise<number> {
   const rec = latestRecord(folder);
   if (rec === null || rec.codeSig !== code) {
     process.stdout.write('no review record for this code: nothing marked\n');
+    return 0;
+  }
+  if (descriptionRepaired(folder.root, rec)) {
+    process.stdout.write('the pull request description changed: nothing marked, the reviewer looks again\n');
     return 0;
   }
   const next: ReviewRecord = { ...rec, fixNoop: { codeSig: code, at: new Date().toISOString(), ...(v['lost'] === true ? { lost: true } : {}) } };

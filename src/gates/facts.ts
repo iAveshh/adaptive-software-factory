@@ -7,7 +7,7 @@ import { verifyEvidence } from '../evidence/verify.js';
 import { readCi } from '../checks/read.js';
 import type { CiCommit } from '../checks/state.js';
 import { approverCheck, reviewApproved, type ChecksClient, type GithubClient, type LabelEvent, type Review } from '../github/client.js';
-import { answeredIds, readDecisions, readReplies, readReviewRecord, reviewerOwed, startBlocked, waitingFindings, REVIEWER_OWED_IDS, type Decisions, type Replies, type ReviewRecord } from '../review/records.js';
+import { answeredIds, descriptionRepaired, readDecisions, readReplies, readReviewRecord, reviewerOwed, startBlocked, waitingFindings, REVIEWER_OWED_IDS, type Decisions, type Replies, type ReviewRecord } from '../review/records.js';
 import { fingerprint, noProgress } from '../review/findings.js';
 import { requiredGates, type AiReviewFacts, type CiFacts, type RunFacts } from './gates.js';
 
@@ -107,9 +107,13 @@ async function latestResume(comments: { login: string; at: string }[], isPerson:
 }
 
 /** The AI reviewer's facts from its records, bound to the tip's CODE SIG (`code`; none: nothing counts as reviewed); `rec` is the latest record. */
-function aiReviewFacts(root: string, rec: ReviewRecord | null, code: string | undefined, resumeAt?: string, resumeBefore?: string): AiReviewFacts {
+export function aiReviewFacts(root: string, rec: ReviewRecord | null, code: string | undefined, resumeAt?: string, resumeBefore?: string): AiReviewFacts {
   // A corrupt replies or decisions record reads as empty: green comes only from the record, so this never makes it green.
-  return rec === null ? aiReviewFactsOf(null, {}, {}, code) : aiReviewFactsOf(rec, readReplies(root) ?? {}, readDecisions(root) ?? {}, code, resumeAt, resumeBefore);
+  if (rec === null) return aiReviewFactsOf(null, {}, {}, code);
+  const out = aiReviewFactsOf(rec, readReplies(root) ?? {}, readDecisions(root) ?? {}, code, resumeAt, resumeBefore);
+  // A repaired description is as new as a reply: the next round reviews it, on the same code (W29).
+  if (descriptionRepaired(root, rec)) out.repliesNewer = true;
+  return out;
 }
 
 /**

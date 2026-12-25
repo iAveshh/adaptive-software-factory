@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { main } from '../src/cli/main.js';
 import { noProgress, validateFindings, type Finding } from '../src/review/findings.js';
 import { nextRecord, parseReviewRecord, readDecisions, readReplies, readReviewRecord, reviewerOwed, startBlocked, type ReviewRecord } from '../src/review/records.js';
-import { aiReviewFactsOf } from '../src/gates/facts.js';
+import { aiReviewFacts, aiReviewFactsOf } from '../src/gates/facts.js';
 import { nextStage } from '../src/gates/gates.js';
 import { codeSig, type Git } from '../src/local/trusted-facts.js';
 
@@ -811,5 +811,38 @@ describe('a finding that depends on an open decision (R6)', () => {
     const r = round([d1, dep]);
     r.bodyOnly.push({ id: 'criteria-unverified', severity: 'high', file: 'PR description', title: 'x', body: 'y', status: 'open' });
     expect(stageOf(r)).toBe('await-decision');
+  });
+});
+
+describe('a finding on the pull request description is repaired in pr.md (R6, W29)', () => {
+  const pd = { id: 'p1', file: 'PR description', line: undefined, title: 'The description says the list is sorted; it is not' };
+  const writePr = (text: string): void => writeFileSync(join(ev, ID, 'pr.md'), text);
+  const readFacts = () => aiReviewFacts(join(ev, ID), rec(), rec().codeSig);
+  const review = async (entries: Record<string, unknown>[]): Promise<void> => {
+    expect(await record(entries, SIG1)).toBe(0);
+  };
+
+  it('a changed pr.md asks for another review instead of a pause, and only then', async () => {
+    writePr('# T\n\nThe list is sorted.\n');
+    await review([finding(pd)]);
+    expect(rec().prSha).toMatch(/^[0-9a-f]{64}$/);
+    expect(readFacts().repliesNewer).toBe(false);
+    writePr('# T\n\nThe list is not sorted.\n');
+    expect(readFacts().repliesNewer).toBe(true);
+    // The ai-fix run that did only this is no empty fix.
+    expect(await main(['review', 'fix-noop', ...common(), '--code', rec().codeSig])).toBe(0);
+    expect(rec().fixNoop).toBeUndefined();
+  });
+
+  it('a changed pr.md is nothing new for a finding on a file, or one moved there from outside the change', async () => {
+    for (const entry of [finding(), finding({ file: 'src/unchanged.ts' })]) {
+      writePr('# T\n\nbefore\n');
+      await review([entry]);
+      writePr('# T\n\nafter\n');
+      expect(readFacts().repliesNewer).toBe(false);
+      expect(await main(['review', 'fix-noop', ...common(), '--code', rec().codeSig])).toBe(0);
+      expect(rec().fixNoop).toBeDefined();
+      rmSync(join(ev, ID, 'ai-review.json'));
+    }
   });
 });

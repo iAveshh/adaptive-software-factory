@@ -4,6 +4,7 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 ## Unreleased
 
+- Fixed: a finding about the pull request description could be repaired by no stage. The fix run now rewrites the description, and the reviewer looks at it again on the same code.
 - Fixed in the comment of a paused review: answered questions are no longer listed as open, `/dismiss` is offered only for findings it can close, and a second pause on the same code says one sentence.
 - A finding of the AI reviewer can name the question it depends on. zforge then waits for the answer first and does not start a fix run that could change nothing.
 - Fixed: `/decide` and `/dismiss` could be recorded and nothing went on. A run that finds answers nobody reviewed goes on, also when another run recorded them, and so does a `/dismiss` that closes the last blocking finding. Where a run does not go on, zforge says to comment `/zforge`.

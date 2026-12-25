@@ -22,7 +22,7 @@ All 10 merged, 24 of 24 hidden tests pass on the main branch. 100 recorded agent
 | W8 | Each answer (`/decide`) starts its own run. Four queued runs (three answers and one update) held one deploy request back for 20 minutes. | Open |
 | W9 | Questions that a person settled at the spec come back as blocking questions at the review. A section that says "None" is counted as a question too. | Partly repaired, waits for wave 4: "None" is no longer counted. The other half is W24 |
 | W10 | A deploy approval is asked for a change that conflicts with main. | Open |
-| W11 | A wrong sentence in the pull request text is a finding that the builder may not repair, so only `/dismiss` helps. | Partly repaired, PR 71: test counts and commit ids no longer stand in the text |
+| W11 | A wrong sentence in the pull request text is a finding that the builder may not repair, so only `/dismiss` helps. | Repaired, waits for wave 4: test counts and commit ids no longer stand in the text (PR 71), and a fix run repairs the text |
 | W12 | A small finding costs a fix run, a whole second verify and a second review. | Open |
 | W13 | `aiReview.e2e.start` runs without a build, so the review says "the app did not start" when it begins in a new run. | Open. The app's start command now builds |
 | W14 | A person cannot see at a glance that zforge works: everything is signed `github-actions`. | Handled in the work on zforge's own GitHub identity |
@@ -53,7 +53,7 @@ Not hands-off: main was merged by hand into 9 changes to solve conflicts, and tw
 | W26 | The one table of error codes in `docs/api.md` is a conflict for almost every two changes with a new call. Each neighbour that lands first costs a merge by hand and a full new check and review. | Open, with W5 |
 | W27 | After main is merged into a deployed change, the new code is not deployed again. So what lands on main was never in the sandbox as such. | Open |
 | W28 | A round of the AI review ran out of steps on a change with 12 criteria, because each round checks every criterion live again. Reviews were half the cost of that change. | Open |
-| W29 | A finding on the pull request text cannot be repaired in a fix round, so a true finding is "answered" and the wrong sentence stays. Test counts given only in a comment are not seen by the next stage. | Open, with W11 |
+| W29 | A finding on the pull request text cannot be repaired in a fix round, so a true finding is "answered" and the wrong sentence stays. Test counts given only in a comment are not seen by the next stage. | Partly repaired, waits for wave 4: a finding about the description is repaired in the fix run and reviewed again |
 | W30 | On a high-risk change `/zforge` before the review rightly does nothing, but no comment says so. | Open |
 | W31 | The AI review misses faults that only show when the app is run under load. On the sign-in change a separate reviewer on Opus 5.6 found that many sign-in calls at once stall every page. On the admin page the same kind of reviewer found that several switches of one admin at once block each other: 46 of 70 requests answered 500. zforge's review, its verify stage, about 1,280 tests and two readers of the design had all passed it. | Repaired, waits for wave 4. The reviewer must say whether the change can fail under load, and has a burst command |
 | W32 | A new draft after `/zforge revise` can bring new contradictions, and nothing checks it. One new spec would have broken signing out. A person who only looks for their own points would approve it. | Open |
