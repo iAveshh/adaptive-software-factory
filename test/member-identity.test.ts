@@ -70,6 +70,8 @@ interface Options {
   /** api.github.com does not answer Node. */
   unreachable?: boolean;
   manifest?: (m: { zforgeVersion: string; cliSha256: string }) => void;
+  /** The permissions the login lists (`gh api -i user`); not set: GitHub lists none. */
+  scopes?: string;
 }
 
 function scene(o: Options = {}) {
@@ -120,6 +122,7 @@ function scene(o: Options = {}) {
       pulls.push(args);
       return reply({ number: 12, html_url: 'https://github.com/o/r/pull/12' });
     }
+    if (args[1] === '-i' && o.scopes !== undefined) return { stdout: `HTTP/2.0 200 OK\r\nX-Oauth-Scopes: ${o.scopes}\r\n\r\n{}`, stderr: '', exitCode: 0 };
     if (args[1] === `users/${slug}[bot]`) return o.botMissing === true ? reply({ message: 'Not Found', status: '404' }, 1) : reply({ id: 4242, type: 'Bot' });
     const rest = args[1]!.replace(/^repos\/o\/r\/?/, '');
     if (rest.startsWith('actions/secrets')) {
@@ -231,6 +234,7 @@ describe('zforge identity', () => {
     expect(r, r.err).toMatchObject({ code: 0, err: '' });
     const steps = s.log.filter((l) => !/^gh api repos\/o\/r($|\/(git|branches|pulls\?|actions))/.test(l));
     expect(steps).toEqual([
+      'gh api -i user',
       'GET /',
       'open the local page',
       'POST /app-manifests/thecode/conversions',
@@ -240,6 +244,8 @@ describe('zforge identity', () => {
       'GET /repos/o/r/installation',
       'GET /repos/o/r/installation',
       'gh api users/zforge-o-1[bot]',
+      // The settings command reads them again: it renders the workflow.
+      'gh api -i user',
       expect.stringMatching(/^gh api repos\/o\/r\/pulls -f title=zforge: set github\.app\.enabled and 3 more/),
     ]);
     expect(s.elapsed()).toBe(10_000);
@@ -294,6 +300,16 @@ describe('zforge identity', () => {
     expect(r.err).toContain('zforge-o');
     expect(r.err).toContain('--key-file');
     nothingMade(s);
+  });
+
+  it.each([[[]], [['--key-file']]])('a login without the workflow permission: nothing is made %s', async (how) => {
+    // The pull request carries the new workflow, which such a login cannot push: found before anything is made.
+    const s = scene({ scopes: 'repo, read:org' });
+    const r = await identity(s, how.length === 0 ? [] : ['--key-file', s.keyFile(PEM), '--client-id', CLIENT_ID]);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('workflow');
+    expect(s.log.filter((l) => !l.startsWith('gh api'))).toEqual([]);
+    expect(s.branches()).toEqual(['main']);
   });
 
   it('a project with an older zforge is updated first: nothing is made', async () => {
@@ -415,7 +431,8 @@ describe('zforge identity', () => {
     expect(r.err).toContain('only through gh');
     expect(r.err).toContain('proxy');
     expect(r.err).toContain('direct access');
-    expect(s.log.filter((l) => !l.startsWith('gh api repos/'))).toEqual(['GET /']);
+    // The login's permissions were read first: a read.
+    expect(s.log.filter((l) => !l.startsWith('gh api repos/'))).toEqual(['gh api -i user', 'GET /']);
     expect(s.branches()).toEqual(['main']);
   });
 

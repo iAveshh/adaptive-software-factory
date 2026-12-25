@@ -19,6 +19,7 @@ import { AppMade, appsPage, defaultAppName, MAX_APP_NAME, registerApp } from './
 import { Stopped } from './ask.js';
 import { ownCli, ownCliHash } from './check.js';
 import { api, findProject, ProjectError, validRepo, type Project } from './project.js';
+import { needWorkflowScope } from './propose.js';
 import { installedZforge, judge, say } from './rewrite.js';
 import { changeSettings } from './set.js';
 
@@ -130,6 +131,8 @@ async function ready(p: Project, o: Options, run: FullRunner, deps: IdentityDeps
       throw new ProjectError(`${p.repo} has the secret ${APP_KEY_SECRET} already, so an App was made for it. To go on with that App, make a private key on its settings page, then run: zforge identity --key-file <file.pem> --client-id <id>${repoOption(p, o)}. To start afresh, delete the secret (gh secret delete ${APP_KEY_SECRET} --repo ${p.repo}), and the old App. Nothing was changed`);
     }
   }
+  // The pull request renders the workflow anew. A new key of the App that is named changes no file.
+  if (o['key-file'] === undefined || cfg.github?.app?.clientId !== o['client-id']) await needWorkflowScope(run);
   await reachable(deps.fetch ?? fetch);
   return { organisation: info.owner?.type === 'Organization', app: cfg.github?.app };
 }

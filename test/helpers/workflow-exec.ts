@@ -40,6 +40,8 @@ const FAKE_CLI = `
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 const a = process.argv.slice(2);
 appendFileSync(process.env.LOG, 'cli ' + a.join(' ') + '\\n');
+// ENV_NAMES: the names (never a value) of the variables that hold the value ENV_NAMES, per command.
+if (process.env.ENV_NAMES) appendFileSync(process.env.LOG, 'holds ' + a.slice(0, 3).join(' ') + ':' + Object.keys(process.env).filter((k) => k !== 'ENV_NAMES' && process.env[k].includes(process.env.ENV_NAMES)).sort().join(',') + ':\\n');
 const flag = (n) => a[a.indexOf(n) + 1];
 // The test run (repository code, same user) opens the read-only folder of the trusted copy and replaces the extracted
 // zforge.yaml and CLI.

@@ -3047,7 +3047,7 @@ describe('stack.tools in the workflow', () => {
     for (const u of uses(on)) expect(Object.values(PINNED_ACTIONS)).toContain(u);
     const pins = Object.fromEntries(Object.values(PINNED_ACTIONS).map((r) => [r, 'd'.repeat(40)]));
     for (const u of uses(parse(renderWorkflow(withTools(), adapter, { pins })) as Obj)) expect(u).toMatch(/@d{40}$/);
-    expect(Object.values(PINNED_ACTIONS)).toEqual(['actions/checkout@v7', 'actions/setup-node@v7', 'actions/upload-artifact@v7', 'actions/setup-python@v7', 'actions/setup-java@v6', 'actions/setup-go@v7', 'actions/setup-dotnet@v6']);
+    expect(Object.values(PINNED_ACTIONS)).toEqual(['actions/checkout@v7', 'actions/setup-node@v7', 'actions/upload-artifact@v7', 'actions/create-github-app-token@v3', 'actions/setup-python@v7', 'actions/setup-java@v6', 'actions/setup-go@v7', 'actions/setup-dotnet@v6']);
   });
 
   /** Runs the stack-tools script with fake programs; returns the exit status, the output and GITHUB_ENV. */

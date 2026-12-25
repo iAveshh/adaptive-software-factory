@@ -99,10 +99,10 @@ stack:
 | `client` | A name for the project or customer, kept in zforge.yaml; no step of zforge reads it today. Example: `acme-shop`. | none (required) | no |
 | `codeHost.kind` | Where the code lives; `github` is the only value. | none (required) | no |
 | `codeHost.defaultBranch` | The branch that local runs, the pull request facts, the CI check reader and `validate-config --remote` treat as the default (the workflow takes it from GitHub itself); it must be GitHub's default branch. Example: `main`. | none (required) | no |
-| `github.app.enabled` | Whether zforge posts under the name and logo of your GitHub App, which `zforge identity` sets up and which needs `network.mode` `report` or `enforce`. | not set (true) | no |
-| `github.app.slug` | The short name of your App, which then posts as `<slug>[bot]`. Example: `zforge-acme`. | not set | no |
-| `github.app.clientId` | The client id of your App, which goes with its private key. Example: `Iv23liAbCdEf`. | not set | no |
-| `github.app.botId` | The numeric id of the App's bot user, by which zforge knows its own comments, also after a rename. Example: `123456789`. | not set | no |
+| `github.app.enabled` | Whether zforge posts under the name and logo of your GitHub App, which `zforge identity` sets up and which needs `network.mode` `report` or `enforce`. | not set (true) | yes |
+| `github.app.slug` | The short name of your App, which then posts as `<slug>[bot]`. Example: `zforge-acme`. | not set | yes |
+| `github.app.clientId` | The client id of your App, which goes with its private key. Example: `Iv23liAbCdEf`. | not set | yes |
+| `github.app.botId` | The numeric id of the App's bot user, by which zforge knows its own comments, also after a rename. Example: `123456789`. | not set | yes |
 
 ## Agent and sign-in
 

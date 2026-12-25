@@ -15,6 +15,7 @@
   { "name": "actions/checkout", "version": "v7", "license": "MIT", "reviewedAt": "2026-12-11", "source": "https://github.com/actions/checkout" },
   { "name": "actions/setup-node", "version": "v7", "license": "MIT", "reviewedAt": "2026-12-11", "source": "https://github.com/actions/setup-node" },
   { "name": "actions/upload-artifact", "version": "v7", "license": "MIT", "reviewedAt": "2026-12-11", "source": "https://github.com/actions/upload-artifact" },
+  { "name": "actions/create-github-app-token", "version": "v3", "license": "MIT", "reviewedAt": "2026-12-25", "source": "https://github.com/actions/create-github-app-token" },
   { "name": "actions/setup-python", "version": "v7", "license": "MIT", "reviewedAt": "2026-12-21", "source": "https://github.com/actions/setup-python" },
   { "name": "actions/setup-java", "version": "v6", "license": "MIT", "reviewedAt": "2026-12-21", "source": "https://github.com/actions/setup-java" },
   { "name": "actions/setup-go", "version": "v7", "license": "MIT", "reviewedAt": "2026-12-21", "source": "https://github.com/actions/setup-go" },
