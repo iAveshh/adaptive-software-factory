@@ -113,7 +113,7 @@ export function dismissReply(o: DismissOutcome, rec: ReviewRecord): string | nul
     const all = [...rec.findings, ...rec.bodyOnly];
     const sev = all.find((f) => f.id === o.id)?.severity ?? 'high';
     const n = counts(all);
-    return `${marker}\nZforge: finding \`${o.id}\` (${sev}) is dismissed by @${o.login} (comment ${o.comment}) and counts as closed. Still open: ${n.high} high, ${n.medium} medium, ${n.low} low. Comment \`/zforge\` if the change should go on now.`;
+    return `${marker}\nFinding \`${o.id}\` (${sev}) is dismissed by @${o.login} (comment ${o.comment}) and counts as closed.\n\nStill open: ${n.high} high, ${n.medium} medium, ${n.low} low. Comment \`/zforge\` if the change should go on now.`;
   }
   const id = o.id ?? '';
   const why: Record<DismissRefusal, string> = {
@@ -127,5 +127,5 @@ export function dismissReply(o: DismissOutcome, rec: ReviewRecord): string | nul
     decision: `\`${id}\` is a decision; answer it as its comment says.`,
     trusted: `\`${id}\` is a check zforge makes itself; a person with write access can add the label \`zforge:ai-review-override\` to accept the review as it is.`,
   };
-  return `${marker}\nZforge: the \`/dismiss\` of @${o.login} (comment ${o.comment}) was not applied: ${why[o.result]}\n\n${DISMISS_HELP}`;
+  return `${marker}\n**Not dismissed.** The \`/dismiss\` of @${o.login} (comment ${o.comment}) was not applied: ${why[o.result]}\n\n${DISMISS_HELP}`;
 }
