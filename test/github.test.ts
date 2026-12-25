@@ -583,3 +583,16 @@ describe('GhCliClient: checks', () => {
     expect(await new GhCliClient(routed({ '/rules/': '[[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"a"}]}}]]', '/branches/main': 1 }).run, 'o/r').requiredChecks('main')).toBeNull();
   });
 });
+
+describe('closeIssue', () => {
+  it('closes the issue as completed', async () => {
+    const seen: { args: string[]; input: unknown }[] = [];
+    const gh = new GhCliClient(async (_c, args) => {
+      seen.push({ args, input: JSON.parse(readFileSync(args[args.indexOf('--input') + 1]!, 'utf8')) });
+      return { stdout: '{}', exitCode: 0 };
+    }, 'o/r');
+    await gh.closeIssue(7);
+    expect(seen[0]!.args.slice(0, 4)).toEqual(['api', '-X', 'PATCH', 'repos/o/r/issues/7']);
+    expect(seen[0]!.input).toEqual({ state: 'closed', state_reason: 'completed' });
+  });
+});

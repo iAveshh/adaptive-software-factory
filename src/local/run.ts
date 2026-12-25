@@ -355,6 +355,17 @@ async function localUpdate(o: {
       o.err(`warning: the comment could not be posted on #${o.pr}: ${firstLine(e)}`);
     }
   };
+  // W39, as CI: the answer to a command rests on the default branch as it is now, or the command is not used up.
+  if (o.command !== null) {
+    let now: string;
+    try {
+      await o.wt(['fetch', '--quiet', '--no-tags', 'origin', `+refs/heads/${o.defaultBranch}:refs/remotes/origin/${o.defaultBranch}`]);
+      now = (await o.wt(['rev-parse', '--verify', '-q', `refs/remotes/origin/${o.defaultBranch}^{commit}`])).trim();
+    } catch (e) {
+      throw new Stop(`${o.defaultBranch} could not be read from origin (${firstLine(e)}); /zforge update is not used up. Run again.`);
+    }
+    if (now !== o.baseSha) throw new Stop(`${o.defaultBranch} moved since this run started; /zforge update is not used up. Run zforge run again.`);
+  }
   let f;
   try {
     f = await measure(o.rg, o.start, o.baseSha, PROTECTED_PATHS);

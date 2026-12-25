@@ -73,8 +73,8 @@ describe('triggers', () => {
     expect(wf['on']['issues']).toEqual({ types: ['labeled'] });
     expect(wf['on']['pull_request']).toEqual({ types: ['labeled', 'synchronize', 'closed'] });
     expect(wf['on']['issue_comment']).toEqual({ types: ['created'] });
-    expect(wf['on']['schedule']).toHaveLength(1);
-    expect(wf['on']['schedule'][0].cron).toMatch(/^\S+ \S+ \S+ \S+ \S+$/);
+    // With the merge line: every day once, Monday's apart from the other days' (only that one runs the weekly jobs).
+    expect(wf['on']['schedule']).toEqual([{ cron: '17 5 * * 1' }, { cron: '17 5 * * 0,2-6' }]);
   });
   it('never uses pull_request_target or workflow_run anywhere', () => {
     const text = renderWorkflow(config, adapter);
@@ -93,7 +93,7 @@ describe('triggers', () => {
     expect(cond).toContain("startsWith(github.event.label.name, 'zforge:')");
   });
   it('schedule runs only the health job', () => {
-    expect(wf['jobs']['health']['if']).toBe("github.event_name == 'schedule'");
+    expect(wf['jobs']['health']['if']).toBe("github.event_name == 'schedule' && github.event.schedule == '17 5 * * 1'");
     expect(wf['jobs']['gate']['if']).not.toMatch(/schedule/);
     const body = wf['jobs']['health'].steps.map((s: Obj) => s['run'] ?? '').join('\n');
     expect(body).toContain('git show "origin/$DEFAULT_BRANCH:.zforge/zforge.mjs" > "$RUNNER_TEMP/zforge-trusted.mjs"');
@@ -182,7 +182,7 @@ describe('secrets', () => {
         where.push(`${job}:${s['id'] ?? s['name']}`);
       }
     // predeploy and deploy are the trusted deploy-job steps (A5): they read PR labels/events and persist deploy.json.
-    expect(where.sort()).toEqual(['deploy-check:check', 'deploy-check:config', 'deploy:config', 'deploy:deploy', 'deploy:early', 'deploy:harness', 'deploy:predeploy', 'deploy:resolve', 'deploy:restore', 'deploy:ticket', 'gate:gate', 'line:config', 'line:line', 'run:config', 'run:early', 'run:harness', 'run:resolve', 'run:stale', 'run:ticket']);
+    expect(where.sort()).toEqual(['deploy-check:check', 'deploy-check:config', 'deploy:config', 'deploy:deploy', 'deploy:early', 'deploy:harness', 'deploy:predeploy', 'deploy:resolve', 'deploy:restore', 'deploy:ticket', 'gate:gate', 'line:config', 'line:line', 'line:line-failed', 'run:config', 'run:early', 'run:harness', 'run:resolve', 'run:stale', 'run:ticket']);
   });
   it('renders no secret values', () => {
     expect(renderWorkflow(config, adapter)).not.toMatch(/sk-ant|ghp_/);
@@ -1455,6 +1455,7 @@ describe('AI review in the workflow', () => {
   const sha = (s: string): string => execFileSync('sha256sum', { input: s, encoding: 'utf8' }).split(' ')[0]!;
 
   it('on, default: the render is the one before round 2, byte for byte', () => {
+    // Re-pinned 2026-12-25 (W39: branch_update reads the default branch again for /zforge update; only that block differs, render diff checked).
     // Re-pinned for stack environments (2026-12-21): the config step publishes ZFORGE_STACK_HOME and ZFORGE_STACK_PATH, and the builder agent's line runs with them; nothing else moved (render diff checked).
     // Re-pinned after that change's review: the agent program is found on the trusted PATH (agent_program) and BUNDLE_PATH is gone.
     // Taken after the /dismiss change and before AI reviewer round 2 (lows, reviewer model per level, second look).
@@ -1521,14 +1522,15 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (merge line, fifth review: remote_check compares the protected files with git diff): with the prelude's
     // sha256 masked, the six renders without the line are byte for byte d4cef26's.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '568658e77ec049a687ce32dfc68ac9642e845841ea5b0170c7fde16df975685c'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'f7420aa2cff6240b6be4b1ca10759c15aa6841b8e3e33fa55b0f4f397c57c23f'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'b6441c76519ccf6b8571f6918f1c8324f6ed2ead49cd3a29bc0d96b3b5c3b2f2'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '27872e251bc0bf7436e446f95632756ab8cd502d81899c884caadda1c8069bc8'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '748fef3686caa1c0430d75706fb3f65332c8483711aa89c16d4e802f460d1e78'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'f905349c1197ea78066fad48817b977d11d51af88fae7f48a766e1fefa48e0c7'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
 
   it('off: equals the workflow rendered before the AI reviewer, byte for byte', () => {
+    // Re-pinned 2026-12-25 (W39: branch_update reads the default branch again for /zforge update; only that block differs, render diff checked).
     // Re-pinned 2026-12-21: the Claude Code pin moved to 2.1.354 (the claude-code values only).
     // The sha256 of the current off render, for each kind of sign-in. It differs from the render before the AI reviewer
     // (63077a8) only in the RECORD_NAMES list (the reviewer's agent-written records, review-e2e.json among them, and the
@@ -1656,9 +1658,9 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (merge line, fifth review: remote_check compares the protected files with git diff): with the prelude's
     // sha256 masked, the six renders without the line are byte for byte d4cef26's.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '63a14b4ae25d11d2441901c94c571933fac834634f63ca127d90c2beefc364b0'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '0ceafdd0f399e802bc2865b5de0082f36e33a2d8e921e05a76564d18e7fa7607'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '7986303976e5bcd6b84dbccbb85fd3d52808ec0fded485ec1af97221be9e719f'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '267cd75d17eaebfa15f60d0a087f67c8c61b67e0763d40918daf9a8e4b76fde0'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '7aa10b94f73cfea01aad955799d02ab16172cb5f2e9e0b78400c8bc608e2be02'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'da5f69c5307137e5bbb61f3c0cfced757cbcb1b5e40e8e346b1937699c34a495'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2171,10 +2173,10 @@ describe('off render pin (Batch B, network limits)', () => {
   // `review waiting` takes --local); render diff checked.
   // Re-pinned 2026-12-24 (failure comment, third round): three lines of the failure comment in each copy; render diff checked.
   const PINNED: Record<string, string> = {
-    'anthropic-key': 'e2c81378425560b3b1509c83fb61fb8b9ef3b8417659571fb747c4f1fea7c997',
-    'claude-licence': '7f8b5d06c739f89be511c45cbb40c007567234d17f9c48788ae6c15b8ed49476',
-    'openrouter-key': 'b5052706bce5dad478811a0988c84fe273d74e3e8b376529e4cd9e9fdc117295',
-    'copilot-licence': '9ae85779dc5d1a24af15a4691b57aadd69d986371208ba84b0e66dd5acd6012f',
+    'anthropic-key': 'ed01c22132e816077d446d7ff27175e004f8b225e883c69136ae32c7672fbe29',
+    'claude-licence': '32405b1eb0a01e3882d58c89b962f81292a075680c4a1bff4e113977409ef6b3',
+    'openrouter-key': 'f3a3417a41fb9174ec3c5b9716b213e17583a3a0bc91b7b2c0af1481c937132a',
+    'copilot-licence': 'c59b998664fcdbc7d99a6888266e33538da5ebc127db2e2ca5dc47f1022cff56',
   };
   // Re-pinned 2026-12-24 (the builder's runs get 120 steps), here and above: only `--max-turns 60` became 120 on the builder's
   // command line in the claude-code renders (render diff against the commit before checked). copilot-licence did not move.
@@ -2216,6 +2218,7 @@ describe('off render pin (Batch B, network limits)', () => {
   // failed verify run records nothing, and a refused agent commit line includes Zforge-Usage-Limit (render diff against the commit
   // before checked: only those lines, and the prelude's ci_rounds).
     // Re-pinned 2026-12-24 (GitHub identity B2): the zforge line at the end of each shell comment, and say_take and say_post.
+// Re-pinned 2026-12-25 (W39: branch_update reads the default branch again for /zforge update; only that block differs, render diff checked).
 it('off render, prelude hash aside, is the render before Batch B', () => {
     for (const [name, c, h] of kinds) expect(pinOf(c, h), name).toBe(PINNED[name]);
   });
@@ -3109,6 +3112,14 @@ describe('the merge line in the workflow', () => {
     for (const w of ['TURN_NOTE', 'merged-note', 'resolve_turn', 'resolve_left', 'resolve-check']) expect(without, w).not.toContain(w);
   });
 
+  it('daily with the merge line (a lost turn), weekly without it; the health job stays weekly', () => {
+    const without = render(mk(off));
+    expect(without['on']['schedule']).toEqual([{ cron: '17 5 * * 1' }]);
+    expect(without['jobs']['health']['if']).toBe("github.event_name == 'schedule'");
+    expect(on['on']['schedule'].map((c: Obj) => c['cron'])).toEqual(['17 5 * * 1', '17 5 * * 0,2-6']);
+    expect(on['jobs']['health']['if']).toContain("github.event.schedule == '17 5 * * 1'");
+  });
+
   it('on: the closed trigger, the turn input, and the outputs the job line reads', () => {
     expect(on['on']['pull_request']['types']).toEqual(['labeled', 'synchronize', 'closed']);
     expect(on['on']['workflow_dispatch']['inputs']['turn']).toMatchObject({ required: false, type: 'string' });
@@ -3135,7 +3146,7 @@ describe('the merge line in the workflow', () => {
       expect(writers).toEqual(o === on ? ['line'] : ['line', 'restart']);
       const job = o['jobs']['line'];
       expect((job['steps'] as Obj[])[0]!['with']['ref']).toBe('${{ github.event.repository.default_branch }}');
-      expect((job['steps'] as Obj[]).filter((s) => s['run'] !== undefined).map((s) => s['id'])).toEqual(['config', 'line']);
+      expect((job['steps'] as Obj[]).filter((s) => s['run'] !== undefined).map((s) => s['id'])).toEqual(['config', 'line', 'line-failed']);
       expect(JSON.stringify(job)).not.toContain('secrets.');
     }
     expect(stepOf(onAi, 'line', 'line')['env']['RESTARTED']).toBe('${{ needs.restart.outputs.restarted }}');
@@ -3145,12 +3156,49 @@ describe('the merge line in the workflow', () => {
     expect(stepOf(onAi, 'run', 'harness')['run']).toContain('[ -z "${ZFORGE_TURN:-}" ]; then');
   });
 
+  it('on: a job line that ends badly tells the person on the pull request, once per run; a step that succeeded says nothing', () => {
+    const step = stepOf(on, 'line', 'line-failed');
+    expect(step['if']).toBe("(failure() || cancelled()) && steps.line.outcome != 'success'");
+    // GH_REPO: it must also speak when the checkout is what failed.
+    expect(step['env']).toMatchObject({ GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}', CHANGE: '${{ needs.gate.outputs.change || github.event.inputs.change }}' });
+    const dir = mkdtempSync(join(tmpdir(), 'line-failed-'));
+    const log = join(dir, 'log');
+    writeFileSync(join(dir, 'gh'), `#!/bin/bash
+printf '%s\\n' "$*" >> "${log}"
+case "$1 $2" in
+  "pr list") echo "\${OPEN_PR-7}" ;;
+  "api repos/o/r/issues/7/comments") printf '%s\\n' "\${SEEN:-}" ;;
+esac
+`);
+    chmodSync(join(dir, 'gh'), 0o755);
+    const run = (env: Record<string, string>): string => {
+      writeFileSync(log, '');
+      const r = spawnSync('bash', ['--noprofile', '--norc', '-c', step['run'] as string], { encoding: 'utf8', env: { PATH: `${dir}:${process.env['PATH']}`, GITHUB_REPOSITORY: 'o/r', GITHUB_RUN_ID: '99', CHANGE: 'issue-1', ...env } });
+      expect(r.status, r.stderr).toBe(0);
+      return readFileSync(log, 'utf8');
+    };
+    const said = run({});
+    expect(said).toContain('--head zforge/issue-1');
+    expect(said).toContain('pr comment 7 --repo o/r --body <!-- zforge:line-failed 99 -->');
+    expect(said).toContain('merging could not be finished');
+    expect(said).toContain('Nothing is known to be lost');
+    expect(said).toContain('`/zforge merge` again');
+    expect(run({ SEEN: '<!-- zforge:line-failed 99 -->' })).not.toContain('pr comment');
+    // A sweep has no change; a closed pull request is not open.
+    expect(run({ CHANGE: '' })).toBe('');
+    expect(run({ CHANGE: '../x' })).toBe('');
+    expect(run({ OPEN_PR: '' })).not.toContain('pr comment');
+  });
+
   // The pins above turn the line off; this one is the default render, line on. Moved only after reading the diff.
   it('on: the default render is pinned', () => {
+    // Re-pinned 2026-12-25 (W39: branch_update reads the default branch again for /zforge update; only that block differs, render diff checked).
     // Re-pinned 2026-12-24 (merge line, fourth review: line_verified, NEEDS_VERIFY, resolve_unchecked; render diff checked).
     // Re-pinned 2026-12-24 (merge line, fifth review: line_verified only from this job's own tests, always written; render diff checked).
+    // Re-pinned 2026-12-25 (the job line says on the pull request when it ends badly: one new step; render diff checked).
+    // Re-pinned 2026-12-25 (the line runs daily: a second cron, and the health job takes only Monday's; render diff checked).
     const text = renderWorkflow(zforgeConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } }), adapter);
-    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('959eb663816c7e898d4d69ca33838480a58d6e7c8edff15b24de923c75cd7303');
+    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('789c66bd3e82eaef4d25221f98c04132cc1aa6cba81a3f37d9d44ad8e86b0c6f');
   });
 
   it('on: every script parses, and the widest render stays under 460,000 bytes', () => {

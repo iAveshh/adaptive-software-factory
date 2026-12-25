@@ -328,6 +328,7 @@ const MAX_PR_FILES = 3000;
  *   permission:   gh api repos/<repo>/collaborators/<login>/permission
  *   reviews:      gh api repos/<repo>/pulls/<n>/reviews --paginate --slurp   (REST: commit_id per review)
  *   comment:      gh pr comment <n> --repo <repo> --body <body>
+ *   closeIssue:   gh api -X PATCH repos/<repo>/issues/<n> --input <private temp file>
  *   postComment:  gh api -X POST repos/<repo>/issues/<n>/comments --input <private temp file>
  *   issueComments, revocations, zforgeComments: gh api repos/<repo>/issues/<n>/comments --paginate --slurp
  *   issueComment: gh api repos/<repo>/issues/comments/<id>
@@ -860,6 +861,11 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
     };
   }
 
+  /** Closes an issue as completed. */
+  async closeIssue(n: number): Promise<void> {
+    await this.ghPost(`repos/${this.repo}/issues/${n}`, { state: 'closed', state_reason: 'completed' }, 'PATCH');
+  }
+
   /** The branch exists on this repository (REST 404: it does not). Other failures throw.
    * gh api writes the error body to stdout (stderr is dropped by the runner), so 404 is read from its JSON status. */
   async branchExists(branch: string): Promise<boolean> {
@@ -1332,6 +1338,20 @@ export function approverCheck(permission: (login: string) => Promise<string | nu
     if (!cache.has(key)) cache.set(key, permission(login).catch(() => null).then((role) => role !== null && APPROVER_ROLES.has(role)));
     return cache.get(key)!;
   };
+}
+
+/**
+ * Each login's latest decisive review (APPROVED, CHANGES_REQUESTED or DISMISSED; a COMMENTED or PENDING review changes
+ * nothing), by lowercase login. `reviews`: in any order when each has its time, else oldest first.
+ */
+export function latestDecisive<T extends { login: string; state?: string }>(reviews: readonly T[], time: (r: T) => string | undefined): Map<string, T> {
+  const at = (r: T): number => Date.parse(time(r) ?? '') || 0;
+  const last = new Map<string, T>();
+  for (const r of [...reviews].sort((a, b) => at(a) - at(b))) {
+    const st = (r.state ?? '').toUpperCase();
+    if (st === 'APPROVED' || st === 'CHANGES_REQUESTED' || st === 'DISMISSED') last.set(r.login.toLowerCase(), r);
+  }
+  return last;
 }
 
 /**
