@@ -195,9 +195,9 @@ export async function ticketSnap(git: Git, tip: string, base: string): Promise<s
 }
 
 /** meta.json's tier, or low when it is missing or unreadable (as meta_tier: only ever a floor). */
-function metaTier(folder: EvidenceFolder): Tier {
+export function metaTier(read: () => string): Tier {
   try {
-    const t = (JSON.parse(readFileSync(join(folder.root, 'meta.json'), 'utf8')) as { tier?: unknown } | null)?.tier;
+    const t = (JSON.parse(read()) as { tier?: unknown } | null)?.tier;
     if (t === 'low' || t === 'medium' || t === 'high') return t;
   } catch {
     /* low */
@@ -211,7 +211,11 @@ function metaTier(folder: EvidenceFolder): Tier {
  * (the workflow has no paths then; the diff only ever raises the tier over the no-paths result). Does not rewrite
  * meta.json.
  */
-async function effectiveTier(o: { git: Git; gh: GithubClient; tip: string; base: string; changeId: string; pr: number | null; config: ZforgeConfig; folder: EvidenceFolder }): Promise<Tier> {
+export async function effectiveTier(o: {
+  git: Git; gh: Pick<GithubClient, 'changedPaths' | 'labels' | 'labelEvents' | 'issueLabels'>; tip: string; base: string; changeId: string; pr: number | null; config: ZforgeConfig;
+  /** meta.json's tier: only ever a floor. */
+  meta: Tier;
+}): Promise<Tier> {
   let changedPaths: string[] = [];
   let labels: string[] = [];
   if (o.pr !== null) {
@@ -227,11 +231,11 @@ async function effectiveTier(o: { git: Git; gh: GithubClient; tip: string; base:
     const diff = (await o.git(['diff', '--name-only', '-z', `${o.base}...${o.tip}`])).split('\0').filter(Boolean);
     tier = raiseOnly(tier, classifyRisk(o.config, { changedPaths: diff, labels }));
   }
-  return raiseOnly(tier, metaTier(o.folder));
+  return raiseOnly(tier, o.meta);
 }
 
 /** As review_commits: the PR review commits that are readable here and whose CODE SIG equals the tip's. */
-async function reviewCommits(git: Git, reviews: Review[], tipSig: string | null, changeId: string): Promise<Set<string>> {
+export async function reviewCommits(git: Git, reviews: Review[], tipSig: string | null, changeId: string): Promise<Set<string>> {
   const out = new Set<string>();
   if (tipSig === null) return out;
   const ids = new Set(reviews.map((r) => r.commitId).filter((c): c is string => typeof c === 'string' && /^[0-9a-f]{40}$/.test(c)));
@@ -288,7 +292,7 @@ export async function localStage(o: {
   const folder: EvidenceFolder = { root: join(o.evidenceDir, o.changeId), changeId: o.changeId };
   await atTip(o.git, o.tip, o.changeId);
   await specPlanOk(o.git, o.tip, o.changeId);
-  const tier = await effectiveTier({ ...o, folder });
+  const tier = await effectiveTier({ ...o, meta: metaTier(() => readFileSync(join(folder.root, 'meta.json'), 'utf8')) });
   const code = await verifiedAt(o.git, o.tip, o.changeId, o.base);
   // As the workflow's facts --code: an AI review record counts only for the tip's code (null: never reviewed).
   const tipSig = await codeSig(o.git, o.tip, o.changeId).catch((e: unknown) => {
