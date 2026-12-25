@@ -184,10 +184,10 @@ describe('client CI in the loop', { timeout: 600_000 }, () => {
     setChecks(p, { tip: [run('build', 'failure')] });
     const j = toCi(p, { AGENT_ERROR_AT: 'ai-fix', ERROR_FIXTURE: resolve('test/fixtures/claude-run-max-turns.json') });
     expect(j.rc, j.out).not.toBe(0);
-    const failed = [...(p.gh()['comments'] as string[]), ...((p.gh()['issueComments'] ?? []) as string[])].filter((x) => x.includes('Zforge run failed'));
+    const failed = [...(p.gh()['comments'] as string[]), ...((p.gh()['issueComments'] ?? []) as string[])].filter((x) => x.includes('zforge stopped: the run failed while'));
     expect(failed).toHaveLength(1);
     // The client's checks are red: no word that the change is fine.
-    expect(failed[0]).toContain('the agent reached its limit of steps before it finished. Comment `/zforge fix <what to do>` to try the stage again. See ');
+    expect(failed[0]).toContain('the agent reached its limit of steps before it finished.**\n\n> [!WARNING]\n> **What to do:** comment `/zforge fix <what to do>` to try this step again. ');
     expect(failed[0]).not.toContain('nothing is wrong');
     const again = p.job('run', COMMENT, {}, FAST);
     expect(again.out).toContain('stage await-ci');

@@ -216,7 +216,7 @@ on_exit() {
       echo "::error::the run failed before its evidence was persisted; the branch was rewound"
     else
       echo "::error::REWIND FAILED"
-      ( revoke_approvals; revoke_comment "the run failed before its records were saved, and putting the branch back FAILED" ) > /dev/null 2>&1 || true
+      ( revoke_approvals; revoke_comment "the run failed before its records were saved, and putting the branch back FAILED" "" "Nothing was forced." ) > /dev/null 2>&1 || true
     fi
   fi
   if [ "$rc" -ne 0 ] && [ -z "$COMMENTED" ]; then
@@ -669,7 +669,7 @@ if [[ "$ZFORGE_CHANGE_ID" =~ ^${jiraKey}-[1-9][0-9]{0,9}$ ]] && { grep -qx ZFORG
     LAST="$(gh api "repos/$GITHUB_REPOSITORY/issues/$ZFORGE_PR/comments?per_page=100" --jq '[.[] | select(.user.login == "github-actions[bot]" or .user.id == '"$APP"')] | last | .body // ""' 2> /dev/null)" || LAST=""
     case "$LAST" in
       *"<!-- zforge:jira-stop $R -->"*) ;;
-      *) printf '%s\\n' "<!-- zforge:jira-stop $R -->" '${SIGNATURE}' '' ${stopWord({ why: 'the Jira ticket $ZFORGE_CHANGE_ID does not let the run go on', todo: 'put right what is said below, then comment `/zforge` to try again.', more: `Why: $WHY. Nothing is checked against the ticket, and the agent was not run. [Run log](${RUN_URL})` })} > "$T/c"
+      *) printf '%s\\n' "<!-- zforge:jira-stop $R -->" '${SIGNATURE}' '' ${stopWord({ why: 'the Jira ticket $ZFORGE_CHANGE_ID does not let the run go on', todo: 'fix the reason given below, then comment `/zforge` to try again.', more: `Why: $WHY. Nothing is checked against the ticket, and the agent was not run. [Run log](${RUN_URL})` })} > "$T/c"
          gh pr comment "$ZFORGE_PR" --repo "$GITHUB_REPOSITORY" --body-file "$T/c" > /dev/null || echo "::warning::could not post the comment" ;;
     esac
   fi
@@ -1212,7 +1212,7 @@ review_open() {
   # The reviewer (and the app) see exactly the PUSHED code: an earlier run's uncommitted or unpushed edits are
   # discarded first (fail closed), and the record is bound to the CODE SIG of that tip.
   if ! sync_to_pushed; then
-    ${stopCall('zforge could not get the code of `zforge/$ID` ready for the AI review', TRY, 'The work folder could not be brought to the code pushed to `zforge/$ID`. The reviewer was not run.')}
+    ${stopCall('it could not get the code of `zforge/$ID` ready for the AI review', TRY, 'The work folder could not be brought to the code pushed to `zforge/$ID`. The reviewer was not run.')}
     return 1
   fi
   if [ -n "$DISCARDED" ]; then echo "::warning::before the AI review these files not pushed to zforge/$ID were discarded: $DISCARDED"; fi
@@ -2315,13 +2315,13 @@ own_sha() {
 guard_before() {
   local rc=0
   scrub_git || rc=$?
-  if [ "$rc" -eq 2 ]; then ${stopCall("zforge could not clean the repository's `.git` folder", TRY, 'The agent was not run.')}; return 1; fi
+  if [ "$rc" -eq 2 ]; then ${stopCall("it could not clean the repository's `.git` folder", TRY, 'The agent was not run.')}; return 1; fi
   rm_locks
   # Code of the change may have run since the step began (trusted tests): the agent's git must not read what it left in
   # .git/config (core.fsmonitor and the like run programs). guard_after compares with the same snapshot.
   if [ -L "$GITDIR/config" ] || [ "$(cat "$GITDIR/config" 2> /dev/null; echo x)" != "$SNAP_CFG" ]; then
     echo "::warning::.git/config differs from what it was when this step began; it was put back"
-    if ! config_restore; then ${stopCall('zforge could not put `.git/config` back', TRY, 'The agent was not run.')}; return 1; fi
+    if ! config_restore; then ${stopCall('it could not put `.git/config` back', TRY, 'The agent was not run.')}; return 1; fi
   fi
   if ! no_replace_refs; then
     tgit for-each-ref --format='%(refname)' refs/replace | while read -r r; do tgit update-ref -d "$r"; done
@@ -2341,7 +2341,7 @@ guard_before() {
   if ! chmod_protected a-w; then
     chmod_protected u+w || true
     LOCKED=""
-    ${stopCall('zforge could not make the protected files read-only', TRY, 'The agent was not run.')}
+    ${stopCall('it could not make the protected files read-only', TRY, 'The agent was not run.')}
     return 1
   fi
 }
@@ -2534,7 +2534,7 @@ guard_after() {
   if [ "$REMOTE_UNREADABLE" -ne 0 ]; then
     soft=1
     echo "::error::could not read the remote refs after the run"
-    ${stopCall('zforge could not read the branches on GitHub after the agent ran', TRY, 'zforge stops here rather than go on without that check.')}
+    ${stopCall('it could not read the branches on GitHub after the agent ran', TRY, 'zforge stops here rather than go on without that check.')}
   fi
   if [ -n "$REF_REPORT" ]; then
     soft=1
@@ -2672,13 +2672,13 @@ work_open() {
   # Item 5: a part of a feature gets the feature's context (the ticket step wrote it, under its UNTRUSTED header).
   if ! { work_close && mkdir zforge-work && printf '*\\n' > zforge-work/.gitignore && cp -- "$ZFORGE_TICKET" zforge-work/ticket.md \\
     && { [ ! -f "$RUNNER_TEMP/feature.md" ] || cp -- "$RUNNER_TEMP/feature.md" zforge-work/feature.md; }; }; then
-    ${stopCall('zforge could not prepare its work folder `zforge-work/`', TRY, 'The agent was not run.')}
+    ${stopCall('it could not prepare its work folder `zforge-work/`', TRY, 'The agent was not run.')}
     return 1
   fi
   # What this change touches, for the checkpoint reviewer: without it, files already on $DEFAULT_BRANCH were taken
   # for part of the change. Three dots: what the default branch gained since the branch was cut is not listed.
   if ! tgit diff --name-only --no-renames "$BASE_SHA...HEAD" -- . ':(exclude)zforge-evidence' > zforge-work/changed-files.txt; then
-    ${stopCall('zforge could not list the files this change touches', TRY, 'The agent was not run.')}
+    ${stopCall('it could not list the files this change touches', TRY, 'The agent was not run.')}
     return 1
   fi
 }
@@ -2939,7 +2939,7 @@ ${line ? `  # A failed turn that left the branch as it was keeps the record of i
     elif [ -n "\${PERSIST_HANDLED:-}" ]; then
       rewind_unpersisted "a commit pushed during the run carries a line that only zforge's own commits may carry (Zforge-Command-Handled, Zforge-Ticket-Sig or Zforge-Usage-Limit)"
     else
-      rewind_unpersisted "zforge could not save its records of step $stage"
+      rewind_unpersisted "the records of step $stage could not be saved"
     fi
     return 1
   fi
@@ -3234,7 +3234,7 @@ ${ai === null ? '' : `  # A local AI review counts only for the code it reviewed
   SYNC_FAILED=""
 ${format ? `  FMT_COMMITTED=""
 ` : ''}  if ! sync_to_pushed; then
-    ${stopCall('zforge could not get the code of `zforge/$ID` ready for the tests', TRY, 'The work folder could not be brought to the code pushed to `zforge/$ID`, so the local `$stage` run was not tested.')}
+    ${stopCall('it could not get the code of `zforge/$ID` ready for the tests', TRY, 'The work folder could not be brought to the code pushed to `zforge/$ID`, so the local `$stage` run was not tested.')}
     return 1
   fi
   if [ -n "$DISCARDED" ]; then
@@ -3877,7 +3877,7 @@ if [ -n "$LOCAL_MODE" ] && [ -z "$PR" ]; then PR="$(${prOfHead('"zforge/$ID"')})
 if [ -n "$LOCAL_MODE" ] && ! local_records; then
   echo "::error::the spec, plan or verification record of zforge/$ID could not be stamped"
   revoke_approvals || true
-  revoke_comment "${dq('zforge could not record the date of the spec, plan or verification of `zforge/$ID`, so its approvals cannot be trusted')}"
+  revoke_comment "${dq('it could not record the date of the spec, plan or verification of `zforge/$ID`, so its approvals cannot be trusted')}"
   exit 1
 fi
 for i in ${Array.from({ length: lastIteration(ai, ci) }, (_, k) => k + 1).join(' ')}; do
@@ -3945,7 +3945,7 @@ ${ai === null && !ci ? '' : `  # One pass past the cap: a stage that runs no age
   if [ "$STAGE" != draft-spec ] && [ -n "$SPEC_AT" ] && [[ "\${ZFORGE_TICKET_SIG:-}" =~ ^[0-9a-f]{64}$ ]] \\
     && { [ -n "$TICKET_DIFF" ] || { [ -z "$TICKET_SNAP" ] && [ "$STAGE" = await-spec-approval ]; }; }; then
     if ! ticket_record "$TICKET_DIFF"; then
-      ${stopCall('the ticket #$ISSUE changed or has no record yet, and zforge could not record it', TRY, 'The agent was not run.')}
+      ${stopCall('the ticket #$ISSUE changed or has no record yet, and it could not be recorded', TRY, 'The agent was not run.')}
       FAILED=1
       break
     fi

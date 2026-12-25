@@ -36,7 +36,7 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     expect(stopped.rc, stopped.out).not.toBe(0);
     expect(p.gh()['pr']).toBeFalsy();
     expect(p.gh()['comments']).toEqual([]);
-    expect(p.gh()['issueComments']).toEqual([expect.stringMatching(/^<!-- zforge:stopped -->\n<img [^\n]*\*\*zforge\*\*\n\nZforge run failed at stage draft-spec/)]);
+    expect(p.gh()['issueComments']).toEqual([expect.stringMatching(/^<!-- zforge:stopped -->\n<img [^\n]*\*\*zforge\*\*\n\n\*\*zforge stopped: the run failed while writing the spec/)]);
     // A failure with no reason of its own (the trap's fallback) is posted there too.
     const p2 = pipeline('noprtrap');
     const failed = p2.job('run', ISSUE, {}, costFails);
@@ -47,16 +47,16 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     const p = pipeline('noprrevoke');
     const r = p.job('run', ISSUE, {}, (x) => {
       const viol = '  if [ "$viol" -eq 0 ]; then\n    return $soft';
-      const rw = '  if rewind; then\n    comment "Zforge stopped: the agent modified';
+      const rw = '  if rewind; then\n    if [ -z "$REWIND_DROPPED" ]; then';
       expect(x).toContain(viol);
       expect(x).toContain(rw);
-      return x.replace(viol, `  viol=1\n${viol}`).replace(rw, '  if false; then\n    comment "Zforge stopped: the agent modified');
+      return x.replace(viol, `  viol=1\n${viol}`).replace(rw, '  if false; then\n    if [ -z "$REWIND_DROPPED" ]; then');
     });
     expect(r.rc, r.out).not.toBe(0);
     expect(p.gh()['pr']).toBeFalsy();
     const c = p.gh()['issueComments'] as string[];
     expect(c).toHaveLength(1);
-    expect(c[0]).toMatch(/^<!-- zforge:stopped -->\n<!-- zforge:revoke-approvals -->\n<img [^\n]*\*\*zforge\*\*\n\nZforge stopped: the agent modified protected files or git state and the automatic rewind FAILED/);
+    expect(c[0]).toMatch(/^<!-- zforge:stopped -->\n<!-- zforge:revoke-approvals -->\n<img [^\n]*\*\*zforge\*\*\n\n\*\*zforge stopped: the agent changed protected files or git state, and putting the branch back FAILED\.\*\*\n[\s\S]*treat the branch as untrusted/);
   });
   // Seen on a real run: the build agent ran out of credit, the trusted tests passed on the untouched code, and the
   // next run went to verify with nothing built.
@@ -221,7 +221,7 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     const p = pipeline('noac2');
     const j3 = toVerified(p, { AGENT_DROP_AC2: '1' });
     expect(j3.out).toContain('stage verify');
-    expect(j3.out).toContain('Zforge stopped: stage verify did not advance after a run.');
+    expect(j3.out).toContain('zforge stopped: the last step made no progress while verifying the change.');
     expect(j3.stage, j3.out).not.toBe('deploy');
     expect(p.remoteFile(`${EV}/pr.md`)).toContain('- AC1: ');
     expect(p.remoteFile(`${EV}/pr.md`)).not.toContain('- AC2: ');
@@ -289,8 +289,8 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     const rec = JSON.parse(p.remoteFile(`${EV}/deploy.json`));
     expect(rec.success).toBe(true);
     // The deploy comment carries the line and the table, with the deploy agent's row.
-    const said = (p.gh()['comments'] as string[]).find((c) => unsigned(c).startsWith('Zforge: deployed'))!;
-    expect(unsigned(said)).toContain('Zforge: deployed (see zforge-evidence/issue-1/deploy.json).\n\nSpend: about $0.06 by API key; tokens not recorded; 5 agent runs\n\n| Agent | Runs |');
+    const said = (p.gh()['comments'] as string[]).find((c) => unsigned(c).startsWith('**Deployed.**'))!;
+    expect(unsigned(said)).toContain('**Your turn: merge this change.** Comment `/zforge merge`, or use GitHub\'s merge button.\n\nThe deploy record is `zforge-evidence/issue-1/deploy.json`.\n\n<details>\n<summary>What it cost</summary>\n\nSpend: about $0.06 by API key; tokens not recorded; 5 agent runs\n\n| Agent | Runs |');
     expect(said).toContain('| Deploy check | 1 | — | — | — | $0.01 |\n| **Total** | 5 | — | — | — | **$0.06** |');
     // B: deploy.json records the commit that was deployed: the remote tip before deploy.json was persisted.
     expect(rec.commit).toBe(sh(p.dir, `git --git-dir="${p.origin}" rev-parse refs/heads/zforge/issue-1~1`));

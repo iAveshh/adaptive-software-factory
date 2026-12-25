@@ -9,8 +9,8 @@ import { NET_FUNCTIONS } from '../src/ci/net-shell.js';
 import { PRELUDE_CORE, runHarnessScript } from '../src/ci/script.js';
 
 /** What the stub of the prelude's stopped() logs for the network limit's two stops. */
-const NET_STOP_COMMENT = 'stopped: zforge could not set the network limit. The agent was not run.';
-const NET_LATE_COMMENT = 'stopped: zforge could not set the network limit for a trusted run. Nothing was verified.';
+const NET_STOP_COMMENT = 'stopped: it could not set the network limit. The agent was not run.';
+const NET_LATE_COMMENT = 'stopped: it could not set the network limit for a trusted run. Nothing was verified.';
 
 useWorkflowExecBundle();
 

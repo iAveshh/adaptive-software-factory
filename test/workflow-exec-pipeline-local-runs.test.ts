@@ -9,6 +9,9 @@ import { loadConfig } from '../src/config/load.js';
 import { usePipelineBundle, COMMENT, EV, ISSUE, LABELED, LOCAL_CMD, SYNC, agentRan, comments, git, labelLocal, localPush, newest, noSecretInRunSteps, pipeline, readyComments, secrets, sh, stampedRecords, toLocalBuild, trailer } from './helpers/workflow-exec-pipeline.js';
 import type { Obj, Pipe } from './helpers/workflow-exec-pipeline.js';
 
+/** The comment that says this step waits for a person's run, with the command to run. */
+const READY = (stage: string): RegExp => new RegExp(`<!-- zforge:local-step ${stage} -->[\\s\\S]*\\*\\*Your turn: run the next step on your computer\\.\\*\\* Run \`${LOCAL_CMD.replace(/\./g, '\\.')}\` there\\.`);
+
 usePipelineBundle();
 
 describe('local runs', { timeout: 600_000 }, () => {
@@ -19,7 +22,7 @@ describe('local runs', { timeout: 600_000 }, () => {
     const j0 = p.job('run', ISSUE);
     expect(j0.rc, j0.out).toBe(0);
     expect(j0.out).toContain('stage draft-spec');
-    expect(p.gh()['issueComments']).toEqual([expect.stringContaining(`Stage draft-spec is ready for a local run: ${LOCAL_CMD}`)]);
+    expect(p.gh()['issueComments']).toEqual([expect.stringMatching(READY('draft-spec'))]);
     noSecretInRunSteps(j0);
     expect(j0.secrets['harness']).toEqual({ ANTHROPIC_API_KEY: '' });
     toLocalBuild(p);
@@ -27,7 +30,7 @@ describe('local runs', { timeout: 600_000 }, () => {
     const ready = p.job('run', LABELED);
     expect(ready.rc, ready.out).toBe(0);
     expect(ready.out).toContain('stage build');
-    expect(readyComments(p).some((c) => c.includes(`Stage build is ready for a local run: ${LOCAL_CMD}`))).toBe(true);
+    expect(readyComments(p).some((c) => READY('build').test(c))).toBe(true);
     // Once per tip: the same event again posts nothing new.
     const n = readyComments(p).length;
     expect(p.job('run', LABELED).rc).toBe(0);
@@ -38,7 +41,7 @@ describe('local runs', { timeout: 600_000 }, () => {
     expect(b.out).toContain('stage build');
     expect(b.out).toContain('stage verify');
     expect(JSON.parse(p.remoteFile(`${EV}/test-result.json`))).toMatchObject({ command: 'npm test', exitCode: 0 });
-    expect(readyComments(p).some((c) => c.includes(`Stage verify is ready for a local run: ${LOCAL_CMD}`))).toBe(true);
+    expect(readyComments(p).some((c) => READY('verify').test(c))).toBe(true);
     noSecretInRunSteps(b);
 
     const v = localPush(p, 'verify');
@@ -97,7 +100,7 @@ describe('local runs', { timeout: 600_000 }, () => {
     expect(v.stage).toBe('');
     expect(p.remoteFile('src/feature.js')).toBe('// formatted\nmodule.exports = 1;');
     expect(sh(p.dir, `git --git-dir="${p.origin}" log -1 --format=%B refs/heads/zforge/issue-1`)).toContain('Zforge-Verified-Code: none');
-    expect((p.gh()['comments'] as string[]).some((c) => unsigned(c).startsWith("Zforge: zforge's format step committed formatting changes to the code the local verify run reviewed"))).toBe(true);
+    expect((p.gh()['comments'] as string[]).some((c) => unsigned(c).includes("zforge's format step committed formatting changes to the code your local verify run reviewed"))).toBe(true);
     const v2 = localPush(p, 'verify');
     expect(v2.rc, v2.out).toBe(0);
     expect(v2.stage, v2.out).toBe('deploy');
@@ -197,7 +200,7 @@ describe('local runs', { timeout: 600_000 }, () => {
     expect(v.rc, v.out).toBe(0);
     expect(v.stage, v.out).toBe('');
     expect(sh(p.dir, `git --git-dir="${p.origin}" log --format=%B refs/heads/zforge/issue-1`)).not.toMatch(/^Zforge-Verified-Code: [0-9a-f]{64}$/m);
-    expect(readyComments(p).some((c) => c.includes('Stage verify is ready for a local run') && c.includes(p.tip()))).toBe(true);
+    expect(readyComments(p).some((c) => READY('verify').test(c) && c.includes(p.tip()))).toBe(true);
   });
   it('never rewinds a person\'s push with a protected-path change; comments and fails', () => {
     const p = pipeline('local-protected');
@@ -221,7 +224,7 @@ describe('local runs', { timeout: 600_000 }, () => {
     p.approve('spec');
     const waiting = p.job('run', LABELED);
     expect(waiting.rc, waiting.out).toBe(0);
-    expect(readyComments(p).some((c) => c.includes('Stage draft-plan is ready for a local run'))).toBe(true);
+    expect(readyComments(p).some((c) => READY('draft-plan').test(c))).toBe(true);
     expect(agentRan(p)).toBe(false);
     p.setGh((s) => { s.issueLabels = ['zforge']; s.prLabels = s.prLabels.filter((l: string) => l !== 'zforge:local'); });
     const j = p.job('run', COMMENT);
@@ -236,7 +239,7 @@ describe('local runs', { timeout: 600_000 }, () => {
     for (const kind of ['run', 'deploy']) for (const st of p.wf['jobs'][kind].steps as Obj[]) expect(JSON.stringify(st['env'] ?? {})).not.toMatch(/ANTHROPIC|secrets\.(?!DEPLOY_TOKEN)/);
     const j = p.job('run', ISSUE);
     expect(j.rc, j.out).toBe(0);
-    expect(p.gh()['issueComments']).toEqual([expect.stringContaining(`Stage draft-spec is ready for a local run: ${LOCAL_CMD}`)]);
+    expect(p.gh()['issueComments']).toEqual([expect.stringMatching(READY('draft-spec'))]);
     expect(p.job('run', ISSUE).rc).toBe(0);
     expect(p.gh()['issueComments'].length).toBe(1);
     expect(agentRan(p)).toBe(false);

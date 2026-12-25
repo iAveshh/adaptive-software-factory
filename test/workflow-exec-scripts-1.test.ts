@@ -260,7 +260,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     expect(s.run('run', {}, (x) => x.replace('export PATH="$ZFORGE_TRUSTED_PATH"', `export PATH="${shim}:$ZFORGE_TRUSTED_PATH"`))).not.toBe(0);
     expect(logOf(s)).not.toContain('RAN');
     expect(logOf(s)).toContain('gh pr comment 42');
-    expect(logOf(s)).toContain('could not lock the protected paths');
+    expect(logOf(s)).toContain('could not make the protected files read-only');
     for (const f of ['AGENTS.md', 'CLAUDE.md', 'zforge.yaml', '.mcp.json', '.agents/run.sh']) expect(statSync(join(s.work, f)).mode & 0o200, f).not.toBe(0);
   });
   it('(L5) an exit between the lock and the launch unlocks the protected paths (trap), and the trap is a no-op when nothing was locked', () => {
@@ -318,7 +318,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
   it('(iv) iteration cap posts a comment and fails', () => {
     const s = scenario('cap', 'fake', OK_CLAUDE, { STUB_PR: '42', STAGES: 'draft-spec,draft-plan,build,verify,draft-spec,draft-plan,build' });
     expect(s.run('run')).not.toBe(0);
-    expect(logOf(s)).toContain('iteration cap reached');
+    expect(logOf(s)).toContain('zforge stopped: the run reached its iteration cap');
     expect((logOf(s).match(/cli cost record/g) ?? []).length).toBe(6);
   });
   it('(v) a PR head ref that is not zforge/<id> exits 0 without running the harness', () => {
@@ -376,18 +376,18 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
   it('(WG9) I4: a change with a snapshot whose ticket cannot be read stops before the agent with a comment', () => {
     const s = scenario('wg-unread', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'build', ZFORGE_TICKET_SIG: '' }, { setup: SNAPPED });
     expect(s.run('run')).not.toBe(0);
-    expect(logOf(s)).toContain(`gh pr comment 42 --body ${SIGNATURE}\n\nZforge stopped: the ticket #1 could not be read`);
+    expect(logOf(s)).toContain(`gh pr comment 42 --body ${SIGNATURE}\n\n**zforge stopped: the ticket #1 could not be read.**`);
     expect(logOf(s)).not.toContain('AGENT');
     // An issue-started change whose ticket cannot be read drafts no spec from nothing.
     const d = scenario('wg-unread-draft', 'fake', 'echo AGENT >> "$LOG"', { STAGES: 'draft-spec', ZFORGE_TICKET_SIG: '' });
     expect(d.run('run')).not.toBe(0);
-    expect(logOf(d)).toContain('Zforge stopped: the ticket #1 could not be read, so no spec is drafted');
+    expect(logOf(d)).toContain('zforge stopped: the ticket #1 could not be read.');
     expect(logOf(d)).not.toContain('AGENT');
   });
   it('(WG10) N1: a changed ticket whose snapshot file is missing or corrupt stops before the agent (fails closed)', () => {
     const s = scenario('wg-nosnap', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'draft-plan', ZFORGE_TICKET_SIG: SIG_B }, { setup: SNAPPED });
     expect(s.run('run')).not.toBe(0);
-    expect(logOf(s)).toContain('Zforge stopped: the ticket #1 changed or has no record yet, and zforge could not record it');
+    expect(logOf(s)).toContain('zforge stopped: the ticket #1 changed or has no record yet, and it could not be recorded.');
     expect(logOf(s)).not.toContain('AGENT');
     expect(records(s)).toHaveLength(0);
   });

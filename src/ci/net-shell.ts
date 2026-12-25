@@ -19,10 +19,10 @@ export const NET_PORT = 8899;
 export const NET_AGENT_PORT = 8898;
 
 /** The shell that says why the network limit stopped a run. */
-export const NET_STOP = stopCall('zforge could not set the network limit', TRY, 'The agent was not run.');
+export const NET_STOP = stopCall('it could not set the network limit', TRY, 'The agent was not run.');
 
 /** A failure of a trusted run's network step after the agent may have run (tests, build, format, baseline): the line above would be untrue. */
-export const NET_LATE_STOP = stopCall('zforge could not set the network limit for a trusted run', TRY, 'Nothing was verified.');
+export const NET_LATE_STOP = stopCall('it could not set the network limit for a trusted run', TRY, 'Nothing was verified.');
 
 /** A gitlink (mode 160000) on the change: git would look into the folder it names and run what that folder's config says. */
 export const NET_SUBMODULE_STOP = stopCall(

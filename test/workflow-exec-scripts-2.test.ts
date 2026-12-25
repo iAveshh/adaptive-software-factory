@@ -115,7 +115,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     const failed = scenario('q4-cli-fail', 'fake', 'echo AGENT >> "$LOG"', { STARTER: 'fail' });
     stopped(failed);
     expect(logOf(failed)).toContain('cli ticket starter --repo o/r --login amy --out ');
-    expect(posted(failed)).toBe(`<!-- zforge:stopped -->\n${SIGNATURE}\n\n` + 'Zforge stopped: the `zforge` label was added by someone, who does not have write access to this repository, or the check could not be made. The agent was not run. A person with write access removes the label and adds it again.\n');
+    expect(posted(failed)).toBe(`<!-- zforge:stopped -->\n${SIGNATURE}\n\n` + '**zforge stopped: the `zforge` label was added by someone, who does not have write access to this repository, or the check could not be made.**\n\n> [!WARNING]\n> **What to do:** a person with write access removes the label `zforge` and adds it again.\n\nThe agent was not run.\n');
     const stop = scenario('q4-stop', 'fake', 'echo AGENT >> "$LOG"', { STARTER: 'stop' });
     stopped(stop);
     expect(posted(stop)).toContain('no write access');
@@ -194,9 +194,9 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     const broken = `${WITH_SPEC('', true)} && git switch -q zforge/issue-1 && echo '{broken' > zforge-evidence/issue-1/checkpoints.json && git add -A && git commit -qm broken && git push -q origin zforge/issue-1 && git switch -q main && git branch -q -D zforge/issue-1`;
     const s = scenario('cp-broken', 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'verify', REAL_CLI: bundle, ZFORGE_TICKET_SIG: '' }, { setup: broken });
     expect(s.run('run')).not.toBe(0);
-    expect(logOf(s)).toContain('Zforge stopped: zforge-evidence/issue-1/checkpoints.json on zforge/issue-1 cannot be read');
+    expect(logOf(s)).toContain('zforge stopped: `zforge-evidence/issue-1/checkpoints.json` on `zforge/issue-1` cannot be read.');
     expect(logOf(s)).not.toContain('AGENT');
-    expect(logOf(s)).not.toContain('Zforge run failed; see workflow logs.');
+    expect(logOf(s)).not.toContain('zforge stopped: the run failed.');
   });
   it('(WGB4) with the AI reviewer on, a human fix records no builder replies and no empty-fix mark (M5)', () => {
     const aiConfig = zforgeConfigSchema.parse({ ...(parse(readFileSync(ZFORGE_YAML, 'utf8')) as Obj), aiReview: { enabled: true } });
@@ -501,7 +501,7 @@ exec "${real}" "$@"
     const withParent = `git switch -q -c zforge/issue-1 && mkdir -p zforge-evidence/issue-1 && echo '{"tier":"medium"}' > zforge-evidence/issue-1/meta.json && echo spec > zforge-evidence/issue-1/spec.md && printf 'x\\nParent sha256: ${'c'.repeat(64)}\\n' > zforge-evidence/issue-1/ticket.md && git add -A && git commit -qm 'zforge: evidence for issue-1 (draft-spec)' -m 'Zforge-Verified-Code: none' -m 'Zforge-Ticket-Sig: ${'a'.repeat(64)}' && git push -q origin zforge/issue-1 && git switch -q main && git branch -q -D zforge/issue-1`;
     const s = scenario('wgc-c1', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'build', ZFORGE_TICKET_SIG: 'b'.repeat(64), ZFORGE_TICKET_PARENT: 'unread' }, { setup: withParent });
     expect(s.run('run')).not.toBe(0);
-    expect(logOf(s)).toContain('Zforge stopped: the parent issue of #1 could not be read, so the ticket cannot be compared');
+    expect(logOf(s)).toContain('zforge stopped: it could not read the parent issue of #1.');
     expect(logOf(s)).not.toContain('AGENT');
     const plain = scenario('wgc-c1-plain', 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'build,await-review', ZFORGE_TICKET_SIG: 'a'.repeat(64), ZFORGE_TICKET_PARENT: 'unread' }, { setup: withParent.replace(`printf 'x\\nParent sha256: ${'c'.repeat(64)}\\n'`, "echo x") });
     expect(plain.run('run')).toBe(0);
@@ -514,12 +514,12 @@ exec "${real}" "$@"
     expect(logOf(s)).toMatch(/<!-- zforge:update-workflows [0-9a-f]{40} -->\n<img [^\n]*\*\*zforge\*\*\n\n\*\*zforge stopped: main must be merged into this change, and that merge changes workflow files\.\*\*[\s\S]*`gh pr update-branch 42`/);
     expect(logOf(s)).not.toContain('could not be pushed');
     // The stop said why: the generic failure comment is not added.
-    expect(logOf(s)).not.toContain('Zforge run failed; see workflow logs.');
+    expect(logOf(s)).not.toContain('zforge stopped: the run failed.');
     // Stopped again for the same reason: the explanation is there already, so this run leaves its own short comment.
     const again = scenario('wgc-wf-2', 'fake', OK_CLAUDE, { STUB_PR: '42', STAGES: 'await-review', REAL_CLI: bundle, ZFORGE_TICKET_SIG: '' }, { setup: BEHIND({ main: 'mkdir -p .github/workflows && echo "on: push" > .github/workflows/ci.yml' }) });
     const base = sh(again.work, `git --git-dir="${again.origin}" rev-parse main`).trim();
     expect(again.run('run', { COMMENTS_JSON: JSON.stringify([[{ id: 5, body: `<!-- zforge:update-workflows ${base} -->`, user: { login: 'github-actions[bot]', type: 'Bot' }, created_at: '2026-01-01T00:00:00Z', author_association: 'NONE' }]]) })).not.toBe(0);
-    expect(logOf(again)).toContain('Zforge run failed; see workflow logs.');
+    expect(logOf(again)).toContain('zforge stopped: the run failed.');
     expect(remoteRef(s)).toBe(before);
     const off = scenario('wgc-off', 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'build', REAL_CLI: bundle, ZFORGE_TICKET_SIG: '' }, { setup: BEHIND({ main: "echo '{\"x\":1}' > .claude/settings.json" }), yaml: (y) => `${y}branchUpdate:\n  auto: false\n` });
     const b2 = remoteRef(off);
