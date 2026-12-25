@@ -1020,7 +1020,9 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
 
     // 9. The agent.
     const prefixes = stackCommandPrefixes(config);
-    const prompt = stagePrompt({ skill, changeId: id, stage: stage, pr, tier: st.tier, facts: st.facts, projectCommands: projectCommandsText(prefixes), local: true, format: config.stack.formatCommand !== undefined, envNames: localEnvNames(config, path), ...(command === null ? {} : { command: command.kind }), ...(ciResults ? { ciResults } : {}) });
+    // Code already on the branch before a build: an earlier run, or a person's push.
+    const earlier = stage === 'build' && (await wt(['diff', '--name-only', `${baseSha}...${start}`, '--', '.', ':(exclude)zforge-evidence'])).trim() !== '';
+    const prompt = stagePrompt({ minutes: o.timeoutMinutes ?? 30, earlier, skill, changeId: id, stage: stage, pr, tier: st.tier, facts: st.facts, projectCommands: projectCommandsText(prefixes), local: true, format: config.stack.formatCommand !== undefined, envNames: localEnvNames(config, path), ...(command === null ? {} : { command: command.kind }), ...(ciResults ? { ciResults } : {}) });
     // The reviewer's command comes from the same builder as CI's (harness-args), never from the builder's allowance.
     const buildCommand = (p: string, second = false): ReturnType<typeof adapter.headless> => reviewing
       ? reviewerCommand(config, adapter.id, { prompt: p, cwd: path, local: true, tier: st.tier, browser: playwright !== null && e2e?.use.includes('browser') === true, ...(second ? { secondLook: true } : {}), ...(second ? (secondModel === undefined ? {} : { model: secondModel }) : (model === undefined ? {} : { model })) })

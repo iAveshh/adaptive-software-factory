@@ -1254,6 +1254,25 @@ printf '%s' "$ZFORGE_PROMPT"`);
     }
   });
 
+  it('the builder stages name the time limit, a build with code on the branch names the earlier work, as in CI', () => {
+    const script = runHarnessScript('cmd', '', null, ['npm test']);
+    const lines = /\n( {2}case "\$stage" in build \| ai-fix \| resolve\) RUN_NOTE=".*" ;; esac)\n.*(RUN_NOTE="\$RUN_NOTE.*"); fi\n/.exec(script)!;
+    const facts = { specDrafted: true, planDrafted: true, built: false, verified: false, deployed: false };
+    const shell = (stage: string, earlier: boolean): string => sh(root, `HARNESS_TIMEOUT=1200; stage=${stage}; RUN_NOTE=""
+${lines[1]}
+${earlier ? lines[2] : ':'}
+printf '[%s]' "$RUN_NOTE"`).slice(1, -1);
+    const o = { skill: 's', changeId: 'issue-1', tier: 'high' as const, facts, projectCommands: '"npm test"', pr: 1, local: false };
+    const plain = stagePrompt({ ...o, stage: 'build' });
+    expect(shell('build', false)).toContain('zforge stops this run after 20 minutes.');
+    expect(stagePrompt({ ...o, stage: 'build', minutes: 20 })).toBe(plain + shell('build', false));
+    expect(stagePrompt({ ...o, stage: 'build', minutes: 20, earlier: true })).toBe(plain + shell('build', true));
+    expect(shell('build', true)).toContain('do not start again');
+    for (const stage of ['ai-fix', 'resolve'] as const) expect(stagePrompt({ ...o, stage, minutes: 20 })).toBe(stagePrompt({ ...o, stage }) + shell(stage, false));
+    expect(stagePrompt({ ...o, stage: 'verify', minutes: 20, earlier: true })).toBe(stagePrompt({ ...o, stage: 'verify' }));
+    expect(shell('verify', false)).toBe('');
+  });
+
   // A branch at build with spec and plan approved; `more` adds further commands (run on the zforge branch).
   const META = `'{"zforgeVersion":"0","harness":null,"auth":null,"tier":"medium","gates":["spec","plan","deploy"]}'`;
   const approved: LabelEvent[] = [
@@ -1269,6 +1288,16 @@ git push -q origin ${BR} && git switch -q main`);
   const CI_BUILD = `echo 'tests ok' > zforge-evidence/${ID}/test-output.txt && git add -A && git commit -qm "zforge: evidence for ${ID} (build)" -m "Zforge-Evidence-Changed: test-output.txt" -m "Zforge-Verified-Code: none"`;
   const LOCAL_VERIFY = `echo '# Review' > zforge-evidence/${ID}/review.md && git add -A && git commit -qm "zforge: evidence for ${ID} (verify)" -m "Zforge-Evidence-Changed: review.md" -m "Zforge-Local-Run: claude-code 2.1.319"`;
   const BUILD_BODY = 'echo more >> code.txt && git add code.txt && git commit -qm more';
+
+  it('a build on a branch that already has code is told so, with the local time limit', async () => {
+    const s = scenario('build-earlier', BUILD_BODY);
+    planned(s, 'echo half > half.txt && git add half.txt && git commit -qm half');
+    let told = '';
+    const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), { spawnHarness: async (_c, args) => { told = args.join(' '); return { exitCode: 1, stdout: '', timedOut: false }; } });
+    expect(r.code).not.toBe(0);
+    expect(told).toContain(' Time limit: zforge stops this run after 30 minutes.');
+    expect(told).toContain(' Earlier work: this branch already has code outside zforge-evidence/.');
+  }, 60_000);
 
   it('runs build again when CI rejected the local build for leaving no code', async () => {
     const s = scenario('build-nocode', BUILD_BODY);

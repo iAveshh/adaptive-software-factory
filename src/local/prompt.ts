@@ -14,6 +14,8 @@ interface PromptParts {
   format: string;
   /** A person's command this run answers (COMMAND_NOTES), else empty. */
   note?: string;
+  /** For the builder's stages: the time limit, and that earlier work is on the branch (timeNote, EARLIER_NOTE). */
+  run?: string;
 }
 
 /**
@@ -21,7 +23,7 @@ interface PromptParts {
  * expansions inside double quotes, so it must never contain a double quote, `$`, a backtick or a backslash of its own.
  */
 export function promptText(p: PromptParts): string {
-  return `Run the ${p.skill} skill for change ${p.changeId}. Stage: ${p.stage}. Do this stage, then end. Never wait, poll or schedule anything: a person's approval starts a new run. Pull request: ${p.pr}. Tier: ${p.tier}. Ticket file: zforge-work/ticket.md. Put temporary and draft files in zforge-work/ (removed after the run). Facts: ${p.facts}. Shell rules: only listed commands are allowed. Run one command per shell call, as the skill writes it, with no ; && || or pipes, and read files with your file tools. A denied call means that command line is not allowed; it does not mean the shell is unavailable, so run the allowed commands one at a time. Apart from the git, gh and zforge CLI commands the skill writes, the only project commands you may run are: ${p.projectCommands}. The plan and the build must not rely on any other project command, such as another package script or tool.${p.format}${p.note ?? ''}`;
+  return `Run the ${p.skill} skill for change ${p.changeId}. Stage: ${p.stage}. Do this stage, then end. Never wait, poll or schedule anything: a person's approval starts a new run. Pull request: ${p.pr}. Tier: ${p.tier}. Ticket file: zforge-work/ticket.md. Put temporary and draft files in zforge-work/ (removed after the run). Facts: ${p.facts}. Shell rules: only listed commands are allowed. Run one command per shell call, as the skill writes it, with no ; && || or pipes, and read files with your file tools. A denied call means that command line is not allowed; it does not mean the shell is unavailable, so run the allowed commands one at a time. Apart from the git, gh and zforge CLI commands the skill writes, the only project commands you may run are: ${p.projectCommands}. The plan and the build must not rely on any other project command, such as another package script or tool.${p.format}${p.note ?? ''}${p.run ?? ''}`;
 }
 
 /**
@@ -29,6 +31,17 @@ export function promptText(p: PromptParts): string {
  * files after the build and verify runs. It names no command (the agent may not run it).
  */
 export const FORMAT_NOTE = " Formatting: zforge formats the change's files after the build and verify runs; do not plan a formatting step, and do not list formatting as unverified.";
+
+/** The stages the builder runs: their prompt names the time limit. */
+export const BUILDER_STAGES: readonly string[] = ['build', 'ai-fix', 'resolve'];
+
+/** `minutes` is text: the workflow passes a shell expansion of its own limit. */
+export function timeNote(minutes: string): string {
+  return ` Time limit: zforge stops this run after ${minutes} minutes. A full run of the tests costs part of that time: during a task run the tests of that task, and when the full suite is slow run it once, before the last commit.`;
+}
+
+/** A build run on a branch that already has code: an earlier run stopped, or a person pushed. */
+export const EARLIER_NOTE = ' Earlier work: this branch already has code outside zforge-evidence/. It can be unfinished work of this plan: read git log and git diff, check each task of the plan against it, go on with what is missing and do not start again.';
 
 /** The project commands as the prompt lists them (each JSON-quoted, comma-separated), as the workflow's PROJECT_COMMANDS. */
 export function projectCommandsText(commands: readonly string[]): string {
@@ -67,7 +80,7 @@ export const LOCAL_RUN_NOTE = 'Local run: never push; zforge pushes for you.';
  * The agent prompt of one stage: the workflow's ZFORGE_PROMPT for the same inputs (test/local-run.test.ts renders the
  * shell and compares), with the local-run note appended for a local run.
  */
-export function stagePrompt(o: { skill: string; changeId: string; stage: Stage; pr: number | null; tier: Tier; facts: RunFacts; projectCommands: string; local: boolean; format?: boolean; envNames?: readonly string[]; command?: CommandNoteKind; ciResults?: boolean }): string {
+export function stagePrompt(o: { skill: string; changeId: string; stage: Stage; pr: number | null; tier: Tier; facts: RunFacts; projectCommands: string; local: boolean; format?: boolean; envNames?: readonly string[]; command?: CommandNoteKind; ciResults?: boolean; minutes?: number; earlier?: boolean }): string {
   const text = promptText({
     skill: o.skill,
     changeId: o.changeId,
@@ -78,6 +91,7 @@ export function stagePrompt(o: { skill: string; changeId: string; stage: Stage; 
     projectCommands: o.projectCommands,
     format: (o.format === true ? FORMAT_NOTE : '') + envNote(o.envNames ?? []),
     note: (o.command === undefined ? '' : COMMAND_NOTES[o.command]) + (o.ciResults === true ? CI_RESULTS_NOTE : ''),
+    run: (o.minutes !== undefined && BUILDER_STAGES.includes(o.stage) ? timeNote(String(o.minutes)) : '') + (o.earlier === true && o.stage === 'build' ? EARLIER_NOTE : ''),
   });
   return o.local ? `${text} ${LOCAL_RUN_NOTE}` : text;
 }
