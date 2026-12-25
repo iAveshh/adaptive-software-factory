@@ -26,7 +26,7 @@ describe('the merge line in the workflow (4)', { timeout: 900_000 }, () => {
     const agents = agentRuns(p);
     const t = turn(p);
     ok(t.run);
-    expect(bodies(p, 2, 'runs locally')).toHaveLength(1);
+    expect(bodies(p, 2, 'its steps run on your computer')).toHaveLength(1);
     expect(t.line).toContain('issue-2: gave up its turn');
     expect(agentRuns(p)).toBe(agents);
     expect(onMain(p, 'src/two.js')).toBe(false);

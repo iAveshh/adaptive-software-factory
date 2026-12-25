@@ -213,7 +213,7 @@ describe('local runs', { timeout: 600_000 }, () => {
     expect(() => p.remoteFile(`${EV}/test-result.json`)).toThrow();
     const c = (p.gh()['comments'] as string[]).find((x) => x.includes('.claude/settings.json'));
     expect(c, j.out).toBeDefined();
-    expect(c).toContain('differ from the default branch');
+    expect(c).toContain('protected files on `zforge/issue-1` differ from `main`');
     expect(j.out).not.toMatch(/put the branch back|rewinding|REWIND/);
     expect(agentRan(p)).toBe(false);
   });
