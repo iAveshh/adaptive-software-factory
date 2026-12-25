@@ -214,7 +214,7 @@ describe('local runs', { timeout: 600_000 }, () => {
     const c = (p.gh()['comments'] as string[]).find((x) => x.includes('.claude/settings.json'));
     expect(c, j.out).toBeDefined();
     expect(c).toContain('differ from the default branch');
-    expect(j.out).not.toMatch(/branch was rewound|rewinding|REWIND/);
+    expect(j.out).not.toMatch(/put the branch back|rewinding|REWIND/);
     expect(agentRan(p)).toBe(false);
   });
   it('removing zforge:local hands the change to the CI agent on /zforge', () => {

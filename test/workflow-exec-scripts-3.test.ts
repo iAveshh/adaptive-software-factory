@@ -46,7 +46,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
       const s = scenario(`wgf-i2-${line.slice(8, 15)}`, 'fake', `echo x > code.txt; git add -A; git commit -qm x -m '${line}'; git push -q origin HEAD; cat "$FIXTURE"`, { STUB_PR: '42', STAGES: 'build', ZFORGE_TICKET_SIG: '' }, { setup: WITH_SPEC() });
       const before = remoteRef(s);
       expect(s.run('run'), line).not.toBe(0);
-      expect(logOf(s), line).toContain('carries a Zforge-Command-Handled, Zforge-Ticket-Sig or Zforge-Usage-Limit line');
+      expect(logOf(s), line).toContain("carries a line that only zforge's own commits may carry (Zforge-Command-Handled, Zforge-Ticket-Sig or Zforge-Usage-Limit)");
       expect(remoteRef(s), line).toBe(before);
     }
     const r = scenario('wgf-refused', 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'await-spec-approval', CMD_PENDING: 'refused 79', ZFORGE_TICKET_SIG: '' }, { setup: WITH_SPEC() });
@@ -159,7 +159,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     // The human commit is kept (an ancestor of the tip) and a trusted persist commit sits on top of it.
     sh(s.work, `git --git-dir="${s.origin}" merge-base --is-ancestor ${humanSha} refs/heads/zforge/issue-1`);
     expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%an refs/heads/zforge/issue-1`)).toBe('zforge-bot');
-    expect(logOf(s)).toMatch(/concurrent push to zforge\/issue-1 raced the evidence persist/);
+    expect(logOf(s)).toMatch(/Saved, on top of a push made at the same time\.\*\*\n\nSomeone pushed to `zforge\/issue-1` while zforge saved its records/);
   });
   it('(N4) trusted CLI git calls ignore an agent-planted fsmonitor even if the restore were skipped', () => {
     const s = scenario('tcli', 'real', `mkdir -p zforge-evidence/issue-1; ${SPEC_TO('zforge-evidence/issue-1/spec.md')}; git add zforge-evidence/issue-1/spec.md; git commit -qm spec; printf "[core]\\n\\tfsmonitor = touch $LOG.marker\\n" >> .git/config; cat "$FIXTURE"`);
@@ -185,7 +185,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
       { STUB_PR: '42', STAGES: 'draft-spec' });
     expect(s.run('run')).not.toBe(0);
     expect(remoteRef(s, 'refs/heads/evil')).not.toBe('');
-    expect(logOf(s)).toMatch(/gh pr comment 42 .*\n\n.*refs\/heads\/evil/);
+    expect(logOf(s)).toMatch(/gh pr comment 42 [\s\S]*other branches changed protected files[\s\S]*```\n.*refs\/heads\/evil/);
     expect(logOf(s)).toContain('no ref outside zforge/<id> was modified by this workflow');
   });
   it('(F1-iii) another zforge/* branch gaining a workflow is only reported, not reverted', () => {
@@ -194,7 +194,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     const old = remoteRef(s, 'refs/heads/zforge/other');
     expect(s.run('run')).not.toBe(0);
     expect(remoteRef(s, 'refs/heads/zforge/other')).not.toBe(old);
-    expect(logOf(s)).toMatch(/gh pr comment 42 .*\n\n.*refs\/heads\/zforge\/other/);
+    expect(logOf(s)).toMatch(/gh pr comment 42 [\s\S]*other branches changed protected files[\s\S]*```\n.*refs\/heads\/zforge\/other/);
   });
   it('(F1-v) a human branch and tag cut from an OLDER main commit are left alone and the job succeeds', () => {
     const s = scenario('oldrefs', 'real', FROM_CLONE('git push -q origin HEAD~1:refs/heads/oldfeat; git tag v0.9 HEAD~1; git push -q origin v0.9') + '; ' + WRITE_SPEC, {}, { setup: V2 });
@@ -215,7 +215,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     writeFileSync(join(s.dir, 'bin/git'), `#!/bin/bash\nif [ -f "$LOG.fail" ] && [[ " $* " == *" ls-remote "* ]]; then exit 1; fi\nexec ${realGit} "$@"\n`);
     chmodSync(join(s.dir, 'bin/git'), 0o755);
     expect(s.run('run')).not.toBe(0);
-    expect(logOf(s)).toMatch(/gh pr comment 42 .*\n\n.*could not read the remote refs/);
+    expect(logOf(s)).toMatch(/gh pr comment 42 .*\n\n\*\*zforge stopped: it could not read the branches on GitHub after the agent ran/);
   });
   it('(F1-iv) a non-zforge branch that gains a workflow is reported, never rewritten', () => {
     const s = scenario('release', 'fake', FROM_CLONE(`git switch -q release; ${WF}; git push -q origin release`) + '; cat "$FIXTURE"',
@@ -223,7 +223,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     const old = remoteRef(s, 'refs/heads/release');
     expect(s.run('run')).not.toBe(0);
     expect(remoteRef(s, 'refs/heads/release')).not.toBe(old);
-    expect(logOf(s)).toMatch(/gh pr comment 42 .*\n\n.*release/);
+    expect(logOf(s)).toMatch(/gh pr comment 42 [\s\S]*other branches changed protected files[\s\S]*```\n.*release/);
   });
   it('(F2) non-ASCII and spaced file names under protected dirs do not break the guard', () => {
     const s = scenario('names', 'real', WRITE_SPEC, {}, {

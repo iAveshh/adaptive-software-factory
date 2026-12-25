@@ -40,7 +40,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     const s = scenario('wg-base', 'fake', `[ ! -e left.txt ] || echo SAW-LEFTOVER >> "$LOG"; ${build}`, { STUB_PR: '42', STAGES: 'build,await-plan-approval', BASELINE: 'true', BASE_EXIT: '3', BASE_LEFT: '1', ZFORGE_TICKET_SIG: SIG_A }, { preBranch: false, setup: SNAPPED });
     expect(s.run('run')).toBe(0);
     expect(logOf(s)).toMatch(/cli run-tests --baseline --change issue-1/);
-    expect(logOf(s)).toContain('the tests fail on zforge/issue-1 before the build changed anything');
+    expect(logOf(s)).toContain('The tests already fail before the build changes anything.');
     expect(logOf(s)).not.toContain('SAW-LEFTOVER');
     expect(JSON.parse(remoteShow(s, 'baseline.json'))).toEqual({ measured: true, exitCode: 3 });
     // m2: a baseline run that produced nothing is "not measured", never red.
@@ -328,7 +328,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     const s = scenario('old-workflow', 'real', 'echo AGENT >> "$LOG"', pr, { preBranch: true });
     expect(s.run('run', over)).not.toBe(0);
     expect(logOf(s)).toMatch(/gh pr comment 42 .*<!-- zforge:old-workflow [0-9a-f]{40} -->/);
-    expect(logOf(s)).toContain('comments /zforge to go on');
+    expect(logOf(s)).toContain('a person with write access comments `/zforge`');
     expect(logOf(s)).toContain('gh pr update-branch 42');
     expect(logOf(s)).not.toContain('AGENT');
     // Said already for this default branch tip, or not a change's pull request (an install PR), or no pull request: no comment.
@@ -401,7 +401,7 @@ exec "${real}" "$@"
       const s = net('net-once', { read: '[ $((n % 2)) = 1 ]' });
       expect(s.run('run', {}, quick), s.out()).toBe(0);
       expect(s.out()).toContain('could not reach GitHub (try 1)');
-      expect(logOf(s)).not.toContain('rewound');
+      expect(logOf(s)).not.toMatch(/rewound|put (the branch )?back/);
       expect(remoteShow(s, 'spec.md').trim()).toBe('spec');
     }, 120_000);
 
@@ -417,8 +417,8 @@ exec "${real}" "$@"
       expect(s.run('run', {}, quick)).not.toBe(0);
       expect(logOf(s)).toContain('AGENT-RAN');
       expect(branch(s)).toBe('zforge/issue-1');
-      expect(logOf(s)).not.toContain('was rewound to its state before this run');
-      expect(logOf(s)).toMatch(/rewind FAILED|could not be rewound|NOT rewound/i);
+      expect(logOf(s)).not.toContain('put the branch back to how it was before this run');
+      expect(logOf(s)).toMatch(/rewind FAILED|back FAILED|NOT put back/i);
       // The first read takes its three tries; after that the outage is known and each read gets one.
       expect(s.out().split('trying again').length - 1).toBe(2);
       expect(s.out()).toContain('could not reach GitHub (try 1, the last)');
@@ -437,9 +437,9 @@ exec "${real}" "$@"
       expect(subjects(unread)).toEqual(['zforge: evidence for issue-1 (draft-spec)']);
       expect(readFileSync(join(unread.work, '..', 'pushes'), 'utf8').trim()).toBe('1');
       for (const s of [cut, landed, unread]) {
-        expect(logOf(s)).not.toContain('rewound');
+        expect(logOf(s)).not.toMatch(/rewound|put (the branch )?back/);
         expect(logOf(s) + s.out()).not.toMatch(/forged|which only the zforge/);
-        expect(logOf(s)).not.toContain('a concurrent push');
+        expect(logOf(s)).not.toMatch(/push made at the same time|other pushes to/);
       }
     }, 120_000);
 
