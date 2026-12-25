@@ -55,10 +55,10 @@ describe('a STOP at the turn in the merge line', { timeout: 900_000 }, () => {
     sayOn(p, 2, '/dismiss stop the results are written after the review');
     const go = command(p, 2, '/zforge');
     ok(go.run);
-    expect(go.run.stage, go.run.out.slice(-3000)).toBe('deploy');
+    // Deployed before its turn, so it is finished; a STOP that still held would end the run before that (stage 'stopped').
+    expect(go.run.out).toContain('tier medium stage done');
     const kept = JSON.parse(git(p, `show ${branchOf(2)}:zforge-evidence/issue-2/checkpoints.json`)) as Obj[];
     expect(kept.find((r) => r['verdict'] === 'stop')?.['overruled']?.['login']).toBe('alice');
-    ok(p.job('deploy', { EVENT_NAME: 'pull_request', PR_NUMBER: '12', PR_HEAD_REF: branchOf(2) }));
     const merge = command(p, 2, '/zforge merge');
     ok(merge.run);
     expect(merge.line, merge.run.out.slice(-3000)).toContain('issue-2: merged');
