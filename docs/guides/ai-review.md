@@ -16,6 +16,16 @@ The AI review is on by default when your agents are Claude Code, both in CI and 
 
 The reviewer also gives each numbered acceptance criterion of the spec a verdict: met, not met or unverified. The review is not green while one is missing a verdict. Write criteria as a numbered list to get this check.
 
+A "met" says how it is shown, and zforge checks it. The posted table shows the kind:
+
+- `live`: a request the reviewer really sent to the running app, or a screenshot it took.
+- `test`: a test in a test file of the reviewed commit, when zforge's own test run passed. This counts also where the app cannot be tried, for example behind a sign-in.
+- `code`: a file and line, only for what nothing can run (documentation, configuration, wording), with the reason.
+
+A "met" whose proof does not hold counts as unverified, and the table says why.
+
+With numbered criteria the reviewer also says whether the change can fail under many requests at once (locks, counters, shared writes and the like). It tests that with a burst of up to 100 requests while it watches whether the app still answers, or explains why it only read the code. Without that answer the review is not green.
+
 | Finding | What it needs before the review is green |
 |---|---|
 | high or medium | A code fix, or your `/dismiss` |

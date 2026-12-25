@@ -4,6 +4,7 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 ## Unreleased
 
+- **The AI review wants proof and looks at load.** Each criterion it calls met now says how: a request it sent, a passing test, or (for what nothing can run) a line with the reason. zforge checks that, and counts a met without proof as unverified. A passing test counts also where the app cannot be tried. A new command, `review burst`, sends many requests at once, and the reviewer must say whether the change needs that check; without an answer the review is not green. Not seen on real GitHub yet.
 - **zforge says who it is.** Every pull request description starts, and every comment and review ends, with a small logo and **zforge**. It is built and tested against stand-ins only.
 - **zforge's own name and logo on GitHub** (optional, `github.app`). `zforge identity` makes a GitHub App of your own, and zforge then opens pull requests, comments, reviews and commits as it. It needs `network.mode` `report` or `enforce`. Not seen on real GitHub yet. See [the guide](docs/guides/identity.md).
 - The agent no longer comments with `gh`. `gh pr comment`, `gh pr edit` and `gh pr create` left its allowed commands. It writes `zforge-work/say.md`, and zforge posts it as "Agent summary", with mentions and hidden markers made harmless. `zforge run` prints it on your terminal instead.
