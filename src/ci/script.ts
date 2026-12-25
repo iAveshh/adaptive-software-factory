@@ -1090,16 +1090,21 @@ keep_unfinished() {
   fi
   if ! GIT_INDEX_FILE="$d/index" fgit read-tree "$head" \\
     || ! { GIT_INDEX_FILE="$d/index" GIT_WORK_TREE="$WORKTREE" fgit update-index -q --refresh > /dev/null || true; } \\
-    || ! GIT_INDEX_FILE="$d/index" GIT_WORK_TREE="$WORKTREE" fgit ls-files -z -m -d -o --exclude-standard -- . ':(exclude)zforge-evidence' ':(exclude)zforge-work' > "$d/all"; then
+    || ! GIT_INDEX_FILE="$d/index" GIT_WORK_TREE="$WORKTREE" fgit ls-files -z -m -d -o --exclude-standard -- . ':(exclude)zforge-evidence' ':(exclude)zforge-work' > "$d/found" \\
+    || ! GIT_INDEX_FILE="$d/index" fgit ls-files -z > "$d/known"; then
     not_saved "the work tree could not be read"
     return 0
   fi
   # A repository inside this one is listed with a / at its end, which update-index passes over.
   while IFS= read -r -d '' f; do
+    # The agent never added these itself: a file that usually holds a credential is not published for it.
+    case "\${f##*/}" in .env | .env.* | *.pem | *.key | *.p12 | *.pfx | id_rsa* | id_ed25519* | .npmrc | .netrc)
+      if ! grep -zqxF -e "$f" "$d/known"; then echo "::notice::an untracked file that can hold a credential was not saved" >&2; continue; fi ;;
+    esac
     printf '%s\\0' "$f"
     n=$((n + 1))
     if [ -f "$f" ] && [ ! -L "$f" ]; then bytes=$((bytes + $(stat -c %s -- "$f"))); fi
-  done < <(LC_ALL=C sort -zu "$d/all") > "$d/list"
+  done < <(LC_ALL=C sort -zu "$d/found") > "$d/list"
   if [ "$n" -gt 300 ] || [ "$bytes" -gt 20971520 ]; then capped=1; fi
   new="$head"
   if [ -z "$capped" ] && [ "$n" -gt 0 ]; then

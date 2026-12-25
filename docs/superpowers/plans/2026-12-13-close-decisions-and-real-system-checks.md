@@ -576,16 +576,29 @@ _No longer applies: OpenCode support removed (2026-12-16); the open steps below 
 
 T8 and T9 of `acceptance/team-trial.md` are repaired on a branch (plan `2026-12-24-missed-questions-and-second-deploy.md`) and were seen working on real GitHub on 2026-12-24 (runs in the same file).
 
-## Stress test: learn first, then repair (owner, 2026-12-24)
+## Stress test: learnings and repairs (owner, 2026-12-24 and 25)
 
 The owner's ruling: "lets complete all the waves record learnings and then will think about this". What each wave of the stress test teaches stands in `acceptance/stress-test.md`.
+
+On 2026-12-25 the owner changed this for bugs: the serious ones are repaired now, before the next release, and so are other bugs that are found on the way. New features (which model builds, an effort setting, learning between tickets) still wait until after the last wave.
+
+- [ ] Work is not lost at the time limit or after a failed git read (W6, W19, W34).
+- [ ] A person's `/zforge fix` stays open until every point has an answer (W37, W22).
+- [ ] The merge line respects "Request changes" and never stops silently (also W39).
+- [ ] The AI review asks for proof and looks at load (W31, W38, part of W33).
+- [ ] An advisor or reviewer answer counts only when zforge saw it, and a STOP is kept (W3, W4).
+- [ ] The risk tier sees both names of a renamed file, and changes with more than 300 files work.
+- [ ] The faults of the merge line and the smaller gaps seen in wave 3.
+- [ ] Waves 4 and 5 run with the repairs and show whether they hold on real GitHub.
+
+The waves:
 
 - [x] Wave 1 (10 small tickets): learnings W1 to W18 recorded.
 - [x] Wave 2 (24 connected tickets): learnings W19 to W39 recorded.
 - [ ] Wave 3: record its learnings.
 - [ ] Wave 4: record its learnings.
 - [ ] Wave 5: record its learnings.
-- [ ] After the last wave, with the owner: go through all open learnings together and decide what is repaired, in which order, and what stays as it is.
+- [ ] After the last wave, with the owner: go through the learnings that are still open and decide on the new features among them.
 - [ ] In the same talk: should zforge learn from its own runs? That is Phase 2 and the parked branch `lessons` (one lesson per change, read by later agents). It was parked because ticket text could influence later agents, and because no need was shown.
 
 Two changes that break main together (W5) are what the merge order work (`/zforge merge`, PR 73) is meant to prevent. Wave 3 is its first use on real GitHub.

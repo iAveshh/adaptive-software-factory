@@ -2,7 +2,7 @@
 
 A bigger test than the team trial: 80 tickets in 5 waves on `iAveshh/zforge-trial-orders`, an order desk with a TypeScript app, Postgres and a small Python service. Every agent runs on Haiku 5.5 on a Claude licence. Claude plays the runner, the approver and the product owner. Hidden tests, which the agents never see, check each merged ticket.
 
-The owner's ruling of 2026-12-24: run all waves first, write down what each one teaches, and decide on the repairs together after the last wave. Only a gap that stops a wave is brought to the owner before that. So the rows below say what was seen, not what will be built.
+The owner's ruling of 2026-12-24 was to run all waves first and decide on the repairs after the last one. On 2026-12-25 the owner asked for the bugs to be repaired now; new features still wait. The State column says where each row stands.
 
 Costs are zforge's own estimates at API prices.
 

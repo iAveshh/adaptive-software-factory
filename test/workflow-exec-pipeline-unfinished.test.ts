@@ -71,6 +71,13 @@ describe('a build or fix run stopped at a limit keeps its work', { timeout: 600_
     expect(files(p).filter((f) => f.startsWith('nested'))).toEqual([]);
   });
 
+  it('an untracked file that can hold a credential is not published', () => {
+    const { p } = stopped('kept-env', stop(`mkdir -p src && ${LEFT} && echo "A=1" > .env.local && echo k > src/site.key`, STEPS));
+    expect(files(p)).toContain('src/helper.js');
+    expect(files(p)).not.toContain('.env.local');
+    expect(files(p)).not.toContain('src/site.key');
+  });
+
   it('a run that fails for another reason saves nothing', () => {
     const { p } = stopped('kept-other', stop(`${COMMIT} && ${LEFT}`, { AGENT_STOP_STEPS: '1', ERROR_FIXTURE: resolve('test/fixtures/claude-run-real-error.json') }));
     expect(subjects(p)).not.toContain(WIP);
