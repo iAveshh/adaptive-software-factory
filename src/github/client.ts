@@ -1242,7 +1242,7 @@ export type RestReview = { id?: number; user?: { login?: string; id?: unknown } 
  * as APPROVED and then counts, like any other, only for the code it was given on. GitHub tells the two apart in the
  * issue events: `review_dismissed` carries `dismissed_review` { review_id, state, dismissal_message,
  * dismissal_commit_id }, and `dismissal_commit_id` is there only when a push dismissed the review
- * (docs.github.com, "Issue event types", review_dismissed). UNVERIFIED on real GitHub.
+ * (docs.github.com, "Issue event types", review_dismissed). UNVERIFIED(cc-review-dismissed) on real GitHub.
  *
  * Only the newest dismissal of the review counts, only of an approval, and only when its reviewer did not approve,
  * request changes or get dismissed again later. Anything else, or no events: it stays dismissed.
