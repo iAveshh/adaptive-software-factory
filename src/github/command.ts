@@ -9,7 +9,8 @@
  * against LOGIN_RE), commit ids and fixed sentences. Authority is a permission lookup (write, maintain, admin), never
  * the author association alone (M4).
  */
-import { approverCheck, isBotLogin, unedited, WORKFLOW_BOT, type IssueComment, type ReviewComment, type ReviewThread } from './client.js';
+import { isZforge, type Identity } from './identity.js';
+import { approverCheck, isBotLogin, unedited, type IssueComment, type ReviewComment, type ReviewThread } from './client.js';
 import { LOGIN_RE } from './ticket.js';
 import type { RunFacts, Stage } from '../gates/gates.js';
 
@@ -150,10 +151,10 @@ export async function newestCommand(comments: IssueComment[], isPerson: IsPerson
  * bot's own comments do not count (I2): a CI agent posts as the same bot, so zforge records its refusals and
  * answers as `Zforge-Command-Handled: refused <id>` (or `update <id>`) in a trusted commit instead.
  */
-async function refusedIds(comments: IssueComment[], isPerson: IsPerson): Promise<Set<number>> {
+async function refusedIds(comments: IssueComment[], isPerson: IsPerson, who: Identity): Promise<Set<number>> {
   const out = new Set<number>();
   for (const c of comments) {
-    if (c.login === WORKFLOW_BOT || isBotLogin(c.login)) continue;
+    if (isZforge(c, who) || isBotLogin(c.login)) continue;
     for (const m of c.body.matchAll(/<!-- zforge:command-handled ([1-9][0-9]{0,18}) -->/g)) {
       if (await isPerson(c.login)) out.add(Number(m[1]));
     }
@@ -213,6 +214,7 @@ const zforgeText = (s: string): boolean => s.includes('<!-- zforge:') || /^\s*\/
 export interface ReviewBody {
   id: number;
   login: string;
+  authorId?: number;
   body: string;
   state?: string;
   at?: string;
@@ -308,7 +310,7 @@ export interface HumanFinding {
  * which finding came from which thread (its first comment's id), for the replies after the run.
  */
 export async function humanFindings(o: {
-  cmd: CommandComment; threads: ReviewThread[]; reviewComments: ReviewComment[]; reviews: ReviewBody[]; isPerson: IsPerson;
+  cmd: CommandComment; threads: ReviewThread[]; reviewComments: ReviewComment[]; reviews: ReviewBody[]; isPerson: IsPerson; who: Identity;
 }): Promise<{ text: string; findings: HumanFinding[]; threads: { finding: string; comment: number }[]; left: number }> {
   const byRoot = new Map<number, ReviewComment[]>();
   for (const c of o.reviewComments) {
@@ -332,7 +334,7 @@ export async function humanFindings(o: {
   for (const t of open) {
     const cs = (byRoot.get(t.rootCommentId) ?? []).sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.id - b.id);
     const root = cs.find((c) => c.id === t.rootCommentId);
-    if (root === undefined || root.login === WORKFLOW_BOT || isBotLogin(root.login) || zforgeText(root.body) || !(await o.isPerson(root.login))) continue;
+    if (root === undefined || isZforge(root, o.who) || isBotLogin(root.login) || zforgeText(root.body) || !(await o.isPerson(root.login))) continue;
     if (taken >= FIX_THREADS_MAX) {
       left++;
       continue;
@@ -392,13 +394,13 @@ export interface PendingResult {
  * or zforge answered it with a refusal. A refused command gets that one comment here and is done; one that runs
  * gets a "started" comment (once) and its input file. Reads that fail throw (the caller acts on no command then).
  */
-export async function pendingCommand(gh: CommandClient, o: { pr: number; issue: number | null; changeId: string; stage: Stage; facts: RunFacts; log: string; local?: { mention: string[] }; blocked?: 'blocked' | 'parts' }): Promise<PendingResult> {
+export async function pendingCommand(gh: CommandClient, o: { pr: number; issue: number | null; changeId: string; stage: Stage; facts: RunFacts; log: string; local?: { mention: string[] }; blocked?: 'blocked' | 'parts'; who: Identity }): Promise<PendingResult> {
   const isPerson = personOf((l) => gh.permission(l));
   const comments = await gh.issueComments(o.pr);
   const handled = handledFromLog(o.log);
   // Item 8: a pending /zforge update first (it runs no agent, and a revise or fix waiting behind it stays pending).
   const upd = await newestCommand(comments, isPerson, ['update']);
-  const open = async (c: CommandComment | null): Promise<boolean> => c !== null && !handled.some((h) => h.id === c.id) && !(await refusedIds(comments, isPerson)).has(c.id);
+  const open = async (c: CommandComment | null): Promise<boolean> => c !== null && !handled.some((h) => h.id === c.id) && !(await refusedIds(comments, isPerson, o.who)).has(c.id);
   const first = (await open(upd)) ? upd : await newestCommand(comments, isPerson);
   if (first === null || !(await open(first))) return { line: 'none' };
   const cmd = first;
@@ -457,7 +459,7 @@ export async function pendingCommand(gh: CommandClient, o: { pr: number; issue: 
     await once(startedMarker(cmd.id), `Zforge: redrafting the ${v.doc} for the \`/zforge revise\` of @${cmd.login} (with ${f.count} comment${f.count === 1 ? '' : 's'} posted since it was drafted). If no result follows, comment the command again.`);
     return { line: `revise-${v.doc} ${cmd.id}`, feedback: f.text };
   }
-  const h = await humanFindings({ cmd, threads: await gh.listReviewThreads(o.pr), reviewComments, reviews, isPerson });
+  const h = await humanFindings({ cmd, threads: await gh.listReviewThreads(o.pr), reviewComments, reviews, isPerson, who: o.who });
   const n = h.findings.length;
   // b1: nothing to fix runs no agent.
   if (n === 0) {

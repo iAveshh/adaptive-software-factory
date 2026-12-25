@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { usePipelineBundle, STACK_KEYS, EV, ISSUE, LABELED, comments, formatCommits, git, mode, pipeline, sh, tested, toVerified } from './helpers/workflow-exec-pipeline.js';
+import { signed } from '../src/github/signature.js';
 
 usePipelineBundle();
 
@@ -61,7 +62,7 @@ describe('trusted format step (stack.formatCommand)', { timeout: 600_000 }, () =
     const j3 = toVerified(p, { AGENT_EXIT_FAIL_AT: 'verify' });
     expect(j3.rc, j3.out).not.toBe(0);
     expect(formatCommits(p)).toHaveLength(1);
-    expect(comments(p)).toContainEqual('Zforge: the verification of stage verify was not recorded: the verify agent run did not finish.');
+    expect(comments(p)).toContainEqual(signed('Zforge: the verification of stage verify was not recorded: the verify agent run did not finish.'));
     expect(comments(p).join('\n')).not.toContain('after the verify run reviewed the code');
   });
   it('a failing formatter gives a warning and no commit; the run goes on with the unformatted code', () => {

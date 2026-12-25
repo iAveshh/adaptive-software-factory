@@ -40,6 +40,8 @@ const FAKE_CLI = `
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 const a = process.argv.slice(2);
 appendFileSync(process.env.LOG, 'cli ' + a.join(' ') + '\\n');
+// ENV_NAMES: the names (never a value) of the variables that hold the value ENV_NAMES, per command.
+if (process.env.ENV_NAMES) appendFileSync(process.env.LOG, 'holds ' + a.slice(0, 3).join(' ') + ':' + Object.keys(process.env).filter((k) => k !== 'ENV_NAMES' && process.env[k].includes(process.env.ENV_NAMES)).sort().join(',') + ':\\n');
 const flag = (n) => a[a.indexOf(n) + 1];
 // The test run (repository code, same user) opens the read-only folder of the trusted copy and replaces the extracted
 // zforge.yaml and CLI.
@@ -72,6 +74,10 @@ else if (a[0] === 'command' && a[1] === 'pending' && process.env.CMD_PENDING && 
   if (process.env.CMD_PENDING.startsWith('fix')) { writeFileSync(d + '/human-findings.json', '{"untrusted":"UNTRUSTED HUMAN REVIEW FINDINGS","findings":[{"id":"h1"}]}\\n'); writeFileSync(d + '/threads.json', '[{"finding":"h1","comment":30}]'); }
   else writeFileSync(d + '/feedback.md', 'UNTRUSTED FEEDBACK\\nmake it smaller\\n');
   console.log(process.env.CMD_PENDING);
+}
+else if (a[0] === 'validate-config' && a.includes('--app-bot-id') && process.env.REAL_CLI) {
+  const { spawnSync } = await import('node:child_process');
+  process.exit(spawnSync(process.execPath, [process.env.REAL_CLI, ...a], { stdio: 'inherit' }).status ?? 1);
 }
 else if (a[0] === 'validate-config' && a.includes('--ci-wait-minutes')) console.log('1');
 else if (a[0] === 'ci' && a[1] === 'results') { writeFileSync(flag('--out') + '/ci-results.md', 'UNTRUSTED CI RESULTS\\nbuild: failure\\n'); console.log(process.env.CI_NOW ?? 'failed'); }

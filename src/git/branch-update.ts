@@ -26,14 +26,15 @@ const HARDENED = [
 /**
  * git in the bare repository `gitDir` (the workflow's fresh repository), with no global or system configuration, no
  * replace objects and none of the caller's GIT_* variables (tcli pins GIT_DIR to the workspace). `identity`: the
- * author and committer of commit-tree.
+ * committer of commit-tree, and its author unless `author` names another (the project's App, github/app.ts).
  */
-export function bareGit(gitDir: string, identity?: { name: string; email: string }): RunGit {
+export function bareGit(gitDir: string, identity?: { name: string; email: string }, author = identity): RunGit {
   const env: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(process.env)) if (!k.startsWith('GIT_')) env[k] = v;
   Object.assign(env, {
     GIT_DIR: gitDir, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_NO_REPLACE_OBJECTS: '1', XDG_CONFIG_HOME: '/nonexistent',
-    ...(identity === undefined ? {} : { GIT_AUTHOR_NAME: identity.name, GIT_AUTHOR_EMAIL: identity.email, GIT_COMMITTER_NAME: identity.name, GIT_COMMITTER_EMAIL: identity.email }),
+    ...(author === undefined ? {} : { GIT_AUTHOR_NAME: author.name, GIT_AUTHOR_EMAIL: author.email }),
+    ...(identity === undefined ? {} : { GIT_COMMITTER_NAME: identity.name, GIT_COMMITTER_EMAIL: identity.email }),
   });
   return spawnGit(env, undefined);
 }

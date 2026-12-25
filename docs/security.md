@@ -7,6 +7,7 @@ In short: the real gates are the human approvals, the deploy approval, and the c
 ## What is trusted
 
 - **People with write access.** Their labels, reviews and commands count. Bots do not.
+- **zforge's own posts.** A comment or review is zforge's when its author is `github-actions[bot]` or the bot of your own [GitHub App](#zforges-github-app-githubapp). Records that a gate reads count from `github-actions[bot]` only.
 - **Your default branch.** The workflow takes the zforge tool and `zforge.yaml` from it, never from the change.
 - **Not trusted:** tickets, comments, issues, repository files, and everything the agent writes.
 
@@ -61,6 +62,26 @@ zforge does not require that a second person approves a spec or plan. Whoever wr
 ## The merge line
 
 With `mergeLine.enabled` (the default) zforge can merge a pull request after a person with write access comments `/zforge merge`. A separate trusted job, `line`, does this: it holds no agent credential, checks out the default branch only, and runs nothing of the change. It has write access to contents, pull requests, issues and actions. `refs/zforge/line` is a schedule only, never a permission: an agent could write it, and the most that gives is a wasted or late turn. Every merge is decided again from GitHub and Git, and a read that fails means no merge. Code that came after the request (the default branch merged in, solved conflicts) is merged only when the run job that reports it verified it itself, or the run it restarted from did: the job outputs carry that, never a commit message or `refs/zforge/line`, both of which an agent can write. This holds for locally run changes (`zforge:local`) too, since the agent's job token can set that label. A new `/zforge merge` comment covers the code as it is when written, without a further verification by the run that merges it: a finished-looking change can rest on a forged record, so read what changed before you comment again. The runner's output file is saved and put back around every run of untrusted code, with the same limit as the other outputs: a process that outlives its session as the runner's user is not held off. The merge goes through GitHub's API, so your branch rules apply to it. It does not take a lease on the default branch: a person's merge in the same second is noticed only afterwards. All of this is tested against stand-ins only.
+
+## zforge's GitHub App (`github.app`)
+
+With [zforge's name and logo](guides/identity.md), zforge has one more secret: the private key of your own App, `ZFORGE_GITHUB_APP_KEY`. Without an App nothing here applies.
+
+**Who holds what.** One step of the `run` job is given the key. It makes a token for this repository only, good for one hour, with three rights: write pull requests, write issues, read contents. It runs before any code of the repository. The deploy job and the merge line get no key and no token. zforge takes the token out of the environment of the agent, the AI reviewer, your tests and your format command, and blanks it in output. The App needs the network limit, so that the agent's code runs under another account than the step that holds the token.
+
+**Who is trusted.** zforge knows the App by the number of its bot user (`github.app.botId`, from the default branch), which a rename keeps. "Approvals revoked", the stamp of spec, plan and ticket, and the merge line's records are always written with the job token and read from `github-actions[bot]` only. A renamed, removed or stolen App cannot make an old approval count. An App cannot approve in zforge: any bot is refused.
+
+**What the key could do in the wrong hands**, in every repository where the App is installed:
+
+- post, edit and label as zforge;
+- open and close pull requests, which starts your CI without a person's yes;
+- probably submit an approving review. zforge ignores it. Whether your branch rule "required reviews" counts it is not tested yet.
+
+It cannot push code or merge. The key does not expire. As with every repository secret, a person who can push a workflow to the repository can read it.
+
+So: use one App for each account or client, install it only where zforge runs, and [replace the key](guides/identity.md#replace-the-key) when in doubt.
+
+The agent holds the job's GitHub token, as before, and could misuse it to post as `github-actions[bot]`. The App neither repairs nor widens that.
 
 ## Known limits
 

@@ -11,6 +11,7 @@ The `zforge` command from the package is the one you type. It has these commands
 | `zforge check` | lists what is missing or wrong, and the fix |
 | `zforge settings` | shows settings; `set` and `unset` change them with a pull request ([every setting](settings.md)) |
 | `zforge update` | moves a project to a newer version |
+| `zforge identity` | gives zforge its own name and logo on GitHub |
 | `zforge run` | runs the next stage of a change on your computer |
 
 `zforge --version` prints the version. `zforge --help --all` lists every other command.
@@ -75,6 +76,19 @@ Exit codes: 0 done or nothing to change; 1 refused; 2 for wrong use.
 `zforge update --open-changes [--yes] [--repo <owner>/<name>]` brings the open `zforge/*` pull requests into the default branch of this repository (never of a fork) that are behind its workflow or zforge files up to date. It lists them, says what it costs (each update starts a run; a verified change runs its tests and verification again, and the AI review when it is on; a change that is run locally needs its member's own `zforge run`; review and deploy approvals are given again, spec and plan approvals stay), and asks once. A change that is already deployed (its `deploy.json` passed) is left out, to be merged. A change that edited these files itself is named, with what to revert. Each is updated with GitHub's `PUT pulls/<n>/update-branch` and the head that was listed, so a branch that moved meanwhile is refused. A conflict or a moved branch is named, the others go on, and the exit code is 1. A rate limit of GitHub stops it with one line. It refuses while a `zforge-update/*` pull request of the repository is open (it names each, with the `gh pr close` command), and needs the `workflow` permission.
 
 Exit codes: 0 done or nothing to do; 1 refused, or a change was not updated; 2 for wrong use.
+
+## `zforge identity` (the member's program only)
+
+`zforge identity [--name <name>] [--repo <owner>/<name>]` makes a GitHub App of the repository's owner, stores its key as the secret `ZFORGE_GITHUB_APP_KEY`, waits until you installed the App, and opens a pull request that names it in `zforge.yaml`. Steps and messages: [zforge's name and logo](guides/identity.md).
+
+`zforge identity --key-file <file.pem> --client-id <id> [--repo <owner>/<name>]` uses an App that is there, with a private key from its page: for a second repository, or to replace the key.
+
+- You need admin rights on the repository, `network.mode` `report` or `enforce`, and the project's own zforge version.
+- `--name` is at most 34 characters (default `zforge-<owner>`). It cannot be used with `--key-file`.
+- The key goes to `gh secret set` on standard input. It is never written to disk, printed or put on a command line.
+- The command calls `https://api.github.com` itself, so it needs direct access, or `NODE_USE_ENV_PROXY=1` where your Node supports it.
+
+Exit codes: 0 done; 1 refused or not finished; 2 for wrong use; 130 stopped with Ctrl+C.
 
 ## `zforge run` (local runs)
 
@@ -267,4 +281,4 @@ Evidence layout: `meta.json`, `spec.md`, `plan.md`, `test-output.txt`, `test-res
 
 ## Workflow-only commands
 
-The generated workflow also calls `line step` and `line wanted` for [the merge line](daily-use.md#the-merge-line). You do not run them by hand.
+The generated workflow also calls `line step` and `line wanted` for [the merge line](daily-use.md#the-merge-line). It calls `say` to post a comment, by the project's GitHub App when it can ([`github.app`](guides/identity.md)), and `agent-summary` to make the agent's `say.md` safe to post. You do not run them by hand.

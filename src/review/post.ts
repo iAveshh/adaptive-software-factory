@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
 import { sliceSafe, unmention } from '../cli/pr-body.js';
-import { APPROVER_ROLES, isBotLogin, unedited, WORKFLOW_BOT, type IssueComment, type ReviewClient, type ReviewComment, type ReviewThread } from '../github/client.js';
+import { isZforge, type Identity } from '../github/identity.js';
+import { signed } from '../github/signature.js';
+import { withoutPostId } from '../github/voice.js';
+import { GhError, APPROVER_ROLES, isBotLogin, unedited, type IssueComment, type ReviewClient, type ReviewComment, type ReviewThread } from '../github/client.js';
 import type { CriterionVerdict } from './criteria.js';
 import { clean, counts, fingerprint, oneLine, PR_DESCRIPTION, visibleCode, type Finding, type Severity } from './findings.js';
 import { CHANGED_FILES_ID } from './zforge-findings.js';
@@ -174,8 +177,8 @@ export function criteriaTable(criteria: CriterionVerdict[]): { full: string; cut
 
 /** A body with CRLF line endings made LF (as GitHub may give a body back). */
 const lf = (body: string): string => body.replace(/\r\n/g, '\n');
-/** A body's hash as recorded in PostedIds (line endings normalised). */
-export const bodyHash = (body: string): string => createHash('sha256').update(lf(body)).digest('hex');
+/** A body's hash as recorded in PostedIds (line endings normalised; without the App post's hidden id, voice.ts). */
+export const bodyHash = (body: string): string => createHash('sha256').update(withoutPostId(lf(body))).digest('hex');
 
 /**
  * Parts joined under BODY_CAP: the cuttable entries (`full`, `cut`) are cut from the last one back, then entries are
@@ -305,15 +308,20 @@ export function reviewPayload(rec: ReviewRecord, headSha: string, posted: Readon
   return { event: 'COMMENT', body, comments };
 }
 
+/** A review with the zforge line on its body and on each of its comments. */
+const signedReview = <R extends { body: string; comments: { body: string }[] }>(r: R): R =>
+  ({ ...r, body: signed(r.body), comments: r.comments.map((c) => ({ ...c, body: signed(c.body) })) });
+
 /**
  * zforge's own posts, as recorded in PostedIds, with the recording `save` called after each new post (so a job
- * that fails half way still knows what it posted). Only the workflow posts (local runs never do), so the bot login
- * is required too; but that login alone proves nothing (the CI builder holds the same token), so a post counts only
- * when its id was recorded and, for a comment, its body is still exactly a body zforge posted.
+ * that fails half way still knows what it posted). Only the workflow posts (local runs never do), so zforge's author
+ * (`who`: the bot or the project's App) is required too; but that alone proves nothing (the CI builder holds the job
+ * token), so a post counts only when its id was recorded and, for a comment, its body is still exactly a body zforge
+ * posted.
  */
 export class PostedLog {
   readonly ids: PostedIds;
-  constructor(ids: PostedIds = emptyPosted(), private readonly save: (ids: PostedIds) => void = () => {}) {
+  constructor(readonly who: Identity, ids: PostedIds = emptyPosted(), private readonly save: (ids: PostedIds) => void = () => {}) {
     this.ids = { reviews: [...ids.reviews], comments: [...ids.comments], issueComments: [...ids.issueComments], bodies: [...ids.bodies] };
   }
   private body(b: string): void {
@@ -345,17 +353,21 @@ export class PostedLog {
     this.save(this.ids);
   }
   /** A review zforge submitted. */
-  isReview(r: { id: number; login: string }): boolean {
-    return r.login === WORKFLOW_BOT && this.ids.reviews.includes(r.id);
+  isReview(r: { id: number; login: string; authorId?: number }): boolean {
+    return isZforge(r, this.who) && this.ids.reviews.includes(r.id);
+  }
+  /** zforge's own comment with exactly this text, recorded or not; another author or another text never counts. */
+  wrote(c: ReviewComment, body: string): boolean {
+    return isZforge(c, this.who) && bodyHash(c.body) === bodyHash(body);
   }
   /** A review comment zforge posted (inline in its review, a file comment or a reply), unedited. */
   isComment(c: ReviewComment): boolean {
     const ours = this.ids.comments.includes(c.id) || (c.reviewId !== undefined && this.ids.reviews.includes(c.reviewId));
-    return c.login === WORKFLOW_BOT && ours && this.same(c.body);
+    return isZforge(c, this.who) && ours && this.same(c.body);
   }
   /** An issue comment zforge posted, unedited. */
   isIssueComment(c: IssueComment): boolean {
-    return c.login === WORKFLOW_BOT && c.id !== undefined && this.ids.issueComments.includes(c.id) && this.same(c.body);
+    return isZforge(c, this.who) && c.id !== undefined && this.ids.issueComments.includes(c.id) && this.same(c.body);
   }
 }
 
@@ -385,19 +397,28 @@ function answeredDecisions(rec: ReviewRecord, decisions: Decisions): Map<string,
 export const supersededComment = (n: number, m: number): string =>
   `AI review: approval from round ${n} no longer holds: round ${m} has open findings or decisions.\n\n<!-- zforge:ai-review-approved-superseded ${n} -->`;
 
+const statusOf = (e: unknown): number | undefined => (e instanceof GhError ? e.status : undefined);
+
 /**
  * GitHub refused the review as unprocessable (HTTP 422), e.g. a line it does not accept for an inline comment. Read only
  * from the response markers (`"status": "422"`, `Unprocessable Entity`, `HTTP 422`), never from any number in the
  * message (pull request 422, for one).
  */
 const unprocessable = (e: unknown): boolean =>
-  /"status"\s*:\s*"?422\b|\bUnprocessable Entity\b|\bHTTP 422\b/i.test(e instanceof Error ? e.message : String(e));
+  statusOf(e) === 422 || /"status"\s*:\s*"?422\b|\bUnprocessable Entity\b|\bHTTP 422\b/i.test(e instanceof Error ? e.message : String(e));
 
 interface FindingThread {
   thread: ReviewThread;
   root: ReviewComment;
   replies: ReviewComment[];
 }
+
+/** GitHub said no (HTTP 4xx, a 408 aside): nothing was posted, so another way of posting cannot double it. */
+const refused = (e: unknown): boolean => {
+  const s = statusOf(e);
+  if (s !== undefined) return s >= 400 && s < 500 && s !== 408;
+  return /"status"\s*:\s*"?4(?!08)\d\d\b|\bUnprocessable Entity\b|\bHTTP 4(?!08)\d\d\b/i.test(e instanceof Error ? e.message : String(e));
+};
 
 /**
  * The threads of the record's findings, by id. A thread belongs to a finding when its root comment is one zforge
@@ -544,8 +565,8 @@ const ID_TOKEN = /^[A-Za-z0-9_.-]{1,64}$/;
  * very start of an unedited comment, never one that holds a zforge marker. The latest wins. A failed permission lookup
  * stops the read of that kind of comment at that comment, and then no answer is recorded this time (`cut`).
  */
-export async function readDecide(gh: ReviewClient, pr: number, rec: ReviewRecord, posted: PostedIds = emptyPosted(), decisions: Decisions = {}): Promise<{ answers: Answers; notes: DecideNote[]; cut?: true; settled?: ReadTo; owed?: ReadTo }> {
-  const log = new PostedLog(posted);
+export async function readDecide(gh: ReviewClient, pr: number, rec: ReviewRecord, who: Identity, posted: PostedIds = emptyPosted(), decisions: Decisions = {}): Promise<{ answers: Answers; notes: DecideNote[]; cut?: true; settled?: ReadTo; owed?: ReadTo }> {
+  const log = new PostedLog(who, posted);
   const [{ threads }, comments, reviews] = await Promise.all([findingThreads(gh, pr, rec, log), gh.issueComments(pr), gh.reviewBodies(pr)]);
   const submitted = new Map<number, string | undefined>(reviews.map((r) => [r.id, r.at]));
   const posts = decisionIssueComments(comments, rec, log);
@@ -563,7 +584,7 @@ export async function readDecide(gh: ReviewClient, pr: number, rec: ReviewRecord
     if (!roles.has(login)) roles.set(login, await gh.permissionStrict(login));
     return roles.get(login) ?? null;
   };
-  const person = (login: string): boolean => login !== '' && login !== WORKFLOW_BOT && !isBotLogin(login) && PLAIN_LOGIN.test(login);
+  const person = (c: { login: string; authorId?: number }): boolean => c.login !== '' && !isZforge(c, who) && !isBotLogin(c.login) && PLAIN_LOGIN.test(c.login);
   const notes: DecideNote[] = [];
   const room = (): boolean => notes.length < DECIDE_NOTES_MAX;
   // The watermark of a kind: `settled` is the highest comment that already holds its note (a zforge comment with the
@@ -592,7 +613,7 @@ export async function readDecide(gh: ReviewClient, pr: number, rec: ReviewRecord
   const issue = comments.filter((c): c is IssueComment & { id: number } => c.id !== undefined && /^\/decide\s/.test(c.body))
     .sort((a, b) => a.id - b.id);
   for (const c of issue) {
-    if (c.bot === true || !person(c.login) || c.body.includes('<!-- zforge:')) continue;
+    if (c.bot === true || !person(c) || c.body.includes('<!-- zforge:')) continue;
     const m = /^\/decide\s+(\S+)([\s\S]*)$/.exec(c.body);
     if (m === null || !ID_TOKEN.test(m[1]!)) continue;
     const named = m[1]!;
@@ -632,7 +653,7 @@ export async function readDecide(gh: ReviewClient, pr: number, rec: ReviewRecord
   const plain: { f: Finding; t: FindingThread; r: ReviewComment }[] = [];
   for (const { f, t, r } of replies) {
     if (cut) break;
-    if (!person(r.login) || r.body.includes('<!-- zforge:') || COMMAND_REPLY.test(r.body)) continue;
+    if (!person(r) || r.body.includes('<!-- zforge:') || COMMAND_REPLY.test(r.body)) continue;
     let rl: string | null;
     try {
       rl = await role(r.login);
@@ -713,8 +734,8 @@ export function nextReadTo(was: ReadTo | undefined, read: { settled?: ReadTo; ow
  * The decision answers on the pull request (`readDecide`'s answers; the notes are read by `review answers`). The text is
  * raw: `review decisions` cleans it.
  */
-export async function readDecisionAnswers(gh: ReviewClient, pr: number, rec: ReviewRecord, posted: PostedIds = emptyPosted()): Promise<Answers> {
-  return (await readDecide(gh, pr, rec, posted)).answers;
+export async function readDecisionAnswers(gh: ReviewClient, pr: number, rec: ReviewRecord, who: Identity, posted: PostedIds = emptyPosted()): Promise<Answers> {
+  return (await readDecide(gh, pr, rec, who, posted)).answers;
 }
 
 /**
@@ -724,7 +745,7 @@ export async function readDecisionAnswers(gh: ReviewClient, pr: number, rec: Rev
 export async function postDecideNotes(gh: Pick<ReviewClient, 'postComment' | 'replyToReviewComment'>, pr: number, notes: DecideNote[], log: PostedLog): Promise<{ issue?: number; review?: number }> {
   const to: { issue?: number; review?: number } = {};
   for (const n of notes) {
-    const body = decideNoteText(n);
+    const body = signed(decideNoteText(n));
     try {
       if (n.where === 'issue') log.issueComment(await gh.postComment(pr, body), body);
       else log.comment(await gh.replyToReviewComment(pr, n.replyTo!, body), body);
@@ -755,14 +776,18 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
   o: { headSha?: string | undefined; code?: string | undefined; log?: PostedLog; decisions?: Decisions; note?: string } = {}): Promise<{
   posted: boolean; resolved: number; replied: number; approved: boolean; answers: Answers;
 }> {
-  const log = o.log ?? new PostedLog();
+  const log = o.log ?? new PostedLog({});
   const [{ threads, stale }, comments] = await Promise.all([findingThreads(gh, pr, rec, log), gh.issueComments(pr)]);
   const posts = decisionIssueComments(comments, rec, log);
   // Ids with a visible (unresolved) thread: an open finding whose threads are all resolved is posted again.
   const visible = new Set([...threads].filter(([, ts]) => ts.some((t) => !t.thread.isResolved)).map(([id]) => id));
   let sha = o.headSha;
   const commit = async (): Promise<string> => (sha ??= await gh.headSha(pr));
-  const issueComment = async (body: string): Promise<void> => log.issueComment(await gh.postComment(pr, body), body);
+  // Every body is signed here, before it is recorded: the record holds the hash of what GitHub will show.
+  const issueComment = async (text: string): Promise<void> => {
+    const body = signed(text);
+    log.issueComment(await gh.postComment(pr, body), body);
+  };
 
   let posted = false;
   let fellBack = false;
@@ -770,14 +795,14 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
   const seen = (await gh.reviewBodies(pr)).some((r) => r.body.includes(marker) && log.isReview(r));
   if (!seen) {
     const c = await commit();
-    const p = reviewPayload(rec, c, visible, true, o.decisions, o.note);
+    const p = signedReview(reviewPayload(rec, c, visible, true, o.decisions, o.note));
     try {
       log.review(await gh.createReview(pr, { commitId: c, ...p }), p.body, p.comments.map((x) => x.body));
     } catch (e) {
       // One line GitHub will not take would fail every post of the round: once more, every inline comment in the body.
       if (p.comments.length === 0 || !unprocessable(e)) throw e;
       process.stderr.write(`review post: GitHub refused the inline comments (${(e as Error).message.split('\n', 1)[0]}); posting them in the review body\n`);
-      const q = reviewPayload(rec, c, visible, false, o.decisions, o.note);
+      const q = signedReview(reviewPayload(rec, c, visible, false, o.decisions, o.note));
       log.review(await gh.createReview(pr, { commitId: c, ...q }), q.body, []);
       fellBack = true;
     }
@@ -793,14 +818,22 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
     }
   }
 
+  let onPr: Promise<ReviewComment[]> | undefined;
   for (const f of lineless(rec)) {
     if (visible.has(f.id) || posts.has(f.id)) continue;
     if (f.file !== PR_DESCRIPTION) {
-      const body = findingText(f, false, true);
+      const body = signed(findingText(f, false, true));
+      // An earlier run may have posted it and lost the answer: that comment is taken over, not posted a second time.
+      const had = (await (onPr ??= gh.listReviewComments(pr))).find((c) => c.inReplyTo === undefined && c.path === f.file && !log.isComment(c) && log.wrote(c, body));
+      if (had !== undefined) {
+        log.comment(had.id, had.body);
+        continue;
+      }
       let id: number | undefined;
       try {
         id = await gh.createFileComment(pr, { commitId: await commit(), path: f.file, body });
       } catch (e) {
+        if (!refused(e)) throw e;
         // The file cannot carry a comment: the decision goes in an issue comment instead.
         process.stderr.write(`review post: file comment on ${f.file} refused (${(e as Error).message.split('\n', 1)[0]}); posting decision ${f.id} as an issue comment\n`);
       }
@@ -820,7 +853,7 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
     if (t === undefined) continue;
     const m = dismissedMarker(f.id);
     if (ts.some((x) => x.replies.some((c) => c.body.includes(m) && log.isComment(c)))) continue;
-    const body = dismissedNote(f);
+    const body = signed(dismissedNote(f));
     log.comment(await gh.replyToReviewComment(pr, t.root.id, body), body);
   }
 
@@ -854,7 +887,7 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
     if (t === undefined) continue;
     const m = replyMarker(id, reply.at);
     if (ts.some((x) => x.replies.some((c) => c.body.includes(m) && log.isComment(c)))) continue;
-    const body = `${REPLY_CLOSES}\n\n${reply.text}\n\n${m}`;
+    const body = signed(`${REPLY_CLOSES}\n\n${reply.text}\n\n${m}`);
     log.comment(await gh.replyToReviewComment(pr, t.root.id, body), body);
     replied++;
   }
@@ -885,7 +918,7 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
       if (m === null || c.id === undefined || !log.isIssueComment(c)) continue;
       const n = Number(m[1]);
       if (!(n < rec.round)) continue;
-      const body = supersededComment(n, rec.round);
+      const body = signed(supersededComment(n, rec.round));
       try {
         await gh.updateComment(c.id, body);
         log.edited(body);
@@ -895,7 +928,7 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
     }
   }
 
-  const { answers } = await readDecide(gh, pr, rec, log.ids, o.decisions);
+  const { answers } = await readDecide(gh, pr, rec, log.who, log.ids, o.decisions);
   return { posted, resolved, replied, approved, answers };
 }
 
@@ -972,10 +1005,10 @@ export function pausedComment(rec: ReviewRecord, replies: Replies, code: string)
  * `mention`: the requester's logins (item 2), each matched against the login pattern here again; at most 5 are mentioned
  * after zforge's text (the only @mentions in the comment).
  */
-export async function postPaused(gh: ReviewClient, pr: number, rec: ReviewRecord, replies: Replies, code: string, log: PostedLog = new PostedLog(), mention: string[] = []): Promise<boolean> {
+export async function postPaused(gh: ReviewClient, pr: number, rec: ReviewRecord, replies: Replies, code: string, log: PostedLog = new PostedLog({}), mention: string[] = []): Promise<boolean> {
   const m = pausedCodeMarker(code);
   if ((await gh.issueComments(pr)).some((c) => c.body.includes(PAUSED_MARKER) && c.body.includes(m) && log.isIssueComment(c))) return false;
-  const body = `${pausedComment(rec, replies, code)}${ccLine(mention)}`;
+  const body = signed(`${pausedComment(rec, replies, code)}${ccLine(mention)}`);
   log.issueComment(await gh.postComment(pr, body), body);
   return true;
 }
@@ -1026,12 +1059,12 @@ export function waitingComment(rec: ReviewRecord, decisions: Decisions, local = 
  * Posts the waiting comment, which lists all unanswered questions, only when at least one of them is in no earlier
  * comment of zforge's own, unedited. `mention` as in postPaused. True when it posted.
  */
-export async function postWaiting(gh: ReviewClient, pr: number, rec: ReviewRecord, decisions: Decisions, log: PostedLog = new PostedLog(), mention: string[] = [], local = false): Promise<boolean> {
+export async function postWaiting(gh: ReviewClient, pr: number, rec: ReviewRecord, decisions: Decisions, log: PostedLog = new PostedLog({}), mention: string[] = [], local = false): Promise<boolean> {
   const open = unanswered(rec, decisions);
   if (open.length === 0) return false;
   const own = (await gh.issueComments(pr)).filter((c) => c.body.includes(WAITING_MARKER) && log.isIssueComment(c));
   if (open.every((f) => own.some((c) => c.body.includes(waitingKeyMarker(f))))) return false;
-  const body = `${waitingComment(rec, decisions, local)}${ccLine(mention)}`;
+  const body = signed(`${waitingComment(rec, decisions, local)}${ccLine(mention)}`);
   log.issueComment(await gh.postComment(pr, body), body);
   return true;
 }

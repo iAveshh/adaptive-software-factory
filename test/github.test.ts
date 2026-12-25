@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { main } from '../src/cli/main.js';
 import { GhCliClient, approvalsFromEvents, type CommandRunner, type LabelEvent } from '../src/github/client.js';
 import { nextStage } from '../src/gates/gates.js';
+import { signed } from '../src/github/signature.js';
 
 function fake(stdout: string, exitCode = 0) {
   const calls: { cmd: string; args: string[] }[] = [];
@@ -232,7 +233,7 @@ describe('GhCliClient', () => {
   it('comment uses gh pr comment --body', async () => {
     const { run, calls } = fake('');
     await new GhCliClient(run, 'o/r').comment(3, 'hi');
-    expect(calls[0]).toEqual({ cmd: 'gh', args: ['pr', 'comment', '3', '--repo', 'o/r', '--body', 'hi'] });
+    expect(calls[0]).toEqual({ cmd: 'gh', args: ['pr', 'comment', '3', '--repo', 'o/r', '--body', signed('hi')] });
   });
 
   it('non-zero exit throws an error containing the command', async () => {

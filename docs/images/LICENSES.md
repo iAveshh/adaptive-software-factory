@@ -31,3 +31,7 @@ The text is drawn as outlines of the Poppins font.
 Copyright 2020 The Poppins Project Authors (https://github.com/itfoundry/Poppins)
 
 Poppins is under the SIL Open Font License, Version 1.1: <https://openfontlicense.org>. No font file is here.
+
+## The zforge logo
+
+`zforge-logo.svg` and `zforge-logo.png` were drawn for this project and hold no part of anyone else.

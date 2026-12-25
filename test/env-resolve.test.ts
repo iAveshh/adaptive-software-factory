@@ -29,6 +29,14 @@ describe('resolveEnvironments', () => {
     expect(() => resolveEnvironments(env({ a: { local: two }, b: { local: two } }), src)).toThrow(/host port 6379 is used by a and b/);
     expect(() => resolveEnvironments(env({ a: { local: { ...two, outputs: { 'b-c': 'x' } } }, 'a-b': { local: { ...two, hostPort: 6380, outputs: { c: 'y' } } } }), src)).toThrow(/ZFORGE_A_B_C comes from a\.b-c and a-b\.c/);
   });
+  it.each([['github', 'app-key'], ['github', 'voice-token'], ['github', 'app-bot-id'], ['github-app', 'key']])('refuses %s with the output %s: that variable is zforge\'s', (name, out) => {
+    const local = { pack: 'container@1', image: `x@${D}`, port: 80, outputs: { [out]: 'x' } };
+    expect(() => resolveEnvironments(env({ [name]: { local } }), src)).toThrow(/ZFORGE_GITHUB_[A-Z_]+ belongs to zforge/);
+  });
+  it('a resource called github has its own variables', () => {
+    const r = resolveEnvironments(env({ github: { local: { pack: 'container@1', image: `x@${D}`, port: 80, outputs: { url: 'u' } } } }), src);
+    expect(r.vars['ZFORGE_GITHUB_URL']).toBe('u');
+  });
   it('refuses an unknown input, a missing required input, an image without a digest, and a health command with a quote', () => {
     expect(() => resolveEnvironments(env({ files: { local: { pack: 'azurite@1', speed: 'fast' } } }), src)).toThrow(/files: azurite@1 has no input speed/);
     expect(() => resolveEnvironments(env({ db: { local: { pack: 'container@1', port: 5432 } } }), src)).toThrow(/db: image is required/);

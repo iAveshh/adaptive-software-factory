@@ -16,8 +16,8 @@ import {
   reviewsFromRest,
   type RestLabelEvent,
   type RestReview,
-  WORKFLOW_BOT,
 } from '../github/client.js';
+import { identityOf, isGateRecord, isZforge, type Identity } from '../github/identity.js';
 import { parseCommand } from '../github/command.js';
 import type { UsageLimit } from '../harness/types.js';
 import { fingerprint, type Finding, type Severity } from '../review/findings.js';
@@ -232,6 +232,14 @@ export const notFound = (e: unknown): null => {
 
 export const later = (a: string | undefined, b: string): string => (a !== undefined && Date.parse(a) >= Date.parse(b) ? a : b);
 
+/** A REST comment's author, as identity.ts reads one. */
+const authorOf = (m: { user?: Login }): { login: string; authorId?: number } =>
+  ({ login: m.user?.login ?? '', ...(typeof m.user?.id === 'number' ? { authorId: m.user.id } : {}) });
+
+/** The newest revocation of approvals: the workflow bot's own record only (an App's copy counts for nothing). */
+export const newestRevocation = (comments: RawComment[]): string | null =>
+  newestMarked(comments.filter((m) => isGateRecord(authorOf(m))), REVOKE_MARKER);
+
 /** The newest of the comments that contain `marker`, optionally only those by `author`. */
 export const newestMarked = (comments: RawComment[], marker: string, author?: string): string | null =>
   comments
@@ -249,10 +257,10 @@ const LIMIT_RESETS = /^The limit resets (?:at|on) ((?:(?:Jan|Feb|Mar|Apr|May|Jun
  * comment that starts with this run's marker counts, posted since the run started (a re-run keeps the id). Nothing of
  * the comment but a name and a reset time of the expected shape is returned.
  */
-export function usageLimitOf(comments: RawComment[], run: RawRun): UsageLimit | null {
+export function usageLimitOf(comments: RawComment[], who: Identity, run: RawRun): UsageLimit | null {
   const started = Date.parse(run.run_started_at ?? '');
   const marker = `<!-- zforge:usage-limit ${run.id} -->`;
-  const body = comments.find((m) => m.user?.login === WORKFLOW_BOT && m.body?.startsWith(marker) && Date.parse(m.created_at) >= started)?.body;
+  const body = comments.find((m) => isZforge(authorOf(m), who) && m.body?.startsWith(marker) && Date.parse(m.created_at) >= started)?.body;
   return body === undefined ? null : limitIn(body);
 }
 
@@ -301,7 +309,7 @@ const COMMAND_MS = (REVIEW_RUN_JOB_MINUTES + 10) * 60_000;
  * run: only the comments tell what happened to it. With `atGate` (the stage by the facts waits for a person) a command
  * that counts no longer also resolves the stop: a run with nothing to do at a gate leaves neither a commit nor a comment.
  */
-export function stopOf(comments: RawComment[], runs: RawRun[], newestCommit: string | null, now: number, atGate = false): Stop | null {
+export function stopOf(comments: RawComment[], who: Identity, runs: RawRun[], newestCommit: string | null, now: number, atGate = false): Stop | null {
   const byTime = comments.filter((m) => !Number.isNaN(Date.parse(m.created_at))).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
   let last: Stop | null = null;
   /** The time of the newest pause. */
@@ -314,7 +322,7 @@ export function stopOf(comments: RawComment[], runs: RawRun[], newestCommit: str
     const body = m.body ?? '';
     const since = m.created_at;
     const at = Date.parse(since);
-    if (login === WORKFLOW_BOT) {
+    if (isZforge(authorOf(m), who)) {
       const text = body.replace(MARKER_LINES, '');
       let stop: Stop | null = null;
       if (LIMIT_COMMENT.test(body)) stop = { status: 'limited', since, limit: limitIn(body) };
@@ -427,7 +435,7 @@ export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSum
   // As zforge: an approval counts only on a commit that carries the head's code (no code pushed after it).
   facts.reviewApproved = reviewApproved(reviews, cfg.reviewers, currentCodeCommits(commits));
   // As src/cli/facts.ts: every approval older than the workflow's newest revocation comment is stale.
-  const revoked = newestMarked(comments, REVOKE_MARKER, WORKFLOW_BOT);
+  const revoked = newestRevocation(comments);
   if (revoked !== null) {
     facts.specUpdatedAt = later(facts.specUpdatedAt, revoked);
     facts.planUpdatedAt = later(facts.planUpdatedAt, revoked);
@@ -458,7 +466,7 @@ export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSum
     : stage === 'deploy' && run?.status === 'completed' && run.conclusion === 'success' ? runs.data.workflow_runs?.find((r) => r.status === 'waiting') : undefined;
   const closed = pr.state === 'closed' || pr.merged_at !== null;
   // Nothing is left to stop once the facts say done.
-  const stop = closed || stage === 'done' ? null : stopOf(comments, personRuns, newestCommit, now, WAITING_STAGES.has(stage));
+  const stop = closed || stage === 'done' ? null : stopOf(comments, identityOf(cfg), personRuns, newestCommit, now, WAITING_STAGES.has(stage));
   if (closed) {
     // A closed or merged change is finished: no run can make it failed or at work.
     status = 'done';
@@ -472,7 +480,7 @@ export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSum
     ({ status, limit } = stop);
   } else if (run && run.status === 'completed' && run.conclusion === 'failure' && (newestCommit === null || Date.parse(run.updated_at) > Date.parse(newestCommit))) {
     // A run that paused at a limit left a comment, which stopOf read: with no stop here, the change has moved on.
-    if (usageLimitOf(comments, run) === null) status = 'failed';
+    if (usageLimitOf(comments, identityOf(cfg), run) === null) status = 'failed';
   }
 
   // Only a change waiting on a person has a waiting time; a pending deployment keeps the run's.
@@ -505,7 +513,7 @@ export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSum
     now,
   });
   const issueAuthor = issueInfo?.user?.login ?? null;
-  const read = ai === null ? null : reviewOf(ai, facts.aiReview!, comments, o.zforgeLogin);
+  const read = ai === null ? null : reviewOf(ai, facts.aiReview!, comments, identityOf(cfg), o.zforgeLogin);
   const ticket = jiraTicketOf(cfg, id);
   const view: ChangeView = {
     pr: n,
@@ -596,7 +604,7 @@ const githubUrl = (u: unknown): u is string => typeof u === 'string' && u.starts
  * and every pull request comment. A comment is zforge's only when it carries a zforge marker AND is by the
  * workflow or `zforgeLogin`: a marker from anyone else is a person's comment and links nothing.
  */
-function reviewOf(ai: AiRead, facts: AiReviewFacts, issueComments: RawComment[], zforgeLogin: string | undefined):
+function reviewOf(ai: AiRead, facts: AiReviewFacts, issueComments: RawComment[], who: Identity, zforgeLogin: string | undefined):
   { review: ReviewView | null; text: ReviewText } {
   const rec = ai.rec;
   const all: Finding[] = rec === null ? [] : [...rec.findings, ...rec.bodyOnly];
@@ -604,9 +612,8 @@ function reviewOf(ai: AiRead, facts: AiReviewFacts, issueComments: RawComment[],
   const keyOf = new Map<string, string>();
   all.forEach((f, i) => { if (!keyOf.has(f.id)) keyOf.set(f.id, String(i)); });
   const ids = new Set(keyOf.keys());
-  const trusted = (login: string): boolean =>
-    login === WORKFLOW_BOT || (zforgeLogin !== undefined && zforgeLogin !== '' && login.toLowerCase() === zforgeLogin.toLowerCase());
-  const isZforge = (body: string, login: string): boolean => body.includes(ZFORGE_MARKER) && trusted(login);
+  const trusted = (by: { login: string; authorId?: number }): boolean =>
+    isZforge(by, who) || (zforgeLogin !== undefined && zforgeLogin !== '' && by.login.toLowerCase() === zforgeLogin.toLowerCase());
   const markedId = (body: string): string | undefined => {
     const id = (FINDING_MARK.exec(body) ?? REPLY_MARK.exec(body))?.[1];
     return id !== undefined && ids.has(id) ? id : undefined;
@@ -621,7 +628,7 @@ function reviewOf(ai: AiRead, facts: AiReviewFacts, issueComments: RawComment[],
     const body = typeof raw.body === 'string' ? raw.body : '';
     const author = raw.user?.login ?? '';
     if (typeof raw.id !== 'number' || !githubUrl(raw.html_url) || Number.isNaN(Date.parse(raw.created_at))) return;
-    const kind = isZforge(body, author) ? 'zforge' : 'person';
+    const kind = body.includes(ZFORGE_MARKER) && trusted(authorOf(raw)) ? 'zforge' : 'person';
     let findingId: string | undefined;
     if (kind === 'zforge') {
       findingId = markedId(body);

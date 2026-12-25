@@ -1,6 +1,7 @@
-import { approvalsFromEvents, isBotLogin, labelEventsFromRest, REVOKE_MARKER, type RestLabelEvent, type RestReview, WORKFLOW_BOT } from '../github/client.js';
+import { approvalsFromEvents, isBotLogin, labelEventsFromRest, type RestLabelEvent, type RestReview } from '../github/client.js';
+import type { Identity } from '../github/identity.js';
 import type { ChangeView, PullSummary, RawComment, RawCommit, RawRun } from './change.js';
-import { costOf, costRecordOf, evidence as evidenceFile, fromRepo, later, MARKERS, newestMarked, notFound, spendOf, usageLimitOf } from './change.js';
+import { costOf, costRecordOf, evidence as evidenceFile, fromRepo, later, MARKERS, newestMarked, newestRevocation, notFound, spendOf, usageLimitOf } from './change.js';
 import type { CostRecord } from '../evidence/cost.js';
 import { dollarsOf, totalOf, type Spend } from '../evidence/spend.js';
 import type { ReadClient } from './github.js';
@@ -124,7 +125,7 @@ const allMarked = (comments: RawComment[], marker: string): string[] =>
   comments.filter((m) => m.body?.includes(marker)).map((m) => m.created_at);
 
 /** One closed zforge pull request: when its ticket opened, what it cost, how long it waited on people and how long the agent worked. */
-async function readOne(c: ReadClient, repo: string, pr: PullSummary, aiReview: boolean): Promise<ClosedChange> {
+async function readOne(c: ReadClient, repo: string, pr: PullSummary, aiReview: boolean, who: Identity): Promise<ClosedChange> {
   const base = `/repos/${repo}`;
   const n = pr.number;
   const id = pr.head.ref.replace(/^zforge\//, '');
@@ -150,7 +151,7 @@ async function readOne(c: ReadClient, repo: string, pr: PullSummary, aiReview: b
   checkShape(`${base}/pulls/${n}`, rawCommits, [rawEvents, rawReviews, comments], runs.data);
   const facts = factsFromCommits(parseCommits(rawCommits), undefined);
   // As change.ts: a revocation makes every earlier approval stale, so the wait restarts there.
-  const revoked = newestMarked(comments, REVOKE_MARKER, WORKFLOW_BOT);
+  const revoked = newestRevocation(comments);
   if (revoked !== null) {
     facts.specUpdatedAt = later(facts.specUpdatedAt, revoked);
     facts.planUpdatedAt = later(facts.planUpdatedAt, revoked);
@@ -193,7 +194,7 @@ async function readOne(c: ReadClient, repo: string, pr: PullSummary, aiReview: b
     url: pr.html_url,
     owner: issueData?.data?.user?.login ?? pr.user?.login ?? null,
     // A run that paused at a usage limit did not fail: the account stopped it, not the change.
-    failedRun: personRuns.some((r) => r.conclusion === 'failure' && usageLimitOf(comments, r) === null),
+    failedRun: personRuns.some((r) => r.conclusion === 'failure' && usageLimitOf(comments, who, r) === null),
     stageMs,
     mergedAt: pr.merged_at,
     ticketAt: issueData?.data?.created_at ?? pr.created_at,
@@ -235,7 +236,7 @@ function checkShape(path: string, rawCommits: unknown[], lists: unknown[][], run
  * for the figures; with `aiReview` each one's review record too. One that cannot be read is left out and counted in
  * `leftOut`, so it does not block the rest.
  */
-export async function readClosed(c: ReadClient, repo: string, since: string, o: { aiReview?: boolean } = {}): Promise<{ changes: ClosedChange[]; leftOut: number }> {
+export async function readClosed(c: ReadClient, repo: string, since: string, o: { who: Identity; aiReview?: boolean }): Promise<{ changes: ClosedChange[]; leftOut: number }> {
   const prs: PullSummary[] = [];
   for (let page = 1; ; page++) {
     const { data } = await c.get<PullSummary[]>(`/repos/${repo}/pulls?state=closed&sort=updated&direction=desc&per_page=${PAGE}&page=${page}`);
@@ -255,7 +256,7 @@ export async function readClosed(c: ReadClient, repo: string, since: string, o: 
     while (failed === undefined && next < zforge.length) {
       const i = next++;
       try {
-        read[i] = await readOne(c, repo, zforge[i]!, o.aiReview === true);
+        read[i] = await readOne(c, repo, zforge[i]!, o.aiReview === true, o.who);
       } catch (e) {
         if (unreadable(c, e)) leftOut++;
         else failed ??= { error: e };

@@ -9,7 +9,8 @@
  * comment by zforge's own Jira account with the same first line means it was posted.
  */
 import { approverWords, capital } from '../config/schema.js';
-import { WORKFLOW_BOT, type HeadPr, type IssueComment } from '../github/client.js';
+import type { HeadPr, IssueComment } from '../github/client.js';
+import { isZforge, type Identity } from '../github/identity.js';
 import { adfToText } from './adf.js';
 import type { JiraClient } from './client.js';
 
@@ -69,11 +70,11 @@ function markerValueOk(kind: string, value: string | undefined): boolean {
 /** At most this many notices are posted by one report; the rest wait for the next (a flood of forged markers stays small). */
 export const NOTICES_PER_REPORT = 10;
 
-/** The marker lines of the zforge bot's comments (the workflow's own login only). */
-export function markerLines(comments: IssueComment[]): string[] {
+/** The marker lines of zforge's comments (the workflow's bot or the project's App only). */
+export function markerLines(comments: IssueComment[], who: Identity): string[] {
   const out: string[] = [];
   for (const c of comments) {
-    if (c.login !== WORKFLOW_BOT) continue;
+    if (!isZforge(c, who)) continue;
     for (const l of c.body.split('\n')) {
       const m = MARKER_RE.exec(l.trim());
       if (m !== null && markerValueOk(m[1]!, m[2])) out.push(l.trim());
@@ -90,14 +91,14 @@ export function pickPr(prs: HeadPr[], repo: string): ReportState['pr'] {
   return p === undefined ? null : { number: p.number, open: p.state === 'open', merged: p.merged };
 }
 
-export async function gatherState(gh: ReportGithub, o: Pick<ReportState, 'key' | 'repo' | 'server' | 'runId' | 'delivered' | 'runFailed' | 'deployNext' | 'job' | 'approvers'>): Promise<ReportState> {
+export async function gatherState(gh: ReportGithub, o: Pick<ReportState, 'key' | 'repo' | 'server' | 'runId' | 'delivered' | 'runFailed' | 'deployNext' | 'job' | 'approvers'>, who: Identity): Promise<ReportState> {
   const branch = `zforge/${o.key}`;
   const pr = pickPr(await gh.pullsByHead(branch), o.repo);
   const branchExists = await gh.branchExists(branch);
   const comments = pr === null ? [] : await gh.issueComments(pr.number);
-  const markers = markerLines(comments);
+  const markers = markerLines(comments, who);
   const limit = `<!-- zforge:usage-limit ${o.runId} -->`;
-  const limited = comments.some((c) => c.login === WORKFLOW_BOT && c.body.split('\n').some((l) => l.trim() === limit));
+  const limited = comments.some((c) => isZforge(c, who) && c.body.split('\n').some((l) => l.trim() === limit));
   let deployedCommit: string | null = null;
   if (branchExists) {
     const raw = await gh.fileOnBranch(branch, `zforge-evidence/${o.key}/deploy.json`);

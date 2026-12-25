@@ -80,6 +80,10 @@ Nothing happens at all? Check that `mergeLine.enabled` is not `false` and that t
 
 GitHub does not start workflows for zforge's own pushes. Close and reopen the pull request. See [your CI](guides/your-ci.md).
 
+## zforge still posts as `github-actions[bot]`
+
+Without your own GitHub App that is expected. With one, some things still show it, and the run log says why a post did. See [zforge's name and logo](guides/identity.md#fix-a-problem).
+
 ## Other surprises
 
 - **A failed run with no jobs** appears after zforge pushed. GitHub records it for the push; nothing ran.

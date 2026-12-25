@@ -312,6 +312,8 @@ export async function look(p: Project, cfg: ZforgeConfig, run: FullRunner, o: { 
     if (status === 'ok') continue;
     if (status !== 'missing') {
       out.unknown.push(`${need.what}  ->  ${need.how}`);
+    } else if (need.keepsRunning === true) {
+      out.differs.push({ what: `${need.what} is not there, so zforge posts as github-actions: ${need.how}`, link: `https://github.com/${p.repo}/settings/secrets/actions` });
     } else if (need.kind === 'label') {
       // A note: the label is there in another case. It is not renamed.
       if (note === undefined) out.changes.push(labelChange(p.repo, need.name));

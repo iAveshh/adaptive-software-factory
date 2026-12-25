@@ -1,4 +1,4 @@
-import { envVarName, IMAGE_RE, NAME_RE } from './names.js';
+import { envVarName, IMAGE_RE, NAME_RE, RESERVED_VARIABLES } from './names.js';
 import { expandNeeds, type Profile } from './profile.js';
 import { findPack, type Pack, type PackSource, type PackUnit } from './packs.js';
 import { safeText, type EnvironmentsConfig, type LocalResource } from './schema.js';
@@ -160,7 +160,8 @@ export function resolveEnvironments(env: EnvironmentsConfig, src: PackSource, pr
         continue;
       }
       const prev = varFrom[v];
-      if (prev !== undefined) problems.push(`${v} comes from ${prev} and ${name}.${out}`);
+      if (RESERVED_VARIABLES.includes(v)) problems.push(`${name}.${out}: ${v} belongs to zforge`);
+      else if (prev !== undefined) problems.push(`${v} comes from ${prev} and ${name}.${out}`);
       else {
         varFrom[v] = `${name}.${out}`;
         vars[v] = value;

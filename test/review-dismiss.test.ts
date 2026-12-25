@@ -119,7 +119,7 @@ describe('readDismissals (S1, S3, S6)', () => {
   const results = (o: { outcomes: DismissOutcome[] }): [number, string, string | undefined][] => o.outcomes.map((x) => [x.comment, x.result, x.id]);
 
   it('applies the /dismiss of a person with write access and cleans the reason', async () => {
-    const out = await readDismissals(gh([c(500, 'alice', 'looks fine to me'), c(501, 'alice', `/dismiss h1 false alarm @bob \u202esee ${'x'.repeat(600)}`)]), 7, rec());
+    const out = await readDismissals(gh([c(500, 'alice', 'looks fine to me'), c(501, 'alice', `/dismiss h1 false alarm @bob \u202esee ${'x'.repeat(600)}`)]), 7, rec(), {});
     expect(out.outcomes).toEqual([{ comment: 501, login: 'alice', result: 'dismissed', id: 'h1' }]);
     const d = out.rec.findings[0]!.dismissed!;
     expect({ ...d, reason: '' }).toEqual({ ...D, reason: '' });
@@ -131,7 +131,7 @@ describe('readDismissals (S1, S3, S6)', () => {
     expect(out.rec.dismissReadTo).toBe(501);
   });
   it('scrubs a secret from the reason and leaves the url out when it is not a plain https URL', async () => {
-    const out = await readDismissals(gh([c(501, 'alice', '/dismiss h1 the key sk-live-123456 is a test key', { url: 'javascript:alert(1)' })]), 7, rec(), ['sk-live-123456']);
+    const out = await readDismissals(gh([c(501, 'alice', '/dismiss h1 the key sk-live-123456 is a test key', { url: 'javascript:alert(1)' })]), 7, rec(), {}, ['sk-live-123456']);
     expect(out.rec.findings[0]!.dismissed!.reason).not.toContain('sk-live-123456');
     expect('url' in out.rec.findings[0]!.dismissed!).toBe(false);
   });
@@ -143,7 +143,7 @@ describe('readDismissals (S1, S3, S6)', () => {
       c(504, 'mallory', '/dismiss h1 no access at all'),
       c(505, 'not a login', '/dismiss h1 x'),
     ]);
-    const out = await readDismissals(g, 7, rec());
+    const out = await readDismissals(g, 7, rec(), {});
     expect(results(out)).toEqual([[501, 'ignored', undefined], [502, 'ignored', undefined], [503, 'ignored', undefined], [504, 'ignored', undefined], [505, 'ignored', undefined]]);
     expect(g.lookups).toEqual(['bob', 'mallory']);
     expect(out.rec).toEqual({ ...rec(), dismissReadTo: 505 });
@@ -152,7 +152,7 @@ describe('readDismissals (S1, S3, S6)', () => {
     const out = await readDismissals(gh([
       c(501, 'alice', '/dismiss h1 was something else before', { updatedAt: '2026-12-20T10:05:00Z' }),
       { id: 502, login: 'alice', at: '2026-12-20T10:00:00Z', body: '/dismiss h1 no update time' },
-    ]), 7, rec());
+    ]), 7, rec(), {});
     expect(results(out)).toEqual([[501, 'edited', undefined], [502, 'edited', undefined]]);
     expect(out.rec.findings[0]!.status).toBe('open');
   });
@@ -171,7 +171,7 @@ describe('readDismissals (S1, S3, S6)', () => {
       // A reason of invisible characters only is empty after cleaning.
       c(509, 'alice', '/dismiss h1 \u200b\u200b'),
       c(510, 'alice', '/dismiss h1 <!-- -->'),
-    ]), 7, r);
+    ]), 7, r, {});
     expect(results(out)).toEqual([
       [501, 'usage', undefined], [502, 'no-reason', undefined], [503, 'several', undefined], [504, 'unknown', 'nope'], [505, 'closed', 'fx'],
       [506, 'decision', 'd1'], [507, 'trusted', 'criteria-unmet'], [508, 'older', 'late'], [509, 'no-reason', 'h1'], [510, 'dismissed', 'h1'],
@@ -181,36 +181,36 @@ describe('readDismissals (S1, S3, S6)', () => {
   });
   it('handles comments in id order: two findings in one read, and a second /dismiss of the same finding is closed', async () => {
     const out = await readDismissals(gh([c(503, 'alice', '/dismiss h1 again'), c(502, 'carol', '/dismiss l1 style only'), c(501, 'alice', '/dismiss h1 false alarm')]), 7,
-      rec({ findings: [f(), f({ id: 'l1', severity: 'low', title: 'Naming' })] }));
+      rec({ findings: [f(), f({ id: 'l1', severity: 'low', title: 'Naming' })] }), {});
     expect(results(out)).toEqual([[501, 'dismissed', 'h1'], [502, 'dismissed', 'l1'], [503, 'closed', 'h1']]);
     expect(out.rec.findings.map((x) => x.dismissed?.login)).toEqual(['alice', 'carol']);
     expect(out.rec.green).toBe(true);
   });
   it('handles each comment once: nothing at or below the read mark is read again (Review Focus 2)', async () => {
     const comments = [c(501, 'alice', '/dismiss h1 it is fixed already'), c(502, 'alice', 'thanks')];
-    const first = await readDismissals(gh(comments), 7, rec({ findings: [f({ status: 'fixed' })] }));
+    const first = await readDismissals(gh(comments), 7, rec({ findings: [f({ status: 'fixed' })] }), {});
     expect(results(first)).toEqual([[501, 'closed', 'h1']]);
     // The finding is open again in a later round: the refused comment must not dismiss it now.
-    const later = await readDismissals(gh(comments), 7, { ...first.rec, findings: [f()] });
+    const later = await readDismissals(gh(comments), 7, { ...first.rec, findings: [f()] }, {});
     expect(later.outcomes).toEqual([]);
     expect(later.rec.findings[0]!.status).toBe('open');
   });
   it('stops at a permission lookup that fails and leaves that comment for the next read', async () => {
     const before = rec();
-    const out = await readDismissals(gh([c(501, 'carol', '/dismiss h1 false alarm'), c(502, 'alice', '/dismiss h1 false alarm')], { carol: new Error('HTTP 502'), alice: 'write' }), 7, before);
+    const out = await readDismissals(gh([c(501, 'carol', '/dismiss h1 false alarm'), c(502, 'alice', '/dismiss h1 false alarm')], { carol: new Error('HTTP 502'), alice: 'write' }), 7, before, {});
     expect(out.outcomes).toEqual([]);
     expect(out.rec).toBe(before);
   });
   it('handles at most DISMISS_MAX_PER_READ comments that need a permission lookup in one read', async () => {
     const many = Array.from({ length: 25 }, (_, i) => c(501 + i, 'alice', `/dismiss nope${i} x`));
-    const out = await readDismissals(gh(many), 7, rec());
+    const out = await readDismissals(gh(many), 7, rec(), {});
     expect(out.outcomes).toHaveLength(DISMISS_MAX_PER_READ);
     expect(out.rec.dismissReadTo).toBe(520);
   });
   it('drops bot comments before the cap: 25 /dismiss comments of a bot, then a person\'s, which is handled in the same read', async () => {
     const bots = Array.from({ length: 25 }, (_, i) => c(501 + i, 'github-actions[bot]', `/dismiss h1 the builder says so ${i}`));
     const g = gh([...bots, c(526, 'alice', '/dismiss h1 false alarm')]);
-    const out = await readDismissals(g, 7, rec());
+    const out = await readDismissals(g, 7, rec(), {});
     expect(out.outcomes).toHaveLength(26);
     expect(out.outcomes.slice(0, 25).every((o) => o.result === 'ignored')).toBe(true);
     expect(out.outcomes[25]).toEqual({ comment: 526, login: 'alice', result: 'dismissed', id: 'h1' });
@@ -221,18 +221,18 @@ describe('readDismissals (S1, S3, S6)', () => {
   it('moves the read mark over bot comments for free, and stops before the first comment over the cap', async () => {
     const people = Array.from({ length: DISMISS_MAX_PER_READ }, (_, i) => c(501 + i, 'alice', `/dismiss nope${i} x`));
     const bots = Array.from({ length: 5 }, (_, i) => c(521 + i, 'helper', '/dismiss h1 an app says so', { bot: true }));
-    const out = await readDismissals(gh([...people, ...bots, c(526, 'alice', '/dismiss h1 false alarm'), c(527, 'not a login', '/dismiss h1 x')]), 7, rec());
+    const out = await readDismissals(gh([...people, ...bots, c(526, 'alice', '/dismiss h1 false alarm'), c(527, 'not a login', '/dismiss h1 x')]), 7, rec(), {});
     expect(out.outcomes).toHaveLength(DISMISS_MAX_PER_READ + 5);
     expect(out.rec.dismissReadTo).toBe(525);
     expect(out.rec.findings[0]!.status).toBe('open');
     // The next read starts at the person's comment.
-    const next = await readDismissals(gh([...people, ...bots, c(526, 'alice', '/dismiss h1 false alarm'), c(527, 'not a login', '/dismiss h1 x')]), 7, out.rec);
+    const next = await readDismissals(gh([...people, ...bots, c(526, 'alice', '/dismiss h1 false alarm'), c(527, 'not a login', '/dismiss h1 x')]), 7, out.rec, {});
     expect(next.outcomes.map((o) => [o.comment, o.result])).toEqual([[526, 'dismissed'], [527, 'ignored']]);
     expect(next.rec.dismissReadTo).toBe(527);
   });
   it('returns the record as it was when no /dismiss comment is new, and ignores a comment without an id', async () => {
     const before = rec();
-    const out = await readDismissals(gh([c(500, 'alice', 'hello'), { login: 'alice', at: '2026-12-20T10:00:00Z', updatedAt: '2026-12-20T10:00:00Z', body: '/dismiss h1 x' }]), 7, before);
+    const out = await readDismissals(gh([c(500, 'alice', 'hello'), { login: 'alice', at: '2026-12-20T10:00:00Z', updatedAt: '2026-12-20T10:00:00Z', body: '/dismiss h1 x' }]), 7, before, {});
     expect(out).toEqual({ rec: before, outcomes: [] });
     expect(out.rec).toBe(before);
   });
@@ -272,16 +272,16 @@ describe('readDismissals with the real GhCliClient (S6)', () => {
 
   it('a lookup that fails (not a 404) does not use up the comment; the next read dismisses it', async () => {
     const before = rec();
-    const bad = await readDismissals(new GhCliClient(runner({ stdout: '{"message":"Server Error","status":"502"}', exitCode: 1 }), 'o/r'), 7, before);
+    const bad = await readDismissals(new GhCliClient(runner({ stdout: '{"message":"Server Error","status":"502"}', exitCode: 1 }), 'o/r'), 7, before, {});
     expect(bad.outcomes).toEqual([]);
     expect(bad.rec).toBe(before);
     expect(bad.rec.dismissReadTo).toBeUndefined();
-    const good = await readDismissals(new GhCliClient(runner(WRITE), 'o/r'), 7, bad.rec);
+    const good = await readDismissals(new GhCliClient(runner(WRITE), 'o/r'), 7, bad.rec, {});
     expect(results(good)).toEqual([[501, 'dismissed', 'h1']]);
     expect(good.rec.dismissReadTo).toBe(501);
   });
   it('a 404 means no access: the comment is ignored and the mark moves', async () => {
-    const out = await readDismissals(new GhCliClient(runner({ stdout: '{"message":"Not Found","status":"404"}', exitCode: 1 }), 'o/r'), 7, rec());
+    const out = await readDismissals(new GhCliClient(runner({ stdout: '{"message":"Not Found","status":"404"}', exitCode: 1 }), 'o/r'), 7, rec(), {});
     expect(results(out)).toEqual([[501, 'ignored', undefined]]);
     expect(out.rec.dismissReadTo).toBe(501);
     expect(out.rec.findings[0]!.status).toBe('open');

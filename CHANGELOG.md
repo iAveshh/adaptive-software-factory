@@ -4,6 +4,9 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 ## Unreleased
 
+- **zforge says who it is.** Every pull request description starts, and every comment and review ends, with a small logo and **zforge**. It is built and tested against stand-ins only.
+- **zforge's own name and logo on GitHub** (optional, `github.app`). `zforge identity` makes a GitHub App of your own, and zforge then opens pull requests, comments, reviews and commits as it. It needs `network.mode` `report` or `enforce`. Not seen on real GitHub yet. See [the guide](docs/guides/identity.md).
+- The agent no longer comments with `gh`. `gh pr comment`, `gh pr edit` and `gh pr create` left its allowed commands. It writes `zforge-work/say.md`, and zforge posts it as "Agent summary", with mentions and hidden markers made harmless. `zforge run` prints it on your terminal instead.
 - **The merge line.** Comment `/zforge merge` on a finished change and zforge lands such changes one after another, each tested together with what landed before it. The builder solves text conflicts. `/zforge merge off` takes a change out. A turn that stops at the Claude usage limit keeps its place, and the line waits. It is on by default (`mergeLine.enabled`). It is tested against stand-ins only and has not run on real GitHub yet.
 - With the line on, the "ready" comment names `/zforge merge`, and `zforge check` warns about workflows that start on a push to the default branch: zforge's merge does not start them.
 - Fixed: with the AI reviewer off, a dispatched run of a closed pull request could open a new one (only reachable with `jira.tickets`, or with the merge line).
@@ -23,6 +26,7 @@ Each release has a section here. Read "Needs your attention" before you update a
 - This changes the workflow file: run `zforge update`, and after you merge it `zforge update --open-changes`. A change of `deploy.approval` now changes the workflow file too: `zforge settings set` writes it again.
 - zforge can now merge a pull request, after a person comments `/zforge merge`. Every closed zforge pull request and the weekly schedule start one short `line` job, also if nobody ever comments the command. `mergeLine.enabled: false` in `zforge.yaml` plus `zforge update` removes it.
 - A workflow that runs on a push to your default branch is not started by zforge's merge.
+- A resource under `environments` is refused when one of its variables would be called `ZFORGE_GITHUB_APP_KEY`, `ZFORGE_GITHUB_APP_BOT_ID`, `ZFORGE_GITHUB_VOICE_TOKEN`, `ZFORGE_VOICE_AT` or `ZFORGE_VOICE_SLUG`.
 
 ## 2.1.0 (2026-12-24)
 

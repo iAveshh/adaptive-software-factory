@@ -282,6 +282,19 @@ describe('readChange', () => {
     expect('limit' in other).toBe(false);
   });
 
+  it("with an App, its comment says the run paused, but it cannot revoke an approval", async () => {
+    const cfg = await config((c) => ({ ...c, github: { app: { enabled: true, slug: 'zforge-acme', clientId: 'Iv23liabc', botId: 4242 } } }));
+    const user = { login: 'zforge-acme[bot]', id: 4242 };
+    const failed = runsWith({ conclusion: 'failure', run_started_at: '2026-12-14T21:25:00Z', updated_at: '2026-12-14T21:30:00Z' });
+    const body = limitComment({ limit: { name: '5-hour', resets: null }, licence: true, stage: 'draft-spec', pr: 16, runId: String(RUN16), runUrl: 'u' });
+    const comments = [{ id: 1, body, created_at: '2026-12-14T21:29:00Z', user }];
+    expect((await at('81953e3', { [RUNS16]: failed, '/issues/16/comments': comments }, cfg)).status).toBe('limited');
+    expect((await at('81953e3', { [RUNS16]: failed, '/issues/16/comments': comments })).status).toBe('failed');
+    const revoke = { body: '<!-- zforge:revoke-approvals -->', created_at: '2026-12-14T21:37:30Z', user };
+    const recordedComments = recorded(`/repos/${REPO}/issues/16/comments`) as unknown[];
+    expect((await at('3e463c0', { '/issues/16/events': events16, '/issues/16/comments': [...recordedComments, revoke] }, cfg)).stage).toBe('deploy');
+  });
+
   it('a /zforge run is not in the run list: the comments say what happened after a pause', async () => {
     const newest = Date.parse(parseCommits(upTo('81953e3')).at(-1)!.at);
     const after = (min: number) => new Date(newest + min * 60_000).toISOString();
