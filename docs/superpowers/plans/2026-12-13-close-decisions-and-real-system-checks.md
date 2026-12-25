@@ -452,6 +452,14 @@ Team trial points T2 and T3. The owner chose that zforge merges after a person c
 - [ ] Merge into `main` (needs the owner's yes) and release.
 - [ ] Run `acceptance/merge-line.md` on real GitHub, with the four points to confirm there.
 
+## Next: zforge's own name and logo on GitHub (owner, 2026-12-24)
+
+Design: `docs/superpowers/specs/2026-12-24-github-identity-design.md`; plan: `docs/superpowers/plans/2026-12-24-github-identity.md`.
+
+- [x] Built: the zforge line, the agent's `say.md`, the App's voice and commit author, `zforge identity`, `zforge check`, docs. Tested against stand-ins only; not yet seen on real GitHub.
+- [ ] Merge into `main` (needs the owner's yes) and release.
+- [ ] The owner runs `zforge identity` in the pastebin trial; then run `acceptance/github-identity.md` there.
+
 ## Global Constraints
 
 - Test repositories are private and throwaway unless a task says otherwise. Test runs use `claude-haiku-5-5` (or the Haiku id of the provider); say the expected spend before starting a run.

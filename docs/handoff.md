@@ -87,6 +87,7 @@ Everything here is merged into `main`.
 | Any project by configuration | language detection, `stack.tools`, one `model` setting | [settings](settings.md) |
 | Status app | read-only cards: the changes in flight, spend for each pull request and each agent, 14-day figures; the board with spend (2026-12-24) is not yet seen in a host | [`status-app.md`](status-app.md) |
 | Merge line | finished changes land one after another, tested together; the builder solves text conflicts. Tested against stand-ins only, not yet on real GitHub | [merge line](daily-use.md#the-merge-line), design `superpowers/specs/2026-12-24-merge-line-design.md` |
+| zforge's own name | the zforge line on every post; optionally your own GitHub App as author (`zforge identity`). Tested against stand-ins only, not yet on real GitHub | [guide](guides/identity.md) |
 | Tokens and spend | what each agent used, on every pull request and in the status app; checked against real agents on a licence, and seen on a real pull request | [what a change used](daily-use.md#what-a-change-used) |
 | Evaluation | a known-bug set for the reviewer and a test-ticket bench | [maintainers](maintainers.md) |
 | Docs rewrite | new user pages, guides and picture | merged 2026-12-23, PR 57 (plan `superpowers/plans/2026-12-24-docs-and-onboarding.md`) |
@@ -117,7 +118,7 @@ The docs rewrite is merged (PR 57). It carries out the docs reminder (added 2026
 
 ### Still to build or fix
 
-- zforge's own name and logo on GitHub, in place of `github-actions[bot]`: designed (`superpowers/specs/2026-12-24-github-identity-design.md`), approved; the workflow part is built after the merge order (T3).
+- zforge's own name and logo on GitHub, in place of `github-actions[bot]`: built (`superpowers/specs/2026-12-24-github-identity-design.md`, [guide](guides/identity.md)), not yet seen on real GitHub. Run `acceptance/github-identity.md` after the owner made their App in the trial.
 - The learnings of the stress test (`acceptance/stress-test.md`, W1 to W19 so far). Owner, 2026-12-24: run all five waves first and record what each teaches, then decide on the repairs together. See "Stress test: learn first, then repair" in the plan.
 - The open points T1 to T13 of the team trial (`acceptance/team-trial.md`). T1 (a clear message at the usage limit), T8 (missed questions) and T9 (a second deploy request) are built and wait for the next release; T8 and T9 were seen working on real GitHub on 2026-12-24. T2 and T3 are built too (the merge line) and not yet seen on real GitHub (`acceptance/merge-line.md`).
 - A local run posts no "spec ready" notice on a Jira ticket.

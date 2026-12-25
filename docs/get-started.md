@@ -70,6 +70,8 @@ A test command must be one plain command, without `;`, `|`, `&`, `$` or redirect
 5. You see `zforge is set up` and the address for your first ticket.
 6. Run `zforge check`. Each line should say `ok`. Fix every `missing` line that is not marked optional. Read each `warning` and run its fix if it applies to you. `unknown` means your login or plan could not read it.
 
+zforge's pull requests and comments show `github-actions[bot]` as their author. To give them zforge's name and logo, see [zforge's name and logo](guides/identity.md).
+
 ## Your first ticket
 
 1. Open the address from the setup. It opens the zforge ticket form.
