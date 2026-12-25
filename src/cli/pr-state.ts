@@ -1,0 +1,92 @@
+/**
+ * The top of the pull request's description: what the reader must do now, from the stage the run ended with. It claims
+ * only what the facts hold, and whatever was checked is named with its commit, so a later push is not covered.
+ */
+import { approverWords, specPlanApprovers, type ZforgeConfig } from '../config/schema.js';
+import { box, stopText } from '../github/layout.js';
+
+export interface PrState {
+  /** The stage the run stopped at ('' or unknown: no box, unless it failed). */
+  stage: string;
+  failed: boolean;
+  /** The commit the description is built from. */
+  tip?: string;
+  /** Agent stages of this change run on a person's computer. */
+  local?: boolean;
+  /** The change has its turn in the merge line: nobody is asked to merge it. */
+  inTurn?: boolean;
+}
+
+export interface StateFacts {
+  id: string;
+  /** The trusted test run of the commit passed. */
+  tested: boolean;
+  /** The AI review of exactly this code is green. */
+  reviewed: boolean;
+  /** `yes`: exactly this code was deployed; `older`: other code was. */
+  deployed: 'yes' | 'older' | 'no';
+  /** A link to a record file, or null (the file or the repository is unknown). */
+  link: (file: string) => string | null;
+}
+
+const WORKING = new Set(['draft-spec', 'draft-plan', 'build', 'verify', 'ai-review', 'ai-fix', 'ci-fix', 'resolve']);
+const NEWEST = 'The newest zforge comment below';
+
+/** "a", "a and b", "a, b and c". */
+const and = (words: string[]): string => (words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)!}`);
+
+export function stateBox(state: PrState, config: ZforgeConfig, facts: StateFacts): string {
+  const short = state.tip !== undefined && /^[0-9a-f]{40}$/.test(state.tip) ? state.tip.slice(0, 7) : null;
+  const asOf = short === null ? '' : `, as of commit \`${short}\``;
+  const main = config.codeHost.defaultBranch;
+  const you = (text: string): string => box('IMPORTANT', text);
+  /** "It is built and tested, as of commit `x`.", or nothing without a commit to name. */
+  const done = (): string => (short === null ? '' : ` It is ${and(['built', ...(facts.tested ? ['tested'] : []), ...(facts.reviewed ? ['reviewed'] : []), ...(facts.deployed === 'yes' ? ['deployed'] : [])])}${asOf}.`);
+  if (state.failed) {
+    return stopText({ why: 'the last run did not finish', todo: `read ${NEWEST.toLowerCase()}. It says what went wrong and how to go on.` });
+  }
+  if (WORKING.has(state.stage)) {
+    return state.local === true
+      ? `**The next step runs on a person's computer.** Run \`node .zforge/zforge.mjs run ${facts.id}\` there.`
+      : '**zforge is working on this.** Nothing is needed from you. If a newer comment below says it stopped, follow that comment.';
+  }
+  switch (state.stage) {
+    case 'await-spec-approval':
+    case 'await-plan-approval': {
+      const doc = state.stage === 'await-spec-approval' ? 'spec' : 'plan';
+      const approvers = specPlanApprovers(config);
+      const url = facts.link(`${doc}.md`);
+      return you([
+        `**Your turn: approve the ${doc}.** Read ${url === null ? `the ${doc}` : `[the ${doc}](${url})`}, then add the label \`zforge:${doc}-approved\`.${approvers === undefined ? '' : ` Only ${approverWords(approvers)} can approve it.`} A pull request review does not count.`,
+        `To have it written again, comment \`/zforge revise\` and say what to change. ${NEWEST} has the details.`,
+      ].join('\n'));
+    }
+    case 'await-decision':
+      return you(`**To answer: the AI reviewer's questions.** Write \`/decide <id> <answer>\` as a new comment for each one. The zforge comments below show each question and its id.`);
+    case 'await-ai-review-help':
+      return stopText({ why: 'the AI review is paused', todo: `comment \`/zforge\` to try again, close one finding with \`/dismiss <id> <reason>\`, or add the label \`zforge:ai-review-override\`. ${NEWEST} says why it paused.` });
+    case 'await-ci':
+      return stopText({ why: 'your own checks have not passed', todo: `read ${NEWEST.toLowerCase()}. It says which checks zforge waits for and how to go on.` });
+    case 'ci':
+      return `**zforge is waiting for your own checks${short === null ? '' : ` on commit \`${short}\``}.** Nothing is needed from you yet.`;
+    case 'await-review':
+      return you(`**Your turn: review this high-risk change.** A configured reviewer approves the pull request. Then comment \`/zforge\`.${done()} ${NEWEST} lists the steps.`);
+    case 'await-deploy-approval':
+      return you(`**Your turn: approve the deploy.** Add the label \`zforge:deploy-approved\`.${done()}\nA label added before the code was last tested does not count: remove it and add it again.`);
+    case 'deploy':
+      // With a protected environment GitHub holds the deploy job until a person approves it; no comment asks for that.
+      return config.deploy.approval === 'environment'
+        ? you(`**Your turn: approve the deploy.** Open the waiting workflow run in the Actions tab, choose "Review deployments" and approve \`${config.deploy.environment}\`.${done()}\nA comment says when the deploy is done. Then you can merge.`)
+        : `**The deploy comes next.** Nothing is needed from you now.${done()} A comment says when the deploy is done. Then you can merge.`;
+    case 'await-conflict-help':
+      return stopText({ why: `the branch conflicts with \`${main}\``, todo: `read ${NEWEST.toLowerCase()} and solve the conflicts as it says.` });
+    case 'done': {
+      const older = facts.deployed === 'older' ? '\nAn older version of this code is deployed, not this one.' : '';
+      if (state.inTurn === true) return `**zforge is merging this change in its turn.** Nothing is needed from you.${done()}${older}`;
+      const how = config.mergeLine.enabled ? 'Comment `/zforge merge`, or use GitHub\'s merge button.' : 'Use GitHub\'s merge button.';
+      return you(`**Your turn: merge this change.**${done()} ${how}${older}`);
+    }
+    default:
+      return '';
+  }
+}

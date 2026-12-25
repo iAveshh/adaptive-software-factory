@@ -3496,6 +3496,36 @@ if [ "\${GITHUB_EVENT_NAME:-}" = workflow_dispatch ]${jiraStart ? ' && [ -z "${Z
 fi
 `;
 
+/** The pull request's title and body, for the run job's loop and the deploy job. */
+const prText = (net: boolean): string => `# The pull request title and body (PRT/t, PRT/b), built by the trusted CLI from pr.md, spec.md, meta.json,
+# test-result.json and baseline.json on the authenticated remote tip, the measured size (no size when it cannot be
+# measured), the test-integrity facts of the diff, the ticket's relations (item 5, read from the API) and the base
+# (item 8, measured in the fresh repository). $1: the stage the run stands at ('' none); the rest goes to pr-body.
+pr_text() {
+  local n code st="\${1:-}" a=()
+  shift || true
+  fetch_tip || return 1
+  code="$(code_sig "$RTIP" || true)"
+  [[ "$code" =~ ^[0-9a-f]{64}$ ]] || code=""
+  a=("$@")
+  # The stage speaks of the code its facts were read from, never of a push that came after.
+  [ -z "$st" ] || { [ -n "\${TIP_CODE:-}" ] && [ "$TIP_CODE" != "$code" ]; } || a+=(--stage "$st")
+  [ -z "$code" ] || a+=(--code "$code")
+  PRT="$(mktemp -d "$RUNNER_TEMP/prt.XXXXXX")" && mkdir "$PRT/$ID" || return 1
+  for n in ${PR_SOURCES.join(' ')}${net ? ' network.json' : ''}; do fgit cat-file blob "refs/remotes/tip:$EV/$n" > "$PRT/$ID/$n" 2> /dev/null || rm -f "$PRT/$ID/$n"; done
+  fgit fetch -q --no-tags "$ORIGIN_URL" "$BASE_SHA" && fgit diff --numstat "$BASE_SHA...$RTIP" -- . ':(exclude)zforge-evidence' > "$PRT/n" 2> /dev/null || rm -f "$PRT/n"
+  # The patch for the test-integrity line, in its own statement: a failure removes only "$PRT/p" (the line says unknown).
+  # --text: a file with a NUL byte or a -diff attribute shows its lines, so a skip marker in it cannot hide.
+  fgit diff -M -U0 --text --no-color --no-ext-diff --no-textconv "$BASE_SHA...$RTIP" -- . ':(exclude)zforge-evidence' > "$PRT/p" 2> /dev/null || rm -f "$PRT/p"
+  tcli pr-body --change "$ID" --evidence-dir "$PRT" --numstat-file "$PRT/n" --patch-file "$PRT/p" --title-out "$PRT/t" --body-out "$PRT/b" --config "$ZFORGE_CONFIG" \\
+    --repo "$GITHUB_REPOSITORY" --git-dir "$FR" --tip "$RTIP" --base "$BASE_SHA"${net ? ' --network-file "$PRT/$ID/network.json"' : ''} "\${a[@]}"
+}
+# The description follows the run. A failure is only a warning: in a subshell, so nothing of it reaches the run.
+pr_edit() {
+  ( pr_text "$@" && gh pr edit "$PR" --title "$(cat "$PRT/t")" --body-file "$PRT/b" > /dev/null ) || echo "::warning::could not update the pull request description"
+}
+`;
+
 export function runHarnessScript(command: string, head = '', credential: string | null = null, projectCommands: string[] = [], mode: LoopMode = 'agent', format = false, ai: AiReviewRender | null = null, envNames: readonly string[] = [], ci = false, net = false, jiraId = false, line = false, dispatch: { jiraStart: boolean } | null = null): string {
   if (credential !== null && !ENV_NAME.test(credential)) throw new Error(`invalid credential env name ${JSON.stringify(credential)}`);
   if (mode === 'local' && credential !== null) throw new Error('the local-mode loop holds no credential');
@@ -3601,23 +3631,7 @@ baseline() {
   fi
   printf '{"measured":false,"reason":"%s"}\n' "$why" > "$EV/baseline.json"
 }
-# The pull request title and body (PRT/t, PRT/b), built by the trusted CLI from pr.md, spec.md, meta.json,
-# test-result.json and baseline.json on the authenticated remote tip, the measured size (no size when it cannot be
-# measured), the test-integrity facts of the diff, the ticket's relations (item 5, read from the API) and the base
-# (item 8, measured in the fresh repository).
-pr_text() {
-  local n
-  fetch_tip || return 1
-  PRT="$(mktemp -d "$RUNNER_TEMP/prt.XXXXXX")" && mkdir "$PRT/$ID" || return 1
-  for n in ${PR_SOURCES.join(' ')}${net ? ' network.json' : ''}; do fgit cat-file blob "refs/remotes/tip:$EV/$n" > "$PRT/$ID/$n" 2> /dev/null || rm -f "$PRT/$ID/$n"; done
-  fgit fetch -q --no-tags "$ORIGIN_URL" "$BASE_SHA" && fgit diff --numstat "$BASE_SHA...$RTIP" -- . ':(exclude)zforge-evidence' > "$PRT/n" 2> /dev/null || rm -f "$PRT/n"
-  # The patch for the test-integrity line, in its own statement: a failure removes only "$PRT/p" (the line says unknown).
-  # --text: a file with a NUL byte or a -diff attribute shows its lines, so a skip marker in it cannot hide.
-  fgit diff -M -U0 --text --no-color --no-ext-diff --no-textconv "$BASE_SHA...$RTIP" -- . ':(exclude)zforge-evidence' > "$PRT/p" 2> /dev/null || rm -f "$PRT/p"
-  tcli pr-body --change "$ID" --evidence-dir "$PRT" --numstat-file "$PRT/n" --patch-file "$PRT/p" --title-out "$PRT/t" --body-out "$PRT/b" --config "$ZFORGE_CONFIG" \\
-    --repo "$GITHUB_REPOSITORY" --git-dir "$FR" --tip "$RTIP" --base "$BASE_SHA"${net ? ' --network-file "$PRT/$ID/network.json"' : ''}
-}
-# Opens the pull request after intake (trusted; the agent never needs gh pr create).
+${prText(net)}# Opens the pull request after intake (trusted; the agent never needs gh pr create).
 open_pr() {
   local own
   own="$(own_sha)" || return 1
@@ -3625,7 +3639,7 @@ open_pr() {
   local t="Zforge change $ID" b=(--body "${SIGNATURE}
 
 Zforge change $ID\${ISSUE:+ for #$ISSUE}. Tier: $TIER. Evidence: zforge-evidence/$ID/.")
-  if pr_text; then t="$(cat "$PRT/t")" && b=(--body-file "$PRT/b"); fi
+  if pr_text "$STAGE"; then t="$(cat "$PRT/t")" && b=(--body-file "$PRT/b"); fi
   gh pr create --head "zforge/$ID" --base "$DEFAULT_BRANCH" --title "$t" "\${b[@]}" > /dev/null || return 1
   PR="$(${prOfHead('"zforge/$ID"')})"
 }
@@ -3801,6 +3815,9 @@ ${line ? `    "resolve "*)
 ${line ? LINE_FUNCTIONS : ''}${ci ? ciFunctions(ai) : ''}${ai === null ? (dispatch === null ? '' : noPrGuard(dispatch.jiraStart)) : aiLoopFunctions(ai.jiraStart === true, line)}FAILED=0
 DONE=0
 LAST=""
+# PR_QUIET: the run started no stage. PR_SAID: the description already says that an agent is working.
+PR_QUIET=""
+PR_SAID=""
 if [ -n "$LOCAL_MODE" ] && [ -z "$PR" ]; then PR="$(${prOfHead('"zforge/$ID"')})"; fi
 if [ -n "$LOCAL_MODE" ] && ! local_records; then
   echo "::error::the spec, plan or verification record of zforge/$ID could not be stamped"
@@ -3836,6 +3853,7 @@ ${line ? LINE_HEAD : ''}${ai === null ? '' : `  # A member's replies to low find
       await-decision | await-ai-review-help) ;;
       *)
         echo "::notice::stage $STAGE is not a wait for answers: this answer run ends; the change's next iteration reads the answers"
+        PR_QUIET=1
         DONE=1
         break
         ;;
@@ -4040,6 +4058,7 @@ ${jiraId ? `  # jira.projectKey: a spec needs the ticket's Jira id, so a ticket 
     LAST=""
     continue
   fi
+  if [ -n "$PR" ] && [ -z "$PR_SAID" ]; then PR_SAID=1; pr_edit "$STAGE"; fi
   if ! run_harness "$STAGE" "$SKILL"; then
     if [ -n "$CMD" ] && [ -z "$LIMIT_FREED" ]; then cmd_failed; fi
     FAILED=1
@@ -4086,7 +4105,15 @@ ${ai === null ? `  echo "::error::iteration cap reached"
   fi
 `}fi
 # The pull request's title and body follow what is on the branch now (idempotent; a failure is only a warning).
-[ -z "$PR" ] || { pr_text && gh pr edit "$PR" --title "$(cat "$PRT/t")" --body-file "$PRT/b" > /dev/null; } || echo "::warning::could not update the pull request description"
+# No stage where its text would be untrue: a run that only read answers (a /dismiss run computed none at all), a ticket that runs no agent, or a deploy that
+# cannot start. A wait for conflicts ends the loop with the stage it had.
+PR_STAGE="\${STAGE:-}"
+[ "\${UPD:-}" != wait ] || PR_STAGE=await-conflict-help
+if [ -n "$PR_QUIET" ] || [[ "\${ZFORGE_TICKET_STOP:-}" =~ ^(blocked|parts)$ ]]; then PR_STAGE=""; fi
+if [ "$PR_STAGE" = deploy ] && ! protected_as_default refs/remotes/tip; then PR_STAGE=""; fi
+PR_FLAGS=()
+[ "$FAILED" -eq 0 ] || PR_FLAGS+=(--failed)
+[ -z "$PR" ] || pr_edit "$PR_STAGE" "\${PR_FLAGS[@]}" \${LOCAL_MODE:+--local}${line ? ' \${TURN_ON:+--in-turn}' : ''}
 ${line ? 'line_out\n' : ''}exit "$FAILED"
 `;
 }
@@ -4535,7 +4562,7 @@ fi
 export function deployStepScript(secretNames: string[] = [], ai: AiReviewRender | null = null, ci = false, net = false, install = false): string {
   const unset = secretNames.filter((n) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(n)).join(' ');
   return `${prelude('false', '', [], false, ai, false, false, [], false, net)}
-${deployChecks(ci)}tcli checkpoint check --change "$ID" --before deploy --config "$ZFORGE_CONFIG"
+${prText(net)}${deployChecks(ci)}tcli checkpoint check --change "$ID" --before deploy --config "$ZFORGE_CONFIG"
 if ! deploy_tree_ok; then
   [ -n "$COMMENTED" ] || comment "Zforge stopped: the code to deploy differs from the verified commit (a change after verification, or a dirty work tree); nothing was deployed."
   exit 1
@@ -4572,6 +4599,11 @@ fi
 # comment: a failure here changes nothing about the deploy.
 SPEND="$(tcli cost show --change "$ID" --config "$ZFORGE_CONFIG" 2> /dev/null || true)"
 [ -z "$SPEND" ] || SPEND=$'\\n\\n'"$SPEND"
+# The description still asks for the deploy: it says now that the change can be merged, or that the deploy failed.
+if [ -n "$PR" ]; then
+  TIP_CODE="$ZFORGE_VERIFIED_CODE"
+  if [ "$DRC" -eq 0 ]; then pr_edit done; else pr_edit "" --failed; fi
+fi
 if [ "$DRC" -eq 0 ]; then comment "Zforge: deployed (see zforge-evidence/$ID/deploy.json).$SPEND"; else comment "Zforge: the deploy failed (exit $DRC); see zforge-evidence/$ID/deploy.json.$SPEND"; fi
 exit "$DRC"
 `;

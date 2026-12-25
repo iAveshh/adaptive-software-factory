@@ -92,7 +92,7 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     expect(j2.rc, j2.out).not.toBe(0);
     const runs = (JSON.parse(p.remoteFile(`${EV}/cost.json`)!) as { runs: Obj[] }).runs;
     expect(runs.at(-1)).toEqual({ stage: 'draft-plan', model: null, costUsd: null, billing: 'api', failed: true });
-    expect(p.gh()['prBody']).toContain('Spend: at least $0.01 by API key; tokens not recorded; 2 agent runs; 1 run gave no figure\n');
+    expect(p.gh()['prBody']).toContain('| **AI use** | At least $0.01 by API key; tokens not recorded; 2 agent runs; 1 run gave no figure |');
     expect(p.gh()['prBody']).toContain('| Plan | 1 (1 failed) | — | — | — | — |');
   });
   it('an agent that rewrites and pushes cost.json during its run does not change the record', () => {
@@ -237,11 +237,12 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     expect(p.gh()['pr']).toBe(5);
     // The workflow set the title and body from pr.md and what it measured itself.
     expect(p.gh()['prTitle']).toBe('Add a thing (issue-1)');
-    expect(p.gh()['prBody']).toContain('## Why\nUsers asked for it.');
+    expect(p.gh()['prBody']).toContain('> **Your turn: approve the spec.**');
+    expect(p.gh()['prBody']).toContain('**Why:** Users asked for it.');
     expect(p.gh()['prBody']).toContain('Closes #1');
-    expect(p.gh()['prBody']).toContain('Size: +0 −0 in 0 files');
-    // Measured by trusted code from the diff, right after the Tests line.
-    expect(p.gh()['prBody']).toContain('Tests: not run yet\nTest integrity: no test file deleted or renamed, no skip marker added\n');
+    expect(p.gh()['prBody']).toContain('| **Size** | 0 lines added, 0 removed, in 0 files |');
+    // Measured by trusted code from the diff, right after the Tests row.
+    expect(p.gh()['prBody']).toContain('| **Tests and build** | Not run yet |\n| **Existing tests** | None removed, renamed or skipped |\n');
 
     p.approve('spec');
     const j2 = p.job('run', LABELED);
@@ -258,9 +259,11 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     expect(j3.out).toContain('stage verify');
     expect(j3.stage).toBe('deploy');
     expect(j3.out).not.toContain('stage draft-plan');
-    expect(p.gh()['prBody']).toContain('Spend: about $0.05 by API key; tokens not recorded; 4 agent runs\n');
+    expect(p.gh()['prBody']).toContain('| **AI use** | About $0.05 by API key; tokens not recorded; 4 agent runs |');
     expect(p.gh()['prBody']).toContain('| Agent | Runs | New input | Cached input | Output | At API prices |\n|---|---:|---:|---:|---:|---:|\n| Spec | 1 | — | — | — | $0.01 |');
     expect(p.gh()['prBody']).toContain('| **Total** | 4 | — | — | — | **$0.05** |');
+    // The environment holds the deploy job until a person approves it: the description says so.
+    expect(p.gh()['prBody']).toContain('> **Your turn: approve the deploy.**');
     // A2: the authoritative test result comes from the trusted run-tests, with a minimal env.
     expect(JSON.parse(p.remoteFile(`${EV}/test-result.json`))).toMatchObject({ command: 'npm test', exitCode: 0 });
     expect(p.remoteFile(`${EV}/test-output.txt`)).toContain('all tests pass');
@@ -291,6 +294,8 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     // B: deploy.json records the commit that was deployed: the remote tip before deploy.json was persisted.
     expect(rec.commit).toBe(sh(p.dir, `git --git-dir="${p.origin}" rev-parse refs/heads/zforge/issue-1~1`));
     expect(rec.output).not.toContain('dep-secret-value');
+    // After the deploy the description asks for the merge, and claims the deploy of this commit's code.
+    expect(p.gh()['prBody']).toMatch(/> \*\*Your turn: merge this change\.\*\* It is built, tested and deployed, as of commit `[0-9a-f]{7}`\./);
 
     // Acceptance on a fresh clone of the remote branch.
     const check = join(p.dir, 'check');

@@ -97,7 +97,7 @@ describe('the merge line in the workflow (4)', { timeout: 900_000 }, () => {
     finish(p, 1, 'one.js');
     const hook = join(p.dir, 'push.sh');
     writeFileSync(hook, `cd "${p.dir}" && git clone -q -b ${branchOf(1)} "${p.origin}" late && cd late && git config user.email h@h && git config user.name human && echo x > person.txt && git add person.txt && git commit -qm person && PUSHER=alice git push -q origin HEAD\n`);
-    const anchor = '[ -z "$PR" ] || { pr_text && gh pr edit';
+    const anchor = '[ -z "$PR" ] || pr_edit';
     const main0 = main(p);
     const first = command(p, 1, '/zforge merge', {
       mutate: (run) => {
