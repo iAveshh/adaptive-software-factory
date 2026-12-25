@@ -95,13 +95,13 @@ app_say() {
     printf '%s\\n' "$2" > "$f"
     tcli say ${SAY} --number "$1" --body-file "$f"
   else
-    return 3
+    return 97
   fi
 }
 issue_say() {
   local rc=0
   app_say "$1" "$2" || rc=$?
-  if [ "$rc" = 3 ]; then gh issue comment "$1" --body "$2
+  if [ "$rc" = 97 ]; then gh issue comment "$1" --body "$2
 
 ${SIGNATURE}" > /dev/null; else return "$rc"; fi
 }
@@ -113,7 +113,7 @@ post_why() {
 $1"
   if [ -z "$n" ]; then job_post_why "$1"; return; fi
   app_say "$n" "$b" || rc=$?
-  if [ "$rc" = 3 ]; then job_post_why "$1"; else return "$rc"; fi
+  if [ "$rc" = 97 ]; then job_post_why "$1"; else return "$rc"; fi
 }
 create_pr() {
   local t="$1"
