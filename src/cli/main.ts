@@ -30,11 +30,13 @@ import { netLine, netOwn, netProxy, netReport, netSelfcheck } from './net.js';
 import { settingsCmd } from './settings.js';
 import { usageLimitCmd } from './usage-limit.js';
 import { agentSummaryCmd } from './agent-summary.js';
+import { sayCmd } from './say.js';
 
 type Handler = (argv: string[]) => Promise<number>;
 
 const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'agent-summary': agentSummaryCmd,
+  say: sayCmd,
   'validate-config': validateConfig,
   classify,
   'next-stage': nextStageCmd,

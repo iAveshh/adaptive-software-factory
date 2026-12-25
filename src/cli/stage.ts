@@ -7,6 +7,7 @@ import { classifyRisk, raiseOnly } from '../risk/tier.js';
 import { humanReviewerRequired, nextStage, requiredGates, type Approval, type RunFacts } from '../gates/gates.js';
 import { filledFromModel, reviewerHarnesses, specPlanApprovers, type ZforgeConfig } from '../config/schema.js';
 import { approvalsFromEvents, authorisedApprovals, GhCliClient } from '../github/client.js';
+import { voiceFromEnv } from '../github/voice.js';
 import { compareVersions, REVIEWER_HARNESSES, reviewerCanLimitHttp } from '../harness/index.js';
 import { hasLocalResources } from '../env/schema.js';
 import { hasDefaultRegistry } from '../net/hosts.js';
@@ -367,7 +368,7 @@ export function ghClient(v: Record<string, unknown>): GhCliClient {
   const repo = typeof v['repo'] === 'string' ? v['repo'] : process.env['GITHUB_REPOSITORY'];
   if (!repo) throw new UsageError('--repo or GITHUB_REPOSITORY is required with --pr or --remote');
   try {
-    return new GhCliClient(spawnRunner, repo);
+    return new GhCliClient(spawnRunner, repo, voiceFromEnv());
   } catch (e) {
     throw new UsageError((e as Error).message);
   }

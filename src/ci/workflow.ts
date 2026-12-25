@@ -1,7 +1,7 @@
 import { stringify } from 'yaml';
 import { APP_KEY_SECRET, ciReviewerHarness, hasCiAgent, JIRA_EMAIL_SECRET, JIRA_SECRET, type ZforgeConfig } from '../config/schema.js';
 import { appInUse, type App } from '../github/app.js';
-import { configVoice, harnessVoice, resolveVoice } from './voice-shell.js';
+import { configVoice, harnessVoice, resolveVoice, ticketVoice } from './voice-shell.js';
 import type { CiAuth, HarnessAdapter } from '../harness/types.js';
 import {
   CONFIG_SCRIPT, DEPLOY_CHECK_SCRIPT, EARLY_FAILURE_SCRIPT, HEALTH_SCRIPT, JIRA_CHECK_SCRIPT, JIRA_REPORT_SCRIPT, LINE_SCRIPT, PROMPT_PLACEHOLDER, restartScript, REVIEW_TOOLS_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT, ticketScript, agentSecretCheck,
@@ -628,12 +628,13 @@ export const ZFORGE_JOB_NAMES: readonly string[] = ['gate', 'run', 'deploy-check
 export const ZFORGE_WORKFLOW_FILES: readonly string[] = ['zforge.yml', 'zforge.yaml'];
 
 /** github.app: the run job's scripts as voice-shell.ts changes them (before the prelude is replaced by its loader). */
-function speakAs(steps: Step[], app: App, credential: string | null): void {
+function speakAs(steps: Step[], app: App, credential: string | null, jira: boolean): void {
   for (const st of steps) {
     const run = st['run'];
     if (typeof run !== 'string') continue;
     if (st['id'] === 'config') st['run'] = configVoice(run);
     else if (st['id'] === 'resolve') st['run'] = resolveVoice(run, app);
+    else if (st['id'] === 'ticket') st['run'] = ticketVoice(run, jira);
     else if (st['id'] === 'harness') st['run'] = harnessVoice(run, credential);
   }
 }
@@ -826,7 +827,7 @@ function renderDoc(config: ZforgeConfig, adapter: HarnessAdapter, ship: (script:
     },
   };
   const app = appInUse(config);
-  if (app !== undefined) speakAs(doc.jobs.run.steps, app, auth === null ? null : credentialEnv(auth));
+  if (app !== undefined) speakAs(doc.jobs.run.steps, app, auth === null ? null : credentialEnv(auth), jiraTicketsKey(config) !== undefined);
   // Every run step uses the trusted shell (no BASH_ENV / ENV startup file); see STEP_SHELL.
   for (const job of Object.values(doc.jobs) as { steps: Step[] }[]) {
     job.steps = job.steps.map((st) => (typeof st['run'] === 'string' ? { ...st, run: ship(st['run']), shell: STEP_SHELL } : st));

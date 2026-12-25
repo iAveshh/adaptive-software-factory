@@ -16,6 +16,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { classifyComment, commandDone, pendingCommand } from '../github/command.js';
 import { GhCliClient } from '../github/client.js';
+import { voiceFromEnv } from '../github/voice.js';
 import { STAGES, type Stage } from '../gates/gates.js';
 import { config, identityFrom, parse, parsePr, required, UsageError } from './context.js';
 import { parseFacts } from './stage.js';
@@ -24,7 +25,7 @@ import { issueNumberOf } from '../change-id.js';
 
 function client(repo: string): GhCliClient {
   try {
-    return new GhCliClient(spawnRunner, repo);
+    return new GhCliClient(spawnRunner, repo, voiceFromEnv());
   } catch (e) {
     throw new UsageError((e as Error).message);
   }

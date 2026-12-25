@@ -26,6 +26,7 @@ import { writeEvidence } from '../evidence/folder.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { readCi } from '../checks/read.js';
 import { GhCliClient } from '../github/client.js';
+import { voiceFromEnv } from '../github/voice.js';
 import { blockedStop, featureContext, postOnce, relationLines } from '../github/relations.js';
 import { changedComment, changeSummary, deliveredStop, LOGIN_RE, recordStartedBy, parseSnapshot, PEOPLE_MAX, readTicket, requesters, snapshotRecord, starterCheck, ticketFile, TICKET_HEADER, type TicketParts } from '../github/ticket.js';
 import { approverCheck } from '../github/client.js';
@@ -54,7 +55,7 @@ const warn = (m: string): void => {
 
 function client(repo: string): GhCliClient {
   try {
-    return new GhCliClient(spawnRunner, repo);
+    return new GhCliClient(spawnRunner, repo, voiceFromEnv());
   } catch (e) {
     throw new UsageError((e as Error).message);
   }

@@ -94,3 +94,32 @@ describe('the token in the harness step', () => {
     expect(run).toContain('UNSET_FOR_TESTS="ANTHROPIC_API_KEY ZFORGE_VOICE"');
   });
 });
+
+describe('the posts of the steps', () => {
+  const run = (w: Obj, id: string): string => String(step(w, 'run', id)['run']);
+  const wide = render(mk({ ...WIDE, github: { app: APP } }));
+
+  it('the resolve and ticket comments after the token exists go through zforge say', () => {
+    expect(run(wf, 'resolve')).not.toMatch(/gh issue comment "\$ISSUE_NUMBER" --body-file/);
+    expect(run(wf, 'resolve').match(/zforge-trusted\.mjs say /g)).toHaveLength(2);
+    expect(run(wide, 'ticket')).toContain('zforge-trusted.mjs say --repo "$GITHUB_REPOSITORY" --number "$ZFORGE_PR"');
+    expect(run(wide, 'ticket')).not.toContain('gh pr comment "$ZFORGE_PR"');
+  });
+  it('the harness step opens through create_pr and says the local-run and summary comments by the App', () => {
+    for (const w of [wf, wide]) {
+      const h = run(w, 'harness');
+      expect(h).toContain('create_pr "$t" "${b[@]}" || return 1');
+      expect(h).toContain('issue_say "$ISSUE" "$LOCAL_MARK');
+      expect(h).not.toContain('gh issue comment "$ISSUE" --body "$LOCAL_MARK');
+      expect(h).toContain('tcli say --repo "$GITHUB_REPOSITORY" --number "${PR:-$ISSUE}" --body-file "$out"');
+    }
+  });
+  it('the merge line, the deploy job and the other jobs have no voice token', () => {
+    for (const [name, job] of Object.entries(wide['jobs'] as Obj)) {
+      if (name === 'run') continue;
+      expect(text(job), name).not.toContain('ZFORGE_GITHUB_VOICE_TOKEN');
+      expect(text(job), name).not.toContain('steps.voice.');
+    }
+    expect(Object.keys(wide['jobs'] as Obj)).toEqual(expect.arrayContaining(['line', 'deploy']));
+  });
+});

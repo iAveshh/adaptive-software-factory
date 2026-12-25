@@ -22,6 +22,7 @@
 import { BOT_EMAIL, BOT_NAME } from '../bot.js';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { GhCliClient, WORKFLOW_BOT, type BranchPush } from '../github/client.js';
+import { voiceFromEnv } from '../github/voice.js';
 import { readAgain } from '../line/step.js';
 import {
   autoOffComment, bareGit, conflictComment, conflictsFile, fenced, markerMerge, mergedChanges, mergedNote, resolveProblem, solvable, unfinishedMerge, type RunGit, failedUpdateComment, measure, mergeCommit, mergeProblem, refusedComment, touchesWorkflows, updatedComment, updateReason, upToDateComment,
@@ -52,7 +53,7 @@ const branchName = (v: Record<string, unknown>): string => {
 
 function client(repo: string): GhCliClient {
   try {
-    return new GhCliClient(spawnRunner, repo);
+    return new GhCliClient(spawnRunner, repo, voiceFromEnv());
   } catch (e) {
     throw new UsageError((e as Error).message);
   }

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { sliceSafe, unmention } from '../cli/pr-body.js';
 import { isZforge, type Identity } from '../github/identity.js';
 import { signed } from '../github/signature.js';
+import { withoutPostId } from '../github/voice.js';
 import { APPROVER_ROLES, isBotLogin, unedited, type IssueComment, type ReviewClient, type ReviewComment, type ReviewThread } from '../github/client.js';
 import type { CriterionVerdict } from './criteria.js';
 import { clean, counts, fingerprint, oneLine, PR_DESCRIPTION, visibleCode, type Finding, type Severity } from './findings.js';
@@ -176,8 +177,8 @@ export function criteriaTable(criteria: CriterionVerdict[]): { full: string; cut
 
 /** A body with CRLF line endings made LF (as GitHub may give a body back). */
 const lf = (body: string): string => body.replace(/\r\n/g, '\n');
-/** A body's hash as recorded in PostedIds (line endings normalised). */
-export const bodyHash = (body: string): string => createHash('sha256').update(lf(body)).digest('hex');
+/** A body's hash as recorded in PostedIds (line endings normalised; without the App post's hidden id, voice.ts). */
+export const bodyHash = (body: string): string => createHash('sha256').update(withoutPostId(lf(body))).digest('hex');
 
 /**
  * Parts joined under BODY_CAP: the cuttable entries (`full`, `cut`) are cut from the last one back, then entries are
