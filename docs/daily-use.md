@@ -69,7 +69,12 @@ When several changes are finished, they can each pass alone and still break toge
 2. You comment `/zforge merge` on the pull request. zforge answers with its place in the line, or merges it at once when nothing else waits and it has the latest default branch.
 3. At its turn zforge merges the default branch in. The builder solves text conflicts. Tests, verify and AI review run again.
 4. All green, and the default branch has not moved: zforge merges the pull request. The next change gets its turn.
-5. If zforge needs you, one comment says what for. The change gives up its turn, so the others go on. When it is finished again it goes back to its old place.
+5. It does not merge while a person with write access requests changes, or when a high-risk change no longer has its reviewer's approval. It says who, or that the approval is missing. Resolve it, then comment `/zforge merge` again.
+6. If zforge needs you, one comment says what for. The change gives up its turn, so the others go on. When it is finished again it goes back to its old place.
+
+The line is not strictly first come, first served: a finished change that already has the latest default branch can merge before one that asked earlier. After zforge merges, it closes the GitHub issue of the change. A Jira ticket stays as it is.
+
+If merging cannot be finished, zforge says so on the pull request: comment `/zforge merge` again. A turn that never reports back is freed within a day, and you are told.
 
 A turn that stops at the Claude usage limit is different: the change keeps its place and the line waits. After the limit resets, comment `/zforge` on it. Any later step of the line also gives turns again.
 
@@ -88,7 +93,7 @@ What it does not do:
 - **The last second.** A merge by a person in the same second as zforge's is noticed only afterwards, and zforge says so on the pull request.
 - **Not deployed again.** A change that was deployed before its turn is not deployed with the changes that landed before it.
 
-The line adds runs. When it is on (the default), every closed zforge pull request and the weekly schedule start one short `line` job, also in a project that never comments the command. To remove it, set `mergeLine.enabled: false` in `zforge.yaml` and run `zforge update`.
+The line adds runs. When it is on (the default), every closed zforge pull request and a daily schedule start one short `line` job, also in a project that never comments the command. To remove it, set `mergeLine.enabled: false` in `zforge.yaml` and run `zforge update`.
 
 None of this has run on real GitHub yet: it is tested against stand-ins only ([status](status.md)).
 

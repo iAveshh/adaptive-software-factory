@@ -595,13 +595,17 @@ The waves:
 
 - [x] Wave 1 (10 small tickets): learnings W1 to W18 recorded.
 - [x] Wave 2 (24 connected tickets): learnings W19 to W39 recorded.
-- [ ] Wave 3: record its learnings.
+- [x] Wave 3 (20 tickets that collide on purpose): learnings W40 to W67 recorded.
 - [ ] Wave 4: record its learnings.
 - [ ] Wave 5: record its learnings.
 - [ ] After the last wave, with the owner: go through the learnings that are still open and decide on the new features among them.
 - [ ] In the same talk: should zforge learn from its own runs? That is Phase 2 and the parked branch `lessons` (one lesson per change, read by later agents). It was parked because ticket text could influence later agents, and because no need was shown.
 
-Two changes that break main together (W5) are what the merge order work (`/zforge merge`, PR 73) is meant to prevent. Wave 3 is its first use on real GitHub.
+Changed on 2026-12-25: the owner wants the serious bugs repaired at once ("fix these"); the first pull requests (76 to 79) are open. They are to go into the test repository between waves 3 and 4. From wave 4 on Sonnet 5.6 builds and Opus 5.6 reviews; the ceiling of the whole test is 300 USD at API prices, on the owner's licence.
+
+Three learnings of wave 3 wait for the talk after the last wave: the step that solves conflicts may touch only the files with a conflict (W43), the override of the review counts for one state of the code (W58), and nobody in zforge may renumber a migration (W59).
+
+Two changes that break main together (W5) are what the merge line (`/zforge merge`, PR 73) is meant to prevent. In wave 3 it did: nothing broken reached main. The price is people's time, see the numbers there.
 
 A gap that stops a wave is brought to the owner at once and does not wait for the end.
 

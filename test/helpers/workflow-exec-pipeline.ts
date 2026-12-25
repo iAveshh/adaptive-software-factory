@@ -816,8 +816,8 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
         EVENT_NAME: '', ISSUE_NUMBER: '', PR_NUMBER: '', PR_HEAD_REF: '',
         ...event, ...extra,
       };
-      // `early` runs only after a failed step (failure()); test/workflow.test.ts covers it.
-      const steps = (wf['jobs'][kind].steps as Obj[]).filter((s) => typeof s['run'] === 'string' && s['id'] !== 'harness-setup' && !String(s['if'] ?? '').startsWith('failure()'));
+      // `early` and `line-failed` run only after a failed step (failure()); test/workflow.test.ts covers them.
+      const steps = (wf['jobs'][kind].steps as Obj[]).filter((s) => typeof s['run'] === 'string' && s['id'] !== 'harness-setup' && !String(s['if'] ?? '').includes('failure()'));
       // The gate job of the event, whose change id the run and deploy jobs queue under.
       if (event['EVENT_NAME']) {
         const gateOut = join(rt, 'gate-out');
