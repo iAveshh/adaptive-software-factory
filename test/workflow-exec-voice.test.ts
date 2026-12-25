@@ -6,7 +6,7 @@ import { parse, stringify } from 'yaml';
 import { zforgeConfigSchema } from '../src/config/schema.js';
 import { getAdapter } from '../src/harness/index.js';
 import { renderWorkflow } from '../src/ci/workflow.js';
-import { useWorkflowExecBundle, ZFORGE_YAML, logOf, scenario, WRITE_SPEC } from './helpers/workflow-exec.js';
+import { useWorkflowExecBundle, ZFORGE_YAML, logOf, scenario, sh, WRITE_SPEC } from './helpers/workflow-exec.js';
 import type { Obj, Scn } from './helpers/workflow-exec.js';
 
 useWorkflowExecBundle();
@@ -168,5 +168,17 @@ describe('who posts from the harness step', { timeout: 120_000 }, () => {
     const s = post('app-guard', 'cat "$FIXTURE"', { PERM: 'read' });
     const [w] = writes(s).filter((x) => x.body.includes('does not have write access'));
     expect(w, readFileSync(`${s.dir}/resolve.out`, 'utf8')).toMatchObject({ who: 'app', call: 'api -X POST repos/o/r/issues/1/comments' });
+  });
+});
+
+describe('who the commits are by', { timeout: 120_000 }, () => {
+  it("zforge's own have the App as author and zforge-bot as committer; the agent's keep their committer", () => {
+    const agent = 'echo "AGENT:$(git var GIT_AUTHOR_IDENT | sed "s/>.*/>/") | $(git var GIT_COMMITTER_IDENT | sed "s/>.*/>/")" >> "$LOG"; ' + WRITE_SPEC;
+    const s = post('app-author', agent);
+    const app = 'zforge-acme[bot] <4242+zforge-acme[bot]@users.noreply.github.com>';
+    expect(/^AGENT:(.*)$/m.exec(logOf(s))?.[1], s.out()).toBe(`${app} | github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>`);
+    const made = sh(s.work, `git --git-dir="${s.origin}" log --format='%an <%ae> | %cn <%ce>' main..zforge/issue-1`).split('\n');
+    expect(made.length).toBeGreaterThan(0);
+    for (const line of made) expect(line).toBe(`${app} | zforge-bot <zforge-bot@zforge.invalid>`);
   });
 });

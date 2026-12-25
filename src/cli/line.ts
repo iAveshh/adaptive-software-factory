@@ -12,14 +12,13 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { BOT_EMAIL, BOT_NAME } from '../bot.js';
 import { bareGit, type RunGit } from '../git/branch-update.js';
 import { GhCliClient, type CommandRunner } from '../github/client.js';
 import { dispatchArgs } from '../review/restart.js';
 import { PROTECTED_PATHS } from '../install/install.js';
 import { codeAsAsked, lineStep, readAgain, readRequest, type RunEnd } from '../line/step.js';
 import { gitLineStore } from '../line/store.js';
-import { config, parse, parsePr, required, UsageError } from './context.js';
+import { config, parse, parsePr, required, UsageError, commitIdentityFrom } from './context.js';
 import { spawnRunner } from './runner.js';
 
 const warn = (m: string): void => {
@@ -52,7 +51,8 @@ function client(run: CommandRunner, repo: string): GhCliClient {
 async function lineGit(v: Record<string, unknown>, repo: string): Promise<RunGit> {
   const dir = required(v, 'git-dir');
   if (!dir.startsWith('/')) throw new UsageError('--git-dir must be an absolute path');
-  const bare = bareGit(dir, { name: BOT_NAME, email: BOT_EMAIL });
+  const as = commitIdentityFrom(v);
+  const bare = bareGit(dir, as.committer, as.author);
   if (!existsSync(join(dir, 'HEAD'))) {
     const url = `${process.env['GITHUB_SERVER_URL'] ?? 'https://github.com'}/${repo}.git`;
     for (const args of [['init', '-q', '--bare', dir], ['remote', 'add', 'origin', url]]) {

@@ -123,3 +123,29 @@ describe('the posts of the steps', () => {
     expect(Object.keys(wide['jobs'] as Obj)).toEqual(expect.arrayContaining(['line', 'deploy']));
   });
 });
+
+describe('the commit author', () => {
+  const wide = render(mk({ ...WIDE, github: { app: APP } }));
+  const scripts = (w: Obj): [string, string][] => Object.entries(w['jobs'] as Obj).flatMap(([job, j]) => ((j as Obj)['steps'] as Obj[]).filter((s) => typeof s['run'] === 'string').map((s): [string, string] => [`${job}/${String(s['id'] ?? s['name'])}`, String(s['run'])]));
+
+  it("every script that commits with commit-tree has the App's author, in the deploy job too; the committer stays", () => {
+    const committing = scripts(wide).filter(([, run]) => run.includes('commit-tree'));
+    expect(committing.map(([n]) => n)).toEqual(expect.arrayContaining(['run/harness']));
+    expect(committing.some(([n]) => n.startsWith('deploy/'))).toBe(true);
+    for (const [name, run] of committing) {
+      expect(run, name).toContain("GIT_AUTHOR_NAME='zforge-acme[bot]' GIT_AUTHOR_EMAIL='4242+zforge-acme[bot]@users.noreply.github.com'");
+      expect(run, name).not.toContain("GIT_COMMITTER_NAME='zforge-acme[bot]'");
+    }
+  });
+  it("the agent's commits get the App as author and keep their committer, never zforge-bot", () => {
+    const agent = scripts(wide).filter(([, run]) => run.includes('git config user.email '));
+    expect(agent.length).toBeGreaterThan(0);
+    for (const [name, run] of agent) {
+      expect(run, name).toContain("git config author.name 'zforge-acme[bot]'\ngit config author.email '4242+zforge-acme[bot]@users.noreply.github.com'");
+      expect(run, name).not.toMatch(/git config (user|committer)\.\w+ ["']?zforge/);
+    }
+  });
+  it('nothing of it is rendered with the App off', () => {
+    expect(text(render(mk({ ...WIDE, github: { app: { ...APP, enabled: false } } })))).not.toContain('zforge-acme[bot]');
+  });
+});

@@ -1,11 +1,18 @@
 /**
  * The rendered workflow with the project's GitHub App (github.app, enabled): what is added to the steps' scripts. Without
- * an App nothing here is rendered. The App's token reaches the config, resolve, ticket and harness steps of the run job
- * only, and in the harness step it leaves the environment at once: a shell variable that no other program inherits.
+ * an App nothing here is rendered. Two things:
+ *
+ * Author. Every commit zforge makes is authored by the App's bot; the committer never changes (zforge knows its commits
+ * by it), so this holds in the deploy job too.
+ *
+ * Voice (the run job only). The App's token reaches the config, resolve, ticket and harness steps, and in the harness
+ * step it leaves the environment at once: a shell variable that only the commands that post are given. Records a gate
+ * reads are always posted with the job token.
  */
 import { SIGNATURE } from '../github/signature.js';
-import type { App } from '../github/app.js';
-import { PRELUDE_CORE } from './script.js';
+import { authorOf, type App } from '../github/app.js';
+import { BOT_NAME } from '../bot.js';
+import { FGIT, PRELUDE_CORE } from './script.js';
 
 const CLI = 'node $RUNNER_TEMP/zforge-trusted.mjs';
 const SAY = '--repo "$GITHUB_REPOSITORY"';
@@ -17,6 +24,30 @@ function once(script: string, find: string, put: string): string {
 }
 
 const START = 'set -euo pipefail\n';
+
+/** fgit rewrites the author of zforge's own commits (a replayed commit keeps its own). */
+function authorBlock(app: App): string {
+  const a = authorOf(app);
+  return `eval "job_$(declare -f fgit)"
+fgit() {
+  if [ "\${1:-}" = commit-tree ] && [ "\${GIT_AUTHOR_NAME:-}" = ${BOT_NAME} ]; then GIT_AUTHOR_NAME='${a.name}' GIT_AUTHOR_EMAIL='${a.email}'; fi
+  job_fgit "$@"
+}
+`;
+}
+
+/** Every script that has fgit; after the shared prelude where the script has it whole, so that the loader still finds it. */
+export function withAuthor(script: string, app: App): string {
+  const after = [PRELUDE_CORE, FGIT].find((x) => script.includes(x));
+  return after === undefined ? script : once(script, after, after + authorBlock(app));
+}
+
+/** The agent's own commits: git's author.* settings leave the committer (user.*) as it is. */
+export function resolveAuthor(script: string, app: App): string {
+  const a = authorOf(app);
+  const line = 'git config user.email "41898282+github-actions[bot]@users.noreply.github.com"\n';
+  return script.includes(line) ? once(script, line, `${line}git config author.name '${a.name}'\ngit config author.email '${a.email}'\n`) : script;
+}
 
 /** The config step, right before the token is made: when the token's hour began (a little early, never late). */
 export const configVoice = (script: string): string => once(script, START, `${START}echo "ZFORGE_VOICE_AT=$(date +%s)" >> "$GITHUB_ENV"\n`);
