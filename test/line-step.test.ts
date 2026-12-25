@@ -5,13 +5,17 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { lineStepCmd, lineWantedCmd } from '../src/cli/line.js';
 import { bareGit } from '../src/git/branch-update.js';
-import type { BranchPull, BranchPush, IssueComment, MergeMethod } from '../src/github/client.js';
+import { GhCliClient, type BranchPull, type BranchPush, type IssueComment, type MergeMethod, type Review } from '../src/github/client.js';
+import { loadConfig } from '../src/config/load.js';
+import { objection } from '../src/line/reviews.js';
 import { PROTECTED_PATHS } from '../src/install/install.js';
 import type { LineState } from '../src/line/state.js';
 import { lineStep, type LineClient, type RunEnd } from '../src/line/step.js';
 import { gitLineStore, type LineStore } from '../src/line/store.js';
 
 const BOT = 'github-actions[bot]';
+/** The reviewer is rev1; a change under src/payments/ is high-risk. */
+const config = { ...loadConfig('test/fixtures/zforge.valid.yaml'), reviewers: ['rev1'] };
 let dir: string;
 let origin: string;
 let work: string;
@@ -42,6 +46,34 @@ class Hub implements LineClient {
   beforeMerge: (() => void) | null = null;
   private ids = 100;
 
+  /** By pull request, oldest first. */
+  reviewed = new Map<number, Review[]>();
+  /** How many reads of the reviews fail before they work again. */
+  reviewsFail = 0;
+  /** Runs before each read of the reviews. */
+  onReviews: (() => void) | null = null;
+  lookupFails = new Set<string>();
+  async reviews(pr: number): Promise<Review[]> {
+    this.onReviews?.();
+    if (this.reviewsFail > 0 && this.reviewsFail--) throw new Error('502');
+    return [...(this.reviewed.get(pr) ?? [])];
+  }
+  review(pr: number, login: string, state: string, commitId?: string): void {
+    this.reviewed.set(pr, [...(this.reviewed.get(pr) ?? []), { login, state, submittedAt: stamp(), ...(commitId === undefined ? {} : { commitId }) }]);
+  }
+  async changedPaths(pr: number): Promise<string[]> {
+    const [branch] = [...this.pulls].find(([, p]) => p.number === pr)!;
+    return run(['diff', '--name-only', `main...${branch}`], origin).split('\n').filter(Boolean);
+  }
+  async labels(): Promise<string[]> {
+    return [];
+  }
+  async labelEvents() {
+    return [];
+  }
+  async issueLabels(): Promise<string[]> {
+    return [];
+  }
   async branchPull(branch: string): Promise<BranchPull | null> {
     if (this.flaky.pull > 0 && this.flaky.pull--) throw new Error('502');
     const p = this.pulls.get(branch);
@@ -62,7 +94,8 @@ class Hub implements LineClient {
     return id;
   }
   async permissionStrict(login: string): Promise<string | null> {
-    return login === 'alice' ? 'write' : null;
+    if (this.lookupFails.has(login)) throw new Error('502');
+    return login === 'alice' || login === 'rev1' ? 'write' : login === 'reader' ? 'read' : null;
   }
   async branchActivity(branch: string): Promise<BranchPush[]> {
     if (this.activityDown) throw new Error('403');
@@ -168,7 +201,7 @@ const ended = (id: string, o: Partial<RunEnd> = {}): RunEnd => ({ change: id, to
 function step(r: RunEnd | null): Promise<string[]> {
   return lineStep(
     { gh: hub, git: bareGit(fresh), store, dispatch: async (c, t) => (dispatched.push([c, t]), dispatchWorks), token: () => String(++tokens).padStart(32, '0'), now: () => new Date(clock), sleep: async (ms) => void slept.push(ms) },
-    { run: r, defaultBranch: 'main', protectedPaths: PROTECTED_PATHS },
+    { run: r, defaultBranch: 'main', protectedPaths: PROTECTED_PATHS, config },
   );
 }
 const ask = (pr: number, body = '/zforge merge'): number => hub.say(pr, 'alice', body);
@@ -566,7 +599,7 @@ describe('lineStep', () => {
     const seen: (boolean | undefined)[] = [];
     await lineStep(
       { gh: hub, git: bareGit(fresh), store, dispatch: async () => (seen.push(store.state.turn?.dispatched), true), token: () => TOKEN1, now: () => new Date(clock), sleep: async () => {} },
-      { run: null, defaultBranch: 'main', protectedPaths: PROTECTED_PATHS },
+      { run: null, defaultBranch: 'main', protectedPaths: PROTECTED_PATHS, config },
     );
     expect(seen).toEqual([false]);
     expect(store.state.turn).toMatchObject({ dispatched: true });
@@ -912,6 +945,133 @@ describe('lineStep: the verification of the code that lands', () => {
     store.state = { turn: { change: 'a', request: id, since: new Date(clock).toISOString(), token: TOKEN1, dispatched: true }, entries: { a: { request: id, state: 'queued' } } };
     await step(ended('a', { token: TOKEN1, stage: 'await-conflict-help' }));
     expect(hub.told(1).join()).toContain('its run stopped at stage await-conflict-help');
+  });
+});
+
+describe('lineStep: the reviewers', () => {
+  const heldComments = (pr: number): string[] => hub.told(pr).filter((b) => b.startsWith('<!-- zforge:line-review '));
+  /** issue-1, finished and asked for. */
+  const asked = (files: Record<string, string> = { 'a.txt': 'a\n' }): { id: number; tip: string } => {
+    const tip = change('issue-1', 1, files);
+    return { id: ask(1), tip };
+  };
+  const merged = (): number => hub.merges.length;
+
+  it('an open "request changes" of a person with write access holds the change, with one comment that names them', async () => {
+    const { id } = asked();
+    hub.review(1, 'alice', 'CHANGES_REQUESTED');
+    hub.review(1, 'alice', 'COMMENTED');
+    await step(ended('issue-1', { command: id }));
+    expect(merged()).toBe(0);
+    expect(store.state.entries['issue-1']).toMatchObject({ state: 'held' });
+    expect(heldComments(1)).toHaveLength(1);
+    expect(heldComments(1)[0]).toContain('`alice` requested changes');
+    expect(heldComments(1)[0]).toContain('/zforge merge');
+    expect(hub.told(1).some((b) => b.startsWith('<!-- zforge:line-merging '))).toBe(false);
+    await step(ended('issue-1'));
+    expect(heldComments(1)).toHaveLength(1);
+    expect(merged()).toBe(0);
+  });
+
+  it.each(['APPROVED', 'DISMISSED'])('a later %s of the same person lifts it', async (state) => {
+    asked();
+    hub.review(1, 'alice', 'CHANGES_REQUESTED');
+    hub.review(1, 'alice', state);
+    await step(ended('issue-1'));
+    expect(merged()).toBe(1);
+  });
+
+  it.each(['mallory', 'reader'])('a "request changes" of %s, who has no write access, holds nothing', async (login) => {
+    asked();
+    hub.review(1, login, 'CHANGES_REQUESTED');
+    await step(ended('issue-1'));
+    expect(merged()).toBe(1);
+  });
+
+  it('a permission that cannot be looked up: not merged, and said', async () => {
+    asked();
+    hub.review(1, 'rev1', 'CHANGES_REQUESTED');
+    hub.lookupFails.add('rev1');
+    await step(ended('issue-1'));
+    expect(merged()).toBe(0);
+    expect(hub.told(1).some((b) => b.startsWith('<!-- zforge:line-error '))).toBe(true);
+  });
+
+  it('reviews that cannot be read: tried again, then not merged, held and said', async () => {
+    asked();
+    hub.reviewsFail = 99;
+    await step(ended('issue-1'));
+    expect(merged()).toBe(0);
+    expect(store.state.entries['issue-1']).toMatchObject({ state: 'held' });
+    expect(hub.told(1).filter((b) => b.startsWith('<!-- zforge:line-error '))).toHaveLength(1);
+  });
+
+  it('one failed read of the reviews costs nothing', async () => {
+    asked();
+    hub.reviewsFail = 1;
+    await step(ended('issue-1'));
+    expect(merged()).toBe(1);
+  });
+
+  it('"request changes" written after the first read: read again right before the merge', async () => {
+    asked();
+    let reads = 0;
+    hub.onReviews = () => void (++reads === 2 && hub.review(1, 'alice', 'CHANGES_REQUESTED'));
+    await step(ended('issue-1'));
+    expect(merged()).toBe(0);
+    expect(heldComments(1)).toHaveLength(1);
+  });
+
+  it('and before each further attempt', async () => {
+    asked();
+    hub.refuse = 'Base branch was modified. Review and try the merge again.';
+    hub.beforeMerge = () => void (hub.merges.length === 1 && hub.review(1, 'alice', 'CHANGES_REQUESTED'));
+    await step(ended('issue-1'));
+    expect(merged()).toBe(1);
+    expect(heldComments(1)).toHaveLength(1);
+  });
+
+  it('a high-risk change whose approval was dismissed is held; approved for this code it is merged', async () => {
+    const { tip } = asked({ 'src/payments/a.txt': 'a\n' });
+    hub.review(1, 'rev1', 'APPROVED', tip);
+    hub.review(1, 'rev1', 'DISMISSED', tip);
+    await step(ended('issue-1'));
+    expect(merged()).toBe(0);
+    expect(heldComments(1)[0]).toContain('needs the approval of a named reviewer');
+    hub.review(1, 'rev1', 'APPROVED', tip);
+    ask(1);
+    await step(ended('issue-1'));
+    expect(merged()).toBe(1);
+  });
+
+  it('a change that needs no named reviewer merges with a dismissed review', async () => {
+    const { tip } = asked();
+    hub.review(1, 'rev1', 'DISMISSED', tip);
+    await step(ended('issue-1'));
+    expect(merged()).toBe(1);
+  });
+
+  it('a change with an objection gets no turn, and the next one does', async () => {
+    const { a } = two();
+    hub.review(1, 'alice', 'CHANGES_REQUESTED');
+    store.state.entries['issue-1'] = { request: a, state: 'queued' };
+    await step(null);
+    expect(dispatched.map(([c]) => c)).toEqual(['issue-2']);
+    expect(store.state.entries['issue-1']).toMatchObject({ state: 'held' });
+    expect(heldComments(1)).toHaveLength(1);
+  });
+
+  it('the objection is found on a second page of reviews (more than 100)', async () => {
+    const { tip } = asked();
+    const page = (state: string, login: string, n: number) => Array.from({ length: n }, () => ({ user: { login }, state, submitted_at: '2026-12-24T09:00:00Z' }));
+    const calls: string[][] = [];
+    const gh = new GhCliClient(async (_c, args) => {
+      calls.push(args);
+      if (args[1]!.includes('/reviews')) return { stdout: JSON.stringify([page('COMMENTED', 'bob', 100), page('CHANGES_REQUESTED', 'alice', 1)]), exitCode: 0 };
+      return { stdout: JSON.stringify({ permission: 'write' }), exitCode: 0 };
+    }, 'o/r');
+    expect(await objection({ gh, git: bareGit(fresh) }, { pr: 1, change: 'issue-1', tip, config })).toEqual({ why: 'changes', logins: ['alice'] });
+    expect(calls[0]).toContain('--paginate');
   });
 });
 

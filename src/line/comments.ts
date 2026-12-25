@@ -88,6 +88,13 @@ export function failedMergeComment(o: { id: number; tip: string; changeId: strin
   return `${marker('error', `${o.tip} ${o.id}`)}\nZforge: zforge/${o.changeId} could not be checked or merged (see the workflow logs). The other changes go on: ${AGAIN} to retry.`;
 }
 
+export function reviewComment(o: { id: number; tip: string; changeId: string; objection: { why: 'changes'; logins: string[] } | { why: 'approval' } }): string {
+  const text = o.objection.why === 'changes'
+    ? `${o.objection.logins.map((l) => `\`${l}\``).join(', ')} requested changes, and that is still open. Resolve it with them (they approve or dismiss their review), then ${AGAIN}.`
+    : `this change needs the approval of a named reviewer, and there is none for its code (it may have been dismissed). When a reviewer has approved it, ${AGAIN}.`;
+  return `${marker('review', `${o.tip} ${o.id}`)}\nZforge: zforge/${o.changeId} was not merged: ${text}`;
+}
+
 export function movedComment(o: { merge: string; defaultBranch: string; base: string }): string {
   return `${marker('moved', o.merge)}\nZforge: something else was merged into ${o.defaultBranch} in the same moment as this pull request. The merge (commit ${short(o.merge)}) was not tested with it: check ${o.defaultBranch} (tested with it at ${short(o.base)}).`;
 }

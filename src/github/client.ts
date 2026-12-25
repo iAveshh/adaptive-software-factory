@@ -1325,6 +1325,20 @@ export function approverCheck(permission: (login: string) => Promise<string | nu
 }
 
 /**
+ * Each login's latest decisive review (APPROVED, CHANGES_REQUESTED or DISMISSED; a COMMENTED or PENDING review changes
+ * nothing), by lowercase login. `reviews`: in any order when each has its time, else oldest first.
+ */
+export function latestDecisive<T extends { login: string; state?: string }>(reviews: readonly T[], time: (r: T) => string | undefined): Map<string, T> {
+  const at = (r: T): number => Date.parse(time(r) ?? '') || 0;
+  const last = new Map<string, T>();
+  for (const r of [...reviews].sort((a, b) => at(a) - at(b))) {
+    const st = (r.state ?? '').toUpperCase();
+    if (st === 'APPROVED' || st === 'CHANGES_REQUESTED' || st === 'DISMISSED') last.set(r.login.toLowerCase(), r);
+  }
+  return last;
+}
+
+/**
  * True when a configured human reviewer approved: per login (non-bot, in `reviewers`, case-insensitive) the LAST
  * decisive review state counts (APPROVED, CHANGES_REQUESTED or DISMISSED; COMMENTED/PENDING ignored). Approved iff
  * at least one configured reviewer's last state is APPROVED and none is CHANGES_REQUESTED.

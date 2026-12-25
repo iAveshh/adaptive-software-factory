@@ -85,7 +85,8 @@ export async function lineStepCmd(argv: string[], exec: CommandRunner = spawnRun
       limited: v['limited'] === 'yes', command: Number(matching(v, 'command', /^([1-9][0-9]{0,18})?$/, 'a comment id')) || null,
     };
   }
-  if (!config(v).mergeLine.enabled) {
+  const cfg = config(v);
+  if (!cfg.mergeLine.enabled) {
     write('the merge line is off (mergeLine.enabled: false)\n');
     return 0;
   }
@@ -102,7 +103,7 @@ export async function lineStepCmd(argv: string[], exec: CommandRunner = spawnRun
       now: () => new Date(),
       sleep,
     },
-    { run, defaultBranch, protectedPaths },
+    { run, defaultBranch, protectedPaths, config: cfg },
   );
   write(done.map((l) => `merge line: ${l}\n`).join(''));
   return 0;
