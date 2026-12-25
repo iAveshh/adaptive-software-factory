@@ -1,4 +1,5 @@
 // Part of the former workflow-exec-pipeline.test.ts, split so vitest can run the parts in parallel. Shared set-up: helpers/workflow-exec-pipeline.ts.
+import { unsigned } from '../src/github/signature.js';
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -35,7 +36,7 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     expect(stopped.rc, stopped.out).not.toBe(0);
     expect(p.gh()['pr']).toBeFalsy();
     expect(p.gh()['comments']).toEqual([]);
-    expect(p.gh()['issueComments']).toEqual([expect.stringMatching(/^<!-- zforge:stopped -->\nZforge run failed at stage draft-spec/)]);
+    expect(p.gh()['issueComments']).toEqual([expect.stringMatching(/^<!-- zforge:stopped -->\n<img [^\n]*\*\*zforge\*\*\n\nZforge run failed at stage draft-spec/)]);
     // A failure with no reason of its own (the trap's fallback) is posted there too.
     const p2 = pipeline('noprtrap');
     const failed = p2.job('run', ISSUE, {}, costFails);
@@ -55,7 +56,7 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     expect(p.gh()['pr']).toBeFalsy();
     const c = p.gh()['issueComments'] as string[];
     expect(c).toHaveLength(1);
-    expect(c[0]).toMatch(/^<!-- zforge:stopped -->\n<!-- zforge:revoke-approvals -->\nZforge stopped: the agent modified protected files or git state and the automatic rewind FAILED/);
+    expect(c[0]).toMatch(/^<!-- zforge:stopped -->\n<!-- zforge:revoke-approvals -->\n<img [^\n]*\*\*zforge\*\*\n\nZforge stopped: the agent modified protected files or git state and the automatic rewind FAILED/);
   });
   // Seen on a real run: the build agent ran out of credit, the trusted tests passed on the untouched code, and the
   // next run went to verify with nothing built.
@@ -288,8 +289,8 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     const rec = JSON.parse(p.remoteFile(`${EV}/deploy.json`));
     expect(rec.success).toBe(true);
     // The deploy comment carries the line and the table, with the deploy agent's row.
-    const said = (p.gh()['comments'] as string[]).find((c) => c.startsWith('Zforge: deployed'))!;
-    expect(said).toContain('Zforge: deployed (see zforge-evidence/issue-1/deploy.json).\n\nSpend: about $0.06 by API key; tokens not recorded; 5 agent runs\n\n| Agent | Runs |');
+    const said = (p.gh()['comments'] as string[]).find((c) => unsigned(c).startsWith('Zforge: deployed'))!;
+    expect(unsigned(said)).toContain('Zforge: deployed (see zforge-evidence/issue-1/deploy.json).\n\nSpend: about $0.06 by API key; tokens not recorded; 5 agent runs\n\n| Agent | Runs |');
     expect(said).toContain('| Deploy check | 1 | — | — | — | $0.01 |\n| **Total** | 5 | — | — | — | **$0.06** |');
     // B: deploy.json records the commit that was deployed: the remote tip before deploy.json was persisted.
     expect(rec.commit).toBe(sh(p.dir, `git --git-dir="${p.origin}" rev-parse refs/heads/zforge/issue-1~1`));

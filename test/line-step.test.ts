@@ -1,3 +1,4 @@
+import { signed } from '../src/github/signature.js';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -53,7 +54,7 @@ class Hub implements LineClient {
     return [...(this.comments.get(pr) ?? [])];
   }
   async comment(pr: number, body: string): Promise<void> {
-    this.say(pr, BOT, body);
+    this.say(pr, BOT, signed(body));
   }
   say(pr: number, login: string, body: string): number {
     const at = stamp();

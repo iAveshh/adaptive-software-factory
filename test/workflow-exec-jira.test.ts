@@ -1,4 +1,5 @@
 // Jira-ticket parts of the executed-workflow tests (added with Jira batches 1 and 2). Shared set-up: helpers/workflow-exec.ts.
+import { SIGNATURE } from '../src/github/signature.js';
 import { describe, expect, it } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -206,7 +207,7 @@ describe('jira.projectKey: a ticket without a Jira id stops before the agent', {
   it('no pull request yet: one comment on the issue, which names the label as the way to start again; no agent, no ticket text', () => {
     const r = ran('jiraid-issue', 'SECRET-WORDS and ABC-7, not this project.');
     expect(r.rc).not.toBe(0);
-    expect(r.log).toContain(`gh issue comment 1 --body <!-- zforge:stopped -->\n${STOP} remove the label zforge from the issue and add it again. The agent was not run.`);
+    expect(r.log).toContain(`gh issue comment 1 --body <!-- zforge:stopped -->\n${SIGNATURE}\n\n${STOP} remove the label zforge from the issue and add it again. The agent was not run.`);
     expect(r.log).not.toContain('AGENT');
     expect(r.log).not.toContain('SECRET-WORDS');
     expect(r.log).not.toContain('pr create');
@@ -216,7 +217,7 @@ describe('jira.projectKey: a ticket without a Jira id stops before the agent', {
   it('with a pull request: the comment is on it and names /zforge', () => {
     const r = ran('jiraid-pr', 'No id here.', { STUB_PR: '42' });
     expect(r.rc).not.toBe(0);
-    expect(r.log).toContain(`gh pr comment 42 --body ${STOP} comment /zforge on this pull request. The agent was not run.`);
+    expect(r.log).toContain(`gh pr comment 42 --body ${SIGNATURE}\n\n${STOP} comment /zforge on this pull request. The agent was not run.`);
     expect(r.log).not.toContain('AGENT');
   });
 

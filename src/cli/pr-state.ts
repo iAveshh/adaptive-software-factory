@@ -31,6 +31,8 @@ export interface StateFacts {
 
 const WORKING = new Set(['draft-spec', 'draft-plan', 'build', 'verify', 'ai-review', 'ai-fix', 'ci-fix', 'resolve']);
 const NEWEST = 'The newest zforge comment below';
+/** The deploy job can stop before the deploy without writing the description again. */
+const STOPPED = 'If a newer comment below says zforge stopped, follow that comment first.';
 
 /** "a", "a and b", "a, b and c". */
 const and = (words: string[]): string => (words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)!}`);
@@ -76,8 +78,8 @@ export function stateBox(state: PrState, config: ZforgeConfig, facts: StateFacts
     case 'deploy':
       // With a protected environment GitHub holds the deploy job until a person approves it; no comment asks for that.
       return config.deploy.approval === 'environment'
-        ? you(`**Your turn: approve the deploy.** Open the waiting workflow run in the Actions tab, choose "Review deployments" and approve \`${config.deploy.environment}\`.${done()}\nA comment says when the deploy is done. Then you can merge.`)
-        : `**The deploy comes next.** Nothing is needed from you now.${done()} A comment says when the deploy is done. Then you can merge.`;
+        ? you(`**Your turn: approve the deploy.** Open the waiting workflow run in the Actions tab, choose "Review deployments" and approve \`${config.deploy.environment}\`.${done()}\nA comment says when the deploy is done. Then you can merge. ${STOPPED}`)
+        : `**The deploy comes next.** Nothing is needed from you now.${done()} A comment says when the deploy is done. Then you can merge. ${STOPPED}`;
     case 'await-conflict-help':
       return stopText({ why: `the branch conflicts with \`${main}\``, todo: `read ${NEWEST.toLowerCase()} and solve the conflicts as it says.` });
     case 'done': {

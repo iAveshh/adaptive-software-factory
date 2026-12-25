@@ -522,9 +522,10 @@ export async function commandDone(gh: Pick<CommandClient, 'issueComments' | 'com
   let n = 0;
   for (const t of o.threads) {
     if (!Number.isSafeInteger(t.comment) || t.comment <= 0 || replied.has(t.comment)) continue;
-    const what = o.lost === true ? `its commits did not reach the branch (commit ${o.commit} records the run)`
-      : o.changed ? `the commit that followed it is ${o.commit}` : `it changed no code (commit ${o.commit} records the run)`;
-    await gh.replyToReviewComment(o.pr, t.comment, `${marker}\nzforge gave this thread to the fix run of \`/zforge fix\` (comment ${o.id}) as ${/^h[0-9]{1,3}$/.test(t.finding) ? t.finding : 'a finding'}: ${what}. zforge does not resolve threads: resolve it when the change answers it.`);
+    const commit = `\`${o.commit.slice(0, 12)}\``;
+    const what = o.lost === true ? `Its commits did not reach the branch. Commit ${commit} records the run.`
+      : o.changed ? `The commit that followed the run is ${commit}.` : `The run changed no code. Commit ${commit} records it.`;
+    await gh.replyToReviewComment(o.pr, t.comment, `${marker}\nzforge gave this thread to the run of \`/zforge fix\` (comment ${o.id}). The run calls it ${/^h[0-9]{1,3}$/.test(t.finding) ? `\`${t.finding}\`` : 'a finding'}. ${what} zforge does not resolve threads. Resolve it when the change answers it.`);
     n++;
   }
   return n;

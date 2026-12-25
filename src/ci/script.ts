@@ -147,16 +147,25 @@ rf_restore() {
 
 /** Best-effort generic failure comment on exit; never masks the exit code, carries no untrusted data. */
 const TRAP = `COMMENTED=""
+# $1 with the zforge line before its first visible text, after the lines that are only hidden comments (signed() of
+# the CLI, the same bytes). The text is only cut and printed, never read as a command.
+sign() {
+  local head="" rest="$1" line
+  while [[ "$rest" == '<!--'* ]]; do
+    line="\${rest%%$'\\n'*}"
+    [[ "\${line%$'\\r'}" == *'-->' ]] || break
+    head+="$line"$'\\n'
+    if [[ "$rest" == *$'\\n'* ]]; then rest="\${rest#*$'\\n'}"; else rest=""; fi
+  done
+  printf '%s%s' "$head" '${SIGNATURE}'
+  [ -z "$rest" ] || printf '\\n\\n%s' "$rest"
+}
 # Posts $1 on the pull request; before it exists, on the ticket issue (change id issue-<n>) with a marker, so the reason a
 # run stopped is not only in the log. The same trusted text either way. comment() and the fallback below use it.
 post_why() {
-  if [ -n "\${PR:-}" ]; then gh pr comment "$PR" --body "$1
-
-${SIGNATURE}"
-  elif [ -n "\${ISSUE:-}" ]; then gh issue comment "$ISSUE" --body "<!-- zforge:stopped -->
-$1
-
-${SIGNATURE}"; fi
+  if [ -n "\${PR:-}" ]; then gh pr comment "$PR" --body "$(sign "$1")"
+  elif [ -n "\${ISSUE:-}" ]; then gh issue comment "$ISSUE" --body "$(sign "<!-- zforge:stopped -->
+$1")"; fi
 }
 LOCKED=""
 REWIND_PENDING=""
@@ -366,9 +375,9 @@ if [ -z "$PRELUDE_OK" ] || ! ${CLI} sign-in-check --config "$RUNNER_TEMP/zforge.
     N="$(gh pr view "$PR_NUMBER" --json comments --jq "[.comments[].body | select(contains(\\"$MARK\\"))] | length" || echo 0)"
     if [ "\${N:-0}" = 0 ]; then
       gh pr comment "$PR_NUMBER" --body "$MARK
-Zforge stopped: zforge was installed again on $DEFAULT_BRANCH with other commands or another zforge version, and this run still had the workflow from before that. Nothing was run. A person with write access comments /zforge to go on (such a run takes the workflow of $DEFAULT_BRANCH). If this stop comes back, merge $DEFAULT_BRANCH into this branch once: \\\`gh pr update-branch $PR_NUMBER\\\`; on a branch that is up to date, run the zforge install again.
+${SIGNATURE}
 
-${SIGNATURE}" > /dev/null || echo "::warning::could not post the comment"
+Zforge stopped: zforge was installed again on $DEFAULT_BRANCH with other commands or another zforge version, and this run still had the workflow from before that. Nothing was run. A person with write access comments /zforge to go on (such a run takes the workflow of $DEFAULT_BRANCH). If this stop comes back, merge $DEFAULT_BRANCH into this branch once: \\\`gh pr update-branch $PR_NUMBER\\\`; on a branch that is up to date, run the zforge install again." > /dev/null || echo "::warning::could not post the comment"
     fi
   fi
   exit 1
@@ -493,9 +502,8 @@ if [ "$EVENT_NAME" = issues ]; then
   ST="$(${CLI} ticket starter --repo "$GITHUB_REPOSITORY" --login "\${SENDER_LOGIN:-}" --out "$G/s")" || ST=failed
   if [ "$ST" != go ]; then
     if [ "$ST" != stop ] || [ ! -s "$G/s" ]; then
-      printf '%s\n' '<!-- zforge:stopped -->' 'Zforge stopped: the \`zforge\` label was added by someone, who does not have write access to this repository, or the check could not be made. The agent was not run. A person with write access removes the label and adds it again.' > "$G/s"
+      printf '%s\n' '<!-- zforge:stopped -->' '${SIGNATURE}' '' 'Zforge stopped: the \`zforge\` label was added by someone, who does not have write access to this repository, or the check could not be made. The agent was not run. A person with write access removes the label and adds it again.' > "$G/s"
     fi
-    printf '\\n\\n%s\\n' '${SIGNATURE}' >> "$G/s"
     gh issue comment "$ISSUE_NUMBER" --body-file "$G/s" > /dev/null || echo "::warning::could not post the comment"
     skip "the zforge label on #$ISSUE_NUMBER was not added by a person with write access"
   fi
@@ -505,10 +513,9 @@ if [ "$EVENT_NAME" = issues ]; then
   # The CLI failing does not let a ticket with evidence on the default branch run again (m7).
   if [ "$GR" = failed ] && [ "$EVD" = yes ]; then
     GR=stop
-    printf '%s\n' '<!-- zforge:stopped -->' "Zforge stopped: this ticket was already delivered (zforge-evidence/$ID/ is on $DEFAULT_BRANCH). Adding the zforge label again does not run it again, and the agent was not run. For more work, open a follow-up ticket (it can be a sub-issue of the same parent)." > "$G/c"
+    printf '%s\n' '<!-- zforge:stopped -->' '${SIGNATURE}' '' "Zforge stopped: this ticket was already delivered (zforge-evidence/$ID/ is on $DEFAULT_BRANCH). Adding the zforge label again does not run it again, and the agent was not run. For more work, open a follow-up ticket (it can be a sub-issue of the same parent)." > "$G/c"
   fi
   if [ "$GR" = stop ]; then
-    printf '\\n\\n%s\\n' '${SIGNATURE}' >> "$G/c"
     gh issue comment "$ISSUE_NUMBER" --body-file "$G/c" > /dev/null || echo "::warning::could not post the comment"
     skip "ticket #$ISSUE_NUMBER was already delivered or its pull request was closed"
   fi
@@ -632,7 +639,7 @@ if [[ "$ZFORGE_CHANGE_ID" =~ ^${jiraKey}-[1-9][0-9]{0,9}$ ]] && { grep -qx ZFORG
     LAST="$(gh api "repos/$GITHUB_REPOSITORY/issues/$ZFORGE_PR/comments?per_page=100" --jq '[.[] | select(.user.login == "github-actions[bot]" or .user.id == '"$APP"')] | last | .body // ""' 2> /dev/null)" || LAST=""
     case "$LAST" in
       *"<!-- zforge:jira-stop $R -->"*) ;;
-      *) printf '%s\\n' "<!-- zforge:jira-stop $R -->" "Zforge stopped: the Jira ticket $ZFORGE_CHANGE_ID does not let the run go on: $WHY. Nothing is checked against it, and the agent was not run. Comment /zforge to try again." '' '${SIGNATURE}' > "$T/c"
+      *) printf '%s\\n' "<!-- zforge:jira-stop $R -->" '${SIGNATURE}' '' "Zforge stopped: the Jira ticket $ZFORGE_CHANGE_ID does not let the run go on: $WHY. Nothing is checked against it, and the agent was not run. Comment /zforge to try again." > "$T/c"
          gh pr comment "$ZFORGE_PR" --repo "$GITHUB_REPOSITORY" --body-file "$T/c" > /dev/null || echo "::warning::could not post the comment" ;;
     esac
   fi
@@ -739,9 +746,9 @@ export const EARLY_FAILURE_SCRIPT = `N="\${PR_NUMBER:-$ISSUE_NUMBER}"
 [ -n "$N" ] || N="$(gh pr list --head "zforge/$GATE_CHANGE" --json number,isCrossRepository --jq 'map(select(.isCrossRepository|not))[0].number')"
 if [[ "$N" =~ ^[0-9]+$ ]]; then
   gh issue comment "$N" --body "<!-- zforge:stopped -->
-Zforge stopped before it reached this change: a step that prepares the job failed ($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID). This job started no agent and no deploy. Comment /zforge to try again (no pull request yet: add the label zforge to the ticket again).
+${SIGNATURE}
 
-${SIGNATURE}"
+Zforge stopped before it reached this change: a step that prepares the job failed ($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID). This job started no agent and no deploy. Comment /zforge to try again (no pull request yet: add the label zforge to the ticket again)."
 fi
 `;
 
@@ -3064,10 +3071,10 @@ Branch tip: $tip."
       if [ "\${n:-0}" = "0" ]; then
         COMMENTED=1
         gh issue comment "$ISSUE" --body "$LOCAL_MARK
-$text
-Branch tip: $tip.
+${SIGNATURE}
 
-${SIGNATURE}" > /dev/null || echo "::warning::could not post the issue comment"
+$text
+Branch tip: $tip." > /dev/null || echo "::warning::could not post the issue comment"
       fi
     fi
   fi

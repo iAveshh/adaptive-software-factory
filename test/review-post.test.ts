@@ -9,7 +9,7 @@ import { BOT, FakePr } from './helpers/fake-pr.js';
 import type { Finding } from '../src/review/findings.js';
 import { approvedComment, dismissedNote, LOW_REPLIES_HEAD, LOW_REPLIES_MAX, lowRepliesComment, notConfirmedList, pausedComment, PAUSED_MARKER,REPLY_CLOSES, PostedLog, postPaused, postReview, postWaiting, waitingComment, WAITING_MARKER, readDecisionAnswers, reviewPayload, secondLookLine, DECIDE_HELP, decideNoteText, howToAnswer, postDecideNotes, nextReadTo, readDecide, reviewCommentUnedited, threadDecide, unedited } from '../src/review/post.js';
 import { parseReviewRecord, type Decisions, type ReviewRecord } from '../src/review/records.js';
-import { signed } from '../src/github/signature.js';
+import { signed, SIGNATURE, unsigned } from '../src/github/signature.js';
 
 const SHA = 'c'.repeat(40);
 
@@ -51,7 +51,7 @@ describe('reviewPayload', () => {
     expect(p.comments[0]!.body.startsWith('**HIGH** · Null dereference\n\nthe body')).toBe(true);
     expect(p.comments[0]!.body).toContain('<!-- zforge:finding h1 -->');
     expect(p.comments[1]!.body.startsWith('**MEDIUM** · Second')).toBe(true);
-    expect(p.body.split('\n')[0]).toBe('AI review: 3 things to fix');
+    expect(p.body.split('\n')[0]).toBe('**AI review: 3 things to fix.**');
     expect(p.body).toContain('<summary>Technical facts</summary>\n\n- Round 1. Reviewed commit cccccccccccc.\n- Open findings: 1 high, 1 medium, 1 low. Decisions waiting for an answer: 0.\n- End-to-end checks: 3 of 4 passed.');
     expect(p.body).toContain('⚠️ 1 of 4 end-to-end checks failed.');
     expect(p.body).toContain('**LOW** · No line here');
@@ -74,7 +74,7 @@ describe('reviewPayload', () => {
 
   it('leaves out findings that are not open or already have a thread', () => {
     const rec = record({ findings: [f(), f({ id: 'x', status: 'fixed', title: 'Fixed' }), f({ id: 'm1', title: 'Posted' })] });
-    expect(reviewPayload(rec, SHA, new Set(['m1'])).comments.map((c) => c.body.split('\n')[0])).toEqual(['**HIGH** · Null dereference']);
+    expect(reviewPayload(rec, SHA, new Set(['m1'])).comments.map((c) => unsigned(c.body).split('\n')[0])).toEqual(['**HIGH** · Null dereference']);
   });
 });
 
@@ -89,7 +89,7 @@ describe('a round that is not green supersedes the earlier approved comments (H3
     await post(gh, 7, r1, {}, { code: r1.codeSig });
     const id = gh.issue.find((c) => c.body.includes('<!-- zforge:ai-review-approved 1 -->'))!.id!;
     await post(gh, 7, notGreen(2), {});
-    expect(gh.edits).toEqual([{ id, body: signed(`AI review: the approval from round 1 no longer holds\n\nRound 2 has open findings or decisions.\n\n${SUP(1)}`) }]);
+    expect(gh.edits).toEqual([{ id, body: signed(`**AI review: the approval from round 1 no longer holds.**\n\nRound 2 has open findings or decisions.\n\n${SUP(1)}`) }]);
     // The superseded comment is still zforge's own (a later post does not treat it as foreign) and is not an approval.
     expect(gh.issue.find((c) => c.id === id)!.body).not.toContain('<!-- zforge:ai-review-approved 1 -->');
     await post(gh, 7, notGreen(2), {});
@@ -192,23 +192,23 @@ describe('answered decisions in the posts (H4)', () => {
     const d2 = dec({ id: 'd2', title: 'Second?', status: 'fixed' });
     const rec = record({ round: 3, green: true, findings: [], bodyOnly: [d, d2] });
     expect(approvedComment(rec, { ...answeredBy(d), ...{ d2: { login: 'bob', at: 't', text: 'y', fingerprint: `${d2.file}\u0000${d2.title}` } } }))
-      .toBe('AI review: approved, nothing open\n\nThe review took 3 rounds. 2 decisions answered.');
-    expect(approvedComment(rec, answeredBy(d))).toBe('AI review: approved, nothing open\n\nThe review took 3 rounds. 1 decision answered.');
-    expect(approvedComment(rec)).toBe('AI review: approved, nothing open\n\nThe review took 3 rounds.');
+      .toBe('**AI review: approved, nothing open.**\n\nThe review took 3 rounds. 2 decisions answered.');
+    expect(approvedComment(rec, answeredBy(d))).toBe('**AI review: approved, nothing open.**\n\nThe review took 3 rounds. 1 decision answered.');
+    expect(approvedComment(rec)).toBe('**AI review: approved, nothing open.**\n\nThe review took 3 rounds.');
     const gh = new FakePr();
     await post(gh, 7, rec, {}, { code: rec.codeSig, decisions: answeredBy(d) });
-    expect(gh.issue.some((c) => c.body.startsWith('AI review: approved, nothing open\n\nThe review took 3 rounds. 1 decision answered.'))).toBe(true);
+    expect(gh.issue.some((c) => unsigned(c.body).startsWith('**AI review: approved, nothing open.**\n\nThe review took 3 rounds. 1 decision answered.'))).toBe(true);
   });
 });
 
 describe('approvedComment', () => {
   it('says "1 round" in the singular', () => {
-    expect(approvedComment(record({ round: 1, green: true, findings: [f({ status: 'fixed' })] }))).toBe('AI review: approved, nothing open\n\nThe review took 1 round.');
+    expect(approvedComment(record({ round: 1, green: true, findings: [f({ status: 'fixed' })] }))).toBe('**AI review: approved, nothing open.**\n\nThe review took 1 round.');
   });
   it('names the rounds and the answered lows', () => {
     const rec = record({ round: 3, green: true, findings: [f({ status: 'fixed' }), f({ id: 'l1', severity: 'low', status: 'accepted', title: 'L' })],
       bodyOnly: [f({ id: 'l2', severity: 'low', status: 'accepted', title: 'L2', line: undefined })] });
-    expect(approvedComment(rec)).toBe('AI review: approved, nothing open\n\nThe review took 3 rounds. 2 low findings closed with a reason instead of a change.');
+    expect(approvedComment(rec)).toBe('**AI review: approved, nothing open.**\n\nThe review took 3 rounds. 2 low findings closed with a reason instead of a change.');
   });
 });
 
@@ -234,7 +234,7 @@ describe('postReview', () => {
     const gh = new FakePr();
     await post(gh, 7, record(), {});
     await post(gh, 7, record({ round: 2, findings: [f(), f({ id: 'n1', line: 12, title: 'New' })] }), {});
-    expect(gh.reviewsPosted[1]!.comments.map((c) => c.body.split('\n')[0])).toEqual(['**HIGH** · New']);
+    expect(gh.reviewsPosted[1]!.comments.map((c) => unsigned(c.body).split('\n')[0])).toEqual(['**HIGH** · New']);
   });
 
   it('resolves the threads of fixed and accepted findings', async () => {
@@ -273,7 +273,7 @@ describe('postReview', () => {
     const rec = record({ green: true, findings: [f({ status: 'fixed' })] });
     await post(gh, 7, rec, {}, { code: rec.codeSig });
     await post(gh, 7, rec, {}, { code: rec.codeSig });
-    const approved = gh.issue.filter((c) => c.body.startsWith('AI review: approved, nothing open'));
+    const approved = gh.issue.filter((c) => unsigned(c.body).startsWith('**AI review: approved, nothing open.**'));
     expect(approved).toHaveLength(1);
     expect(approved[0]!.body).toContain('<!-- zforge:ai-review-approved 1 -->');
   });
@@ -293,7 +293,7 @@ describe('postReview', () => {
     expect(gh.threads[0]!.isResolved).toBe(true);
     await post(gh, 7, record({ round: 3 }), {});
     expect(gh.reviewsPosted).toHaveLength(3);
-    expect(gh.reviewsPosted[2]!.comments.map((c) => c.body.split('\n')[0])).toEqual(['**HIGH** · Null dereference']);
+    expect(gh.reviewsPosted[2]!.comments.map((c) => unsigned(c.body).split('\n')[0])).toEqual(['**HIGH** · Null dereference']);
   });
 
   it('posts a builder reply only for a finding that is still a low', async () => {
@@ -497,7 +497,7 @@ describe('a decision thread says how to answer (audit 2 PO2a)', () => {
     await post(gh, 7, record({ findings: [decision, f()] }), {});
     const [dc, hc] = gh.reviewsPosted[0]!.comments;
     expect(dc!.body).toContain(HINT);
-    expect(dc!.body.split('\n', 1)[0]).toBe('**Your decision is needed** · Which API?');
+    expect(unsigned(dc!.body).split('\n', 1)[0]).toBe('**Your decision is needed** · Which API?');
     expect(dc!.body).toBe(signed(`**Your decision is needed** · Which API?\n\n${HINT}\n\nv1 or v2?\n\n${NOTE}\n\n<!-- zforge:finding d1 -->`));
     // Only decision threads: a high says nothing about answering, nor does the review body.
     expect(hc!.body).not.toContain('To answer');
@@ -545,7 +545,7 @@ describe('a finding that becomes a decision, or a decision raised to high, gets 
     expect(r2.answers).toEqual({});
     expect(roots(gh)).toHaveLength(2);
     const fresh = roots(gh)[1]!;
-    expect(fresh.body.split('\n', 1)[0]).toBe('**Your decision is needed** · SQL built by string concat');
+    expect(unsigned(fresh.body).split('\n', 1)[0]).toBe('**Your decision is needed** · SQL built by string concat');
     expect(fresh.body).toContain('Is it fine to leave this as is? (yes/no)');
     expect(fresh.body).toContain(HINT);
     // The old medium thread is closed: it is no longer where the finding is discussed.
@@ -623,7 +623,7 @@ describe('a finding that becomes a decision, or a decision raised to high, gets 
     expect(r.answers).toEqual({});
     expect(gh.threads.find((t) => t.rootCommentId === old.id)!.isResolved).toBe(true);
     expect(roots(gh)).toHaveLength(2);
-    expect(roots(gh)[1]!.body.startsWith('**HIGH** · Store the IP address?\n\nStoring it breaks')).toBe(true);
+    expect(unsigned(roots(gh)[1]!.body).startsWith('**HIGH** · Store the IP address?\n\nStoring it breaks')).toBe(true);
     expect(roots(gh)[1]!.body).not.toContain(HINT);
     // The high's own thread is its thread from now on: not posted again.
     await post(gh, 7, record({ round: 3, findings: [high] }), {});
@@ -664,7 +664,7 @@ describe('decisions without a line', () => {
     await post(gh, 7, rec, {});
     const posts = gh.issue.filter((c) => c.body.includes('<!-- zforge:finding d1 -->'));
     expect(posts).toHaveLength(1);
-    expect(posts[0]!.body.startsWith('**Your decision is needed** · Retention?')).toBe(true);
+    expect(unsigned(posts[0]!.body).startsWith('**Your decision is needed** · Retention?')).toBe(true);
     expect(gh.fileComments).toHaveLength(0);
     gh.issue.push({ login: 'alice', at: '2026-12-16T13:00:00Z', body: '/decide d1 keep 90 days' });
     expect(await answers(gh, 7, rec)).toEqual({ d1: { login: 'alice', at: '2026-12-16T13:00:00Z', text: 'keep 90 days' } });
@@ -718,6 +718,8 @@ describe('decisions without a line', () => {
     };
     await expect(post(gh, 7, lost, {})).rejects.toThrow('HTTP 502');
     gh.createFileComment = create;
+    // Also when the earlier run was a 2.x, which wrote the zforge line last.
+    gh.comments[0]!.body = `${unsigned(gh.comments[0]!.body)}\n\n${SIGNATURE.replace(/\/v[^/]+\//, '/v2.0.0/')}`;
     await post(gh, 7, lost, {});
     expect(gh.fileComments).toHaveLength(1);
     expect(gh.log.isComment(gh.comments[0]!)).toBe(true);
@@ -837,7 +839,7 @@ describe('only zforge\'s own posts count (recorded ids, unedited bodies)', () =>
     const code = 'c'.repeat(64);
     expect(await postPaused(gh, 7, record(), {}, code, gh.log, ['amy', 'bad login', 'bo'])).toBe(true);
     const body = gh.issue[gh.issue.length - 1]!.body;
-    expect(body.endsWith(signed('\n\ncc @amy @bo'))).toBe(true);
+    expect(body.endsWith('\n\ncc @amy @bo')).toBe(true);
     expect(body.split('@').length - 1).toBe(2);
   });
 });
@@ -1072,7 +1074,7 @@ describe('zforge review post', () => {
     expect(await reviewPost([...common(), '--pr', '7', '--code', 'e'.repeat(64)], gh)).toBe(0);
     expect(gh.issue).toHaveLength(0);
     expect(await reviewPost([...common(), '--pr', '7', '--code', rec.codeSig], gh)).toBe(0);
-    expect(gh.issue.filter((c) => c.body.startsWith('AI review: approved'))).toHaveLength(1);
+    expect(gh.issue.filter((c) => unsigned(c.body).startsWith('**AI review: approved'))).toHaveLength(1);
   });
 
   it('writes ai-review-posted.json with what it posted, and trusts only those posts on the next run', async () => {
@@ -1445,7 +1447,7 @@ describe('evidence and criteria in the posted review', () => {
     const p = reviewPayload(rec, SHA);
     expect(p.comments[0]!.body).toBe('**LOW** · L\n\nthe body\n\n```suggestion\nx?.y\n```\n\n<sub>To close this without a fix, a person with write access writes `/dismiss l1 <reason>` as a new comment on the pull request, not as a reply here.</sub>\n\n<!-- zforge:finding l1 -->');
     expect(p.body).toBe([
-      'AI review: 1 question for you, and 1 thing to fix',
+      '**AI review: 1 question for you, and 1 thing to fix.**',
       '> [!IMPORTANT]\n> **To answer:** reply in a question\'s thread with `/decide` and your choice, or write a new comment: `/decide d1` and your choice. zforge waits until then.\n> Waiting for an answer: `d1`.',
       '⚠️ 1 of 4 end-to-end checks failed.',
       '---', 'src/a.ts', '**Your decision is needed** · D', 'the body', '<!-- zforge:finding d1 -->',
@@ -1527,8 +1529,8 @@ describe('a dismissal on the pull request (S7)', () => {
     expect(reviewPayload(record(), SHA).body).not.toContain('Dismissed by a person');
   });
   it('counts the dismissed findings in the approved comment', () => {
-    expect(approvedComment(record({ round: 2, green: true, findings: [gone()] }))).toBe('AI review: approved, nothing open\n\nThe review took 2 rounds. 1 dismissed by a person.');
-    expect(approvedComment(record({ green: true, findings: [f({ status: 'fixed' })] }))).toBe('AI review: approved, nothing open\n\nThe review took 1 round.');
+    expect(approvedComment(record({ round: 2, green: true, findings: [gone()] }))).toBe('**AI review: approved, nothing open.**\n\nThe review took 2 rounds. 1 dismissed by a person.');
+    expect(approvedComment(record({ green: true, findings: [f({ status: 'fixed' })] }))).toBe('**AI review: approved, nothing open.**\n\nThe review took 1 round.');
   });
   it('names /dismiss among the ways on of a paused review', () => {
     expect(pausedComment(record(), {}, 'a'.repeat(64))).toContain('> - Close one finding with `/dismiss <id> <reason>`. The id is shown under each finding in the review.');
@@ -1550,7 +1552,7 @@ describe('a reply that closed a low is shown (A5)', () => {
     expect(REPLY_CLOSES).toBe('This low finding is now closed. The agent that wrote the code replied:');
     expect(r.replied).toBe(1);
     expect(gh.threads.every((t) => t.isResolved)).toBe(true);
-    expect(gh.issue.some((c) => c.body.startsWith(LOW_REPLIES_HEAD))).toBe(false);
+    expect(gh.issue.some((c) => unsigned(c.body).startsWith(LOW_REPLIES_HEAD))).toBe(false);
     await post(gh, 7, record({ findings: [closed()], green: true }), R);
     expect(gh.replies).toHaveLength(1);
   });
@@ -1560,17 +1562,17 @@ describe('a reply that closed a low is shown (A5)', () => {
     const rec = record({ findings: [], bodyOnly: [noLine, { ...noLine, id: 'l2', title: 'Other nit' }], green: true });
     const replies = { l1: { text: 'a "b"\nc', at: AT }, l2: { text: 'kept on purpose', at: AT } };
     await post(gh, 7, rec, replies);
-    const list = gh.issue.filter((c) => c.body.startsWith(LOW_REPLIES_HEAD));
+    const list = gh.issue.filter((c) => unsigned(c.body).startsWith(LOW_REPLIES_HEAD));
     expect(list.map((c) => c.body)).toEqual([signed([
       'AI review: these low findings are closed. The agent that wrote the code replied to each with a reason.', '',
       '- `l1` · src/b.ts · Rename tmp', '  Reply: "a \'b\' c"', `<!-- zforge:reply l1 ${AT} -->`,
       '- `l2` · src/b.ts · Other nit', '  Reply: "kept on purpose"', `<!-- zforge:reply l2 ${AT} -->`,
     ].join('\n'))]);
     await post(gh, 7, rec, replies);
-    expect(gh.issue.filter((c) => c.body.startsWith(LOW_REPLIES_HEAD))).toHaveLength(1);
+    expect(gh.issue.filter((c) => unsigned(c.body).startsWith(LOW_REPLIES_HEAD))).toHaveLength(1);
     // A reply replaced later (another time) is shown again; the other is not.
     await post(gh, 7, rec, { ...replies, l2: { text: 'kept, see the spec', at: '2026-12-20T10:00:00.000Z' } });
-    const all = gh.issue.filter((c) => c.body.startsWith(LOW_REPLIES_HEAD));
+    const all = gh.issue.filter((c) => unsigned(c.body).startsWith(LOW_REPLIES_HEAD));
     expect(all).toHaveLength(2);
     expect(all[1]!.body).toContain('- `l2`');
     expect(all[1]!.body).not.toContain('- `l1`');
@@ -1580,7 +1582,7 @@ describe('a reply that closed a low is shown (A5)', () => {
     const b = (over: Partial<Finding>): Finding => { const { line: _l, ...x } = closed(over); return x; };
     await post(gh, 7, record({ findings: [], bodyOnly: [b({ id: 'a', status: 'open', closedBy: undefined }), b({ id: 'b', status: 'fixed', closedBy: 'fix' }), b({ id: 'd' })] }),
       { a: R.l1, b: R.l1 });
-    expect(gh.issue.some((c) => c.body.startsWith(LOW_REPLIES_HEAD))).toBe(false);
+    expect(gh.issue.some((c) => unsigned(c.body).startsWith(LOW_REPLIES_HEAD))).toBe(false);
   });
   it('cuts a long reply and cannot be made to close its quote or forge a marker', () => {
     const text = lowRepliesComment([{ f: closed(), reply: { text: `x" <!-- zforge:finding h1 --> ${'y'.repeat(900)}`, at: AT } }]);
@@ -1597,22 +1599,22 @@ describe('a reply that closed a low is shown (A5)', () => {
     const replies = Object.fromEntries(ids.map((id) => [id, { text: `reason ${id}`, at: AT }]));
     const rec = record({ findings: [], bodyOnly, green: true });
     await post(gh, 7, rec, replies);
-    const first = gh.issue.filter((c) => c.body.startsWith(LOW_REPLIES_HEAD));
+    const first = gh.issue.filter((c) => unsigned(c.body).startsWith(LOW_REPLIES_HEAD));
     expect(first).toHaveLength(1);
     expect(first[0]!.body.split('\n').filter((l) => l.startsWith('- `'))).toHaveLength(LOW_REPLIES_MAX);
     expect(first[0]!.body).not.toContain('`n20`');
     await post(gh, 7, rec, replies);
-    const all = gh.issue.filter((c) => c.body.startsWith(LOW_REPLIES_HEAD));
+    const all = gh.issue.filter((c) => unsigned(c.body).startsWith(LOW_REPLIES_HEAD));
     expect(all).toHaveLength(2);
     expect(all[1]!.body.split('\n').filter((l) => l.startsWith('- `'))).toEqual(['- `n20` · src/b.ts · Nit n20']);
     await post(gh, 7, rec, replies);
-    expect(gh.issue.filter((c) => c.body.startsWith(LOW_REPLIES_HEAD))).toHaveLength(2);
+    expect(gh.issue.filter((c) => unsigned(c.body).startsWith(LOW_REPLIES_HEAD))).toHaveLength(2);
   });
   it('a low with an id like an object property gets no reply from a plain replies map', async () => {
     const gh = new FakePr();
     const { line: _l, ...x } = closed({ id: 'constructor', file: 'src/b.ts' });
     await expect(post(gh, 7, record({ findings: [], bodyOnly: [x], green: true }), {})).resolves.toBeDefined();
-    expect(gh.issue.some((c) => c.body.startsWith(LOW_REPLIES_HEAD))).toBe(false);
+    expect(gh.issue.some((c) => unsigned(c.body).startsWith(LOW_REPLIES_HEAD))).toBe(false);
     expect(gh.replies).toEqual([]);
   });
 });
@@ -1637,12 +1639,12 @@ describe('the second look on the pull request (C5)', () => {
   });
   it('counts the findings it did not confirm, with their severities, in the approved comment', () => {
     const m = gone({ id: 'm2', severity: 'medium' });
-    expect(approvedComment(record({ green: true, findings: [gone()] }))).toBe('AI review: approved, nothing open\n\nThe review took 1 round. 1 not confirmed by the second look (1 high).');
+    expect(approvedComment(record({ green: true, findings: [gone()] }))).toBe('**AI review: approved, nothing open.**\n\nThe review took 1 round. 1 not confirmed by the second look (1 high).');
     expect(approvedComment(record({ green: true, findings: [m] }))).toContain(' 1 not confirmed by the second look (1 medium).');
     expect(approvedComment(record({ green: true, findings: [gone(), m, gone({ id: 'h3' })] }))).toContain(' 3 not confirmed by the second look (2 high, 1 medium).');
     expect(approvedComment(record({ green: true, findings: [gone(), gone({ id: 'x', closedBy: 'dismissed' })] })))
       .toContain(' 1 not confirmed by the second look (1 high). 1 dismissed by a person.');
-    expect(approvedComment(record({ green: true, findings: [f({ status: 'fixed' })] }))).toBe('AI review: approved, nothing open\n\nThe review took 1 round.');
+    expect(approvedComment(record({ green: true, findings: [f({ status: 'fixed' })] }))).toBe('**AI review: approved, nothing open.**\n\nThe review took 1 round.');
   });
   it('lists the findings it did not confirm in this round, with the reason, and posts none of them inline', () => {
     const { line: _l, ...bodyOnly } = gone({ id: 'm2', severity: 'medium', file: 'src/b.ts', title: 'Other' });
@@ -2010,7 +2012,7 @@ describe('the comment that says the change waits for a decision (T8)', () => {
   it('mentions at most 5 valid logins', async () => {
     const gh = new FakePr();
     await waiting(gh, rec(), {}, ['amy', 'bad login', 'bo', 'c', 'd', 'e', 'f']);
-    expect(gh.issue[0]!.body.endsWith(signed('\n\ncc @amy @bo @c @d @e'))).toBe(true);
+    expect(gh.issue[0]!.body.endsWith('\n\ncc @amy @bo @c @d @e')).toBe(true);
   });
 });
 
@@ -2060,12 +2062,32 @@ describe('the reviewer\'s text cannot break the layout', () => {
 describe('the first lines of a round\'s review', () => {
   const lines = (over: Partial<ReviewRecord>): string[] => reviewPayload(record({ e2e: { passed: 0, failed: 0 }, ...over }), SHA).body.split('\n\n');
   it('says the result, and draws a box only when a person must answer', () => {
-    expect(lines({}).slice(0, 2)).toEqual(['AI review: 1 thing to fix', 'Nothing is needed from you now. If zforge needs a person, it says so in a new comment.']);
-    expect(lines({ findings: [f({ status: 'fixed' })], green: true })[0]).toBe('AI review: approved, nothing open');
-    expect(lines({ findings: [f({ id: 'd1', severity: 'decision' })] }).slice(0, 2).join('\n')).toContain('AI review: 1 question for you\n> [!IMPORTANT]\n> **To answer:**');
+    expect(lines({}).slice(0, 2)).toEqual(['**AI review: 1 thing to fix.**', 'Nothing is needed from you now. If zforge needs a person, it says so in a new comment.']);
+    expect(lines({ findings: [f({ status: 'fixed' })], green: true })[0]).toBe('**AI review: approved, nothing open.**');
+    expect(lines({ findings: [f({ id: 'd1', severity: 'decision' })] }).slice(0, 2).join('\n')).toContain('**AI review: 1 question for you.**\n> [!IMPORTANT]\n> **To answer:**');
     const owed = f({ id: 'criteria-unverified', file: 'PR description', line: undefined, title: 'No verdict' });
-    expect(lines({ findings: [], bodyOnly: [owed] })[0]).toBe('AI review: not approved yet, 1 open finding');
+    expect(lines({ findings: [], bodyOnly: [owed] })[0]).toBe('**AI review: not approved yet, 1 open finding.**');
     expect(lines({}).join('')).not.toContain('[!');
     expect(lines({}).join('\n')).toContain('End-to-end checks: none ran.');
+  });
+});
+
+describe('the zforge line, wherever a release put it', () => {
+  it.each([
+    ['at the top', (b: string) => signed(b)],
+    ['at the end (2.x)', (b: string) => `${b}\n\n${SIGNATURE}`],
+    ['absent', (b: string) => b],
+  ])('%s: a finding thread is still known', async (_name, form) => {
+    const gh = new FakePr();
+    const rec = record({ findings: [f({})] });
+    await postReview(gh, 7, rec, {}, { log: gh.log });
+    for (const c of gh.comments) {
+      c.body = form(unsigned(c.body));
+      gh.log.edited(c.body);
+    }
+    const before = gh.comments.length;
+    await postReview(gh, 7, record({ findings: [f({ status: 'fixed' })] }), {}, { log: gh.log });
+    expect(gh.comments).toHaveLength(before);
+    expect((await gh.listReviewThreads())[0]!.isResolved).toBe(true);
   });
 });

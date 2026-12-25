@@ -325,14 +325,14 @@ describe('commandDone', () => {
     const said: string[] = [];
     const gh = { issueComments: async () => [], listReviewComments: async () => [], comment: async () => {}, replyToReviewComment: async (_p: number, _c: number, body: string) => { said.push(body); } };
     await commandDone(gh as never, { pr: 7, kind: 'fix', id: 14, commit: 'c'.repeat(40), changed: false, lost: true, threads: [{ finding: 'h2', comment: 30 }] });
-    expect(said[0]).toContain('its commits did not reach the branch');
+    expect(said[0]).toContain('Its commits did not reach the branch. Commit `cccccccccccc` records the run.');
     expect(said[0]).not.toContain('changed no code');
   });
   it('replies once in each thread passed on with the commit that followed; never resolves', async () => {
     const gh = client();
     const sha = 'c'.repeat(40);
     expect(await commandDone(gh, { pr: 7, kind: 'fix', id: 14, commit: sha, changed: true, threads: [{ finding: 'h2', comment: 30 }] })).toBe(1);
-    expect(gh.replies).toEqual([{ id: 30, body: `<!-- zforge:command-answered 14 -->\nzforge gave this thread to the fix run of \`/zforge fix\` (comment 14) as h2: the commit that followed it is ${sha}. zforge does not resolve threads: resolve it when the change answers it.` }]);
+    expect(gh.replies).toEqual([{ id: 30, body: `<!-- zforge:command-answered 14 -->\nzforge gave this thread to the run of \`/zforge fix\` (comment 14). The run calls it \`h2\`. The commit that followed the run is \`${sha.slice(0, 12)}\`. zforge does not resolve threads. Resolve it when the change answers it.` }]);
     const again = client({ reviewComments: [{ id: 50, inReplyTo: 30, login: 'github-actions[bot]', at: '2026-12-17T11:00:00Z', body: gh.replies[0]!.body, path: 'src/a.js' }] });
     expect(await commandDone(again, { pr: 7, kind: 'fix', id: 14, commit: sha, changed: false, threads: [{ finding: 'h2', comment: 30 }] })).toBe(0);
   });

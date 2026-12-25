@@ -1,4 +1,5 @@
 import { isJiraChange } from '../change-id.js';
+import { unsigned } from '../github/signature.js';
 import { REVIEW_RUN_JOB_MINUTES } from '../ci/timeouts.js';
 import { parseCost, type CostRecord } from '../evidence/cost.js';
 import { nothingReported, summarize, totalOf, type Spend } from '../evidence/spend.js';
@@ -267,7 +268,7 @@ export function usageLimitOf(comments: RawComment[], who: Identity, run: RawRun)
 
 /** The limit's name and reset time, as a usage limit comment words them. */
 function limitIn(body: string): UsageLimit {
-  const lines = body.split(/\r?\n/);
+  const lines = unsigned(body).split(/\r?\n/);
   // Line 1 names the limit; the reset time is on line 3 of a 2.x comment and on line 4 inside the box of a newer one.
   const m = LIMIT_NAME.exec(lines[1] ?? '');
   const name = m?.[1] ?? m?.[2] ?? null;
@@ -329,7 +330,7 @@ export function stopOf(comments: RawComment[], who: Identity, runs: RawRun[], ne
     const since = m.created_at;
     const at = Date.parse(since);
     if (isZforge(authorOf(m), who)) {
-      const text = body.replace(MARKER_LINES, '');
+      const text = unsigned(body).replace(MARKER_LINES, '');
       let stop: Stop | null = null;
       if (LIMIT_COMMENT.test(body)) stop = { status: 'limited', since, limit: limitIn(body) };
       // Nothing counts before the first pause.
@@ -651,7 +652,7 @@ function reviewOf(ai: AiRead, facts: AiReviewFacts, issueComments: RawComment[],
     }
     if (kind === 'zforge' && findingId !== undefined && inReplyTo === undefined) threadOf.set(raw.id, findingId);
     const findingKey = findingId === undefined ? undefined : keyOf.get(findingId);
-    comments.push({ id: raw.id, author, at: raw.created_at, body, kind, url: raw.html_url, ...(findingKey === undefined ? {} : { findingKey }) });
+    comments.push({ id: raw.id, author, at: raw.created_at, body: unsigned(body), kind, url: raw.html_url, ...(findingKey === undefined ? {} : { findingKey }) });
   };
   // Thread roots before their replies, so a reply finds the finding of its root.
   const lines = [...ai.lineComments].sort((a, b) => Number(a.in_reply_to_id !== undefined) - Number(b.in_reply_to_id !== undefined));

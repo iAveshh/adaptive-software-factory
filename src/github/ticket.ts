@@ -415,7 +415,7 @@ export function deliveredStop(o: { issue: number; repo: string; defaultBranch: s
   }
   if (closed.length > 0) {
     return `${marker}\n${stopText({
-      why: `its pull request #${closed[0]} for this ticket was closed without merging`,
+      why: `pull request #${closed[0]} for this ticket was closed without merging`,
       todo: `to go on with it, reopen #${closed[0]} and comment \`/zforge\` there. To start over, open a new ticket.`,
       more: 'The agent was not run.',
     })}`;

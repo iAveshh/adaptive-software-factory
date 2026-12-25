@@ -108,9 +108,7 @@ issue_say() {
   case "$rc" in
     0) ;;
     ${SAY_UNCLEAR}) unclear ;;
-    *) gh issue comment "$1" --body "$2
-
-${SIGNATURE}" > /dev/null ;;
+    *) gh issue comment "$1" --body "$(sign "$2")" > /dev/null ;;
   esac
 }
 eval "job_$(declare -f post_why)"
@@ -170,10 +168,10 @@ export function harnessVoice(script: string, credential: string | null): string 
   s = once(s, 'gh pr create --head "zforge/$ID" --base "$DEFAULT_BRANCH" --title "$t" "${b[@]}" > /dev/null || return 1', 'create_pr "$t" "${b[@]}" || return 1');
   // Only a render with local runs, or with an agent, has these.
   const local = `gh issue comment "$ISSUE" --body "$LOCAL_MARK
-$text
-Branch tip: $tip.
+${SIGNATURE}
 
-${SIGNATURE}" > /dev/null`;
+$text
+Branch tip: $tip." > /dev/null`;
   if (s.includes(local)) {
     s = once(s, local, `issue_say "$ISSUE" "$LOCAL_MARK
 $text

@@ -187,7 +187,7 @@ With `ci.enabled: false` (the default) no stage, step, permission or fact is add
 
 ## zforge's name on GitHub
 
-**The zforge line.** A pull request description starts with a small logo and **zforge**. Every comment and review body that zforge posts ends with the same line. It is added before a body's hash is recorded, and every reader takes a body with or without it (`src/github/signature.ts`).
+**The zforge line.** Every pull request description, comment, review and reply that zforge writes starts with a small logo and **zforge**; hidden marker lines may stand before it. Versions up to 2.x put the line at the end of comments. It is added before a body's hash is recorded, and every reader takes a body with the line at either place or without it (`src/github/signature.ts`).
 
 **The agent's words (`say.md`).** `gh pr comment`, `gh pr edit` and `gh pr create` are not in the agent's allow list. It writes `zforge-work/say.md`. After the agent has ended and before `zforge-work/` is deleted, trusted code copies it: a regular file of at most 20,000 bytes, no link. It is posted on the pull request, or on the ticket before there is one, also after a failed run. The post starts "Agent summary", is cut to 10,000 characters, has secrets blanked and has HTML comments, mentions and closing keywords made harmless. The AI review stage posts none. A deploy job posts it with the job token. A local run does not post it: it prints it on the member's terminal (secrets blanked; control, bidi and zero-width characters removed).
 

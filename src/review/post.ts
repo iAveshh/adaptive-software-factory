@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { sliceSafe, unmention } from '../cli/pr-body.js';
 import { isZforge, type Identity } from '../github/identity.js';
 import { box, cell, closer, fold, stopText } from '../github/layout.js';
-import { signed } from '../github/signature.js';
+import { signed, unsigned } from '../github/signature.js';
 import { withoutPostId } from '../github/voice.js';
 import { GhError, APPROVER_ROLES, isBotLogin, unedited, type IssueComment, type ReviewClient, type ReviewComment, type ReviewThread } from '../github/client.js';
 import type { CriterionVerdict } from './criteria.js';
@@ -297,14 +297,14 @@ function resultLines(rec: ReviewRecord, decisions: Decisions): string[] {
     const ids = asked.slice(0, NAMED_MAX).map((f) => `\`${f.id}\``).join(', ');
     const id = asked[0]!.id;
     return [
-      `AI review: ${many(asked.length, 'question')} for you${open > 0 ? `, and ${toFix}` : ''}`,
+      `**AI review: ${many(asked.length, 'question')} for you${open > 0 ? `, and ${toFix}` : ''}.**`,
       box('IMPORTANT', `**To answer:** reply in a question's thread with \`/decide\` and your choice, or write a new comment: \`/decide ${id}\` and your choice. zforge waits until then.\nWaiting for an answer: ${ids}${asked.length > NAMED_MAX ? ` and ${asked.length - NAMED_MAX} more` : ''}.`),
     ];
   }
-  if (rec.green) return ['AI review: approved, nothing open'];
-  if (open === 0) return ['AI review: not approved yet'];
+  if (rec.green) return ['**AI review: approved, nothing open.**'];
+  if (open === 0) return ['**AI review: not approved yet.**'];
   return [
-    reviewerOwed(rec) ? `AI review: not approved yet, ${many(open, 'open finding')}` : `AI review: ${toFix}`,
+    reviewerOwed(rec) ? `**AI review: not approved yet, ${many(open, 'open finding')}.**` : `**AI review: ${toFix}.**`,
     'Nothing is needed from you now. If zforge needs a person, it says so in a new comment.',
   ];
 }
@@ -417,7 +417,9 @@ export class PostedLog {
   }
   /** zforge's own comment with exactly this text, recorded or not; another author or another text never counts. */
   wrote(c: ReviewComment, body: string): boolean {
-    return isZforge(c, this.who) && bodyHash(c.body) === bodyHash(body);
+    // The line may stand elsewhere, or be of another release, in a post of an earlier run.
+    const text = (b: string): string => bodyHash(unsigned(b).trimEnd());
+    return isZforge(c, this.who) && text(c.body) === text(body);
   }
   /** A review comment zforge posted (inline in its review, a file comment or a reply), unedited. */
   isComment(c: ReviewComment): boolean {
@@ -443,7 +445,7 @@ export function approvedComment(rec: ReviewRecord, decisions: Decisions = {}): s
     ...(nc.length > 0 ? [`${nc.length} not confirmed by the second look${severityCounts(nc)}.`] : []),
     ...(k > 0 ? [`${k} dismissed by a person.`] : []),
   ];
-  return `AI review: approved, nothing open\n\n${facts.join(' ')}`;
+  return `**AI review: approved, nothing open.**\n\n${facts.join(' ')}`;
 }
 
 /** The decisions of the round a person answered (answers from the trusted record, bound to the decision's fingerprint), by id. */
@@ -458,7 +460,7 @@ function answeredDecisions(rec: ReviewRecord, decisions: Decisions): Map<string,
 
 /** The text an approved comment becomes when a later round is not green. */
 export const supersededComment = (n: number, m: number): string =>
-  `AI review: the approval from round ${n} no longer holds\n\nRound ${m} has open findings or decisions.\n\n<!-- zforge:ai-review-approved-superseded ${n} -->`;
+  `**AI review: the approval from round ${n} no longer holds.**\n\nRound ${m} has open findings or decisions.\n\n<!-- zforge:ai-review-approved-superseded ${n} -->`;
 
 const statusOf = (e: unknown): number | undefined => (e instanceof GhError ? e.status : undefined);
 
@@ -504,7 +506,7 @@ async function findingThreads(gh: ReviewClient, pr: number, rec: ReviewRecord, l
     const body = lf(root.body);
     const f = all(rec).find((x) => body.includes(findingMarker(x.id)));
     if (f === undefined || root.path !== f.file) continue;
-    const firstLine = body.split('\n', 1)[0]!;
+    const firstLine = unsigned(body).split('\n', 1)[0]!;
     const tag = (Object.keys(TAG) as Severity[]).find((s) => tagsOf(s).some((t) => firstLine === `${t} · ${f.title}`));
     if (tag === undefined) continue;
     const replies = comments.filter((c) => c.inReplyTo === root.id);
@@ -546,7 +548,7 @@ function decisionIssueComments(comments: IssueComment[], rec: ReviewRecord, log:
     if (f.severity !== 'decision') continue;
     for (const c of comments) {
       const body = lf(c.body);
-      if (!log.isIssueComment(c) || !body.includes(findingMarker(f.id)) || !tagsOf(f.severity).some((t) => body.split('\n', 1)[0] === `${t} · ${f.title}`)
+      if (!log.isIssueComment(c) || !body.includes(findingMarker(f.id)) || !tagsOf(f.severity).some((t) => unsigned(body).split('\n', 1)[0] === `${t} · ${f.title}`)
         || !body.includes(`\n\nOn: ${shownPath(f.file)}\n\n`)) continue;
       const had = out.get(f.id);
       if (had === undefined || Date.parse(c.at) < Date.parse(had.at)) out.set(f.id, c);

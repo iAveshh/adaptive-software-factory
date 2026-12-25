@@ -1,4 +1,5 @@
 // Part of the former workflow-exec-pipeline.test.ts, split so vitest can run the parts in parallel. Shared set-up: helpers/workflow-exec-pipeline.ts.
+import { unsigned } from '../src/github/signature.js';
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -96,7 +97,7 @@ describe('local runs', { timeout: 600_000 }, () => {
     expect(v.stage).toBe('');
     expect(p.remoteFile('src/feature.js')).toBe('// formatted\nmodule.exports = 1;');
     expect(sh(p.dir, `git --git-dir="${p.origin}" log -1 --format=%B refs/heads/zforge/issue-1`)).toContain('Zforge-Verified-Code: none');
-    expect((p.gh()['comments'] as string[]).some((c) => c.startsWith("Zforge: zforge's format step committed formatting changes to the code the local verify run reviewed"))).toBe(true);
+    expect((p.gh()['comments'] as string[]).some((c) => unsigned(c).startsWith("Zforge: zforge's format step committed formatting changes to the code the local verify run reviewed"))).toBe(true);
     const v2 = localPush(p, 'verify');
     expect(v2.rc, v2.out).toBe(0);
     expect(v2.stage, v2.out).toBe('deploy');

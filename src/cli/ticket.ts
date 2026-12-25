@@ -20,6 +20,7 @@
  *   comment is in --out). A failed lookup is stop: this check is a gate.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
+import { signed } from '../github/signature.js';
 import { join } from 'node:path';
 import { hasJiraId } from '../evidence/document.js';
 import { writeEvidence } from '../evidence/folder.js';
@@ -296,7 +297,7 @@ export async function ticketGuard(argv: string[]): Promise<number> {
     process.stdout.write('go\n');
     return 0;
   }
-  writeFileSync(out, stop);
+  writeFileSync(out, signed(stop));
   process.stdout.write('stop\n');
   return 0;
 }
@@ -312,7 +313,7 @@ export async function ticketStarter(argv: string[]): Promise<number> {
     process.stdout.write('go\n');
     return 0;
   }
-  writeFileSync(out, r.comment);
+  writeFileSync(out, signed(r.comment));
   process.stdout.write('stop\n');
   return 0;
 }

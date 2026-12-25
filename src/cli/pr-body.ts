@@ -4,7 +4,7 @@
  * agent-written text: it is used only when it meets the standard, and is scrubbed, de-mentioned and capped.
  */
 import { cell, closer, fold, tameFences } from '../github/layout.js';
-import { SIGNATURE, signedFirst } from '../github/signature.js';
+import { SIGNATURE, signed } from '../github/signature.js';
 import { closeSync, existsSync, openSync, readSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ZforgeConfig } from '../config/schema.js';
@@ -181,8 +181,12 @@ function code(text: string): string {
 const table = (head: [string, string], rows: [string, string][]): string =>
   [`| ${head[0]} | ${head[1]} |`, '|---|---|', ...rows.map(([n, v]) => `| **${n}** | ${cell(v)} |`)].join('\n');
 
-/** "What the ticket asked" and "AI review", from ai-review.json only when it reviewed exactly this code. */
-function reviewRows(record: ReviewRecord | null, decisions: string | null, sig: string): [string, string][] {
+/**
+ * "What the ticket asked" and "AI review", from ai-review.json only when it reviewed exactly this code. Without that
+ * file no review ran yet, so nothing is said about the ticket's points.
+ */
+function reviewRows(written: boolean, record: ReviewRecord | null, decisions: string | null, sig: string): [string, string][] {
+  if (!written) return [['AI review', 'Not reviewed yet']];
   if (record === null || record.codeSig !== sig) {
     return [['What the ticket asked', 'Not reviewed yet for the newest code'], ['AI review', 'Not reviewed yet for the newest code']];
   }
@@ -288,7 +292,7 @@ export function buildPrText(o: {
   const rows: [string, string][] = [
     ['Risk level', tier === 'unknown' ? 'Not known' : capital(tier)],
     ['Tests and build', tests],
-    ...(o.config.aiReview.enabled && o.code !== undefined ? reviewRows(record, read('ai-review-decisions.json'), o.code) : []),
+    ...(o.config.aiReview.enabled && o.code !== undefined ? reviewRows(read('ai-review.json') !== null, record, read('ai-review-decisions.json'), o.code) : []),
     ...(existing === null ? [] : [['Existing tests', sliceSafe(clean(existing), INTEGRITY_LINE_MAX)] as [string, string]]),
     ['Size', size(o.numstat)],
     ...(baseRed ? [['Before this change', `⚠️ The tests already failed on the branch (exit code ${String(base['exitCode'])}), so not every failure is this change's`] as [string, string]] : []),
@@ -319,7 +323,7 @@ export function buildPrText(o: {
   const conventional = o.config.pullRequest?.titleStyle === 'conventional';
   if (!ready) {
     const note = 'The description of the change is not written yet. It follows when the change is built.';
-    return { title: `${conventional ? 'chore: ' : ''}Zforge change ${o.id}`, body: signedFirst(`${[...head, note, technicalFold].join('\n\n')}\n`), ready: false };
+    return { title: `${conventional ? 'chore: ' : ''}Zforge change ${o.id}`, body: signed(`${[...head, note, technicalFold].join('\n\n')}\n`), ready: false };
   }
 
   let prTitle = oneLine(pr.replace(/\r\n?/g, '\n').split('\n').find((l) => l.trim() !== '')!.replace(/^# /, ''), TITLE_MAX);
@@ -418,7 +422,7 @@ export function buildPrText(o: {
       if (body.text.length <= max || room <= 0) break;
     }
   }
-  return { title, body: signedFirst(`${body.text}\n`), ready: true };
+  return { title, body: signed(`${body.text}\n`), ready: true };
 }
 
 /**

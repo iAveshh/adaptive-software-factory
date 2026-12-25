@@ -1,4 +1,5 @@
 // Part of the former workflow-exec.test.ts, split so vitest can run the parts in parallel. Shared set-up: helpers/workflow-exec.ts.
+import { SIGNATURE } from '../src/github/signature.js';
 import { describe, expect, it } from 'vitest';
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -349,7 +350,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     // The facts after the record carry a ticket time no earlier than the record's commit.
     const times = [...logOf(s).matchAll(/--ticket-changed-at (\S+)/g)].map((m) => Date.parse(m[1]!));
     expect(times[times.length - 1]).toBeGreaterThanOrEqual(Number(ct) * 1000);
-    expect(logOf(s)).toMatch(/gh pr comment 42 --repo o\/r --body <!-- zforge:ticket-changed [0-9a-f]{64} -->\n\*\*The ticket #1 changed after the spec was drafted\.\*\*.*Remove the label `zforge:spec-approved` and add it again.*What changed: its title or its description changed .*Any spec approval given before this comment no longer counts\..*\n\ncc @amy/s);
+    expect(logOf(s)).toMatch(/gh pr comment 42 --repo o\/r --body <!-- zforge:ticket-changed [0-9a-f]{64} -->\n<img [^\n]*\*\*zforge\*\*\n\n\*\*The ticket #1 changed after the spec was drafted\.\*\*.*Remove the label `zforge:spec-approved` and add it again.*What changed: its title or its description changed .*Any spec approval given before this comment no longer counts\..*\n\ncc @amy/s);
     expect(logOf(s)).not.toContain('AGENT');
     // A second job: nothing changed since the record, no new record, no new notice.
     sh(s.work, 'git switch -q -f main && git branch -q -D zforge/issue-1');
@@ -375,7 +376,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
   it('(WG9) I4: a change with a snapshot whose ticket cannot be read stops before the agent with a comment', () => {
     const s = scenario('wg-unread', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'build', ZFORGE_TICKET_SIG: '' }, { setup: SNAPPED });
     expect(s.run('run')).not.toBe(0);
-    expect(logOf(s)).toContain('gh pr comment 42 --body Zforge stopped: the ticket #1 could not be read');
+    expect(logOf(s)).toContain(`gh pr comment 42 --body ${SIGNATURE}\n\nZforge stopped: the ticket #1 could not be read`);
     expect(logOf(s)).not.toContain('AGENT');
     // An issue-started change whose ticket cannot be read drafts no spec from nothing.
     const d = scenario('wg-unread-draft', 'fake', 'echo AGENT >> "$LOG"', { STAGES: 'draft-spec', ZFORGE_TICKET_SIG: '' });

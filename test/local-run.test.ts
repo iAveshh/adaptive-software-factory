@@ -912,7 +912,7 @@ echo fixed > app.txt && git add app.txt && git commit -qm fix`;
     // The commit that changed the code, not the evidence commit on top of it.
     const fixed = sh(s.dir, `git --git-dir="${s.origin}" log -1 --format=%H "refs/heads/${BR}" -- . ':(exclude)zforge-evidence'`).trim();
     expect(fixed).not.toBe(s.remoteTip(BR));
-    expect(gh.bodies.find((b) => b.includes('<!-- zforge:command-answered 601 -->'))).toContain(`the commit that followed it is ${fixed}`);
+    expect(gh.bodies.find((b) => b.includes('<!-- zforge:command-answered 601 -->'))).toContain(`The commit that followed the run is \`${fixed.slice(0, 12)}\``);
     expect(s.remoteFile(BR, `zforge-evidence/${ID}/review-fix-empty.json`)).toBeNull();
     expect((JSON.parse(s.remoteFile(BR, `zforge-evidence/${ID}/cost.json`)!) as { runs: { stage: string }[] }).runs.map((x) => x.stage)).toEqual(['human-fix']);
   }, 60_000);

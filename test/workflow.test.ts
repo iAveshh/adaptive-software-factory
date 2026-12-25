@@ -930,7 +930,7 @@ describe('credentials', () => {
         expect(r.status, r.stderr).toBe(0);
         return readFileSync(join(dir, 'log'), 'utf8');
       };
-      expect(run({ PR_NUMBER: '42', ISSUE_NUMBER: '' })).toContain('issue comment 42 --body <!-- zforge:stopped -->\nZforge stopped before it reached this change');
+      expect(run({ PR_NUMBER: '42', ISSUE_NUMBER: '' })).toContain(`issue comment 42 --body <!-- zforge:stopped -->\n${SIGNATURE}\n\nZforge stopped before it reached this change`);
       expect(run({ PR_NUMBER: '', ISSUE_NUMBER: '7' })).toContain('https://x/o/r/actions/runs/9');
       // A dispatched run (the restart job's): the pull request of the change the gate found.
       expect(run({ PR_NUMBER: '', ISSUE_NUMBER: '', GATE_CHANGE: 'issue-1' })).toContain('issue comment 42 --body');
@@ -1043,7 +1043,7 @@ describe('a zforge stop is never silent', () => {
   /** The rendered `comment` function (and `post_why`, which it calls), run with no pull request (the draft-spec case). */
   const fns = (): string => {
     const fn = /^comment\(\) \{\n[\s\S]*?\n\}$/m.exec(run)?.[0];
-    const post = /^post_why\(\) \{\n[\s\S]*?\n\}$/m.exec(run)?.[0];
+    const post = /^sign\(\) \{\n[\s\S]*?\n\}\n(?:#.*\n)*post_why\(\) \{\n[\s\S]*?\n\}$/m.exec(run)?.[0];
     expect(fn, 'comment function').toBeDefined();
     expect(post, 'post_why function').toBeDefined();
     return `${post}\n${fn}`;
@@ -1052,8 +1052,8 @@ describe('a zforge stop is never silent', () => {
   it('posts the reason on the ticket issue, with a marker, when there is no pull request', () => {
     // gh stands in as a function that prints its arguments.
     const out = say('Zforge stopped: x.', 'PR=""; ISSUE=7; gh() { printf "<%s>" "$@"; }');
-    expect(out).toBe(`zforge: Zforge stopped: x.\n<issue><comment><7><--body><<!-- zforge:stopped -->\nZforge stopped: x.\n\n${SIGNATURE}>`);
-    expect(say('y', 'PR=5; ISSUE=7; gh() { printf "<%s>" "$@"; }')).toBe(`zforge: y\n<pr><comment><5><--body><y\n\n${SIGNATURE}>`);
+    expect(out).toBe(`zforge: Zforge stopped: x.\n<issue><comment><7><--body><<!-- zforge:stopped -->\n${SIGNATURE}\n\nZforge stopped: x.>`);
+    expect(say('y', 'PR=5; ISSUE=7; gh() { printf "<%s>" "$@"; }')).toBe(`zforge: y\n<pr><comment><5><--body><${SIGNATURE}\n\ny>`);
   });
   it('writes the reason to the log when there is no pull request', () => {
     expect(say('Zforge stopped: protected files differ from the default branch.')).toBe('zforge: Zforge stopped: protected files differ from the default branch.\n');
@@ -1522,10 +1522,12 @@ describe('AI review in the workflow', () => {
     // sha256 masked, the six renders without the line are byte for byte d4cef26's.
     // Re-pinned 2026-12-25 (the pull request description follows the run): pr_text takes the stage and the code signature, pr_edit,
     // the refresh before the first agent run, at the end and after a deploy, and pr_text in the deploy job; render diff checked.
+    // Re-pinned 2026-12-25 (the zforge line is the first thing in every text): post_why calls sign(), and each shell comment has the
+    // line before its text (render diff checked: only those).
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '8ba1ba7f15b1927f8892c8a27a38377b6bd49a43134b8e7c7db2df2765f43a51'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '32e7dee935c440efb269b64029ea951b597f7440614720952f4c57d315327332'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '732a2cac0f5276c172bb7b402950b58fc00254ef4d56f58418983ba6fe5fc62c'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '73eb8f36a6a5b0f47b5e5bbafdc170d7bc597a10667e18a41d12677428dada6a'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'e58e835e4502df5a074e8c272644990bec88fda08a5c7aff89a68e6383e7039d'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '06b8908e9523f2f5e68fed934e8a05b3e4ca9229917bf2ae1a463480cb1e16bd'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1659,10 +1661,12 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (merge line, fourth review: remote_check's RESOLVING exception in the shared prelude, evidence_times' NEEDS_VERIFY): with the prelude's sha256 masked, the six renders without the line are byte for byte cfa22c9's (checked by diff).
     // Re-pinned 2026-12-24 (merge line, fifth review: remote_check compares the protected files with git diff): with the prelude's
     // sha256 masked, the six renders without the line are byte for byte d4cef26's.
+    // Re-pinned 2026-12-25 (the zforge line is the first thing in every text): post_why calls sign(), and each shell comment has the
+    // line before its text (render diff checked: only those).
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'eb9dfed100c76262c4bdb6b90afc432b17ea455c7ac02a745942784f810d5414'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'df5e58d81a4f1d637b439965c49f3bd7c8f5ad90c168847a2de05de427312042'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'ca0d5f016e71048ce357cbacde2ce9994ff8196b99cc4a944ac806eee1dadbf7'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '3c7f65f407a474767a3ec2c5942c190e43a76f6cbe4d0b533c2b223001149428'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'ab2f184e0a1904fb1059b3bb9bd7e22dfc0f67c3a116486253a92fd38498086d'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '2b141562addfcb708affc36fb77a5ebcf37a3cf21ade5314c484c29e67b70993'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2176,11 +2180,13 @@ describe('off render pin (Batch B, network limits)', () => {
   // Re-pinned 2026-12-24 (review fixes of T8 and T9): deploy-check passes the default branch (and, in the AI renders,
   // `review waiting` takes --local); render diff checked.
   // Re-pinned 2026-12-24 (failure comment, third round): three lines of the failure comment in each copy; render diff checked.
+  // Re-pinned 2026-12-25 (the zforge line is the first thing in every text): post_why calls sign(), and each shell comment has the
+  // line before its text (render diff checked: only those).
   const PINNED: Record<string, string> = {
-    'anthropic-key': '4c8531cfba4cc71ecf048f65d7e2c9cb22a7b38a90e27a280736484fe51bbe8c',
-    'claude-licence': '94874256618faffab835fb6c89e6a69c642c9bfcb17298b67a994fb3b5cd6d32',
-    'openrouter-key': 'bd170fcbe4a5a3f7ffdd4d5b66efd845275ace70330c5e0af246424c72a6f24d',
-    'copilot-licence': '7690d42555fa7e8f5d74501e3edff8dda445ea25eb6b96d74fad8da5c54c86cc',
+    'anthropic-key': '2ecc49888c3d92ca74537fd43bab80661a3281287a54a1af4e5487b9cafc5f31',
+    'claude-licence': 'd0db20810d8349ed0fe45871d4989f53ffbca5467a37bdf90c41a598e0f5a13b',
+    'openrouter-key': 'b76596f19b32849a008bd718f9e3a6739f2afd331bf6ac8ba61eb7a74358238d',
+    'copilot-licence': 'cad4965ad1a16ced20fcd8e721ce0ff50a99245a683104b5cb0f8fbe90888d8a',
   };
   // Re-pinned 2026-12-24 (the builder's runs get 120 steps), here and above: only `--max-turns 60` became 120 on the builder's
   // command line in the claude-code renders (render diff against the commit before checked). copilot-licence did not move.
@@ -3157,8 +3163,10 @@ describe('the merge line in the workflow', () => {
     // Re-pinned 2026-12-24 (merge line, fifth review: line_verified only from this job's own tests, always written; render diff checked).
     // Re-pinned 2026-12-25 (the pull request description follows the run): pr_text takes the stage and the code signature, pr_edit,
     // the refresh before the first agent run, at the end and after a deploy, and pr_text in the deploy job; render diff checked.
+    // Re-pinned 2026-12-25 (the zforge line is the first thing in every text): post_why calls sign(), and each shell comment has the
+    // line before its text (render diff checked: only those).
     const text = renderWorkflow(zforgeConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } }), adapter);
-    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('51a4febf7a6b656b6901c7711727057d3b1921308e2207473f6dcd1b085804f1');
+    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('a8d1584a2ef5f7ee6d6674f1d952ccb1a6389efd79e753c7dc1b773f2cfa0b91');
   });
 
   it('on: every script parses, and the widest render stays under 460,000 bytes', () => {

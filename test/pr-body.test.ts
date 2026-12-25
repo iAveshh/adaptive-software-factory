@@ -7,7 +7,7 @@ import { main } from '../src/cli/main.js';
 import { buildPrText, defang, PR_BODY_MAX, READ_MAX } from '../src/cli/pr-body.js';
 import type { TestIntegrity } from '../src/evidence/test-integrity.js';
 import { GOOD_PR, GOOD_SPEC, jiraSpec } from './helpers/docs.js';
-import { signedFirst } from '../src/github/signature.js';
+import { signed } from '../src/github/signature.js';
 
 const mk = (over: Record<string, unknown> = {}): ZforgeConfig =>
   zforgeConfigSchema.parse({
@@ -74,7 +74,7 @@ describe('buildPrText', () => {
     expect(r.body).toContain('| **Records** | `zforge-evidence/issue-19/` |');
     expect(r.body).not.toContain('Jira:');
     // The zforge block comes first: nothing in pr.md can hide it.
-    expect(r.body.startsWith(signedFirst('') + '| Is it safe? | Measured by zforge |\n|---|---|\n')).toBe(true);
+    expect(r.body.startsWith(`${signed('')}\n\n` + '| Is it safe? | Measured by zforge |\n|---|---|\n')).toBe(true);
     expect(r.body).toContain('|\n\nCloses #19\n\n## What changed\n\n');
   });
 
@@ -128,7 +128,7 @@ describe('buildPrText', () => {
     for (const pr of [null, PR.replace('## How verified', '## Testing'), '']) {
       const r = buildPrText({ id: ID, evidenceDir: folder({ 'pr.md': pr }), numstat: NUMSTAT, config: mk(), secrets: [] });
       expect(r).toMatchObject({ title: 'Zforge change issue-19', ready: false });
-      expect(r.body.startsWith(signedFirst('') + '| Is it safe? | Measured by zforge |\n')).toBe(true);
+      expect(r.body.startsWith(`${signed('')}\n\n` + '| Is it safe? | Measured by zforge |\n')).toBe(true);
       expect(r.body).toContain('\nCloses #19\n\nThe description of the change is not written yet. It follows when the change is built.\n\n<details>');
       expect(r.body).toContain('| **Risk level** | Medium |');
       expect(r.body).not.toContain('**Why:**');
@@ -494,7 +494,7 @@ describe('network rows', () => {
     writeFileSync(x.cfgPath, x.cfg('network: { mode: report }\n'));
     writeFileSync(x.nf, record);
     expect(await main([...x.args, '--network-file', x.nf])).toBe(0);
-    expect(readFileSync(x.b, 'utf8')).toContain('| **Network** | 3 calls refused (tests: `registry.yarnpkg.com`) (reported, not enforced) |\n| **Deploy network** | Reported, not enforced |');
+    expect(readFileSync(x.b, 'utf8')).toContain('| **Network** | 3 calls to hosts outside the allowed list (tests: `registry.yarnpkg.com`). Only reported, not blocked |\n| **Deploy network** | Reported, not enforced |');
   });
   it('with --network-file and the limit on, a missing record is unknown; without the flag there is no line', async () => {
     const x = setup();
@@ -627,14 +627,14 @@ describe('the pull request description, layout A', () => {
   const build = (files: Record<string, string | null> = {}, over: Partial<Parameters<typeof buildPrText>[0]> = {}) =>
     buildPrText({ id: ID, evidenceDir: folder({ 'spec.md': SPEC, 'pr.md': FULL, 'ai-review.json': review(), ...files }), numstat: NUMSTAT, config: cfg, secrets: [], code: SIG, integrity: { deleted: [], renamed: [], skips: [], binary: [] }, ...over });
   const at = (stage: string, over: Partial<Parameters<typeof buildPrText>[0]> = {}, files: Record<string, string | null> = {}, failed = false): string => {
-    const body = build(files, { state: { stage, failed, tip: TIP }, ...over }).body.slice(signedFirst('').length);
+    const body = build(files, { state: { stage, failed, tip: TIP }, ...over }).body.slice(`${signed('')}\n\n`.length);
     return body.slice(0, body.indexOf('| Is it safe?')).trim();
   };
 
   it('has the order of the sample: box, table, ticket, what and why, risk, folds', () => {
     const body = build({ 'deploy.json': JSON.stringify({ success: true, commit: TIP }) }, { state: { stage: 'done', failed: false, tip: TIP }, deployedCode: SIG, repo: 'o/r' }).body;
     const order = [
-      signedFirst('') + '> [!IMPORTANT]\n> **Your turn: merge this change.** It is built, tested, reviewed and deployed, as of commit `abc1234`. Comment `/zforge merge`, or use GitHub\'s merge button.',
+      `${signed('')}\n\n` + '> [!IMPORTANT]\n> **Your turn: merge this change.** It is built, tested, reviewed and deployed, as of commit `abc1234`. Comment `/zforge merge`, or use GitHub\'s merge button.',
       '| Is it safe? | Measured by zforge |\n|---|---|\n| **Risk level** | Medium |\n| **Tests and build** | Passed |\n| **What the ticket asked** | 2 of 2 points met, checked by the AI reviewer |\n| **AI review** | Approved, nothing open |\n| **Existing tests** | None removed, renamed or skipped |\n| **Size** | 12 lines added, 1 removed, in 2 files |',
       'Closes #19', '## What changed', '**Why:** Users asked for it.', '## Risk and rollback',
       '<summary><b>How each point was checked</b> (1 of 2 passed, 1 not verified)</summary>',
@@ -677,6 +677,9 @@ describe('the pull request description, layout A', () => {
     expect(at('await-review')).toContain('**Your turn: review this high-risk change.**');
     expect(at('await-deploy-approval')).toContain('`zforge:deploy-approved`');
     expect(at('deploy')).toContain('**Your turn: approve the deploy.**');
+    const stopped = 'If a newer comment below says zforge stopped, follow that comment first.';
+    expect(at('deploy')).toContain(stopped);
+    expect(at('deploy', { config: mk({ deploy: { adapter: 'command', command: 'echo', environment: 'staging', approval: 'label' } }) })).toContain(stopped);
     expect(at('deploy', { config: mk({ deploy: { adapter: 'command', command: 'echo', environment: 'staging', approval: 'label' } }) })).toContain('**The deploy comes next.**');
     for (const s of ['draft-spec', 'build', 'verify', 'ai-fix']) {
       expect(at(s), s).toMatch(/^\*\*zforge is working on this\.\*\*/);
@@ -695,6 +698,10 @@ describe('the pull request description, layout A', () => {
     expect(open).toContain('| **What the ticket asked** | ⚠️ 0 of 2 points met (1 not met, 1 not checked), checked by the AI reviewer |');
     expect(open).toContain('| **AI review** | ⚠️ 1 finding open, 1 decision open |');
     for (const body of [build({}, { config: mk({ aiReview: { enabled: false } }) }).body, build({}, { code: undefined }).body]) expect(body).not.toMatch(/AI review\*\*|What the ticket asked/);
+    // No review ran at all: nothing is said about the ticket's points.
+    const none = build({ 'ai-review.json': null }).body;
+    expect(none).toContain('| **AI review** | Not reviewed yet |');
+    expect(none).not.toContain('What the ticket asked');
   });
 
   it('marks failed tests, deleted tests and a large change', () => {

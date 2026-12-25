@@ -65,7 +65,7 @@ describe('W3 deploy only the verified, reviewed code', { timeout: 600_000 }, () 
     expect(j.stage, j.out).toBe('deploy');
     expect(sh(p.dir, `git --git-dir="${p.origin}" log --merges -1 --format='%an|%s|%B' refs/heads/zforge/issue-1`)).toMatch(/^zforge-bot\|zforge: update zforge\/issue-1 from main\|[\s\S]*Zforge-Verified-Code: none/);
     expect(p.remoteFile('CLAUDE.md')).toBe('# rules');
-    expect(comments(p).some((c) => c.startsWith('<!-- zforge:updated ') && c.includes('because the protected files'))).toBe(true);
+    expect(comments(p).some((c) => c.startsWith('<!-- zforge:updated ') && c.includes('because zforge\'s protected files'))).toBe(true);
     const d = p.job('deploy', LABELED);
     expect(d.rc, d.out).toBe(0);
   });
