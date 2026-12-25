@@ -860,6 +860,21 @@ exec "${join(bin, 'gh-stub')}" "$@"
       expect(logOf(both)).toContain('cli review record --change issue-1');
     });
 
+    it('(R6d) the review, verify, build and fix runs get zforge-work/people.md when people said something, and no other stage does', () => {
+      const agent = `${REVIEWER}; echo "people=$(cat zforge-work/people.md 2>/dev/null)" >> "$LOG"`;
+      for (const stage of ['ai-review', 'verify', 'build', 'ai-fix', 'draft-plan']) {
+        const s = scenario(`people-${stage}`, 'fake', agent, { STUB_PR: '42', STAGES: stage, PEOPLE: 'UNTRUSTED WORDS' }, { preBranch: true, wf: wfAi });
+        s.run('run');
+        const log = logOf(s);
+        expect(log, stage).toContain('people=');
+        if (stage === 'draft-plan') expect(log).not.toContain('cli command people');
+        else {
+          expect(log, stage).toContain(`cli command people --repo o/r --pr 42 --stage ${stage}`);
+          expect(log, stage).toContain('people=UNTRUSTED WORDS');
+        }
+      }
+    });
+
     it('(AI23) with a CI agent a /dismiss run records the dismissal, posts and ends before any stage', () => {
       const setup = withRecord([{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'T', body: 'b', status: 'open' }]);
       const dismissed = JSON.stringify({ round: 1, codeSig: 'a'.repeat(64), at: '2026-12-16T09:00:00.000Z', depth: 'balanced', restarts: 0, green: true, e2e: { passed: 0, failed: 0 }, history: [], findings: [],

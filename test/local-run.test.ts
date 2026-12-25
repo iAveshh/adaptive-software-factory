@@ -887,19 +887,21 @@ ${GOOD_SPEC.replace('## Problem', '## Problem\nRevised.')}SPEC`;
 
   it('item 6: a pending /zforge fix on a verified change runs once with the human findings and replies in the thread with the pushed commit', async () => {
     const fixer = `cp zforge-work/review/human-findings.json "$DIR/findings-copy"
+cp zforge-work/people.md "$DIR/people-copy"
 printf '%s' '{"h1":{"result":"fixed","text":"renamed it"}}' > zforge-work/review/answers.json
 echo fixed > app.txt && git add app.txt && git commit -qm fix`;
     const s = scenario('fix', fixer);
     sh(s.work, `git switch -q -c ${BR} && echo code > app.txt && git add app.txt && git commit -qm code && mkdir -p zforge-evidence/${ID} && echo '{"zforgeVersion":"0","harness":null,"auth":null,"tier":"medium","gates":["spec","plan","deploy"]}' > zforge-evidence/${ID}/meta.json && echo '# Spec' > zforge-evidence/${ID}/spec.md && echo '# Plan' > zforge-evidence/${ID}/plan.md && echo ok > zforge-evidence/${ID}/test-output.txt && git add -A && git commit -qm 'zforge: evidence for issue-1 (verify)' -m 'Zforge-Verified-Code: ${'a'.repeat(64)}' && git push -q origin ${BR} && git switch -q main && git branch -q -D ${BR}`);
     const gh = fakeGh({
       pr: 7, events: approved,
-      prComments: [{ id: 601, login: 'alice', at: '2099-01-02T00:00:00Z', updatedAt: '2099-01-02T00:00:00Z', body: '/zforge fix' }],
+      prComments: [{ id: 600, login: 'alice', at: '2099-01-01T12:00:00Z', updatedAt: '2099-01-01T12:00:00Z', body: '/decide d1 keep the old name' }, { id: 601, login: 'alice', at: '2099-01-02T00:00:00Z', updatedAt: '2099-01-02T00:00:00Z', body: '/zforge fix' }],
       threads: [{ id: 'T', isResolved: false, rootCommentId: 70 }],
       reviewComments: [{ id: 70, login: 'bob', at: '2099-01-01T00:00:00Z', body: 'rename this', path: 'app.txt', line: 1 }],
     });
     const r = await run(s, {}, gh);
     expect(r.code, r.err).toBe(0);
     expect(r.out).toContain('Answering /zforge fix (comment 601) on #7: stage ai-fix.');
+    expect(readFileSync(join(s.dir, 'people-copy'), 'utf8')).toMatch(/^UNTRUSTED WORDS OF PEOPLE[\s\S]*keep the old name/);
     expect(JSON.parse(readFileSync(join(s.dir, 'findings-copy'), 'utf8')).findings[0]).toMatchObject({ id: 'h1', file: 'app.txt', line: 1 });
     expect(readFileSync(join(s.dir, 'args'), 'utf8')).toContain('Fix the findings in zforge-work/review/human-findings.json');
     const msg = s.lastCommitMessage(BR);

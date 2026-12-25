@@ -27,7 +27,7 @@ import { cleanLine, createProgressWriter, pruneProgress } from './progress.js';
 import { pendingSpend } from './spend.js';
 import { projectCommandsText, stagePrompt, type CommandNoteKind } from './prompt.js';
 import { dropCheckpoint } from '../checkpoints/checkpoints.js';
-import { ANSWERS_MAX, commandDone, judgeFix, pendingCommand, type FixJudged, type PendingResult } from '../github/command.js';
+import { ANSWERS_MAX, commandDone, judgeFix, pendingCommand, type FixJudged, type PendingResult, peopleFor } from '../github/command.js';
 import { changedConfig, changedHooks, disposeSnapshot, replaceRefs, snapshotGitConfig, snapshotHooks, type GitSnapshot } from './hardened-git.js';
 import { buildPrText, PR_SOURCES, READ_MAX } from '../cli/pr-body.js';
 import { integrityCounts, testIntegrity } from '../evidence/test-integrity.js';
@@ -974,6 +974,15 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     if (command?.result.findings !== undefined) {
       mkdirSync(join(path, 'zforge-work', 'review'), { recursive: true });
       writeFileSync(join(path, 'zforge-work', 'review', 'human-findings.json'), command.result.findings);
+    }
+    // What people with write access said (W24, W36), as CI's run_harness writes it.
+    if (pr !== null) {
+      try {
+        const people = await peopleFor(d.gh, { pr, stage, planAt: st.facts.planUpdatedAt });
+        if (people !== null) writeFileSync(join(path, 'zforge-work', 'people.md'), people);
+      } catch (e) {
+        err(`warning: what people wrote on the pull request could not be read (${firstLine(e)}); the agent runs without it`);
+      }
     }
     // A person's /zforge fix on verified code with the client's CI on: the failed checks of that code as ci-results.md, as CI's
     // cmd_pending writes it at await-ci. Trusted part, before the agent runs; a read that fails runs without the file.

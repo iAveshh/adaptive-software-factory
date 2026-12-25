@@ -51,6 +51,7 @@ export const SUBCOMMANDS = [
   'gate',
   'command classify',
   'command pending',
+  'command people',
   'command done',
   'update plan',
   'update done',

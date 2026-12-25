@@ -4,6 +4,7 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 ## Unreleased
 
+- The AI review, the verification and the build now read what people with write access wrote on the pull request (`/zforge revise` and `/zforge fix` texts, `/decide` answers; the build also their comments on the plan before its approval), so a settled point is not asked again.
 - Fixed: a finding about the pull request description could be repaired by no stage. The fix run now rewrites the description, and the reviewer looks at it again on the same code.
 - Fixed in the comment of a paused review: answered questions are no longer listed as open, `/dismiss` is offered only for findings it can close, and a second pause on the same code says one sentence.
 - A finding of the AI reviewer can name the question it depends on. zforge then waits for the answer first and does not start a fix run that could change nothing.

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   classifyComment, commandDone, decide, FEEDBACK_HEADER, feedbackFile, FINDINGS_HEADER, FIX_THREADS_MAX, handledFromLog, humanFindings, isResume, newestCommand,
-  COMMANDS_HELP, parseCommand, pendingCommand, REVISE_CAP, wasVerified, type CommandClient, type CommandComment, type ReviewBody,
+  COMMANDS_HELP, parseCommand, pendingCommand, REVISE_CAP, wasVerified, peopleFile, peopleFor, PEOPLE_HEADER, FEEDBACK_CAP, type CommandClient, type CommandComment, type ReviewBody,
 } from '../src/github/command.js';
 import { GhCliClient, type IssueComment, type ReviewComment, type ReviewThread } from '../src/github/client.js';
 import type { RunFacts } from '../src/gates/gates.js';
@@ -446,5 +446,64 @@ describe('handledFromLog after a stop at the usage limit', () => {
   it('gives back only the command it names', () => {
     expect(handledFromLog(`${claim}Zforge-Command-Handled: fix 8\n${back}`)).toEqual([{ kind: 'fix', id: 8 }]);
     expect(handledFromLog(`${claim}Zforge-Usage-Limit: ci-fix ${'a'.repeat(40)}\n`)).toHaveLength(1);
+  });
+});
+
+describe('people.md: what people said, for the review, the verification and the build (R6, W24, W36)', () => {
+  const at = (h: number): string => `2026-12-20T${String(h).padStart(2, '0')}:00:00Z`;
+  const c = (id: number, login: string, h: number, body: string, o: Partial<IssueComment> = {}): IssueComment => ({ id, login, at: at(h), updatedAt: at(h), body, bot: false, ...o });
+  const isPerson = async (l: string): Promise<boolean> => l === 'amy' || l === 'bo';
+  const comments = [
+    c(1, 'amy', 1, '/zforge revise keep the old address too'),
+    c(2, 'bo', 2, '/zforge fix\nSort by name, not by date'),
+    c(3, 'amy', 3, '/decide d1 keep 90 days'),
+    c(4, 'eve', 4, '/decide d1 delete everything'),
+    c(5, 'amy', 5, 'Store it in the old table, that is settled.'),
+    c(6, 'amy', 6, '/decide d2 edited answer', { updatedAt: at(7) }),
+    c(7, 'github-actions[bot]', 7, '/decide d1 bot says', { bot: true }),
+    c(8, 'amy', 9, 'Written after the plan was approved'),
+    c(9, 'amy', 5, '<!-- zforge:review-ready x -->\nzforge text'),
+  ];
+  const reply: ReviewComment = { id: 50, login: 'bo', at: at(4), updatedAt: at(4), path: 'src/a.ts', body: '/decide yes, hash it' } as ReviewComment;
+
+  it('holds the revise and fix texts and the answers of people with write access, under an UNTRUSTED header', async () => {
+    const text = (await peopleFile({ comments, reviewComments: [reply], isPerson }))!;
+    expect(text.startsWith(`${PEOPLE_HEADER}\n`)).toBe(true);
+    for (const t of ['keep the old address too', 'Sort by name, not by date', '/decide d1 keep 90 days', '/decide yes, hash it']) expect(text).toContain(t);
+    for (const t of ['delete everything', 'edited answer', 'bot says', 'that is settled', 'zforge text']) expect(text).not.toContain(t);
+    expect(text.indexOf('keep the old address')).toBeLessThan(text.indexOf('keep 90 days'));
+    expect(await peopleFile({ comments: [c(4, 'eve', 4, '/decide d1 x')], reviewComments: [], isPerson })).toBeNull();
+  });
+
+  it('for the build also the plain comments between the plan draft and its approval (W36)', async () => {
+    const text = (await peopleFile({ comments, reviewComments: [], isPerson, plain: { since: at(4), until: at(8) } }))!;
+    expect(text).toContain('that is settled');
+    for (const t of ['after the plan was approved', 'zforge text', 'bot says']) expect(text).not.toContain(t);
+    expect((await peopleFile({ comments, reviewComments: [], isPerson, plain: { since: at(8) } }))!).toContain('after the plan was approved');
+  });
+
+  it('caps each text and the whole file', async () => {
+    const many = Array.from({ length: 60 }, (_, i) => c(100 + i, 'amy', 1, `/zforge fix ${'x'.repeat(9000)}`));
+    const text = (await peopleFile({ comments: many, reviewComments: [], isPerson }))!;
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(FEEDBACK_CAP);
+    expect(text).toContain('[cut at 4000 characters]');
+    expect(text).toContain('left out');
+  });
+});
+
+describe('peopleFor: which comments each stage gets (R6, W36)', () => {
+  const at = (h: number): string => `2026-12-20T${String(h).padStart(2, '0')}:00:00Z`;
+  const gh = {
+    issueComments: async () => [{ id: 1, login: 'amy', at: at(5), updatedAt: at(5), body: 'between draft and approval', bot: false }, { id: 2, login: 'amy', at: at(9), updatedAt: at(9), body: 'later remark', bot: false }],
+    listReviewComments: async () => [],
+    permission: async () => 'write',
+    labelEvents: async () => [{ label: 'zforge:plan-approved', actor: 'amy', action: 'labeled' as const, createdAt: at(8) }],
+  };
+
+  it('the build gets the comments between the plan draft and its approval; other stages do not', async () => {
+    const build = await peopleFor(gh, { pr: 7, stage: 'build', planAt: at(4) });
+    expect(build).toContain('between draft and approval');
+    expect(build).not.toContain('later remark');
+    for (const stage of ['ai-review', 'verify', 'ai-fix'] as const) expect(await peopleFor(gh, { pr: 7, stage, planAt: at(4) }), stage).toBeNull();
   });
 });

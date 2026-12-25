@@ -14,7 +14,7 @@
  */
 import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ANSWERS_MAX, classifyComment, commandDone, judgeFix, pendingCommand, type FixJudged } from '../github/command.js';
+import { ANSWERS_MAX, classifyComment, commandDone, judgeFix, pendingCommand, peopleFor, type FixJudged } from '../github/command.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { idsNote } from '../local/prompt.js';
 import { GhCliClient } from '../github/client.js';
@@ -96,6 +96,22 @@ export async function commandPending(argv: string[]): Promise<number> {
   if (r.ids !== undefined) writeFileSync(join(out, 'ids'), idsNote(r.ids), { mode: 0o600 });
   if (r.threads !== undefined) writeFileSync(join(out, 'threads.json'), JSON.stringify(r.threads), { mode: 0o600 });
   process.stdout.write(`${r.line}\n`);
+  return 0;
+}
+
+/**
+ * `zforge command people --repo R --pr n --stage <stage> --facts <json> --out <file>`: writes zforge-work/people.md's
+ * text to --out when people with write access said something this stage is to know (peopleFor); else writes nothing.
+ */
+export async function commandPeople(argv: string[]): Promise<number> {
+  const v = parse(argv, { repo: { type: 'string' }, pr: { type: 'string' }, stage: { type: 'string' }, facts: { type: 'string' }, out: { type: 'string' } });
+  const stage = required(v, 'stage') as Stage;
+  if (!(STAGES as readonly string[]).includes(stage)) throw new UsageError('--stage must be a stage name');
+  const facts = parseFacts(required(v, 'facts'));
+  const out = required(v, 'out');
+  const text = await peopleFor(client(required(v, 'repo')), { pr: parsePr(required(v, 'pr')), stage, planAt: facts.planUpdatedAt });
+  if (text !== null) writeFileSync(out, text, { mode: 0o600 });
+  process.stdout.write(text === null ? 'people: nothing said\n' : 'people: written\n');
   return 0;
 }
 
