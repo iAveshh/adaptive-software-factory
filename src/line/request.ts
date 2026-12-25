@@ -10,7 +10,7 @@ export type RequestState =
   /** `codeAt`: the branch tip when the comment was written. `offAt`: the newest `merge off` before it. */
   | { counts: true; id: number; login: string; at: string; codeAt: string; offAt?: number }
   /** `early`: the only merge comment was written before the change was finished. */
-  | { counts: false; why: 'none' | 'off' | 'early' | 'edited' | 'fix-after' | 'pushed-after' | 'unreadable'; id?: number };
+  | { counts: false; why: 'none' | 'off' | 'early' | 'edited' | 'fix-after' | 'fix-open' | 'pushed-after' | 'unreadable'; id?: number };
 
 const COMMANDS: readonly CommandKind[] = ['merge', 'merge-off', 'fix', 'revise'];
 
