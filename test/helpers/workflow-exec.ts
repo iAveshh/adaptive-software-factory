@@ -110,7 +110,7 @@ else if (a[0] === 'facts') {
   // FACTS_FAIL=n: facts fails once next-stage has answered n times.
   const c = process.env.RUNNER_TEMP + '/count';
   if (process.env.FACTS_FAIL && existsSync(c) && Number(readFileSync(c, 'utf8')) >= Number(process.env.FACTS_FAIL)) process.exit(1);
-  console.log('{}');
+  console.log(process.env.FACTS_JSON ?? '{}');
 }
 else if (a[0] === 'next-stage') {
   const stages = process.env.STAGES.split(',');

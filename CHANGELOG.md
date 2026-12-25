@@ -4,6 +4,7 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 ## Unreleased
 
+- Fixed: `/decide` and `/dismiss` could be recorded and nothing went on. A run that finds answers nobody reviewed goes on, also when another run recorded them, and so does a `/dismiss` that closes the last blocking finding. Where a run does not go on, zforge says to comment `/zforge`.
 - Fixed: an "Open questions" section that says there is none ("None for the build. ...") no longer becomes a question that blocks the review.
 - **The AI review wants proof and looks at load.** Each criterion it calls met now says how: a request it sent, a passing test, or (for what nothing can run) a line with the reason. zforge checks that, and counts a met without proof as unverified. A passing test counts also where the app cannot be tried. A new command, `review burst`, sends many requests at once, and the reviewer must say whether the change needs that check; without an answer the review is not green. Not seen on real GitHub yet.
 - Fixed: `/zforge fix` could count as handled when the agent did not look at your points. The run now has to answer each point as fixed or not fixed, and zforge lists the answers on the pull request. With a point missing the run stops, nothing is verified, reviewed, deployed or merged, and `/zforge` tries again, at most twice. The text of `/zforge fix` and `revise` is now passed on up to 16,000 characters (before: 2,000), and zforge says when something was cut.

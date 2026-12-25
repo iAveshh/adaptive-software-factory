@@ -1525,9 +1525,9 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-25 (review proofs): the reviewer's renders gained REVIEW_HEAD and `review record --head` only (checked by
     // taking those lines out of the new renders, which gives the old hashes).
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'e2744a5c6faaad38b2972cb30ea5e56007def5b9a2a2d320eb9a748641193f8a'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'cd69874817d11c2594f2e8e7c157f3105587c9879086194df481dcf62949743b'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'c62653f12df0868e84458fb2af6520e5ca9fd39963e96c6344d2ae2c693ee787'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'b64b793b43ed6d64d760c9e9a439ac22ca4278d33c775e22a29b95b4bd3cb585'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'fa3e3cdb934f691923fe066cfb1fd9db0d87055740e957450a5efd080a4fa207'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'e241aebaa4b69e8028011d05fd6c22493c3e25024a05336df0e3dc739b0e5d7c'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1719,7 +1719,7 @@ describe('AI review in the workflow', () => {
   it('on: with a CI agent a /dismiss run records the dismissals and ends before any stage; in local mode the loop goes on (S1)', () => {
     const run = runOf(on, 'run', 'harness');
     expect(run).toContain('if [ "${ZFORGE_DISMISS_RUN:-}" = true ]; then DISMISS_RUN=1; fi');
-    expect(run).toMatch(/if \[ "\$i" = 1 \] && \[ -n "\$DISMISS_RUN" \] && \[ -z "\$LOCAL_MODE" \]; then\s+if \[ -n "\$PR" \]; then ai_answers \|\| \{ FAILED=1; break; \}; fi\s+echo "::notice::a \/dismiss run reads and records dismissals only"\s+DONE=1\s+break\s+fi\s[\s\S]*?if \[ "\$i" = 1 \] && \[ -n "\$ANSWER_RUN" \]; then\s+compute_facts/);
+    expect(run).toMatch(/if \[ "\$i" = 1 \] && \[ -n "\$DISMISS_RUN" \] && \[ -z "\$LOCAL_MODE" \]; then\s+GOES_ON=""\s+if \[ -n "\$PR" \]; then\s+before="\$\(ai_record_sig\)"\s+ai_answers \|\| \{ FAILED=1; break; \}[\s\S]*?echo "::notice::this \/dismiss run recorded the dismissals; nothing else for it to do"\s+DONE=1\s+break\s+fi\s[\s\S]*?if \[ "\$i" = 1 \] && \[ -n "\$ANSWER_RUN" \]; then\s+compute_facts/);
     const local = render(ai({ harness: undefined, agents: [], localHarnesses: ['claude-code'] }));
     expect(runOf(local, 'run', 'harness')).toContain('[ -n "$DISMISS_RUN" ] && [ -z "$LOCAL_MODE" ]');
   });
@@ -1743,8 +1743,8 @@ describe('AI review in the workflow', () => {
     expect((local['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'harness')!['env']['ZFORGE_ANSWER_RUN']).toBeDefined();
     const run = runOf(on, 'run', 'harness');
     expect(run).toContain('if [ "${ZFORGE_ANSWER_RUN:-}" = true ]; then ANSWER_RUN=1; fi');
-    // The stage is computed first; at any stage but a wait the run ends before it reads or pushes anything.
-    expect(run).toMatch(/if \[ "\$i" = 1 \] && \[ -n "\$ANSWER_RUN" \]; then\s+compute_facts\s+compute_stage\s+case "\$STAGE" in\s+await-decision \| await-ai-review-help\) ;;[\s\S]*?DONE=1\s+break[\s\S]*?esac\s+fi\s+if \[ -n "\$PR" \]; then ai_answers/);
+    // The stage is computed first; where nothing is left to do with the answers the run ends before it reads or pushes anything.
+    expect(run).toMatch(/if \[ "\$i" = 1 \] && \[ -n "\$ANSWER_RUN" \]; then\s+compute_facts\s+compute_stage\s+GOES_ON=""\s+case "\$STAGE" in\s+await-decision \| await-ai-review-help\) GOES_ON=1 ;;\s+ai-review\) if ai_fact unreviewed; then GOES_ON=1; fi ;;\s+esac\s+if \[ -z "\$GOES_ON" \]; then/);
   });
 
   it('on: a dispatched run of a change without an open pull request stops before anything runs', () => {
@@ -2181,9 +2181,9 @@ describe('off render pin (Batch B, network limits)', () => {
   // Re-pinned 2026-12-25 (a person's /zforge fix needs an answer for every point, W37): answers_take, give_back (limit_free uses it),
   // fix_input, fix_done, the longer fix note, the run's stop, and the refused Zforge-Fix-Unanswered line (render diff checked).
   const PINNED: Record<string, string> = {
-    'anthropic-key': 'eef5cda784e47c1784b9f6d1533e9d615a5bd5481d4c502257055d149cb75071',
-    'claude-licence': '6e8dd0b431601adf29781fea602f9829caa7b471fb53dfea32da360016b5cf6c',
-    'openrouter-key': '0b0d42aa2001c958cf634ea59b7ba1880a7a122c30317150def901f5f63c31e1',
+    'anthropic-key': '2903005421887315d4ec37991f94d7ffe879d8590c80d97e57763ff49da2ef8a',
+    'claude-licence': 'fbb141aa46bfd622b965d6fcc09f9a154ed20d72504bca5d8e18a0d3286451dc',
+    'openrouter-key': '5605a0a222a8071b2aa9c0d47a5a74949af04bb2024a09315ca70e5f7a5929fe',
     'copilot-licence': '3242daab6b873f247f1bd8c4cc35a8d12cd2faed4fd1f8bebd59d9d335d110ee',
   };
   // Re-pinned 2026-12-24 (the builder's runs get 120 steps), here and above: only `--max-turns 60` became 120 on the builder's
@@ -3164,7 +3164,7 @@ describe('the merge line in the workflow', () => {
     const text = renderWorkflow(zforgeConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } }), adapter);
     // Re-pinned 2026-12-25 (a person's /zforge fix needs an answer for every point, W37): answers_take, give_back (limit_free uses it),
     // fix_input, fix_done, the longer fix note, the run's stop, and the refused Zforge-Fix-Unanswered line (render diff checked).
-    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('24efec49d4a5f875ead212446aec4f09873b6cbf6f6b322d65fd891659a54af2');
+    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('4f25b66dde39b386c6465662c4cb2c6b1d823ba18fc67c73a23a98a986b83a8f');
   });
 
   it('on: every script parses, and the widest render stays under 460,000 bytes', () => {

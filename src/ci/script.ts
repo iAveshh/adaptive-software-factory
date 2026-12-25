@@ -3462,6 +3462,16 @@ ai_answers() {
   # now, whatever stage comes next.
   if [ "$rec" != "$( { sha256sum < "$EV/ai-review.json"; } 2> /dev/null || true)" ]; then ai_post || return 1; fi
 }
+ai_record_sig() {
+  cat -- "$EV/ai-review.json" "$EV/ai-review-decisions.json" 2> /dev/null || true
+}
+# A fact of the AI review in FACTS: "green", or "unreviewed" (answers or replies nobody has reviewed for this code).
+ai_fact() {
+  node -e 'const a = JSON.parse(process.argv[1]).aiReview || {}; process.exit((process.argv[2] === "green" ? a.green : a.reviewedCode && (a.repliesNewer || a.onlyAnsweredDecisions)) === true ? 0 : 1)' "$FACTS" "$1"
+}
+ai_stuck() {
+  comment "Zforge: recorded, but this run does not go on with the change (stage $STAGE). If no other run starts, comment \\\`/zforge\\\` to go on."
+}
 ai_wait() {
   local before after posts rc=0
   AI_AGAIN=""
@@ -3868,27 +3878,50 @@ for i in ${Array.from({ length: lastIteration(ai, ci) }, (_, k) => k + 1).join('
 ${line ? LINE_HEAD : ''}${ai === null ? '' : `  # A member's replies to low findings are recorded before the facts, whatever stage comes next.
   if [ -n "$LOCAL_MODE" ]; then local_replies; fi
   # A run started by a /dismiss comment, with a CI agent: it reads and records the dismissals (ai_answers persists and
-  # posts) and ends. It starts no stage; the next run of the change goes on. In local mode no agent runs: the loop goes on.
+  # posts). It goes on only when answers nobody has reviewed yet wait, or its dismissals left nothing blocking or only a
+  # wait to announce. In local mode no agent runs: the loop goes on.
   if [ "$i" = 1 ] && [ -n "$DISMISS_RUN" ] && [ -z "$LOCAL_MODE" ]; then
-    if [ -n "$PR" ]; then ai_answers || { FAILED=1; break; }; fi
-    echo "::notice::a /dismiss run reads and records dismissals only"
-    DONE=1
-    break
+    GOES_ON=""
+    if [ -n "$PR" ]; then
+      before="$(ai_record_sig)"
+      ai_answers || { FAILED=1; break; }
+      compute_facts
+      compute_stage
+      if [ "$STAGE" = ai-review ] && ai_fact unreviewed; then GOES_ON=1
+      elif [ "$before" != "$(ai_record_sig)" ]; then
+        case "$STAGE" in
+          await-decision | await-ai-review-help) GOES_ON=1 ;;
+          ai-review | ai-fix | verify) ai_stuck ;;
+          *) if ai_fact green; then GOES_ON=1; fi ;;
+        esac
+      fi
+    fi
+    if [ -z "$GOES_ON" ]; then
+      echo "::notice::this /dismiss run recorded the dismissals; nothing else for it to do"
+      DONE=1
+      break
+    fi
   fi
   # A run started by an answer reads and persists the answers and goes on only when the stage before them is a
-  # decision wait or a pause. At any other stage it ends at once, before it reads or pushes anything: the next run of
-  # the change reads the answers from the pull request.
+  # decision wait or a pause, or recorded answers nobody has reviewed wait at ai-review (another run recorded them). At any
+  # other stage it ends at once, before it reads or pushes anything: the next run reads the answers from the pull request.
   if [ "$i" = 1 ] && [ -n "$ANSWER_RUN" ]; then
     compute_facts
     compute_stage
+    GOES_ON=""
     case "$STAGE" in
-      await-decision | await-ai-review-help) ;;
-      *)
-        echo "::notice::stage $STAGE is not a wait for answers: this answer run ends; the change's next iteration reads the answers"
-        DONE=1
-        break
-        ;;
+      await-decision | await-ai-review-help) GOES_ON=1 ;;
+      ai-review) if ai_fact unreviewed; then GOES_ON=1; fi ;;
     esac
+    if [ -z "$GOES_ON" ]; then
+      echo "::notice::stage $STAGE is not a wait for answers: this answer run ends; the change's next iteration reads the answers"
+      # Only a /decide comment is told (any reply in a review thread starts such a run).
+      case "$STAGE" in
+        ai-review | ai-fix | verify) if [ "\${GITHUB_EVENT_NAME:-}" = issue_comment ]; then ai_stuck; fi ;;
+      esac
+      DONE=1
+      break
+    fi
   fi
   if [ -n "$PR" ]; then ai_answers || { FAILED=1; break; }; fi
 `}  compute_facts
