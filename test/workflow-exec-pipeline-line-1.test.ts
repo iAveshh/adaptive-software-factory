@@ -168,7 +168,7 @@ describe('the merge line in the workflow (1)', { timeout: 900_000 }, () => {
     const hook = join(p.dir, 'protected.sh');
     writeFileSync(hook, `cd "${p.dir}" && git clone -q -b ${branchOf(2)} "${p.origin}" sneak && cd sneak && git config user.email b@b && git config user.name bot && mkdir -p .claude && echo x > .claude/settings.json && git add -f .claude && git commit -qm sneak && git push -q origin HEAD\n`);
     const t = turnWith(p, patch('  work_close || viol=1\n  tools_dirty', (f) => `[ "$stage" != resolve ] || bash "${hook}"\n${f}`), { AGENT_RESOLVE: 'nothing' });
-    expect(bodies(p, 2, 'modified protected files'), t.run.out.slice(-3000)).toHaveLength(1);
+    expect(bodies(p, 2, 'the agent changed files that only people may change'), t.run.out.slice(-3000)).toHaveLength(1);
     expect(tipOf(p, 2)).toBe(tip);
   });
 

@@ -139,7 +139,7 @@ describe('the merge line in the workflow (3)', { timeout: 900_000 }, () => {
     onMainNow(p, '.github/CODEOWNERS', '* @alice');
     const t = turn(p, { AGENT_PERSON: 'before' });
     expect(git(p, `ls-tree --name-only ${branchOf(2)} -- person.txt`), t.run.out.slice(-3000)).toBe('person.txt');
-    expect(bodies(p, 2, 'modified protected files')).toEqual([]);
+    expect(bodies(p, 2, 'the agent changed files that only people may change')).toEqual([]);
     expect(bodies(p, 2, 'was not put back')).toHaveLength(1);
     expect(onMain(p, 'person.txt')).toBe(false);
   });

@@ -214,7 +214,7 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     p.approve('plan');
     const j = p.job('run', LABELED, { AGENT_COMMIT_WORK: '1' });
     expect(j.rc, j.out).not.toBe(0);
-    expect(j.out).toContain('zforge-work/ is tracked by git');
+    expect(j.out).toContain('`zforge-work/` is tracked by git');
     expect(readFileSync(p.log, 'utf8')).not.toContain('claude stage=verify');
   });
   it('a verified pr.md without a line for AC2 keeps the change at verify (docStandard 2)', () => {

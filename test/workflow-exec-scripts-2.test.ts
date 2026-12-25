@@ -47,7 +47,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     const none = scenario('wg-base-none', 'fake', build, { STUB_PR: '42', STAGES: 'build,await-plan-approval', BASELINE: 'true', BASE_EXIT: 'none', ZFORGE_TICKET_SIG: SIG_A }, { setup: SNAPPED });
     expect(none.run('run')).toBe(0);
     expect(logOf(none)).toContain('The tests could not be measured before the build.');
-    expect(logOf(none)).not.toContain('the tests fail on zforge');
+    expect(logOf(none)).not.toContain('The tests already fail before the build');
     expect(JSON.parse(remoteShow(none, 'baseline.json'))).toEqual({ measured: false, reason: 'the baseline test run produced no result' });
     // Off: no baseline.
     const off = scenario('wg-base-off', 'fake', build, { STUB_PR: '42', STAGES: 'build,await-plan-approval', BASELINE: 'false', ZFORGE_TICKET_SIG: SIG_A }, { setup: SNAPPED });

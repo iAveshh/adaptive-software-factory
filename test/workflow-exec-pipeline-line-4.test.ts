@@ -127,7 +127,7 @@ describe('the merge line in the workflow (4)', { timeout: 900_000 }, () => {
     onMainNow(p, '.github/CODEOWNERS', '* @alice');
     const t = turn(p);
     expect(t.line, t.run.out.slice(-3000)).toContain('issue-2: merged');
-    expect(bodies(p, 2, 'modified protected files')).toEqual([]);
+    expect(bodies(p, 2, 'the agent changed files that only people may change')).toEqual([]);
   });
 
   it('a locally run change: only the run that tests the code reports it verified, and an unchanged one still merges', () => {
