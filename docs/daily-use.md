@@ -59,7 +59,7 @@ Details that matter:
 - `/zforge fix` needs verified code. The text after it is optional if you left review comments.
 - Do not edit a `/zforge revise`, `/zforge fix` or `/decide` comment. Write a new one.
 - Each `revise`, `fix` or `update` runs once. If its run fails, comment it again.
-- A `fix` is handled only when every point has an answer. If some have none, the run stops and nothing is verified or deployed. Comment `/zforge` to try again, or write a new `/zforge fix`. After the third try the command is used up: `/zforge` then goes on without those points.
+- A `fix` is handled only when every point has an answer. In a numbered or bulleted list after the command, every item is a point (at most 20). A later try asks only for the points still open. If some have none, the run stops and nothing is verified or deployed. Comment `/zforge` to try again, or write a new `/zforge fix`. After the third try the command is used up: `/zforge` then goes on without those points.
 - Your command text is passed on up to 16,000 characters (fewer for some scripts). zforge says so when it cut something.
 - For a change built on a member's computer (label `zforge:local`), that member runs `zforge run <id>` after your comment.
 
