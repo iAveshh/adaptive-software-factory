@@ -419,7 +419,7 @@ if [ "$ZFORGE_STAGE" = "\${AGENT_IDLE_AT:-none}" ]; then cat "$FIXTURE"; exit 0;
 case "$ZFORGE_STAGE" in
   ai-review)
     mkdir -p zforge-work/review
-    echo '{"findings":[],"criteria":[{"criterion":1,"verdict":"met","evidence":"test.js"},{"criterion":2,"verdict":"met","evidence":"test.js"}]}' > zforge-work/review/findings.json
+    echo '{"findings":[],"load":{"needed":false,"why":"stand-in review"},"criteria":[{"criterion":1,"verdict":"met","by":"code","file":"test.js","line":1,"why":"stand-in review","evidence":"test.js"},{"criterion":2,"verdict":"met","by":"code","file":"test.js","line":1,"why":"stand-in review","evidence":"test.js"}]}' > zforge-work/review/findings.json
     ;;
   draft-spec)
     git status | head -1 | grep -q "zforge/$ID"
