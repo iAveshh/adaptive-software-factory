@@ -1177,7 +1177,7 @@ keep_unfinished() {
       fi
       [ -n "$new" ] || return 0
     fi
-    if ! fgit push -q --force-with-lease="refs/heads/zforge/$ID:$tip" "$ORIGIN_URL" "$new:refs/heads/zforge/$ID"; then
+    if ! fgit push -q "--force-with-lease=refs/heads/zforge/$ID:$tip" "$ORIGIN_URL" "$new:refs/heads/zforge/$ID"; then
       not_saved "the push was refused"
       return 0
     fi
