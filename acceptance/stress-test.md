@@ -35,11 +35,43 @@ What went well: the hidden tests found no fault in Haiku's code, the repairs T8 
 
 First sign, one sample only: a verify run without the advisor cost 0.04 USD. The one good verify run of the same ticket with the advisor cost 0.14 USD, and its two failed ones 0.35 and 1.11 USD.
 
-## Wave 2: 24 connected tickets (running)
+## Wave 2: 24 connected tickets (2026-12-24 and 25)
+
+23 of 24 merged. The last one was closed as not needed, because its feature worked without it. Hidden tests on the main branch: 53 pass, none fails; 2 more wait for tickets of later waves. 206 recorded agent runs, at least 14.50 USD (two stopped runs gave no figure). The advisor was off. Every spec and plan was read by a separate approver on Opus 5.6.
+
+Not hands-off: main was merged by hand into 9 changes to solve conflicts, and two pull requests of a person helped the last ticket (faster tests, and signed-in sessions for the reviewer).
 
 | Id | What was seen | State |
 | --- | --- | --- |
 | W19 | A finished spec was dropped because one read of the remote failed after the run (`shallow file has changed since we read it`). The comment does not say how to go on. | Open, a repair is prepared but not proposed |
+| W20 | Almost no first draft could be approved. The design was mostly right; the tests in the plan were not: they could not run as written, or existing tests that break were not named. The same mistakes (a tax rate of `0.2` for `2000`, "revert the commit" for a change with a migration) come back in ticket after ticket, because nothing is carried over from one ticket to the next. | Open. Belongs to the question whether zforge learns from its own runs |
+| W21 | "Set up the network limit" takes 3 to 5 minutes in every run, longer than writing a spec or a plan. It is most of the waiting time, and `/zforge revise` shows nothing until it is over. | Open |
+| W22 | A long `/zforge revise` comment is cut at 2,000 characters without a word. The lost end held the owner's answers. | Open |
+| W23 | A question that the spec calls blocking does not block: the comment says "or approve if they can stay open", and the label is taken. | Open |
+| W24 | The reviewer does not see what a person said in a revise comment or an answer. It asks answered questions again, and once it judged three times "high" what the person had asked for; the fix run then did the opposite of the person's words. | Open, with W9 |
+| W25 | Two changes merge without a conflict in git and still break main: one renamed a field, the other brought a new test with the old name. Only running all tests after the merge shows it. | Open, with W5 (`/zforge merge`) |
+| W26 | The one table of error codes in `docs/api.md` is a conflict for almost every two changes with a new call. Each neighbour that lands first costs a merge by hand and a full new check and review. | Open, with W5 |
+| W27 | After main is merged into a deployed change, the new code is not deployed again. So what lands on main was never in the sandbox as such. | Open |
+| W28 | A round of the AI review ran out of steps on a change with 12 criteria, because each round checks every criterion live again. Reviews were half the cost of that change. | Open |
+| W29 | A finding on the pull request text cannot be repaired in a fix round, so a true finding is "answered" and the wrong sentence stays. Test counts given only in a comment are not seen by the next stage. | Open, with W11 |
+| W30 | On a high-risk change `/zforge` before the review rightly does nothing, but no comment says so. | Open |
+| W31 | The AI review misses faults that only show when the app is run under load. On the sign-in change a separate reviewer on Opus 5.6 found that many sign-in calls at once stall every page. On the admin page the same kind of reviewer found that several switches of one admin at once block each other: 46 of 70 requests answered 500. zforge's review, its verify stage, about 1,280 tests and two readers of the design had all passed it. | Open. Both found because a high-risk change needs a person's review |
+| W32 | A new draft after `/zforge revise` can bring new contradictions, and nothing checks it. One new spec would have broken signing out. A person who only looks for their own points would approve it. | Open |
+| W33 | An app with a sign-in cannot be checked by the AI review. The reviewer has no account, there is no setting for one, and `review http` hides the value of a session cookie. On the admin page 14 of 17 criteria came back as "unverified", which zforge turns into a high finding that no fix run can repair. One change earlier the same kind of criteria were called "met" from the tests alone. | Open. The test app now prints ready sessions into its own log, and in the next round the reviewer signed in as all three roles and checked 26 steps live |
+| W34 | The agent has 20 minutes for each stage, fixed in the code. On the admin page the project's full test run took 105 seconds and the approved plan asked for about 14 of them. Two builds were stopped, each after about 16 minutes of tests, and all their work was thrown away, because nothing had been committed. zforge measures the time of the tests before the agent starts, but nobody compares it with the plan. | Open. The tests of the app were made faster by hand |
+| W35 | A spec named a migration number that main already used. The app would not have started. Only the approver saw it. | Open, with W20 |
+| W36 | A comment that settles an open point of a plan, written just before the approval label, never reaches the build. | Open |
+| W37 | The first `/zforge fix` on the admin page was counted as handled, but the agent only answered the old findings of the AI review and did not mention the person's four points, one of them serious. Sent again in sharper words, it worked. | Open |
+| W38 | The same evidence (tests and reading the code, no session) was called "unverified" in two review rounds and "met" in the next two. So it is luck whether the change is stopped or passes. | Open, with W33 |
+| W39 | `/zforge update` answered that the branch already had everything from main, minutes after a change had been merged there. The answer came from a run that was queued before the merge, and the command was used up. | Open |
+
+
+What went well:
+
+- All four high-risk changes (sign-in, roles, rights, admin page) waited for the review of the named reviewer, and none was deployed before it.
+- After new code reached a reviewed change, zforge took the old approval back and asked again.
+- The hidden tests found no fault in the merged code of the wave.
+- A contradiction between a ticket and another feature was found in the spec, and a change that still used the old name of a renamed field noticed it.
 
 ## Later waves
 
