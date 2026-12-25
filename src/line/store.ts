@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RunGit } from '../git/branch-update.js';
 import { parseLine, type LineState } from './state.js';
+import { patient } from './step.js';
 
 export const LINE_REF = 'refs/zforge/line';
 
@@ -23,7 +24,12 @@ const run = async (git: RunGit, args: string[]): Promise<string> => {
   return r.stdout.trim();
 };
 
-export function gitLineStore(git: RunGit, warn: (m: string) => void): LineStore {
+const PUSHES = 4;
+const PUSH_PAUSE_MS = 2000;
+const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+export function gitLineStore(plain: RunGit, warn: (m: string) => void, sleep = pause): LineStore {
+  const git = patient(plain, sleep);
   const remote = async (): Promise<string | null> => (await run(git, ['ls-remote', 'origin', LINE_REF])).split('\t')[0] || null;
   return {
     async load() {
@@ -48,13 +54,17 @@ export function gitLineStore(git: RunGit, warn: (m: string) => void): LineStore 
       await run(git, ['update-index', '--add', '--cacheinfo', `100644,${blob},line.json`]);
       const commit = await run(git, ['commit-tree', await run(git, ['write-tree']), '-m', 'zforge: the merge line']);
       // An empty lease value: the ref must not exist yet.
-      const pushed = await git(['push', '-q', `--force-with-lease=${LINE_REF}:${at ?? ''}`, 'origin', `${commit}:${LINE_REF}`]);
-      if (pushed.code === 0) return true;
-      // A push that landed and was reported as failed: the ref is ours.
-      const now = await remote();
-      if (now === commit) return true;
-      if (now !== at) return false;
-      throw new Error(`${LINE_REF} could not be pushed (exit ${pushed.code})`);
+      for (let i = 0; ; i++) {
+        const pushed = await git(['push', '-q', `--force-with-lease=${LINE_REF}:${at ?? ''}`, 'origin', `${commit}:${LINE_REF}`]);
+        if (pushed.code === 0) return true;
+        // A push that landed and was reported as failed: the ref is ours.
+        const now = await remote();
+        if (now === commit) return true;
+        if (now !== at) return false;
+        // Still where it was: the same lease makes another try safe.
+        if (i === PUSHES) throw new Error(`${LINE_REF} could not be pushed (exit ${pushed.code})`);
+        await sleep(PUSH_PAUSE_MS);
+      }
     },
   };
 }

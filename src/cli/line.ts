@@ -16,7 +16,7 @@ import { bareGit, type RunGit } from '../git/branch-update.js';
 import { GhCliClient, type CommandRunner } from '../github/client.js';
 import { dispatchArgs } from '../review/restart.js';
 import { PROTECTED_PATHS } from '../install/install.js';
-import { codeAsAsked, lineStep, readAgain, readRequest, type RunEnd } from '../line/step.js';
+import { codeAsAsked, lineStep, patient, readAgain, readRequest, type RunEnd } from '../line/step.js';
 import { gitLineStore } from '../line/store.js';
 import { config, parse, parsePr, required, UsageError, commitIdentityFrom } from './context.js';
 import { spawnRunner } from './runner.js';
@@ -96,7 +96,7 @@ export async function lineStepCmd(argv: string[], exec: CommandRunner = spawnRun
   const git = await lineGit(v, repo);
   const done = await lineStep(
     {
-      gh, git, store: gitLineStore(git, warn),
+      gh, git, store: gitLineStore(git, warn, sleep),
       // The workflow of the default branch runs the turn, as for a restarted AI review.
       dispatch: async (change, t) => (await exec('gh', [...dispatchArgs(change, defaultBranch, t), '--repo', repo])).exitCode === 0,
       token: () => randomBytes(16).toString('hex'),
@@ -120,10 +120,10 @@ export async function lineWantedCmd(argv: string[], exec: CommandRunner = spawnR
   };
   if (!config(v).mergeLine.enabled) return say('no disabled');
   try {
-    const git = await lineGit(v, repo);
+    const git = patient(await lineGit(v, repo), sleep);
     const { request, tip } = await readAgain(sleep, () => readRequest({ gh, git }, change, pr), (x) => !x.request.counts && x.request.why === 'unreadable');
     if (!request.counts) return say(`no ${request.why}`);
-    const { turn } = (await gitLineStore(git, warn).load()).state;
+    const { turn } = (await gitLineStore(git, warn, sleep).load()).state;
     if (t === '' || turn?.change !== change || turn.token !== t) return say(`queue ${request.id}`);
     return say(`turn ${request.id}${(await codeAsAsked(git, { codeAt: request.codeAt, tip, change })) ? '' : ' verify'}`);
   } catch (e) {

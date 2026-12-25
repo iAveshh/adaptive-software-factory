@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { lineStepCmd, lineWantedCmd } from '../src/cli/line.js';
-import { bareGit } from '../src/git/branch-update.js';
+import { bareGit, type RunGit } from '../src/git/branch-update.js';
 import { GhCliClient, type BranchPull, type BranchPush, type IssueComment, type MergeMethod, type Review } from '../src/github/client.js';
 import { loadConfig } from '../src/config/load.js';
 import { objection } from '../src/line/reviews.js';
@@ -158,6 +158,16 @@ let dispatchWorks: boolean;
 let tokens: number;
 let fresh: string;
 let slept: number[];
+/** git commands (by a part of one argument) that fail this many times before they work again. */
+let gitFails: Record<string, number> = {};
+const flaky = (git: RunGit): RunGit => async (args) => {
+  const verb = Object.keys(gitFails).find((k) => args.some((a) => a.includes(k)));
+  if (verb !== undefined && gitFails[verb]! > 0) {
+    gitFails[verb]!--;
+    return { stdout: '', code: 128 };
+  }
+  return git(args);
+};
 
 function commit(files: Record<string, string>, message = 'c'): string {
   for (const [p, t] of Object.entries(files)) {
@@ -200,7 +210,7 @@ function onChange(id: string, files: Record<string, string>, actor = BOT): strin
 const ended = (id: string, o: Partial<RunEnd> = {}): RunEnd => ({ change: id, token: '', outcome: 'success', stage: 'done', tip: tipOf(`zforge/${id}`), base: tipOf('main'), restarted: false, command: null, limited: false, verified: true, ...o });
 function step(r: RunEnd | null): Promise<string[]> {
   return lineStep(
-    { gh: hub, git: bareGit(fresh), store, dispatch: async (c, t) => (dispatched.push([c, t]), dispatchWorks), token: () => String(++tokens).padStart(32, '0'), now: () => new Date(clock), sleep: async (ms) => void slept.push(ms) },
+    { gh: hub, git: flaky(bareGit(fresh)), store, dispatch: async (c, t) => (dispatched.push([c, t]), dispatchWorks), token: () => String(++tokens).padStart(32, '0'), now: () => new Date(clock), sleep: async (ms) => void slept.push(ms) },
     { run: r, defaultBranch: 'main', protectedPaths: PROTECTED_PATHS, config },
   );
 }
@@ -219,6 +229,7 @@ beforeEach(() => {
   dispatchWorks = true;
   tokens = 0;
   slept = [];
+  gitFails = {};
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin], { env: env() });
   execFileSync('git', ['config', 'uploadpack.allowAnySHA1InWant', 'true'], { cwd: origin, env: env() });
   execFileSync('git', ['clone', '-q', origin, work], { env: env(), stdio: 'ignore' });
@@ -1072,6 +1083,81 @@ describe('lineStep: the reviewers', () => {
     }, 'o/r');
     expect(await objection({ gh, git: bareGit(fresh) }, { pr: 1, change: 'issue-1', tip, config })).toEqual({ why: 'changes', logins: ['alice'] });
     expect(calls[0]).toContain('--paginate');
+  });
+});
+
+describe('lineStep: one failed read of Git or GitHub', () => {
+  it.each([['the default branch', 'heads/main:', 1], ['the change', 'heads/zforge/issue-1:', 7]])('failed fetches of %s do not lose the change', async (_w, ref, n) => {
+    change('issue-1', 1, { 'a.txt': 'a\n' });
+    ask(1);
+    const run = ended('issue-1');
+    gitFails = { [ref]: n };
+    await step(run);
+    expect(hub.merges).toHaveLength(1);
+    expect(slept.length).toBeGreaterThan(0);
+  });
+
+  it('one failed fetch while the turn run is taken in does not hold the change', async () => {
+    turn();
+    gitFails = { 'heads/main:': 1 };
+    await step(ended('issue-1', { token: TOKEN1, tip: tipOf('zforge/issue-1'), base: tipOf('main') }));
+    expect(hub.merges).toHaveLength(1);
+  });
+
+  it('a failed read of the merge methods is tried again', async () => {
+    change('issue-1', 1, { 'a.txt': 'a\n' });
+    ask(1);
+    const real = hub.mergeMethods.bind(hub);
+    let fail = 1;
+    hub.mergeMethods = async () => {
+      if (fail-- > 0) throw new Error('502');
+      return real();
+    };
+    await step(ended('issue-1'));
+    expect(hub.merges).toHaveLength(1);
+  });
+
+  it('a comment is not lost to one failed read', async () => {
+    turn();
+    const real = hub.issueComments.bind(hub);
+    let calls = 0;
+    // 1: the change is taken in. 2: the look for the comment before it is posted.
+    hub.issueComments = async (pr) => {
+      if (++calls === 2) throw new Error('502');
+      return real(pr);
+    };
+    await step(ended('issue-1', { token: TOKEN1, outcome: 'failure' }));
+    expect(hub.told(1).some((b) => b.startsWith('<!-- zforge:line-held '))).toBe(true);
+  });
+});
+
+describe('gitLineStore and lineWanted with a failing connection', () => {
+  const identity = { name: 'zforge-bot', email: 'f@x' };
+  const made = (): LineStore => gitLineStore(flaky(bareGit(fresh, identity)), () => {}, async (ms) => void slept.push(ms));
+  const state: LineState = { turn: null, entries: { 'issue-1': { request: 1, state: 'queued' } } };
+
+  it.each(['ls-remote', 'fetch', 'push'])('a %s that fails once is tried again', async (verb) => {
+    await made().save(state, null);
+    const at = (await made().load()).at;
+    gitFails = { [verb]: 1 };
+    const s = made();
+    expect((await s.load()).state).toEqual(state);
+    expect(await s.save({ turn: null, entries: {} }, at)).toBe(true);
+    expect(slept.length).toBeGreaterThan(0);
+    expect((await made().load()).state.entries).toEqual({});
+  });
+
+  it('a push that never gets through rejects, and writes nothing', async () => {
+    gitFails = { push: 99 };
+    await expect(made().save(state, null)).rejects.toThrow(/could not be pushed/);
+    expect((await made().load()).at).toBeNull();
+  });
+
+  it('a lost lease is not retried as a network failure', async () => {
+    await made().save(state, null);
+    slept.length = 0;
+    expect(await made().save({ turn: null, entries: {} }, null)).toBe(false);
+    expect(slept).toEqual([]);
   });
 });
 

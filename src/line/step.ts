@@ -78,6 +78,10 @@ export async function readAgain<T>(sleep: (ms: number) => Promise<void>, read: (
   }
 }
 
+/** git whose reads of the remote are tried again: one dropped connection decides nothing. */
+export const patient = (git: RunGit, sleep: (ms: number) => Promise<void>): RunGit => (args) =>
+  args.includes('fetch') || args.includes('ls-remote') ? readAgain(sleep, () => git(args), (r) => r.code !== 0) : git(args);
+
 const SHA = /^[0-9a-f]{40}$/;
 const branchOf = (change: string): string => `zforge/${change}`;
 
@@ -177,7 +181,7 @@ export async function lineStep(d: LineDeps, o: StepInput): Promise<string[]> {
   const log: string[] = [];
   for (let i = 1; ; i++) {
     try {
-      await attempt(d, o, (m) => log.push(m));
+      await attempt({ ...d, git: patient(d.git, d.sleep) }, o, (m) => log.push(m));
       return log;
     } catch (e) {
       if (!(e instanceof LostLease)) throw e;
@@ -224,10 +228,11 @@ async function attempt(d: LineDeps, o: StepInput, log: (m: string) => void): Pro
   /** Posts `text` on the change's pull request unless the bot's comment with its first line is there. */
   const tell = async (change: string, text: string): Promise<void> => {
     try {
-      const pull = await d.gh.branchPull(branchOf(change));
+      const again = <T>(read: () => Promise<T>): Promise<T> => readAgain(d.sleep, read, () => false);
+      const pull = await again(() => d.gh.branchPull(branchOf(change)));
       if (pull === null) return;
       const first = text.split('\n')[0]!;
-      if ((await d.gh.issueComments(pull.number)).some((c) => isGateRecord(c) && c.body.startsWith(first))) return;
+      if ((await again(() => d.gh.issueComments(pull.number))).some((c) => isGateRecord(c) && c.body.startsWith(first))) return;
       await d.gh.comment(pull.number, text);
     } catch (e) {
       log(`${change}: a comment could not be posted (${why(e)})`);
@@ -373,7 +378,7 @@ async function attempt(d: LineDeps, o: StepInput, log: (m: string) => void): Pro
       }
       const review = { id: request.id, tip: r.tip, pr: v.pull.number };
       if (!(await reviewed(change, review))) return;
-      const allowed = await d.gh.mergeMethods();
+      const allowed = await readAgain(d.sleep, () => d.gh.mergeMethods(), () => false);
       // Each is safe (no change holds another open one) but for a rebase after solved conflicts. Null: GitHub did not say.
       let methods = (['merge', 'squash', 'rebase'] as const).filter((m) => allowed[m] !== false);
       const reasons: string[] = [];
@@ -411,7 +416,7 @@ async function attempt(d: LineDeps, o: StepInput, log: (m: string) => void): Pro
             done = { method, sha: answer.sha };
             continue;
           }
-          const pull = await d.gh.branchPull(branch);
+          const pull = await readAgain(d.sleep, () => d.gh.branchPull(branch), () => false);
           if (pull?.merged === true) {
             done = { method, sha: null };
             continue;
