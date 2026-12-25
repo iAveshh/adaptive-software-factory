@@ -603,7 +603,7 @@ export async function reviewPaused(argv: string[], gh?: ReviewClient): Promise<n
   requireInitialised(folder);
   const rec = latestRecord(folder);
   if (rec === null) throw new Blocked(`no ${REVIEW_RECORD}: nothing to report`, [`no ${REVIEW_RECORD}: nothing to report`]);
-  const done = await postPaused(gh ?? ghClient(v), pr, rec, replies(folder), code, postedLog(folder, v), mention);
+  const done = await postPaused(gh ?? ghClient(v), pr, rec, replies(folder), code, postedLog(folder, v), mention, decisions(folder));
   process.stdout.write(done ? 'paused comment posted\n' : 'paused comment already posted for this code\n');
   return 0;
 }

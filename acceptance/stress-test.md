@@ -29,7 +29,7 @@ All 10 merged, 24 of 24 hidden tests pass on the main branch. 100 recorded agent
 | W15 | A run that zforge stopped for containment is in no cost record (seen once). | Open |
 | W16 | The verify skill told the agent to use `/security-review`, which zforge's runs refuse. One ticket stopped there, and the comment asked a person to give the agent more rights. | Repaired, PR 71 |
 | W17 | When the deploy is approved in the GitHub environment, no comment says that a person must approve it, or where. | Open |
-| W18 | Small things that confuse a person: the agents post comments of their own beside zforge's; `/zforge revise` shows nothing for 5 to 7 minutes; the pause comment lists an answered decision as open; a continued run does not name its ticket; each push of the bot leaves `action_required` runs. | Open |
+| W18 | Small things that confuse a person: the agents post comments of their own beside zforge's; `/zforge revise` shows nothing for 5 to 7 minutes; the pause comment lists an answered decision as open; a continued run does not name its ticket; each push of the bot leaves `action_required` runs. | Partly repaired, waits for wave 4: the pause comment no longer lists answered decisions |
 
 What went well: the hidden tests found no fault in Haiku's code, the repairs T8 and T9 of the team trial were seen working on several changes, and on the last ticket the AI review found a gap that only existed since another ticket had been merged.
 
