@@ -135,10 +135,14 @@ a change is checked out or run. Permissions `contents`, `pull-requests`, `issues
    branch's present tip, the pull request's head is that tip, `turnScope` holds and the code is verified (part 2). `PUT pulls/<n>/merge` with `sha`. Method: the first
    the repository allows of merge commit, squash, rebase (each is safe, since no change holds another open one).
    Refused by GitHub: `held`, with GitHub's reason. The default branch moved meanwhile: stays `queued`.
+   GitHub does not close the issue for the job token's merge, so zforge closes an `issue-<n>` change's issue.
    Then it reads the merge back. If somebody merged something else in the same second, it says so on the pull request.
 4. **Next turn**, when nobody has one: the `queued` entry with the oldest request that still counts. Written to the
-   reference first, then `workflow_dispatch` with `change` and `turn`. A failed dispatch frees the turn.
-5. **A lost turn:** one older than 6 hours, or whose pull request is closed, is freed at each step. The weekly `health` job runs the step too.
+   reference first, then `workflow_dispatch` with `change` and `turn`. A failed dispatch frees the turn. Step 3 merges a current change
+   that just finished without waiting for older requests, so the order is not strictly by who asked first.
+5. **A lost turn:** one older than 6 hours, or whose pull request is closed, is freed at each step, and the person is told once on the change, which keeps its place. The job `line` also runs on a daily
+   schedule. Reviews are read before each merge and before a turn: an open "request changes" of a person with write access, or a
+   missing approval on a high-tier change, holds the change.
 
 A project's `workflow_dispatch` input exists today only with the AI reviewer or Jira; the line needs it too. A run with `turn` is not counted
 as a restart of an AI review.
