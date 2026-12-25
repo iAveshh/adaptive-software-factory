@@ -25,7 +25,7 @@ describe('a run stopped by the usage limit', { timeout: 600_000 }, () => {
     expect(j.rc, j.out).not.toBe(0);
     expect(j.out).toContain('::error::the Claude account reached its 5-hour limit, which resets at 3:20am (UTC).');
     expect(paused(p)).toHaveLength(1);
-    expect(paused(p)[0]).toContain('Zforge paused at stage build: the Claude account reached its 5-hour limit. The limit is what stopped it, not this change.');
+    expect(paused(p)[0]).toContain('**zforge stopped: the Claude account reached its 5-hour limit.**');
     expect(paused(p)[0]).toContain('The limit resets at 3:20am (UTC). After that, comment `/zforge`');
     expect(failedComments(p)).toEqual([]);
     const next = p.job('run', COMMENT);
@@ -40,7 +40,7 @@ describe('a run stopped by the usage limit', { timeout: 600_000 }, () => {
     const j = p.job('run', ISSUE, limitAt('draft-spec'));
     expect(j.rc, j.out).not.toBe(0);
     expect(p.gh()['pr']).toBeFalsy();
-    expect(p.gh()['issueComments']).toEqual([expect.stringMatching(/^<!-- zforge:stopped -->\n<!-- zforge:usage-limit [0-9]+ -->\nZforge paused at stage draft-spec/)]);
+    expect(p.gh()['issueComments']).toEqual([expect.stringMatching(/^<!-- zforge:stopped -->\n<!-- zforge:usage-limit [0-9]+ -->\n\*\*zforge stopped: the Claude/)]);
     expect((p.gh()['issueComments'] as string[])[0]).toContain('remove the label `zforge` from this ticket and add it again');
   });
 
@@ -89,7 +89,7 @@ describe('a run stopped by the usage limit', { timeout: 600_000 }, () => {
     const d = p.job('deploy', LABELED, limitAt('deploy'));
     expect(d.rc, d.out).not.toBe(0);
     expect(paused(p)).toHaveLength(1);
-    expect(paused(p)[0]).toContain('Zforge paused at stage deploy');
+    expect(paused(p)[0]).toContain("It paused at zforge's step `deploy`.");
     expect(failedComments(p)).toEqual([]);
   });
 
@@ -110,7 +110,7 @@ describe('a run stopped by the usage limit', { timeout: 600_000 }, () => {
     const claim = git(p, "log -1 --format=%H --grep='^Zforge-Ci-Fix: ' refs/heads/zforge/issue-1");
     expect(messages(p)).toContain(`zforge: usage limit for issue-1\n\nZforge-Usage-Limit: ci-fix ${claim}`);
     expect(paused(p)).toHaveLength(1);
-    expect(paused(p)[0]).toContain('paused at stage ai-fix');
+    expect(paused(p)[0]).toContain("It paused at zforge's step `ai-fix`.");
     const next = p.job('run', COMMENT, { AGENT_FIX_CODE: '1' }, fast);
     expect(next.rc, next.out).toBe(0);
     expect(claims(p)).toBe(3);

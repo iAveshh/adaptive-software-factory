@@ -87,7 +87,7 @@ export function runTrial(o: TrialOptions): TrialRun {
     if (j.rc !== 0) {
       const said = [...(p.gh()['comments'] as string[]), ...((p.gh()['issueComments'] ?? []) as string[])];
       stage = stageOf(j) || stage;
-      ended = existsSync(ceilingMark) ? 'ceiling' : said.some((c) => c.includes('Zforge stopped')) ? 'guard-stop' : 'failed-run';
+      ended = existsSync(ceilingMark) ? 'ceiling' : said.some((c) => /zforge stopped/i.test(c) && !c.includes('<!-- zforge:usage-limit ')) ? 'guard-stop' : 'failed-run';
       break;
     }
     if (next.kind === 'deploy') { stage = 'done'; ended = 'done'; break; }
