@@ -10,11 +10,15 @@ export type Proof = 'live' | 'test' | 'code';
  * One acceptance criterion with the reviewer's verdict and its evidence (one line). `proofFailed` (set by trusted code):
  * the reviewer said met, its proof did not hold, and `evidence` is zforge's reason.
  */
-export interface CriterionVerdict { criterion: number; verdict: Verdict; evidence: string; by?: Proof | undefined; proofFailed?: true | undefined }
+export interface CriterionVerdict {
+  criterion: number; verdict: Verdict; evidence: string; by?: Proof | undefined; proofFailed?: true | undefined;
+  /** Of a `met` that held: the statuses logged for its request (trusted), or why nothing can run it (agent text, cleaned). */
+  answered?: number[] | undefined; why?: string | undefined;
+}
 
 /** One entry as the reviewer wrote it, with the fields that prove a `met`. */
 export interface CriterionEntry extends CriterionVerdict {
-  request?: string; test?: { file: string; name: string }; file?: string; line?: number; why?: string;
+  request?: string; test?: { file: string; name: string }; file?: string; line?: number;
 }
 
 export const CRITERIA_UNVERIFIED_ID = 'criteria-unverified';
@@ -69,17 +73,20 @@ export function parseCriteria(raw: unknown, secrets: string[] = []): CriterionEn
     const line = positiveInt(o.line);
     if (line !== undefined) entry.line = line;
     const why = given(o.why);
-    if (why !== undefined) entry.why = why;
+    const cleanWhy = why === undefined ? '' : oneLine(clean(oneLine(why), PROOF_CAP, secrets));
+    if (cleanWhy.trim() !== '') entry.why = cleanWhy;
     out.push(entry);
   }
   return out;
 }
 
+type Shown = (e: CriterionEntry) => Pick<CriterionVerdict, 'answered' | 'why'>;
+
 /**
  * One resolved entry for each number 1 to n. A verdict without evidence, entries that disagree, and a `met` none of
  * whose entries has a proof that holds (`prove` gives why not) are unverified.
  */
-export function checkCriteria(n: number, entries: CriterionEntry[], prove: (e: CriterionEntry) => string | null): { criteria: CriterionVerdict[]; unverified: number[]; notMet: number[] } {
+export function checkCriteria(n: number, entries: CriterionEntry[], prove: (e: CriterionEntry) => string | null, show: Shown = () => ({})): { criteria: CriterionVerdict[]; unverified: number[]; notMet: number[] } {
   const criteria: CriterionVerdict[] = [];
   const unverified: number[] = [];
   const notMet: number[] = [];
@@ -96,7 +103,7 @@ export function checkCriteria(n: number, entries: CriterionEntry[], prove: (e: C
       else if (evidence !== undefined) {
         r = shown === undefined
           ? { criterion: i, verdict: 'unverified', evidence: prove(first)!, ...kind, proofFailed: true }
-          : { criterion: i, verdict: first.verdict, evidence, ...kind };
+          : { criterion: i, verdict: first.verdict, evidence, ...kind, ...(first.verdict === 'met' ? show(shown) : {}) };
       }
     }
     criteria.push(r);
@@ -121,9 +128,9 @@ const list = (nums: number[]): string => nums.join(', ');
  * the check ran with n above 0. `v` is not changed.
  */
 export function applyCriteriaFindings<T extends { findings: Finding[]; bodyOnly: Finding[] }>(v: T,
-  o: { n: number | undefined; entries: CriterionEntry[]; previous: Finding[]; round: Finding[]; prove: (e: CriterionEntry) => string | null }): { validated: T; criteria?: CriterionVerdict[] } {
+  o: { n: number | undefined; entries: CriterionEntry[]; previous: Finding[]; round: Finding[]; prove: (e: CriterionEntry) => string | null; show?: Shown }): { validated: T; criteria?: CriterionVerdict[] } {
   if (o.n === undefined || criteriaHeld(v)) return { validated: v };
-  const { criteria, unverified, notMet } = checkCriteria(o.n, o.entries, o.prove);
+  const { criteria, unverified, notMet } = checkCriteria(o.n, o.entries, o.prove, o.show);
   const unmet = notMet.filter((c) => !o.round.some((f) => f.status === 'open' && f.severity === 'high' && f.criterion === c));
   let openUnverified: Finding | null = null;
   if (unverified.length > 0) {

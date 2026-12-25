@@ -7,7 +7,9 @@ import { main } from '../src/cli/main.js';
 import { RESERVED_IDS, type Finding } from '../src/review/findings.js';
 import { TRUSTED_FINDING_IDS } from '../src/review/prompt-facts.js';
 import { parseReviewRecord, readReviewRecord, reviewerOwed, REVIEWER_OWED_IDS, type ReviewRecord } from '../src/review/records.js';
-import { criteriaTable, pausedComment } from '../src/review/post.js';
+import { criteriaTable, pausedComment, postReview } from '../src/review/post.js';
+import { burstLog } from '../src/review/burst.js';
+import { FakePr } from './helpers/fake-pr.js';
 
 const ID = 'issue-7';
 const SIG1 = 'a'.repeat(64);
@@ -53,7 +55,7 @@ beforeEach(async () => {
   writeFileSync(cfg, NOAPP);
   git('init', '-q');
   put('src/a.ts', 'one\ntwo\nthree\n');
-  put('src/a.test.ts', "it('returns   404 for a\n  missing id', () => {});\nit(`rejects ${kind} ids with 400`, () => {});\nit('it\\'s quoted', () => {});\n");
+  put('src/a.test.ts', "it(`returns   404 for a\n  missing id`, () => {});\nit(`rejects ${kind} ids with 400`, () => {});\nit('it\\'s quoted', () => {});\n");
   git('add', '-A');
   git('commit', '-qm', 'c');
   vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
@@ -109,7 +111,7 @@ describe('a met needs proof zforge can check', () => {
   it('by test: the file is a test file of the reviewed commit, holds the name, and the trusted run passed', async () => {
     const test = (f: string, name: string) => met({ by: 'test', test: { file: f, name } });
     await held(test('src/a.test.ts', 'returns 404 for a missing id'));
-    await held(test('src/a.test.ts', 'ids with 400'));
+    await held(test('src/a.test.ts', 'rejects ${kind} ids with 400'));
     await held(test('src/a.test.ts', "it's quoted"));
     await refused(test('src/b.test.ts', 'returns 404'), /is not in the reviewed commit/);
     await refused(test('src/a.ts', 'two three'), /is not a test file/);
@@ -119,9 +121,9 @@ describe('a met needs proof zforge can check', () => {
     put('src/new.test.ts', 'not committed anywhere');
     await refused(test('src/new.test.ts', 'not committed'), /is not in the reviewed commit/);
     testResult(1);
-    await refused(test('src/a.test.ts', 'ids with 400'), /test run did not pass/);
+    await refused(test('src/a.test.ts', 'rejects ${kind} ids with 400'), /test run did not pass/);
     rmSync(join(ev, ID, 'test-result.json'));
-    await refused(test('src/a.test.ts', 'ids with 400'), /test run did not pass/);
+    await refused(test('src/a.test.ts', 'rejects ${kind} ids with 400'), /test run did not pass/);
   });
   it('by code: the line exists in the reviewed commit, and why says nothing can run it', async () => {
     const code = (f: string, line: number, why?: string) => met({ by: 'code', file: f, line, ...(why === undefined ? {} : { why }) });
@@ -209,5 +211,144 @@ describe('load must be looked at', () => {
   });
   it('the reviewer cannot write it, and only another review round clears it', async () => {
     for (const list of [RESERVED_IDS, TRUSTED_FINDING_IDS, REVIEWER_OWED_IDS]) expect(list).toContain('load-unchecked');
+  });
+});
+
+describe('a test proof names a test that runs', () => {
+  const commit = (path: string, text: string): void => { put(path, text); git('add', '-A'); git('commit', '-qm', path); };
+  const test = (f: string, name: string) => met({ by: 'test', test: { file: f, name } });
+  const each = async (path: string, text: string, good: string[], bad: [string, RegExp][]): Promise<void> => {
+    commit(path, text);
+    for (const name of good) await held(test(path, name));
+    for (const [name, why] of bad) await refused(test(path, name), why);
+  };
+  const SKIPPED = /is skipped or todo/;
+  const ABSENT = /the named test is not in/;
+
+  it('in JavaScript and TypeScript it is the quoted first argument of a test call', async () => {
+    await each('src/b.test.ts', [
+      "import x from 'y';",
+      "// it('only in a line comment', () => {});",
+      "/* it('only in a block comment', () => {}); */",
+      "const s = 'only in a string value';",
+      "const t = \"it('a call inside a string')\";",
+      "run('not a test call');",
+      "it('admin sees the list', () => {});",
+      "test.each([[1], [2]])('adds %i to the total', () => {});",
+      "it.concurrent(\n  'name on the next line',\n  () => {});",
+    ].join('\n'),
+    ['admin sees the list', 'adds %i to the total', 'name on the next line'],
+    [['only in a line comment', ABSENT], ['only in a block comment', ABSENT], ['only in a string value', ABSENT], ['a call inside a string', ABSENT],
+      ['not a test call', ABSENT], ['admin sees', ABSENT], ['import', /too generic/]]);
+  });
+  it('a skipped or todo test in JavaScript is no proof', async () => {
+    await each('src/c.test.ts', [
+      "it.skip('skipped with skip', () => {});",
+      "it.todo('still to be written');",
+      "xit('skipped with xit', () => {});",
+      "test.skipIf(process.env.CI)('skipped on CI', () => {});",
+      "it.fails('expected to fail', () => {});",
+      "it('skipped by an option', { skip: true }, () => {});",
+      "it('skipped from inside', function () { this.skip(); });",
+      "describe.skip('a skipped group', () => {\n  it('inside a skipped group', () => { expect(f(')')).toBe(1); });\n});",
+      "it('after the skipped group', () => {});",
+    ].join('\n'),
+    ['after the skipped group'],
+    ['skipped with skip', 'still to be written', 'skipped with xit', 'skipped on CI', 'expected to fail', 'skipped by an option', 'skipped from inside', 'inside a skipped group']
+      .map((n): [string, RegExp] => [n, SKIPPED]));
+  });
+  it('in Python it is a test function that is not skipped', async () => {
+    await each('tests/test_a.py', [
+      'import pytest',
+      '# def test_in_comment():',
+      'DOC = """\ndef test_in_docstring():\n"""',
+      'def test_lists_items():\n    assert True',
+      '@pytest.mark.skip\ndef test_marked_skip():\n    assert True',
+      '@pytest.mark.skipif(\n    True,\n    reason="x",\n)\ndef test_marked_skipif():\n    assert True',
+      'def test_skips_itself():\n    pytest.skip("x")',
+      '@unittest.skip("x")\nclass TestOld:\n    def test_in_skipped_class(self):\n        pass',
+      'class TestNew:\n    def test_in_class(self):\n        pass',
+      'def load_items():\n    pass',
+    ].join('\n\n'),
+    ['test_lists_items', 'test_in_class', 'TestNew::test_in_class'],
+    [['test_in_comment', ABSENT], ['test_in_docstring', ABSENT], ['load_items', ABSENT], ['test_marked_skip', SKIPPED], ['test_marked_skipif', SKIPPED],
+      ['test_skips_itself', SKIPPED], ['test_in_skipped_class', SKIPPED]]);
+  });
+  it('in Go, Rust, Java and C# it is a test function that is not skipped', async () => {
+    await each('pkg/a_test.go', 'package a\n// func TestInComment(t *testing.T) {}\nfunc TestLists(t *testing.T) {\n\tt.Run("an empty list", func(t *testing.T) {})\n}\nfunc TestSkips(t *testing.T) {\n\tt.Skip("x")\n}\n',
+      ['TestLists', 'an empty list'], [['TestSkips', SKIPPED], ['TestInComment', ABSENT]]);
+    await each('tests/a.rs', '#[test]\nfn lists_items() {}\n\n#[test]\n#[ignore]\nfn ignored_case() {}\n\nfn helper_case() {}\n',
+      ['lists_items'], [['ignored_case', SKIPPED], ['helper_case', ABSENT]]);
+    await each('src/test/java/ATest.java', 'class ATest {\n  @Test\n  void listsItems() {}\n\n  @Disabled("x")\n  @Test\n  void disabledCase() {}\n\n  // @Test void commentedCase() {}\n  void helperCase() {}\n}\n',
+      ['listsItems', 'ATest.listsItems'], [['disabledCase', SKIPPED], ['commentedCase', ABSENT], ['helperCase', ABSENT]]);
+    await each('tests/ATests.cs', 'public class ATests {\n  [Fact]\n  public void ListsItems() {}\n\n  [Fact(Skip = "x")]\n  public void SkippedCase() {}\n}\n',
+      ['ListsItems'], [['SkippedCase', SKIPPED]]);
+  });
+  it('in Ruby, Elixir, Kotlin, Swift and PHP a test that runs is told from a skipped one', async () => {
+    await each('spec/a_spec.rb', "describe 'x' do\n  it 'lists the items' do\n  end\n  xit 'marked with xit' do\n  end\n  it 'pending inside' do\n    skip\n  end\n  xdescribe 'grp' do\n    it 'inside the group' do\n    end\n  end\nend\n",
+      ['lists the items'], [['marked with xit', SKIPPED], ['pending inside', SKIPPED], ['inside the group', SKIPPED]]);
+    await each('test/a_test.exs', 'test "adds the numbers" do\nend\n\n@tag :skip\ntest "tagged to skip" do\nend\n', ['adds the numbers'], [['tagged to skip', SKIPPED]]);
+    await each('src/test/kotlin/ATest.kt', 'class ATest {\n  @Test\n  fun `lists the items`() {}\n\n  @Disabled\n  @Test\n  fun `is switched off`() {}\n}\n',
+      ['lists the items'], [['is switched off', SKIPPED]]);
+    await each('Tests/ATests.swift', 'class A: XCTestCase {\n  func testLists() {}\n  func testSkips() throws { throw XCTSkip() }\n}\n', ['testLists'], [['testSkips', SKIPPED]]);
+    await each('tests/ATest.php', "<?php\nit('lists the items', function () {});\nit('skipped by a chain', function () {})->skip();\n",
+      ['lists the items'], [['skipped by a chain', SKIPPED]]);
+  });
+  it('in an unknown kind of file it is a quoted string or a function name outside a comment', async () => {
+    await each('test/a.sh', '# function commented_case\n# "quoted in a comment"\n@test "lists the items" {\n  true\n}\nfunction checks_items {\n  true\n}\n',
+      ['lists the items', 'checks_items'], [['commented_case', ABSENT], ['quoted in a comment', ABSENT]]);
+  });
+});
+
+describe('a live proof reads the logged status', () => {
+  const ask = (status: number, ...more: number[]) => lines(...[status, ...more].map((s) => ({ kind: 'http', method: 'GET', path: '/admin', status: s })));
+  const live = (evidence = 'seen') => ({ ...met({ by: 'live', request: 'GET /admin' }), evidence });
+  it('refuses when every answer was 5xx, 401 or 403, unless the evidence names the status', async () => {
+    for (const s of [500, 503, 401, 403]) await refused(live(), new RegExp(`answered only ${s}`), { log: ask(s) });
+    await refused(live(), /answered only 401, 500/, { log: ask(401, 500) });
+    await held(live('a signed-out visitor gets 401'), { log: ask(401) });
+    await held(live(), { log: ask(401, 200) });
+    await held(live(), { log: ask(404) });
+  });
+  it('a burst logs every status a path answered with, so one success among refusals is seen', async () => {
+    const answer = (status: number) => ({ method: 'GET' as const, path: '/admin', status, timedOut: false, ms: 1, body: '' });
+    const log = lines(...burstLog({ answers: [answer(401), answer(200)], before: [], during: [] }));
+    await held(live(), { log });
+  });
+  it('the posted table shows the status', async () => {
+    await one(live(), { log: ask(200, 404) });
+    expect(criteriaTable(rec().criteria!).full).toContain('| 1 | met (live, answered 200, 404) | seen |');
+  });
+});
+
+describe('the reasons of the reviewer are recorded and shown', () => {
+  const posted = async (): Promise<string> => {
+    const gh = new FakePr();
+    await postReview(gh, 1, rec(), {}, {});
+    return gh.reviewsPosted.map((r) => r.body).join('\n');
+  };
+  const good = met({ by: 'live', request: 'screenshot 2' });
+  const run = async (c: Record<string, unknown>, load: unknown, o: Parameters<typeof record>[1] = {}): Promise<string> => {
+    rmSync(join(ev, ID, 'ai-review.json'), { force: true });
+    expect(await record({ findings: [], criteria: [c], load }, o)).toBe(0);
+    return posted();
+  };
+  it('the why of a code proof, cleaned', async () => {
+    const body = await run(met({ by: 'code', file: 'src/a.ts', line: 1, why: 'only a comment, says @octocat <!-- x -->' }), NOT_NEEDED);
+    expect(rec().criteria![0]!.why).toContain('only a comment');
+    expect(rec().criteria![0]!.why).not.toContain('<!--');
+    expect(body).toContain('Why nothing can run it: only a comment');
+    expect(body).not.toContain('<!-- x');
+    expect(body).not.toMatch(/(?<![`\w])@octocat/);
+  });
+  it('why load was not looked at, the burst, and a skipped burst', async () => {
+    expect(await run(good, { needed: false, why: 'only wording, says @octocat <!-- x -->' })).toContain('Under load: no check needed, because only wording');
+    expect(rec().load!.why).not.toContain('<!--');
+    writeFileSync(cfg, API);
+    expect(await run(good, { needed: true, why: 'writes rows', by: 'burst', evidence: '20 writes, all 201' }, { log: lines(SHOT, ...BURST) }))
+      .toContain('Under load: needed (writes rows). Checked by a burst: 20 writes, all 201');
+    expect(await run(good, { needed: true, why: 'needs a sign-in', by: 'code', evidence: 'one transaction' }))
+      .toContain('Under load: needed (needs a sign-in). Checked by reading only, no burst was sent: one transaction');
+    expect(await run(good, undefined)).not.toContain('Under load: ');
   });
 });

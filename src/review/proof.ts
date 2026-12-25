@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { isTestPath } from '../evidence/test-integrity.js';
 import { clean, oneLine } from './findings.js';
-import type { CriterionEntry } from './criteria.js';
+import { findTest, tooShort } from './test-name.js';
+import type { CriterionEntry, CriterionVerdict } from './criteria.js';
 
 /**
  * Trusted check of the proof a reviewer gives for a `met` criterion. It reads only what zforge knows itself: the log of
@@ -10,8 +11,6 @@ import type { CriterionEntry } from './criteria.js';
 
 /** Most of a reviewer's text quoted back in a reason. */
 const QUOTE_CAP = 120;
-/** A shorter test name is found in almost any file. */
-const NAME_MIN = 5;
 const FILE_MAX = 5 * 1024 * 1024;
 
 export interface ProofFacts {
@@ -49,34 +48,49 @@ export function logObjects(text: string): Record<string, unknown>[] {
 }
 
 const quote = (s: string): string => oneLine(clean(oneLine(s), QUOTE_CAP, []));
-const squash = (s: string): string => s.replace(/\s+/g, ' ').trim();
 
-function liveProblem(request: string | undefined, log: Record<string, unknown>[]): string | null {
+const LIVE_REQUEST = /^(GET|POST|PUT|PATCH|DELETE|HEAD)\s+(\/\S*)/i;
+
+/** The statuses the log holds for the request a `met` names, each once, in the order first seen. */
+function statuses(request: string, log: Record<string, unknown>[]): { found: boolean; answered: number[] } {
+  const m = LIVE_REQUEST.exec(request.trim())!;
+  const method = m[1]!.toUpperCase();
+  const path = m[2]!.slice(0, 200);
+  const mine = log.filter((e) => (e['kind'] === 'http' || e['kind'] === 'burst-request') && e['method'] === method && typeof e['path'] === 'string'
+    && (e['path'] === path || (!path.includes('?') && e['path'].split('?')[0] === path)));
+  return { found: mine.length > 0, answered: [...new Set(mine.map((e) => e['status']).filter((s): s is number => typeof s === 'number'))] };
+}
+
+/** An answer that shows the change did not do its work, unless the criterion is about that refusal or fault. */
+const failure = (s: number): boolean => s >= 500 || s === 401 || s === 403;
+
+function liveProblem(request: string | undefined, evidence: string, log: Record<string, unknown>[]): string | null {
   const r = (request ?? '').trim();
   const shot = /^screenshot\s+(\d{1,2})\b/i.exec(r);
   if (shot !== null) {
     return log.some((e) => e['kind'] === 'screenshot' && e['n'] === Number(shot[1])) ? null : `screenshot ${Number(shot[1])} was never taken in this review`;
   }
   if (/^command\b/i.test(r)) return log.some((e) => e['kind'] === 'command') ? null : 'the e2e command did not run in this review';
-  const m = /^(GET|POST|PUT|PATCH|DELETE|HEAD)\s+(\/\S*)/i.exec(r);
+  const m = LIVE_REQUEST.exec(r);
   if (m === null) return 'met by live names no request (a method and path, or screenshot n)';
-  const method = m[1]!.toUpperCase();
-  const path = m[2]!.slice(0, 200);
-  const sent = log.some((e) => (e['kind'] === 'http' || e['kind'] === 'burst-request') && e['method'] === method && typeof e['path'] === 'string'
-    && (e['path'] === path || (!path.includes('?') && e['path'].split('?')[0] === path)));
-  return sent ? null : `${method} ${quote(path)} was never sent to the app in this review`;
+  const what = `${m[1]!.toUpperCase()} ${quote(m[2]!.slice(0, 200))}`;
+  const { found, answered } = statuses(r, log);
+  if (!found) return `${what} was never sent to the app in this review`;
+  if (answered.length === 0 || !answered.every(failure) || answered.some((s) => new RegExp(`\\b${s}\\b`).test(evidence))) return null;
+  return `${what} answered only ${answered.join(', ')} in this review, and the evidence does not name that status`;
 }
 
 function testProblem(test: CriterionEntry['test'], f: ProofFacts): string | null {
   if (test === undefined) return 'met by test names no test (test.file and test.name)';
-  const name = squash(test.name);
-  if (name.length < NAME_MIN) return `the test name is too short to find (at least ${NAME_MIN} characters)`;
+  const vague = tooShort(test.name);
+  if (vague !== null) return vague;
   const file = quote(test.file);
   if (!isTestPath(test.file)) return `${file} is not a test file`;
   const text = f.read(test.file);
   if (text === null) return `${file} is not in the reviewed commit`;
-  // Also with quotes unescaped, so a name written as 'it\'s' is found as it's.
-  if (!squash(text).includes(name) && !squash(text.replace(/\\(['"`])/g, '$1')).includes(name)) return `the named test is not in ${file}`;
+  const found = findTest(test.file, text, test.name);
+  if (found === 'absent') return `the named test is not in ${file}`;
+  if (found === 'skipped') return `the named test in ${file} is skipped or todo`;
   return f.testsPassed ? null : "zforge's own test run did not pass for this code";
 }
 
@@ -94,9 +108,20 @@ function codeProblem(e: CriterionEntry, f: ProofFacts): string | null {
 export function proofChecker(f: ProofFacts): (e: CriterionEntry) => string | null {
   const log = logObjects(f.log);
   return (e) => {
-    if (e.by === 'live') return liveProblem(e.request, log);
+    if (e.by === 'live') return liveProblem(e.request, e.evidence, log);
     if (e.by === 'test') return testProblem(e.test, f);
     if (e.by === 'code') return codeProblem(e, f);
     return 'met has no proof kind zforge knows (by: live, test or code)';
+  };
+}
+
+/** What the posted table says next to a `met` that held: the logged statuses, or the reviewer's why for reading only. */
+export function proofShown(logText: string): (e: CriterionEntry) => Pick<CriterionVerdict, 'answered' | 'why'> {
+  const log = logObjects(logText);
+  return (e) => {
+    if (e.by === 'code') return e.why === undefined ? {} : { why: e.why };
+    if (e.by !== 'live' || !LIVE_REQUEST.test((e.request ?? '').trim())) return {};
+    const { answered } = statuses(e.request!, log);
+    return answered.length === 0 ? {} : { answered: answered.slice(0, 10) };
   };
 }

@@ -119,14 +119,15 @@ export function burstText(r: BurstResult, secrets: string[]): string {
   return `${scrubSecrets(lines.join('\n'), secrets)}\n`;
 }
 
-/** The lines of a burst for the trusted log: one per path that answered, one for the burst when it reached the app. */
+/** The lines of a burst for the trusted log: one per path and status that answered, one for the burst when it reached the app. */
 export function burstLog(r: BurstResult): Record<string, unknown>[] {
   const paths = new Map<string, Record<string, unknown> & { count: number }>();
   for (const a of r.answers) {
     if (a.status === null) continue;
     const path = a.path.slice(0, 200);
-    const had = paths.get(`${a.method} ${path}`);
-    if (had === undefined) paths.set(`${a.method} ${path}`, { kind: 'burst-request', method: a.method, path, status: a.status, count: 1 });
+    const key = `${a.method} ${path} ${a.status}`;
+    const had = paths.get(key);
+    if (had === undefined) paths.set(key, { kind: 'burst-request', method: a.method, path, status: a.status, count: 1 });
     else had.count++;
   }
   const reached = r.answers.some((a) => a.status !== null || a.timedOut);
