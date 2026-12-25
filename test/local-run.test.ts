@@ -8,6 +8,7 @@ import type { ChecksClient, IssueComment, LabelEvent, LocalGithubClient, ReviewC
 import type { CheckReport } from '../src/checks/state.js';
 import type { RelIssue } from '../src/github/relations.js';
 import { stagePrompt } from '../src/local/prompt.js';
+import { agentSaid } from '../src/local/run-steps.js';
 import { gitRunner, nextStep, runLocal, SKILLS, WAITS_ON, type RunDeps, type RunOptions, type SpawnHarness } from '../src/local/run.js';
 import type { AppContext } from '../src/stack/win-processes.js';
 import { STAGES } from '../src/gates/gates.js';
@@ -247,6 +248,17 @@ describe('zforge run: the default branch it trusts is GitHub\'s', () => {
 });
 
 describe('zforge run: what the agent wrote in say.md', () => {
+  it('blanks a secret that control or zero-width characters split, and removes bidi characters', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'zforge-said-'));
+    try {
+      mkdirSync(join(dir, 'zforge-work'));
+      writeFileSync(join(dir, 'zforge-work', 'say.md'), 'a sekret-\u0007value-123 b\nc sekret-\u200bvalue\u200d-123\td \u202eevil\u2066\ufeff\n');
+      expect(agentSaid(dir, ['sekret-value-123']).text).toBe('a [REDACTED] b\nc [REDACTED]\td evil');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('is printed at the end, with no control characters', async () => {
     const s = scenario('say', `${DRAFT_SPEC}
 printf 'first line\\nsecond \\033[31mred\\007\\302\\233 line\\n' > zforge-work/say.md`);

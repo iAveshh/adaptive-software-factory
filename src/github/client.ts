@@ -169,6 +169,27 @@ export interface ReviewClient {
 
 /** The id of the object a REST POST answered with; throws on any other answer. */
 /** Runs `use` with `body` as JSON in a private (0600) file in a new private directory, removed afterwards. */
+/** A `gh` call that failed; `status`: GitHub's HTTP status, when its answer says one. */
+export class GhError extends Error {
+  constructor(message: string, readonly status?: number) {
+    super(message);
+  }
+}
+
+/** The status of a failed `gh api` answer: the body's own `status`, else the last `HTTP <n>` of the text. */
+function httpStatus(stdout: string): number | undefined {
+  let status: unknown;
+  try {
+    status = (JSON.parse(stdout) as { status?: unknown } | null)?.status;
+  } catch {
+    status = [...stdout.matchAll(/"status"\s*:\s*"?(\d{3})\b|\bHTTP (\d{3})\b/g)].map((m) => m[1] ?? m[2]).pop();
+  }
+  return /^\d{3}$/.test(String(status)) ? Number(status) : undefined;
+}
+
+/** After an unclear answer to the App's post, and no way to look for it: it may be there, so nothing posts it again. */
+export class PostUnclear extends Error {}
+
 async function withInput<T>(body: unknown, use: (file: string) => Promise<T>): Promise<T> {
   const dir = mkdtempSync(join(tmpdir(), 'zforge-api-'));
   try {
@@ -348,7 +369,8 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
     if (exitCode !== 0) {
       // Redact the comment body so it is not echoed into error messages.
       const shown = args.map((a, i) => (args[i - 1] === '--body' ? '<redacted>' : a));
-      throw new Error(`command failed (exit ${exitCode}): gh ${shown.join(' ')}\n${scrubSecrets(stdout).slice(0, 500)}`);
+      // GitHub's answer has "status" last: it is read from the whole text, before the message is cut.
+      throw new GhError(`command failed (exit ${exitCode}): gh ${shown.join(' ')}\n${scrubSecrets(stdout).slice(0, 500)}`, httpStatus(stdout));
     }
     return stdout;
   }
@@ -601,7 +623,7 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
           list = await posted(voice.lookup === undefined ? this : new GhCliClient(voice.lookup, this.repo));
         } catch {
           // No text of the failed read: a status in it would read as GitHub refusing the post.
-          throw new Error('GitHub gave no clear answer to the post and the posts could not be read; nothing was posted again');
+          throw new PostUnclear('GitHub gave no clear answer to the post and the posts could not be read; nothing was posted again');
         }
         const found = list.find((p) => p.authorId === voice.botId && p.body.includes(id));
         if (found?.id !== undefined) return found.id;

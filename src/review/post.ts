@@ -3,7 +3,7 @@ import { sliceSafe, unmention } from '../cli/pr-body.js';
 import { isZforge, type Identity } from '../github/identity.js';
 import { signed } from '../github/signature.js';
 import { withoutPostId } from '../github/voice.js';
-import { APPROVER_ROLES, isBotLogin, unedited, type IssueComment, type ReviewClient, type ReviewComment, type ReviewThread } from '../github/client.js';
+import { GhError, APPROVER_ROLES, isBotLogin, unedited, type IssueComment, type ReviewClient, type ReviewComment, type ReviewThread } from '../github/client.js';
 import type { CriterionVerdict } from './criteria.js';
 import { clean, counts, fingerprint, oneLine, PR_DESCRIPTION, visibleCode, type Finding, type Severity } from './findings.js';
 import { CHANGED_FILES_ID } from './zforge-findings.js';
@@ -356,6 +356,10 @@ export class PostedLog {
   isReview(r: { id: number; login: string; authorId?: number }): boolean {
     return isZforge(r, this.who) && this.ids.reviews.includes(r.id);
   }
+  /** zforge's own comment with exactly this text, recorded or not; another author or another text never counts. */
+  wrote(c: ReviewComment, body: string): boolean {
+    return isZforge(c, this.who) && bodyHash(c.body) === bodyHash(body);
+  }
   /** A review comment zforge posted (inline in its review, a file comment or a reply), unedited. */
   isComment(c: ReviewComment): boolean {
     const ours = this.ids.comments.includes(c.id) || (c.reviewId !== undefined && this.ids.reviews.includes(c.reviewId));
@@ -393,13 +397,15 @@ function answeredDecisions(rec: ReviewRecord, decisions: Decisions): Map<string,
 export const supersededComment = (n: number, m: number): string =>
   `AI review: approval from round ${n} no longer holds: round ${m} has open findings or decisions.\n\n<!-- zforge:ai-review-approved-superseded ${n} -->`;
 
+const statusOf = (e: unknown): number | undefined => (e instanceof GhError ? e.status : undefined);
+
 /**
  * GitHub refused the review as unprocessable (HTTP 422), e.g. a line it does not accept for an inline comment. Read only
  * from the response markers (`"status": "422"`, `Unprocessable Entity`, `HTTP 422`), never from any number in the
  * message (pull request 422, for one).
  */
 const unprocessable = (e: unknown): boolean =>
-  /"status"\s*:\s*"?422\b|\bUnprocessable Entity\b|\bHTTP 422\b/i.test(e instanceof Error ? e.message : String(e));
+  statusOf(e) === 422 || /"status"\s*:\s*"?422\b|\bUnprocessable Entity\b|\bHTTP 422\b/i.test(e instanceof Error ? e.message : String(e));
 
 interface FindingThread {
   thread: ReviewThread;
@@ -408,8 +414,11 @@ interface FindingThread {
 }
 
 /** GitHub said no (HTTP 4xx, a 408 aside): nothing was posted, so another way of posting cannot double it. */
-const refused = (e: unknown): boolean =>
-  /"status"\s*:\s*"?4(?!08)\d\d\b|\bUnprocessable Entity\b|\bHTTP 4(?!08)\d\d\b/i.test(e instanceof Error ? e.message : String(e));
+const refused = (e: unknown): boolean => {
+  const s = statusOf(e);
+  if (s !== undefined) return s >= 400 && s < 500 && s !== 408;
+  return /"status"\s*:\s*"?4(?!08)\d\d\b|\bUnprocessable Entity\b|\bHTTP 4(?!08)\d\d\b/i.test(e instanceof Error ? e.message : String(e));
+};
 
 /**
  * The threads of the record's findings, by id. A thread belongs to a finding when its root comment is one zforge
@@ -809,10 +818,17 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
     }
   }
 
+  let onPr: Promise<ReviewComment[]> | undefined;
   for (const f of lineless(rec)) {
     if (visible.has(f.id) || posts.has(f.id)) continue;
     if (f.file !== PR_DESCRIPTION) {
       const body = signed(findingText(f, false, true));
+      // An earlier run may have posted it and lost the answer: that comment is taken over, not posted a second time.
+      const had = (await (onPr ??= gh.listReviewComments(pr))).find((c) => c.inReplyTo === undefined && c.path === f.file && !log.isComment(c) && log.wrote(c, body));
+      if (had !== undefined) {
+        log.comment(had.id, had.body);
+        continue;
+      }
       let id: number | undefined;
       try {
         id = await gh.createFileComment(pr, { commitId: await commit(), path: f.file, body });

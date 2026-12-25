@@ -15,6 +15,7 @@ import { PROTECTED_PATHS } from '../install/install.js';
 import { raiseOnly } from '../risk/tier.js';
 import { ZFORGE_VERSION } from '../version.js';
 import type { Git } from './trusted-facts.js';
+import { plain } from '../cli/settings.js';
 
 const FLAT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 /**
@@ -230,7 +231,8 @@ const SAY_REFUSED = 'zforge-work/say.md was not shown: it must be a regular file
 
 /**
  * The agent's say.md as a local run prints it (in CI trusted code posts it): read as the workflow's say_take does, only
- * a small regular file that is no link; secrets blanked and control characters (the terminal's own) removed. Read before
+ * a small regular file that is no link; control, bidi and zero-width characters removed (line breaks and tabs stay),
+ * then secrets blanked, so that no such character hides one. Read before
  * zforge-work/ is removed. `text` null: there is nothing to print.
  */
 export function agentSaid(worktree: string, secrets: string[]): { text: string | null; problem: string | null } {
@@ -250,7 +252,9 @@ export function agentSaid(worktree: string, secrets: string[]): { text: string |
     fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     const open = fstatSync(fd);
     if (!open.isFile() || open.nlink !== 1 || open.size > SAY_MAX) return refused;
-    const text = scrubSecrets(readFileSync(fd, 'utf8'), secrets).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '').trim();
+    // `plain` of the settings' output, which keeps the joiners, and with it here the line breaks and tabs.
+    const seen = readFileSync(fd, 'utf8').split(/([\n\t])/).map((p, i) => (i % 2 === 1 ? p : plain(p).replace(/[\u00ad\u200c\u200d\u2061-\u2064]/g, ''))).join('');
+    const text = scrubSecrets(seen, secrets).trim();
     return { text: text === '' ? null : text, problem: null };
   } catch {
     return refused;

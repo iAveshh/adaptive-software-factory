@@ -686,6 +686,56 @@ describe('decisions without a line', () => {
     vi.restoreAllMocks();
   });
 
+  // GitHub writes "status" last: with a few errors it is past the 500 characters an error message keeps.
+  const longAnswer = `{"message":"Validation Failed","errors":[${Array.from({ length: 3 }, () => `{"resource":"PullRequestReviewComment","field":"line","code":"custom","message":"${'x'.repeat(180)}"}`).join(',')}],"documentation_url":"https://docs.github.com/rest","status":"422"}`;
+  const refusing = new GhCliClient(async () => ({ stdout: longAnswer, exitCode: 1 }), 'o/r');
+
+  it('reads the status of a refusal longer than the error message keeps', async () => {
+    expect(longAnswer.length).toBeGreaterThan(600);
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const gh = new FakePr();
+    gh.createFileComment = (pr, c) => refusing.createFileComment(pr, c);
+    const create = gh.createReview.bind(gh);
+    gh.createReview = async (pr, r) => (r.comments.length > 0 ? refusing.createReview(pr, r) : create(pr, r));
+    await post(gh, 7, record({ bodyOnly: [f({ id: 'd1', severity: 'decision', title: 'Q', line: undefined })] }), {});
+    expect(gh.reviewsPosted).toHaveLength(1);
+    expect(gh.issue.filter((c) => c.body.includes('<!-- zforge:finding d1 -->'))).toHaveLength(1);
+    vi.restoreAllMocks();
+  });
+
+  const lost = record({ findings: [], bodyOnly: [f({ id: 'd1', severity: 'decision', title: 'Q', line: undefined })] });
+
+  it('takes over its own file comment whose answer was lost, and posts it once', async () => {
+    const gh = new FakePr();
+    const create = gh.createFileComment.bind(gh);
+    gh.createFileComment = async (pr, c) => {
+      await create(pr, c);
+      throw new Error('HTTP 502');
+    };
+    await expect(post(gh, 7, lost, {})).rejects.toThrow('HTTP 502');
+    gh.createFileComment = create;
+    await post(gh, 7, lost, {});
+    expect(gh.fileComments).toHaveLength(1);
+    expect(gh.log.isComment(gh.comments[0]!)).toBe(true);
+  });
+
+  it.each([
+    ['of another author', (c: ReviewComment) => { c.login = 'alice'; }],
+    ['with another text', (c: ReviewComment) => { c.body = `edited\n${c.body}`; }],
+  ])('does not take over a comment %s', async (_what, change) => {
+    const gh = new FakePr();
+    const create = gh.createFileComment.bind(gh);
+    gh.createFileComment = async (pr, c) => {
+      await create(pr, c);
+      throw new Error('HTTP 502');
+    };
+    await expect(post(gh, 7, lost, {})).rejects.toThrow('HTTP 502');
+    change(gh.comments[0]!);
+    gh.createFileComment = create;
+    await post(gh, 7, lost, {});
+    expect(gh.fileComments).toHaveLength(2);
+  });
+
   it.each([
     'GitHub gave no clear answer to the post and the posts could not be read; nothing was posted again',
     'command failed (exit 1): gh api\n{"message":"Server Error","status":"502"}',

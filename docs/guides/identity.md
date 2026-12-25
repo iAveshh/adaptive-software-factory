@@ -110,7 +110,7 @@ In a [local run](local-runs.md), zforge posts and commits as you.
 
 ## What else changes
 
-- **Your project's checks start at once** when zforge opens a pull request by the App. You do not need "Approve workflows to run". zforge does this only while the branch holds evidence files and no code. Later pushes are as before.
+- **Your project's checks start at once** when zforge opens a pull request by the App. You do not need "Approve workflows to run". zforge does this only when the branch holds evidence files and no code at the moment it opens the pull request; it checks this right before. Later pushes are as before.
 - Your workflows that react to comments now also start for zforge's comments. GitHub runs them from the default branch.
 - zforge ignores events of bots, so its own comments do not start it.
 

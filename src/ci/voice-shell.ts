@@ -13,6 +13,7 @@ import { SIGNATURE } from '../github/signature.js';
 import { authorOf, type App } from '../github/app.js';
 import { BOT_NAME } from '../bot.js';
 import { FGIT, PRELUDE_CORE } from './script.js';
+import { SAY_UNCLEAR } from '../cli/say.js';
 
 const CLI = 'node $RUNNER_TEMP/zforge-trusted.mjs';
 const SAY = '--repo "$GITHUB_REPOSITORY"';
@@ -99,10 +100,18 @@ app_say() (
     exit 1
   fi
 )
+# The App may have posted it and that cannot be looked up: posting again could show it twice.
+unclear() { echo "::warning::the zforge App may have posted this comment (GitHub gave no clear answer); nothing was posted again"; }
 issue_say() {
-  app_say "$1" "$2" || gh issue comment "$1" --body "$2
+  local rc=0
+  app_say "$1" "$2" || rc=$?
+  case "$rc" in
+    0) ;;
+    ${SAY_UNCLEAR}) unclear ;;
+    *) gh issue comment "$1" --body "$2
 
-${SIGNATURE}" > /dev/null
+${SIGNATURE}" > /dev/null ;;
+  esac
 }
 eval "job_$(declare -f post_why)"
 post_why() {
@@ -111,7 +120,10 @@ post_why() {
   [ -n "\${PR:-}" ] || b="<!-- zforge:stopped -->
 $1"
   if [ -z "$n" ]; then job_post_why "$1"; return; fi
-  app_say "$n" "$b" || job_post_why "$1"
+  local rc=0
+  app_say "$n" "$b" || rc=$?
+  # The exit trap's comment of a failed run is posted again even then: silence is worse there.
+  if [ "$rc" -eq ${SAY_UNCLEAR} ] && [ "\${FUNCNAME[1]:-}" != on_exit ]; then unclear; elif [ "$rc" -ne 0 ]; then job_post_why "$1"; fi
 }
 # Whether every path the branch changes is a record file of this change. Fails when git cannot tell.
 evidence_only() {
@@ -126,12 +138,25 @@ evidence_only() {
 create_pr() {
   local t="$1"
   shift
-  if [ -n "$ZFORGE_VOICE" ] && [ $(($(date +%s) - \${ZFORGE_VOICE_AT:-0})) -lt 3300 ] && evidence_only; then
+  # RTIP is the tip evidence_only looked at; a branch that moved since is not the App's to open.
+  if [ -n "$ZFORGE_VOICE" ] && [ $(($(date +%s) - \${ZFORGE_VOICE_AT:-0})) -lt 3300 ] && evidence_only && [ "$(own_sha)" = "$RTIP" ]; then
     tool_ok GH
     if GH_TOKEN="$ZFORGE_VOICE" timeout -k 5 60 "$ZFORGE_GH" pr create --head "zforge/$ID" --base "$DEFAULT_BRANCH" --title "$t" "$@" > /dev/null; then return 0; fi
     # An answer that was lost: the pull request may be there.
-    [ -z "$(timeout -k 5 60 "$ZFORGE_GH" pr list --head "zforge/$ID" --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository == false)][0].number // empty')" ] || return 0
+    local n="" rc=1 i out
+    for i in 1 2; do
+      rc=0
+      n="$(timeout -k 5 60 "$ZFORGE_GH" pr list --head "zforge/$ID" --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository == false)][0].number // empty')" || rc=$?
+      [ "$rc" -ne 0 ] || break
+    done
+    [ "$rc" -ne 0 ] || [ -z "$n" ] || return 0
     echo "::warning::the pull request could not be opened with the App's token; opening it as github-actions"
+    # Whether it is there is not known: the workflow's create says so (the caller then looks its number up).
+    if [ "$rc" -ne 0 ]; then
+      if out="$(gh pr create --head "zforge/$ID" --base "$DEFAULT_BRANCH" --title "$t" "$@" 2>&1)"; then return 0; fi
+      printf '%s\\n' "$out"
+      case "$out" in *'already exists'*) return 0 ;; *) return 1 ;; esac
+    fi
   fi
   gh pr create --head "zforge/$ID" --base "$DEFAULT_BRANCH" --title "$t" "$@" > /dev/null
 }

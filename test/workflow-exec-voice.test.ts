@@ -85,11 +85,18 @@ in=""; prev=""; for a in "$@"; do case "$prev" in --input | --body-file) in="$(t
 case "$*" in
   "api -X "* | "pr comment"* | "issue comment"* | "pr create"*)
     echo "WRITE $who | $1 $2 $3 $4 | $in" >> "$LOG"
+    if [ "$who" = app ] && [ -n "\${UNCLEAR_APP:-}" ]; then touch "$RUNNER_TEMP/unclear"; echo '{"status":"502"}'; exit 1; fi
+    if [ -n "\${LOST_PR:-}" ] && [ "$1 $2" = "pr create" ]; then
+      if [ "$who" = app ]; then "${gh}.real" "$@"; else echo 'a pull request for branch "zforge/issue-1" into branch "main" already exists' >&2; fi
+      exit 1
+    fi
     if [ "$who" = app ] && [ -n "\${HANG_APP:-}" ]; then exec sleep 60; fi
     if [ "$who" = app ] && [ -n "\${FAIL_APP:-}" ]; then echo '{"status":"403"}'; exit 1; fi ;;
 esac
 case "$*" in
   "api -X "*) echo '{"id":7}'; exit 0 ;;
+  "api repos/"*/comments*) [ ! -e "$RUNNER_TEMP/unclear" ] || exit 1 ;;
+  "pr list"*) [ -z "\${LOST_PR:-}" ] || [[ "$*" == *--limit* ]] || exit 1 ;;
 esac
 exec "${gh}.real" "$@"
 `);
@@ -169,6 +176,30 @@ describe('who posts from the harness step', { timeout: 120_000 }, () => {
       mutate: before(`ZFORGE_TOOL_SUMS="$(printf '%s' "$ZFORGE_TOOL_SUMS" | cut -d' ' -f1,2) 0"; DIRTY_NODE=1; exit 1`),
     });
     expect(writes(s).filter((w) => w.body.includes('run failed')).map((w) => w.who), s.out()).toEqual(['job']);
+  });
+  it("after an unclear answer of the App nothing is posted again, but the failed run's comment is", () => {
+    const said = post('app-unclear', 'exit 1', { STUB_PR: '42', UNCLEAR_APP: '1' }, {
+      mutate: before('post_why "plain words"; issue_say 1 "issue words"'),
+    });
+    const of = (t: string): string[] => writes(said).filter((w) => w.body.includes(t)).map((w) => w.who);
+    expect(of('plain words'), said.out()).toEqual(['app']);
+    expect(of('issue words')).toEqual(['app']);
+    expect(said.out()).toContain('::warning::the zforge App may have posted this comment');
+    expect(of('run failed')).toEqual(['app', 'job']);
+  });
+  it('a branch that moved after it was checked is opened by the workflow', () => {
+    const s = post('app-open-moved', WRITE_SPEC, {}, {
+      mutate: before(`eval "job_$(declare -f own_sha)"; eval "job_$(declare -f evidence_only)"
+evidence_only() { job_evidence_only && touch "$RUNNER_TEMP/moved"; }
+own_sha() { if [ -e "$RUNNER_TEMP/moved" ]; then rm "$RUNNER_TEMP/moved"; echo 0000000000000000000000000000000000000000; else job_own_sha; fi; }`),
+    });
+    expect(opened(s).map((w) => w.who), s.out()).toEqual(['job']);
+  });
+  it('a lost answer and a list that fails: "already exists" of the workflow counts as opened', () => {
+    const s = post('app-open-lost', WRITE_SPEC, { LOST_PR: '1' });
+    expect(opened(s).map((w) => w.who), s.out()).toEqual(['app', 'job']);
+    expect(s.out()).not.toContain('run failed');
+    expect(writes(s).filter((w) => w.body.includes('run failed')), s.out()).toEqual([]);
   });
   it('after 55 minutes everything is the workflow\'s', () => {
     const s = post('app-late', SAY + WRITE_SPEC, {}, { mutate: (x) => `export ZFORGE_VOICE_AT=1\n${x}` });
