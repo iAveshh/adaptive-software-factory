@@ -4,6 +4,8 @@ import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { Blocked, UsageError } from './context.js';
 
 export const MAX_INPUT = 5 * 1024 * 1024;
+/** A run's output (`--output-format stream-json`): it holds every tool result, so it is far larger than other inputs. */
+export const MAX_RUN_OUTPUT = 256 * 1024 * 1024;
 
 function inside(root: string, p: string): string | undefined {
   const rel = relative(root, p);
@@ -11,8 +13,8 @@ function inside(root: string, p: string): string | undefined {
   return rel;
 }
 
-/** Reads a --from file: regular file inside cwd, tmpdir or extraRoots, no dot-components, not in the evidence dir, <= 5 MiB. */
-export function readFromFile(path: string, evidenceRoot: string, extraRoots: string[] = []): string {
+/** Reads a --from file: regular file inside cwd, tmpdir or extraRoots, no dot-components, not in the evidence dir, <= `max` bytes (5 MiB). */
+export function readFromFile(path: string, evidenceRoot: string, extraRoots: string[] = [], max = MAX_INPUT): string {
   let real: string;
   try {
     real = realpathSync(resolve(path));
@@ -42,7 +44,7 @@ export function readFromFile(path: string, evidenceRoot: string, extraRoots: str
   if (inside(evReal, real) !== undefined) throw new Blocked('--from may not be inside the evidence directory');
   const st = statSync(real);
   if (!st.isFile()) throw new Blocked('--from must be a regular file');
-  if (st.size > MAX_INPUT) throw new Blocked('--from file exceeds 5 MiB');
+  if (st.size > max) throw new Blocked(`--from file exceeds ${max / (1024 * 1024)} MiB`);
   return readFileSync(real, 'utf8');
 }
 
