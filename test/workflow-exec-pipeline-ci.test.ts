@@ -49,7 +49,7 @@ describe('client CI in the loop', { timeout: 600_000 }, () => {
     expect(j.out).toContain('stage await-ci');
     expect(j.stage).toBe('');
     expect(ciComments(p).map(caseOf)).toEqual(['not-started']);
-    expect(ciComments(p)[0]).toContain('push an empty commit');
+    expect(ciComments(p)[0]).toContain('Push an empty commit');
     const again = p.job('run', COMMENT, {}, FAST);
     expect(again.rc, again.out).toBe(0);
     expect(again.out).toContain('stage await-ci');
@@ -231,7 +231,7 @@ describe('client CI in the loop', { timeout: 600_000 }, () => {
     expect(given).not.toContain('RAW SUMMARY');
     expect(readFileSync(`${p.log}.prompt-ai-fix`, 'utf8')).toContain("CI fix: the client's own checks failed on the verified code.");
     expect(ciComments(p).map(caseOf)).toEqual(['fix-1']);
-    expect(ciComments(p)[0]).toContain('fix round 1 of 2');
+    expect(ciComments(p)[0]).toContain('round 1 of 2');
     // The fix was verified again before the checks on the new code were read.
     expect(readFileSync(p.log, 'utf8').split('\n').filter((l) => l.startsWith('claude stage=')).map((l) => l.slice(13))).toEqual(['draft-spec', 'draft-plan', 'build', 'verify', 'ai-fix', 'verify']);
   });
@@ -263,7 +263,7 @@ describe('client CI in the loop', { timeout: 600_000 }, () => {
     expect(claimCommits(p)).toHaveLength(1);
     expect(fixRuns(p)).toBe(1);
     expect(ciComments(p).map(caseOf)).toEqual(['fix-1', 'failed']);
-    expect(ciComments(p)[1]).toContain('does not try again by itself');
+    expect(ciComments(p)[1]).toContain('will not try again by itself');
     expect(j.out).toContain('stage await-ci');
     expect(deployed(p)).toBe(false);
   });
@@ -331,7 +331,7 @@ describe('client CI in the loop', { timeout: 600_000 }, () => {
     expect(d.out).toContain('next-stage is ci-fix, not deploy');
     // The refusal says why on the pull request (one comment per code).
     expect(ciComments(p).map(caseOf)).toEqual(['failed']);
-    expect(ciComments(p)[0]).toContain('Your CI failed on the verified code: build: failure');
+    expect(ciComments(p)[0]).toContain('Failed checks: build: failure');
     expect(claimCommits(p)).toHaveLength(0);
     const again = p.job('deploy', LABELED);
     refusedDeploy(p, again);

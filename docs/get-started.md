@@ -93,10 +93,10 @@ Acceptance criteria:
 4. Wait for a pull request from zforge. An agent step takes minutes, and one agent run stops after 20 minutes at most.
 5. Read `spec.md` in `zforge-evidence/issue-<number>/` on that pull request.
 6. Add the label `zforge:spec-approved` to the **pull request**, not the issue. A review approval does not count.
-7. Wait for the comment `Plan drafted`. Read `plan.md`, then add `zforge:plan-approved`. A low-risk change skips this gate.
+7. Wait for the comment `Plan ready`. Read `plan.md`, then add `zforge:plan-approved`. A low-risk change skips this gate.
 8. Wait. The agent builds and verifies, and zforge runs your tests itself.
 9. With Claude Code, an AI reviewer then comments on the pull request. It loops with the builder until it posts `AI review: approved`. If it asks for a decision, see [daily use](daily-use.md).
-10. Wait for `Change verified`, or `High-risk change verified`. A high-risk change or a deploy asks you for one more step, and the comment says which.
+10. Wait for the comment `The change is built and its checks passed`, or `Ready for review: high-risk change`. A high-risk change or a deploy asks you for one more step, and the comment says which.
 11. Read the diff. If GitHub asks for a review, approve the pull request. If the change was deployed, approve after the deploy: the deploy adds a commit that can dismiss an earlier approval. Then merge. The merge closes the issue.
 
 ## If your own checks do not start

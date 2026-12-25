@@ -1,5 +1,5 @@
 /**
- * zforge's gate comments (`zforge gate`): spec and plan ready, review ready, the high-tier human steps, the deploy
+ * zforge's gate comments (`zforge gate`, layout: one box for what the reader must do): spec and plan ready, review ready, the high-tier human steps, the deploy
  * approval and the changed ticket. Built here, not in the workflow's shell, so zforge text and the requester's
  * mentions cannot be mixed up (S1) and the rendered workflow stays small. Every comment is zforge text plus, last, the
  * requester's logins (matched against LOGIN_RE again, at most PEOPLE_MAX). A marker in the comment makes each one once
@@ -11,7 +11,8 @@ import { approverWords, capital } from '../config/schema.js';
 import { DOCS } from '../docs-url.js';
 import { LOGIN_RE, PEOPLE_MAX } from './ticket.js';
 import { STAGES } from '../gates/gates.js';
-import { sectionOf } from '../evidence/document.js';
+import { openQuestionCount, sectionOf } from '../evidence/document.js';
+import { box, closer, fold, stopText } from './layout.js';
 import { defang, sliceSafe, unmention } from '../cli/pr-body.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { inert } from '../checks/results.js';
@@ -63,6 +64,10 @@ export interface GateInput {
   doc?: string;
   /** Values to scrub from quoted document text. */
   secrets?: string[];
+  /** spec-ready / plan-ready: the link to the document on the change's branch, when it can be built. */
+  docUrl?: string;
+  /** The change is run on a member's computer (LOCAL_MODE): a label starts no run by itself. */
+  local?: boolean;
   /** ci: what the trusted shell read again just now (`readCi`), the fix rounds used, the config's wait, and local mode. */
   ci?: { state: CiState; checks: CiCheck[]; rounds: number; waitMinutes: number; local: boolean; /** The run has too little job time left to start a fix round: the next run fixes. */ noTime?: boolean; /** No commit of the pull request carries the verified code: no check can count. */ noCommits?: boolean };
 }
@@ -86,13 +91,76 @@ export function openQuestions(doc: string, kind: 'spec' | 'plan', secrets: strin
   const s = sectionOf(doc, 'Open questions');
   if (s === null) return '';
   if (s.empty) return `Open questions in the ${kind}: none.`;
+  const one = openQuestionCount(doc) === 1;
   // Inside the fence an entity prints as typed (b6): `<` is followed by a zero-width space instead of escaped, which
   // keeps it visible and still forges no hidden marker.
   const text = sliceSafe(unmention(defang(scrubSecrets(s.body.trim(), secrets))).replace(/&lt;/g, '<\u200b'), QUESTIONS_CAP);
   const cut = text.length < s.body.trim().length ? `\n(cut at ${QUESTIONS_CAP} characters; the full list is in the ${kind})` : '';
   const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map((m) => m[0].length));
   const fence = '`'.repeat(Math.max(3, longest + 1));
-  return `The ${kind} lists open questions: answer them on the pull request and comment \`/zforge revise\`, or approve if they can stay open.\n${fence}text\n${text}\n${fence}${cut}`;
+  return `**Open question${one ? '' : 's'}.** Answer ${one ? 'it' : 'them'} with \`/zforge revise\`, or approve and the ${kind} stays as it is:\n\n${fence}text\n${text}\n${fence}${cut}`;
+}
+
+/** At most this many points of the document are listed under "What you approve". */
+const POINTS_MAX = 8;
+
+/**
+ * What the approver says yes to, in the document's own words: the spec's goals, the plan's task titles. One line each,
+ * scrubbed, defanged and without mentions; a line cannot open a code block.
+ */
+function points(doc: string, kind: 'spec' | 'plan', secrets: string[]): string[] {
+  const found: string[] = [];
+  if (kind === 'plan') {
+    let open = '';
+    for (const line of doc.split(/\r\n?|\n/)) {
+      const f = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+      if (f !== null) open = open === '' ? f[1]! : f[1]!.startsWith(open) ? '' : open;
+      const t = open === '' ? /^#{2,3} +(Task\b.*)$/.exec(line) : null;
+      if (t !== null) found.push(t[1]!);
+    }
+  } else {
+    const s = sectionOf(doc, 'Goals');
+    let open = '';
+    let more = false;
+    for (const line of s === null || s.empty ? [] : s.body.split('\n')) {
+      const f = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+      if (f !== null) open = open === '' ? f[1]! : f[1]!.startsWith(open) ? '' : open;
+      if (open !== '' || f !== null) continue;
+      const item = /^ ?(?:[-*+]|\d+[.)])\s+(\S.*)$/.exec(line);
+      if (item !== null) found.push(item[1]!);
+      else if (more && /^\s+(?![-*+]\s|\d+[.)]\s)\S/.test(line)) found[found.length - 1] += ` ${line.trim()}`;
+      more = item !== null || (more && /^\s+(?![-*+]\s|\d+[.)]\s)\S/.test(line));
+    }
+  }
+  const clean = found.map((p) => sliceSafe(unmention(defang(scrubSecrets(p, secrets))).replace(/\s+/g, ' ').replace(/^[\s`~]+(?=```|~~~)/, '').trim(), 300)).map((p) => (/^(```|~~~)/.test(p) ? `\u200b${p}` : p)).filter((p) => p !== '');
+  return clean.length <= POINTS_MAX ? clean : [...clean.slice(0, POINTS_MAX), `and ${clean.length - POINTS_MAX} more in the ${kind}`];
+}
+
+/** The spec-ready and plan-ready comment below its marker. */
+function readyText(g: GateInput, doc: 'spec' | 'plan'): string {
+  const n = g.doc === undefined ? 0 : openQuestionCount(g.doc);
+  const id = g.id !== undefined && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(g.id) ? g.id : undefined;
+  const who = g.approvers === undefined ? '' : ` Here only ${approverWords(g.approvers)} can approve.`;
+  const after = doc === 'spec' ? 'Planning' : 'Building';
+  const starts = g.local === true
+    ? `${after} starts when the person who runs this change runs \`node .zforge/zforge.mjs run ${id ?? '<id>'}\`.`
+    : `${after} starts by itself.`;
+  const tier = `risk level ${g.tier ?? 'unknown'}`;
+  const where = g.docUrl !== undefined ? `([read the full ${doc}](${g.docUrl}), ${tier})` : `(${tier}${id === undefined ? '' : `; the full ${doc} is \`zforge-evidence/${id}/${doc}.md\` on the branch`})`;
+  const list = g.doc === undefined ? [] : points(g.doc, doc, g.secrets ?? []);
+  const what = list.length === 0 ? `**What you approve:** the ${doc} ${where}` : `**What you approve** ${where}\n\n${list.map((p) => `- ${p}`).join('\n')}`;
+  const q = g.doc === undefined ? '' : openQuestions(g.doc, doc, g.secrets);
+  return [
+    `### ${doc === 'spec' ? 'Spec' : 'Plan'} ready${n === 0 ? '' : `: ${n} question${n === 1 ? '' : 's'} for you`}`,
+    box('IMPORTANT', [
+      `**Your turn: approve the ${doc}, or ask for a change.**`,
+      `- **Approve:** add the label \`zforge:${doc}-approved\`. ${starts}`,
+      `- **Change it:** comment \`/zforge revise\` and say what should be different.${who}`,
+    ].join('\n')),
+    ...(q === '' ? [] : [q]),
+    `${what}${closer(what)}`,
+    fold('I approved, and nothing happens', `Only the label counts. GitHub's own "Approve" review does not start the next step. The label must be added by ${approverWords(g.approvers)}.`),
+  ].join('\n\n');
 }
 
 const valid = (logins: string[]): string[] => [...new Set(logins.filter((l) => LOGIN_RE.test(l)))].slice(0, PEOPLE_MAX);
@@ -186,31 +254,42 @@ export async function postGate(gh: GateClient, g: GateInput, warn: (m: string) =
         const mark = `<!-- zforge:approval-not-counted ${doc} ${at ?? 'unknown'} -->`;
         if (has(mark)) return 'skipped';
         const by = isBotLogin(actor) ? 'a bot' : LOGIN_RE.test(actor) ? actor : 'somebody whose login zforge does not accept';
-        await gh.comment(g.pr, `${mark}\nThe label zforge:${doc}-approved was added by ${by} and does not count: here only ${approverWords(g.approvers)} approves the ${doc} (approvals.reviewersOnly). A reviewer who agrees removes the label and adds it again.`);
+        await gh.comment(g.pr, [
+          `${mark}\n**That approval does not count.**`,
+          box('IMPORTANT', `**Your turn: a reviewer who agrees removes the label \`zforge:${doc}-approved\` and adds it again.**`),
+          `The label was added by ${by}. Here only ${approverWords(g.approvers)} approves the ${doc} (the setting \`approvals.reviewersOnly\`).`,
+        ].join('\n\n'));
         return 'posted';
       };
       if (has(key)) return ignored();
       // The first time for the spec, the pull request is assigned to the requester (both modes: a local run opens it).
       if (doc === 'spec' && valid(g.requesters).length > 0) await gh.addAssignees(g.pr, valid(g.requesters)).catch(() => warn('could not assign the pull request to the requester'));
-      const q = g.doc === undefined ? '' : openQuestions(g.doc, doc, g.secrets);
-      await post(`${key}\n${doc === 'spec' ? 'Spec' : 'Plan'} drafted (tier ${g.tier ?? 'unknown'}). ${capital(approverWords(g.approvers))} approves it by adding the label zforge:${doc}-approved. Approve with the label, not with a pull request review: a review does not move zforge. To have it redrafted instead, comment \`/zforge revise\` with what to change.${q === '' ? '' : `\n\n${q}`}`);
+      await post(`${key}\n${readyText(g, doc)}`);
       await ignored();
       return 'posted';
     }
     case 'review-ready': {
       const key = reviewKey(g.code ?? 'unknown');
       if (has(key)) return 'skipped';
-      const failed = await askReview();
-      const next = g.stage === 'deploy' ? 'It is ready for review; the deploy job runs next.'
-        : g.stage === 'await-deploy-approval' ? 'It is ready for review; the deploy waits for its approval (see the comment that follows).'
-          : g.stage === 'done' && g.deployed !== undefined
-            ? `It is ready for review and merge. The deployed code is older: commit ${g.deployed.slice(0, 12)} was deployed, and the code changed after that (a fix, or a merge of the default branch). A change deploys once, so the code verified here is not deployed. If a fix made after the deploy must be deployed, open a follow-up ticket.`
-          : 'Nothing else waits on zforge: it is ready for review and merge.';
-      const over = g.overridden === true ? ' The AI review did not approve this code: a person overrode it with the label zforge:ai-review-override (the history of this pull request shows who), so its open findings still stand. They are in its last comment.' : '';
-      const line = g.stage !== 'done' || g.mergeLine !== true ? '' : g.inTurn === true
-        ? ' You need not comment again: it is in the merge line, and zforge goes on with its turn.'
-        : ' Comment `/zforge merge` and zforge merges it in its turn, tested with everything merged before it; you can also merge it yourself.';
-      return post(`${key}\nChange verified (code ${g.code ?? 'unknown'}). ${next}${line}${over}${failed}`);
+      const failed = (await askReview()).trim();
+      const line = g.mergeLine === true
+        ? 'Comment `/zforge merge` and zforge merges it in its turn, tested with everything merged before it; you can also merge it yourself.'
+        : "Merge it with GitHub's merge button.";
+      const deployedOlder = g.deployed === undefined ? '' : `**The deployed code is older.** Commit ${g.deployed.slice(0, 12)} was deployed, and the code changed after that (a fix, or a merge of the main branch). A change deploys once, so the code checked here is not deployed. If a fix made after the deploy must be deployed, open a follow-up ticket.`;
+      const merge = g.stage === 'done' && !(g.mergeLine === true && g.inTurn === true);
+      const head = g.stage === 'done' && g.mergeLine === true && g.inTurn === true
+        ? '**The change is built and its checks passed.** It is in the merge line, and zforge goes on with its turn. You need not comment again.'
+        : g.stage === 'deploy' ? '**The change is built and its checks passed.** It is ready for review. zforge deploys it next.'
+          : g.stage === 'await-deploy-approval' ? '**The change is built and its checks passed.** It is ready for review. The deploy waits for its approval: see the comment that follows.'
+            : '**The change is built and its checks passed.**';
+      return post([
+        `${key}\n${head}`,
+        ...(merge ? [box('IMPORTANT', `**Your turn: review and merge this change.** ${line}`)] : []),
+        ...(g.stage === 'done' && deployedOlder !== '' ? [deployedOlder] : []),
+        ...(g.overridden === true ? ['⚠️ **The AI review did not approve this code.** A person overrode it with the label `zforge:ai-review-override` (the history of this pull request shows who), so its open findings still stand. They are in its last comment.'] : []),
+        ...(failed === '' ? [] : [failed]),
+        `<sub>Checked code: \`${g.code ?? 'unknown'}\`</sub>`,
+      ].join('\n\n'));
     }
     case 'await-review': {
       // Every configured reviewer (n4), in requests of at most REVIEW_REQUEST_MAX logins each.
@@ -221,23 +300,52 @@ export async function postGate(gh: GateClient, g: GateInput, warn: (m: string) =
       const key = reviewKey(g.code ?? 'unknown');
       const first = !has('<!-- zforge:await-review -->');
       if (!first && has(key)) return 'skipped';
-      const failed = await askReview();
-      if (!first) return post(`${key}\nChange verified again (code ${g.code ?? 'unknown'}): a configured reviewer approves it again; then comment /zforge.${failed}`);
+      const failed = (await askReview()).trim();
+      const tail = [...(failed === '' ? [] : [failed]), `<sub>Checked code: \`${g.code ?? 'unknown'}\`</sub>`];
+      if (!first) {
+        return post([
+          `${key}\n**The change was verified again.**`,
+          box('IMPORTANT', '**Your turn: approve the new code.** A configured reviewer approves this pull request again. Then comment `/zforge`.'),
+          ...tail,
+        ].join('\n\n'));
+      }
       const step = g.deployApproval === 'label'
-        ? 'a person with write access adds the label zforge:deploy-approved (zforge resumes on it; it counts only when added after the current code was verified, so a label added before that must be removed and added again)'
-        : 'approve the protected environment for the deploy';
-      return post(`<!-- zforge:await-review -->\n${key}\nHigh-risk change verified. Remaining human steps: (1) a configured reviewer (${reviewers.join(',')}) approves this pull request; (2) comment /zforge to resume; (3) ${step}. An approval counts only for the code it was given on: any new code push needs a new approval (evidence-only zforge commits do not).${failed}`);
+        ? 'A person with write access adds the label `zforge:deploy-approved`, and zforge goes on by itself. It counts only when added after the current code was verified: a label added before that must be removed and added again.'
+        : 'Approve the protected environment for the deploy.';
+      return post([
+        `<!-- zforge:await-review -->\n${key}\n### Ready for review: high-risk change`,
+        box('IMPORTANT', [
+          '**Your turn: three steps, in this order.**',
+          `1. A configured reviewer (${reviewers.join(', ')}) approves this pull request.`,
+          '2. Comment `/zforge`, so zforge goes on.',
+          `3. ${step}`,
+        ].join('\n')),
+        "An approval counts only for the code it was given on. Any new code push needs a new approval. zforge's own commits that only save records do not.",
+        ...tail,
+      ].join('\n\n'));
     }
     case 'deploy-approval': {
       const code = /^[0-9a-f]{64}$/.test(g.code ?? '') ? g.code! : 'unknown';
       const since = g.since !== undefined && /^[0-9A-Za-z:.+-]{1,40}$/.test(g.since) ? g.since : undefined;
-      const key = since === undefined ? `code ${code}, verification time unknown)` : `code ${code}, approvals after ${since})`;
-      if (has('<!-- zforge:await-deploy-approval -->', key)) return 'skipped';
+      // The hidden marker says which code and time were asked for; comments of 2.x said it in their text only.
+      const key = `<!-- zforge:deploy-approval ${code} ${since ?? 'unknown'} -->`;
+      const before = since === undefined ? `code ${code}, verification time unknown)` : `code ${code}, approvals after ${since})`;
+      if (has('<!-- zforge:await-deploy-approval -->', key) || has('<!-- zforge:await-deploy-approval -->', before)) return 'skipped';
+      const id = g.id ?? 'the change';
       const text = since === undefined
         // No verification time: no approval can count (fail closed), so the label is not asked for.
-        ? `Change verified (${key}, but the time of that verification could not be read from zforge/${g.id ?? 'the change'}, so no deploy approval can count and nothing will be deployed. Adding zforge:deploy-approved does not help yet: comment /zforge to read it again, and if this persists check the workflow logs and the commit dates on that branch.`
-        : `Change verified (${key}. Remaining human step: a person with write access adds the label zforge:deploy-approved (zforge resumes on it). An approval counts only when it was given after this verification: if the label is already on this pull request it is stale, so remove it and add it again.`;
-      return post(`<!-- zforge:await-deploy-approval -->\n${text}`);
+        ? stopText({
+          why: 'it could not read when this code was verified',
+          todo: `comment \`/zforge\` to read it again. Adding \`zforge:deploy-approved\` does not help yet. If this happens again, check the workflow logs and the commit dates on the branch \`zforge/${id}\`.`,
+          more: `Until then no deploy approval can count, and nothing will be deployed.\n\n<sub>Checked code: \`${code}\`</sub>`,
+        })
+        : [
+          '**The change is verified and waits to be deployed.**',
+          box('IMPORTANT', '**Your turn: allow the deploy.** Add the label `zforge:deploy-approved`. zforge then deploys by itself.'),
+          'A person with write access adds it. It counts only when given after this verification: if the label is already on this pull request, it is too old, so remove it and add it again.',
+          `<sub>Checked code: \`${code}\`. Approvals count after ${since}.</sub>`,
+        ].join('\n\n');
+      return post(`<!-- zforge:await-deploy-approval -->\n${key}\n${text}`);
     }
     case 'ci': {
       const ci = g.ci;
@@ -247,31 +355,47 @@ export async function postGate(gh: GateClient, g: GateInput, warn: (m: string) =
       const names = (list: readonly CiCheck[]): string => list.map((c) => inert(c.name, g.secrets ?? [], 120)).join(', ');
       let kind: string;
       let text: string;
+      /** A bold line, the box for what the reader does, then the rest. */
+      const ask = (head: string, todo: string, ...more: string[]): string => [head, box('IMPORTANT', todo), ...more].join('\n\n');
       if (ci.noCommits === true) {
         kind = 'no-commits';
-        text = 'Verified, but no commit of this pull request carries the verified code, so no check can count; comment `/zforge` and zforge looks at the commits again.';
+        text = ask('**The change is verified, but no check of yours can count yet.**', '**Your turn: comment `/zforge`.** zforge then looks at the commits again.', 'No commit of this pull request carries the verified code.');
       } else if (ci.state === 'unknown') {
         kind = 'unreadable';
-        text = '`ci.enabled` is on, but the required checks could not be read. Set `ci.requiredChecks` in `zforge.yaml` to the names your branch requires (the job token may not be allowed to read the branch rules). Then comment `/zforge`.';
+        text = stopText({
+          why: 'it could not read which checks your branch requires',
+          todo: 'set `ci.requiredChecks` in `zforge.yaml` to the names of those checks. Then comment `/zforge`.',
+          more: '`ci.enabled` is on. The job token may not be allowed to read the branch rules.',
+        });
       } else if (ci.state === 'failed') {
-        const list = ci.checks.filter((c) => c.result === 'fail').map((c) => `${inert(c.name, g.secrets ?? [], 120)}: ${inert(c.conclusion, g.secrets ?? [], 40)}`).join('; ');
+        const list = `Failed checks: ${ci.checks.filter((c) => c.result === 'fail').map((c) => `${inert(c.name, g.secrets ?? [], 120)}: ${inert(c.conclusion, g.secrets ?? [], 40)}`).join('; ')}`;
         const round = ci.rounds + 1;
         if (ci.noTime === true && !ci.local && ci.rounds < CI_FIX_ROUNDS) {
           kind = 'fix-later';
-          text = `Your CI failed on the verified code: ${list}. This run has too little time left to fix it, and no fix round was spent. Comment \`/zforge\`: the next run starts fix round ${round} of ${CI_FIX_ROUNDS}.`;
+          text = ask('**Your CI failed on the verified code.**', `**Your turn: comment \`/zforge\`.** The next run starts fix round ${round} of ${CI_FIX_ROUNDS}.`, list, 'This run had too little time left to fix it, and no fix round was used up.');
         } else if (!ci.local && ci.rounds < CI_FIX_ROUNDS) {
           kind = `fix-${round}`;
-          text = `Your CI failed on the verified code: ${list}. The builder gets fix round ${round} of ${CI_FIX_ROUNDS} with the check names, results and annotations (no logs).`;
+          text = [`**Your CI failed on the verified code.** zforge's builder now tries to fix it (round ${round} of ${CI_FIX_ROUNDS}). Nothing is needed from you.`, list, 'The builder gets the check names, results and annotations, not the logs.'].join('\n\n');
         } else {
           kind = 'failed';
-          text = `Your CI failed on the verified code: ${list}. zforge does not try again by itself. A person decides: comment \`/zforge fix <what to do>\`, or push a fix (re-running the check on the same commit does not clear it; a new commit is needed). A commit whose subject starts \`zforge: \` or \`format: \`, or that has a \`Zforge-*\` line, counts as zforge's and does not clear it either.`;
+          text = stopText({
+            why: 'your CI failed on the verified code, and zforge will not try again by itself',
+            todo: 'comment `/zforge fix` and say what to do, or push a fix.',
+            more: `${list}\n\nRunning the check again on the same commit does not clear it: a new commit is needed. A commit whose subject starts \`zforge: \` or \`format: \`, or that has a \`Zforge-*\` line, counts as zforge's and does not clear it either.`,
+          });
         }
       } else if (ci.state === 'pending') {
         kind = 'running';
-        text = `The required checks ${names(ci.checks.filter((c) => c.result !== 'pass'))} have not finished (zforge's run waits at most ${ci.waitMinutes} minutes for them). Comment \`/zforge\` when they have finished.`;
+        text = ask('**Waiting for your own CI.**', '**Your turn: comment `/zforge` when the checks below have finished.**', `The required checks ${names(ci.checks.filter((c) => c.result !== 'pass'))} have not finished (zforge's run waits at most ${ci.waitMinutes} minutes for them).`);
       } else {
         kind = 'not-started';
-        text = `Verified. Waiting for your own CI: the required checks ${names(ci.checks.filter((c) => c.result === 'missing'))} have not started on this code. zforge's pushes do not start GitHub Actions workflows: push an empty commit to this branch, or close and reopen the pull request (${DOCS}/guides/your-ci.md#start-your-checks); the run that push starts reads the checks. If your CI is another system, comment \`/zforge\` when it has finished. A check whose workflow runs only for certain paths never starts when the change touches none of them: leave such a check out of \`ci.requiredChecks\`.`;
+        text = ask(
+          '**Waiting for your own CI: some required checks have not started on this code.**',
+          `**Your turn: start your checks.** zforge's pushes do not start GitHub Actions workflows. Push an empty commit to this branch, or close and reopen the pull request ([how](${DOCS}/guides/your-ci.md#start-your-checks)).`,
+          `Not started: ${names(ci.checks.filter((c) => c.result === 'missing'))}`,
+          'The run that your push starts reads the checks. If your CI is another system, comment `/zforge` when it has finished.',
+          'A check whose workflow runs only for certain paths never starts when the change touches none of them: leave such a check out of `ci.requiredChecks`.',
+        );
       }
       const key = `<!-- zforge:await-ci ${code} ${kind} -->`;
       if (has(key)) return 'skipped';

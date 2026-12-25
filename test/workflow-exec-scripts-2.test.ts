@@ -17,9 +17,9 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     const s = scenario('wg-people', 'fake', WRITE_SPEC, { STAGES: 'draft-spec,await-spec-approval', ZFORGE_REQUESTERS: 'amy bo', REAL_CLI: bundle });
     expect(s.run('run')).toBe(0);
     expect(logOf(s)).toContain('gh pr edit 42 --repo o/r --add-assignee amy,bo');
-    expect(logOf(s)).toMatch(/gh pr comment 42 --repo o\/r --body <!-- zforge:spec-ready [0-9TZ:-]+ -->\nSpec drafted .*zforge:spec-approved\. Approve with the label, not with a pull request review.*\n\ncc @amy @bo/s);
+    expect(logOf(s)).toMatch(/gh pr comment 42 --repo o\/r --body <!-- zforge:spec-ready [0-9TZ:-]+ -->\n### Spec ready.*add the label `zforge:spec-approved`.*Only the label counts\..*\n\ncc @amy @bo/s);
     // Item 4: the spec's open questions, read from the remote tip (this spec says None).
-    expect(logOf(s)).toMatch(/comment `\/zforge revise` with what to change\.\n\nOpen questions in the spec: none\.\n\ncc @amy @bo/);
+    expect(logOf(s)).toMatch(/say what should be different\.\n\nOpen questions in the spec: none\.\n\n\*\*What you approve.*\n\ncc @amy @bo/s);
     // Already said for this spec: no second comment, no second assignment.
     const posted = JSON.stringify([[{ id: 1, body: '<!-- zforge:spec-ready unknown -->\nSpec drafted', user: { login: 'github-actions[bot]' }, created_at: '2026-01-01T00:00:00Z' }]]);
     const again = scenario('wg-people-again', 'fake', 'true', { STUB_PR: '42', STAGES: 'await-spec-approval', ZFORGE_REQUESTERS: 'amy', REAL_CLI: bundle, COMMENTS_JSON: posted });
@@ -28,7 +28,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     expect(logOf(again)).not.toContain('Spec drafted (tier');
     const p = scenario('wg-plan', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'await-plan-approval', ZFORGE_REQUESTERS: 'amy', REAL_CLI: bundle });
     expect(p.run('run')).toBe(0);
-    expect(logOf(p)).toMatch(/gh pr comment 42 --repo o\/r --body <!-- zforge:plan-ready unknown -->\nPlan drafted .*zforge:plan-approved.*\n\ncc @amy/s);
+    expect(logOf(p)).toMatch(/gh pr comment 42 --repo o\/r --body <!-- zforge:plan-ready unknown -->\n### Plan ready.*zforge:plan-approved.*\n\ncc @amy/s);
     // A requester list that is not logins is never mentioned.
     const bad = scenario('wg-badpeople', 'fake', 'true', { STUB_PR: '42', STAGES: 'await-plan-approval', ZFORGE_REQUESTERS: 'amy;rm', REAL_CLI: bundle });
     expect(bad.run('run')).toBe(0);
@@ -59,7 +59,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     const s = scenario('wg-review', 'fake', 'true', { STUB_PR: '42', STAGES: 'done', ZFORGE_REQUESTERS: 'amy bo', PR_AUTHOR: 'BO', REAL_CLI: bundle });
     expect(s.run('run', {}, verified)).toBe(0);
     expect(logOf(s)).toContain('gh pr edit 42 --repo o/r --add-reviewer amy\n');
-    expect(logOf(s)).toMatch(/gh pr comment 42 --repo o\/r --body <!-- zforge:review-ready c{64} -->\nChange verified .*ready for review and merge\. Comment `\/zforge merge` and zforge merges it in its turn, .*\n\ncc @amy @bo/s);
+    expect(logOf(s)).toMatch(/gh pr comment 42 --repo o\/r --body <!-- zforge:review-ready c{64} -->\n\*\*The change is built and its checks passed\.\*\*.*review and merge this change.*Comment `\/zforge merge` and zforge merges it in its turn, .*\n\ncc @amy @bo/s);
     // Already asked for this code: nothing again.
     const posted = JSON.stringify([[{ id: 1, body: `<!-- zforge:review-ready ${'c'.repeat(64)} -->`, user: { login: 'github-actions[bot]' }, created_at: '2026-01-01T00:00:00Z' }]]);
     const again = scenario('wg-review-again', 'fake', 'true', { STUB_PR: '42', STAGES: 'done', ZFORGE_REQUESTERS: 'amy', REAL_CLI: bundle, COMMENTS_JSON: posted });
@@ -109,7 +109,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
       const s = scenario(`q4-${PERM}`, 'real', 'echo AGENT >> "$LOG"', { PERM });
       stopped(s);
       expect(logOf(s)).toContain('gh api repos/o/r/collaborators/amy/permission');
-      expect(posted(s)).toBe(signed('<!-- zforge:stopped -->\nZforge stopped: the `zforge` label was added by amy, who does not have write access to this repository, or the check could not be made. The agent was not run. A person with write access removes the label and adds it again.') + '\n');
+      expect(posted(s)).toBe(signed('<!-- zforge:stopped -->\n**zforge stopped: the `zforge` label was added by amy, who does not have write access to this repository, or the check could not be made.**\n\n> [!WARNING]\n> **What to do:** a person with write access removes the label `zforge` and adds it again.\n\nThe agent was not run.') + '\n');
     }
     // The CLI itself fails: the shell posts the same text, with "someone".
     const failed = scenario('q4-cli-fail', 'fake', 'echo AGENT >> "$LOG"', { STARTER: 'fail' });
@@ -272,19 +272,19 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     expect(s.run('run')).toBe(0);
     expect(logOf(s)).not.toContain('AGENT');
     expect(s.out()).toContain('stage await-conflict-help (no agent)');
-    expect(logOf(s)).toMatch(/gh pr comment 42 --repo o\/r --body <!-- zforge:conflict-help [0-9a-f]{40} [0-9a-f]{40} -->\nZforge: zforge\/issue-1 is 1 commit behind main, and merging main into it conflicts in 1 file:\n```text\napp\.txt\n```/);
+    expect(logOf(s)).toMatch(/gh pr comment 42 --repo o\/r --body <!-- zforge:conflict-help [0-9a-f]{40} [0-9a-f]{40} -->\n\*\*zforge stopped: merging main into this change conflicts in 1 file\.\*\*[\s\S]*`zforge\/issue-1` is 1 commit behind main\. The files that conflict:\n\n```text\napp\.txt\n```/);
     expect(remoteRef(s)).toBe(before);
   });
   it('(WGC3) item 8: protected files changed on the default branch are merged in at any stage (no T10 stop); a branch that changed them itself is refused', () => {
     const s = scenario('wgc-protected', 'fake', SEE, { STUB_PR: '42', STAGES: 'await-review', REAL_CLI: bundle, ZFORGE_TICKET_SIG: '' }, { setup: BEHIND({ main: "echo '{\"x\":1}' > .claude/settings.json" }) });
     expect(s.run('run')).toBe(0);
     expect(sh(s.work, `git --git-dir="${s.origin}" show zforge/issue-1:.claude/settings.json`)).toBe('{"x":1}');
-    expect(logOf(s)).toMatch(/gh pr comment 42 --repo o\/r --body <!-- zforge:updated [0-9a-f]{40} -->\nZforge: merged main \(1 commit\) into zforge\/issue-1 because the protected files/);
+    expect(logOf(s)).toMatch(/gh pr comment 42 --repo o\/r --body <!-- zforge:updated [0-9a-f]{40} -->\nzforge merged main \(1 commit\) into `zforge\/issue-1` because zforge's protected files/);
     const r = scenario('wgc-refused', 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'build', REAL_CLI: bundle, ZFORGE_TICKET_SIG: '' }, { setup: BEHIND({ branch: '&& echo registry=x > .npmrc', main: 'echo lib > lib.txt' }) });
     const before = remoteRef(r);
     expect(r.run('run')).not.toBe(0);
     expect(logOf(r)).not.toContain('AGENT');
-    expect(logOf(r)).toMatch(/<!-- zforge:update-refused [0-9a-f]{40} [0-9a-f]{40} -->\nZforge stopped: zforge\/issue-1 was not updated with main: its protected files differ from the default branch even after the merge: the branch changed \.npmrc/);
+    expect(logOf(r)).toMatch(/<!-- zforge:update-refused [0-9a-f]{40} [0-9a-f]{40} -->\n\*\*zforge stopped: `zforge\/issue-1` was not updated with main\.\*\*[\s\S]*Why: its protected files differ from the default branch even after the merge: the branch changed \.npmrc/);
     expect(remoteRef(r)).toBe(before);
   });
   it('(WGC4) item 8: /zforge update merges after verification and carries the handled line; nothing to merge answers once', () => {
@@ -292,12 +292,12 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     expect(s.run('run')).toBe(0);
     expect(logOf(s)).toContain('--command 91');
     expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%B zforge/issue-1`)).toContain('Zforge-Verified-Code: none\nZforge-Command-Handled: update 91');
-    expect(logOf(s)).toMatch(/<!-- zforge:updated [0-9a-f]{40} -->\nZforge: merged main \(1 commit\) into zforge\/issue-1 for `\/zforge update`/);
+    expect(logOf(s)).toMatch(/<!-- zforge:updated [0-9a-f]{40} -->\nzforge merged main \(1 commit\) into `zforge\/issue-1` for `\/zforge update`/);
     expect(logOf(s)).not.toContain('AGENT');
     const u = scenario('wgc-uptodate', 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'done', CMD_PENDING: 'update 92', REAL_CLI: bundle, ZFORGE_TICKET_SIG: '' }, { preBranch: true });
     const before = remoteRef(u);
     expect(u.run('run')).toBe(0);
-    expect(logOf(u)).toContain('gh pr comment 42 --repo o/r --body <!-- zforge:command-handled 92 -->\nZforge: zforge/issue-1 already has everything on main; nothing was merged (comment 92).');
+    expect(logOf(u)).toContain('gh pr comment 42 --repo o/r --body <!-- zforge:command-handled 92 -->\n`zforge/issue-1` already has everything on main, so nothing was merged (comment 92).');
     // I2: the answer is recorded by a trusted claim commit on the tip it measured (no merge).
     expect(sh(u.work, `git --git-dir="${u.origin}" log -1 --format='%an|%P|%B' zforge/issue-1`)).toBe(`zforge-bot|${before}|zforge: command for issue-1\n\nZforge-Command-Handled: update 92`);
   });
@@ -355,7 +355,7 @@ git push -q origin zforge/issue-1 && git switch -q main && git branch -q -D zfor
       expect(logOf(s), name).toContain('<!-- zforge:review-ready ');
       return logOf(s);
     };
-    expect(body('deployed-older', ok, fix)).toMatch(/The deployed code is older: commit [0-9a-f]{12} was deployed/);
+    expect(body('deployed-older', ok, fix)).toMatch(/\*\*The deployed code is older\.\*\* Commit [0-9a-f]{12} was deployed/);
     // Evidence commits after the deploy do not change the code; a failed deploy or an unknown commit says nothing.
     for (const [name, record, after] of [
       ['deployed-same', ok, 'echo x > zforge-evidence/issue-1/cost.json && git add -A && git commit -qm evidence'],
@@ -364,7 +364,7 @@ git push -q origin zforge/issue-1 && git switch -q main && git branch -q -D zfor
       ['deployed-broken', 'not json', fix],
     ] as const) {
       const b = body(name, record, after);
-      expect(b, name).toContain('Nothing else waits on zforge');
+      expect(b, name).toContain('**Your turn: review and merge this change.**');
       expect(b, name).not.toContain('older');
     }
   }, 180_000);
@@ -512,7 +512,7 @@ exec "${real}" "$@"
     const s = scenario('wgc-wf', 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'await-review', REAL_CLI: bundle, ZFORGE_TICKET_SIG: '' }, { setup: BEHIND({ main: 'mkdir -p .github/workflows && echo "on: push" > .github/workflows/ci.yml' }) });
     const before = remoteRef(s);
     expect(s.run('run')).not.toBe(0);
-    expect(logOf(s)).toMatch(/<!-- zforge:update-workflows [0-9a-f]{40} -->\nZforge stopped: zforge\/issue-1 needs main merged in, and the merge changes workflow files[^\n]*`gh pr update-branch 42`/);
+    expect(logOf(s)).toMatch(/<!-- zforge:update-workflows [0-9a-f]{40} -->\n\*\*zforge stopped: main must be merged into this change, and that merge changes workflow files\.\*\*[\s\S]*`gh pr update-branch 42`/);
     expect(logOf(s)).not.toContain('could not be pushed');
     // The stop said why: the generic failure comment is not added.
     expect(logOf(s)).not.toContain('Zforge run failed; see workflow logs.');
@@ -525,7 +525,7 @@ exec "${real}" "$@"
     const off = scenario('wgc-off', 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'build', REAL_CLI: bundle, ZFORGE_TICKET_SIG: '' }, { setup: BEHIND({ main: "echo '{\"x\":1}' > .claude/settings.json" }), yaml: (y) => `${y}branchUpdate:\n  auto: false\n` });
     const b2 = remoteRef(off);
     expect(off.run('run')).not.toBe(0);
-    expect(logOf(off)).toContain('automatic updates are off (branchUpdate.auto: false)');
+    expect(logOf(off)).toContain('`branchUpdate.auto: false`');
     expect(logOf(off)).not.toContain('AGENT');
     expect(remoteRef(off)).toBe(b2);
   });
