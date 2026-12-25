@@ -3733,7 +3733,8 @@ ${ci ? `    fix)
 # subject is outside "zforge: evidence for", so no stage or local-run lookup takes it for a run. The guard's pre-run
 # tip is taken after it (run_harness), so a rewind keeps the claim.
 cmd_claim() {
-  local commit also=""
+  local commit
+  local also=""
   # N3: the earlier commands this one passes on are claimed with it.
   if [ -n "\${CMD_IN:-}" ] && [ -f "$CMD_IN/also" ]; then also="$(sed -En 's/^with-[1-9][0-9]{0,18} [1-9][0-9]{0,18}$/Zforge-Command-Handled: &/p' "$CMD_IN/also")"; fi
   fresh_repo
