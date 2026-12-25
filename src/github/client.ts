@@ -322,7 +322,8 @@ export interface Review {
  *   labels:       gh pr view <n> --repo <repo> --json labels
  *   issueLabels:  gh issue view <n> --repo <repo> --json labels
  *   permission:   gh api repos/<repo>/collaborators/<login>/permission
- *   reviews:      gh api repos/<repo>/pulls/<n>/reviews --paginate --slurp   (REST: commit_id per review)
+ *   reviews:      gh api repos/<repo>/pulls/<n>/reviews --paginate --slurp   (REST: commit_id per review); with a
+ *                 DISMISSED one also gh api repos/<repo>/issues/<n>/events --paginate --slurp
  *   comment:      gh pr comment <n> --repo <repo> --body <body>
  *   closeIssue:   gh api -X PATCH repos/<repo>/issues/<n> --input <private temp file>
  *   postComment:  gh api -X POST repos/<repo>/issues/<n>/comments --input <private temp file>
@@ -483,7 +484,16 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
   }
 
   async reviews(pr: number): Promise<Review[]> {
-    return reviewsFromRest(await this.restReviews(pr));
+    const raw = await this.restReviews(pr);
+    if (!raw.some((r) => r.state === 'DISMISSED')) return reviewsFromRest(raw);
+    // Who dismissed is in the issue events only. Unreadable: every dismissal stands.
+    let events: RestLabelEvent[] = [];
+    try {
+      events = (JSON.parse(await this.gh(['api', `repos/${this.repo}/issues/${pr}/events`, '--paginate', '--slurp'])) as unknown[]).flat() as RestLabelEvent[];
+    } catch {
+      /* as dismissed */
+    }
+    return reviewsFromRest(raw, events);
   }
 
   async reviewBodies(pr: number): Promise<{ id: number; login: string; authorId?: number; body: string; state?: string; at?: string }[]> {
@@ -1202,8 +1212,11 @@ function pagesOf(out: string, key: string): { items: unknown[] } {
   return { items };
 }
 
-/** A REST issue event (`/issues/{n}/events`), the fields label events use. */
-export type RestLabelEvent = { event?: string; label?: { name?: string }; actor?: { login?: string } | null; created_at?: string; id?: number };
+/** A REST issue event (`/issues/{n}/events`), the fields label events and review dismissals use. */
+export type RestLabelEvent = {
+  event?: string; label?: { name?: string }; actor?: { login?: string } | null; created_at?: string; id?: number;
+  dismissed_review?: { review_id?: number; state?: string; dismissal_commit_id?: string | null } | null;
+};
 
 /** The label events among REST issue events. */
 export function labelEventsFromRest(raw: RestLabelEvent[]): LabelEvent[] {
@@ -1223,9 +1236,33 @@ export function labelEventsFromRest(raw: RestLabelEvent[]): LabelEvent[] {
 /** A REST pull request review (`/pulls/{n}/reviews`), the fields a Review uses. */
 export type RestReview = { id?: number; user?: { login?: string; id?: unknown } | null; state?: string; submitted_at?: string; commit_id?: string | null; body?: string | null };
 
-export function reviewsFromRest(raw: RestReview[]): Review[] {
+/**
+ * A push takes approvals away where the branch rule says so, and zforge pushes to a change itself (its deploy record,
+ * the merge of the default branch). zforge judges an approval by the code signature, so such an approval is given back
+ * as APPROVED and then counts, like any other, only for the code it was given on. GitHub tells the two apart in the
+ * issue events: `review_dismissed` carries `dismissed_review` { review_id, state, dismissal_message,
+ * dismissal_commit_id }, and `dismissal_commit_id` is there only when a push dismissed the review
+ * (docs.github.com, "Issue event types", review_dismissed). UNVERIFIED on real GitHub.
+ *
+ * Only the newest dismissal of the review counts, only of an approval, and only when its reviewer did not approve,
+ * request changes or get dismissed again later. Anything else, or no events: it stays dismissed.
+ */
+function dismissedByPush(r: RestReview, raw: RestReview[], events: RestLabelEvent[]): boolean {
+  if (r.state !== 'DISMISSED' || typeof r.id !== 'number') return false;
+  const last = events
+    .filter((e) => e.event === 'review_dismissed' && e.dismissed_review?.review_id === r.id)
+    .sort((a, b) => (a.id ?? 0) - (b.id ?? 0))
+    .pop()?.dismissed_review;
+  if (last === undefined || last === null || !/^[0-9a-f]{40}$/.test(last.dismissal_commit_id ?? '') || last.state?.toLowerCase() !== 'approved') return false;
+  const mine = raw.map((x) => ({ x, login: x.user?.login ?? '', ...(x.state === undefined ? {} : { state: x.state }) })).filter((x) => x.login !== '');
+  return latestDecisive(mine, (m) => m.x.submitted_at).get((r.user?.login ?? '').toLowerCase())?.x === r;
+}
+
+/** `events`: the pull request's issue events; without them a dismissed review stays dismissed. */
+export function reviewsFromRest(raw: RestReview[], events: RestLabelEvent[] = []): Review[] {
   return raw.map((r) => {
-    const v: Review = { login: r.user?.login ?? '', ...authorIdOf(r.user), state: String(r.state ?? '') };
+    const state = dismissedByPush(r, raw, events) ? 'APPROVED' : String(r.state ?? '');
+    const v: Review = { login: r.user?.login ?? '', ...authorIdOf(r.user), state };
     if (r.submitted_at) v.submittedAt = r.submitted_at;
     if (typeof r.commit_id === 'string' && /^[0-9a-f]{40}$/.test(r.commit_id)) v.commitId = r.commit_id;
     return v;

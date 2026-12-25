@@ -87,7 +87,7 @@ What it does not do:
 - **It is slow.** One turn is a verify and a review, about 10 to 25 minutes (an estimate).
 - **It starts no workflow on your default branch.** A deploy or release that runs "on push to main" does not start by itself. `zforge check` warns about such workflows.
 - **It does not start your own CI.** With `ci.enabled` or required checks the turn stops until a person starts them, for example with an empty commit.
-- **Branch rules still apply.** "Dismiss stale approvals" makes you approve again after the update.
+- **Branch rules still apply.** "Dismiss stale approvals" makes you approve again after the update. When only zforge's own deploy record was pushed, zforge still counts the dismissed approval, but a rule that requires an approval makes GitHub refuse the merge: approve again, then comment `/zforge merge`.
 - **High risk.** The turn does not wait for the reviewer. If other changes land before the approval, it goes round again.
 - **Changed workflow files on the default branch.** zforge's token cannot push them. Press "Update branch", then comment `/zforge merge` again.
 - **The last second.** A merge by a person in the same second as zforge's is noticed only afterwards, and zforge says so on the pull request.

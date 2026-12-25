@@ -49,7 +49,10 @@ export function gaveUpComment(o: { token: string; changeId: string; outcome: str
   // Another finished run would not change this one: only a new request covers the code without a verification.
   if (o.unverified === true) return `${held} its run did not verify the code it finished with. The other changes go on. That code may never have been tested by zforge. Look at what changed since the \`/zforge merge\` comment; when the code is right, ${AGAIN}: the new comment covers the code as it is then.`;
   const why = o.outcome !== 'success' ? `its run ${o.outcome === 'cancelled' ? 'was cancelled' : 'failed'}` : stage === 'done' ? `its run did not take ${o.defaultBranch} in` : `its run stopped at stage ${stage}`;
-  return `${held} ${why}. The other changes go on. When it is finished again it goes back to its place by itself.`;
+  const next = o.outcome === 'success' && stage === 'await-review'
+    ? ' The code as it is now has no approval of a named reviewer (the merge of the default branch or a push changes the code). To go on, a named reviewer approves this pull request, then comment `/zforge`.'
+    : '';
+  return `${held} ${why}.${next} The other changes go on. When it is finished again it goes back to its place by itself.`;
 }
 
 export function scopeComment(o: { id: number; tip: string; changeId: string; files: string[]; marked?: string[]; defaultBranch: string }): string {
