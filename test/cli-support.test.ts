@@ -111,6 +111,11 @@ describe('I-2 pinned git/gh for the trusted CLI', () => {
 });
 
 describe('forwardedEnv (the local resources variables for the trusted test run)', () => {
+  it("forwards a resource called github, never a variable of zforge's GitHub App", async () => {
+    const { forwardedEnv } = await import('../src/cli/run-tests.js');
+    const names = ['ZFORGE_GITHUB_URL', 'ZFORGE_GITHUB_APP_KEY', 'ZFORGE_GITHUB_APP_BOT_ID', 'ZFORGE_GITHUB_VOICE_TOKEN'];
+    expect(forwardedEnv({ ZFORGE_ENV_NAMES: names.join(' '), ...Object.fromEntries(names.map((n) => [n, 'x'])) })).toEqual({ ZFORGE_GITHUB_URL: 'x' });
+  });
   it('forwards only the listed, well-formed, non-reserved names', async () => {
     const { forwardedEnv } = await import('../src/cli/run-tests.js');
     const parent = { ZFORGE_ENV_NAMES: 'ZFORGE_DB_URL ZFORGE_TICKET_SIG GH_TOKEN ZFORGE_MISSING_X bad ZFORGE_STATE_DIR', ZFORGE_DB_URL: 'postgres://x', ZFORGE_TICKET_SIG: 's', GH_TOKEN: 't', ZFORGE_STATE_DIR: '/tmp' };

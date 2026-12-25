@@ -680,10 +680,21 @@ describe('decisions without a line', () => {
   it('falls back to an issue comment when the file comment is refused', async () => {
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     const gh = new FakePr();
-    gh.createFileComment = async () => { throw new Error('422'); };
+    gh.createFileComment = async () => { throw new Error('command failed (exit 1): gh api\n{"message":"Validation Failed","status":"422"}'); };
     await post(gh, 7, record({ findings: [], bodyOnly: [f({ id: 'd1', severity: 'decision', title: 'Q', line: undefined })] }), {});
     expect(gh.issue.filter((c) => c.body.includes('<!-- zforge:finding d1 -->') && c.body.includes('On: src/a.ts'))).toHaveLength(1);
     vi.restoreAllMocks();
+  });
+
+  it.each([
+    'GitHub gave no clear answer to the post and the posts could not be read; nothing was posted again',
+    'command failed (exit 1): gh api\n{"message":"Server Error","status":"502"}',
+    'command failed (exit 1): gh api\n{"message":"Request Timeout","status":"408"}',
+  ])('does not post a decision a second way after no clear refusal: %s', async (message) => {
+    const gh = new FakePr();
+    gh.createFileComment = async () => { throw new Error(message); };
+    await expect(post(gh, 7, record({ findings: [], bodyOnly: [f({ id: 'd1', severity: 'decision', title: 'Q', line: undefined })] }), {})).rejects.toThrow(message);
+    expect(gh.issue.filter((c) => c.body.includes('<!-- zforge:finding d1 -->'))).toEqual([]);
   });
 });
 

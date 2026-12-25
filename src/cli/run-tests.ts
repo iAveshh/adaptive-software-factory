@@ -6,7 +6,7 @@ import { joinStreams, streamCapture } from '../evidence/capture.js';
 import { writeEvidence } from '../evidence/folder.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
-import { RESERVED_RESOURCE_NAMES } from '../env/names.js';
+import { RESERVED_RESOURCE_NAMES, RESERVED_VARIABLES } from '../env/names.js';
 import { stackEnv } from '../stack/env.js';
 import { removeTree } from '../stack/remove-tree.js';
 import { projectShell } from '../stack/shell.js';
@@ -100,7 +100,7 @@ export function forwardedEnv(parent: NodeJS.ProcessEnv = process.env): Record<st
   const out: Record<string, string> = {};
   for (const name of (parent['ZFORGE_ENV_NAMES'] ?? '').split(' ')) {
     if (!FORWARD_RE.test(name)) continue;
-    if (RESERVED_RESOURCE_NAMES.includes(name.split('_')[1]!.toLowerCase())) continue;
+    if (RESERVED_RESOURCE_NAMES.includes(name.split('_')[1]!.toLowerCase()) || RESERVED_VARIABLES.includes(name)) continue;
     const v = parent[name];
     if (v !== undefined) out[name] = v;
   }

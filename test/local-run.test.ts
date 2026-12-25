@@ -246,6 +246,37 @@ describe('zforge run: the default branch it trusts is GitHub\'s', () => {
   }, 60_000);
 });
 
+describe('zforge run: what the agent wrote in say.md', () => {
+  it('is printed at the end, with no control characters', async () => {
+    const s = scenario('say', `${DRAFT_SPEC}
+printf 'first line\\nsecond \\033[31mred\\007\\302\\233 line\\n' > zforge-work/say.md`);
+    const r = await run(s);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.endsWith("The agent wrote (its own words, not checked by zforge):\nfirst line\nsecond [31mred line\n"), r.out).toBe(true);
+  }, 60_000);
+
+  it('is printed for a failed run too', async () => {
+    const s = scenario('say-failed', `echo 'why it stopped' > zforge-work/say.md; exit 1`);
+    const r = await run(s);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('why it stopped');
+  }, 60_000);
+
+  it.each([
+    ['a link', 'echo TOPSECRET > "$DIR/other"; ln -s "$DIR/other" zforge-work/say.md'],
+    ['a hard link', 'echo TOPSECRET > "$DIR/other"; ln "$DIR/other" zforge-work/say.md'],
+    ['a folder', 'mkdir zforge-work/say.md'],
+    ['a pipe', 'mkfifo zforge-work/say.md'],
+    ['more than 20,000 bytes', "head -c 20001 /dev/zero | tr '\\0' a > zforge-work/say.md"],
+  ])('is not read when it is %s', async (what, make) => {
+    const s = scenario(`say-${what.replace(/\W/g, '')}`, `${DRAFT_SPEC}\n${make}`);
+    const r = await run(s);
+    expect(r.err).toContain('zforge-work/say.md was not shown');
+    expect(r.out).not.toContain('TOPSECRET');
+    expect(r.out).not.toContain('The agent wrote');
+  }, 60_000);
+});
+
 describe('zforge run: the spend of a run is never lost or counted twice', () => {
   const RUN = { stage: 'draft-spec', model: null, costUsd: 0.25 };
   const cost = (s: Scn): unknown => JSON.parse(s.remoteFile(BR, `zforge-evidence/${ID}/cost.json`)!);

@@ -14,7 +14,7 @@ Order: `draft-spec`, `await-spec-approval`, `draft-plan`, `await-plan-approval`,
 - The only zforge CLI calls you may make are `evidence write`, `evidence verify`, `checkpoint record` and `checkpoint check` (`node .zforge/zforge.mjs ...`). The workflow runs everything else (tier, tests, cost, deploy) and persists the evidence folder; never write `.zforge/**` by hand.
 - Specs and pull-request descriptions follow the documentation standard: exact `##` headings in `zforge-intake` and `zforge-verify`; `evidence write` refuses a malformed `spec.md` or `pr.md`.
 - Never print or commit secrets, tokens or environment values.
-- Work non-interactively: questions go to PR/issue comments: add them to `zforge-work/say.md`, which zforge posts after the run.
+- Work non-interactively: questions go to PR/issue comments: add them to `zforge-work/say.md`, which zforge posts after the run (a local run prints it).
 
 ## Skills
 

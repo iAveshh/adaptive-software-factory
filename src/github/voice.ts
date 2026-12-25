@@ -10,10 +10,14 @@ import type { CommandRunner } from './client.js';
 export const VOICE_TOKEN_ENV = 'ZFORGE_GITHUB_VOICE_TOKEN';
 /** The token lasts an hour; from 55 minutes on the job token speaks. */
 const VOICE_SECONDS = 55 * 60;
+/** One call that is not answered by then counts as no clear answer. */
+const VOICE_LIMIT_MS = 60_000;
 
 export interface Voice {
   /** Runs gh with the App's token. */
   run: CommandRunner;
+  /** Runs gh with the job token and the same time limit: the look for a post that got no clear answer. */
+  lookup?: CommandRunner;
   /** github.app.botId: how a post of the App is known. */
   botId: number;
   /** Whether the token is still young enough to use. */
@@ -21,13 +25,14 @@ export interface Voice {
 }
 
 /** The voice of this step, from what the workflow set; undefined where any part is missing. */
-export function voiceFromEnv(env: NodeJS.ProcessEnv = process.env, now: () => number = Date.now): Voice | undefined {
+export function voiceFromEnv(env: NodeJS.ProcessEnv = process.env, now: () => number = Date.now, limitMs = VOICE_LIMIT_MS): Voice | undefined {
   const token = env[VOICE_TOKEN_ENV] ?? '';
   const botId = Number(env['ZFORGE_GITHUB_APP_BOT_ID'] ?? '');
   const at = Number(env['ZFORGE_VOICE_AT'] ?? '');
   if (token === '' || !Number.isSafeInteger(botId) || botId <= 0 || !Number.isSafeInteger(at) || at <= 0) return undefined;
   return {
-    run: (cmd, args) => fullRunner(cmd, args, { GH_TOKEN: token, [VOICE_TOKEN_ENV]: undefined }),
+    run: (cmd, args) => fullRunner(cmd, args, { GH_TOKEN: token, [VOICE_TOKEN_ENV]: undefined }, undefined, limitMs),
+    lookup: (cmd, args) => fullRunner(cmd, args, { [VOICE_TOKEN_ENV]: undefined }, undefined, limitMs),
     botId,
     speaks: () => now() < (at + VOICE_SECONDS) * 1000,
   };

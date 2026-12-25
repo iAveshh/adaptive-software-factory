@@ -51,6 +51,7 @@ describe('the step that makes the token', () => {
     expect(run.findIndex((s) => s['id'] === 'voice')).toBe(run.findIndex((s) => s['id'] === 'config') + 1);
     expect(voice['uses']).toBe(ACTION);
     expect(voice['continue-on-error']).toBe(true);
+    expect(voice['timeout-minutes']).toBe(2);
     expect(voice['if']).toBe("github.event_name != 'pull_request' || startsWith(github.event.pull_request.head.ref, 'zforge/')");
     expect(voice['with']).toEqual({
       'client-id': APP.clientId, 'private-key': '${{ secrets.ZFORGE_GITHUB_APP_KEY }}',

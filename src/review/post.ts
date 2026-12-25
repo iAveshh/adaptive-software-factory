@@ -407,6 +407,10 @@ interface FindingThread {
   replies: ReviewComment[];
 }
 
+/** GitHub said no (HTTP 4xx, a 408 aside): nothing was posted, so another way of posting cannot double it. */
+const refused = (e: unknown): boolean =>
+  /"status"\s*:\s*"?4(?!08)\d\d\b|\bUnprocessable Entity\b|\bHTTP 4(?!08)\d\d\b/i.test(e instanceof Error ? e.message : String(e));
+
 /**
  * The threads of the record's findings, by id. A thread belongs to a finding when its root comment is one zforge
  * posted, unedited (PostedLog), carries the finding's marker, and is on the finding's file with its title: an id the
@@ -813,6 +817,7 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
       try {
         id = await gh.createFileComment(pr, { commitId: await commit(), path: f.file, body });
       } catch (e) {
+        if (!refused(e)) throw e;
         // The file cannot carry a comment: the decision goes in an issue comment instead.
         process.stderr.write(`review post: file comment on ${f.file} refused (${(e as Error).message.split('\n', 1)[0]}); posting decision ${f.id} as an issue comment\n`);
       }

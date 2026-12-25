@@ -306,6 +306,7 @@ export interface Review {
  *   postComment:  gh api -X POST repos/<repo>/issues/<n>/comments --input <private temp file>
  *   issueComments, revocations, zforgeComments: gh api repos/<repo>/issues/<n>/comments --paginate --slurp
  *   issueComment: gh api repos/<repo>/issues/comments/<id>
+ *   reviewsStartWorkflows: gh api repos/<repo>/commits/HEAD (Accept sha), gh api repos/<repo>/contents/<path>?ref=<sha>
  *   headSha:      gh pr view <n> --repo <repo> --json headRefOid
  *   reviewBodies: gh api repos/<repo>/pulls/<n>/reviews --paginate --slurp
  *   createReview: gh api -X POST repos/<repo>/pulls/<n>/reviews --input <private temp file>
@@ -548,17 +549,17 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
     if (r.event !== 'COMMENT') throw new Error(`refusing to submit a ${String(r.event)} review: zforge only comments`);
     if (!/^[0-9a-f]{40}$/.test(r.commitId)) throw new Error('createReview: commitId must be a full commit sha');
     const body = { commit_id: r.commitId, event: 'COMMENT', body: signed(r.body), comments: r.comments.map((c) => ({ ...c, body: signed(c.body) })) };
-    return this.speak(`repos/${this.repo}/pulls/${pr}/reviews`, body, () => this.reviewBodies(pr), pr);
+    return this.speak(`repos/${this.repo}/pulls/${pr}/reviews`, body, (r) => r.reviewBodies(pr), pr);
   }
 
   async createFileComment(pr: number, c: { commitId: string; path: string; body: string }): Promise<number> {
     if (!/^[0-9a-f]{40}$/.test(c.commitId)) throw new Error('createFileComment: commitId must be a full commit sha');
     const body = { commit_id: c.commitId, path: c.path, body: signed(c.body), subject_type: 'file' };
-    return this.speak(`repos/${this.repo}/pulls/${pr}/comments`, body, () => this.listReviewComments(pr), pr);
+    return this.speak(`repos/${this.repo}/pulls/${pr}/comments`, body, (r) => r.listReviewComments(pr), pr);
   }
 
   async postComment(pr: number, body: string): Promise<number> {
-    return this.speak(`repos/${this.repo}/issues/${pr}/comments`, { body: signed(body) }, () => this.issueComments(pr));
+    return this.speak(`repos/${this.repo}/issues/${pr}/comments`, { body: signed(body) }, (r) => r.issueComments(pr));
   }
 
   /** An edit is made with the token that wrote the comment; the App's comment is left as it is when its token cannot. */
@@ -581,7 +582,7 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
    * App's posts (`posted`) before anything is posted again; when that cannot be read, nothing is posted.
    * `reviewOf`: a review or review comment of this pull request, which a workflow of the project may listen to.
    */
-  private async speak(path: string, body: { body: string; comments?: { body: string }[] }, posted: () => Promise<{ id?: number; authorId?: number; body: string }[]>, reviewOf?: number): Promise<number> {
+  private async speak(path: string, body: { body: string; comments?: { body: string }[] }, posted: (reader: GhCliClient) => Promise<{ id?: number; authorId?: number; body: string }[]>, reviewOf?: number): Promise<number> {
     const voice = this.voice;
     const gate = isGateBody(body.body) || (body.comments ?? []).some((c) => isGateBody(c.body));
     if (voice !== undefined && voice.speaks() && !gate && (reviewOf === undefined || !(await this.reviewsStartWorkflows(reviewOf)))) {
@@ -595,7 +596,14 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
         /* no answer: looked for below */
       }
       if (!isRefusal(answer)) {
-        const found = (await posted()).find((p) => p.authorId === voice.botId && p.body.includes(id));
+        let list: { id?: number; authorId?: number; body: string }[];
+        try {
+          list = await posted(voice.lookup === undefined ? this : new GhCliClient(voice.lookup, this.repo));
+        } catch {
+          // No text of the failed read: a status in it would read as GitHub refusing the post.
+          throw new Error('GitHub gave no clear answer to the post and the posts could not be read; nothing was posted again');
+        }
+        const found = list.find((p) => p.authorId === voice.botId && p.body.includes(id));
         if (found?.id !== undefined) return found.id;
       }
       process.stderr.write("::warning::the zforge App could not post; the workflow's token posts instead\n");
@@ -603,27 +611,48 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
     return postedId(await this.ghPost(path, body));
   }
 
-  /** Whether a workflow of the project, on the pull request's tip or the default branch, listens to reviews. */
+  /** reviewsStartWorkflows' answers by commit sha. */
+  private readonly listening = new Map<string, boolean>();
+
+  /**
+   * Whether a workflow of the project, on the pull request's tip or the default branch, listens to reviews. Both commits
+   * are read each time; their files once per commit. What cannot be read counts as listening, and is asked again.
+   */
   private async reviewsStartWorkflows(pr: number): Promise<boolean> {
     try {
-      for (const ref of [`?ref=${await this.headSha(pr)}`, '']) {
-        const list = await this.run('gh', ['api', `repos/${this.repo}/contents/.github/workflows${ref}`]);
-        if (list.exitCode !== 0) {
-          if (isNotFound(list.stdout)) continue;
-          return true;
+      const tip = await this.headSha(pr);
+      const main = (await this.gh(['api', `repos/${this.repo}/commits/HEAD`, '-H', 'Accept: application/vnd.github.sha'])).trim();
+      if (!/^[0-9a-f]{40}$/.test(main)) return true;
+      for (const sha of [tip, main]) {
+        let listens = this.listening.get(sha);
+        if (listens === undefined) {
+          listens = await this.listensAt(sha);
+          this.listening.set(sha, listens);
         }
-        for (const f of JSON.parse(list.stdout) as { name: string; path: string; type: string }[]) {
-          // zforge's own workflow listens to review comments and ignores bots.
-          if (!/\.ya?ml$/i.test(f.name) || f.path === '.github/workflows/zforge.yml') continue;
-          if (f.type !== 'file') return true;
-          const path = f.path.split('/').map(encodeURIComponent).join('/');
-          if (listensToReviews(await this.gh(['api', `repos/${this.repo}/contents/${path}${ref}`, '-H', 'Accept: application/vnd.github.raw+json']))) return true;
-        }
+        if (listens) return true;
       }
       return false;
     } catch {
       return true;
     }
+  }
+
+  /** The workflow files of one commit; rejects when they cannot be read. */
+  private async listensAt(sha: string): Promise<boolean> {
+    const ref = `?ref=${sha}`;
+    const list = await this.run('gh', ['api', `repos/${this.repo}/contents/.github/workflows${ref}`]);
+    if (list.exitCode !== 0) {
+      if (isNotFound(list.stdout)) return false;
+      throw new Error('could not list the workflows');
+    }
+    for (const f of JSON.parse(list.stdout) as { name: string; path: string; type: string }[]) {
+      // zforge's own workflow listens to review comments and ignores bots.
+      if (!/\.ya?ml$/i.test(f.name) || f.path === '.github/workflows/zforge.yml') continue;
+      if (f.type !== 'file') return true;
+      const path = f.path.split('/').map(encodeURIComponent).join('/');
+      if (listensToReviews(await this.gh(['api', `repos/${this.repo}/contents/${path}${ref}`, '-H', 'Accept: application/vnd.github.raw+json']))) return true;
+    }
+    return false;
   }
 
   async listReviewComments(pr: number): Promise<ReviewComment[]> {
@@ -721,7 +750,7 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
 
   async replyToReviewComment(pr: number, commentId: number, body: string): Promise<number> {
     if (!Number.isInteger(commentId) || commentId <= 0) throw new Error('invalid review comment id');
-    return this.speak(`repos/${this.repo}/pulls/${pr}/comments/${commentId}/replies`, { body: signed(body) }, () => this.listReviewComments(pr), pr);
+    return this.speak(`repos/${this.repo}/pulls/${pr}/comments/${commentId}/replies`, { body: signed(body) }, (r) => r.listReviewComments(pr), pr);
   }
 
   async comment(pr: number, body: string): Promise<void> {

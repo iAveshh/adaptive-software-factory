@@ -1,11 +1,15 @@
 // The harness step of a project with a GitHub App, executed: which programs the App's token reaches, and which token
 // each post has.
 import { describe, expect, it } from 'vitest';
-import { chmodSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { parse, stringify } from 'yaml';
 import { zforgeConfigSchema } from '../src/config/schema.js';
 import { getAdapter } from '../src/harness/index.js';
 import { renderWorkflow } from '../src/ci/workflow.js';
+import { PRELUDE_CORE } from '../src/ci/script.js';
 import { useWorkflowExecBundle, ZFORGE_YAML, logOf, scenario, sh, WRITE_SPEC } from './helpers/workflow-exec.js';
 import type { Obj, Scn } from './helpers/workflow-exec.js';
 
@@ -81,6 +85,7 @@ in=""; prev=""; for a in "$@"; do case "$prev" in --input | --body-file) in="$(t
 case "$*" in
   "api -X "* | "pr comment"* | "issue comment"* | "pr create"*)
     echo "WRITE $who | $1 $2 $3 $4 | $in" >> "$LOG"
+    if [ "$who" = app ] && [ -n "\${HANG_APP:-}" ]; then exec sleep 60; fi
     if [ "$who" = app ] && [ -n "\${FAIL_APP:-}" ]; then echo '{"status":"403"}'; exit 1; fi ;;
 esac
 case "$*" in
@@ -94,8 +99,9 @@ exec "${gh}.real" "$@"
 interface Write { who: string; call: string; body: string }
 const writes = (s: Scn): Write[] => [...logOf(s).matchAll(/^WRITE (\w+) \| (.*?) \| (.*)$/gm)].map((m) => ({ who: m[1]!, call: m[2]!.trim(), body: m[3]! }));
 
-function post(name: string, agent: string, env: NodeJS.ProcessEnv = {}, opts: { preBranch?: boolean; mutate?: (x: string) => string } = {}): Scn {
+function post(name: string, agent: string, env: NodeJS.ProcessEnv = {}, opts: { preBranch?: boolean; mutate?: (x: string) => string; branch?: string } = {}): Scn {
   const s = watched(scenario(name, 'real', agent, { ZFORGE_GITHUB_VOICE_TOKEN: TOKEN, ZFORGE_VOICE_SLUG: APP.slug, ZFORGE_GITHUB_APP_BOT_ID: '4242', ...env }, { preBranch: opts.preBranch ?? false, wf: wfPlain, yaml: (f) => stringify(plain(parse(f) as Obj)) }));
+  if (opts.branch !== undefined) sh(s.work, `git switch -q -c zforge/issue-1 && ${opts.branch} && git add -A && git commit -qm by-the-agent && git push -q origin zforge/issue-1 && git switch -q main && git branch -q -D zforge/issue-1`);
   s.run('run', {}, (x) => (opts.mutate ?? ((y) => y))(noNet(x)));
   return s;
 }
@@ -135,6 +141,35 @@ describe('who posts from the harness step', { timeout: 120_000 }, () => {
     const refused = post('app-open-refused', WRITE_SPEC, { FAIL_APP: '1' });
     expect(opened(refused).map((w) => w.who), refused.out()).toEqual(['app', 'job']);
   });
+  const stray: [string, string][] = [
+    ['a file of another name in the folder of the change', 'mkdir -p zforge-evidence/issue-1 && echo x > zforge-evidence/issue-1/evil.test.js'],
+    ['a file in another evidence folder', 'mkdir -p zforge-evidence/x && echo x > zforge-evidence/x/deep.test.js'],
+    ["a record's name in another change's folder", 'mkdir -p zforge-evidence/issue-2 && echo x > zforge-evidence/issue-2/spec.md'],
+    ["a link with a record's name", 'mkdir -p zforge-evidence/issue-1 && ln -s ../../README.md zforge-evidence/issue-1/review-e2e.md'],
+  ];
+  it.each(stray)('is never opened by the App when the branch holds %s', (what, make) => {
+    const s = post(`app-stray-${stray.findIndex(([w]) => w === what)}`, WRITE_SPEC, {}, { branch: make });
+    expect(opened(s).map((w) => w.who), s.out()).toEqual(['job']);
+  });
+  it('is opened by the App when the branch holds only records of the change', () => {
+    const s = post('app-records', WRITE_SPEC, {}, { branch: 'mkdir -p zforge-evidence/issue-1 && echo x > zforge-evidence/issue-1/review-e2e.md' });
+    expect(opened(s).map((w) => w.who), s.out()).toEqual(['app']);
+  });
+  it('a pull request the App does not answer is opened by the workflow after the limit', () => {
+    const s = post('app-open-hang', WRITE_SPEC, { HANG_APP: '1' }, {
+      mutate: (x) => {
+        expect(x).toContain('timeout -k 5 60 "$ZFORGE_GH" pr create');
+        return x.replaceAll('timeout -k 5 60 "$ZFORGE_GH"', 'timeout -k 5 2 "$ZFORGE_GH"');
+      },
+    });
+    expect(opened(s).map((w) => w.who), s.out()).toEqual(['app', 'job']);
+  });
+  it("a tool that changed stops the App's attempt only: the failure is still said, once", () => {
+    const s = post('app-why-tool', 'exit 1', { STUB_PR: '42' }, {
+      mutate: before(`ZFORGE_TOOL_SUMS="$(printf '%s' "$ZFORGE_TOOL_SUMS" | cut -d' ' -f1,2) 0"; DIRTY_NODE=1; exit 1`),
+    });
+    expect(writes(s).filter((w) => w.body.includes('run failed')).map((w) => w.who), s.out()).toEqual(['job']);
+  });
   it('after 55 minutes everything is the workflow\'s', () => {
     const s = post('app-late', SAY + WRITE_SPEC, {}, { mutate: (x) => `export ZFORGE_VOICE_AT=1\n${x}` });
     const all = writes(s);
@@ -168,6 +203,59 @@ describe('who posts from the harness step', { timeout: 120_000 }, () => {
     const s = post('app-guard', 'cat "$FIXTURE"', { PERM: 'read' });
     const [w] = writes(s).filter((x) => x.body.includes('does not have write access'));
     expect(w, readFileSync(`${s.dir}/resolve.out`, 'utf8')).toMatchObject({ who: 'app', call: 'api -X POST repos/o/r/issues/1/comments' });
+  });
+});
+
+describe('which branches the App may open a pull request of', () => {
+  const script = (wfPlain['jobs']['run']['steps'] as Obj[]).map((x) => String(x['run'] ?? '')).join('\n');
+  const fn = /^evidence_only\(\) \{\n[\s\S]*?\n\}\n/m.exec(script)![0];
+  const names = /^RECORD_NAMES='[^']*'$/m.exec(PRELUDE_CORE)![0];
+  const dir = 'zforge-evidence/issue-1';
+
+  /** evidence_only's answer for a branch that `make` changed. */
+  function answer(make: string, base = '', then = ''): string {
+    const repo = mkdtempSync(join(tmpdir(), 'zforge-only-'));
+    try {
+      mkdirSync(join(repo, 'rt'));
+      const code = `set -euo pipefail
+git init -q -b main . && git config user.email a@b && git config user.name a && echo rt > .gitignore && echo r > README.md && mkdir -p ${dir}
+${base}
+git add -A && git commit -qm base && BASE_SHA="$(git rev-parse HEAD)"
+git switch -qc change && mkdir -p ${dir} && ${make}
+git add -A && git commit -qm change && RTIP="$(git rev-parse HEAD)"
+ID=issue-1 RUNNER_TEMP="$PWD/rt"
+${then}
+fetch_tip() { :; }
+base_full() { :; }
+fgit() { git "$@"; }
+${names}
+${fn}
+if evidence_only; then echo yes; else echo no; fi`;
+      return execFileSync('bash', ['-c', code], { cwd: repo, encoding: 'utf8' }).trim();
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  }
+
+  it('records of the change, as regular files', () => {
+    expect(answer(`echo s > ${dir}/spec.md && echo p > ${dir}/review-e2e-2.png`)).toBe('yes');
+  });
+  it.each([
+    ['code', 'echo x > code.js'],
+    ['another name', `echo x > ${dir}/evil.test.js`],
+    ['a folder below', `mkdir ${dir}/spec.md && echo x > ${dir}/spec.md/a`],
+    ['another change', 'mkdir -p zforge-evidence/x && echo x > zforge-evidence/x/spec.md'],
+    ["a link with a record's name", `ln -s ../../README.md ${dir}/spec.md`],
+    ["an executable with a record's name", `echo x > ${dir}/spec.md && chmod +x ${dir}/spec.md`],
+    ['a name with a line break', `echo x > "${dir}/spec.md"$'\\n'"x"`],
+  ])('not %s', (_what, make) => {
+    expect(answer(make)).toBe('no');
+  });
+  it('not a removed file', () => {
+    expect(answer('git rm -q README.md')).toBe('no');
+  });
+  it('not when git cannot tell', () => {
+    expect(answer(`echo s > ${dir}/spec.md`, '', 'BASE_SHA=0000000000000000000000000000000000000000')).toBe('no');
   });
 });
 

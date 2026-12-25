@@ -57,14 +57,17 @@ export function toolPath(cmd: string, env: NodeJS.ProcessEnv = process.env, plat
  * Like CommandRunner, and also gives stderr, takes more environment (`undefined` removes a variable) and writes `input`
  * to the program's standard input. `input` may be a secret: it is in no message of this runner.
  */
-export type FullRunner = (cmd: string, args: string[], env?: Record<string, string | undefined>, input?: string) => Promise<{ stdout: string; stderr: string; exitCode: number }>;
+export type FullRunner = (cmd: string, args: string[], env?: Record<string, string | undefined>, input?: string, limitMs?: number) => Promise<{ stdout: string; stderr: string; exitCode: number }>;
 
 const running = new Set<ChildProcess>();
 /** Ends what fullRunner started and has not finished, for a program that is told to stop. */
 export const stopRunning = (): void => running.forEach((c) => void c.kill());
 
-/** Runs a command without a shell; resolves with what it printed and the exit code (1 on spawn failure). */
-export const fullRunner: FullRunner = (cmd, args, env, input) =>
+/**
+ * Runs a command without a shell; resolves with what it printed and the exit code (1 on spawn failure). After `limitMs`
+ * the program is killed, and the answer is exit code 1 with nothing printed.
+ */
+export const fullRunner: FullRunner = (cmd, args, env, input, limitMs) =>
   new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
@@ -77,6 +80,14 @@ export const fullRunner: FullRunner = (cmd, args, env, input) =>
       return;
     }
     running.add(child);
+    const timer = limitMs === undefined ? undefined : setTimeout(() => {
+      child.kill('SIGKILL');
+      // Something the program started may still hold the pipes: they are not waited for.
+      child.stdout!.destroy();
+      child.stderr!.destroy();
+      running.delete(child);
+      resolve({ stdout: '', stderr: `no answer within ${limitMs / 1000} s`, exitCode: 1 });
+    }, limitMs);
     if (input !== undefined) {
       // A program that ends without reading it breaks the pipe; its exit code says what happened.
       child.stdin!.on('error', () => {});
@@ -87,8 +98,12 @@ export const fullRunner: FullRunner = (cmd, args, env, input) =>
     // Always read, so the child never blocks; kept apart from stdout.
     child.stderr!.setEncoding('utf8');
     child.stderr!.on('data', (d: string) => (stderr += d));
-    child.on('error', failed);
+    child.on('error', (e) => {
+      clearTimeout(timer);
+      failed(e);
+    });
     child.on('close', (code) => {
+      clearTimeout(timer);
       running.delete(child);
       resolve({ stdout, stderr, exitCode: code ?? 1 });
     });

@@ -29,7 +29,7 @@ export const PINNED_ACTIONS = {
   'actions/checkout': 'actions/checkout@v7',
   'actions/setup-node': 'actions/setup-node@v7',
   'actions/upload-artifact': 'actions/upload-artifact@v7',
-  // Only with github.app.
+  // Only with github.app. v3 is v3.5.0 here: its commit is in core/action-pins.json (tag, client-id input, MIT checked).
   'actions/create-github-app-token': 'actions/create-github-app-token@v3',
   // Only with stack.tools.
   'actions/setup-python': 'actions/setup-python@v7',
@@ -217,7 +217,7 @@ const EVENT_ENV = {
  * missing key or a failed request leaves the output empty (the resolve step says so) and the run goes on.
  */
 const voiceStep = (app: App): Step => ({
-  id: 'voice', name: 'Make the token zforge speaks with (its GitHub App)', if: CHANGE_REF_IF, 'continue-on-error': true,
+  id: 'voice', name: 'Make the token zforge speaks with (its GitHub App)', if: CHANGE_REF_IF, 'continue-on-error': true, 'timeout-minutes': 2,
   uses: pinned(PINNED_ACTIONS['actions/create-github-app-token']),
   with: {
     'client-id': app.clientId, 'private-key': `\${{ secrets.${APP_KEY_SECRET} }}`,

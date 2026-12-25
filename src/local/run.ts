@@ -43,8 +43,7 @@ import { writeCiResults } from '../checks/results.js';
 import { codeSig, ciCommits, localStage, ticketSnap, verifiedAt, type Git } from './trusted-facts.js';
 import {
   CI_OWNED, clearReviewOutputs, commitEvidence, makeReadOnly, prepareEvidence, protectedSig, protectedViolations, recordRun, REPLIES_INPUT, FIX_EMPTY, writeFixEmpty,
-  readSecondLook, restoreOutsideWork, restoreReviewOutputs, snapshotReviewOutputs, takeReplies, treeOutsideWork, writeReviewEvidence, writeReviewInputs, writeWorkFiles,
-} from './run-steps.js';
+  readSecondLook, restoreOutsideWork, restoreReviewOutputs, snapshotReviewOutputs, takeReplies, treeOutsideWork, writeReviewEvidence, writeReviewInputs, writeWorkFiles, agentSaid } from './run-steps.js';
 import { reviewerCommand } from '../cli/harness-args.js';
 import { loadProfile } from '../env/profile.js';
 import { resolveEnvironments } from '../env/resolve.js';
@@ -599,6 +598,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
   // B1: a /zforge command this run claimed, and whether it was answered (a claimed command that fails says so once).
   let claim: { pr: number; kind: CommandNoteKind; id: number } | null = null;
   let claimDone = false;
+  let said: string | null = null;
   try {
     const top = (await gitIn(o.cwd)(['rev-parse', '--show-toplevel'])).trim();
     git = gitIn(top);
@@ -1150,6 +1150,10 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       result = await (d.spawnHarness ?? spawnStreaming)(h.command, h.args, { cwd: path, env: harnessEnv, timeoutMs: minutes * 60_000, ...(onLine === undefined ? {} : { onLine }) });
       // A person's /zforge fix is listed as requested, as in CI (the CI fix round never runs here).
       countRun(result, harnessEnv, humanFix ? 'human-fix' : stage, model);
+      // What it wrote for people, printed at the end of the run.
+      const say = agentSaid(path, secretValuesFrom(env));
+      if (say.problem !== null) err(`warning: ${say.problem}`);
+      said = say.text;
       if (reviewing && config.aiReview.secondLook?.enabled === true && !result.signalled && !result.timedOut && result.exitCode === 0 && !adapter.parseRun(result.stdout).isError) {
         // Still under the read-only lock: the app is stopped once, here (the finally does not stop it again).
         if (appPid !== null) {
@@ -1393,6 +1397,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     err(`error: ${firstLine(e)}${worktree !== null && keepWorktree ? `; the worktree is kept at ${worktree}` : ''}`);
     return 1;
   } finally {
+    if (said !== null) out(`The agent wrote (its own words, not checked by zforge):\n${said}`);
     unlock?.();
     if (worktree !== null && !keepWorktree && git !== null) {
       await removeRunFolder({ git, path: worktree, tmp: runTmp, warn: err });

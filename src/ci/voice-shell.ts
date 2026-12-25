@@ -78,8 +78,10 @@ const POSTING = '"gate "* | "say "* | "agent-summary "* | "command "* | "update 
 
 /**
  * tcli gives the token to the commands that post. post_why speaks through `zforge say`, except a record a gate reads
- * (the stamp, a revocation), which keeps the job token's own path. create_pr opens a pull request by the App only while
- * the branch holds evidence only: the client's CI then starts at once, with no code of the change to run.
+ * (the stamp, a revocation), which keeps the job token's own path; the App's attempt is in a subshell, so that nothing
+ * in it (a changed tool ends the shell) keeps the job token from saying the same. create_pr opens a pull request by the
+ * App only while every path the branch changes is a record of this change (as code_sig leaves them out): the client's
+ * CI then starts at once, with no code of the change to run. Its calls of gh have the voice's time limit.
  */
 const speakBlock = (): string => `eval "job_$(declare -f tcli)"
 tcli() {
@@ -89,40 +91,46 @@ tcli() {
   esac
 }
 # Posts $2 on issue or pull request $1: by the App while there is a trusted copy to do it with, else by the job token.
-app_say() {
-  local f
+app_say() (
   if [ -n "$ZFORGE_VOICE" ] && [ -n "\${TDIR:-}" ] && trusted_ok 2> /dev/null && f="$(mktemp "$RUNNER_TEMP/say.XXXXXX")"; then
     printf '%s\\n' "$2" > "$f"
     tcli say ${SAY} --number "$1" --body-file "$f"
   else
-    return 97
+    exit 1
   fi
-}
+)
 issue_say() {
-  local rc=0
-  app_say "$1" "$2" || rc=$?
-  if [ "$rc" = 97 ]; then gh issue comment "$1" --body "$2
+  app_say "$1" "$2" || gh issue comment "$1" --body "$2
 
-${SIGNATURE}" > /dev/null; else return "$rc"; fi
+${SIGNATURE}" > /dev/null
 }
 eval "job_$(declare -f post_why)"
 post_why() {
-  local n="\${PR:-\${ISSUE:-}}" b="$1" rc=0
+  local n="\${PR:-\${ISSUE:-}}" b="$1"
   case "$1" in *'<!-- zforge:stamped '* | *'<!-- zforge:revoke-approvals -->'*) job_post_why "$1"; return ;; esac
   [ -n "\${PR:-}" ] || b="<!-- zforge:stopped -->
 $1"
   if [ -z "$n" ]; then job_post_why "$1"; return; fi
-  app_say "$n" "$b" || rc=$?
-  if [ "$rc" = 97 ]; then job_post_why "$1"; else return "$rc"; fi
+  app_say "$n" "$b" || job_post_why "$1"
+}
+# Whether every path the branch changes is a record file of this change. Fails when git cannot tell.
+evidence_only() {
+  local idre="\${ID//./\\\\.}" list meta path
+  fetch_tip && base_full && list="$(mktemp "$RUNNER_TEMP/changed.XXXXXX")" || return 1
+  fgit diff --raw -z --no-renames --no-abbrev "$BASE_SHA...$RTIP" > "$list" 2> /dev/null || return 1
+  while IFS= read -r -d '' meta; do
+    IFS= read -r -d '' path || return 1
+    [[ "$meta" =~ ^:[0-7]{6}\\ 100644\\  ]] && [[ "$path" =~ ^zforge-evidence/$idre/($RECORD_NAMES)$ ]] || return 1
+  done < "$list"
 }
 create_pr() {
   local t="$1"
   shift
-  if [ -n "$ZFORGE_VOICE" ] && [ $(($(date +%s) - \${ZFORGE_VOICE_AT:-0})) -lt 3300 ] && fetch_tip && base_full \\
-    && fgit diff --quiet "$BASE_SHA...$RTIP" -- . ':(exclude)zforge-evidence' > /dev/null 2>&1; then
-    if GH_TOKEN="$ZFORGE_VOICE" gh pr create --head "zforge/$ID" --base "$DEFAULT_BRANCH" --title "$t" "$@" > /dev/null; then return 0; fi
+  if [ -n "$ZFORGE_VOICE" ] && [ $(($(date +%s) - \${ZFORGE_VOICE_AT:-0})) -lt 3300 ] && evidence_only; then
+    tool_ok GH
+    if GH_TOKEN="$ZFORGE_VOICE" timeout -k 5 60 "$ZFORGE_GH" pr create --head "zforge/$ID" --base "$DEFAULT_BRANCH" --title "$t" "$@" > /dev/null; then return 0; fi
     # An answer that was lost: the pull request may be there.
-    [ -z "$(gh pr list --head "zforge/$ID" --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository == false)][0].number // empty')" ] || return 0
+    [ -z "$(timeout -k 5 60 "$ZFORGE_GH" pr list --head "zforge/$ID" --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository == false)][0].number // empty')" ] || return 0
     echo "::warning::the pull request could not be opened with the App's token; opening it as github-actions"
   fi
   gh pr create --head "zforge/$ID" --base "$DEFAULT_BRANCH" --title "$t" "$@" > /dev/null

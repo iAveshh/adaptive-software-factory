@@ -1,5 +1,7 @@
 // The GitHub client with the App's token (the voice): which token each call has, and what happens when the App's fails.
-import { readFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { GhCliClient, REVOKE_MARKER, type CommandRunner, type ReviewSubmission } from '../src/github/client.js';
 import { signed } from '../src/github/signature.js';
@@ -8,13 +10,14 @@ import { bodyHash, PostedLog } from '../src/review/post.js';
 
 const BOT_ID = 4242;
 const SHA = 'a'.repeat(40);
+const DEFAULT_SHA = 'd'.repeat(40);
 const ZFORGE = '.github/workflows/zforge.yml';
 
 interface Call { token: 'voice' | 'job'; args: string[]; input?: Record<string, any> }
 interface Stored { id: number; user: { id: number; login: string }; body: string; created_at: string; state: string; path: string }
 interface World {
-  /** What the App's token gets for a write: a status (refused), 'lost' (stored, no answer), 'timeout' (not stored). */
-  voice?: number | 'lost' | 'timeout';
+  /** What the App's token gets for a write: a status (refused), 'lost' (stored, no answer), 'timeout' (not stored), 'foreign' (no answer, and another account holds a post with the id). */
+  voice?: number | 'lost' | 'timeout' | 'foreign';
   /** The workflow files of the branch's tip (name: text; undefined text: cannot be read). */
   workflows?: Record<string, string | undefined>;
   /** The same of the default branch. */
@@ -42,11 +45,13 @@ function world(w: World = {}) {
       if (token === 'voice' && w.voice === 'timeout') return { stdout: '', exitCode: 1 };
       if (args.includes('PATCH')) return ok({ id: 1 });
       const c = store(String(input!['body']), token);
-      return token === 'voice' && w.voice === 'lost' ? { stdout: '', exitCode: 1 } : ok({ id: c.id });
+      if (token === 'voice' && w.voice === 'foreign') c.user = { id: 999, login: 'mallory' };
+      return token === 'voice' && (w.voice === 'lost' || w.voice === 'foreign') ? { stdout: '', exitCode: 1 } : ok({ id: c.id });
     }
     if (args[0] === 'pr' && args[1] === 'comment') { store(args[args.indexOf('--body') + 1]!, token); return ok(''); }
     if (args[0] === 'pr' && args[1] === 'view') return ok({ headRefOid: SHA });
     const path = args[1]!;
+    if (path === 'repos/o/r/commits/HEAD') return ok(DEFAULT_SHA);
     const contents = /^repos\/o\/r\/contents\/([^?]+)(?:\?ref=(.*))?$/.exec(path);
     if (contents !== null) {
       const files: Record<string, string | undefined> = (contents[2] === SHA ? w.workflows : w.onDefault) ?? { 'zforge.yml': 'on: [pull_request_review_comment]\n' };
@@ -152,10 +157,18 @@ describe("the App's token (the voice)", () => {
     expect(log.ids.bodies).toContain(bodyHash(w.stored[0]!.body));
   });
 
-  it('another account\'s post with the id is not taken, and an unreadable list posts nothing again', async () => {
+  it.each(POSTS)("%s: another account's post with the id is not taken", async (_name, post) => {
+    quiet();
+    const w = world({ voice: 'foreign' });
+    const id = await post(w.client, 'hello');
+    expect(w.tokens()).toEqual(['voice', 'job']);
+    if (id !== undefined) expect(id).toBe(w.stored[1]!.id);
+  });
+
+  it('an unreadable list posts nothing again, and the error names no HTTP status', async () => {
     quiet();
     const w = world({ voice: 'lost', listFails: true });
-    await expect(w.client.postComment(1, 'hello')).rejects.toThrow();
+    await expect(w.client.postComment(1, 'hello')).rejects.toThrow(/^GitHub gave no clear answer.*nothing was posted again$/);
     expect(w.tokens()).toEqual(['voice']);
   });
 
@@ -185,6 +198,23 @@ describe("the App's token (the voice)", () => {
       await post(w.client, 'hello');
       expect(w.tokens()).toEqual(['voice']);
       expect(w.calls.map((c) => c.args[1])).not.toContain(`repos/o/r/contents/${ZFORGE}?ref=${SHA}`);
+    });
+    it('a review with 15 replies reads the workflow files once per commit, the tip each time', async () => {
+      const w = world({ workflows: { 'ci.yml': 'on: push\n' }, onDefault: { 'x.yml': 'on: push\n' } });
+      for (let i = 0; i < 15; i++) await w.client.replyToReviewComment(1, 5, 'hello');
+      const read = w.calls.map((c) => c.args.join(' '));
+      expect(read.filter((a) => a.startsWith('pr view'))).toHaveLength(15);
+      expect(read.filter((a) => a.includes('commits/HEAD'))).toHaveLength(15);
+      expect(read.filter((a) => a.includes('/contents/'))).toHaveLength(4);
+      expect(w.tokens()).toEqual(Array(15).fill('voice'));
+    });
+    it('an answer that could not be read is asked again', async () => {
+      const files: Record<string, string | undefined> = { 'ci.yml': undefined };
+      const w = world({ workflows: files, onDefault: {} });
+      await w.client.replyToReviewComment(1, 5, 'hello');
+      files['ci.yml'] = 'on: push\n';
+      await w.client.replyToReviewComment(1, 5, 'hello');
+      expect(w.tokens()).toEqual(['job', 'voice']);
     });
     it('a comment is by the App all the same', async () => {
       const w = world({ workflows: { 'ci.yml': 'on: pull_request_review\n' } });
@@ -230,5 +260,54 @@ describe('voiceFromEnv', () => {
   });
   it.each(Object.keys(env))('there is none without %s', (name) => {
     expect(voiceFromEnv({ ...env, [name]: '' })).toBeUndefined();
+  });
+});
+
+describe('a voice call that hangs', () => {
+  const env = { ZFORGE_GITHUB_VOICE_TOKEN: 'ghs_x', ZFORGE_GITHUB_APP_BOT_ID: '4242', ZFORGE_VOICE_AT: '1000' };
+  let dir: string | undefined;
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
+  });
+  /** A gh that writes its process id and then sleeps, for a write and, with `lookup`, for a read too. */
+  const sleeper = (lookup: boolean): { pids: () => number[] } => {
+    dir = mkdtempSync(join(tmpdir(), 'zforge-voice-'));
+    const gh = join(dir, 'gh');
+    writeFileSync(gh, `#!/bin/bash\ncase "$*" in *"-X "*) ;; *) ${lookup ? ':' : "echo '[[]]'; exit 0"} ;; esac\necho $$ >> ${dir}/pids\nsleep 30\n`);
+    chmodSync(gh, 0o755);
+    vi.stubEnv('ZFORGE_GH', gh);
+    return { pids: () => readFileSync(join(dir!, 'pids'), 'utf8').trim().split('\n').map(Number) };
+  };
+  const alive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const gone = (pids: number[]) => vi.waitFor(() => expect(pids.filter(alive)).toEqual([]), { timeout: 2000 });
+
+  it('is ended at the limit, and the workflow token posts after a look for the post', { timeout: 10_000 }, async () => {
+    quiet();
+    const s = sleeper(false);
+    const w = world();
+    const client = new GhCliClient(w.run('job'), 'o/r', voiceFromEnv(env, () => 1000_000, 300));
+    await client.postComment(1, 'hello');
+    expect(w.tokens()).toEqual(['job']);
+    expect(s.pids()).toHaveLength(1);
+    await gone(s.pids());
+  });
+
+  it('the look for the post has the limit too, and then nothing is posted again', { timeout: 10_000 }, async () => {
+    quiet();
+    const s = sleeper(true);
+    const w = world();
+    const client = new GhCliClient(w.run('job'), 'o/r', voiceFromEnv(env, () => 1000_000, 300));
+    await expect(client.postComment(1, 'hello')).rejects.toThrow(/nothing was posted again/);
+    expect(w.tokens()).toEqual([]);
+    expect(s.pids()).toHaveLength(2);
+    await gone(s.pids());
   });
 });
