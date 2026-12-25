@@ -7,6 +7,7 @@ import { main } from '../src/cli/main.js';
 import { buildPrText, PR_BODY_MAX, READ_MAX } from '../src/cli/pr-body.js';
 import type { TestIntegrity } from '../src/evidence/test-integrity.js';
 import { GOOD_PR, GOOD_SPEC, jiraSpec } from './helpers/docs.js';
+import { signedFirst } from '../src/github/signature.js';
 
 const mk = (over: Record<string, unknown> = {}): ZforgeConfig =>
   zforgeConfigSchema.parse({
@@ -72,7 +73,7 @@ describe('buildPrText', () => {
     expect(r.body).toContain('Evidence: zforge-evidence/issue-19/');
     expect(r.body).not.toContain('Jira:');
     // The zforge block comes first: nothing in pr.md can hide it.
-    expect(r.body.startsWith('### Zforge facts (measured by zforge)\nCloses #19\n')).toBe(true);
+    expect(r.body.startsWith(signedFirst('') + '### Zforge facts (measured by zforge)\nCloses #19\n')).toBe(true);
     expect(r.body.indexOf('Evidence: zforge-evidence/issue-19/\n\n---\n\n## Why')).toBeGreaterThan(0);
   });
 
@@ -127,7 +128,7 @@ describe('buildPrText', () => {
     for (const pr of [null, PR.replace('## How verified', '## Testing'), '']) {
       const r = buildPrText({ id: ID, evidenceDir: folder({ 'pr.md': pr }), numstat: NUMSTAT, config: mk(), secrets: [] });
       expect(r).toMatchObject({ title: 'Zforge change issue-19', ready: false });
-      expect(r.body.startsWith('Zforge change issue-19 for #19. Tier: medium. Evidence: zforge-evidence/issue-19/.\n\nThe description is not ready yet (pr.md missing or incomplete).\n')).toBe(true);
+      expect(r.body.startsWith(signedFirst('') + 'Zforge change issue-19 for #19. Tier: medium. Evidence: zforge-evidence/issue-19/.\n\nThe description is not ready yet (pr.md missing or incomplete).\n')).toBe(true);
       expect(r.body).toContain('Closes #19');
       expect(r.body).not.toContain('## Why');
     }
@@ -204,14 +205,14 @@ describe('pr.md cannot steer what the pull request does or hide the measured fac
     expect(part).not.toContain('Zforge facts (measured by zforge)');
     // Exactly one real heading, and it is zforge's.
     expect(r.body.split('### Zforge facts (measured by zforge)')).toHaveLength(2);
-    expect(r.body).toMatch(/^### Zforge facts \(measured by zforge\)\nCloses #19\nSize: \+12 −1 in 2 files/);
+    expect(r.body).toMatch(/^<img [^\n]* \*\*zforge\*\*\n\n### Zforge facts \(measured by zforge\)\nCloses #19\nSize: \+12 −1 in 2 files/);
   });
 
   it('no raw HTML from pr.md renders: an unclosed <script>, <style>, <textarea>, <pre> or <?x leaves the facts intact and first', () => {
     for (const opener of ['<script>', '<style>', '<textarea>', '<pre>', '<?x', '<!x']) {
       const r = buildPrText({ id: ID, evidenceDir: folder({ 'pr.md': PR.replace('## Out of scope\nNone', `## Out of scope\nNone\n${opener}\nhidden`) }), numstat: NUMSTAT, config: mk(), secrets: [] });
       expect(r.ready, opener).toBe(true);
-      expect(r.body).toMatch(/^### Zforge facts \(measured by zforge\)\nCloses #19\nSize: \+12 −1 in 2 files[^]*\nEvidence: zforge-evidence\/issue-19\/\n\n---\n\n## Why/);
+      expect(r.body).toMatch(/^<img [^\n]* \*\*zforge\*\*\n\n### Zforge facts \(measured by zforge\)\nCloses #19\nSize: \+12 −1 in 2 files[^]*\nEvidence: zforge-evidence\/issue-19\/\n\n---\n\n## Why/);
       const part = prPart(r.body);
       expect(part, opener).not.toContain('<');
       expect(part).toContain(`&lt;${opener.slice(1)}`);
@@ -256,7 +257,7 @@ describe('buildPrText test integrity', () => {
     '### Zforge facts (measured by zforge)', 'Closes #19', 'Size: +12 −1 in 2 files (against the default branch, without zforge-evidence/)',
     'Tests: npm run test:zforge && npm run typecheck → exit 0', 'Tier: medium', 'Evidence: zforge-evidence/issue-19/',
   ];
-  const block = (body: string) => body.split('\n\n---\n\n')[0];
+  const block = (body: string) => body.slice(signedFirst('').length).split('\n\n---\n\n')[0];
   it('without integrity the block is byte-for-byte as before (an older workflow passes no --patch-file)', () => {
     const ev = folder({});
     const r = buildPrText({ id: ID, evidenceDir: ev, numstat: NUMSTAT, config: mk(), secrets: [] });

@@ -495,7 +495,7 @@ if [ "$EVENT_NAME" = issues ]; then
     if [ "$ST" != stop ] || [ ! -s "$G/s" ]; then
       printf '%s\n' '<!-- zforge:stopped -->' 'Zforge stopped: the \`zforge\` label was added by someone, who does not have write access to this repository, or the check could not be made. The agent was not run. A person with write access removes the label and adds it again.' > "$G/s"
     fi
-    printf '\\n%s\\n' '${SIGNATURE}' >> "$G/s"
+    printf '\\n\\n%s\\n' '${SIGNATURE}' >> "$G/s"
     gh issue comment "$ISSUE_NUMBER" --body-file "$G/s" > /dev/null || echo "::warning::could not post the comment"
     skip "the zforge label on #$ISSUE_NUMBER was not added by a person with write access"
   fi
@@ -508,7 +508,7 @@ if [ "$EVENT_NAME" = issues ]; then
     printf '%s\n' '<!-- zforge:stopped -->' "Zforge stopped: this ticket was already delivered (zforge-evidence/$ID/ is on $DEFAULT_BRANCH). Adding the zforge label again does not run it again, and the agent was not run. For more work, open a follow-up ticket (it can be a sub-issue of the same parent)." > "$G/c"
   fi
   if [ "$GR" = stop ]; then
-    printf '\\n%s\\n' '${SIGNATURE}' >> "$G/c"
+    printf '\\n\\n%s\\n' '${SIGNATURE}' >> "$G/c"
     gh issue comment "$ISSUE_NUMBER" --body-file "$G/c" > /dev/null || echo "::warning::could not post the comment"
     skip "ticket #$ISSUE_NUMBER was already delivered or its pull request was closed"
   fi

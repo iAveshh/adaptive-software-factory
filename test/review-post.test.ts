@@ -9,6 +9,7 @@ import { BOT, FakePr } from './helpers/fake-pr.js';
 import type { Finding } from '../src/review/findings.js';
 import { approvedComment, dismissedNote, LOW_REPLIES_HEAD, LOW_REPLIES_MAX, lowRepliesComment, notConfirmedList, pausedComment, PAUSED_MARKER,REPLY_CLOSES, PostedLog, postPaused, postReview, postWaiting, waitingComment, WAITING_MARKER, readDecisionAnswers, reviewPayload, secondLookLine, DECIDE_HELP, decideNoteText, howToAnswer, postDecideNotes, nextReadTo, readDecide, reviewCommentUnedited, threadDecide, unedited } from '../src/review/post.js';
 import { parseReviewRecord, type Decisions, type ReviewRecord } from '../src/review/records.js';
+import { signed } from '../src/github/signature.js';
 
 const SHA = 'c'.repeat(40);
 
@@ -86,7 +87,7 @@ describe('a round that is not green supersedes the earlier approved comments (H3
     await post(gh, 7, r1, {}, { code: r1.codeSig });
     const id = gh.issue.find((c) => c.body.includes('<!-- zforge:ai-review-approved 1 -->'))!.id!;
     await post(gh, 7, notGreen(2), {});
-    expect(gh.edits).toEqual([{ id, body: `AI review: approval from round 1 no longer holds: round 2 has open findings or decisions.\n\n${SUP(1)}` }]);
+    expect(gh.edits).toEqual([{ id, body: signed(`AI review: approval from round 1 no longer holds: round 2 has open findings or decisions.\n\n${SUP(1)}`) }]);
     // The superseded comment is still zforge's own (a later post does not treat it as foreign) and is not an approval.
     expect(gh.issue.find((c) => c.id === id)!.body).not.toContain('<!-- zforge:ai-review-approved 1 -->');
     await post(gh, 7, notGreen(2), {});
@@ -494,7 +495,7 @@ describe('a decision thread says how to answer (audit 2 PO2a)', () => {
     const [dc, hc] = gh.reviewsPosted[0]!.comments;
     expect(dc!.body).toContain(HINT);
     expect(dc!.body.split('\n', 1)[0]).toBe('**◆ DECISION NEEDED** · Which API?');
-    expect(dc!.body.endsWith('<!-- zforge:finding d1 -->')).toBe(true);
+    expect(dc!.body.endsWith(signed('<!-- zforge:finding d1 -->'))).toBe(true);
     // Only decision threads: a high says nothing about answering, nor does the review body.
     expect(hc!.body).not.toContain('To answer');
     const gh2 = new FakePr();
@@ -771,7 +772,7 @@ describe('only zforge\'s own posts count (recorded ids, unedited bodies)', () =>
     const code = 'c'.repeat(64);
     expect(await postPaused(gh, 7, record(), {}, code, gh.log, ['amy', 'bad login', 'bo'])).toBe(true);
     const body = gh.issue[gh.issue.length - 1]!.body;
-    expect(body.endsWith('\n\ncc @amy @bo')).toBe(true);
+    expect(body.endsWith(signed('\n\ncc @amy @bo'))).toBe(true);
     expect(body.split('@').length - 1).toBe(2);
   });
 });
@@ -1081,7 +1082,7 @@ describe('GhCliClient review calls', () => {
     expect(await new GhCliClient(run, 'o/r').createReview(7, { commitId: SHA, event: 'COMMENT', body: 'B', comments })).toBe(41);
     const a = calls[0]!.args;
     expect(a.slice(0, 4)).toEqual(['api', '-X', 'POST', 'repos/o/r/pulls/7/reviews']);
-    expect(calls[0]!.input).toEqual({ commit_id: SHA, event: 'COMMENT', body: 'B', comments });
+    expect(calls[0]!.input).toEqual({ commit_id: SHA, event: 'COMMENT', body: signed('B'), comments: comments.map((c) => ({ ...c, body: signed(c.body) })) });
   });
 
   it('refuses any event but COMMENT', async () => {
@@ -1127,21 +1128,21 @@ describe('GhCliClient review calls', () => {
     const { run, calls } = fake('{"id":43}');
     expect(await new GhCliClient(run, 'o/r').postComment(7, 'hello')).toBe(43);
     expect(calls[0]!.args.slice(0, 4)).toEqual(['api', '-X', 'POST', 'repos/o/r/issues/7/comments']);
-    expect(calls[0]!.input).toEqual({ body: 'hello' });
+    expect(calls[0]!.input).toEqual({ body: signed('hello') });
   });
 
   it('creates a file-level review comment', async () => {
     const { run, calls } = fake('{"id":44}');
     expect(await new GhCliClient(run, 'o/r').createFileComment(7, { commitId: SHA, path: 'a.ts', body: 'b' })).toBe(44);
     expect(calls[0]!.args.slice(0, 4)).toEqual(['api', '-X', 'POST', 'repos/o/r/pulls/7/comments']);
-    expect(calls[0]!.input).toEqual({ commit_id: SHA, path: 'a.ts', body: 'b', subject_type: 'file' });
+    expect(calls[0]!.input).toEqual({ commit_id: SHA, path: 'a.ts', body: signed('b'), subject_type: 'file' });
   });
 
   it('replies to a review comment', async () => {
     const { run, calls } = fake('{"id":45}');
     expect(await new GhCliClient(run, 'o/r').replyToReviewComment(7, 5, 'hi')).toBe(45);
     expect(calls[0]!.args.slice(0, 4)).toEqual(['api', '-X', 'POST', 'repos/o/r/pulls/7/comments/5/replies']);
-    expect(calls[0]!.input).toEqual({ body: 'hi' });
+    expect(calls[0]!.input).toEqual({ body: signed('hi') });
   });
 
   it('reads the head commit', async () => {
@@ -1419,7 +1420,7 @@ describe('a dismissal on the pull request (S7)', () => {
     const root = gh.comments[0]!;
     const rec2 = record({ findings: [gone()] });
     const r = await post(gh, 7, rec2, {});
-    expect(gh.replies).toEqual([{ commentId: root.id, body: 'Dismissed by `alice` in https://github.com/o/r/pull/7#issuecomment-501, so this finding counts as closed. Reason: "false alarm"\n\n<!-- zforge:dismissed h1 -->' }]);
+    expect(gh.replies).toEqual([{ commentId: root.id, body: signed('Dismissed by `alice` in https://github.com/o/r/pull/7#issuecomment-501, so this finding counts as closed. Reason: "false alarm"\n\n<!-- zforge:dismissed h1 -->') }]);
     expect(gh.resolved).toEqual([`T_${root.id}`]);
     expect(r.resolved).toBe(1);
     await post(gh, 7, rec2, {});
@@ -1469,7 +1470,7 @@ describe('a reply that closed a low is shown (A5)', () => {
     const gh = new FakePr();
     await post(gh, 7, record({ findings: [low()] }), {});
     const r = await post(gh, 7, record({ findings: [closed()], green: true }), R);
-    expect(gh.replies.map((x) => x.body)).toEqual([`${REPLY_CLOSES}\n\ntmp is the name the spec uses\n\n<!-- zforge:reply l1 ${AT} -->`]);
+    expect(gh.replies.map((x) => x.body)).toEqual([signed(`${REPLY_CLOSES}\n\ntmp is the name the spec uses\n\n<!-- zforge:reply l1 ${AT} -->`)]);
     expect(REPLY_CLOSES).toBe("Builder's reply, which closes this low finding:");
     expect(r.replied).toBe(1);
     expect(gh.threads.every((t) => t.isResolved)).toBe(true);
@@ -1484,11 +1485,11 @@ describe('a reply that closed a low is shown (A5)', () => {
     const replies = { l1: { text: 'a "b"\nc', at: AT }, l2: { text: 'kept on purpose', at: AT } };
     await post(gh, 7, rec, replies);
     const list = gh.issue.filter((c) => c.body.startsWith(LOW_REPLIES_HEAD));
-    expect(list.map((c) => c.body)).toEqual([[
+    expect(list.map((c) => c.body)).toEqual([signed([
       'AI review: the builder answered these low findings with a reason, which closes them.', '',
       '- `l1` · src/b.ts · Rename tmp', '  Reply: "a \'b\' c"', `<!-- zforge:reply l1 ${AT} -->`,
       '- `l2` · src/b.ts · Other nit', '  Reply: "kept on purpose"', `<!-- zforge:reply l2 ${AT} -->`,
-    ].join('\n')]);
+    ].join('\n'))]);
     await post(gh, 7, rec, replies);
     expect(gh.issue.filter((c) => c.body.startsWith(LOW_REPLIES_HEAD))).toHaveLength(1);
     // A reply replaced later (another time) is shown again; the other is not.
@@ -1931,6 +1932,6 @@ describe('the comment that says the change waits for a decision (T8)', () => {
   it('mentions at most 5 valid logins', async () => {
     const gh = new FakePr();
     await waiting(gh, rec(), {}, ['amy', 'bad login', 'bo', 'c', 'd', 'e', 'f']);
-    expect(gh.issue[0]!.body.endsWith('\n\ncc @amy @bo @c @d @e')).toBe(true);
+    expect(gh.issue[0]!.body.endsWith(signed('\n\ncc @amy @bo @c @d @e'))).toBe(true);
   });
 });

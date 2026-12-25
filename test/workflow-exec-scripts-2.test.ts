@@ -8,6 +8,7 @@ import { getAdapter } from '../src/harness/index.js';
 import { renderWorkflow } from '../src/ci/workflow.js';
 import { useWorkflowExecBundle, BEHIND, ZFORGE_YAML, OK_CLAUDE, SEE, SHOW_INPUT, SIG_A, SNAPPED, WITH_SPEC, WRITE_SPEC, bad, bundle, comment, config, live, logOf, records, remoteLog, remoteRef, remoteShow, scenario, sh, wfAi } from './helpers/workflow-exec.js';
 import type { Obj, Scn } from './helpers/workflow-exec.js';
+import { signed, SIGNATURE } from '../src/github/signature.js';
 
 useWorkflowExecBundle();
 
@@ -108,13 +109,13 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
       const s = scenario(`q4-${PERM}`, 'real', 'echo AGENT >> "$LOG"', { PERM });
       stopped(s);
       expect(logOf(s)).toContain('gh api repos/o/r/collaborators/amy/permission');
-      expect(posted(s)).toBe('<!-- zforge:stopped -->\nZforge stopped: the `zforge` label was added by amy, who does not have write access to this repository, or the check could not be made. The agent was not run. A person with write access removes the label and adds it again.');
+      expect(posted(s)).toBe(signed('<!-- zforge:stopped -->\nZforge stopped: the `zforge` label was added by amy, who does not have write access to this repository, or the check could not be made. The agent was not run. A person with write access removes the label and adds it again.') + '\n');
     }
     // The CLI itself fails: the shell posts the same text, with "someone".
     const failed = scenario('q4-cli-fail', 'fake', 'echo AGENT >> "$LOG"', { STARTER: 'fail' });
     stopped(failed);
     expect(logOf(failed)).toContain('cli ticket starter --repo o/r --login amy --out ');
-    expect(posted(failed)).toBe('<!-- zforge:stopped -->\nZforge stopped: the `zforge` label was added by someone, who does not have write access to this repository, or the check could not be made. The agent was not run. A person with write access removes the label and adds it again.\n');
+    expect(posted(failed)).toBe('<!-- zforge:stopped -->\nZforge stopped: the `zforge` label was added by someone, who does not have write access to this repository, or the check could not be made. The agent was not run. A person with write access removes the label and adds it again.\n\n\n' + SIGNATURE + '\n');
     const stop = scenario('q4-stop', 'fake', 'echo AGENT >> "$LOG"', { STARTER: 'stop' });
     stopped(stop);
     expect(posted(stop)).toContain('no write access');
