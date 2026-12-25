@@ -4,6 +4,7 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 ## Unreleased
 
+- Fixed: the AI review marked a serious finding as fixed when the reviewer did not repeat it and its file had left the list of changed files, which a rename of a new file does. An open high or medium now stays open until the reviewer says it is fixed.
 - Fixed: a deploy or test command that ended well but left a process running in the background (holding its output) counted as timed out, so a deploy that worked was reported as failed and could run again. zforge now waits 5 s for the output, ends the leftover processes and keeps the real exit code. The deploy output says when that happened.
 - Fixed: the risk tier missed a file moved out of a high-risk folder and a file with non-ASCII letters in its name, and a change of more than 300 files could not go on at all. From 3000 files on the tier is high. The deploy step's last check now also sees a file moved into the evidence folder.
 - **zforge says who it is.** Every pull request description starts, and every comment and review ends, with a small logo and **zforge**. It is built and tested against stand-ins only.
