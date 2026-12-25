@@ -187,7 +187,7 @@ describe('the merge line in the workflow (1)', { timeout: 900_000 }, () => {
     const event = { EVENT_NAME: 'issue_comment', ISSUE_NUMBER: '5', COMMENT_ID: String(say(p, 1, '/zforge merge')) };
     const run = ok(p.job('run', event));
     expect(bodies(p, 1, 'the merge line is switched off'), run.out.slice(-3000)).toHaveLength(1);
-    expect(bodies(p, 1, 'merge the pull request yourself')).toHaveLength(1);
+    expect(bodies(p, 1, 'Merge the pull request yourself')).toHaveLength(1);
     ok(p.job('run', event));
     expect(bodies(p, 1, 'the merge line is switched off')).toHaveLength(1);
     expect(agentRuns(p)).toBe(before.agents);
