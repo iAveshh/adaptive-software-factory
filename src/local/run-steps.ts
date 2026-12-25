@@ -369,12 +369,14 @@ export function writeReviewEvidence(worktree: string, folder: EvidenceFolder, o:
   clearReviewOutputs(folder);
   // The trusted e2e log (kept outside the worktree, where the reviewer cannot write): CI reads what ran from it.
   if (o.e2eLog !== undefined) {
-    const log = regularFile(o.e2eLog, 64 * 1024);
+    // Room for the lines of many bursts: a log too large to copy would leave every live proof unshown.
+    const log = regularFile(o.e2eLog, 1024 * 1024);
     if (log !== null) writeEvidence(folder, 'review-e2e-log.jsonl', log.toString('utf8'), o.secrets);
   }
   let list: unknown[];
-  // The reviewer's criteria list, copied as it is (the trusted record step validates it); never after tampering.
+  // The reviewer's criteria list and load object, copied as they are (the trusted record step validates them); never after tampering.
   let criteria: unknown[] | undefined;
+  let load: unknown;
   if (o.tampered) {
     list = [];
     writeEvidence(folder, 'review-e2e.json', '{"passed":0,"failed":0}\n');
@@ -392,6 +394,7 @@ export function writeReviewEvidence(worktree: string, folder: EvidenceFolder, o:
     list = l;
     const c = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>).criteria : undefined;
     if (Array.isArray(c)) criteria = c;
+    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) load = (parsed as Record<string, unknown>).load;
     const e2e = regularFile(join(work, 'review', 'e2e.json'), 64 * 1024);
     if (e2e !== null) writeEvidence(folder, 'review-e2e.json', e2e.toString('utf8'), o.secrets);
     const md = regularFile(join(work, 'review', 'e2e.md'));
@@ -407,7 +410,7 @@ export function writeReviewEvidence(worktree: string, folder: EvidenceFolder, o:
   }
   // The second look's verdicts travel next to the findings (never the reviewer's own `verdicts` key; never after tampering).
   const verdicts = o.tampered ? undefined : o.verdicts;
-  writeEvidence(folder, 'review-findings.json', JSON.stringify({ findings: list, ...(criteria === undefined ? {} : { criteria }), ...(verdicts === undefined ? {} : { verdicts }), zforge: { reviewerChangedFiles: o.tampered, startFinding: o.startFinding } }, null, 2), o.secrets);
+  writeEvidence(folder, 'review-findings.json', JSON.stringify({ findings: list, ...(criteria === undefined ? {} : { criteria }), ...(load === undefined ? {} : { load }), ...(verdicts === undefined ? {} : { verdicts }), zforge: { reviewerChangedFiles: o.tampered, startFinding: o.startFinding } }, null, 2), o.secrets);
   return null;
 }
 

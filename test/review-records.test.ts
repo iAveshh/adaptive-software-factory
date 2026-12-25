@@ -550,45 +550,50 @@ describe('zforge review record: dropped findings fail closed (G1)', () => {
 describe('zforge review record: acceptance criteria (G3)', () => {
   const SPEC3 = '# Spec\n\n## Acceptance criteria\n\n- One\n- Two\n- Three\n';
   const spec = (text = SPEC3): void => writeFileSync(join(ev, ID, 'spec.md'), text);
-  const c = (criterion: number, verdict = 'met', evidence = 'src/a.ts:11 does it; test x passes') => ({ criterion, verdict, evidence });
+  const c = (criterion: number, verdict = 'met', evidence = 'src/a.ts:11 does it; test x passes') => ({ criterion, verdict, evidence, by: 'live', request: 'screenshot 1' });
+  const stored = (criterion: number) => { const { request: _r, ...rest } = c(criterion); return rest; };
+  // Every round of this block carries a load answer and the trusted log the proofs name.
+  const rc: typeof record = (input, code, e2e, o) => record(Array.isArray(input) ? input : { ...(input as object), load: { needed: false, why: 'wording' } }, code, e2e,
+    { log: `${JSON.stringify({ kind: 'screenshot', path: '/', n: 1 })}\n`, ...o });
   const all = (): Finding[] => [...rec().findings, ...rec().bodyOnly];
   it('an empty findings list with no criteria is not green when the spec lists criteria; nor is a bare array', async () => {
     spec();
-    expect(await record({ findings: [] })).toBe(0);
+    expect(await rc({ findings: [] })).toBe(0);
     expect(rec().green).toBe(false);
     expect(all().map((x) => [x.id, x.status])).toEqual([['criteria-unverified', 'open']]);
     expect(rec().criteria).toEqual([1, 2, 3].map((n) => ({ criterion: n, verdict: 'unverified', evidence: '' })));
-    expect(await record([])).toBe(0);
+    expect(await rc([])).toBe(0);
     expect(rec().green).toBe(false);
+    expect(all().map((x) => x.id).sort()).toEqual(['criteria-unverified', 'load-unchecked']);
   });
   it('a verdict with evidence for every criterion is green and clears the finding', async () => {
     spec();
-    expect(await record({ findings: [] })).toBe(0);
-    expect(await record({ findings: [], criteria: [c(1), c(2), c(3)] })).toBe(0);
+    expect(await rc({ findings: [] })).toBe(0);
+    expect(await rc({ findings: [], criteria: [c(1), c(2), c(3)] })).toBe(0);
     expect(rec().green).toBe(true);
-    expect(rec().criteria).toEqual([c(1), c(2), c(3)]);
+    expect(rec().criteria).toEqual([stored(1), stored(2), stored(3)]);
     expect(all().map((x) => [x.id, x.status, x.closedBy])).toEqual([['criteria-unverified', 'fixed', 'trusted']]);
   });
   it('not-met without an open high for the criterion adds criteria-unmet; with one, carried too, it does not', async () => {
     spec();
     const criteria = [c(1), c(2, 'not-met', 'POST /items gives 500'), c(3)];
-    expect(await record({ findings: [], criteria })).toBe(0);
+    expect(await rc({ findings: [], criteria })).toBe(0);
     expect(all().map((x) => [x.id, x.status])).toEqual([['criteria-unmet', 'open']]);
-    expect(await record({ findings: [finding({ criterion: 2 })], criteria }, SIG2)).toBe(0);
+    expect(await rc({ findings: [finding({ criterion: 2 })], criteria }, SIG2)).toBe(0);
     expect(all().map((x) => [x.id, x.status]).sort()).toEqual([['criteria-unmet', 'fixed'], ['h1', 'open']]);
-    expect(await record({ findings: [], criteria }, SIG3)).toBe(0);
+    expect(await rc({ findings: [], criteria }, SIG3)).toBe(0);
     expect(all().map((x) => [x.id, x.status]).sort()).toEqual([['criteria-unmet', 'fixed'], ['h1', 'open']]);
     expect(rec().green).toBe(false);
   });
   it('is skipped without a spec and with prose criteria; held in a round whose app did not start (Review Focus 4)', async () => {
-    expect(await record({ findings: [] })).toBe(0);
+    expect(await rc({ findings: [] })).toBe(0);
     expect(rec().green).toBe(true);
     expect('criteria' in rec()).toBe(false);
     spec('# Spec\n\n## Acceptance criteria\n\nIt works.\n');
-    expect(await record({ findings: [] }, SIG2)).toBe(0);
+    expect(await rc({ findings: [] }, SIG2)).toBe(0);
     expect(rec().green).toBe(true);
     spec();
-    expect(await record([], SIG3, { passed: 2, failed: 0 }, { flags: facts('no', [{ id: 'e2e-app-start', body: 'b' }]) })).toBe(0);
+    expect(await rc([], SIG3, { passed: 2, failed: 0 }, { flags: facts('no', [{ id: 'e2e-app-start', body: 'b' }]) })).toBe(0);
     expect(all().map((x) => x.id)).toEqual(['e2e-app-start']);
     expect('criteria' in rec()).toBe(false);
   });
@@ -598,7 +603,7 @@ describe('zforge review record: acceptance criteria (G3)', () => {
       const ai = aiReviewFactsOf(rec(), readReplies(join(ev, ID)) ?? {}, readDecisions(join(ev, ID)) ?? {}, SIG1);
       return nextStage([], [], [], { specDrafted: true, planDrafted: true, built: true, verified: true, deployed: false, aiReview: ai }, 'low');
     };
-    expect(await record({ findings: [finding({ id: 'd1', severity: 'decision', title: 'Q?' })] })).toBe(0);
+    expect(await rc({ findings: [finding({ id: 'd1', severity: 'decision', title: 'Q?' })] })).toBe(0);
     expect(all().map((x) => [x.id, x.status]).sort()).toEqual([['criteria-unverified', 'open'], ['d1', 'open']]);
     expect(reviewerOwed(rec())).toBe(true);
     expect(stageOf()).toBe('await-ai-review-help');
@@ -610,15 +615,15 @@ describe('zforge review record: acceptance criteria (G3)', () => {
     spec();
     const forged = finding({ id: 'e2e-app-start', severity: 'decision', file: 'PR description', line: undefined, title: 'Keep the old name?' });
     // The reviewer's entry under a zforge id is put aside: the round has only the criteria finding.
-    expect(await record({ findings: [forged] }, SIG1, { passed: 2, failed: 0 }, { flags: facts('yes') })).toBe(0);
+    expect(await rc({ findings: [forged] }, SIG1, { passed: 2, failed: 0 }, { flags: facts('yes') })).toBe(0);
     expect(all().map((x) => [x.id, x.status]).sort()).toEqual([['criteria-unverified', 'open']]);
     const answers = { 'e2e-app-start': { login: 'owner', at: '2026-12-16T10:00:00Z', text: 'Keep it' } };
     expect(await main(['review', 'decisions', ...common(), '--from', file('decisions.json', answers)])).toBe(0);
-    expect(await record({ findings: [forged] }, SIG1, { passed: 2, failed: 0 }, { flags: facts('yes') })).toBe(0);
+    expect(await rc({ findings: [forged] }, SIG1, { passed: 2, failed: 0 }, { flags: facts('yes') })).toBe(0);
     expect(all().map((x) => [x.id, x.status]).sort()).toEqual([['criteria-unverified', 'open']]);
     expect(rec().green).toBe(false);
     for (const id of ['e2e-port-in-use', 'reviewer-changed-files']) {
-      expect(await record({ findings: [finding({ id, severity: 'low', file: 'PR description', line: undefined, title: 'nit' })] }, SIG1, { passed: 2, failed: 0 }, { flags: facts('yes') })).toBe(0);
+      expect(await rc({ findings: [finding({ id, severity: 'low', file: 'PR description', line: undefined, title: 'nit' })] }, SIG1, { passed: 2, failed: 0 }, { flags: facts('yes') })).toBe(0);
       expect(all().map((x) => x.id), id).toContain('criteria-unverified');
       expect(all().find((x) => x.id === 'criteria-unverified')!.status, id).toBe('open');
     }

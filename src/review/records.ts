@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { CRITERIA_UNVERIFIED_ID, type CriterionVerdict } from './criteria.js';
+import { LOAD_UNCHECKED_ID } from './load.js';
 import { counts, DROPPED_ID, fingerprint, isGreen, PR_DESCRIPTION, type Finding, type validateFindings } from './findings.js';
 import { CHANGED_FILES_ID, START_IDS } from './zforge-findings.js';
 import { TRUSTED_FINDING_IDS } from './prompt-facts.js';
@@ -108,6 +109,7 @@ const recordSchema = z.object({
   dropped: z.number().int().nonnegative().optional(),
   criteria: z.array(z.object({
     criterion: z.number().int().positive(), verdict: z.enum(['met', 'not-met', 'unverified']), evidence: z.string(),
+    by: z.enum(['live', 'test', 'code']).optional(), proofFailed: z.literal(true).optional(),
   })).optional(),
   dismissReadTo: z.number().int().positive().optional(),
   decideReadTo: z.object({ issue: z.number().int().positive().optional(), review: z.number().int().positive().optional() }).optional(),
@@ -233,7 +235,7 @@ export function closeRepliedLows(rec: ReviewRecord, replies: Replies, now?: stri
  * zforge's findings that only another reviewer round clears: the reviewer's own omissions, and a round spoiled by
  * files that changed during the review run. The start findings are not here: the builder can fix a failed start.
  */
-export const REVIEWER_OWED_IDS: readonly string[] = [DROPPED_ID, CRITERIA_UNVERIFIED_ID, CHANGED_FILES_ID];
+export const REVIEWER_OWED_IDS: readonly string[] = [DROPPED_ID, CRITERIA_UNVERIFIED_ID, CHANGED_FILES_ID, LOAD_UNCHECKED_ID];
 
 /** The findings that block green, decisions aside, as in isGreen: a low that is open, a high or medium not fixed. */
 const blockingFindings = (rec: ReviewRecord): Finding[] =>

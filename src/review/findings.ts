@@ -55,7 +55,7 @@ export const MAX_FINDINGS = 50;
 /** The id of the finding trusted code adds when entries from the reviewer could not be read. */
 export const DROPPED_ID = 'findings-dropped';
 /** Ids only trusted code writes: an entry from the reviewer with one of them is put aside, not counted as dropped. */
-export const RESERVED_IDS: readonly string[] = ['findings-dropped', 'criteria-unverified', 'criteria-unmet',
+export const RESERVED_IDS: readonly string[] = ['findings-dropped', 'criteria-unverified', 'criteria-unmet', 'load-unchecked',
   'e2e-app-start', 'e2e-port-in-use', 'e2e-install-failed', 'reviewer-changed-files'];
 
 // Ids are quoted back in replies and decision answers: plain tokens only.

@@ -169,7 +169,7 @@ export function criteriaTable(criteria: CriterionVerdict[]): { full: string; cut
   const rank = (c: CriterionVerdict): number => (c.verdict === 'met' ? 1 : 0);
   const taken = criteria.map((c, i) => ({ c, i })).sort((a, b) => rank(a.c) - rank(b.c) || a.i - b.i).slice(0, MAX_ROWS)
     .sort((a, b) => a.i - b.i).map((x) => x.c);
-  const rows = taken.map((c) => `| ${c.criterion} | ${VERDICT_TEXT[c.verdict]} | ${cell(c.evidence)} |`);
+  const rows = taken.map((c) => `| ${c.criterion} | ${VERDICT_TEXT[c.verdict]}${c.by === undefined ? '' : ` (${c.by})`} | ${cell(c.evidence)} |`);
   const more = criteria.length - taken.length;
   const lines = [first, '', '| # | Verdict | Evidence |', '|---|---|---|', ...rows, ...(more > 0 ? ['', `(${more} more in the review record ai-review.json)`] : [])];
   return { full: lines.join('\n'), cut: first };
@@ -956,8 +956,8 @@ export function pausedComment(rec: ReviewRecord, replies: Replies, code: string)
   const why = !noop ? 'the same findings stayed open without progress'
     : rec.fixNoop?.lost === true ? 'the builder\'s last fix run committed changes that did not reach the branch (its push was refused or did not happen)' : 'the builder\'s last fix run changed no code and replied to nothing';
   // Criteria the reviewer said it could not check (an explicit unverified with evidence): quoted, and a person decides.
-  const couldNot = open.some((f) => f.id === 'criteria-unverified') ? (rec.criteria ?? []).filter((c) => c.verdict === 'unverified' && c.evidence !== '') : [];
-  const incomplete = open.some((f) => f.id === 'findings-dropped') || (rec.criteria ?? []).some((c) => c.verdict === 'unverified' && c.evidence === '');
+  const couldNot = open.some((f) => f.id === 'criteria-unverified') ? (rec.criteria ?? []).filter((c) => c.verdict === 'unverified' && c.evidence !== '' && c.proofFailed !== true) : [];
+  const incomplete = open.some((f) => f.id === 'findings-dropped') || (rec.criteria ?? []).some((c) => c.verdict === 'unverified' && (c.evidence === '' || c.proofFailed === true));
   // zforge's sentence names at most PAUSED_QUOTED criteria; the reasons follow on their own lines, each in double
   // quotes with any double quote inside turned single, so a reason can neither close its quote nor read as zforge.
   const shown = couldNot.slice(0, PAUSED_QUOTED);

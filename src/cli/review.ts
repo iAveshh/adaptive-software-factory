@@ -1,5 +1,5 @@
 import { appendFileSync, closeSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, isAbsolute, join, resolve, sep } from 'node:path';
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { holdsSecret, HTTP_METHODS, httpRequest, parseHeader, ReviewHttpRefused, reviewOrigin, reviewUrl, runScreenshot, screenshotPath, type FetchLike, type HttpMethod, type SpawnLike } from '../review/http.js';
@@ -19,6 +19,9 @@ import { applyDroppedFinding, clean, fingerprint, hunksFromDiff, validateFinding
 import { applySecondLook, type SecondLookSummary, candidatesFromRaw, parseSecondLook, secondLookCandidates, secondLookInput } from '../review/second-look.js';
 import { applyZforgeFindings, ZFORGE_STATE_IDS, localFacts, startFindingFrom, type ZforgeFacts } from '../review/zforge-findings.js';
 import { applyCriteriaFindings, parseCriteria } from '../review/criteria.js';
+import { applyLoadFinding } from '../review/load.js';
+import { burstLog, burstText, parseBurst, runBurst } from '../review/burst.js';
+import { commitFile, logObjects, proofChecker } from '../review/proof.js';
 import { criteriaCount } from '../evidence/document.js';
 import {
   answeredIds, closeRepliedLows, DECISIONS_RECORD, nextRecord, POSTED_RECORD, readDecisions, readPosted, readReplies, readReviewRecord, REPLIES_RECORD, REVIEW_RECORD,
@@ -134,6 +137,16 @@ function readFindingsFile(path: string, folder: EvidenceFolder): unknown {
   return raw;
 }
 
+/** True when zforge's own test run passed (test-result.json, which only trusted code writes). */
+function testsPassed(folder: EvidenceFolder): boolean {
+  try {
+    const r = JSON.parse(readFileSync(join(folder.root, 'test-result.json'), 'utf8')) as unknown;
+    return isObject(r) && r['exitCode'] === 0;
+  } catch {
+    return false;
+  }
+}
+
 /** The changed files, one per line, as `review record` reads them. */
 function readChangedFiles(path: string, folder: EvidenceFolder): string[] {
   return readInput(path, folder).split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l !== '');
@@ -182,8 +195,11 @@ export async function reviewRecord(argv: string[]): Promise<number> {
   const v = parse(argv, {
     ...COMMON_OPTS, findings: { type: 'string' }, e2e: { type: 'string' }, diff: { type: 'string' },
     'changed-files': { type: 'string' }, code: { type: 'string' }, 'e2e-log': { type: 'string' }, 'second-look': { type: 'string' },
-    tier: { type: 'string' }, 'reviewer-changed-files': { type: 'string' }, 'app-started': { type: 'string' }, 'start-findings': { type: 'string' }, 'local-facts': { type: 'boolean' },
+    tier: { type: 'string' }, 'reviewer-changed-files': { type: 'string' }, 'app-started': { type: 'string' }, 'start-findings': { type: 'string' }, 'local-facts': { type: 'boolean' }, head: { type: 'string' },
   });
+  // The reviewed commit, whose files a proof is checked in (CI passes it; without it, HEAD).
+  const head = typeof v['head'] === 'string' ? v['head'] : 'HEAD';
+  if (head !== 'HEAD' && !/^[0-9a-f]{40}$/.test(head)) throw new UsageError('--head must be a full commit sha (40 lowercase hex characters)');
   const yesNo = (name: string): boolean | undefined => {
     const x = v[name];
     if (x === undefined) return undefined;
@@ -221,14 +237,15 @@ export async function reviewRecord(argv: string[]): Promise<number> {
   }
   // What ran: the trusted log (the wrappers' and the trusted e2e command's lines), never the agent's own counts.
   const logPath = v['e2e-log'];
-  let ran = false;
+  let log = '';
   if (typeof logPath === 'string') {
     try {
-      ran = logEntries(readInput(logPath, folder)) > 0;
+      log = readInput(logPath, folder);
     } catch {
-      ran = false; // an unreadable log is no evidence that a check ran
+      log = ''; // an unreadable log is no evidence that a check ran
     }
   }
+  const ran = logEntries(log) > 0;
   const hunks = hunksFromDiff(readInput(diffPath, folder));
   const changedFiles = readChangedFiles(changedPath, folder);
   const secrets = secretValuesFrom();
@@ -306,8 +323,16 @@ export async function reviewRecord(argv: string[]): Promise<number> {
   const r1 = roundFindings(prev, v1, current);
   const checked = applyCriteriaFindings(v1, {
     n: spec === undefined ? undefined : criteriaCount(spec), entries: parseCriteria(raw, secrets), previous, round: [...r1.findings, ...r1.bodyOnly],
+    prove: proofChecker({
+      log, read: (path) => commitFile(resolve(folder.root, '..', '..'), head, path), testsPassed: testsPassed(folder),
+    }),
   });
-  const validated = applyDroppedFinding(checked.validated, { dropped, previous });
+  const loaded = applyLoadFinding(checked.validated, {
+    n: spec === undefined ? undefined : criteriaCount(spec), raw, previous,
+    burstRan: logObjects(log).some((e) => e['kind'] === 'burst'),
+    canBurst: aiCfg.e2e?.start !== undefined && aiCfg.e2e.ready !== undefined && aiCfg.e2e.use.includes('api'),
+  });
+  const validated = applyDroppedFinding(loaded, { dropped, previous });
   const round = roundFindings(prev, validated, current);
   const rec = nextRecord(prev, {
     codeSig, at: new Date().toISOString(), depth,
@@ -776,6 +801,35 @@ export async function reviewHttp(argv: string[], deps: { fetchImpl?: FetchLike }
   return 0;
 }
 
+/** The text of a burst file: a regular file of at most 1 MiB in zforge-work/review/data, with no link in its path. */
+function readBurstFile(path: string): string {
+  const real = realInside(path, 'zforge-work/review/data', 'the burst file');
+  if (real !== join(realpathSync(process.cwd()), relative(process.cwd(), resolve(path)))) throw new UsageError('the burst file and its folders must not be links');
+  const st = statSync(real);
+  if (!st.isFile() || st.size > FORM_CAP) throw new UsageError(`the burst file must be a regular file of at most ${FORM_CAP} bytes`);
+  return readFileSync(real, 'utf8');
+}
+
+/**
+ * `zforge review burst zforge-work/review/data/<file>.json`: sends the file's requests (`{ "requests": [{ "method",
+ * "path", "headers"?, "body"? }], "times"?: n }`, at most 50, at most 100 in total) all at once to the
+ * `aiReview.e2e.ready` origin (needs `use: [api]`), probing the ready URL meanwhile, and prints what came back. Every
+ * request passes the guards of `review http`; nothing is sent when one of them is refused.
+ */
+export async function reviewBurst(argv: string[], deps: { fetchImpl?: FetchLike; timeoutMs?: number; totalMs?: number } = {}): Promise<number> {
+  const { positionals } = parseAppArgs(argv, {});
+  if (positionals.length !== 1) throw new UsageError('usage: zforge review burst zforge-work/review/data/<file>.json');
+  assertNotBlocked();
+  const cfg = config({});
+  const origin = refused(() => reviewOrigin(cfg, 'api'));
+  const secrets = secretValuesFrom();
+  const requests = refused(() => parseBurst(readBurstFile(positionals[0]!), origin, secrets));
+  const r = await runBurst({ requests, ready: cfg.aiReview.e2e!.ready!, ...deps });
+  for (const line of burstLog(r)) appendReviewLog(line);
+  process.stdout.write(burstText(r, secrets));
+  return 0;
+}
+
 /**
  * `zforge review screenshot <path> <n> [--playwright <dir>]`: saves a full-page screenshot of the `aiReview.e2e.ready`
  * origin's `path` (./zforge.yaml, needs `use: [browser]`) to zforge-work/e2e/review-e2e-<n>.png. The browser is the
@@ -814,7 +868,7 @@ export async function reviewScreenshot(argv: string[], deps: { spawnImpl?: Spawn
   mkdirSync(resolve('zforge-work/e2e'), { recursive: true });
   const r = await refused(() => runScreenshot({ url, origin, n, playwrightDir, cwd: process.cwd(), secrets, ...(deps.spawnImpl ? { spawnImpl: deps.spawnImpl } : {}) }));
   if (r.exitCode !== 0) throw new Blocked('the screenshot failed', ['the screenshot failed', ...r.output.split('\n').slice(-20)]);
-  appendReviewLog({ kind: 'screenshot', path: positionals[0]!.slice(0, 200), status: null });
+  appendReviewLog({ kind: 'screenshot', path: positionals[0]!.slice(0, 200), n, status: null });
   process.stdout.write(`${screenshotPath(n)}\n`);
   return 0;
 }
