@@ -588,7 +588,7 @@ The owner's ruling: "lets complete all the waves record learnings and then will 
 - [ ] After the last wave, with the owner: go through all open learnings together and decide what is repaired, in which order, and what stays as it is.
 - [ ] In the same talk: should zforge learn from its own runs? That is Phase 2 and the parked branch `lessons` (one lesson per change, read by later agents). It was parked because ticket text could influence later agents, and because no need was shown.
 
-Changed on 2026-12-25: the owner had the serious bugs repaired at once ("fix these"), in pull requests of their own (76 to 79 first). They go into the test repository between waves 3 and 4. From wave 4 on Sonnet 5.6 builds and Opus 5.6 reviews; the ceiling of the whole test is 300 USD at API prices, on the owner's licence.
+Changed on 2026-12-25: the owner wants the serious bugs repaired at once ("fix these"); the first pull requests (76 to 79) are open. They are to go into the test repository between waves 3 and 4. From wave 4 on Sonnet 5.6 builds and Opus 5.6 reviews; the ceiling of the whole test is 300 USD at API prices, on the owner's licence.
 
 Three learnings of wave 3 wait for the talk after the last wave: the step that solves conflicts may touch only the files with a conflict (W43), the override of the review counts for one state of the code (W58), and nobody in zforge may renumber a migration (W59).
 
