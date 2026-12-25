@@ -89,6 +89,8 @@ Each change has a folder, `zforge-evidence/<change-id>/`, on its branch. After t
 
 A checkpoint is a check the agent records before it moves on. It asks the advisor (a second model) or a reviewer agent.
 
+With Claude Code, a record counts only when zforge saw the answer in the run's output. A STOP from a reviewer holds the change: nothing is deployed and it is not announced as ready. It ends when what it is about changes, or when a person with write access comments `/dismiss stop <reason>` and then `/zforge`. Copilot shows no tool calls, so its records are taken as written.
+
 These are records, not proof against a dishonest agent. See [security](security.md).
 
 ## What gets installed in your repository
