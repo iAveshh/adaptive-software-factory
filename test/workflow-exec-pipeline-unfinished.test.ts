@@ -78,6 +78,13 @@ describe('a build or fix run stopped at a limit keeps its work', { timeout: 600_
     expect(files(p)).not.toContain('src/site.key');
   });
 
+  it('example env files are saved, and every file left out is named in the comment with a harmless name', () => {
+    const { p, j } = stopped('kept-env-names', stop('mkdir -p src && echo "A=" > .env.example && echo "B=" > src/.env.sample && echo "C=" > .env.template && echo "A=1" > .env.local && echo k > "src/@team <b>.key"', STEPS));
+    expect(files(p), j.out).toEqual(expect.arrayContaining(['.env.example', 'src/.env.sample', '.env.template']));
+    expect(files(p).filter((f) => f === '.env.local' || f.endsWith('.key'))).toEqual([]);
+    expect(failed(p)).toContain('Left out, as such a file can hold a credential: .env.local, src/?team??b?.key.');
+  });
+
   it('a run that fails for another reason saves nothing', () => {
     const { p } = stopped('kept-other', stop(`${COMMIT} && ${LEFT}`, { AGENT_STOP_STEPS: '1', ERROR_FIXTURE: resolve('test/fixtures/claude-run-real-error.json') }));
     expect(subjects(p)).not.toContain(WIP);
@@ -98,8 +105,7 @@ describe('a build or fix run stopped at a limit keeps its work', { timeout: 600_
   });
 
   it.each([
-    ['a commit that touched a protected path, though a later one undid it', 'mkdir -p .claude && cp .claude/settings.json /tmp/kept-s && echo " " >> .claude/settings.json && git commit -qam a && cp /tmp/kept-s .claude/settings.json && git commit -qam b', 'protected files or in zforge'],
-    ["a commit of zforge's evidence folder", 'echo x > "zforge-evidence/$ID/notes.txt" && git add -f "zforge-evidence/$ID/notes.txt" && git commit -qm ev && rm "zforge-evidence/$ID/notes.txt"', 'protected files or in zforge'],
+    ['a commit that touched a protected path, though a later one undid it', 'mkdir -p .claude && chmod u+w .claude .claude/settings.json && cp .claude/settings.json ../kept-s && echo " " >> .claude/settings.json && git commit -qam a && cp ../kept-s .claude/settings.json && git commit -qam b && chmod u-w .claude .claude/settings.json', 'it changes protected files'],
     ['a submodule', `${COMMIT} && git update-index --add --cacheinfo "160000,$(git rev-parse HEAD),sub" && git commit -qm sub`, 'submodule'],
     ['an unfinished merge', `${COMMIT} && git rev-parse HEAD > .git/MERGE_HEAD`, 'merge or a rebase'],
     ['a conflict left in the index', `${COMMIT} && printf '100644 %s 1\\ttest.js\\n100644 %s 2\\ttest.js\\n' "$(git rev-parse HEAD:test.js)" "$(git rev-parse HEAD:test.js)" | git update-index --index-info`, 'merge or a rebase'],
@@ -113,6 +119,21 @@ describe('a build or fix run stopped at a limit keeps its work', { timeout: 600_
     expect(failed(p), j.out).toContain('The unfinished work was not saved to zforge/issue-1: ');
     expect(failed(p)).toContain(why);
     expect(files(p)).not.toContain('src/token.txt');
+  });
+
+  it("commits that touched zforge's own folders: the code is saved as one commit, none of those files is published", () => {
+    const ev = 'echo AGENT-EVIDENCE > "zforge-evidence/$ID/notes.txt" && echo AGENT-EVIDENCE >> "zforge-evidence/$ID/spec.md" && mkdir -p zforge-work && echo AGENT-EVIDENCE > zforge-work/w.txt && git add -f zforge-evidence zforge-work/w.txt && git commit -qm AGENT-EVIDENCE';
+    const { p, j } = stopped('kept-own-folders', stop(`${COMMIT} && ${ev} && ${LEFT}`, STEPS));
+    expect(subjects(p), j.out).toContain(WIP);
+    expect(p.remoteFile('src/feature.js')).toBe('module.exports = 1;');
+    expect(p.remoteFile('src/helper.js')).toBe('module.exports = 2;');
+    // The persist takes the work tree's evidence folder, as after every run; the saved commit holds none of it.
+    const saved = git(p, `log -1 --format=%H --grep='^${WIP}$' ${BR}`);
+    expect(git(p, `show --format=%B ${saved}`)).not.toContain('AGENT-EVIDENCE');
+    expect(git(p, `show --format= --name-only ${saved}`).split('\n').sort()).toEqual(['src/feature.js', 'src/helper.js', 'test.js']);
+    expect(git(p, `log --format=%s main..${BR}`)).not.toContain('AGENT-EVIDENCE');
+    expect(files(p).filter((f) => f.startsWith('zforge-work'))).toEqual([]);
+    expect(failed(p)).toContain('Its commits were saved as one, without what they changed in zforge-evidence/ and zforge-work/.');
   });
 
   it('a run that was not contained saves nothing', () => {
@@ -140,7 +161,7 @@ describe('a build or fix run stopped at a limit keeps its work', { timeout: 600_
     expect(j.rc, j.out).not.toBe(0);
     expect(subjects(p), j.out).toContain('zforge: unfinished work of a stopped ai-fix run');
     expect(p.remoteFile('src/feature.js')).toBe('module.exports = 4;');
-    expect(failed(p)).toContain('It is not verified or reviewed: comment /zforge to go on from it.');
+    expect(failed(p)).toContain('It is not verified or reviewed. Comment /zforge to go on from it.');
     expect(failed(p)).not.toContain('/zforge fix <what to do>');
     expect(git(p, `log -1 --format=%B --grep='^Zforge-Verified-Code: ' ${BR}`)).toContain('Zforge-Verified-Code: none');
     expect(prompt(p, 'ai-fix')).toContain(' Time limit: zforge stops this run after ');

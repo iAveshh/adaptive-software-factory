@@ -269,7 +269,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     expect(run({ message: 'Not Found' })).toBe(1);
     expect(run([e(A, C)], A, C, { ZFORGE_CREDENTIAL_ENV: 'COPILOT_GITHUB_TOKEN' })).toBe(1);
     // openai-compatible: the key may be a GitHub token in a form zforge does not know.
-    expect(run([e(A, C)], A, C, { ZFORGE_OWN_KEY: '1' })).toBe(1);
+    expect(run([e(A, C)], A, C, { ZFORGE_CREDENTIAL_OWN: '1' })).toBe(1);
   });
   it('(F1-vii) an unreadable remote after the run fails closed with a comment', () => {
     const s = scenario('lsfail', 'fake', FROM_CLONE('git switch -q -c evil; echo x > y.txt; git add y.txt; git commit -qm e; git push -q origin evil') + '; touch "$LOG.fail"; cat "$FIXTURE"',

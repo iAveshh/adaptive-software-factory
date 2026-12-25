@@ -395,7 +395,7 @@ function harnessFixedEnv(config: ZforgeConfig, cred: string | null): Record<stri
     // The NAME of the credential variable, so the failure reports can blank its value whatever it is called.
     ZFORGE_CREDENTIAL_ENV: cred ?? '',
     // An endpoint key of your own may be a GitHub token in a form zforge does not know (person_pushed).
-    ...(config.agents[0]?.auth === 'openai-compatible' ? { ZFORGE_OWN_KEY: '1' } : {}),
+    ...(config.agents[0]?.auth === 'openai-compatible' ? { ZFORGE_CREDENTIAL_OWN: '1' } : {}),
     // The client's CI (ci.enabled): the trusted shell reads the checks and counts fix rounds.
     ...(config.ci.enabled ? { ZFORGE_CI: '1' } : {}),
   };

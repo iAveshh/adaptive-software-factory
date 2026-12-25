@@ -1078,9 +1078,24 @@ not_saved() {
   FIX_LOST=1
   SAVED_NOTE=" The unfinished work was not saved to zforge/$ID: $1."
 }
+without_own_folders() {
+  local p tree
+  export GIT_INDEX_FILE="$1"
+  fgit read-tree "$2" || return 1
+  for p in zforge-evidence zforge-work; do
+    fgit ls-files -z -- "$p" | fgit update-index --force-remove -z --stdin || return 1
+    if fgit rev-parse -q --verify "$3:$p" > /dev/null; then fgit read-tree --prefix="$p/" "$3:$p" || return 1; fi
+  done
+  tree="$(fgit write-tree)" || return 1
+  # Nothing but those folders differs: print nothing.
+  [ "$tree" != "$(fgit rev-parse "$3^{tree}")" ] || return 0
+  printf 'zforge: unfinished work of a stopped %s run\\n' "$4" | GIT_AUTHOR_NAME=${BOT_NAME} GIT_AUTHOR_EMAIL=${BOT_EMAIL} \\
+    GIT_COMMITTER_NAME=${BOT_NAME} GIT_COMMITTER_EMAIL=${BOT_EMAIL} fgit commit-tree "$tree" -p "$3"
+}
 keep_unfinished() {
   local head tip new d f v n=0 bytes=0 capped=""
   SAVED_NOTE=""
+  LEFT_OUT=""
   head="$(tgit rev-parse -q --verify 'HEAD^{commit}' 2> /dev/null)" || { not_saved "its commits could not be read"; return 0; }
   fresh_repo
   d="$(mktemp -d "$RUNNER_TEMP/wip.XXXXXX")" || { not_saved "no temporary folder"; return 0; }
@@ -1103,13 +1118,18 @@ keep_unfinished() {
   # A repository inside this one is listed with a / at its end, which update-index passes over.
   while IFS= read -r -d '' f; do
     # The agent never added these itself: a file that usually holds a credential is not published for it.
-    case "\${f##*/}" in .env | .env.* | *.pem | *.key | *.p12 | *.pfx | id_rsa* | id_ed25519* | .npmrc | .netrc)
-      if ! grep -zqxF -e "$f" "$d/known"; then echo "::notice::an untracked file that can hold a credential was not saved" >&2; continue; fi ;;
+    case "\${f##*/}" in .env.example | .env.sample | .env.template) ;; .env | .env.* | *.pem | *.key | *.p12 | *.pfx | id_rsa* | id_ed25519* | .npmrc | .netrc)
+      if ! grep -zqxF -e "$f" "$d/known"; then
+        echo "::notice::an untracked file that can hold a credential was not saved" >&2
+        LEFT_OUT="$LEFT_OUT\${LEFT_OUT:+, }\${f//[^A-Za-z0-9._\\/-]/?}"
+        continue
+      fi ;;
     esac
     printf '%s\\0' "$f"
     n=$((n + 1))
     if [ -f "$f" ] && [ ! -L "$f" ]; then bytes=$((bytes + $(stat -c %s -- "$f"))); fi
   done < <(LC_ALL=C sort -zu "$d/found") > "$d/list"
+  [ -z "$LEFT_OUT" ] || LEFT_OUT=" Left out, as such a file can hold a credential: \${LEFT_OUT:0:500}."
   if [ "$n" -gt 300 ] || [ "$bytes" -gt 20971520 ]; then capped=1; fi
   new="$head"
   if [ -z "$capped" ] && [ "$n" -gt 0 ]; then
@@ -1133,11 +1153,12 @@ keep_unfinished() {
     return 0
   fi
   # Every commit that would be pushed, not only the last tree.
-  if ! fgit log -m --format= --name-only "$tip..$new" -- "\${PROTECTED[@]}" zforge-work zforge-evidence > "$d/touched" \\
+  if ! fgit log -m --format= --name-only "$tip..$new" -- "\${PROTECTED[@]}" > "$d/touched" \\
+    || ! fgit log -m --format= --name-only "$tip..$new" -- zforge-work zforge-evidence > "$d/own" \\
     || ! fgit log -m --format= --raw "$tip..$new" > "$d/raw" || ! fgit log -m -p --text --no-ext-diff --no-textconv --format=%B "$tip..$new" > "$d/patch"; then
     not_saved "its commits could not be checked"
   elif [ -s "$d/touched" ]; then
-    not_saved "it changes protected files or in zforge's own folders"
+    not_saved "it changes protected files"
   elif grep -qE '^:[0-7]{6} 160000 ' "$d/raw"; then
     not_saved "it adds a submodule"
   elif grep -qE '^\\+(<<<<<<<|>>>>>>>)( |$)' "$d/patch"; then
@@ -1147,6 +1168,15 @@ keep_unfinished() {
       [ -n "$v" ] && [ -n "\${!v:-}" ] || continue
       if grep -qF -e "\${!v}" "$d/patch"; then not_saved "it holds a secret of the job"; return 0; fi
     done
+    # A commit of the run touched zforge's own folders: what the run says there is never published. One commit on the
+    # tip holds the rest, with those folders as the tip has them.
+    if [ -s "$d/own" ]; then
+      if ! new="$(without_own_folders "$d/index" "$new" "$tip" "$1")"; then
+        not_saved "the commit could not be made without zforge's own folders"
+        return 0
+      fi
+      [ -n "$new" ] || return 0
+    fi
     if ! fgit push -q --force-with-lease="refs/heads/zforge/$ID:$tip" "$ORIGIN_URL" "$new:refs/heads/zforge/$ID"; then
       not_saved "the push was refused"
       return 0
@@ -1154,6 +1184,7 @@ keep_unfinished() {
     v="commit \${new:0:10}"
     if [ "$1" = build ]; then SAVED_NOTE=" The unfinished work is on zforge/$ID ($v). It is not counted as built: the next build run goes on from it."
     else SAVED_NOTE=" The unfinished fix is on zforge/$ID ($v). It is not verified or reviewed."; fi
+    [ ! -s "$d/own" ] || SAVED_NOTE="$SAVED_NOTE Its commits were saved as one, without what they changed in zforge-evidence/ and zforge-work/."
     [ -z "$capped" ] || SAVED_NOTE="$SAVED_NOTE Only its commits: the uncommitted files are more than 300 files or 20 MiB."
   fi
 }
@@ -2448,11 +2479,11 @@ in_history() {
 # for a new branch); sets PUSHED_BY. GitHub's activity log says who pushed. Anything unclear is 1 (the ref is reported).
 # Only pushes and new branches count: a person's merge can carry the agent's commits.
 # The agent can push only with the job's token, as github-actions[bot]. A sign-in that hands it a person's GitHub token
-# (copilot-licence, or any secret that is one) gets no relief, and neither does openai-compatible (ZFORGE_OWN_KEY).
+# (copilot-licence, or any secret that is one) gets no relief, and neither does openai-compatible (ZFORGE_CREDENTIAL_OWN).
 person_pushed() {
   local json v=""
   PUSHED_BY=""
-  [ -n "\${RUN_SINCE:-}" ] && [ "\${ZFORGE_CREDENTIAL_ENV:-}" != COPILOT_GITHUB_TOKEN ] && [ -z "\${ZFORGE_OWN_KEY:-}" ] || return 1
+  [ -n "\${RUN_SINCE:-}" ] && [ "\${ZFORGE_CREDENTIAL_ENV:-}" != COPILOT_GITHUB_TOKEN ] && [ -z "\${ZFORGE_CREDENTIAL_OWN:-}" ] || return 1
   [ -z "\${ZFORGE_CREDENTIAL_ENV:-}" ] || v="\${!ZFORGE_CREDENTIAL_ENV:-}"
   case "$v" in ghp_* | gho_* | ghu_* | ghs_* | github_pat_*) return 1 ;; esac
   json="$(gh api -X GET "repos/$GITHUB_REPOSITORY/activity" -f "ref=$1" -F per_page=100 < /dev/null 2> /dev/null)" || return 1
@@ -2968,6 +2999,7 @@ ${rv === null || rv.secondLook !== true ? '' : '  if [ -n "$SL_RESULT" ] && [ -n
     elif { [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; } && [ "$ran" -ge "$HARNESS_TIMEOUT" ]; then stopped=time; fi
   fi
   if [ -n "$stopped" ] && { [ "$stage" = build ] || [ "$stage" = ai-fix ]; }; then keep_unfinished "$stage"
+    SAVED_NOTE="$SAVED_NOTE$LEFT_OUT"
   elif [ "$stage" = ai-fix ]; then keep_unpushed "$bad"; fi
 ${rv === null ? '' : `  # The reviewer's findings (or the builder's replies) become trusted records before the persist below.
   if [ "$stage" = ai-review ] && [ "$bad" -eq 0 ] && [ -z "$REVIEW_TAMPER" ]; then review_evidence || bad=1; fi

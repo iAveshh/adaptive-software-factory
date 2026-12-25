@@ -218,7 +218,7 @@ describe('sign-in (agents[0] through adapter.ciAuth)', () => {
     },
     {
       name: 'copilot / openai-compatible', agent: { harness: 'copilot', auth: 'openai-compatible', model: 'gpt-x', baseUrl: 'https://llm.example.com/v1', secret: 'LLM_API_KEY' },
-      env: { COPILOT_PROVIDER_BASE_URL: 'https://llm.example.com/v1', COPILOT_PROVIDER_API_KEY: S('LLM_API_KEY'), COPILOT_MODEL: 'gpt-x', COPILOT_AUTO_UPDATE: 'false', ZFORGE_OWN_KEY: '1' },
+      env: { COPILOT_PROVIDER_BASE_URL: 'https://llm.example.com/v1', COPILOT_PROVIDER_API_KEY: S('LLM_API_KEY'), COPILOT_MODEL: 'gpt-x', COPILOT_AUTO_UPDATE: 'false', ZFORGE_CREDENTIAL_OWN: '1' },
       secret: 'LLM_API_KEY', perms: {},
     },
   ];
@@ -1524,9 +1524,9 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (merge line, fifth review: remote_check compares the protected files with git diff): with the prelude's
     // sha256 masked, the six renders without the line are byte for byte d4cef26's.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '521fa50074349f4f988bdee671e836c3dd53383d35031440ab7121222f0703d4'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '35f592dc44b1cecc1e3a8edd28e76e15c8ee41097d635f0a54669da7cebc62a2'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'ae529416e71ffefa104e3df85cd91353c5c97659339b11c1f5a4cd5923bcfa5b'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '375b8595fce4388bc558d19b13dd3d3859e31bf4abecae45d375e4ad65873c82'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '825fbaffb52c56630ffc0ffdf3ec475d07282e95a6f11d4b421bee5240e4b289'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'db81061e58439c2a55664530a36fad43e51b9c1b0519d0091460567ab7a3d473'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1662,9 +1662,9 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (merge line, fifth review: remote_check compares the protected files with git diff): with the prelude's
     // sha256 masked, the six renders without the line are byte for byte d4cef26's.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'a99e4a07ffdc6c8286c8b5190d9948e74edff0daf2416e62476d82464a2b29cf'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '4134695b64d37da0ae81b07572de19698d39da53fcde6886507319ed0d1978fb'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '264151f9beeba0c53103b86d755786133b11267c85559d5f603a411c564f2ced'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '7b6143251b921a108a0f1d997328204c70fd490d1ba0a850f1ef9a3c804f1563'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'e7c218ad7620980580d712f3b7218905c79eba8bc43c3948f1fe92142fc70d6f'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'f662c5376482aaded9b6220a73b74440867fadd976a2b2b1d8e0b83b22a08bc0'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2179,10 +2179,10 @@ describe('off render pin (Batch B, network limits)', () => {
   // Re-pinned 2026-12-25 (a person's /zforge fix needs an answer for every point, W37): answers_take, give_back (limit_free uses it),
   // fix_input, fix_done, the longer fix note, the run's stop, and the refused Zforge-Fix-Unanswered line (render diff checked).
   const PINNED: Record<string, string> = {
-    'anthropic-key': '2eaad2ea99a4dd7059e3b2c8063075bec0bcd6ee5830cccd70560ecbdbfaa745',
-    'claude-licence': 'd62b78edd356ac96f54a034348578e5012a6e40223298552832c3b0eaf2094de',
-    'openrouter-key': 'f323d22d9f303192eb4c65538bfeee089b2bc43c6be1ee14ed1028c7eed0ebd7',
-    'copilot-licence': '4febfd43e68f5c630d0171a46de46daf44642541ab6ce4abf937b467dbab2acf',
+    'anthropic-key': '090314252ada12f09971a3ab941fe14d4c85c49af079579704f0aff9c4b7712a',
+    'claude-licence': 'bb71d4b06aa269740a2dab33deb5767ba3191f02f8358043452df08b6dde4a06',
+    'openrouter-key': '44572992c517297ce5617190093c938b9c67d55f1b2be43f376e81e1ae309127',
+    'copilot-licence': '059391f24a78767d2b5784329aec47fed67b1a7daefc279f5ca1ba1600353368',
   };
   // Re-pinned 2026-12-24 (the builder's runs get 120 steps), here and above: only `--max-turns 60` became 120 on the builder's
   // command line in the claude-code renders (render diff against the commit before checked). copilot-licence did not move.
@@ -3206,7 +3206,7 @@ esac
     const text = renderWorkflow(zforgeConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } }), adapter);
     // Re-pinned 2026-12-25 (a person's /zforge fix needs an answer for every point, W37): answers_take, give_back (limit_free uses it),
     // fix_input, fix_done, the longer fix note, the run's stop, and the refused Zforge-Fix-Unanswered line (render diff checked).
-    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('4a906eb49075fd7e9a37098c4cce56480cfc2356cb7e19a94a129f3c3ce41401');
+    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('158269f2b8b9eb7a2a6fe71726bb5cb6235bb3ca4ed0f34c8f2f4237afb6b116');
   });
 
   it('on: every script parses, and the widest render stays under 460,000 bytes', () => {
