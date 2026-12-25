@@ -210,10 +210,10 @@ describe('GhCliClient relation reads (gh api graphql)', () => {
   });
 });
 
-describe('the pull request facts block (items 5 and 8)', () => {
+describe('the pull request description (items 5 and 8)', () => {
   const config = zforgeConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } });
   const pr = '# Show sizes\n\n## Why\nW\n\n## What changed\nC #5 @x\n\n## How verified\nV\n\n## Risk and rollback\nR\n';
-  it('relation lines stay links after Closes; the base line; the 400-line warning says split into sub-issues', () => {
+  it('relation lines stay links after Closes; the base row; the 400-line warning says split into sub-issues', () => {
     const relations: Relations = {
       self: 52, read: true, parent: iss(50, 'Fixes #3 for @eve'), parts: [{ ...iss(51, 'a'), pr: pr57 }, { ...iss(52, 'b'), pr: null }], blockers: [{ ...iss(51, 'a'), pr: pr57 }], openOwnParts: 0,
     };
@@ -225,7 +225,7 @@ describe('the pull request facts block (items 5 and 8)', () => {
     expect(block).toContain('Siblings: #51 merged (#57) · #52 this change');
     expect(block).not.toMatch(/#3\b|@eve|Fixes /);
     expect(block).toContain('Split the feature into sub-issues of one parent issue (one pull request each).');
-    expect(block).toContain('Base: 3 commits behind main; merges cleanly');
+    expect(block).toContain('| **Branch** | 3 commits behind main; merges cleanly |');
   });
 });
 const pr57: HeadPr = { number: 57, state: 'closed', merged: true, headRepo: 'o/r' };

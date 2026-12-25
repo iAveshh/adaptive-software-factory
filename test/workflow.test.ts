@@ -1228,7 +1228,7 @@ describe('the pull request title and body', () => {
       expect(edit[0]!.length).toBeLessThan(200);
       // A failed update is a warning, never a stage failure; the line comes after the loop, before the exit.
       expect(edit[0]).toContain('::warning::');
-      expect(run.indexOf(edit[0]!)).toBeGreaterThan(run.lastIndexOf('done\n'));
+      expect(run.indexOf('pr_edit "$PR_STAGE"')).toBeGreaterThan(run.lastIndexOf('done\n'));
       // open_pr uses the same builder.
       const open = run.slice(run.indexOf('open_pr() {'), run.indexOf('\n}\n', run.indexOf('open_pr() {')));
       expect(open).toContain('pr_text');
@@ -1520,10 +1520,12 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (merge line, fourth review: remote_check's RESOLVING exception in the shared prelude, evidence_times' NEEDS_VERIFY): with the prelude's sha256 masked, the six renders without the line are byte for byte cfa22c9's (checked by diff).
     // Re-pinned 2026-12-24 (merge line, fifth review: remote_check compares the protected files with git diff): with the prelude's
     // sha256 masked, the six renders without the line are byte for byte d4cef26's.
+    // Re-pinned 2026-12-25 (the pull request description follows the run): pr_text takes the stage and the code signature, pr_edit,
+    // the refresh before the first agent run, at the end and after a deploy, and pr_text in the deploy job; render diff checked.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '62ee38c933380d65bd70cf52edff3df57e7d81e6feacb2516d85b43018561343'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'e93e2f3123927976e1371f3fdf82e397279d2b73f9a3eacdc27c8827b39c0223'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'a7b7b2b5c08e9238b46e6b8d70baa5d380cfa3cdfdcb61b1595486d6ac01532f'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '8ba1ba7f15b1927f8892c8a27a38377b6bd49a43134b8e7c7db2df2765f43a51'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '32e7dee935c440efb269b64029ea951b597f7440614720952f4c57d315327332'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '732a2cac0f5276c172bb7b402950b58fc00254ef4d56f58418983ba6fe5fc62c'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1645,6 +1647,8 @@ describe('AI review in the workflow', () => {
     // byte for byte those of the commit before.
     // Re-pinned 2026-12-24 (ci_rounds leaves out the evidence of a later /zforge fix): with the prelude's sha256 masked, all six
     // renders are byte for byte those of the commit before.
+    // Re-pinned 2026-12-25 (the pull request description follows the run): pr_text takes the stage and the code signature, pr_edit,
+    // the refresh before the first agent run, at the end and after a deploy, and pr_text in the deploy job; render diff checked.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' }, mergeLine: { enabled: false } };
     // Re-pinned 2026-12-24 (T9): the job deploy-check, and the deploy job's needs and if, are new (render diff checked).
     // Re-pinned 2026-12-24 (review fixes of T8 and T9): deploy-check passes the default branch (and, in the AI renders,
@@ -1656,9 +1660,9 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (merge line, fifth review: remote_check compares the protected files with git diff): with the prelude's
     // sha256 masked, the six renders without the line are byte for byte d4cef26's.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '20de09e3e5735031677fa49efc3c66ff1cbd9a8a4f0c23a6a9cde8ddfafbba86'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'b7af2e8479de636d3800eef1a1afd1c6a551b489ca063435efbe5048017c916b'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '4ed3f86c5bf96f5e0f64377ca428f0778ba23f32ef219037d822adce6ab1d180'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'eb9dfed100c76262c4bdb6b90afc432b17ea455c7ac02a745942784f810d5414'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'df5e58d81a4f1d637b439965c49f3bd7c8f5ad90c168847a2de05de427312042'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'ca0d5f016e71048ce357cbacde2ce9994ff8196b99cc4a944ac806eee1dadbf7'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2157,6 +2161,8 @@ describe('off render pin (Batch B, network limits)', () => {
   // against their merge base (checked for every config, and for the prelude): stack environments plus the CI model read at run time.
   // Re-pinned 2026-12-24 (usage limit review): all of these moved only by ci_rounds (a later claim's evidence is not an
   // earlier claim's) and by which verification reasons stay comments, checked by diffing the old and new renders.
+  // Re-pinned 2026-12-25 (the pull request description follows the run): pr_text takes the stage and the code signature, pr_edit,
+  // the refresh before the first agent run, at the end and after a deploy, and pr_text in the deploy job; render diff checked.
   const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' }, mergeLine: { enabled: false } };
   const kinds: [string, Record<string, unknown>, 'claude-code' | 'copilot'][] = [
     ['anthropic-key', { ...base, harness: 'claude-code' }, 'claude-code'],
@@ -2171,10 +2177,10 @@ describe('off render pin (Batch B, network limits)', () => {
   // `review waiting` takes --local); render diff checked.
   // Re-pinned 2026-12-24 (failure comment, third round): three lines of the failure comment in each copy; render diff checked.
   const PINNED: Record<string, string> = {
-    'anthropic-key': '56116d56e6b79baa26838e41fae37a87afbe30b5dc4b74def0bc5dec668c7024',
-    'claude-licence': '2ab1afcbde2e50249f9f0d4eebd5b10237ef0b3773ffec394e4d20a4c3017484',
-    'openrouter-key': '354ba4bf69421847db6f9db3dd2075d5e69410e775505fad978263d3fc23e5fe',
-    'copilot-licence': '0d23e3d0cb3555bafb9278fe6ccd1bd2dc173869b3d2ff7c6cdc574f3702dd1f',
+    'anthropic-key': '4c8531cfba4cc71ecf048f65d7e2c9cb22a7b38a90e27a280736484fe51bbe8c',
+    'claude-licence': '94874256618faffab835fb6c89e6a69c642c9bfcb17298b67a994fb3b5cd6d32',
+    'openrouter-key': 'bd170fcbe4a5a3f7ffdd4d5b66efd845275ace70330c5e0af246424c72a6f24d',
+    'copilot-licence': '7690d42555fa7e8f5d74501e3edff8dda445ea25eb6b96d74fad8da5c54c86cc',
   };
   // Re-pinned 2026-12-24 (the builder's runs get 120 steps), here and above: only `--max-turns 60` became 120 on the builder's
   // command line in the claude-code renders (render diff against the commit before checked). copilot-licence did not move.
@@ -2855,7 +2861,7 @@ describe('network limits in the workflow (Phase 3, Tasks 11 and 12)', () => {
     for (const net of [undefined, { mode: 'off' }]) {
       const off = body(w(net, {}, true));
       expect(off).not.toContain('network');
-      expect(off).toMatch(/--base "\$BASE_SHA"$/);
+      expect(off).toMatch(/--base "\$BASE_SHA" "\$\{a\[@\]\}"$/);
     }
   });
   it('size: the largest render with the limit on is at most 4,000 bytes larger than the same config with the mode off', () => {
@@ -3149,8 +3155,10 @@ describe('the merge line in the workflow', () => {
   it('on: the default render is pinned', () => {
     // Re-pinned 2026-12-24 (merge line, fourth review: line_verified, NEEDS_VERIFY, resolve_unchecked; render diff checked).
     // Re-pinned 2026-12-24 (merge line, fifth review: line_verified only from this job's own tests, always written; render diff checked).
+    // Re-pinned 2026-12-25 (the pull request description follows the run): pr_text takes the stage and the code signature, pr_edit,
+    // the refresh before the first agent run, at the end and after a deploy, and pr_text in the deploy job; render diff checked.
     const text = renderWorkflow(zforgeConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } }), adapter);
-    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('ced211e121db4327c024425db3d555463e482ff3f6582faf45c568b47800dce5');
+    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('51a4febf7a6b656b6901c7711727057d3b1921308e2207473f6dcd1b085804f1');
   });
 
   it('on: every script parses, and the widest render stays under 460,000 bytes', () => {

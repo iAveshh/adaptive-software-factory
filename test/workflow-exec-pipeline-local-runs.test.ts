@@ -45,8 +45,8 @@ describe('local runs', { timeout: 600_000 }, () => {
     expect(v.stage, v.out).toBe('deploy');
     // The run updated the pull request from the pushed pr.md and the measured size (evidence excluded).
     expect(p.gh()['prTitle']).toBe('Add a thing (issue-1)');
-    expect(p.gh()['prBody']).toContain('Size: +1 −0 in 1 files');
-    expect(p.gh()['prBody']).toContain('Tests: npm test → exit 0');
+    expect(p.gh()['prBody']).toContain('| **Size** | 1 line added, 0 removed, in 1 file |');
+    expect(p.gh()['prBody']).toContain('| **Test command** | `npm test`, exit code 0 |');
     // CI recorded the verified code (its own trailer), exactly as after a CI verify.
     const msg = sh(p.dir, `git --git-dir="${p.origin}" log -1 --format='%an%n%B' refs/heads/zforge/issue-1`);
     expect(msg).toContain('zforge-bot');
