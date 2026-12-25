@@ -88,11 +88,27 @@ describe('a person\'s /zforge fix', { timeout: 900_000 }, () => {
     let c = marked(p, 'fix-unanswered');
     expect(c[0]).toContain('h1, The /zforge fix comment of alice: fixed. The agent says: locks in one order');
     expect(c[0]).toContain('- h2, Changes requested by rev1: no answer');
-    const none = run(p, '/zforge', { AGENT_ANSWERS: answers({ h1: ['fixed', 'done'], h2: ['not-fixed', 'no'] }) });
-    expect(none.rc, none.out).not.toBe(0);
-    c = marked(p, 'fix-unanswered');
-    expect(c[1]).toContain('- h1, The /zforge fix comment of alice: the agent said fixed, but the run changed no code');
-    expect(c[1]).toContain('h2, Changes requested by rev1: not fixed. The agent says: no');
+    // The second try asks only for the open point; the answer of the first is kept and listed at the end.
+    const rest = run(p, '/zforge', { AGENT_ANSWERS: answers({ h2: ['not-fixed', 'no'] }) });
+    expect(rest.rc, rest.out).toBe(0);
+    expect(readFileSync(`${p.log}.prompt-1`, 'utf8')).toContain('The finding ids of this run: h2.');
+    const given = JSON.parse(readFileSync(`${p.log}.human-1`, 'utf8')) as { findings: { id: string }[] };
+    expect(given.findings.map((f) => f.id)).toEqual(['h2']);
+    c = marked(p, 'fix-answers');
+    expect(c).toHaveLength(1);
+    expect(c[0]).toContain('h1, The /zforge fix comment of alice: fixed. The agent says: locks in one order (answered in an earlier try)');
+    expect(c[0]).toContain('h2, Changes requested by rev1: not fixed. The agent says: no');
+    expect(lines(p, GIVEN)).toBe(1);
+  });
+
+  it('with four listed points and one answer is not handled (W37)', () => {
+    const p = ready('fix-list');
+    const r = run(p, '/zforge fix on this page:\n1. the count\n2. the filter\n3. the paging\n4. the access', { AGENT_FIX_CODE: '1', AGENT_ANSWERS: answers({ h1: ['fixed', 'counted'], h5: ['not-fixed', 'no'] }) });
+    expect(r.rc, r.out).not.toBe(0);
+    const c = marked(p, 'fix-unanswered')[0]!;
+    expect(c).toContain('left 3 of 5 points without an answer');
+    for (const n of [2, 3, 4]) expect(c).toContain(`- h${n}, Point ${n} of the /zforge fix comment of alice: `);
+    expect(lines(p, /^Zforge-Fix-Answer: /)).toBe(2);
   });
 
   it('an answers file that is a link is not read', () => {
@@ -111,11 +127,11 @@ describe('a person\'s /zforge fix', { timeout: 900_000 }, () => {
     expect(existsSync(`${p.log}.aifix-1`)).toBe(false);
   });
 
-  it('a commit of the agent with the trailer that gives a command back is refused', () => {
-    const p = ready('fix-forge');
-    const r = run(p, '/zforge fix x', { AGENT_FORGE_UNANSWERED_AT: 'ai-fix' });
+  it.each(['Unanswered: command 5', 'Answer: 5 0123456789abcdef0123456789abcdef e30='])('a commit of the agent with a Zforge-Fix-%s line is refused', (line) => {
+    const p = ready(`fix-forge-${line[0]}`);
+    const r = run(p, '/zforge fix x', { AGENT_FORGE_FIX_AT: 'ai-fix', AGENT_FORGE_FIX_LINE: `Zforge-Fix-${line}` });
     expect(r.rc).not.toBe(0);
-    expect(r.out).toContain('Zforge-Fix-Unanswered');
-    expect(lines(p, GIVEN)).toBe(0);
+    expect(r.out).toContain('a commit pushed during the run carries');
+    expect(lines(p, /^Zforge-Fix-/)).toBe(0);
   });
 });

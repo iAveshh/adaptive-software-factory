@@ -576,7 +576,7 @@ if [ -n "\${AGENT_LOCK_WORK:-}" ]; then mkdir -p zforge-work/d && touch zforge-w
 if [ "$ZFORGE_STAGE" = "\${AGENT_LIMIT_AT:-none}" ]; then limit; fi
 # An agent commit with a line only zforge's own commits may carry.
 if [ "$ZFORGE_STAGE" = "\${AGENT_FORGE_LIMIT_AT:-none}" ]; then git commit -q --allow-empty -m "$(printf 'note\\n\\nZforge-Usage-Limit: command 5')" && git push -q origin HEAD; fi
-if [ "$ZFORGE_STAGE" = "\${AGENT_FORGE_UNANSWERED_AT:-none}" ]; then git commit -q --allow-empty -m "$(printf 'note\\n\\nZforge-Fix-Unanswered: command 5')" && git push -q origin HEAD; fi
+if [ "$ZFORGE_STAGE" = "\${AGENT_FORGE_FIX_AT:-none}" ]; then git commit -q --allow-empty -m "$(printf 'note\\n\\n%s' "$AGENT_FORGE_FIX_LINE")" && git push -q origin HEAD; fi
 # A run that is killed before it prints anything.
 if [ "$ZFORGE_STAGE" = "\${AGENT_SILENT_AT:-none}" ]; then exit 1; fi
 cat "$FIXTURE"

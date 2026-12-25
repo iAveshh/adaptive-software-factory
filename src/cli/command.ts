@@ -14,7 +14,7 @@
  */
 import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ANSWERS_MAX, classifyComment, commandDone, judgeFix, pendingCommand, type FixJudged } from '../github/command.js';
+import { ANSWERS_MAX, answerLines, classifyComment, commandDone, judgeFix, pendingCommand, type FixJudged } from '../github/command.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { idsNote } from '../local/prompt.js';
 import { GhCliClient } from '../github/client.js';
@@ -127,7 +127,8 @@ export async function commandDoneCmd(argv: string[]): Promise<number> {
     const given = required(v, 'given-back');
     if (!/^[0-9]{1,4}$/.test(given)) throw new UsageError('--given-back must be a number');
     judged = judgeFix({ findings: readFileSync(required(v, 'findings'), 'utf8'), answers: copied(required(v, 'answers')), changed: changed === 'yes', givenBack: Number(given), secrets: secretValuesFrom() });
-    process.stdout.write(`${judged.verdict}\n`);
+    // After the verdict: what the workflow's commit that gives the command back records.
+    process.stdout.write(`${[judged.verdict, ...(judged.verdict === 'retry' ? answerLines(commentId(required(v, 'comment')), judged) : [])].join('\n')}\n`);
   }
   const n = await commandDone(gh, { pr: parsePr(required(v, 'pr')), kind, id: commentId(required(v, 'comment')), commit, changed: changed === 'yes', lost: changed === 'lost', threads, failed: changed === 'failed', ...(judged === undefined ? {} : { judged }) });
   process.stdout.write(`${kind}: ${n} posted\n`);
