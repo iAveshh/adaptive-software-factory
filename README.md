@@ -43,7 +43,7 @@ If your computer does not allow a global install, clone this repository and run 
 
 - Approve with a label on the **pull request**: `zforge:spec-approved`, then `zforge:plan-approved`.
 - Comment `/zforge revise` to have a spec or plan redrafted, or `/zforge fix` to have review comments fixed.
-- Read the diff, then merge. zforge never merges.
+- Read the diff, then merge. Or comment `/zforge merge`, and zforge merges it in its turn, tested with what landed before it.
 
 ```bash
 zforge                 # ask in plain words (needs Claude Code 2.1.248 or later)
@@ -64,7 +64,7 @@ zenith-forge is early. Earlier versions ran whole tickets on real GitHub; versio
 
 ## Limits and safety
 
-- A person merges, always. GitHub only. A deploy happens before the merge, so point it at staging or a sandbox, never production.
+- A person merges, or asks zforge to with `/zforge merge`. GitHub only. A deploy happens before the merge, so point it at staging or a sandbox, never production.
 - The trusted test run is a QUALITY CONTROL, not a security gate.
 - `deploy.secrets` do reach agent-authored code during the deploy step: use narrow, low-limit credentials.
 - Read the [security model and limits](docs/security.md) before you use it on work that matters.

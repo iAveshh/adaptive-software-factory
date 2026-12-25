@@ -444,6 +444,14 @@ D7 (a mistyped OpenCode rule is ignored silently): no longer applies: OpenCode s
 
 Not adopted: shared sessions from Slack or the web (needs a hosted service, which the 2026-12-09 design rules out). Already there: one agent per task, named people at the gates, automated checks.
 
+## Next: the merge line (owner, 2026-12-24)
+
+Team trial points T2 and T3. The owner chose that zforge merges after a person comments `/zforge merge`. Design: `docs/superpowers/specs/2026-12-24-merge-line-design.md`; plan: `docs/superpowers/plans/2026-12-24-merge-line.md`.
+
+- [x] Built: the line, the turns, conflicts solved by the builder, docs. Tested against stand-ins only.
+- [ ] Merge into `main` (needs the owner's yes) and release.
+- [ ] Run `acceptance/merge-line.md` on real GitHub, with the four points to confirm there.
+
 ## Global Constraints
 
 - Test repositories are private and throwaway unless a task says otherwise. Test runs use `claude-haiku-5-5` (or the Haiku id of the provider); say the expected spend before starting a run.

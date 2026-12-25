@@ -60,7 +60,7 @@ async function guarded(body: (folder: EvidenceFolder, input: Record<string, unkn
 const STAGE_BEFORE = { 'draft-spec': 'plan', 'draft-plan': 'build', verify: 'done', deploy: 'deploy' } as const;
 
 /** Stages that need no checkpoints at stop. */
-const NO_CHECKPOINT_STAGES = new Set(['build', 'ai-review', 'ai-fix']);
+const NO_CHECKPOINT_STAGES = new Set(['build', 'ai-review', 'ai-fix', 'resolve']);
 
 function readCounter(path: string): number {
   try {
@@ -75,7 +75,7 @@ export async function hookStop(_argv: string[]): Promise<number> {
   return guarded(async (folder, input) => {
     const stage = process.env['ZFORGE_STAGE'];
     if (stage === undefined || !(NO_CHECKPOINT_STAGES.has(stage) || Object.hasOwn(STAGE_BEFORE, stage))) {
-      throw new Error(`ZFORGE_STAGE must be draft-spec, draft-plan, build, verify, deploy, ai-review or ai-fix (got ${stage ?? 'unset'})`);
+      throw new Error(`ZFORGE_STAGE must be draft-spec, draft-plan, build, verify, deploy, ai-review, ai-fix or resolve (got ${stage ?? 'unset'})`);
     }
     if (input['stop_hook_active'] === true) return [];
     if (NO_CHECKPOINT_STAGES.has(stage)) return [];

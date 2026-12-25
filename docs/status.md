@@ -69,6 +69,7 @@ The known-bug set has planted bugs in a toy app, so it is easier than real work.
 | Features in several pull requests and the `/zforge` commands | partly seen (`acceptance/workflow-gaps.md`) |
 | A whole change in a project whose agent files are links; a project whose own title check judges zforge's title | not run |
 | Windows: timeouts and Ctrl-C of a local run | unit tests with fakes only |
+| The merge line (`/zforge merge`, conflicts solved by the builder) | built, tested against stand-ins only, not yet run on real GitHub (`acceptance/merge-line.md`) |
 | Real cloud accounts (sandbox, deploy, promotion) | put off; not built |
 
 ## Known gaps and open defects

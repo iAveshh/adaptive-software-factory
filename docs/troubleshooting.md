@@ -64,6 +64,18 @@ You see `the agent modified protected files or git state`. The agent changed `.z
 
 If the comment says `the automatic rewind FAILED`, treat the branch as untrusted and check it by hand. Earlier approvals no longer count, so approve again. If it says other refs changed protected paths, a person or the agent pushed them. zforge did not touch them; check them yourself.
 
+## `/zforge merge` did not merge
+
+| zforge says | Fix |
+|---|---|
+| `not finished yet` | wait until zforge says the change is ready, then comment `/zforge merge` again |
+| `was taken out of the merge line` | somebody pushed, or a `/zforge fix` or `revise` came after your comment; look at the code, then comment again |
+| `The builder did not solve them` | merge the default branch in yourself, solve the conflicts and push; then `/zforge` |
+| files that did not conflict were changed | look at the listed files, then comment `/zforge merge` again |
+| GitHub refused the merge | do what GitHub's reason says (often an approval or a required check), then comment again |
+
+Nothing happens at all? Check that `mergeLine.enabled` is not `false` and that the workflow was updated (`zforge update`).
+
 ## Your CI shows no checks
 
 GitHub does not start workflows for zforge's own pushes. Close and reopen the pull request. See [your CI](guides/your-ci.md).

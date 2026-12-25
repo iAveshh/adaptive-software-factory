@@ -22,8 +22,9 @@ import { thirdPartyCheck } from './third-party.js';
 import { gateCmd, ticketBuild, ticketChanged, ticketGuard, ticketJiraId, ticketSnapshot, ticketStarter } from './ticket.js';
 import { SUBCOMMANDS } from './subcommands.js';
 import { commandClassify, commandDoneCmd, commandPending } from './command.js';
-import { updateDone, updatePlan } from './update.js';
+import { updateDone, updateMergedNote, updatePlan, updateResolveCheck, updateResolveLeft } from './update.js';
 import { jiraCheck, jiraReport } from './jira.js';
+import { lineStepCmd, lineWantedCmd } from './line.js';
 import { ciResultsCmd, ciWaitCmd } from './ci.js';
 import { netLine, netOwn, netProxy, netReport, netSelfcheck } from './net.js';
 import { settingsCmd } from './settings.js';
@@ -87,6 +88,11 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'command done': commandDoneCmd,
   'update plan': updatePlan,
   'update done': updateDone,
+  'update resolve-check': updateResolveCheck,
+  'update resolve-left': updateResolveLeft,
+  'update merged-note': updateMergedNote,
+  'line step': (argv: string[]) => lineStepCmd(argv),
+  'line wanted': (argv: string[]) => lineWantedCmd(argv),
   'jira report': (argv: string[]) => jiraReport(argv),
   'jira check': (argv: string[]) => jiraCheck(argv),
   'ci wait': (argv: string[]) => ciWaitCmd(argv),

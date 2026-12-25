@@ -4,6 +4,9 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 ## Unreleased
 
+- **The merge line.** Comment `/zforge merge` on a finished change and zforge lands such changes one after another, each tested together with what landed before it. The builder solves text conflicts. `/zforge merge off` takes a change out. A turn that stops at the Claude usage limit keeps its place, and the line waits. It is on by default (`mergeLine.enabled`). It is tested against stand-ins only and has not run on real GitHub yet.
+- With the line on, the "ready" comment names `/zforge merge`, and `zforge check` warns about workflows that start on a push to the default branch: zforge's merge does not start them.
+- Fixed: with the AI reviewer off, a dispatched run of a closed pull request could open a new one (only reachable with `jira.tickets`, or with the merge line).
 - A run that stops at the Claude usage limit now says so on the pull request: which limit, when it resets (when Claude Code says), that the limit is what stopped it, not the change, and to comment `/zforge` after the reset. The stop uses up no CI fix round and no `/zforge revise` or `/zforge fix`. Local runs and Jira say the same. The status app shows such a change as `paused · usage limit` in amber, with the reset time when known: it counts with "waiting on people", not as failed, and not as a failed run in the figures.
 - Fixed: a `verify` run that stopped or failed still recorded the code as verified when the tests passed. It records nothing now, and the next run verifies again.
 - When the AI review waits for a decision, zforge now says so in one comment with the open questions and how to answer them, and mentions the people who asked.
@@ -18,6 +21,8 @@ Each release has a section here. Read "Needs your attention" before you update a
 ### Needs your attention
 
 - This changes the workflow file: run `zforge update`, and after you merge it `zforge update --open-changes`. A change of `deploy.approval` now changes the workflow file too: `zforge settings set` writes it again.
+- zforge can now merge a pull request, after a person comments `/zforge merge`. Every closed zforge pull request and the weekly schedule start one short `line` job, also if nobody ever comments the command. `mergeLine.enabled: false` in `zforge.yaml` plus `zforge update` removes it.
+- A workflow that runs on a push to your default branch is not started by zforge's merge.
 
 ## 2.1.0 (2026-12-24)
 

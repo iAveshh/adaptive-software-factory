@@ -389,3 +389,13 @@ Asked by the owner; decided by Claude. Design: `docs/superpowers/specs/2026-12-2
 3. **A run without a figure is listed, not left out,** and the total then says "at least".
 4. **A failed local run keeps its figures on the member's machine** until that member's next pushed run of the change. Cost if wrong: they are never counted if there is none.
 5. **No setting and no budget.** Limits that stop a run were not asked for.
+
+## 2026-12-24: the merge line, and zforge may merge
+
+Decided by the owner on decision cards ("Fix the two biggest gaps the team trial found": yes to both; and zforge merges itself after a person comments `/zforge merge`). Design: `docs/superpowers/specs/2026-12-24-merge-line-design.md`.
+
+1. **"A person merges" is changed:** a person asks, zforge merges. Cost: a trusted job now has the right to merge, and a merge by a person in the same second is noticed only afterwards.
+2. **One change at a time,** not batches: about 10 to 25 minutes a turn (an estimate).
+3. **On by default** (`mergeLine.enabled: true`). Cost: every closed zforge pull request and the weekly schedule start one short job, also where nobody uses the command.
+4. **zforge's merge starts no workflow on the default branch** (GitHub's rule for the job token). A project that deploys on push must start that itself.
+

@@ -266,6 +266,11 @@ export const zforgeConfigSchema = z.strictObject({
    * person's `/zforge update` merges (the facts block still shows the base); differing protected paths stop with a comment.
    */
   branchUpdate: z.strictObject({ auto: z.boolean().default(true) }).prefault({}),
+  /**
+   * The merge line (docs/superpowers/specs/2026-12-24-merge-line-design.md): a person comments `/zforge merge` on a
+   * finished change and zforge lands the changes one after another. false: only people merge.
+   */
+  mergeLine: z.strictObject({ enabled: z.boolean().default(true) }).prefault({}),
   thirdParty: z.array(thirdPartyEntry).default([]),
   /** Local stand-ins for outside services (design: cloud environments, step E1). Absent stays absent. */
   environments: environmentsSchema.optional(),

@@ -60,6 +60,12 @@ describe('loadConfig', () => {
     expect(loadConfig(p).telemetry.optIn).toBe(false);
   });
 
+  it('the merge line is on unless mergeLine.enabled is false', () => {
+    expect(loadConfig(FIXTURE).mergeLine).toEqual({ enabled: true });
+    expect(loadConfig(writeVariant((o) => { o.mergeLine = { enabled: false }; })).mergeLine).toEqual({ enabled: false });
+    expect(() => loadConfig(writeVariant((o) => { o.mergeLine = { enable: false }; }))).toThrow(/mergeLine/);
+  });
+
   it('rejects a misspelled top-level key, naming it', () => {
     const p = writeVariant((o) => { o.harnes = 'claude-code'; });
     expect(() => loadConfig(p)).toThrow(ConfigError);
