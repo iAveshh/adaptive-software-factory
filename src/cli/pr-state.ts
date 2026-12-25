@@ -37,6 +37,10 @@ const STOPPED = 'If a newer comment below says zforge stopped, follow that comme
 /** "a", "a and b", "a, b and c". */
 const and = (words: string[]): string => (words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)!}`);
 
+/** How a person merges a finished change; `/zforge merge` only while the merge line is on. */
+export const mergeHow = (mergeLine: boolean): string =>
+  mergeLine ? 'Comment `/zforge merge`, or use GitHub\'s merge button.' : 'Use GitHub\'s merge button.';
+
 export function stateBox(state: PrState, config: ZforgeConfig, facts: StateFacts): string {
   const short = state.tip !== undefined && /^[0-9a-f]{40}$/.test(state.tip) ? state.tip.slice(0, 7) : null;
   const asOf = short === null ? '' : `, as of commit \`${short}\``;
@@ -85,8 +89,7 @@ export function stateBox(state: PrState, config: ZforgeConfig, facts: StateFacts
     case 'done': {
       const older = facts.deployed === 'older' ? '\nAn older version of this code is deployed, not this one.' : '';
       if (state.inTurn === true) return `**zforge is merging this change in its turn.** Nothing is needed from you.${done()}${older}`;
-      const how = config.mergeLine.enabled ? 'Comment `/zforge merge`, or use GitHub\'s merge button.' : 'Use GitHub\'s merge button.';
-      return you(`**Your turn: merge this change.**${done()} ${how}${older}`);
+      return you(`**Your turn: merge this change.**${done()} ${mergeHow(config.mergeLine.enabled)}${older}`);
     }
     default:
       return '';

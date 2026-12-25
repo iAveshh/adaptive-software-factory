@@ -5,8 +5,12 @@ import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, rea
 import { join } from 'node:path';
 import { parse } from 'yaml';
 import { useWorkflowExecBundle, FROM_CLONE, SPEC_TO, V2, WF, WITH_SPEC, WRITE_SPEC, bad, comment, config, logOf, remoteRef, root, scenario, sh } from './helpers/workflow-exec.js';
-import { NET_FUNCTIONS, NET_LATE_COMMENT, NET_STOP_COMMENT } from '../src/ci/net-shell.js';
+import { NET_FUNCTIONS } from '../src/ci/net-shell.js';
 import { PRELUDE_CORE, runHarnessScript } from '../src/ci/script.js';
+
+/** What the stub of the prelude's stopped() logs for the network limit's two stops. */
+const NET_STOP_COMMENT = 'stopped: zforge could not set the network limit. The agent was not run.';
+const NET_LATE_COMMENT = 'stopped: zforge could not set the network limit for a trusted run. Nothing was verified.';
 
 useWorkflowExecBundle();
 
@@ -255,6 +259,8 @@ TDIR="${dir}/tdir"; mkdir -p "$TDIR"
 trusted_ok() { [ -z "\${TRUSTED_BAD:-}" ]; }
 PROTECTED=(.zforge .github/workflows .github/CODEOWNERS '.yarnrc*')
 comment() { echo "COMMENT: $1" >> "$LOG"; }
+try_again() { printf try; }
+stopped() { echo "COMMENT: stopped: $1. $3" >> "$LOG"; }
 # net_setup reads HEAD's tree through it (no submodule): an empty listing.
 tgit() { :; }
 ${NET_FUNCTIONS}
@@ -446,7 +452,6 @@ ${body}
     expect(r.out).not.toContain('AFTER');
     const c = b.calls();
     expect(c).toContain(`COMMENT: ${NET_STOP_COMMENT}`);
-    expect(NET_STOP_COMMENT).toBe('Zforge stopped: could not set the network limit. The agent was not run.');
     // The failing call was the first rule; no later rule and no proxy.
     expect(c.filter((l) => / -n (ip6?tables) /.test(l))).toHaveLength(1);
     expect(c.some((l) => l.startsWith('node '))).toBe(false);
@@ -668,7 +673,7 @@ ${body}
   });
   it('net_stop says "The agent was not run" only for set-up and the deps run; a failure of a later trusted run says what is true', () => {
     expect(NET_LATE_COMMENT).not.toContain('The agent was not run');
-    expect(NET_LATE_COMMENT).toMatch(/^Zforge stopped: /);
+    expect(NET_LATE_COMMENT).toMatch(/^stopped: /);
     const b = box('late');
     const r = b.run('mkdir -p "$NETD"; echo enforce > "$NETD/mode"; : > "$NETD/deps"; : > "$NETD/tests"\nexport ZFORGE_NET=on\nnet_begin tests\necho AFTER', { FAKE_FAIL: 'selfcheck' });
     expect(r.status).toBe(1);
@@ -1139,6 +1144,8 @@ trusted_ok() { [ -z "\${TRUSTED_BAD:-}" ]; }
 PROTECTED=(.zforge)
 ID=c1; EV="zforge-evidence/$ID"; ZFORGE_CONFIG=/x/zforge.yaml; TESTS_RAN=""; UNSET_FOR_TESTS=""
 comment() { echo "COMMENT: $1" >> "$LOG"; }
+try_again() { printf try; }
+stopped() { echo "COMMENT: stopped: $1. $3" >> "$LOG"; }
 tcli() { echo "tcli $*" >> "$LOG"; if [ "$1 $2" = "net report" ]; then echo 1; fi; }
 hide_evidence() { echo hide >> "$LOG"; }
 unhide_evidence() { echo unhide >> "$LOG"; }

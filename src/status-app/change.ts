@@ -301,7 +301,7 @@ const RUN_FAILED = [
   'Zforge: the deploy ran',
 ];
 /** The fallback text of a second stop at a usage limit, which has no marker (src/ci/script.ts). */
-const PAUSED_UNMARKED = 'Zforge paused at stage';
+const PAUSED_UNMARKED = ['Zforge paused at stage', '**zforge stopped: the usage limit was reached.**'];
 /** The workflow's comments that show a run got as far as a gate (src/github/gate.ts), or to a merge conflict. */
 const MOVED_ON = [...Object.values(MARKERS), '<!-- zforge:spec-ready', '<!-- zforge:plan-ready', '<!-- zforge:conflict-help'];
 /** Who the workflow starts a run for (src/ci/workflow.ts). */
@@ -335,7 +335,7 @@ export function stopOf(comments: RawComment[], who: Identity, runs: RawRun[], ne
       if (LIMIT_COMMENT.test(body)) stop = { status: 'limited', since, limit: limitIn(body) };
       // Nothing counts before the first pause.
       else if (last === null) continue;
-      else if (text.startsWith(PAUSED_UNMARKED)) stop = { status: 'limited', since, limit: { name: null, resets: null } };
+      else if (PAUSED_UNMARKED.some((start) => text.startsWith(start))) stop = { status: 'limited', since, limit: { name: null, resets: null } };
       // The run that paused may also say that its command failed: that is the same stop.
       else if (!NO_FAILURE.test(body) && RUN_FAILED.some((start) => text.startsWith(start)) && !(COMMAND_FAILED.some((start) => text.startsWith(start)) && at - paused <= GRACE)) stop = { status: 'failed', since, limit: null };
       if (stop === null) {

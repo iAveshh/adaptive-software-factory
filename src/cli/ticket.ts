@@ -28,6 +28,7 @@ import { secretValuesFrom } from '../evidence/secrets.js';
 import { readCi } from '../checks/read.js';
 import { GhCliClient } from '../github/client.js';
 import { voiceFromEnv } from '../github/voice.js';
+import { stopText } from '../github/layout.js';
 import { blockedStop, featureContext, postOnce, relationLines } from '../github/relations.js';
 import { changedComment, changeSummary, deliveredStop, LOGIN_RE, recordStartedBy, parseSnapshot, PEOPLE_MAX, readTicket, requesters, snapshotRecord, starterCheck, ticketFile, TICKET_HEADER, type TicketParts } from '../github/ticket.js';
 import { approverCheck } from '../github/client.js';
@@ -257,8 +258,8 @@ export async function ticketJiraId(argv: string[]): Promise<number> {
   }
   if (hasJiraId(`${s.title}\n${s.body}`, key)) return 0;
   // Zforge text and the configured key only: nothing of the ticket goes into the comment.
-  const again = typeof v['pr'] === 'string' && v['pr'] !== '' ? 'comment /zforge on this pull request' : 'remove the label zforge from the issue and add it again';
-  process.stdout.write(`Zforge stopped: this project needs a Jira id on every ticket, and this one has none. Add \`${key}-<number>\` to the text of the issue, then ${again}. The agent was not run.\n`);
+  const again = typeof v['pr'] === 'string' && v['pr'] !== '' ? 'comment `/zforge` on this pull request' : 'remove the label `zforge` from the issue and add it again';
+  process.stdout.write(`${stopText({ why: 'this ticket has no Jira id', todo: `add \`${key}-<number>\` to the text of the issue, then ${again}.`, more: 'This project needs a Jira id on every ticket. The agent was not run.' })}\n`);
   return 0;
 }
 
