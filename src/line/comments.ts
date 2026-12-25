@@ -66,8 +66,8 @@ export function scopeComment(o: { id: number; tip: string; changeId: string; fil
   return say(
     marker('scope', `${o.tip} ${o.id}`),
     o.marked === undefined
-      ? `**\`zforge/${o.changeId}\` was not merged:** files changed after your \`/zforge merge\` comment that did not conflict with ${o.defaultBranch}.`
-      : `**\`zforge/${o.changeId}\` was not merged:** conflict markers are left in, or files changed after your \`/zforge merge\` comment that did not conflict with ${o.defaultBranch}.`,
+      ? `**\`zforge/${o.changeId}\` was not merged:** files changed after your \`/zforge merge\` comment, and not because of a conflict.`
+      : `**\`zforge/${o.changeId}\` was not merged:** conflict markers are left in, or files changed after your \`/zforge merge\` comment, and not because of a conflict.`,
     `look at the files below. When they are right, ${AGAIN}.**`,
     fenced(o.files),
   );

@@ -151,6 +151,9 @@ rf_restore() {
 /** Which files an agent may not change, folded under a stop about them. */
 const PROTECTED_FILES = fold('Which files are protected', '`zforge.yaml`, `CODEOWNERS`, the folders `.zforge` and `.claude`, the GitHub workflows, the settings of npm and git, git\'s own folder `.git`, and others.');
 
+/** The same for the check after an agent run, which also refuses a change to git's own state. */
+const PROTECTED_OR_GIT = fold('What is protected', 'Files: `zforge.yaml`, `CODEOWNERS`, the folders `.zforge` and `.claude`, the GitHub workflows, the settings of npm and git, and others.\n\nGit\'s own state: the folder `.git` with its settings, replace refs, and which branch is checked out.');
+
 /** The protected files differ from the default branch's after the branch was cut. */
 const MERGE_DEFAULT_STOP = stopCall(
   'protected files on `zforge/$ID` differ from `$DEFAULT_BRANCH`',
@@ -159,7 +162,7 @@ const MERGE_DEFAULT_STOP = stopCall(
 );
 
 /** Saved although someone else pushed at the same time. */
-const RACED_NOTE = dq('**Saved, on top of a push made at the same time.**\n\nSomeone pushed to `zforge/$ID` while zforge saved its records of step `$stage`. zforge saved them on top of that push and forced nothing. So an approval of a spec or plan changed by that push is stale: approve it again.');
+const RACED_NOTE = dq('**Saved, on top of a push made at the same time.**\n\nSomeone pushed to `zforge/$ID` while zforge saved its records of step `$stage`. zforge saved them on top of that push and forced nothing. If that push changed the spec or plan, approve it again.');
 
 /** A record of a verification that was taken back. */
 const CLEARED = '**An earlier verification no longer counts.**\n\n';
@@ -183,7 +186,9 @@ sign() {
   local head="" rest="$1" line
   while [[ "$rest" == '<!--'* ]]; do
     line="\${rest%%$'\\n'*}"
-    [[ "\${line%$'\\r'}" == *'-->' ]] || break
+    line="\${line%$'\\r'}"
+    [[ "$line" == *'-->' && "\${line%%-->*}-->" == "$line" ]] || break
+    line="\${rest%%$'\\n'*}"
     head+="$line"$'\\n'
     if [[ "$rest" == *$'\\n'* ]]; then rest="\${rest#*$'\\n'}"; else rest=""; fi
   done
@@ -532,7 +537,7 @@ if [ "$EVENT_NAME" = issues ]; then
   ST="$(${CLI} ticket starter --repo "$GITHUB_REPOSITORY" --login "\${SENDER_LOGIN:-}" --out "$G/s")" || ST=failed
   if [ "$ST" != go ]; then
     if [ "$ST" != stop ] || [ ! -s "$G/s" ]; then
-      printf '%s\n' '<!-- zforge:stopped -->' '${SIGNATURE}' '' ${stopWord({ why: 'the `zforge` label was added by someone, who does not have write access to this repository, or the check could not be made', todo: 'a person with write access removes the label `zforge` and adds it again.', more: 'The agent was not run.' })} > "$G/s"
+      printf '%s\n' '<!-- zforge:stopped -->' '${SIGNATURE}' '' ${stopWord({ why: 'it could not confirm that the person who added the label `zforge` may start it', todo: 'a person with write access removes the label `zforge` and adds it again.', more: 'They do not have write access to this repository, or the check failed. The agent was not run.' })} > "$G/s"
     fi
     gh issue comment "$ISSUE_NUMBER" --body-file "$G/s" > /dev/null || echo "::warning::could not post the comment"
     skip "the zforge label on #$ISSUE_NUMBER was not added by a person with write access"
@@ -778,7 +783,7 @@ if [[ "$N" =~ ^[0-9]+$ ]]; then
   gh issue comment "$N" --body "<!-- zforge:stopped -->
 ${SIGNATURE}
 
-${dq(stopText({ why: 'a step that prepares the job failed, before zforge reached this change', todo: 'comment `/zforge` to try again. With no pull request yet, add the label `zforge` to the ticket again.', more: 'This job started no agent and no deploy. If it stops again, open the [run log]($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID).' }))}"
+${dq(stopText({ why: 'a step that prepares the job failed, before zforge reached this change', todo: 'comment `/zforge` to try again. With no pull request yet, remove the label `zforge` from the ticket and add it again.', more: 'This job started no agent and no deploy. If it stops again, open the [run log]($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID).' }))}"
 fi
 `;
 
@@ -2077,6 +2082,12 @@ trusted_tests() {
     return 1
   fi
   rm -f -- "\${outs[@]/#/$EV/}"
+  # The code the tests run on, for the description: only when the work tree holds the code of the branch's tip.
+  local code=() sig
+  if [ "$phase" = tests ]; then
+    sig="$(FR=""; trap - EXIT; { fetch_tip && worktree_code_is "$RTIP" && code_sig "$RTIP"; } 2> /dev/null || true; rm -rf -- "\${FR:-/nonexistent}")"
+    [[ ! "$sig" =~ ^[0-9a-f]{64}$ ]] || code=(--code "$sig")
+  fi
   out_dir || return 1
   if ! hide_evidence; then
     echo "::error::could not hide the evidence folder; no trusted test run"
@@ -2092,7 +2103,7 @@ trusted_tests() {
   # fd 3 (never argv, a file or its env). The loop runs before the unset; printf is a builtin. A plain pipeline, not
   # <(...), which would leave a second descriptor on the pipe open in the test processes.
   for _zforge_n in GH_TOKEN GITHUB_TOKEN \${UNSET_FOR_TESTS:-}; do printf '%s\\0' "\${!_zforge_n:-}"; done |
-    ( unset GH_TOKEN GITHUB_TOKEN \${UNSET_FOR_TESTS:-}; tcli run-tests "\${flag[@]}" "\${NET_ARGS[@]}" --change "$ID" --evidence-dir "$OUT_DIR" --config "$ZFORGE_CONFIG" --redact-fd 3 3<&0 < /dev/null ) || rc=1
+    ( unset GH_TOKEN GITHUB_TOKEN \${UNSET_FOR_TESTS:-}; tcli run-tests "\${flag[@]}" "\${code[@]}" "\${NET_ARGS[@]}" --change "$ID" --evidence-dir "$OUT_DIR" --config "$ZFORGE_CONFIG" --redact-fd 3 3<&0 < /dev/null ) || rc=1
   net_end
   tools_dirty
   rf_restore || true
@@ -2325,7 +2336,7 @@ guard_before() {
   fi
   if ! no_replace_refs; then
     tgit for-each-ref --format='%(refname)' refs/replace | while read -r r; do tgit update-ref -d "$r"; done
-    ${stopCall('git held replace refs that nothing should have made', TRY, 'A replace ref makes git read one commit in place of another. zforge removed them. The agent was not run.')}
+    ${stopCall('it found and removed unexpected git settings', TRY, 'A replace ref makes git read one commit in place of another. zforge removed them. The agent was not run.')}
     return 1
   fi
   fresh_repo
@@ -2341,7 +2352,7 @@ guard_before() {
   if ! chmod_protected a-w; then
     chmod_protected u+w || true
     LOCKED=""
-    ${stopCall('it could not make the protected files read-only', TRY, 'The agent was not run.')}
+    ${stopCall('it could not lock the files that only people may change', TRY, 'The agent was not run.')}
     return 1
   fi
 }
@@ -2548,11 +2559,11 @@ guard_after() {
   REWIND_PENDING=""
   if rewind; then
     if [ -z "$REWIND_DROPPED" ]; then
-      lost="Nothing is lost or half done: zforge took those changes back, and no other work was dropped."
+      lost="zforge put the branch back to how it was before this run. No pushed work was dropped. What the agent did in this run and had not pushed is gone; the next run does it again."
     else
       lost="zforge put the branch back to how it was before this run. Dropped commits: $REWIND_DROPPED (restore by hand any that were human work)."
     fi
-    ${stopCall('the agent changed files that only people may change', `comment \`/zforge\` to try again. If it stops here a second time, open the ${RUN_LOG}: the ticket may need a person.`, `$lost\n\n${PROTECTED_FILES}`)}
+    ${stopCall("the agent changed protected files or git's own state", `comment \`/zforge\` to try again. If it stops here a second time, open the ${RUN_LOG}: the ticket may need a person.`, `$lost\n\n${PROTECTED_OR_GIT}`)}
   else
     echo "::error::REWIND FAILED"
     revoke_comment "the agent changed protected files or git state, and putting the branch back FAILED" "treat the branch as untrusted and review it by hand. Then approve again." "Nothing was forced. ${dq(`The ${RUN_LOG} has more.`)}"
@@ -2945,7 +2956,7 @@ ${line ? `  # A failed turn that left the branch as it was keeps the record of i
   fi
   # Cleared ONLY when the remote is provably covered; otherwise rewind (no list of failure paths to keep in sync).
   if ! remote_settled; then
-    rewind_unpersisted "after step $stage the branch holds changes that zforge's saved records do not cover"
+    rewind_unpersisted "the branch holds changes that zforge did not record"
     return 1
   fi
   REWIND_PENDING=""
@@ -3097,19 +3108,19 @@ ${ai.secondLook === true ? '  SL_OUT="$RD/findings.json"\n' : ''}  if ! review_r
 const localFunctions = (format: boolean, ai: AiReviewRender | null, line: boolean): string => `LOCAL_MARK='<!-- zforge:local-ready -->'
 # The stage waits for a member's local run: say so once per branch tip (and stage), on the pull request, else the issue.
 local_ready() {
-  local tip n text mark body jq
+  local tip n text STEP_MARK body jq
   tip="$(fgit rev-parse -q --verify 'refs/remotes/tip^{commit}' 2> /dev/null || true)"
   [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || tip="$BASE_SHA"
   # The log's line, and what 2.x posted: a comment of either form for this stage and commit is not posted again.
   text="Stage $1 is ready for a local run: node .zforge/zforge.mjs run $ID"
-  mark="<!-- zforge:local-step $1 -->"
+  STEP_MARK="<!-- zforge:local-step $1 -->"
   body="${dq('> [!IMPORTANT]\n> **Your turn: run the next step on your computer.** Run `node .zforge/zforge.mjs run $ID` there.\n\nThe next step is $(step_words $1). It is for commit `$tip` of the branch.')}"
-  jq="[.comments[].body | select(contains(\\"$LOCAL_MARK\\") and contains(\\"$tip\\") and (contains(\\"$mark\\") or contains(\\"$text\\")))] | length"
+  jq="[.comments[].body | select(contains(\\"$LOCAL_MARK\\") and contains(\\"$tip\\") and (contains(\\"$STEP_MARK\\") or contains(\\"$text\\")))] | length"
   if [ -n "$PR" ]; then
     n="$(gh pr view "$PR" --json comments --jq "$jq" || echo 0)"
     if [ "\${n:-0}" = "0" ]; then
       comment "$LOCAL_MARK
-$mark
+$STEP_MARK
 $body"
     fi
   else
@@ -3119,7 +3130,7 @@ $body"
       if [ "\${n:-0}" = "0" ]; then
         COMMENTED=1
         gh issue comment "$ISSUE" --body "$LOCAL_MARK
-$mark
+$STEP_MARK
 ${SIGNATURE}
 
 $body" > /dev/null || echo "::warning::could not post the issue comment"
@@ -3307,6 +3318,22 @@ stamp_backed() {
   done
   return 1
 }
+# The record of the ids just stamped, saying what changed ($1: the file names; $2: the spec, plan and ticket ids now; $3:
+# the spec and plan ids stamped before). Nothing stamped before: nothing is known to have changed, and nothing is asked.
+stamped_comment() {
+  local what="" again="" text of=it
+  [[ "$1" != *spec.md* ]] || what="the spec"
+  [[ "$1" != *plan.md* ]] || what="\${what:+$what and }the plan"
+  [[ "$1" != *ticket.md* ]] || what="\${what:+$what and }the ticket"
+  [[ "$1" != *spec.md* && "$1" != *ticket.md* ]] || again="the spec"
+  [[ "$1" != *plan.md* ]] || again="\${again:+$again and }the plan"
+  [[ "$what" != *" and "* ]] || of=them
+  if [ "$3" = "none none" ]; then text="**zforge recorded $what. An approval given before this comment does not count.**"
+  else text="**\${what^} changed. Earlier approvals of $of no longer count.**"$'\\n\\n''> [!IMPORTANT]'$'\\n'"> **Your turn: approve $again again.**"; fi
+  local -a r=($2)
+  comment "<!-- zforge:stamped spec=\${r[0]} plan=\${r[1]} ticket=\${r[2]} -->
+$text"
+}
 # Before facts, one trusted empty commit when needed, made and pushed like persist_evidence's (zforge-bot, the real
 # date, a lease on the tip it read; the workspace is moved to it):
 # STAMP (by content, never by push range: GitHub cancels a pending run when a later push arrives): spec.md / plan.md / ticket.md
@@ -3360,8 +3387,7 @@ ${line ? `    # A /zforge merge run pushes nothing: the change is only not finis
       tgit fetch -q --no-tags "$FR" "$commit" || return 1
       tgit update-ref "refs/remotes/origin/zforge/$ID" "$commit" || return 1
       tgit reset -q --mixed "$commit" || return 1
-      if [ -n "$names" ]; then comment "<!-- zforge:stamped spec=$bs plan=$bp ticket=$bt -->
-${dq('**Earlier approvals no longer count.**\n\nzforge stamped$names with the date of this run; an approval given before it is stale.')}"; fi
+      if [ -n "$names" ]; then stamped_comment "$names" "$bs $bp $bt" "$rs $rp"; fi
       return 0
     fi
     [ "$(own_sha || printf '%s' "$tip")" != "$tip" ] || return 1
@@ -3376,7 +3402,7 @@ ${dq('**Earlier approvals no longer count.**\n\nzforge stamped$names with the da
  * the one the default branch's zforge.yaml configures now (see signInFingerprint).
  */
 const SIGN_IN_CHECK = `if ! tcli sign-in-check --config "$ZFORGE_CONFIG" --fingerprint="\${ZFORGE_SIGN_IN:-}"; then
-  ${stopCall('the sign-in settings changed after zforge was installed', 'run the zforge install again and commit the workflow.', `\`agents\` (or \`harness\`) in \`zforge.yaml\` on the default branch changed since the workflow was installed. The agent was not run. ${RUN_LOG}`)}
+  ${stopCall('the sign-in settings changed after zforge was installed', 'run the zforge install again and commit the workflow. Then comment `/zforge`.', `\`agents\` (or \`harness\`) in \`zforge.yaml\` on the default branch changed since the workflow was installed. The agent was not run. ${RUN_LOG}`)}
   exit 1
 fi
 `;
@@ -3668,7 +3694,7 @@ baseline() {
     trusted_tests baseline || rc=$?
     # The tests could have rewritten the trusted copy.
     if ! extract_trusted; then
-      ${stopCall("after the tests that run before the build, zforge's own checked copy of its tool could not be made again", TRY, 'The agent was not run.')}
+      ${stopCall('it could not prepare its own tool after the first tests', TRY, 'The agent was not run.')}
       return 1
     fi
     # What the tests left must not reach the build agent: a tree that cannot be brought back stops (m3).
@@ -4013,8 +4039,8 @@ ${ai === null ? '' : `    ai-review) SKILL=zforge-review ;;
       # A run that failed after saving the spec leaves the branch without a pull request to approve it on.
       if [ "$STAGE" = await-spec-approval ] && [ -z "$PR" ]; then open_pr || { echo "::error::could not open the pull request"; FAILED=1; break; }; fi
       # The document's open questions are quoted (item 4), from its blob on the authenticated remote tip.
-      if [ "$STAGE" = await-spec-approval ]; then gate spec-ready --at "\${SPEC_AT:-unknown}" --doc "$(doc_of spec.md)"; fi
-      if [ "$STAGE" = await-plan-approval ]; then gate plan-ready --at "\${PLAN_AT:-unknown}" --doc "$(doc_of plan.md)"; fi
+      if [ "$STAGE" = await-spec-approval ]; then gate spec-ready --at "\${SPEC_AT:-unknown}" --facts "$FACTS" --doc "$(doc_of spec.md)"; fi
+      if [ "$STAGE" = await-plan-approval ]; then gate plan-ready --at "\${PLAN_AT:-unknown}" --facts "$FACTS" --doc "$(doc_of plan.md)"; fi
       if [ "$STAGE" = done ]; then review_gate review-ready; fi
       DONE=1
       break
@@ -4139,7 +4165,7 @@ ${ci ? `  # The fix round of the client's CI (ci-fix) ran as the stage ai-fix wi
 done
 if [ "$DONE" -eq 0 ] && [ "$FAILED" -eq 0 ]; then
 ${ai === null ? `  echo "::error::iteration cap reached"
-  ${stopCall('the run reached its iteration cap (its limit of agent steps)', 'comment `/zforge` to start another run.', `If it keeps happening, open the ${RUN_LOG}.`)}
+  ${stopCall('this run used all its rounds before the change was finished', 'comment `/zforge` to start another run.', `If it keeps happening, open the ${RUN_LOG}.`)}
   FAILED=1
 ` : `  # Out of iterations or time inside the review loop: the job succeeds and the restart job starts the next run. Past the
   # cap (AT_CAP) STAGE is already the next stage; otherwise it is the stage that ran last, so the next one is computed
@@ -4155,7 +4181,7 @@ ${ai === null ? `  echo "::error::iteration cap reached"
     echo "::notice::the AI review round goes on in a new run"
   else
     echo "::error::iteration cap reached"
-    ${stopCall('the run reached its iteration cap (its limit of agent steps)', 'comment `/zforge` to start another run.', `If it keeps happening, open the ${RUN_LOG}.`)}
+    ${stopCall('this run used all its rounds before the change was finished', 'comment `/zforge` to start another run.', `If it keeps happening, open the ${RUN_LOG}.`)}
     FAILED=1
   fi
 `}fi
@@ -4164,11 +4190,14 @@ ${ai === null ? `  echo "::error::iteration cap reached"
 # cannot start. A wait for conflicts ends the loop with the stage it had.
 PR_STAGE="\${STAGE:-}"
 [ "\${UPD:-}" != wait ] || PR_STAGE=await-conflict-help
-if [ -n "$PR_QUIET" ] || [[ "\${ZFORGE_TICKET_STOP:-}" =~ ^(blocked|parts)$ ]]; then PR_STAGE=""; fi
-if [ "$PR_STAGE" = deploy ] && ! protected_as_default refs/remotes/tip; then PR_STAGE=""; fi
+if [ -n "$PR_QUIET" ]; then PR_STAGE=""; fi
+if [[ "\${ZFORGE_TICKET_STOP:-}" =~ ^(blocked|parts)$ ]]; then PR_STAGE=none; fi
+if [ "$PR_STAGE" = deploy ] && ! protected_as_default refs/remotes/tip; then PR_STAGE=none; fi
 PR_FLAGS=()
 [ "$FAILED" -eq 0 ] || PR_FLAGS+=(--failed)
-[ -z "$PR" ] || pr_edit "$PR_STAGE" "\${PR_FLAGS[@]}" \${LOCAL_MODE:+--local}${line ? ' \${TURN_ON:+--in-turn}' : ''}
+${ci ? `# The run ended at the client's CI with no fix round running: its comment says what to do (line_stage keeps the stage).
+[ -z "$CI_END" ] || PR_STAGE=await-ci
+` : ''}${line ? '# A /zforge merge run starts no agent: an unfinished change keeps its description.\n[[ -z "$MERGE_RUN" || "$PR_STAGE" == done || "$PR_STAGE" == await-* ]] || PR_QUIET=merge\n' : ''}[ -z "$PR" ] || [ "$PR_QUIET" = merge ] || pr_edit "$PR_STAGE" "\${PR_FLAGS[@]}" \${LOCAL_MODE:+--local}${line ? ' \${TURN_ON:+--in-turn}' : ''}
 ${line ? 'line_out\n' : ''}exit "$FAILED"
 `;
 }
@@ -4369,6 +4398,7 @@ CI_WAITED=no
 CI_FIX_RUN=""
 CI_FIX_SIG=""
 CI_REREAD=""
+CI_END=""
 VERIFY_RAN=""
 CI_WAIT_MIN="$(tcli validate-config --ci-wait-minutes --config "$ZFORGE_CONFIG" 2> /dev/null || echo 0)"
 [[ "$CI_WAIT_MIN" =~ ^[0-9]{1,2}$ ]] || CI_WAIT_MIN=0
@@ -4444,6 +4474,7 @@ function ciArms(ai: AiReviewRender | null): string {
       # The last pass of the loop ends here at await-ci, with its comment: nothing would read the facts again.
       if [ "$i" -ge ${lastIteration(ai)} ]; then
         gate ci --code "\${TIP_CODE:-unknown}" --commits "$CI_COMMITS" --rounds "$CI_ROUNDS" --waited "$CI_WAITED"
+        CI_END=1
         DONE=1
         break
       fi
@@ -4456,6 +4487,7 @@ function ciArms(ai: AiReviewRender | null): string {
       if [ -n "$CI_FIX_SIG" ] && [ "$CI_FIX_SIG" = "$TIP_CODE" ]; then
         echo "::notice::the fix round left the code on the branch unchanged; this run ends at await-ci"
         gate ci --code "\${TIP_CODE:-unknown}" --commits "$CI_COMMITS" --rounds 2 --waited "$CI_WAITED"
+        CI_END=1
         DONE=1
         break
       fi
@@ -4465,6 +4497,7 @@ function ciArms(ai: AiReviewRender | null): string {
       if [ "$(ci_time_left)" -lt 1200 ]; then
         echo "::notice::less than 20 minutes of job time are left; the next run fixes the failed CI checks"
         gate ci --code "\${TIP_CODE:-unknown}" --commits "$CI_COMMITS" --rounds "$CI_ROUNDS" --waited "$CI_WAITED" --no-time
+        CI_END=1
         DONE=1
         break
       fi
@@ -4476,6 +4509,7 @@ function ciArms(ai: AiReviewRender | null): string {
         if [ -z "$CI_REREAD" ]; then CI_REREAD=1; continue; fi
         echo "::notice::the CI checks do not read as failed again; this run ends at await-ci"
         gate ci --code "\${TIP_CODE:-unknown}" --commits "$CI_COMMITS" --rounds "$CI_ROUNDS" --waited "$CI_WAITED"
+        CI_END=1
         DONE=1
         break
       fi
@@ -4543,7 +4577,7 @@ export function predeployScript(noCiAgent = false, ai: AiReviewRender | null = n
 NO_CI_AGENT=${noCiAgent ? '1' : '""'}
 # FIRST: with deploy.approval: environment, an environment without required reviewers approves nothing, so refuse.
 if ! tcli deploy-gate --repo "$GITHUB_REPOSITORY" --config "$ZFORGE_CONFIG" --environment="\${ZFORGE_JOB_ENVIRONMENT:-}"; then
-  ${stopCall('the deploy environment is not ready, so nothing was deployed', 'add required reviewers to the deploy environment, or set `deploy.approval: label` in `zforge.yaml` on the default branch.', `Either the environment has no required reviewers or its protection rules could not be read (see the ${RUN_LOG}). Or \`deploy.environment\` changed since the workflow was installed: re-run the zforge install and commit the workflow.`)}
+  ${stopCall('the deploy environment is not ready, so nothing was deployed', 'add required reviewers to the deploy environment, or set `deploy.approval: label` in `zforge.yaml` on the default branch. If `deploy.environment` changed since zforge was installed, run the zforge install again and commit the workflow. Then comment `/zforge`.', `Either the environment has no required reviewers, or its protection rules could not be read, or \`deploy.environment\` changed since the install. ${RUN_LOG}`)}
   exit 1
 fi
 PREDEPLOY=1

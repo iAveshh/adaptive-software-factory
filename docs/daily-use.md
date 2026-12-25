@@ -115,7 +115,7 @@ Each part is one change and one pull request. The agent reads the parent and the
 It reads from the top down, and you can stop as soon as you know enough.
 
 1. The zforge logo and name. Every text zforge writes on GitHub starts with them.
-2. What you must do now, in a coloured box. No box means nothing is needed from you.
+2. What you must do now, in a coloured box. A coloured box means zforge needs you or has stopped. Without a box nothing blocks the change.
 3. A table headed "Is it safe? | Measured by zforge": risk level, tests and build, what the ticket asked, AI review, existing tests and size. A `⚠️` marks a measured problem. A change over 400 changed lines gets a warning to split it.
 4. The ticket it closes, then **What changed** and why, and **Risk and rollback**.
 5. Folded sections: how each point was checked, what is not part of this change, and the cost and technical facts.

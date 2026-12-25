@@ -34,7 +34,7 @@ For every text a person reads (`pr.md`, `review.md`, `say.md`): The reader is a 
 - **Not checked:** what nobody verified, and what covers it instead.
 - **To undo:** how to take the change back, and whether data must be restored.
 
-Write no test counts and no commit ids anywhere in `pr.md`: they go out of date when the branch changes, and zforge shows the measured facts above your text. "How verified" names the tests run and their result, the manual checks, and what was not verified (when the run prompt says zforge formats the change's files: zforge formats the change's files; do not list formatting as unverified); cover what applies to the repository type (zforge-build, "Repository type"). Under "How verified", write one line per acceptance criterion of the spec, in order: "- AC<n>: <test name or how> - <passed | failed | not verified>". Each line becomes a table row, so keep it short, for example:
+Write no test counts and no commit ids anywhere in `pr.md`: they go out of date when the branch changes, and zforge shows the measured facts above your text. "How verified" names the tests run and their result, the manual checks, and what was not verified (when the run prompt says zforge formats the change's files: zforge formats the change's files; do not list formatting as unverified); cover what applies to the repository type (zforge-build, "Repository type"). Under "How verified", write one line per acceptance criterion of the spec, in order: "- AC<n>: <test name or how> - <passed | failed | not verified>". Each line becomes a table row, so keep it short. When a test name alone is not unique, add its file (`Test "saves" in store.test.ts`). For example:
 
 ```
 - AC1: Test "shows the days left" - passed

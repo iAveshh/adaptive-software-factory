@@ -34,7 +34,7 @@ function folder(files: Record<string, string | null>): string {
     'meta.json': JSON.stringify({ tier: 'medium', docStandard: 1 }),
     'spec.md': GOOD_SPEC,
     'pr.md': PR,
-    'test-result.json': JSON.stringify({ command: 'npm run test:zforge && npm run typecheck', exitCode: 0 }),
+    'test-result.json': JSON.stringify({ command: 'npm run test:zforge && npm run typecheck', exitCode: 0, codeSig: 'a'.repeat(64) }),
     ...files,
   };
   for (const [k, v] of Object.entries(all)) if (v !== null) writeFileSync(join(d, k), v);
@@ -634,7 +634,7 @@ describe('the pull request description, layout A', () => {
   it('has the order of the sample: box, table, ticket, what and why, risk, folds', () => {
     const body = build({ 'deploy.json': JSON.stringify({ success: true, commit: TIP }) }, { state: { stage: 'done', failed: false, tip: TIP }, deployedCode: SIG, repo: 'o/r' }).body;
     const order = [
-      `${signed('')}\n\n` + '> [!IMPORTANT]\n> **Your turn: merge this change.** It is built, tested, reviewed and deployed, as of commit `abc1234`. Comment `/zforge merge`, or use GitHub\'s merge button.',
+      `${signed('')}\n\n` + '> [!IMPORTANT]\n> **Your turn: merge this change.** It is built, tested, reviewed and deployed, as of commit `abc1234`. Comment `/zforge merge`, or use GitHub\'s merge button.\n> If you already commented `/zforge merge`, nothing more is needed unless a newer zforge comment below says so.',
       '| Is it safe? | Measured by zforge |\n|---|---|\n| **Risk level** | Medium |\n| **Tests and build** | Passed |\n| **What the ticket asked** | 2 of 2 points met, checked by the AI reviewer |\n| **AI review** | Approved, nothing open |\n| **Existing tests** | None removed, renamed or skipped |\n| **Size** | 12 lines added, 1 removed, in 2 files |',
       'Closes #19', '## What changed', '**Why:** Users asked for it.', '## Risk and rollback',
       '<summary><b>How each point was checked</b> (1 of 2 passed, 1 not verified)</summary>',
@@ -662,7 +662,7 @@ describe('the pull request description, layout A', () => {
     expect(at('done', { deployedCode: 'b'.repeat(64) }, { 'deploy.json': JSON.stringify({ success: true }) })).toContain('An older version of this code is deployed, not this one.');
     expect(at('done', { deployedCode: SIG }, { 'deploy.json': JSON.stringify({ success: false }) })).not.toContain('deployed');
     expect(at('done', { config: mk({ mergeLine: { enabled: false } }) })).not.toContain('/zforge merge');
-    expect(at('done', { state: { stage: 'done', failed: false } })).toBe('> [!IMPORTANT]\n> **Your turn: merge this change.** Comment `/zforge merge`, or use GitHub\'s merge button.');
+    expect(at('done', { state: { stage: 'done', failed: false } })).toBe('> [!IMPORTANT]\n> **Your turn: merge this change.** Comment `/zforge merge`, or use GitHub\'s merge button.\n> If you already commented `/zforge merge`, nothing more is needed unless a newer zforge comment below says so.');
   });
 
   it('has one text for each state', () => {
@@ -673,7 +673,7 @@ describe('the pull request description, layout A', () => {
       expect(t).toContain('`/zforge revise`');
     }
     expect(at('await-decision')).toContain('`/decide <id> <answer>`');
-    for (const s of ['await-ai-review-help', 'await-ci', 'await-conflict-help']) expect(at(s), s).toMatch(/^\*\*zforge stopped: .+\*\*\n\n> \[!WARNING\]\n> \*\*What to do:\*\* /);
+    for (const s of ['await-ai-review-help', 'await-conflict-help']) expect(at(s), s).toMatch(/^\*\*zforge stopped: .+\*\*\n\n> \[!WARNING\]\n> \*\*What to do:\*\* /);
     expect(at('await-review')).toContain('**Your turn: review this high-risk change.**');
     expect(at('await-deploy-approval')).toContain('`zforge:deploy-approved`');
     expect(at('deploy')).toContain('**Your turn: approve the deploy.**');
@@ -686,9 +686,36 @@ describe('the pull request description, layout A', () => {
     }
     expect(at('build', { state: { stage: 'build', failed: false, local: true } })).toContain('node .zforge/zforge.mjs run issue-19');
     expect(at('done', {}, {}, true)).toContain('**zforge stopped: the last run did not finish.**\n\n> [!WARNING]\n> **What to do:**');
+    // Also while the checks run or have not started: it claims neither.
+    expect(at('await-ci')).toBe('> [!IMPORTANT]\n> **zforge waits for your own checks.** The newest zforge comment below says what to do.');
     expect(at('')).toBe('');
+    expect(at('none')).toBe('The newest zforge comment below says where this change stands.');
     expect(at('nonsense')).toBe('');
     expect(build().body).not.toContain('[!');
+  });
+
+  it('a test result counts for the newest code only when its record names it', () => {
+    const row = (result: Record<string, unknown>, over: Partial<Parameters<typeof buildPrText>[0]> = {}): string =>
+      /\| \*\*Tests and build\*\* \| (.*) \|/.exec(build({ 'test-result.json': JSON.stringify({ command: 'npm test', ...result }) }, over).body)![1]!;
+    const other = 'b'.repeat(64);
+    expect(row({ exitCode: 0, codeSig: SIG })).toBe('Passed');
+    expect(row({ exitCode: 0, codeSig: other })).toBe('Passed for an earlier version of the code. Not tested yet for the newest.');
+    expect(row({ exitCode: 1, codeSig: other })).toBe('⚠️ Failed for an earlier version of the code. Not tested yet for the newest.');
+    expect(row({ exitCode: 0 })).toBe('Passed in the last test run');
+    expect(row({ exitCode: 1 })).toBe('⚠️ Failed (exit code 1) in the last test run');
+    expect(row({ exitCode: 0 }, { code: undefined })).toBe('Passed');
+    expect(at('done', {}, { 'test-result.json': JSON.stringify({ command: 'npm test', exitCode: 0, codeSig: other }) })).toContain('It is built and reviewed, as of commit');
+  });
+
+  it('says that a waiting label does not count, and offers no rewrite of a document that has its plan or code', () => {
+    for (const doc of ['spec', 'plan']) expect(at(`await-${doc}-approval`)).toContain('> If the label is already there, it does not count: remove it and add it again.');
+    for (const [stage, doc, kept] of [['await-spec-approval', 'spec', 'plan.md'], ['await-plan-approval', 'plan', 'test-output.txt']] as const) {
+      const t = at(stage, {}, { [kept]: 'x' });
+      expect(t).toContain(`To change it, edit the ${doc} on the branch.`);
+      expect(t).not.toContain('/zforge revise');
+    }
+    expect(at('done')).toContain('If you already commented `/zforge merge`, nothing more is needed unless a newer zforge comment below says so.');
+    expect(at('done', { config: mk({ mergeLine: { enabled: false } }) })).not.toContain('already commented');
   });
 
   it('the review rows: stale, open findings and decisions, off, no code', () => {
@@ -705,7 +732,7 @@ describe('the pull request description, layout A', () => {
   });
 
   it('marks failed tests, deleted tests and a large change', () => {
-    const body = build({ 'test-result.json': JSON.stringify({ command: 'npm test', exitCode: 3 }) }, { numstat: '500\t0\ta.ts\n', integrity: { deleted: ['test/a.test.ts'], renamed: [], skips: [], binary: [] } }).body;
+    const body = build({ 'test-result.json': JSON.stringify({ command: 'npm test', exitCode: 3, codeSig: SIG }) }, { numstat: '500\t0\ta.ts\n', integrity: { deleted: ['test/a.test.ts'], renamed: [], skips: [], binary: [] } }).body;
     expect(body).toContain('| **Tests and build** | ⚠️ Failed (exit code 3) |');
     expect(body).toContain('| **Existing tests** | ⚠️ 1 test file deleted');
     expect(body).toContain('| **Size** | ⚠️ 500 lines added');

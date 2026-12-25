@@ -288,8 +288,8 @@ const LIMIT_COMMENT = /^<!-- zforge:usage-limit \d+ -->/;
 const MARKER_LINES = /^(?:<!-- zforge:[^\n]*-->\r?\n)+/;
 /** The comment on the command a failed run had claimed (src/github/command.ts), as 2.x and as now. */
 const COMMAND_FAILED = ['Zforge: the run for the `/zforge', '**zforge stopped: the run for `/zforge'];
-/** Stops that wait for a person but are no failed run: a conflict or a gate the run got to. */
-const NO_FAILURE = /<!-- zforge:(?:conflict-help|resolve-help|await-deploy-approval|await-ci) /;
+/** Stops that wait for a person but are no failed run: a conflict, a paused AI review or a gate the run got to. */
+const NO_FAILURE = /<!-- zforge:(?:conflict-help|resolve-help|await-deploy-approval|await-ci|ai-review-paused) /;
 /** How the workflow's comments start when a run ended without success and a person has to act (src/ci, src/git, src/github). */
 const RUN_FAILED = [
   'Zforge run failed',

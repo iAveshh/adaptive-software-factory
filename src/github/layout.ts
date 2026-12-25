@@ -7,27 +7,14 @@
 export const box = (kind: 'IMPORTANT' | 'WARNING', text: string): string =>
   [`> [!${kind}]`, ...text.split(/\r\n?|\n/).map((l) => (l === '' ? '>' : `> ${l}`))].join('\n');
 
-/** The fence that closes a code block still open at the end of `text` (with a leading newline), or ''. */
-export function closer(text: string): string {
-  let open: string | null = null;
-  for (const line of text.split('\n')) {
-    const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-    if (m === null) continue;
-    if (open === null) {
-      if (!(m[1]![0] === '`' && m[2]!.includes('`'))) open = m[1]!;
-    } else if (m[1]![0] === open[0] && m[1]!.length >= open.length && m[2]!.trim() === '') open = null;
-  }
-  return open === null ? '' : `\n${open}`;
-}
-
 /** A line that may open a fence: indented at any depth, also behind list markers (its indentation is all before it). */
 const OPENER = /^([ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(`{3,}|~{3,})(.*)$/;
 const width = (s: string): number => s.replace(/\t/g, '    ').length;
 
 /**
  * True when every fence of `text` is closed however GitHub reads it: no non-blank line inside is indented less than the
- * opener (a list item that ends also ends its fence, and the next fence line would open a new one), and the closing
- * line stands at the opener's indentation or at most 3 deeper.
+ * opener (a list item that ends also ends its fence, and the next fence line would open a new one), and every line that
+ * could close the fence stands at the opener's indentation: GitHub counts it from the list item, which this cannot know.
  */
 function balanced(text: string): boolean {
   let open: { mark: string; indent: number } | null = null;
@@ -41,7 +28,10 @@ function balanced(text: string): boolean {
     const indent = width(/^[ \t]*/.exec(line)![0]);
     if (indent < open.indent) return false;
     const c = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(line);
-    if (c !== null && c[1]![0] === open.mark[0] && c[1]!.length >= open.mark.length && indent <= open.indent + 3) open = null;
+    if (c !== null && c[1]![0] === open.mark[0] && c[1]!.length >= open.mark.length) {
+      if (indent !== open.indent) return false;
+      open = null;
+    }
   }
   return open === null;
 }

@@ -16,7 +16,7 @@ const LINE = `<img width=16 alt=logo src=${PATH.replace(/[./]/g, '\\$&')}[0-9A-Z
 const AT_END = new RegExp(`(?:(?:\\r?\\n){1,2}|^)${LINE}\\s*$`);
 const AT_START = new RegExp(`^${LINE}(?:\\r?\\n(?:\\r?\\n)?|$)`);
 /** The lines a body starts with that hold only hidden comments. The workflow's shell takes them the same way (`sign`). */
-const MARKERS = /^(?:<!--[^\n]*-->\r?(?:\n|$))*/;
+const MARKERS = /^(?:<!--(?:(?!-->)[^\n])*-->\r?(?:\n|$))*/;
 
 /** A body with the line before its first visible text, once. */
 export function signed(body: string): string {

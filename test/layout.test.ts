@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { box, cell, closer, fold, stopText, tameFences } from '../src/github/layout.js';
+import { box, cell, fold, stopText, tameFences } from '../src/github/layout.js';
 
 describe('layout', () => {
   it('box: every line behind the quote mark, an empty line as a bare mark', () => {
@@ -19,7 +19,7 @@ describe('layout', () => {
   });
 
   it('tameFences: balanced fences stay, in text and in lists', () => {
-    for (const t of ['```\nx\n```', '~~~~\nls\n~~~~', '- ```\n  code\n  ```\ntext', '1. a\n   ```sh\n   ls\n\n   ```', '```\nx\n  ```', 'inline ``` a` b']) {
+    for (const t of ['```\nx\n```', '~~~~\nls\n~~~~', '- ```\n  code\n  ```\ntext', '1. a\n   ```sh\n   ls\n\n   ```', 'inline ``` a` b']) {
       expect(tameFences(t), t).toBe(t);
     }
     expect(tameFences('```\r\nx\r\n```')).toBe('```\nx\n```');
@@ -32,9 +32,8 @@ describe('layout', () => {
     }
   });
 
-  it('closer: the fence still open, or nothing', () => {
-    expect(closer('````\n```')).toBe('\n````');
-    expect(closer('```\nx\n```')).toBe('');
+  it('tameFences: a closing line at another indent than the opening one breaks every fence', () => {
+    for (const t of ['Text\n\n  ```\n  code\n\n     ```', '```\n  ```\n```', '```\nx\n  ```']) expect(tameFences(t), t).not.toMatch(/```|~~~/);
   });
 
   it('cell: one line, pipes escaped, also inside a code span', () => {

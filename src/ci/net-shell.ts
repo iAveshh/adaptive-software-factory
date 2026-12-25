@@ -27,7 +27,7 @@ export const NET_LATE_STOP = stopCall('it could not set the network limit for a 
 /** A gitlink (mode 160000) on the change: git would look into the folder it names and run what that folder's config says. */
 export const NET_SUBMODULE_STOP = stopCall(
   'the branch holds a git submodule',
-  'remove it, or set `network.mode` to `off`.',
+  'remove it, or set `network.mode` to `off` in `zforge.yaml` on the default branch. Then comment `/zforge`.',
   `zforge does not support submodules (git calls the entry a gitlink) while the network limit is on. ${RUN_LOG}`,
 );
 

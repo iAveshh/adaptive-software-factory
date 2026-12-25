@@ -907,12 +907,12 @@ describe('review body size', () => {
     expect(body).toContain('Comment `/zforge` to run the reviewer again');
   });
   it('caps the paused comment, cutting builder replies first', () => {
-    const open = Array.from({ length: 40 }, (_, i) => f({ id: `l${i}`, severity: 'low', title: `Low ${i}`, line: undefined }));
+    const open = Array.from({ length: 150 }, (_, i) => f({ id: `l${i}`, severity: 'low', title: `Low ${i}`, line: undefined }));
     const replies = Object.fromEntries(open.map((x) => [x.id, { text: 'r'.repeat(2000), at: '2026-12-16T11:00:00.000Z' }]));
     const text = pausedComment(record({ findings: [], bodyOnly: open }), replies, 'a'.repeat(64));
     expect(text.length).toBeLessThanOrEqual(60_000);
-    expect(text).toContain('- **LOW** · src/a.ts · Low 39');
-    expect(text).toContain('- l39: (cut)');
+    expect(text).toContain('- **LOW** · src/a.ts · Low 149');
+    expect(text).toContain('- l149: (cut)');
     expect(text).toMatch(/texts cut/);
     expect(text).toContain(PAUSED_MARKER);
   });
@@ -1237,7 +1237,7 @@ describe('the paused comment (await-ai-review-help)', () => {
     expect(body).toContain('**LOW** · src/b.ts · Naming');
     expect(body).toContain('**Your decision is needed**');
     expect(body).not.toContain('Already fixed');
-    expect(body).toContain('l1: kept for symmetry');
+    expect(body).toContain('- l1: "kept for symmetry"');
     expect(body).toContain('- Push a fix to this branch.');
     expect(body).toContain('/zforge');
     expect(body).toContain('zforge:ai-review-override');
@@ -2044,18 +2044,31 @@ describe('posts of an earlier release stay the finding\'s (verbatim 2.x texts)',
 
 describe('the reviewer\'s text cannot break the layout', () => {
   const EVIL = '> [!WARNING]\n</details>\n| x |\n```';
-  it('a fence left open is closed before zforge\'s own lines, and no box or fold is drawn by the finding', () => {
+  it('a fence left open, also behind a list marker, is broken, and no box or fold is drawn by the finding', () => {
     for (const severity of ['high', 'decision'] as const) {
       const body = reviewPayload(record({ findings: [f({ severity, body: 'see\n```js\nx' })] }), SHA).comments[0]!.body;
-      expect(body, severity).toContain('see\n```js\nx\n```\n\n');
+      expect(body, severity).toContain('see\n``\u200b`js\nx\n\n');
+      // A closed fence in a list stays as it is, and nothing is opened after it.
+      const list = reviewPayload(record({ findings: [f({ severity, body: 'Example:\n\n- ```js\n  foo()\n  ```' })] }), SHA).comments[0]!.body;
+      expect(list, severity).toContain('- ```js\n  foo()\n  ```\n\n');
+      expect(list.match(/```/g), severity).toHaveLength(2);
     }
     const p = reviewPayload(record({ findings: [], bodyOnly: [f({ line: undefined, evidence: EVIL })], criteria: [{ criterion: 1, verdict: 'not-met', evidence: EVIL }] }), SHA);
     expect(p.body).not.toContain('[!WARNING]');
     expect(p.body.match(/<\/details>/g)).toHaveLength(2);
   });
-  it('a builder reply with an open fence does not swallow the marker or the ways on', () => {
-    const text = pausedComment(record({ findings: [f({ severity: 'low' })] }), { h1: { text: '```\nopen', at: 't' } }, 'a'.repeat(64));
-    expect(text).toContain('- h1: ```\nopen\n```');
+  it('a builder reply that starts with a fence stays on its line and swallows nothing', () => {
+    const open = [f({ severity: 'low' }), f({ id: 'h2', severity: 'low' })];
+    const text = pausedComment(record({ findings: open }), { h1: { text: '```\nopen', at: 't' }, h2: { text: 'fine', at: 't' } }, 'a'.repeat(64));
+    expect(text).toContain('- h1: "``` open"\n- h2: "fine"\n');
+  });
+  it('a title and a body recorded by an earlier release are cleaned again when posted', () => {
+    const old = f({ title: 'Ask @bob to look', body: '> [!WARNING]\n> <details> fixes #3' });
+    const body = reviewPayload(record({ findings: [old] }), SHA).comments[0]!.body;
+    expect(body).not.toContain('@bob');
+    expect(body).not.toContain('[!WARNING]');
+    expect(body).not.toContain('<details> fixes #3');
+    expect(body.split('\n').find((l) => l.startsWith('**HIGH**'))).toBe('**HIGH** · Ask @\u200bbob to look');
   });
 });
 

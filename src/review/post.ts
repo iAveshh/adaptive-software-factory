@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { sliceSafe, unmention } from '../cli/pr-body.js';
 import { isZforge, type Identity } from '../github/identity.js';
-import { box, cell, closer, fold, stopText } from '../github/layout.js';
+import { box, cell, fold, stopText, tameFences } from '../github/layout.js';
 import { signed, unsigned } from '../github/signature.js';
 import { withoutPostId } from '../github/voice.js';
 import { GhError, APPROVER_ROLES, isBotLogin, unedited, type IssueComment, type ReviewClient, type ReviewComment, type ReviewThread } from '../github/client.js';
@@ -107,7 +107,7 @@ export const LOW_REPLIES_MAX = 20;
 /** The one issue comment for lows closed by a reply that have no thread. The reply is cleaned again, one line, no double quote. */
 export function lowRepliesComment(entries: { f: Finding; reply: { text: string; at: string } }[]): string {
   const lines = entries.flatMap(({ f, reply }) => [
-    `- \`${f.id}\` · ${shownPath(f.file)} · ${f.title}`,
+    `- \`${f.id}\` · ${shownPath(f.file)} · ${titleOf(f)}`,
     `  Reply: "${oneLine(clean(reply.text, 500, [])).replace(/"/g, '\'')}"`,
     replyMarker(f.id, reply.at),
   ]);
@@ -129,6 +129,17 @@ export function dismissedNote(f: Finding): string {
 /** zforge's line over a suggestion that cleaning changed (findingText): shown as quoted, cleaned text. */
 const SUGGESTION_CHANGED = 'Suggested change, shown as plain text. You cannot commit it with one click, because zforge removed or cut part of it: hidden or unusual characters, very long white space, a secret, or text over the length limit.';
 
+/**
+ * A finding's title and body as they are posted: cleaned again, so one recorded by an earlier release is made as safe as
+ * a new one. zforge's own findings are zforge's text.
+ */
+const again = (f: Finding, s: string): string => (TRUSTED_FINDING_IDS.includes(f.id) ? s : clean(s, Number.MAX_SAFE_INTEGER, []));
+const titleOf = (f: Finding): string => again(f, f.title);
+const bodyOf = (f: Finding): string => again(f, f.body);
+/** True when `line` is the first line of the finding's post: as posted now, or as an earlier release wrote it. */
+const isTitleLine = (line: string | undefined, f: Finding, severity: Severity): boolean =>
+  tagsOf(severity).some((t) => line === `${t} · ${titleOf(f)}` || line === `${t} · ${f.title}`);
+
 /** What the reviewer saw, folded, or '' without any. */
 function seen(f: Finding): string {
   const evidence = f.evidence === undefined ? '' : clean(f.evidence, FINDING_EVIDENCE_CAP, []);
@@ -146,10 +157,10 @@ function seen(f: Finding): string {
  */
 export function findingText(f: Finding, cut = false, thread = false): string {
   const asks = thread && f.severity === 'decision';
-  let s = `${TAG[f.severity]} · ${f.title}`;
+  let s = `${TAG[f.severity]} · ${titleOf(f)}`;
   if (asks) s += `\n\n${howToAnswer(f.id, 'thread', f.body)}`;
   // A fence the reviewer left open is closed, so it cannot swallow what zforge writes below.
-  s += `\n\n${cut ? CUT_TEXT : `${f.body}${closer(f.body)}`}`;
+  s += `\n\n${cut ? CUT_TEXT : tameFences(bodyOf(f))}`;
   if (f.suggestion !== undefined && !cut) {
     // Made visible again (a record file is not trusted twice). A block is offered only for code nobody changed: not
     // when cleaning changed it, now or at record time (suggestionAsText), so a click never commits text that differs
@@ -269,7 +280,7 @@ export function notConfirmedList(rec: ReviewRecord): { full: string; cut: string
   const full: string[] = [];
   for (const f of gone.slice(0, NAMED_MAX)) {
     const where = f.line === undefined ? shownPath(f.file) : `${shownPath(f.file)}:${f.line}`;
-    const line = `- \`${f.id}\` · ${TAG[f.severity]} · ${where} · ${f.title}`;
+    const line = `- \`${f.id}\` · ${TAG[f.severity]} · ${where} · ${titleOf(f)}`;
     cut.push(line);
     full.push(line, `  Reason: "${oneLine(clean(f.secondLook?.reason ?? '', 500, [])).replace(/"/g, '\'')}"`);
   }
@@ -351,14 +362,14 @@ export function reviewPayload(rec: ReviewRecord, headSha: string, posted: Readon
     const where = f.line === undefined ? shownPath(f.file) : `${shownPath(f.file)}:${f.line}`;
     const answered = f.severity === 'decision' ? answeredBy.get(f.id) : undefined;
     if (f.status === 'open' && answered !== undefined && rec.bodyOnly.includes(f)) {
-      const line = `---\n\n${where} · **Decision answered by \`${answered}\`** · ${f.title}`;
+      const line = `---\n\n${where} · **Decision answered by \`${answered}\`** · ${titleOf(f)}`;
       entries.push({ full: line, cut: line });
     } else if (f.status === 'open') {
       entries.push({ full: `---\n\n${where}\n\n${findingText(f)}`, cut: `---\n\n${where}\n\n${findingText(f, true)}` });
     } else if (prev === undefined || prev.has(fingerprint(f)) || f.severity === 'decision') {
       const by = f.severity === 'decision' ? answeredBy.get(f.id) : undefined;
       const dis = f.closedBy === 'dismissed' && f.dismissed !== undefined ? (PLAIN_LOGIN.test(f.dismissed.login) ? `\`${f.dismissed.login}\`` : 'a person') : undefined;
-      const line = dis !== undefined ? `---\n\n${where} · **Dismissed by ${dis}** · ${TAG[f.severity]} · ${f.title}` : by === undefined ? `---\n\n${where} (${f.status}) · ${TAG[f.severity]} · ${f.title}` : `---\n\n${where} · **Decision answered by \`${by}\`** · ${f.title}`;
+      const line = dis !== undefined ? `---\n\n${where} · **Dismissed by ${dis}** · ${TAG[f.severity]} · ${titleOf(f)}` : by === undefined ? `---\n\n${where} (${f.status}) · ${TAG[f.severity]} · ${titleOf(f)}` : `---\n\n${where} · **Decision answered by \`${by}\`** · ${titleOf(f)}`;
       entries.push({ full: line, cut: line });
     }
   }
@@ -507,7 +518,7 @@ async function findingThreads(gh: ReviewClient, pr: number, rec: ReviewRecord, l
     const f = all(rec).find((x) => body.includes(findingMarker(x.id)));
     if (f === undefined || root.path !== f.file) continue;
     const firstLine = unsigned(body).split('\n', 1)[0]!;
-    const tag = (Object.keys(TAG) as Severity[]).find((s) => tagsOf(s).some((t) => firstLine === `${t} · ${f.title}`));
+    const tag = (Object.keys(TAG) as Severity[]).find((s) => isTitleLine(firstLine, f, s));
     if (tag === undefined) continue;
     const replies = comments.filter((c) => c.inReplyTo === root.id);
     if ((tag === 'decision') !== (f.severity === 'decision')) {
@@ -533,7 +544,7 @@ const lineless = (rec: ReviewRecord): Finding[] => rec.bodyOnly.filter((f) => f.
 export function decisionIssueText(f: Finding): string {
   const evidence = seen(f);
   return [
-    `${TAG[f.severity]} · ${f.title}`, howToAnswer(f.id, 'issue', f.body), `${f.body}${closer(f.body)}`, `On: ${shownPath(f.file)}`,
+    `${TAG[f.severity]} · ${titleOf(f)}`, howToAnswer(f.id, 'issue', f.body), tameFences(bodyOf(f)), `On: ${shownPath(f.file)}`,
     ...(evidence === '' ? [] : [evidence]), answerNote(f.id, 'issue'), findingMarker(f.id),
   ].join('\n\n');
 }
@@ -548,7 +559,7 @@ function decisionIssueComments(comments: IssueComment[], rec: ReviewRecord, log:
     if (f.severity !== 'decision') continue;
     for (const c of comments) {
       const body = lf(c.body);
-      if (!log.isIssueComment(c) || !body.includes(findingMarker(f.id)) || !tagsOf(f.severity).some((t) => unsigned(body).split('\n', 1)[0] === `${t} · ${f.title}`)
+      if (!log.isIssueComment(c) || !body.includes(findingMarker(f.id)) || !isTitleLine(unsigned(body).split('\n', 1)[0], f, f.severity)
         || !body.includes(`\n\nOn: ${shownPath(f.file)}\n\n`)) continue;
       const had = out.get(f.id);
       if (had === undefined || Date.parse(c.at) < Date.parse(had.at)) out.set(f.id, c);
@@ -966,7 +977,7 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
     if (t === undefined) continue;
     const m = replyMarker(id, reply.at);
     if (ts.some((x) => x.replies.some((c) => c.body.includes(m) && log.isComment(c)))) continue;
-    const body = signed(`${REPLY_CLOSES}\n\n${reply.text}${closer(reply.text)}\n\n${m}`);
+    const body = signed(`${REPLY_CLOSES}\n\n${tameFences(reply.text)}\n\n${m}`);
     log.comment(await gh.replyToReviewComment(pr, t.root.id, body), body);
     replied++;
   }
@@ -1072,14 +1083,15 @@ export function pausedComment(rec: ReviewRecord, replies: Replies, code: string)
   ].join('\n');
   const head = [stopText({ why: `the AI review is paused after round ${rec.round}`, todo }), '', `**Why:** ${because}`, ...reasons, '', '**Open findings:**'];
   const entries: { full: string; cut: string }[] = open.map((f) => {
-    const line = `- ${TAG[f.severity]} · ${shownPath(f.file)}${f.line === undefined ? '' : `:${f.line}`} · ${f.title}`;
+    const line = `- ${TAG[f.severity]} · ${shownPath(f.file)}${f.line === undefined ? '' : `:${f.line}`} · ${titleOf(f)}`;
     return { full: line, cut: line };
   });
   const answered = open.filter((f) => replies[f.id] !== undefined);
   if (answered.length > 0) {
     const title = '\n**What the agent that wrote the code replied:**';
     entries.push({ full: title, cut: title });
-    for (const f of answered) entries.push({ full: `- ${f.id}: ${replies[f.id]!.text}${closer(replies[f.id]!.text)}`, cut: `- ${f.id}: (cut)` });
+    // One line each, as lowRepliesComment: a reply that starts with a fence must not take the lines after it.
+    for (const f of answered) entries.push({ full: `- ${f.id}: "${oneLine(clean(replies[f.id]!.text, 500, [])).replace(/"/g, '\'')}"`, cut: `- ${f.id}: (cut)` });
   }
   return capped(head, entries, ['', PAUSED_MARKER, pausedCodeMarker(code)], '\n');
 }

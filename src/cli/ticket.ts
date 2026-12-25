@@ -381,6 +381,16 @@ export async function gateCmd(argv: string[]): Promise<number> {
       /* no time: the comment says so */
     }
   }
+  // A plan or code that exists already: nothing is written again, so the comment does not offer it.
+  if (kind === 'spec-ready' || kind === 'plan-ready') {
+    try {
+      const f = JSON.parse(str('facts') ?? '') as { planDrafted?: unknown; built?: unknown } | null;
+      if (f?.planDrafted === true) g.planned = true;
+      if (f?.built === true) g.built = true;
+    } catch {
+      /* unknown: the comment says it as for a first draft */
+    }
+  }
   if (kind === 'ticket-changed') {
     const s = snapshotFrom(v);
     if (s === null || s.sig !== required(v, 'sig')) throw new Blocked('the ticket snapshot is unreadable or does not match its signature');

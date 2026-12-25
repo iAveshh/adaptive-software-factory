@@ -3,7 +3,7 @@
  * what zforge measured itself, the ticket, pr.md's title and sections, then folds with the details. pr.md is
  * agent-written text: it is used only when it meets the standard, and is scrubbed, de-mentioned and capped.
  */
-import { cell, closer, fold, tameFences } from '../github/layout.js';
+import { cell, fold, tameFences } from '../github/layout.js';
 import { SIGNATURE, signed } from '../github/signature.js';
 import { closeSync, existsSync, openSync, readSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -210,9 +210,7 @@ function reviewRows(written: boolean, record: ReviewRecord | null, decisions: st
 
 /** An agent's text shortened to `max`: a cut never leaves a fence open. */
 function cutText(text: string, max: number): string {
-  if (text.length <= max) return tameFences(text);
-  const t = sliceSafe(text, max);
-  return tameFences(t + closer(t));
+  return tameFences(text.length <= max ? text : sliceSafe(text, max));
 }
 
 /** "**Why:** text", with the text on its own lines when it starts as a block. */
@@ -256,9 +254,15 @@ export function buildPrText(o: {
   const codes = Array.isArray(tr?.['exitCodes']) && tr['exitCodes'].length === 2 && tr['exitCodes'].every((c) => Number.isInteger(c)) ? (tr['exitCodes'] as number[]) : null;
   const command = typeof tr?.['command'] === 'string' && Number.isInteger(tr['exitCode']) ? oneLine(tr['command'], COMMAND_MAX) : null;
   const exit = command === null ? null : (tr!['exitCode'] as number);
+  // The result may be of an earlier version: it counts for this code only when its record names it.
+  const ranOn = typeof tr?.['codeSig'] === 'string' && /^[0-9a-f]{64}$/.test(tr['codeSig']) ? tr['codeSig'] : null;
+  const stale = o.code !== undefined && ranOn !== null && ranOn !== o.code;
+  const current = o.code === undefined || ranOn === o.code;
+  const passedText = tr?.['flaky'] === true && codes !== null ? `Passed on the second try (flaky: the first run ended with exit code ${codes[0]})` : 'Passed';
   const tests = exit === null ? 'Not run yet'
-    : exit !== 0 ? `⚠️ Failed (exit code ${exit})`
-      : tr!['flaky'] === true && codes !== null ? `Passed on the second try (flaky: the first run ended with exit code ${codes[0]})` : 'Passed';
+    : stale ? `${exit !== 0 ? '⚠️ Failed' : 'Passed'} for an earlier version of the code. Not tested yet for the newest.`
+      // A record of an earlier release names no code.
+      : `${exit !== 0 ? `⚠️ Failed (exit code ${exit})` : passedText}${current ? '' : ' in the last test run'}`;
   const base = json(read('baseline.json'));
   const baseRed = base?.['measured'] === true && Number.isInteger(base['exitCode']) && base['exitCode'] !== 0;
   const evidence = `zforge-evidence/${o.id}/`;
@@ -270,7 +274,9 @@ export function buildPrText(o: {
   const deploy = json(read('deploy.json'));
   const facts: StateFacts = {
     id: o.id,
-    tested: exit === 0,
+    tested: exit === 0 && current,
+    planned: (read('plan.md') ?? '').trim() !== '',
+    built: (read('test-output.txt') ?? '').trim() !== '',
     reviewed: o.code !== undefined && record?.green === true && record.codeSig === o.code,
     deployed: deploy?.['success'] !== true || o.code === undefined || o.deployedCode === undefined ? 'no' : o.deployedCode === o.code ? 'yes' : 'older',
     link: (file) => url(file as (typeof PR_SOURCES)[number]),
@@ -368,8 +374,23 @@ export function buildPrText(o: {
   const asked = spec === null ? [] : criteriaTexts(spec);
   const verified = verifiedPoints(parts.find((x) => x.name === 'How verified')?.body ?? '', asked.length);
   const short = (text: string): string => cell(sliceSafe(safe(text).replace(/\s+/g, ' '), POINT_MAX));
-  const points = verified === null ? '' : ['| # | What was asked | Result | Checked by |', '|---:|---|---|---|',
-    ...verified.points.map((p, i) => `| ${i + 1} | ${short(asked[i]!)} | ${p.result} | ${short(p.how)} |`)].join('\n');
+  const pointsHead = '| # | What was asked | Result | Checked by |\n|---:|---|---|---|';
+  const pointRows = verified?.points.map((p, i) => ({ passed: p.result === 'Passed', text: `| ${i + 1} | ${short(asked[i]!)} | ${p.result} | ${short(p.how)} |` })) ?? [];
+  /** The table of points in at most `space` characters: whole, or the rows that fit (not passed first) and a count. */
+  const pointsIn = (space: number): string => {
+    const whole = [pointsHead, ...pointRows.map((r) => r.text)].join('\n');
+    if (pointRows.length === 0) return '';
+    if (whole.length <= space) return whole;
+    const more = (n: number): string => `\n\nand ${n} more`;
+    let used = pointsHead.length + more(pointRows.length).length;
+    const shown: string[] = [];
+    for (const r of [...pointRows].sort((a, b) => Number(a.passed) - Number(b.passed))) {
+      if (used + r.text.length + 1 > space) break;
+      used += r.text.length + 1;
+      shown.push(r.text);
+    }
+    return shown.length === 0 ? '' : `${[pointsHead, ...shown].join('\n')}${more(pointRows.length - shown.length)}`;
+  };
   const passed = verified?.points.filter((p) => p.result === 'Passed').length ?? 0;
   const failed = verified?.points.filter((p) => p.result === 'Failed').length ?? 0;
   const unverified = (verified?.points.length ?? 0) - passed - failed;
@@ -391,13 +412,12 @@ export function buildPrText(o: {
     const risks = take(risk);
     const more = extra.map(take);
     const rest = take(out);
-    // The table of points is kept whole or left out.
-    const rowsFit = points.length <= room;
-    if (!rowsFit) cut = true;
-    else room -= points.length;
+    const points = pointsIn(Math.max(0, room));
+    if (points !== pointsIn(Number.MAX_SAFE_INTEGER)) cut = true;
+    room -= points.length;
     const notes = take(around);
     const full = url('pr.md') ?? `${evidence}pr.md`;
-    const how = [byAgent, ...(rowsFit && points !== '' ? [points] : []), ...(notes === '' ? [] : [notes])].join('\n\n');
+    const how = [byAgent, ...(points !== '' ? [points] : []), ...(notes === '' ? [] : [notes])].join('\n\n');
     return {
       cut,
       text: [

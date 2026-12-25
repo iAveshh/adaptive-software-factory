@@ -5,12 +5,16 @@ import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, rea
 import { join } from 'node:path';
 import { parse } from 'yaml';
 import { useWorkflowExecBundle, FROM_CLONE, SPEC_TO, V2, WF, WITH_SPEC, WRITE_SPEC, bad, comment, config, logOf, remoteRef, root, scenario, sh } from './helpers/workflow-exec.js';
-import { NET_FUNCTIONS } from '../src/ci/net-shell.js';
+import { NET_FUNCTIONS, NET_STOP, NET_LATE_STOP } from '../src/ci/net-shell.js';
 import { PRELUDE_CORE, runHarnessScript } from '../src/ci/script.js';
 
-/** What the stub of the prelude's stopped() logs for the network limit's two stops. */
-const NET_STOP_COMMENT = 'stopped: it could not set the network limit. The agent was not run.';
-const NET_LATE_COMMENT = 'stopped: it could not set the network limit for a trusted run. Nothing was verified.';
+/** What the stub of the prelude's stopped() logs for a call of the render: why and the details, without what to do. */
+const said = (call: string): string => {
+  const [why, , more] = [...call.matchAll(/"((?:\\.|[^"\\])*)"/g)].map((m) => m[1]!);
+  return `stopped: ${why}. ${more}`;
+};
+const NET_STOP_COMMENT = said(NET_STOP);
+const NET_LATE_COMMENT = said(NET_LATE_STOP);
 
 useWorkflowExecBundle();
 

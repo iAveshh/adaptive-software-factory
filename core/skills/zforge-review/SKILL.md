@@ -148,7 +148,7 @@ Write only `zforge-work/review/findings.json`, `zforge-work/review/e2e.md`, `zfo
 
 - `id`: 1 to 64 characters, letters, digits, `_`, `.` or `-` only (`^[A-Za-z0-9_.-]{1,64}$`), unique in the file;
 - `severity`: `high`, `medium`, `low` or `decision`;
-- `file`: a path listed in `zforge-work/changed-files.txt`, or the literal `PR description`. A finding on any other file is kept but moved to `PR description`, the path you named first in its body. Report a problem in an unchanged file only when the change causes or exposes the problem (a caller the change breaks): use `PR description` and name the file in the body;
+- `file`: a path listed in `zforge-work/changed-files.txt`, or the literal `PR description`. A finding on any other file is kept but moved to `PR description`, and zforge puts the path you gave at the top of its body. Report a problem in an unchanged file only when the change causes or exposes the problem (a caller the change breaks): use `PR description` and name the file in the body, after the first sentence;
 - `line`: optional, a line number in the new version of the file, inside a changed hunk; otherwise the finding goes in the review body;
 - `criterion`: optional, the acceptance criterion's number in the spec;
 - `title`: one line, at most 120 characters; `body`: at most 2000; `suggestion`: optional replacement text for the lines, at most 4000;

@@ -89,7 +89,7 @@ Acceptance criteria:
 
 3. Add the label `zforge` and submit. A workflow run starts in the Actions tab.
 
-   **Answer `3` only:** no agent runs on GitHub. Run `zforge run --issue <number>` again after each approval. Run it too whenever zforge comments that a stage is ready for a local run. See [local runs](guides/local-runs.md).
+   **Answer `3` only:** no agent runs on GitHub. Run `zforge run --issue <number>` again after each approval. Run it too whenever a zforge comment says `Your turn: run the next step on your computer.` See [local runs](guides/local-runs.md).
 4. Wait for a pull request from zforge. An agent step takes minutes, and one agent run stops after 20 minutes at most.
 5. Read `spec.md` in `zforge-evidence/issue-<number>/` on that pull request.
 6. Add the label `zforge:spec-approved` to the **pull request**, not the issue. A review approval does not count.

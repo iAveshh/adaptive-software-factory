@@ -12,7 +12,7 @@ import { DOCS } from '../docs-url.js';
 import { LOGIN_RE, PEOPLE_MAX } from './ticket.js';
 import { STAGES } from '../gates/gates.js';
 import { openQuestionCount, sectionOf } from '../evidence/document.js';
-import { box, closer, fold, stopText } from './layout.js';
+import { box, fold, stopText, tameFences } from './layout.js';
 import { defang, sliceSafe, unmention } from '../cli/pr-body.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { inert } from '../checks/results.js';
@@ -57,6 +57,9 @@ export interface GateInput {
   deployApproval?: 'environment' | 'label';
   /** deploy-approval: the time an approval must post-date (facts' deployUpdatedAt), when known. */
   since?: string;
+  /** spec-ready: a plan exists already. plan-ready: code is built already. Neither is written again. */
+  planned?: boolean;
+  built?: boolean;
   /** ticket-changed: the comment's text (changedComment). */
   text?: string;
   id?: string;
@@ -87,7 +90,7 @@ export const QUESTIONS_CAP = 2000;
  * mentions, cut at QUESTIONS_CAP and fenced with a backtick run longer than any in it, so the quote cannot close the
  * block. '' when the document has no such section (a plan need not); a line saying there are none when it says None.
  */
-export function openQuestions(doc: string, kind: 'spec' | 'plan', secrets: string[] = []): string {
+export function openQuestions(doc: string, kind: 'spec' | 'plan', secrets: string[] = [], rewrite = true): string {
   const s = sectionOf(doc, 'Open questions');
   if (s === null) return '';
   if (s.empty) return `Open questions in the ${kind}: none.`;
@@ -98,11 +101,25 @@ export function openQuestions(doc: string, kind: 'spec' | 'plan', secrets: strin
   const cut = text.length < s.body.trim().length ? `\n(cut at ${QUESTIONS_CAP} characters; the full list is in the ${kind})` : '';
   const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map((m) => m[0].length));
   const fence = '`'.repeat(Math.max(3, longest + 1));
-  return `**Open question${one ? '' : 's'}.** Answer ${one ? 'it' : 'them'} with \`/zforge revise\`, or approve and the ${kind} stays as it is:\n\n${fence}text\n${text}\n${fence}${cut}`;
+  return `**Open question${one ? '' : 's'}.** Answer ${one ? 'it' : 'them'} ${rewrite ? 'with `/zforge revise`' : `by editing the ${kind} on the branch`}, or approve and the ${kind} stays as it is:\n\n${fence}text\n${text}\n${fence}${cut}`;
 }
 
 /** At most this many points of the document are listed under "What you approve". */
 const POINTS_MAX = 8;
+
+/**
+ * A point draws only inline code and bold: outside code spans `[` is escaped (no link, picture or reference), a bare
+ * address is broken, and a leading `#` cannot start a heading.
+ */
+const plainPoint = (p: string): string =>
+  p
+    .split(/((?<!`)(`+)(?!`)[\s\S]*?(?<!`)\2(?!`))/)
+    // The split gives text, span, its backticks, text, ...
+    .map((part, i) => (i % 3 === 2 ? '' : i % 3 === 1 ? part : part
+      .replace(/(\\*)\[/g, (_, s: string) => `${s}${s.length % 2 === 1 ? '' : '\\'}[`)
+      .replace(/:(?=\/\/)|\bwww(?=\.)/gi, '$&\u200b')))
+    .join('')
+    .replace(/^#/, '\\#');
 
 /**
  * What the approver says yes to, in the document's own words: the spec's goals, the plan's task titles. One line each,
@@ -132,7 +149,7 @@ function points(doc: string, kind: 'spec' | 'plan', secrets: string[]): string[]
       more = item !== null || (more && /^\s+(?![-*+]\s|\d+[.)]\s)\S/.test(line));
     }
   }
-  const clean = found.map((p) => sliceSafe(unmention(defang(scrubSecrets(p, secrets))).replace(/\s+/g, ' ').replace(/^[\s`~]+(?=```|~~~)/, '').trim(), 300)).map((p) => (/^(```|~~~)/.test(p) ? `\u200b${p}` : p)).filter((p) => p !== '');
+  const clean = found.map((p) => sliceSafe(unmention(defang(scrubSecrets(p, secrets))).replace(/\s+/g, ' ').replace(/^[\s`~]+(?=```|~~~)/, '').trim(), 300)).map((p) => (/^(```|~~~)/.test(p) ? `\u200b${p}` : p)).filter((p) => p !== '').map(plainPoint);
   return clean.length <= POINTS_MAX ? clean : [...clean.slice(0, POINTS_MAX), `and ${clean.length - POINTS_MAX} more in the ${kind}`];
 }
 
@@ -142,24 +159,26 @@ function readyText(g: GateInput, doc: 'spec' | 'plan'): string {
   const id = g.id !== undefined && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(g.id) ? g.id : undefined;
   const who = g.approvers === undefined ? '' : ` Here only ${approverWords(g.approvers)} can approve.`;
   const after = doc === 'spec' ? 'Planning' : 'Building';
+  // A plan under this spec, or code for this plan, exists already: it is kept, and `/zforge revise` is refused.
+  const kept = doc === 'spec' ? g.planned === true : g.built === true;
   const starts = g.local === true
     ? `${after} starts when the person who runs this change runs \`node .zforge/zforge.mjs run ${id ?? '<id>'}\`.`
-    : `${after} starts by itself.`;
+    : kept ? 'zforge goes on by itself.' : `${after} starts by itself.`;
   const tier = `risk level ${g.tier ?? 'unknown'}`;
   const where = g.docUrl !== undefined ? `([read the full ${doc}](${g.docUrl}), ${tier})` : `(${tier}${id === undefined ? '' : `; the full ${doc} is \`zforge-evidence/${id}/${doc}.md\` on the branch`})`;
   const list = g.doc === undefined ? [] : points(g.doc, doc, g.secrets ?? []);
   const what = list.length === 0 ? `**What you approve:** the ${doc} ${where}` : `**What you approve** ${where}\n\n${list.map((p) => `- ${p}`).join('\n')}`;
-  const q = g.doc === undefined ? '' : openQuestions(g.doc, doc, g.secrets);
+  const q = g.doc === undefined ? '' : openQuestions(g.doc, doc, g.secrets, !kept);
   return [
     `### ${doc === 'spec' ? 'Spec' : 'Plan'} ready${n === 0 ? '' : `: ${n} question${n === 1 ? '' : 's'} for you`}`,
     box('IMPORTANT', [
       `**Your turn: approve the ${doc}, or ask for a change.**`,
       `- **Approve:** add the label \`zforge:${doc}-approved\`. ${starts}`,
-      `- **Change it:** comment \`/zforge revise\` and say what should be different.${who}`,
+      kept ? `- **Change it:** edit the ${doc} on the branch.${who}` : `- **Change it:** comment \`/zforge revise\` and say what should be different.${who}`,
     ].join('\n')),
     ...(q === '' ? [] : [q]),
-    `${what}${closer(what)}`,
-    fold('I approved, and nothing happens', `Only the label counts. GitHub's own "Approve" review does not start the next step. The label must be added by ${approverWords(g.approvers)}.`),
+    tameFences(what),
+    fold('I approved, and nothing happens', `Only the label counts. GitHub's own "Approve" review does not start the next step. The label must be added by ${approverWords(g.approvers)}. If the label is already there, it does not count: remove it and add it again.`),
   ].join('\n\n');
 }
 
@@ -364,7 +383,7 @@ export async function postGate(gh: GateClient, g: GateInput, warn: (m: string) =
         kind = 'unreadable';
         text = stopText({
           why: 'it could not read which checks your branch requires',
-          todo: 'set `ci.requiredChecks` in `zforge.yaml` to the names of those checks. Then comment `/zforge`.',
+          todo: 'set `ci.requiredChecks` in `zforge.yaml` on the default branch to the names of those checks. Then comment `/zforge`.',
           more: '`ci.enabled` is on. The job token may not be allowed to read the branch rules.',
         });
       } else if (ci.state === 'failed') {

@@ -384,9 +384,9 @@ export async function starterCheck(permission: (login: string) => Promise<string
   const ok = valid && (await approverCheck(permission)(login));
   const who = valid ? login : 'someone';
   const comment = `<!-- zforge:stopped -->\n${stopText({
-    why: `the \`zforge\` label was added by ${who}, who does not have write access to this repository, or the check could not be made`,
+    why: `it could not confirm that ${who}, who added the label \`zforge\`, may start it`,
     todo: 'a person with write access removes the label `zforge` and adds it again.',
-    more: 'The agent was not run.',
+    more: 'They do not have write access to this repository, or the check failed. The agent was not run.',
   })}`;
   return { ok, comment };
 }

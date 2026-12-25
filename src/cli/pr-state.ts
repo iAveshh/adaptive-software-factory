@@ -6,7 +6,7 @@ import { approverWords, specPlanApprovers, type ZforgeConfig } from '../config/s
 import { box, stopText } from '../github/layout.js';
 
 export interface PrState {
-  /** The stage the run stopped at ('' or unknown: no box, unless it failed). */
+  /** The stage the run stopped at ('' or unknown: no box, unless it failed; `none`: it can name none, and says so). */
   stage: string;
   failed: boolean;
   /** The commit the description is built from. */
@@ -25,6 +25,9 @@ export interface StateFacts {
   reviewed: boolean;
   /** `yes`: exactly this code was deployed; `older`: other code was. */
   deployed: 'yes' | 'older' | 'no';
+  /** A plan exists, and code is built: neither is written again. */
+  planned?: boolean;
+  built?: boolean;
   /** A link to a record file, or null (the file or the repository is unknown). */
   link: (file: string) => string | null;
 }
@@ -64,7 +67,10 @@ export function stateBox(state: PrState, config: ZforgeConfig, facts: StateFacts
       const url = facts.link(`${doc}.md`);
       return you([
         `**Your turn: approve the ${doc}.** Read ${url === null ? `the ${doc}` : `[the ${doc}](${url})`}, then add the label \`zforge:${doc}-approved\`.${approvers === undefined ? '' : ` Only ${approverWords(approvers)} can approve it.`} A pull request review does not count.`,
-        `To have it written again, comment \`/zforge revise\` and say what to change. ${NEWEST} has the details.`,
+        `If the label is already there, it does not count: remove it and add it again.`,
+        (doc === 'spec' ? facts.planned : facts.built) === true
+          ? `To change it, edit the ${doc} on the branch. ${NEWEST} has the details.`
+          : `To have it written again, comment \`/zforge revise\` and say what to change. ${NEWEST} has the details.`,
       ].join('\n'));
     }
     case 'await-decision':
@@ -72,7 +78,8 @@ export function stateBox(state: PrState, config: ZforgeConfig, facts: StateFacts
     case 'await-ai-review-help':
       return stopText({ why: 'the AI review is paused', todo: `comment \`/zforge\` to try again, close one finding with \`/dismiss <id> <reason>\`, or add the label \`zforge:ai-review-override\`. ${NEWEST} says why it paused.` });
     case 'await-ci':
-      return stopText({ why: 'your own checks have not passed', todo: `read ${NEWEST.toLowerCase()}. It says which checks zforge waits for and how to go on.` });
+      // Also while they run or have not started: only the comment knows which.
+      return you(`**zforge waits for your own checks.** ${NEWEST} says what to do.`);
     case 'ci':
       return `**zforge is waiting for your own checks${short === null ? '' : ` on commit \`${short}\``}.** Nothing is needed from you yet.`;
     case 'await-review':
@@ -89,8 +96,13 @@ export function stateBox(state: PrState, config: ZforgeConfig, facts: StateFacts
     case 'done': {
       const older = facts.deployed === 'older' ? '\nAn older version of this code is deployed, not this one.' : '';
       if (state.inTurn === true) return `**zforge is merging this change in its turn.** Nothing is needed from you.${done()}${older}`;
-      return you(`**Your turn: merge this change.**${done()} ${mergeHow(config.mergeLine.enabled)}${older}`);
+      // The run cannot know whether a merge request is waiting.
+      const asked = config.mergeLine.enabled ? '\nIf you already commented `/zforge merge`, nothing more is needed unless a newer zforge comment below says so.' : '';
+      return you(`**Your turn: merge this change.**${done()} ${mergeHow(config.mergeLine.enabled)}${asked}${older}`);
     }
+    case 'none':
+      // A run that can name no stage (a blocked ticket, protected files that differ): no box, and no claim.
+      return `${NEWEST} says where this change stands.`;
     default:
       return '';
   }
