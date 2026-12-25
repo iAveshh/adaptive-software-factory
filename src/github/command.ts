@@ -12,6 +12,7 @@
 import { isZforge, type Identity } from './identity.js';
 import { approverCheck, isBotLogin, unedited, type IssueComment, type ReviewComment, type ReviewThread } from './client.js';
 import { LOGIN_RE } from './ticket.js';
+import { clean, oneLine as flat } from '../review/findings.js';
 import type { RunFacts, Stage } from '../gates/gates.js';
 
 /** What a comment that starts with `/zforge` asks for (first line only, M4). */
@@ -61,6 +62,13 @@ export const FEEDBACK_CAP = 20 * 1024;
 export const FIX_THREADS_MAX = 30;
 export const FIX_TEXT_CAP = 2000;
 export const FIX_CAP = 40 * 1024;
+/** The command's own text, in the fix and the redraft input (the file caps still hold). */
+export const FIX_COMMAND_CAP = 16_000;
+/** What the agent may say about one point, its title as listed, the answers file, and how often a command is given back. */
+const ANSWER_CAP = 600;
+const TITLE_CAP = 100;
+export const ANSWERS_MAX = 100_000;
+export const UNANSWERED_RETRIES = 2;
 /** Distinct authors whose permission is looked up per read; text of later authors is left out. */
 export const COMMAND_LOOKUPS = 10;
 
@@ -84,7 +92,8 @@ export const COMMANDS_HELP = HELP.join('\n');
 /** Without the merge line (mergeLine.enabled: false) its commands are not offered. */
 const commandsHelp = (line: boolean): string => (line ? COMMANDS_HELP : HELP.filter((h) => !h.startsWith('- `/zforge merge')).join('\n'));
 
-const LIMITED_RE = /^Zforge-Usage-Limit: command ([1-9][0-9]{0,18})$/;
+/** The lines that give a claimed command back: a usage limit, or a fix that left points without an answer. */
+const GIVEN_RE = /^Zforge-(?:Usage-Limit|Fix-Unanswered): command ([1-9][0-9]{0,18})$/;
 
 /**
  * The whole lines of `log` that match `re`. Lines end at \n only, as in the guards that refuse these trailers from an
@@ -94,13 +103,21 @@ const trailerLines = (log: string, re: RegExp): RegExpExecArray[] => log.split('
 
 /**
  * The kinds of handled commands this change's commits name (`log`: their messages, scoped to the change, M1). A run that
- * stopped at a usage limit gives its command back (a Zforge-Usage-Limit line): the command is open again while there are
- * at least as many of those lines as claims of it (it can stop at the limit more than once).
+ * stopped at a usage limit, or a fix that left points without an answer, gives its command back (a Zforge-Usage-Limit or
+ * Zforge-Fix-Unanswered line): the command is open again while there are at least as many of those lines as claims of it
+ * (it can happen more than once).
  */
 export function handledFromLog(log: string): { id: number; kind: 'revise-spec' | 'revise-plan' | 'fix' | 'update' | 'refused' }[] {
   const all = trailerLines(log, HANDLED_RE).map((m) => ({ kind: m[1] as 'revise-spec' | 'revise-plan' | 'fix' | 'update' | 'refused', id: Number(m[2]) }));
-  const given = trailerLines(log, LIMITED_RE).map((m) => Number(m[1]));
+  const given = trailerLines(log, GIVEN_RE).map((m) => Number(m[1]));
   return all.filter((h) => given.filter((id) => id === h.id).length < all.filter((o) => o.id === h.id).length);
+}
+
+/** The fix commands that were given back and not claimed again: their points still wait for an answer. */
+export function openFixes(log: string): Set<number> {
+  const handled = handledFromLog(log);
+  const given = new Set(trailerLines(log, GIVEN_RE).map((m) => Number(m[1])));
+  return new Set(trailerLines(log, HANDLED_RE).filter((m) => m[1] === 'fix').map((m) => Number(m[2])).filter((id) => given.has(id) && !handled.some((h) => h.id === id)));
 }
 
 /** The change was verified at some point: a Zforge-Verified-Code line with a CODE SIG among its commits (M5, "or was"). */
@@ -207,6 +224,13 @@ function cut(s: string, n: number, note: string): string {
   return `${/[\ud800-\udbff]$/.test(t) ? t.slice(0, -1) : t}\n${note}`;
 }
 const lf = (s: string): string => s.replace(/\r\n?/g, '\n');
+/** The command's own text: at most FIX_COMMAND_CAP characters and `max` in `size` (some scripts take several bytes). */
+function commandText(s: string, size: (t: string) => number, max: number): { text: string; cut: boolean } {
+  const all = lf(s);
+  let n = Math.min(all.length, FIX_COMMAND_CAP);
+  while (size(all.slice(0, n)) > max) n = Math.floor(n * 0.9);
+  return n === all.length ? { text: all, cut: false } : { text: cut(all, n, `[cut at ${n} characters]`), cut: true };
+}
 const oneLine = (s: string, max: number): string => s.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 const zforgeText = (s: string): boolean => s.includes('<!-- zforge:') || /^\s*\/(zforge|decide|dismiss)\b/.test(s);
 
@@ -254,7 +278,7 @@ async function byPeople(items: TextItem[], isPerson: IsPerson): Promise<{ kept: 
 export async function feedbackFile(o: {
   cmd: CommandComment; doc: 'spec' | 'plan'; since?: string | undefined;
   prComments: IssueComment[]; issueComments: IssueComment[]; reviewComments: ReviewComment[]; reviews: ReviewBody[]; isPerson: IsPerson;
-}): Promise<{ text: string; count: number }> {
+}): Promise<{ text: string; count: number; commandCut: boolean; textsCut: number; left: number }> {
   const after = (at: string): boolean => o.since === undefined || Number.isNaN(Date.parse(o.since)) || Date.parse(at) > Date.parse(o.since);
   const items: TextItem[] = [
     ...o.prComments.filter((c) => c.id !== o.cmd.id && !c.bot).map((c) => ({ login: c.login, at: c.at, where: 'pull request comment', body: c.body })),
@@ -264,6 +288,7 @@ export async function feedbackFile(o: {
   ].filter((x) => x.body.trim() !== '' && !zforgeText(x.body) && after(x.at));
   const { kept, left } = await byPeople(items, o.isPerson);
   const top = kept.slice(0, FEEDBACK_MAX);
+  const own = commandText(o.cmd.text, (t) => Buffer.byteLength(t, 'utf8'), FEEDBACK_CAP - 1024);
   const head = [
     FEEDBACK_HEADER,
     '',
@@ -271,7 +296,7 @@ export async function feedbackFile(o: {
     '',
     '## What the command asks (the requester\'s text)',
     '',
-    o.cmd.text === '' ? '(no text: read the comments below)' : cut(lf(o.cmd.text), FEEDBACK_COMMENT_CAP, `[cut at ${FEEDBACK_COMMENT_CAP} characters]`),
+    o.cmd.text === '' ? '(no text: read the comments below)' : own.text,
     '',
     `## Comments of people with write access since the ${o.doc} was drafted (oldest first)`,
     '',
@@ -288,7 +313,8 @@ export async function feedbackFile(o: {
   }
   const out = left + kept.length - fit.length;
   const text = `${head}${fit.length === 0 ? '(none)\n' : ''}${out > 0 ? `(${out} older or unchecked comments left out)\n\n` : ''}${fit.join('\n')}`;
-  return { text: size(text) > FEEDBACK_CAP ? Buffer.from(text, 'utf8').subarray(0, FEEDBACK_CAP).toString('utf8').replace(/�$/, '') : text, count: fit.length };
+  const textsCut = top.slice(0, fit.length).filter((x) => lf(x.body).length > FEEDBACK_COMMENT_CAP).length;
+  return { text: size(text) > FEEDBACK_CAP ? Buffer.from(text, 'utf8').subarray(0, FEEDBACK_CAP).toString('utf8').replace(/�$/, '') : text, count: fit.length, commandCut: own.cut, textsCut, left: out };
 }
 
 /** A human finding (M5): the AI reviewer's finding shape, ids h1, h2, ... */
@@ -311,7 +337,7 @@ export interface HumanFinding {
  */
 export async function humanFindings(o: {
   cmd: CommandComment; threads: ReviewThread[]; reviewComments: ReviewComment[]; reviews: ReviewBody[]; isPerson: IsPerson; who: Identity;
-}): Promise<{ text: string; findings: HumanFinding[]; threads: { finding: string; comment: number }[]; left: number }> {
+}): Promise<{ text: string; findings: HumanFinding[]; threads: { finding: string; comment: number }[]; left: number; cut: { command: boolean; texts: number } }> {
   const byRoot = new Map<number, ReviewComment[]>();
   for (const c of o.reviewComments) {
     const root = c.inReplyTo ?? c.id;
@@ -328,7 +354,13 @@ export async function humanFindings(o: {
     if (comment !== undefined) threads.push({ finding: id, comment });
     return true;
   };
-  if (o.cmd.text !== '') add({ file: 'pull request comment', title: `The /zforge fix comment of ${o.cmd.login}`, body: cut(lf(o.cmd.text), FIX_TEXT_CAP, `[cut at ${FIX_TEXT_CAP} characters]`) });
+  const own = commandText(o.cmd.text, (t) => Buffer.byteLength(JSON.stringify(t), 'utf8'), FIX_CAP - 8 * 1024);
+  let texts = 0;
+  const trim = (s: string): string => {
+    if (s.length > FIX_TEXT_CAP) texts++;
+    return cut(s, FIX_TEXT_CAP, `[cut at ${FIX_TEXT_CAP} characters]`);
+  };
+  if (o.cmd.text !== '') add({ file: 'pull request comment', title: `The /zforge fix comment of ${o.cmd.login}`, body: own.text });
   const open = o.threads.filter((t) => !t.isResolved);
   let taken = 0;
   for (const t of open) {
@@ -347,7 +379,7 @@ export async function humanFindings(o: {
     const f: Omit<HumanFinding, 'id' | 'severity' | 'status'> = {
       file: root.path === '' ? 'pull request' : root.path,
       title: `Review thread of ${root.login}: ${oneLine(root.body, 100)}`,
-      body: cut(parts.join('\n\n'), FIX_TEXT_CAP, `[cut at ${FIX_TEXT_CAP} characters]`),
+      body: trim(parts.join('\n\n')),
     };
     if (root.line !== undefined) f.line = root.line;
     if (add(f, root.id)) taken++;
@@ -361,10 +393,10 @@ export async function humanFindings(o: {
   }
   for (const r of latest.values()) {
     if ((r.state ?? '').toUpperCase() !== 'CHANGES_REQUESTED' || r.body.trim() === '' || zforgeText(r.body) || isBotLogin(r.login) || !(await o.isPerson(r.login))) continue;
-    if (!add({ file: 'pull request review', title: `Changes requested by ${r.login}`, body: cut(lf(r.body), FIX_TEXT_CAP, `[cut at ${FIX_TEXT_CAP} characters]`) })) left++;
+    if (!add({ file: 'pull request review', title: `Changes requested by ${r.login}`, body: trim(lf(r.body)) })) left++;
   }
   const text = `${JSON.stringify({ untrusted: FINDINGS_HEADER, findings, leftOut: left }, null, 2)}\n`;
-  return { text, findings, threads, left };
+  return { text, findings, threads, left, cut: { command: own.cut, texts } };
 }
 
 /** What the pending-command step needs from GitHub. */
@@ -386,6 +418,13 @@ export interface PendingResult {
   feedback?: string;
   findings?: string;
   threads?: { finding: string; comment: number }[];
+  /** The ids of the findings, for the fix run's prompt. */
+  ids?: string[];
+}
+
+/** What a "started" comment says when a text did not reach the agent whole. */
+function cutNote(command: boolean, texts: number): string {
+  return `${command ? ` Your command text was too long, so its end was cut off (the limit is 16,000 characters, fewer for some scripts). Put what is missing into review comments or a later command.` : ''}${texts > 0 ? ` ${texts} other text${texts === 1 ? ' was' : 's were'} cut at ${FIX_TEXT_CAP.toLocaleString('en-US')} characters.` : ''}`;
 }
 
 /**
@@ -456,7 +495,7 @@ export async function pendingCommand(gh: CommandClient, o: { pr: number; issue: 
     let issueComments: IssueComment[] = [];
     if (o.issue !== null) issueComments = await gh.issueComments(o.issue).catch(() => []);
     const f = await feedbackFile({ cmd, doc: v.doc, since, prComments: comments, issueComments, reviewComments, reviews, isPerson });
-    await once(startedMarker(cmd.id), `Zforge: redrafting the ${v.doc} for the \`/zforge revise\` of @${cmd.login} (with ${f.count} comment${f.count === 1 ? '' : 's'} posted since it was drafted). If no result follows, comment the command again.`);
+    await once(startedMarker(cmd.id), `Zforge: redrafting the ${v.doc} for the \`/zforge revise\` of @${cmd.login} (with ${f.count} comment${f.count === 1 ? '' : 's'} posted since it was drafted). If no result follows, comment the command again.${cutNote(f.commandCut, f.textsCut)}${f.left > 0 ? ` ${f.left} older or unchecked comment${f.left === 1 ? ' was' : 's were'} left out.` : ''}`);
     return { line: `revise-${v.doc} ${cmd.id}`, feedback: f.text };
   }
   const h = await humanFindings({ cmd, threads: await gh.listReviewThreads(o.pr), reviewComments, reviews, isPerson, who: o.who });
@@ -466,8 +505,79 @@ export async function pendingCommand(gh: CommandClient, o: { pr: number; issue: 
     await refuseOnce(`${handledMarker(cmd.id)}\nZforge: the \`/zforge fix\` of @${cmd.login} was not run: nothing to fix (no unresolved review thread or change request of a person with write access${h.left > 0 ? ' that fits the limits' : ''}). Put what to fix after the command, or leave review comments first.`);
     return { line: `refused ${cmd.id}` };
   }
-  await once(startedMarker(cmd.id), `Zforge: one fix run for the \`/zforge fix\` of @${cmd.login}: ${n} item${n === 1 ? '' : 's'} passed on (unresolved review threads and change requests of people with write access)${h.left > 0 ? `; ${h.left} left out (the limit is ${FIX_THREADS_MAX} threads and ${FIX_CAP / 1024} KB)` : ''}. Verification runs again after it. If no result follows, comment the command again.`);
-  return { line: `fix ${cmd.id}`, findings: h.text, threads: h.threads };
+  await once(startedMarker(cmd.id), `Zforge: one fix run for the \`/zforge fix\` of @${cmd.login}: ${n} item${n === 1 ? '' : 's'} passed on (unresolved review threads and change requests of people with write access)${h.left > 0 ? `; ${h.left} left out (the limit is ${FIX_THREADS_MAX} threads and ${FIX_CAP / 1024} KB)` : ''}. Verification runs again after it. If no result follows, comment the command again.${cutNote(h.cut.command, h.cut.texts)}`);
+  return { line: `fix ${cmd.id}`, findings: h.text, threads: h.threads, ids: h.findings.map((f) => f.id) };
+}
+
+/** One point of a fix run and what became of it: `result` undefined is no answer. */
+export interface FixPoint {
+  id: string;
+  /** Cleaned: it holds a person's words. */
+  title: string;
+  result?: 'fixed' | 'not-fixed';
+  /** The agent's words, cleaned. */
+  text?: string;
+  /** It said fixed, but the run changed no code. */
+  unchanged?: boolean;
+}
+export interface FixJudged {
+  /** answered: handled. retry: the command is given back. final: points stay open, the command is used up. */
+  verdict: 'answered' | 'retry' | 'final';
+  points: FixPoint[];
+  givenBack: number;
+}
+
+/**
+ * The agent's answers (`answers`: the text of answers.json, null when there is no file that may be read) against the
+ * findings the run was given. Every id needs a result and a text; "fixed" counts only when the run changed code.
+ * Unknown ids are ignored. Throws when the findings cannot be read (nothing is counted as answered then).
+ */
+export function judgeFix(o: { findings: string; answers: string | null; changed: boolean; givenBack: number; secrets: string[] }): FixJudged {
+  const list = (JSON.parse(o.findings) as { findings?: { id?: unknown; title?: unknown }[] }).findings;
+  if (!Array.isArray(list) || list.length === 0) throw new Error('the findings of the fix run cannot be read');
+  let answers: Record<string, unknown> = {};
+  try {
+    const parsed = o.answers === null || Buffer.byteLength(o.answers, 'utf8') > ANSWERS_MAX ? null : (JSON.parse(o.answers) as unknown);
+    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) answers = parsed as Record<string, unknown>;
+  } catch {
+    /* no answers */
+  }
+  const line = (s: string, cap: number): string => flat(clean(flat(s), cap, o.secrets));
+  const points = list.map((f): FixPoint => {
+    const id = String(f.id);
+    const p: FixPoint = { id, title: line(String(f.title), TITLE_CAP) };
+    const a = Object.hasOwn(answers, id) ? (answers[id] as { result?: unknown; text?: unknown } | null) : null;
+    if (a === null || typeof a !== 'object' || (a.result !== 'fixed' && a.result !== 'not-fixed') || typeof a.text !== 'string') return p;
+    const text = line(a.text, ANSWER_CAP);
+    if (text === '') return p;
+    if (a.result === 'fixed' && !o.changed) return { ...p, unchanged: true };
+    return { ...p, result: a.result, text };
+  });
+  const verdict = points.every((p) => p.result !== undefined) ? 'answered' : o.givenBack < UNANSWERED_RETRIES ? 'retry' : 'final';
+  return { verdict, points, givenBack: o.givenBack };
+}
+
+const said = (p: FixPoint): string => `${p.result === 'fixed' ? 'fixed' : 'not fixed'}. The agent says: ${p.text}`;
+
+/** The one comment on the pull request after a judged fix run: each point and what became of it. */
+function fixSummary(id: number, j: FixJudged, how: string, pushed: boolean): string {
+  const answered = j.points.filter((p) => p.result !== undefined).map((p) => `- ${p.id}, ${p.title}: ${said(p)}`);
+  const open = j.points.filter((p) => p.result === undefined).map((p) => `- ${p.id}, ${p.title}: ${p.unchanged === true ? 'the agent said fixed, but the run changed no code' : 'no answer'}`);
+  const note = `The texts after "The agent says" are the agent's own words, not checked by zforge.`;
+  if (j.verdict === 'answered') return [`<!-- zforge:fix-answers ${id} -->`, `Zforge: what became of the points of \`/zforge fix\` (comment ${id}); ${how}. ${note}`, '', ...answered].join('\n');
+  const next = j.verdict === 'retry'
+    ? 'Comment `/zforge` and zforge tries these points again, or write a new `/zforge fix`.'
+    : 'This was the third try, so the command is used up and the points above stay open. Comment `/zforge` and zforge goes on without them, or write a new `/zforge fix`.';
+  return [
+    `<!-- zforge:fix-unanswered ${id} ${j.givenBack + 1} -->`,
+    `Zforge: the run for \`/zforge fix\` (comment ${id}) left ${open.length} of ${j.points.length} points without an answer, so they are not handled and zforge stops here: this run verifies, reviews and deploys nothing. In this run, ${how}.${pushed ? ' The code it pushed stays on the branch.' : ''}`,
+    '',
+    'Without an answer:',
+    ...open,
+    ...(answered.length === 0 ? [] : ['', `Answered. ${note}`, ...answered]),
+    '',
+    next,
+  ].join('\n');
 }
 
 /**
@@ -481,6 +591,8 @@ export async function commandDone(gh: Pick<CommandClient, 'issueComments' | 'com
   lost?: boolean;
   /** B1: the run of a claimed command failed; a claimed command never runs again by itself. */
   failed?: boolean;
+  /** A fix run's answers (judgeFix): the comment that lists them, and what the thread replies say. */
+  judged?: FixJudged;
 }): Promise<number> {
   if (o.failed === true) {
     const marker = failedMarker(o.id);
@@ -501,11 +613,22 @@ export async function commandDone(gh: Pick<CommandClient, 'issueComments' | 'com
   const marker = answeredMarker(o.id);
   const replied = new Set((await gh.listReviewComments(o.pr)).filter((c) => c.body.includes(marker) && c.inReplyTo !== undefined).map((c) => c.inReplyTo!));
   let n = 0;
+  const what = o.lost === true ? `its commits did not reach the branch (commit ${o.commit} records the run)`
+    : o.changed ? `the commit that followed it is ${o.commit}` : `it changed no code (commit ${o.commit} records the run)`;
+  if (o.judged !== undefined) {
+    const summary = fixSummary(o.id, o.judged, what, o.changed);
+    if (!(await gh.issueComments(o.pr)).some((c) => c.body.startsWith(summary.split('\n')[0]!))) {
+      await gh.comment(o.pr, summary);
+      n++;
+    }
+  }
   for (const t of o.threads) {
     if (!Number.isSafeInteger(t.comment) || t.comment <= 0 || replied.has(t.comment)) continue;
-    const what = o.lost === true ? `its commits did not reach the branch (commit ${o.commit} records the run)`
-      : o.changed ? `the commit that followed it is ${o.commit}` : `it changed no code (commit ${o.commit} records the run)`;
-    await gh.replyToReviewComment(o.pr, t.comment, `${marker}\nZforge: this thread went to the fix run of \`/zforge fix\` (comment ${o.id}) as ${/^h[0-9]{1,3}$/.test(t.finding) ? t.finding : 'a finding'}; ${what}. zforge does not resolve threads: resolve it when the change answers it.`);
+    const p = o.judged?.points.find((x) => x.id === t.finding);
+    // A point that will be tried again gets its reply then.
+    if (o.judged?.verdict === 'retry' && p?.result === undefined) continue;
+    const answer = o.judged === undefined ? '' : p?.result === undefined ? ' The agent gave no answer for it, so it stays open.' : ` Result: ${said(p)}`;
+    await gh.replyToReviewComment(o.pr, t.comment, `${marker}\nZforge: this thread went to the fix run of \`/zforge fix\` (comment ${o.id}) as ${/^h[0-9]{1,3}$/.test(t.finding) ? t.finding : 'a finding'}; ${what}.${answer}${answer === '' || answer.endsWith('.') ? '' : '.'} zforge does not resolve threads: resolve it when the change answers it.`);
     n++;
   }
   return n;
