@@ -52,7 +52,7 @@ export function gaveUpComment(o: { token: string; changeId: string; outcome: str
   const next = o.outcome === 'success' && stage === 'await-review'
     ? ' The code as it is now has no approval of a named reviewer (the merge of the default branch or a push changes the code). To go on, a named reviewer approves this pull request, then comment `/zforge`.'
     : '';
-  return `${held} ${why}.${next} The other changes go on. When it is finished again it goes back to its place by itself.`;
+  return `${held} ${why}.${next} The other changes go on. When it is finished again it goes back to its place by itself. After a push by a person, or a \`/zforge fix\` or \`/zforge revise\`, it does not: ${AGAIN} then.`;
 }
 
 export function scopeComment(o: { id: number; tip: string; changeId: string; files: string[]; marked?: string[]; defaultBranch: string }): string {

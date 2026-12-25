@@ -506,6 +506,18 @@ describe('lineStep', () => {
     expect(hub.merges).toHaveLength(1);
   });
 
+  it('a turn given up says that a push needs a new /zforge merge, and a push does need one', async () => {
+    turn();
+    await step(ended('issue-1', { token: TOKEN1, outcome: 'failure', stage: 'verify' }));
+    expect(hub.told(1)[0]).toContain('gave up its turn');
+    expect(hub.told(1)[0]).toContain('goes back to its place by itself');
+    expect(hub.told(1)[0]).toContain('After a push by a person, or a `/zforge fix` or `/zforge revise`, it does not: comment `/zforge merge` again');
+    onChange('issue-1', { 'a.txt': 'fixed\n' }, 'alice');
+    await step(ended('issue-1'));
+    expect(hub.merges).toEqual([]);
+    expect(store.state.entries).toEqual({});
+  });
+
   it('the place is told once per command', async () => {
     turn();
     change('issue-2', 2, { 'b.txt': 'b\n' });
