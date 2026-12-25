@@ -324,6 +324,7 @@ export interface Review {
  *   permission:   gh api repos/<repo>/collaborators/<login>/permission
  *   reviews:      gh api repos/<repo>/pulls/<n>/reviews --paginate --slurp   (REST: commit_id per review)
  *   comment:      gh pr comment <n> --repo <repo> --body <body>
+ *   closeIssue:   gh api -X PATCH repos/<repo>/issues/<n> --input <private temp file>
  *   postComment:  gh api -X POST repos/<repo>/issues/<n>/comments --input <private temp file>
  *   issueComments, revocations, zforgeComments: gh api repos/<repo>/issues/<n>/comments --paginate --slurp
  *   issueComment: gh api repos/<repo>/issues/comments/<id>
@@ -848,6 +849,11 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
       labels: names(o.labels, 'name'), assignees: names(o.assignees, 'login'),
       updatedAt: o.updated_at, state: typeof o.state === 'string' ? o.state : 'unknown', isPr: o.pull_request !== undefined && o.pull_request !== null,
     };
+  }
+
+  /** Closes an issue as completed. */
+  async closeIssue(n: number): Promise<void> {
+    await this.ghPost(`repos/${this.repo}/issues/${n}`, { state: 'closed', state_reason: 'completed' }, 'PATCH');
   }
 
   /** The branch exists on this repository (REST 404: it does not). Other failures throw.

@@ -11,6 +11,7 @@ import { APPROVER_ROLES, isBotLogin, type BranchPull, type BranchPush, type Issu
 import { parseCommand } from '../github/command.js';
 import { LOGIN_RE } from '../github/ticket.js';
 import { earlyComment, failedMergeComment, gaveUpComment, lostTurnComment, mergingComment, movedComment, notFinishedComment, outComment, placeComment, refusedMergeComment, reviewComment, scopeComment } from './comments.js';
+import { issueNumberOf } from '../change-id.js';
 import type { ZforgeConfig } from '../config/schema.js';
 import { objection, type ReviewClientOfLine } from './reviews.js';
 import { requestOf, type RequestState } from './request.js';
@@ -36,6 +37,8 @@ export interface RunEnd {
 }
 
 export interface LineClient extends ReviewClientOfLine {
+  issueInfo(n: number): Promise<{ state: string; isPr: boolean }>;
+  closeIssue(n: number): Promise<void>;
   branchPull(branch: string): Promise<BranchPull | null>;
   issueComments(pr: number): Promise<IssueComment[]>;
   comment(pr: number, body: string): Promise<void>;
@@ -439,12 +442,25 @@ async function attempt(d: LineDeps, o: StepInput, log: (m: string) => void): Pro
       delete s.entries[change];
       if (s.turn?.change === change) s.turn = null;
       log(`${change}: merged`);
+      await closeTicket(change);
       if (done.sha !== null) await checkMerge(change, done.sha, done.method, base, r.tip);
     } catch (e) {
       if (e instanceof LostLease) throw e;
       log(`${change}: could not be checked or merged (${why(e)})`);
       // A turn that ends here would be given again and again.
       if (turnRun) await hold(failedMergeComment(key));
+    }
+  }
+
+  /** GitHub does not close the issue for a merge by the job's token. Only an `issue-<n>` change; a failure is logged. */
+  async function closeTicket(change: string): Promise<void> {
+    const issue = issueNumberOf(change);
+    if (issue === null) return;
+    try {
+      const found = await readAgain(d.sleep, () => d.gh.issueInfo(issue), () => false);
+      if (found.state === 'open' && !found.isPr) await d.gh.closeIssue(issue);
+    } catch (e) {
+      log(`${change}: issue #${issue} could not be closed (${why(e)})`);
     }
   }
 

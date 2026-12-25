@@ -74,6 +74,19 @@ class Hub implements LineClient {
   async issueLabels(): Promise<string[]> {
     return [];
   }
+  /** Issues by number: open until closed. */
+  issues = new Map<number, { state: string; isPr: boolean }>();
+  closed: number[] = [];
+  closeFails = false;
+  async issueInfo(n: number) {
+    const i = this.issues.get(n) ?? { state: 'open', isPr: false };
+    return { number: n, title: 't', body: '', author: 'alice', labels: [], assignees: [], updatedAt: '2026-12-24T00:00:00Z', ...i };
+  }
+  async closeIssue(n: number): Promise<void> {
+    if (this.closeFails) throw new Error('403');
+    this.closed.push(n);
+    this.issues.set(n, { state: 'closed', isPr: false });
+  }
   async branchPull(branch: string): Promise<BranchPull | null> {
     if (this.flaky.pull > 0 && this.flaky.pull--) throw new Error('502');
     const p = this.pulls.get(branch);
@@ -1151,6 +1164,47 @@ describe('lineStep: a lost turn', () => {
     await step(null);
     expect(hub.told(1).join('\n')).not.toContain('@everyone');
     expect(hub.told(1).some((b) => b.startsWith('<!-- zforge:line-lost '))).toBe(true);
+  });
+});
+
+describe('lineStep: the ticket of a merged change', () => {
+  const merge = async (id: string): Promise<string[]> => {
+    change(id, 1, { 'a.txt': 'a\n' });
+    ask(1);
+    return step(ended(id));
+  };
+
+  it('a GitHub issue is closed after zforge merged', async () => {
+    await merge('issue-7');
+    expect(hub.merges).toHaveLength(1);
+    expect(hub.closed).toEqual([7]);
+  });
+
+  it.each([['closed', false], ['open', true]] as const)('left alone when it is %s (a pull request: %s)', async (state, isPr) => {
+    hub.issues.set(7, { state, isPr });
+    await merge('issue-7');
+    expect(hub.merges).toHaveLength(1);
+    expect(hub.closed).toEqual([]);
+  });
+
+  it('a Jira change closes nothing', async () => {
+    await merge('ABC-7');
+    expect(hub.merges).toHaveLength(1);
+    expect(hub.closed).toEqual([]);
+  });
+
+  it('nothing is closed when nothing was merged', async () => {
+    hub.refuse = 'no';
+    await merge('issue-7');
+    expect(hub.closed).toEqual([]);
+  });
+
+  it('a failure to close is a log line, in no comment', async () => {
+    hub.closeFails = true;
+    const log = await merge('issue-7');
+    expect(log.join('\n')).toContain('issue #7 could not be closed');
+    expect(log.join('\n')).toContain('issue-7: merged');
+    expect(hub.told(1).join('\n')).not.toContain('closed');
   });
 });
 
