@@ -89,7 +89,7 @@ describe('gate comments', () => {
     '<!-- zforge:spec-ready T1 -->\n### Spec ready',
     '> [!IMPORTANT]\n> **Your turn: approve the spec, or ask for a change.**\n> - **Approve:** add the label `zforge:spec-approved`. Planning starts by itself.\n> - **Change it:** comment `/zforge revise` and say what should be different.',
     '**What you approve:** the spec (risk level low)',
-    '<details>\n<summary>I approved, and nothing happens</summary>\n\nOnly the label counts. GitHub\'s own "Approve" review does not start the next step. The label must be added by a person with write access.\n\n</details>',
+    '<details>\n<summary>I approved, and nothing happens</summary>\n\nOnly the label counts. GitHub\'s own "Approve" review does not start the next step. The label must be added by a person with write access. If the label is already there, it is too old: remove it and add it again.\n\n</details>',
   ].join('\n\n');
 
   it('off: the text is as before and there is no second comment', async () => {

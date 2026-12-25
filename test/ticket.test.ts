@@ -181,7 +181,7 @@ describe('who may start a run with the label (Q4)', () => {
     for (const r of ['triage', 'read', null]) expect((await starterCheck(role(r), 'octo-cat')).ok).toBe(false);
     const c = await starterCheck(async () => { throw new Error('network'); }, 'octo-cat');
     expect(c.ok).toBe(false);
-    expect(c.comment).toBe('<!-- zforge:stopped -->\n**zforge stopped: the `zforge` label was added by octo-cat, who does not have write access to this repository, or the check could not be made.**\n\n> [!WARNING]\n> **What to do:** a person with write access removes the label `zforge` and adds it again.\n\nThe agent was not run.');
+    expect(c.comment).toBe('<!-- zforge:stopped -->\n**zforge stopped: it could not confirm that octo-cat, who added the label `zforge`, may start it.**\n\n> [!WARNING]\n> **What to do:** a person with write access removes the label `zforge` and adds it again.\n\nThey do not have write access to this repository, or the check failed. The agent was not run.');
   });
   it('a lookup that throws is a plain no: it is asked once, never again', async () => {
     let calls = 0;
@@ -193,7 +193,7 @@ describe('who may start a run with the label (Q4)', () => {
     const c = await starterCheck(role('write'), '@evil <b>');
     expect(c.ok).toBe(false);
     expect(c.comment.startsWith('<!-- zforge:stopped -->\n')).toBe(true);
-    expect(c.comment).toContain('the `zforge` label was added by someone, who does not have write access');
+    expect(c.comment).toContain('it could not confirm that someone, who added the label `zforge`, may start it');
     expect(c.comment).not.toContain('@');
     expect(c.comment).not.toContain('<b>');
   });
@@ -301,14 +301,14 @@ process.stderr.write('unexpected: ' + k + '\\n'); process.exit(9);
       const s = run(['ticket', 'starter', '--repo', 'o/r', '--login', login, '--out', f(`st-${login}.md`)], PATH);
       expect(s.code, s.err).toBe(0);
       expect(s.out).toBe('stop\n');
-      expect(readFileSync(f(`st-${login}.md`), 'utf8')).toContain(`the \`zforge\` label was added by ${login}, who does not have write access`);
+      expect(readFileSync(f(`st-${login}.md`), 'utf8')).toContain(`it could not confirm that ${login}, who added the label \`zforge\`, may start it`);
     }
     // No login (an old or odd event): an empty --login and no --login both stop.
     for (const [n, login] of [['empty', ['--login', '']], ['absent', []]] as const) {
       const s = run(['ticket', 'starter', '--repo', 'o/r', ...login, '--out', f(`st-${n}.md`)], PATH);
       expect(s.code, s.err).toBe(0);
       expect(s.out).toBe('stop\n');
-      expect(readFileSync(f(`st-${n}.md`), 'utf8')).toContain('the `zforge` label was added by someone, who does not have write access');
+      expect(readFileSync(f(`st-${n}.md`), 'utf8')).toContain('it could not confirm that someone, who added the label `zforge`, may start it');
     }
   });
 });

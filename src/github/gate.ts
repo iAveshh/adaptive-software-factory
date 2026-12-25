@@ -178,7 +178,7 @@ function readyText(g: GateInput, doc: 'spec' | 'plan'): string {
     ].join('\n')),
     ...(q === '' ? [] : [q]),
     tameFences(what),
-    fold('I approved, and nothing happens', `Only the label counts. GitHub's own "Approve" review does not start the next step. The label must be added by ${approverWords(g.approvers)}. If the label is already there, it does not count: remove it and add it again.`),
+    fold('I approved, and nothing happens', `Only the label counts. GitHub's own "Approve" review does not start the next step. The label must be added by ${approverWords(g.approvers)}. If the label is already there, it is too old: remove it and add it again.`),
   ].join('\n\n');
 }
 

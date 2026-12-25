@@ -168,13 +168,13 @@ export function harnessVoice(script: string, credential: string | null): string 
   s = once(s, 'gh pr create --head "zforge/$ID" --base "$DEFAULT_BRANCH" --title "$t" "${b[@]}" > /dev/null || return 1', 'create_pr "$t" "${b[@]}" || return 1');
   // Only a render with local runs, or with an agent, has these.
   const local = `gh issue comment "$ISSUE" --body "$LOCAL_MARK
-$mark
+$STEP_MARK
 ${SIGNATURE}
 
 $body" > /dev/null`;
   if (s.includes(local)) {
     s = once(s, local, `issue_say "$ISSUE" "$LOCAL_MARK
-$mark
+$STEP_MARK
 $body"`);
   }
   if (s.includes('say_post() {')) {

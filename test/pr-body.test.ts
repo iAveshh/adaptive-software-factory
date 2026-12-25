@@ -708,7 +708,7 @@ describe('the pull request description, layout A', () => {
   });
 
   it('says that a waiting label does not count, and offers no rewrite of a document that has its plan or code', () => {
-    for (const doc of ['spec', 'plan']) expect(at(`await-${doc}-approval`)).toContain('> If the label is already there, it does not count: remove it and add it again.');
+    for (const doc of ['spec', 'plan']) expect(at(`await-${doc}-approval`)).toContain('> If the label is already there, it is too old: remove it and add it again.');
     for (const [stage, doc, kept] of [['await-spec-approval', 'spec', 'plan.md'], ['await-plan-approval', 'plan', 'test-output.txt']] as const) {
       const t = at(stage, {}, { [kept]: 'x' });
       expect(t).toContain(`To change it, edit the ${doc} on the branch.`);
