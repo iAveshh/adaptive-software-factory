@@ -1,22 +1,22 @@
 # Acceptance: the merge line
 
-Design: `docs/superpowers/specs/2026-12-24-merge-line-design.md`. Rows to run on a trial repository, on the owner's licence, after the release that holds the merge line. A result is recorded only if observed; an empty cell stays empty. So far every row is tested against stand-ins only (`test/workflow-exec-pipeline-line-*.test.ts`, `test/line-step.test.ts`).
+Design: `docs/superpowers/specs/2026-12-24-merge-line-design.md`. Rows to run on a trial repository, on the owner's licence, after the release that holds the merge line. A result is recorded only if observed; an empty cell stays empty. Rows without a result are tested against stand-ins only (`test/workflow-exec-pipeline-line-*.test.ts`, `test/line-step.test.ts`).
 
 ## Rows
 
 | Row | What | Result on real GitHub |
 |---|---|---|
-| ML-1 | Two finished changes, `/zforge merge` on both: both land, the second is tested with the first | |
+| ML-1 | Two finished changes, `/zforge merge` on both: both land, the second is tested with the first | pass (2026-12-25, PRs 84, 85 and 86 of `zforge-trial-orders`) |
 | ML-2 | `/zforge merge` at `await-plan-approval` runs no agent and answers once | |
-| ML-3 | A change that fails only together with an earlier one does not land; the next one does | |
+| ML-3 | A change that fails only together with an earlier one does not land; the next one does | pass (2026-12-25, PRs 114 and 117: one removed a function that the other uses; the second did not land, the next change did) |
 | ML-4 | A person pushes during the turn: not merged, told once | |
 | ML-5 | A person pushes just before the run ends and comments again: the pushed code does not reach the default branch unverified | |
-| ML-6 | The turn's run fails: the next change gets its turn | |
-| ML-7 | A high-risk change waits for a new review approval after its turn; nothing is deployed twice | |
+| ML-6 | The turn's run fails: the next change gets its turn | pass (2026-12-25, seen many times) |
+| ML-7 | A high-risk change waits for a new review approval after its turn; nothing is deployed twice | partly (2026-12-25, PR 127): it waits for a new approval and nothing was deployed twice. The approval was dismissed twice, by the deploy record and by the merge of main at its turn, and a person merged it by hand. Landing after the new approval was not seen (W57) |
 | ML-8 | A locally run change that is behind asks for `zforge run` | |
-| ML-9 | Two changes on the same line: the builder solves it and both land | |
+| ML-9 | Two changes on the same line: the builder solves it and both land | pass (2026-12-25, PRs 84 and 86) |
 | ML-10 | The builder leaves markers or changes another file: the branch is put back, a person is asked | |
-| ML-11 | The builder fails without a push: branch untouched, spend recorded | |
+| ML-11 | The builder fails without a push: branch untouched, spend recorded | pass (2026-12-25, PRs 112 and 116: branch untouched, the `resolve` run stands in `cost.json`) |
 | ML-12 | A binary conflict runs no builder | |
 | ML-13 | A person pushes while the builder resolves: their commit stays | |
 | ML-14 | A merge with markers left by a dead run: the branch is not moved, a person is asked, no agent runs | |
@@ -29,7 +29,7 @@ Design: `docs/superpowers/specs/2026-12-24-merge-line-design.md`. Rows to run on
 
 | Row | Question | Answer |
 |---|---|---|
-| MC-1 | Does the job token see the repository's merge settings (`allow_merge_commit` and the others)? zforge tries the methods if it does not | |
-| MC-2 | Does the job token write `refs/zforge/line`? | |
+| MC-1 | Does the job token see the repository's merge settings (`allow_merge_commit` and the others)? zforge tries the methods if it does not | not known: the merge worked (2026-12-25), but it would also work if the token did not see the settings |
+| MC-2 | Does the job token write `refs/zforge/line`? | yes (2026-12-25) |
 | MC-3 | Does the job token read the repository activity list, and does the list name who pushed? | |
-| MC-4 | Does a merge made with the job token close the ticket (`Closes #n`)? | |
+| MC-4 | Does a merge made with the job token close the ticket (`Closes #n`)? | no (2026-12-25): the ticket stays open (W53) |
