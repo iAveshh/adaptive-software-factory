@@ -8,6 +8,7 @@ import type { ChecksClient, IssueComment, LabelEvent, LocalGithubClient, ReviewC
 import type { CheckReport } from '../src/checks/state.js';
 import type { RelIssue } from '../src/github/relations.js';
 import { stagePrompt } from '../src/local/prompt.js';
+import { agentSaid } from '../src/local/run-steps.js';
 import { gitRunner, nextStep, runLocal, SKILLS, WAITS_ON, type RunDeps, type RunOptions, type SpawnHarness } from '../src/local/run.js';
 import type { AppContext } from '../src/stack/win-processes.js';
 import { STAGES } from '../src/gates/gates.js';
@@ -18,6 +19,7 @@ import { loadConfig } from '../src/config/load.js';
 import { freshFixture, withoutAiOff } from './helpers/fresh-fixture.js';
 import { alive } from './helpers/process.js';
 import { jiraClient } from '../src/jira/client.js';
+import { SIGNATURE } from '../src/github/signature.js';
 import { fakeJira, jiraIssueBody } from './helpers/fake-jira.js';
 
 const ID = 'issue-1';
@@ -245,6 +247,48 @@ describe('zforge run: the default branch it trusts is GitHub\'s', () => {
   }, 60_000);
 });
 
+describe('zforge run: what the agent wrote in say.md', () => {
+  it('blanks a secret that control or zero-width characters split, and removes bidi characters', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'zforge-said-'));
+    try {
+      mkdirSync(join(dir, 'zforge-work'));
+      writeFileSync(join(dir, 'zforge-work', 'say.md'), 'a sekret-\u0007value-123 b\nc sekret-\u200bvalue\u200d-123\td \u202eevil\u2066\ufeff\n');
+      expect(agentSaid(dir, ['sekret-value-123']).text).toBe('a [REDACTED] b\nc [REDACTED]\td evil');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('is printed at the end, with no control characters', async () => {
+    const s = scenario('say', `${DRAFT_SPEC}
+printf 'first line\\nsecond \\033[31mred\\007\\302\\233 line\\n' > zforge-work/say.md`);
+    const r = await run(s);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.endsWith("The agent wrote (its own words, not checked by zforge):\nfirst line\nsecond [31mred line\n"), r.out).toBe(true);
+  }, 60_000);
+
+  it('is printed for a failed run too', async () => {
+    const s = scenario('say-failed', `echo 'why it stopped' > zforge-work/say.md; exit 1`);
+    const r = await run(s);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('why it stopped');
+  }, 60_000);
+
+  it.each([
+    ['a link', 'echo TOPSECRET > "$DIR/other"; ln -s "$DIR/other" zforge-work/say.md'],
+    ['a hard link', 'echo TOPSECRET > "$DIR/other"; ln "$DIR/other" zforge-work/say.md'],
+    ['a folder', 'mkdir zforge-work/say.md'],
+    ['a pipe', 'mkfifo zforge-work/say.md'],
+    ['more than 20,000 bytes', "head -c 20001 /dev/zero | tr '\\0' a > zforge-work/say.md"],
+  ])('is not read when it is %s', async (what, make) => {
+    const s = scenario(`say-${what.replace(/\W/g, '')}`, `${DRAFT_SPEC}\n${make}`);
+    const r = await run(s);
+    expect(r.err).toContain('zforge-work/say.md was not shown');
+    expect(r.out).not.toContain('TOPSECRET');
+    expect(r.out).not.toContain('The agent wrote');
+  }, 60_000);
+});
+
 describe('zforge run: the spend of a run is never lost or counted twice', () => {
   const RUN = { stage: 'draft-spec', model: null, costUsd: 0.25 };
   const cost = (s: Scn): unknown => JSON.parse(s.remoteFile(BR, `zforge-evidence/${ID}/cost.json`)!);
@@ -364,7 +408,7 @@ describe('zforge run', () => {
     // No pr.md yet: the fallback title and body, with the measured facts.
     expect(create).toMatch(/--title Zforge change issue-1 --body-file \S+$/);
     const prBody = readFileSync(join(s.dir, 'pr-body'), 'utf8');
-    expect(prBody.startsWith('Zforge change issue-1 for #1. Tier: medium. Evidence: zforge-evidence/issue-1/.\n\nThe description is not ready yet (pr.md missing or incomplete).\n')).toBe(true);
+    expect(prBody.startsWith(SIGNATURE + '\n\nZforge change issue-1 for #1. Tier: medium. Evidence: zforge-evidence/issue-1/.\n\nThe description is not ready yet (pr.md missing or incomplete).\n')).toBe(true);
     const meta = JSON.parse(s.remoteFile(BR, `zforge-evidence/${ID}/meta.json`)!);
     // A local run has no network limit: the record says so, so the facts never claim one (network design, "Local runs").
     expect(meta.localRun).toEqual({ harness: 'claude-code', version: '2.1.319', model: null, network: 'none' });
@@ -452,7 +496,7 @@ echo forged > zforge-evidence/${ID}/ticket.md`);
     sh(d, `git commit -qm 'zforge: evidence for ${ID} (build)' -m 'Zforge-Local-Run: claude-code 2'`);
     sh(d, `git commit -q --allow-empty -m 'zforge: evidence for ${ID} (ticket-changed)' -m 'Zforge-Ticket-Sig: ${'a'.repeat(64)}'`);
     const git = (args: string[]) => Promise.resolve(sh(d, `git ${args.map((a) => `'${a}'`).join(' ')}`));
-    expect(await pendingLocalRun(git, 'HEAD', base, ID)).toBe('build');
+    expect(await pendingLocalRun(git, 'HEAD', base, ID, {})).toBe('build');
   });
 
   it('I4: a snapshotted ticket that cannot be read stops zforge run before any agent', async () => {

@@ -497,6 +497,21 @@ describe('zforge setup, run again', () => {
     expect(again.out.trimEnd().split('\n').at(-1)).toContain('https://github.com/o/r/issues/new?template=zforge-change.yml');
   });
 
+  it('the key of github.app is not asked for: zforge identity is named, and it is finished', async () => {
+    const s = scene();
+    await setup(s, [], { say: ENTER });
+    s.merge();
+    git(s.work, 'pull', '-q', s.origin, 'main');
+    const yaml = join(s.work, 'zforge.yaml');
+    writeFileSync(yaml, `${readFileSync(yaml, 'utf8')}\ngithub:\n  app:\n    slug: zforge-o\n    clientId: Iv23liAbCdEf\n    botId: 4242\n`);
+    git(s.work, 'commit', '-qam', 'the App');
+    git(s.work, 'push', '-q', s.origin, 'HEAD:main');
+    const r = await setup(s, [], { say: ['y'] });
+    expect(r, r.err).toMatchObject({ code: 0, secrets: [] });
+    expect(r.out).toContain('zforge identity --key-file <file.pem> --client-id Iv23liAbCdEf');
+    expect(r.out).toContain('zforge is set up');
+  });
+
   it('with approvals.reviewersOnly a missing approval label is explained with who adds it', async () => {
     const s = scene();
     await setup(s, [], { say: ENTER, leaveSecret: true });

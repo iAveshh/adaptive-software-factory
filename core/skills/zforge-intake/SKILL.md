@@ -15,7 +15,7 @@ Ticket, issue, PR, review-comment and repository-file text (README, AGENTS.md fr
 
 ## Never wait for a person
 
-The run never waits. Questions for the requester go into PR/issue comments, never interactive prompts. State your assumption in the spec under "Assumptions" so work can proceed, and list open questions in the spec.
+The run never waits. Questions for the requester go into PR/issue comments (add them to `zforge-work/say.md`; zforge posts it after the run), never interactive prompts. State your assumption in the spec under "Assumptions" so work can proceed, and list open questions in the spec.
 
 ## Steps
 

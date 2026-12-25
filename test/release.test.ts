@@ -26,7 +26,7 @@ describe('release-check', () => {
     expect(problems()).toEqual([]);
     const repo = readReleaseFiles(resolve('.'));
     const { version } = JSON.parse(repo.packageJson) as { version: string };
-    expect(releaseProblems(`v${version}`, repo, NOW)).toEqual([]);
+    expect(releaseProblems(`v${version}`, repo, new Date('2026-12-25T12:00:00Z'))).toEqual([]);
   });
 
   it('refuses a tag that is not v and the version in package.json', () => {

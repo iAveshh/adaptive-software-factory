@@ -167,9 +167,15 @@ describe('reinstall', () => {
   const e2e = (o: Obj): void => { o['aiReview'].e2e = { start: 'npm start', ready: 'http://localhost:3000' }; };
 
   type Change = (o: Obj) => void;
+  const app = (o: Obj): void => { o['github'] = { app: { slug: 'zforge-acme', clientId: 'Iv23liAbCdEf', botId: 1 } }; };
+
   /** [path, the change to that setting, what the config has before it] */
   const TABLE: [string, Change, Change?][] = [
     ['client', (o) => { o.client = 'other'; }],
+    ['github.app.enabled', (o) => { o.github.app.enabled = false; }, app],
+    ['github.app.slug', (o) => { o.github.app.slug = 'other'; }, app],
+    ['github.app.clientId', (o) => { o.github.app.clientId = 'Iv23liOther'; }, app],
+    ['github.app.botId', (o) => { o.github.app.botId = 2; }, app],
     ['pullRequest.titleStyle', (o) => { o.pullRequest = { titleStyle: 'conventional' }; }],
     // Copilot, as for agents[].model below.
     ['model', (o) => { o.model = 'claude-sonnet-5-6'; }, (o) => { copilot()(o); delete o.agents[0].model; }],
@@ -537,6 +543,16 @@ describe('zforge settings', () => {
     ];
     const put = (path: string, r: Reply): [string, Reply][] => [[path, r], ...good()];
     const config = (): Obj => ({ ...clean(), aiReview: { enabled: false } });
+
+    it('the App\'s key is named with zforge identity, and a missing one does not fail', async () => {
+      stubGh(good());
+      const cfg = { ...config(), network: { mode: 'report' }, github: { app: { slug: 'zforge-o', clientId: 'Iv23liAbCdEf', botId: 1 } } };
+      const r = await run(cfg, '--remote', '--repo', 'o/r');
+      expect(r.out).toContain('missing: secret ZFORGE_GITHUB_APP_KEY  ->  zforge identity --key-file <file.pem> --client-id Iv23liAbCdEf');
+      expect(r.rc, r.out).toBe(0);
+      expect((await run(cfg)).out).toContain('secret ZFORGE_GITHUB_APP_KEY  ->  zforge identity');
+      expect((await run({ ...cfg, github: { app: { ...cfg.github.app, enabled: false } } })).out).not.toContain('ZFORGE_GITHUB_APP_KEY');
+    });
 
     it('marks everything ok, only reads, never shows a value and exits 0', async () => {
       const calls = stubGh(good());

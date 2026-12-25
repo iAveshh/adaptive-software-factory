@@ -532,6 +532,56 @@ describe('zforge check: GitHub', () => {
   });
 });
 
+describe('zforge check: the App of github.app', () => {
+  const APP = 'github:\n  app:\n    slug: zforge-o\n    clientId: Iv23liAbCdEf\n    botId: 4242\n';
+  const withApp = (more = ''): Files => {
+    const yaml = healthy['zforge.yaml']!;
+    return { 'zforge.yaml': `${yaml}\n${/^network:/m.test(yaml) ? '' : 'network:\n  mode: report\n  deps: [registry.npmjs.org]\n'}${APP}${more}` };
+  };
+  const stored: [RegExp, unknown] = [/^actions\/secrets/, [{ total_count: 2, secrets: [{ name: 'ANTHROPIC_API_KEY' }, { name: 'ZFORGE_GITHUB_APP_KEY' }] }]];
+  const bot: [RegExp, unknown] = [/^users\/zforge-o\[bot\]$/, { id: 4242, type: 'Bot' }];
+  const ADMIN: [RegExp, unknown] = [/^$/, { default_branch: 'main', owner: { type: 'User' }, permissions: { admin: true } }];
+  const aboutApp = (lines: CheckLine[]): CheckLine[] => lines.filter((l) => /ZFORGE_GITHUB_APP|zforge-o/.test(l.what));
+  const fix = 'zforge identity --key-file <file.pem> --client-id Iv23liAbCdEf';
+
+  it('with the secret and the same bot id, both are ok', async () => {
+    const lines = await check(hub(withApp(), [stored, bot]));
+    expect(lines.filter((l) => l.group === 'Settings')).toEqual([{ group: 'Settings', mark: 'ok', what: 'zforge.yaml is valid' }]);
+    expect(aboutApp(lines)).toEqual([
+      { group: 'GitHub', mark: 'ok', what: 'secret ZFORGE_GITHUB_APP_KEY' },
+      { group: 'GitHub', mark: 'ok', what: 'the App posts as zforge-o[bot] (user 4242)' },
+    ]);
+  });
+
+  it('a missing secret is a line with the way out, also for an admin, and stops no run', async () => {
+    const lines = await check(hub(withApp(), [ADMIN, bot]));
+    expect(notOk(aboutApp(lines))).toEqual([{ group: 'GitHub', mark: 'missing', what: 'secret ZFORGE_GITHUB_APP_KEY', fix }]);
+    expect(exitCode(aboutApp(lines))).toBe(0);
+  });
+
+  it.each([['with enabled: false', true], ['without an App', false]])('%s there is no line', async (_name, disabled) => {
+    const h = hub(disabled ? withApp('    enabled: false\n') : {});
+    expect(aboutApp(await check(h))).toEqual([]);
+    expect(h.calls.filter((c) => c.startsWith('users/'))).toEqual([]);
+  });
+
+  it('another user under that name is a warning that names both', async () => {
+    const lines = await check(hub(withApp(), [stored, [/^users\//, { id: 99 }]]));
+    expect(notOk(aboutApp(lines))).toEqual([{ group: 'GitHub', mark: 'warning', what: 'zforge-o[bot] is user 99 on GitHub, and github.app.botId is 4242, so zforge does not know its posts as its own', fix }]);
+    expect(exitCode(aboutApp(lines))).toBe(0);
+  });
+
+  it('no user under that name is a warning that names both', async () => {
+    const lines = await check(hub(withApp(), [stored]));
+    expect(notOk(aboutApp(lines))).toEqual([{ group: 'GitHub', mark: 'warning', what: 'GitHub has no user zforge-o[bot] (github.app.botId is 4242): was the App renamed or deleted?', fix }]);
+  });
+
+  it('a user that cannot be read is unknown', async () => {
+    const lines = await check(hub(withApp(), [stored, [/^users\//, { status: 500, message: 'no' }]]));
+    expect(notOk(aboutApp(lines))).toEqual([{ group: 'GitHub', mark: 'unknown', what: 'the user zforge-o[bot]: could not be read, try again' }]);
+  });
+});
+
 describe('zforge check: what `zforge setup` repairs', () => {
   const ADMIN: [RegExp, unknown] = [/^$/, { default_branch: 'main', owner: { type: 'User' }, permissions: { admin: true } }];
   const BARE: [RegExp, unknown][] = [[/secrets/, [none]], [/^labels\//, GONE], [/^environments\/[^/]+$/, GONE], [/^actions\/permissions/, { can_approve_pull_request_reviews: false }]];

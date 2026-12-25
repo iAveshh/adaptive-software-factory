@@ -19,15 +19,15 @@
  * - `done --repo R --pr n --change <id> --default-branch <b> --commit <sha> --reason <r> --behind <n> --verified yes|no`:
  *   after the push, the "merged" comment (for a command, a protected-paths update or a change that was verified).
  */
-import { BOT_EMAIL, BOT_NAME } from '../bot.js';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { GhCliClient, WORKFLOW_BOT, type BranchPush } from '../github/client.js';
+import { voiceFromEnv } from '../github/voice.js';
 import { readAgain } from '../line/step.js';
 import {
   autoOffComment, bareGit, conflictComment, conflictsFile, fenced, markerMerge, mergedChanges, mergedNote, resolveProblem, solvable, unfinishedMerge, type RunGit, failedUpdateComment, measure, mergeCommit, mergeProblem, refusedComment, touchesWorkflows, updatedComment, updateReason, upToDateComment,
   workflowsComment, type BaseFacts,
 } from '../git/branch-update.js';
-import { config, parse, parsePr, required, UsageError } from './context.js';
+import { config, parse, parsePr, required, UsageError, commitIdentityFrom } from './context.js';
 import { spawnRunner } from './runner.js';
 
 const warn = (m: string): void => {
@@ -52,7 +52,7 @@ const branchName = (v: Record<string, unknown>): string => {
 
 function client(repo: string): GhCliClient {
   try {
-    return new GhCliClient(spawnRunner, repo);
+    return new GhCliClient(spawnRunner, repo, voiceFromEnv());
   } catch (e) {
     throw new UsageError((e as Error).message);
   }
@@ -93,7 +93,8 @@ export async function updatePlan(argv: string[]): Promise<number> {
     if (!/^[1-9][0-9]{0,18}$/.test(v['command'])) throw new UsageError('--command must be a comment id');
     cmd = Number(v['command']);
   }
-  const git = bareGit(gitDir, { name: BOT_NAME, email: BOT_EMAIL });
+  const as = commitIdentityFrom(v);
+  const git = bareGit(gitDir, as.committer, as.author);
   const say = (line: string): number => {
     process.stdout.write(`${line}\n`);
     return 0;
@@ -166,7 +167,8 @@ export async function updatePlan(argv: string[]): Promise<number> {
 const fresh = (v: Record<string, unknown>): RunGit => {
   const dir = required(v, 'git-dir');
   if (!dir.startsWith('/')) throw new UsageError('--git-dir must be an absolute path');
-  return bareGit(dir, { name: BOT_NAME, email: BOT_EMAIL });
+  const as = commitIdentityFrom(v);
+  return bareGit(dir, as.committer, as.author);
 };
 
 const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));

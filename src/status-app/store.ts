@@ -1,5 +1,6 @@
 import { ConfigError } from '../config/load.js';
 import type { ZforgeConfig } from '../config/schema.js';
+import { identityOf } from '../github/identity.js';
 import { fromRepo, readChangeAndText, readConfig, type ChangeView, type PullSummary, type ReviewText } from './change.js';
 import { GithubReadError, isNetworkError, isRateLimitError, type ReadClient } from './github.js';
 import { computeHealth, mergedChanges, readClosed, type ClosedChange, type Health, type MergedChange } from './health.js';
@@ -324,7 +325,7 @@ export function createStore(o: {
     overlay();
     const at = now();
     if (closedDue || closedAt === null || at - closedAt >= CLOSED_EVERY_MS) {
-      ({ changes: closed, leftOut: closedLeftOut } = await deps.readClosed(client, repo, new Date(at - CLOSED_DAYS * 86_400_000).toISOString(), { aiReview: cfg.aiReview?.enabled === true }));
+      ({ changes: closed, leftOut: closedLeftOut } = await deps.readClosed(client, repo, new Date(at - CLOSED_DAYS * 86_400_000).toISOString(), { who: identityOf(cfg), aiReview: cfg.aiReview?.enabled === true }));
       closedAt = at;
       closedDue = false;
       healthStale = true;

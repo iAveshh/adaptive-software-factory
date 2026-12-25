@@ -1,5 +1,7 @@
 import { stringify } from 'yaml';
-import { ciReviewerHarness, hasCiAgent, JIRA_EMAIL_SECRET, JIRA_SECRET, type ZforgeConfig } from '../config/schema.js';
+import { APP_KEY_SECRET, ciReviewerHarness, hasCiAgent, JIRA_EMAIL_SECRET, JIRA_SECRET, type ZforgeConfig } from '../config/schema.js';
+import { appInUse, type App } from '../github/app.js';
+import { configVoice, harnessVoice, resolveAuthor, resolveVoice, ticketVoice, withAuthor } from './voice-shell.js';
 import type { CiAuth, HarnessAdapter } from '../harness/types.js';
 import {
   CONFIG_SCRIPT, DEPLOY_CHECK_SCRIPT, EARLY_FAILURE_SCRIPT, HEALTH_SCRIPT, JIRA_CHECK_SCRIPT, JIRA_REPORT_SCRIPT, LINE_SCRIPT, PROMPT_PLACEHOLDER, restartScript, REVIEW_TOOLS_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT, ticketScript, agentSecretCheck,
@@ -27,6 +29,8 @@ export const PINNED_ACTIONS = {
   'actions/checkout': 'actions/checkout@v7',
   'actions/setup-node': 'actions/setup-node@v7',
   'actions/upload-artifact': 'actions/upload-artifact@v7',
+  // Only with github.app. v3 is v3.5.0 here: its commit is in core/action-pins.json (tag, client-id input, MIT checked).
+  'actions/create-github-app-token': 'actions/create-github-app-token@v3',
   // Only with stack.tools.
   'actions/setup-python': 'actions/setup-python@v7',
   'actions/setup-java': 'actions/setup-java@v6',
@@ -208,10 +212,30 @@ const EVENT_ENV = {
   ISSUE_NUMBER: '${{ github.event.issue.number }}',
 };
 
+/**
+ * github.app: the token zforge speaks with, good for one hour, for this repository only and with the three rights. A
+ * missing key or a failed request leaves the output empty (the resolve step says so) and the run goes on.
+ */
+const voiceStep = (app: App): Step => ({
+  id: 'voice', name: 'Make the token zforge speaks with (its GitHub App)', if: CHANGE_REF_IF, 'continue-on-error': true, 'timeout-minutes': 2,
+  uses: pinned(PINNED_ACTIONS['actions/create-github-app-token']),
+  with: {
+    'client-id': app.clientId, 'private-key': `\${{ secrets.${APP_KEY_SECRET} }}`,
+    owner: '${{ github.repository_owner }}', repositories: '${{ github.event.repository.name }}',
+    'permission-contents': 'read', 'permission-issues': 'write', 'permission-pull-requests': 'write',
+  },
+});
+
+/** What a step that posts by the App gets: the token, and the number of the App's bot (how its own posts are found). */
+const voiceEnv = (app: App | undefined): Record<string, string> =>
+  app === undefined ? {} : { ZFORGE_GITHUB_VOICE_TOKEN: '${{ steps.voice.outputs.token }}', ZFORGE_GITHUB_APP_BOT_ID: String(app.botId) };
+
 /** Steps shared by the run and deploy jobs, up to (not including) the harness step. */
 function prepSteps(config: ZforgeConfig, adapter: HarnessAdapter, withStale: boolean): Step[] {
   const dispatch = hasDispatch(config);
   const jiraKey = jiraTicketsKey(config);
+  // The run job only (withStale): the deploy job gets neither the key nor the token.
+  const app = withStale ? appInUse(config) : undefined;
   const steps: Step[] = [
     checkout(),
     ...toolSteps(config),
@@ -234,6 +258,8 @@ function prepSteps(config: ZforgeConfig, adapter: HarnessAdapter, withStale: boo
         GH_TOKEN: '${{ github.token }}',
         ...(dispatch ? { DISPATCH_CHANGE: '${{ github.event.inputs.change }}' } : {}),
         GATE_CHANGE: '${{ needs.gate.outputs.change }}',
+        ...voiceEnv(app),
+        ...(app === undefined ? {} : { ZFORGE_VOICE_SLUG: '${{ steps.voice.outputs.app-slug }}' }),
         // Q4: the person who added the label; the CLI checks their role (never used in the shell's text).
         SENDER_LOGIN: '${{ github.event.sender.login }}',
         // Whether the comment is a merge command, for when it cannot be read through the API: true or false, never its text.
@@ -250,7 +276,7 @@ function prepSteps(config: ZforgeConfig, adapter: HarnessAdapter, withStale: boo
     {
       id: 'ticket', name: 'Fetch ticket text to a file', if: SKIP_GUARD,
       // jira.tickets: the Jira token reaches this step (before any repository code) and the jira-report job only.
-      env: { ...EVENT_ENV, ZFORGE_TICKET: `${TEMP}/ticket.md`, GH_TOKEN: '${{ github.token }}', DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', ...(jiraKey === undefined ? {} : jiraEnv(config)) },
+      env: { ...EVENT_ENV, ZFORGE_TICKET: `${TEMP}/ticket.md`, GH_TOKEN: '${{ github.token }}', DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', ...voiceEnv(app), ...(jiraKey === undefined ? {} : jiraEnv(config)) },
       run: jiraKey === undefined ? TICKET_SCRIPT : ticketScript(jiraKey),
     },
   ];
@@ -295,6 +321,8 @@ function prepSteps(config: ZforgeConfig, adapter: HarnessAdapter, withStale: boo
       run: REVIEW_TOOLS_SCRIPT,
     });
   }
+  // Right after the trusted config, before anything that can run repository code.
+  if (app !== undefined) steps.splice(afterConfig, 0, voiceStep(app));
   return steps;
 }
 
@@ -343,6 +371,7 @@ function harnessStep(config: ZforgeConfig, adapter: HarnessAdapter, auth: CiAuth
     tools['ZFORGE_DISMISS_RUN'] = DISMISS_RUN;
   }
   if (runJob && config.mergeLine.enabled) tools['ZFORGE_TURN'] = TURN_INPUT;
+  if (runJob) Object.assign(tools, voiceEnv(appInUse(config)));
   if (runJob && config.mergeLine.enabled && config.aiReview.enabled) tools['ZFORGE_VERIFIED_SIG'] = VERIFIED_INPUT;
   return {
     id: 'harness', name: 'Run the zforge harness', if: SKIP_GUARD + extraIf,
@@ -379,7 +408,7 @@ function noAgentHarnessStep(config: ZforgeConfig): Step {
   const prefixes = stackCommandPrefixes(config);
   return {
     id: 'harness', name: 'Run the zforge harness (no CI agent)', if: SKIP_GUARD,
-    env: withEnvVars({ ...harnessFixedEnv(config, null), ...(config.aiReview.enabled ? { ZFORGE_ANSWER_RUN: ANSWER_RUN, ZFORGE_DISMISS_RUN: DISMISS_RUN } : {}), ...(config.mergeLine.enabled ? { ZFORGE_TURN: TURN_INPUT } : {}) }),
+    env: withEnvVars({ ...harnessFixedEnv(config, null), ...(config.aiReview.enabled ? { ZFORGE_ANSWER_RUN: ANSWER_RUN, ZFORGE_DISMISS_RUN: DISMISS_RUN } : {}), ...(config.mergeLine.enabled ? { ZFORGE_TURN: TURN_INPUT } : {}), ...voiceEnv(appInUse(config)) }),
     run: runHarnessScript('false', '', null, prefixes, 'local', config.stack.formatCommand !== undefined, aiRender(config), envVarNames(), config.ci.enabled, netOn(config), false, config.mergeLine.enabled, dispatchRender(config)),
   };
 }
@@ -598,6 +627,25 @@ export const ZFORGE_JOB_NAMES: readonly string[] = ['gate', 'run', 'deploy-check
 /** zforge's own workflow file names (never counted as the client's). */
 export const ZFORGE_WORKFLOW_FILES: readonly string[] = ['zforge.yml', 'zforge.yaml'];
 
+/** github.app: the run job's scripts as voice-shell.ts changes them (before the prelude is replaced by its loader). */
+function speakAs(jobs: Record<string, { steps: Step[] }>, app: App, credential: string | null, jira: boolean): void {
+  for (const [job, { steps }] of Object.entries(jobs)) {
+    // Only the run job has the App's token; the author of zforge's commits is the App's in every job.
+    const voice = job === 'run';
+    for (const st of steps) {
+      if (typeof st['run'] !== 'string') continue;
+      let run: string = st['run'];
+      run = withAuthor(run, app);
+      if (st['id'] === 'resolve') run = resolveAuthor(run, app);
+      if (voice && st['id'] === 'config') run = configVoice(run);
+      else if (voice && st['id'] === 'resolve') run = resolveVoice(run, app);
+      else if (voice && st['id'] === 'ticket') run = ticketVoice(run, jira);
+      else if (voice && st['id'] === 'harness') run = harnessVoice(run, credential);
+      st['run'] = run;
+    }
+  }
+}
+
 /** Render .github/workflows/zforge.yml. Throws if the adapter cannot run headless. */
 export function renderWorkflow(config: ZforgeConfig, adapter: HarnessAdapter, opts: RenderOptions = {}): string {
   const pins = opts.pins ?? {};
@@ -785,6 +833,8 @@ function renderDoc(config: ZforgeConfig, adapter: HarnessAdapter, ship: (script:
       },
     },
   };
+  const app = appInUse(config);
+  if (app !== undefined) speakAs(doc.jobs as unknown as Record<string, { steps: Step[] }>, app, auth === null ? null : credentialEnv(auth), jiraTicketsKey(config) !== undefined);
   // Every run step uses the trusted shell (no BASH_ENV / ENV startup file); see STEP_SHELL.
   for (const job of Object.values(doc.jobs) as { steps: Step[] }[]) {
     job.steps = job.steps.map((st) => (typeof st['run'] === 'string' ? { ...st, run: ship(st['run']), shell: STEP_SHELL } : st));

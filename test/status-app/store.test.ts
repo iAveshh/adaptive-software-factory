@@ -255,7 +255,7 @@ describe('store', () => {
         deps: { readConfig: async () => ({ reviewers: ['kim'], approvals: { reviewersOnly: on }, deploy: { approval: 'environment' }, gates: {} }) as never, readClosed: async (_c, _r, _s, o) => (seen.push(o), { changes: [], leftOut: 0 }) },
       });
       await store.refresh();
-      expect(seen).toEqual([{ aiReview: false }]);
+      expect(seen).toEqual([{ who: {}, aiReview: false }]);
     }
   });
 

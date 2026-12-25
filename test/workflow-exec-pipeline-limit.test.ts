@@ -5,6 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { usePipelineBundle, COMMENT, ISSUE, LABELED, comments, pipeline, sh, toVerified } from './helpers/workflow-exec-pipeline.js';
 import type { Obj, Pipe } from './helpers/workflow-exec-pipeline.js';
+import { signed, SIGNATURE } from '../src/github/signature.js';
 
 usePipelineBundle();
 
@@ -76,7 +77,7 @@ describe('a run stopped by the usage limit', { timeout: 600_000 }, () => {
     expect(j.rc, j.out).not.toBe(0);
     expect(newestVerification(p)).toBe('none');
     expect(paused(p)).toEqual([]);
-    expect(comments(p)).toContainEqual('Zforge: the verification of stage verify was not recorded: the verify agent run did not finish.');
+    expect(comments(p)).toContainEqual(signed('Zforge: the verification of stage verify was not recorded: the verify agent run did not finish.'));
     expect(failedComments(p)).toHaveLength(1);
     const next = p.job('run', COMMENT);
     expect(next.out).toContain('stage verify');
@@ -178,7 +179,7 @@ describe('a failed agent run says why on the change', { timeout: 600_000 }, () =
     const p = pipeline('why-other');
     const j = toVerified(p, { AGENT_ERROR_AT: 'verify' });
     expect(j.rc, j.out).not.toBe(0);
-    expect(one(p)).toMatch(/^Zforge run failed at stage verify \(iteration [0-9]+\)\. Comment \/zforge to try the stage again\. See \S+\/actions\/runs\/[0-9]+$/);
+    expect(one(p).replace(`\n\n${SIGNATURE}`, '')).toMatch(/^Zforge run failed at stage verify \(iteration [0-9]+\)\. Comment \/zforge to try the stage again\. See \S+\/actions\/runs\/[0-9]+$/);
   });
 
   it('before the pull request a /zforge comment starts nothing, so the comment names the label', () => {

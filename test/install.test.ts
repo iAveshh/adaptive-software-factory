@@ -448,7 +448,8 @@ describe('installZforge: review round 1', () => {
     const bare = { target: d, cliPath: cli, registryPath: registry };
     const r = installZforge(bare);
     const uses = (): string[] => [...read(d, WF).matchAll(/^\s*(?:- )?uses:\s+(\S+)/gm)].map((m) => m[1]!);
-    const reviewed = Object.entries(SHIPPED).map(([ref, sha]) => `${ref.slice(0, ref.indexOf('@'))}@${sha}`);
+    // The token action is in a workflow of a project with github.app only.
+    const reviewed = Object.entries(SHIPPED).filter(([ref]) => !ref.startsWith('actions/create-github-app-token@')).map(([ref, sha]) => `${ref.slice(0, ref.indexOf('@'))}@${sha}`);
     expect([...new Set(uses())].sort()).toEqual([...reviewed].sort());
     expect(r.warnings.join('\n')).not.toContain('pinned by tag');
     const rendered = read(d, WF);

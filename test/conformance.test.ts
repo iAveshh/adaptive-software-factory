@@ -573,8 +573,11 @@ describe('local mode', () => {
     for (const d of GH_DENY[id]!) expect(r.deny).toContain(d);
   });
   it('CI mode still allows the gh calls the skills make (claude-code, copilot)', () => {
-    expect(rules('claude-code', false).allow).toContain('Bash(gh pr comment *)');
-    expect(rules('copilot', false).allow).toContain('shell(gh pr comment:*)');
+    expect(rules('claude-code', false).allow).toContain('Bash(gh pr view *)');
+    expect(rules('copilot', false).allow).toContain('shell(gh pr view:*)');
+    // Comments go through zforge-work/say.md and trusted code.
+    expect(rules('claude-code', false).allow).not.toContain('Bash(gh pr comment *)');
+    expect(rules('copilot', false).allow).not.toContain('shell(gh pr comment:*)');
     expect(rules('claude-code', false).deny).not.toContain('Bash(gh *)');
     expect(rules('copilot', false).deny).not.toContain('shell(gh:*)');
   });
@@ -592,7 +595,7 @@ describe('local mode', () => {
   it('skills tell a local run not to push and verify to record pre-deploy', () => {
     const get = (n: string) => core.skills.find((s) => s.name === n)!.content;
     expect(core.agentsMd).toContain('In a local run (the prompt says "Local run") never push: zforge pushes for you.');
-    expect(get('zforge-build')).toContain('`git push origin HEAD`, comment a summary');
+    expect(get('zforge-build')).toContain('`git push origin HEAD`, write a summary');
     expect(get('zforge-build')).toContain(' In a local run, skip this step.');
     expect(get('zforge-verify')).toContain('9. Also do the pre-deploy review and record it, so that nothing is committed between the human approval and the deploy: `node .zforge/zforge.mjs checkpoint record --change <id> --id pre-deploy --source <advisor|reviewer-subagent> --summary "<verdict and why>"`.');
     expect(get('zforge-verify')).toContain('Deploy then needs no agent.');

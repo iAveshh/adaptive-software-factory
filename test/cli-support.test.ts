@@ -15,7 +15,7 @@ describe('version', () => {
 
 describe('SUBCOMMANDS', () => {
   it('lists all commands', () => {
-    expect([...SUBCOMMANDS]).toEqual(['validate-config', 'classify', 'next-stage', 'evidence init', 'evidence write', 'evidence verify', 'evidence raise-tier', 'checkpoint record', 'checkpoint check', 'checkpoint drop', 'deploy', 'hook stop', 'hook pre-deploy', 'facts', 'cost record', 'cost show', 'third-party check', 'install', 'profile add', 'run-tests', 'run-format', 'deploy-gate', 'deploy-waiting', 'sign-in-check', 'agent-model', 'run', 'pr-body', 'review record', 'review replies', 'review decisions', 'review post', 'harness-args', 'review e2e', 'review http', 'review screenshot', 'review paused', 'review waiting', 'review restart', 'review answers', 'review fix-noop', 'review facts', 'review second-look', 'review integrity', 'ticket build', 'ticket snapshot', 'ticket changed', 'ticket jira-id', 'ticket guard', 'ticket starter', 'gate', 'command classify', 'command pending', 'command done', 'update plan', 'update done', 'update resolve-check', 'update resolve-left', 'update merged-note', 'line step', 'line wanted', 'jira report', 'jira check', 'ci wait', 'ci results', 'net proxy', 'net selfcheck', 'net report', 'net line', 'net own', 'settings', 'usage-limit']);
+    expect([...SUBCOMMANDS]).toEqual(['validate-config', 'classify', 'next-stage', 'evidence init', 'evidence write', 'evidence verify', 'evidence raise-tier', 'checkpoint record', 'checkpoint check', 'checkpoint drop', 'deploy', 'hook stop', 'hook pre-deploy', 'facts', 'cost record', 'cost show', 'third-party check', 'install', 'profile add', 'run-tests', 'run-format', 'deploy-gate', 'deploy-waiting', 'sign-in-check', 'agent-model', 'run', 'pr-body', 'review record', 'review replies', 'review decisions', 'review post', 'harness-args', 'review e2e', 'review http', 'review screenshot', 'review paused', 'review waiting', 'review restart', 'review answers', 'review fix-noop', 'review facts', 'review second-look', 'review integrity', 'ticket build', 'ticket snapshot', 'ticket changed', 'ticket jira-id', 'ticket guard', 'ticket starter', 'gate', 'command classify', 'command pending', 'command done', 'update plan', 'update done', 'update resolve-check', 'update resolve-left', 'update merged-note', 'line step', 'line wanted', 'jira report', 'jira check', 'ci wait', 'ci results', 'net proxy', 'net selfcheck', 'net report', 'net line', 'net own', 'settings', 'usage-limit', 'agent-summary', 'say']);
   });
 });
 
@@ -111,6 +111,11 @@ describe('I-2 pinned git/gh for the trusted CLI', () => {
 });
 
 describe('forwardedEnv (the local resources variables for the trusted test run)', () => {
+  it("forwards a resource called github, never a variable of zforge's GitHub App", async () => {
+    const { forwardedEnv } = await import('../src/cli/run-tests.js');
+    const names = ['ZFORGE_GITHUB_URL', 'ZFORGE_GITHUB_APP_KEY', 'ZFORGE_GITHUB_APP_BOT_ID', 'ZFORGE_GITHUB_VOICE_TOKEN'];
+    expect(forwardedEnv({ ZFORGE_ENV_NAMES: names.join(' '), ...Object.fromEntries(names.map((n) => [n, 'x'])) })).toEqual({ ZFORGE_GITHUB_URL: 'x' });
+  });
   it('forwards only the listed, well-formed, non-reserved names', async () => {
     const { forwardedEnv } = await import('../src/cli/run-tests.js');
     const parent = { ZFORGE_ENV_NAMES: 'ZFORGE_DB_URL ZFORGE_TICKET_SIG GH_TOKEN ZFORGE_MISSING_X bad ZFORGE_STATE_DIR', ZFORGE_DB_URL: 'postgres://x', ZFORGE_TICKET_SIG: 's', GH_TOKEN: 't', ZFORGE_STATE_DIR: '/tmp' };

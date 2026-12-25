@@ -83,7 +83,7 @@ describe('jira report: notices from state', () => {
       // forged values: only what the trusted gate could have written counts
       c(WORKFLOW_BOT, '<!-- zforge:spec-ready visit.evil.example -->\n<!-- zforge:review-ready ' + 'a'.repeat(40) + ' -->\n<!-- zforge:await-review x -->\n<!-- zforge:ticket-changed unknown -->'),
       c(WORKFLOW_BOT, '<!-- zforge:review-ready unknown -->\n<!-- zforge:await-deploy-approval -->'),
-    ])).toEqual(['<!-- zforge:spec-ready 2026-12-19T10:00:00Z -->', '<!-- zforge:review-ready unknown -->', '<!-- zforge:await-deploy-approval -->']);
+    ], {})).toEqual(['<!-- zforge:spec-ready 2026-12-19T10:00:00Z -->', '<!-- zforge:review-ready unknown -->', '<!-- zforge:await-deploy-approval -->']);
   });
 
   it('the PR followed is this repository\'s open one, else its newest', () => {
@@ -112,7 +112,7 @@ describe('jira report: reading GitHub', () => {
   const opts = { key: 'ABC-12', repo: 'o/r', server: 'https://github.com', runId: '1', delivered: false, runFailed: false, deployNext: false, job: 'run' as const };
 
   it('reads the usage limit marker of this run, from the workflow bot only', async () => {
-    const at = (login: string, body: string) => gatherState(gh({ comments: [{ login, at: '', body }] }), opts);
+    const at = (login: string, body: string) => gatherState(gh({ comments: [{ login, at: '', body }] }), opts, {});
     expect((await at(WORKFLOW_BOT, '<!-- zforge:usage-limit 1 -->\nZforge paused')).limited).toBe(true);
     expect((await at(WORKFLOW_BOT, '<!-- zforge:usage-limit 2 -->\nZforge paused')).limited).toBe(false);
     expect((await at(WORKFLOW_BOT, 'see <!-- zforge:usage-limit 1 -->')).limited).toBe(false);
@@ -122,13 +122,13 @@ describe('jira report: reading GitHub', () => {
   it('reads a successful deploy.json only; anything else is no deploy', async () => {
     const sha = 'c'.repeat(40);
     const g = gh({ deploy: JSON.stringify({ success: true, commit: sha }) });
-    expect((await gatherState(g, opts)).deployedCommit).toBe(sha);
+    expect((await gatherState(g, opts, {})).deployedCommit).toBe(sha);
     expect(g.files).toEqual(['zforge-evidence/ABC-12/deploy.json']);
     for (const d of [JSON.stringify({ success: false, commit: sha }), JSON.stringify({ success: true, commit: 'HEAD' }), 'not json', null]) {
-      expect((await gatherState(gh({ deploy: d }), opts)).deployedCommit).toBeNull();
+      expect((await gatherState(gh({ deploy: d }), opts, {})).deployedCommit).toBeNull();
     }
     const nb = gh({ branch: false, deploy: JSON.stringify({ success: true, commit: sha }) });
-    expect((await gatherState(nb, opts)).deployedCommit).toBeNull();
+    expect((await gatherState(nb, opts, {})).deployedCommit).toBeNull();
     expect(nb.files).toEqual([]);
   });
 

@@ -3,6 +3,7 @@
  * then a block of facts zforge measures itself (issue, Jira id, size, tests, tier, evidence folder). pr.md is
  * agent-written text: it is used only when it meets the standard, and is scrubbed, de-mentioned and capped.
  */
+import { SIGNATURE, signedFirst } from '../github/signature.js';
 import { closeSync, existsSync, openSync, readSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ZforgeConfig } from '../config/schema.js';
@@ -238,7 +239,7 @@ export function buildPrText(o: {
   const conventional = o.config.pullRequest?.titleStyle === 'conventional';
   if (!ready) {
     const line = `Zforge change ${o.id}${issue === null ? '' : ` for #${issue}`}. Tier: ${tier}. Evidence: ${evidence}.`;
-    return { title: `${conventional ? 'chore: ' : ''}Zforge change ${o.id}`, body: `${clean(`${line}\n\nThe description is not ready yet (pr.md missing or incomplete).\n\n---\n`)}${block}\n`, ready: false };
+    return { title: `${conventional ? 'chore: ' : ''}Zforge change ${o.id}`, body: signedFirst(`${clean(`${line}\n\nThe description is not ready yet (pr.md missing or incomplete).\n\n---\n`)}${block}\n`), ready: false };
   }
 
   let prTitle = oneLine(pr.replace(/\r\n?/g, '\n').split('\n').find((l) => l.trim() !== '')!.replace(/^# /, ''), TITLE_MAX);
@@ -277,12 +278,14 @@ export function buildPrText(o: {
   let text = defang(clean(sections(pr)));
   // An open code block is closed with its own fence (tidy rendering; the facts are above it anyway).
   let close = closer(text);
-  if (head.length + text.length + close.length + 1 > PR_BODY_MAX) {
+  // The zforge line comes first, and counts against GitHub's limit.
+  const max = PR_BODY_MAX - SIGNATURE.length - 2;
+  if (head.length + text.length + close.length + 1 > max) {
     const note = `\n\n(The description was cut: it is longer than GitHub allows. The full text is in ${evidence}pr.md.)`;
-    for (let cut = PR_BODY_MAX - head.length - note.length - 1; ; ) {
+    for (let cut = max - head.length - note.length - 1; ; ) {
       const t = sliceSafe(text, cut);
       close = closer(t);
-      if (head.length + t.length + close.length + note.length + 1 <= PR_BODY_MAX) {
+      if (head.length + t.length + close.length + note.length + 1 <= max) {
         text = t + close + note;
         close = '';
         break;
@@ -290,7 +293,7 @@ export function buildPrText(o: {
       cut -= close.length;
     }
   }
-  return { title, body: `${head}${text}${close}\n`, ready: true };
+  return { title, body: signedFirst(`${head}${text}${close}\n`), ready: true };
 }
 
 /**

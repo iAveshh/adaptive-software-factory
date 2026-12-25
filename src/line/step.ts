@@ -6,7 +6,8 @@
  * fails means no merge. Comments are posted once each (marker), so a step that is done again says nothing twice.
  */
 import type { RunGit } from '../git/branch-update.js';
-import { APPROVER_ROLES, isBotLogin, WORKFLOW_BOT, type BranchPull, type BranchPush, type IssueComment, type MergeMethod } from '../github/client.js';
+import { isGateRecord } from '../github/identity.js';
+import { APPROVER_ROLES, isBotLogin, type BranchPull, type BranchPush, type IssueComment, type MergeMethod } from '../github/client.js';
 import { parseCommand } from '../github/command.js';
 import { LOGIN_RE } from '../github/ticket.js';
 import { earlyComment, failedMergeComment, gaveUpComment, mergingComment, movedComment, notFinishedComment, outComment, placeComment, refusedMergeComment, scopeComment } from './comments.js';
@@ -144,7 +145,7 @@ export async function readRequest(d: { gh: LineClient; git: RunGit }, change: st
   const pushes = await d.gh.branchActivity(branch).catch(() => []);
   /** The ids in zforge's own markers of one kind (such a marker can only take a request away). */
   const marked = (what: string): number[] => comments.flatMap((c) => {
-    const m = c.login === WORKFLOW_BOT ? new RegExp(`^<!-- zforge:line-${what} ([0-9]+) -->`).exec(c.body) : null;
+    const m = isGateRecord(c) ? new RegExp(`^<!-- zforge:line-${what} ([0-9]+) -->`).exec(c.body) : null;
     return m === null ? [] : [Number(m[1])];
   });
   let request = await requestOf({ comments, pushes, isPerson, sameTree, tip, early: new Set(marked('not-finished')) });
@@ -222,7 +223,7 @@ async function attempt(d: LineDeps, o: { run: RunEnd | null; defaultBranch: stri
       const pull = await d.gh.branchPull(branchOf(change));
       if (pull === null) return;
       const first = text.split('\n')[0]!;
-      if ((await d.gh.issueComments(pull.number)).some((c) => c.login === WORKFLOW_BOT && c.body.startsWith(first))) return;
+      if ((await d.gh.issueComments(pull.number)).some((c) => isGateRecord(c) && c.body.startsWith(first))) return;
       await d.gh.comment(pull.number, text);
     } catch (e) {
       log(`${change}: a comment could not be posted (${why(e)})`);

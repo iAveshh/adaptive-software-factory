@@ -140,7 +140,7 @@ function client(o: { comments?: IssueComment[]; issueComments?: IssueComment[]; 
 }
 
 describe('pendingCommand (M6)', () => {
-  const ctx = { pr: 7, issue: 1, changeId: 'issue-1', log: '' };
+  const ctx = { pr: 7, issue: 1, changeId: 'issue-1', log: '', who: {} };
   it('a command whose updated_at is the same instant as its created_at in another spelling is not edited', async () => {
     const person = async () => true;
     expect((await newestCommand([ic(1, 'alice', '/zforge fix x', '2026-12-17T10:00:00Z', { updatedAt: '2026-12-17T10:00:00.000Z' })], person))?.edited).toBe(false);
@@ -252,14 +252,14 @@ describe('pendingCommand (M6)', () => {
     const n = FIX_THREADS_MAX + 2;
     const threads = Array.from({ length: n }, (_, k) => ({ id: `T${k}`, isResolved: false, rootCommentId: 100 + k }));
     const reviewComments = threads.map((t, k) => ({ id: t.rootCommentId, login: 'bob', at: `2026-12-17T09:${String(k).padStart(2, '0')}:00Z`, body: `thread ${k}`, path: 'src/a.js' }));
-    const r = await humanFindings({ cmd: cmd({ kind: 'fix' }), threads, reviewComments, reviews: [], isPerson });
+    const r = await humanFindings({ cmd: cmd({ kind: 'fix' }), threads, reviewComments, reviews: [], isPerson, who: {} });
     expect(r.findings).toHaveLength(FIX_THREADS_MAX);
     expect(r.left).toBe(2);
   });
 });
 
 describe('fix round 1', () => {
-  const ctx = { pr: 7, issue: 1, changeId: 'issue-1', log: `Zforge-Verified-Code: ${'b'.repeat(64)}` };
+  const ctx = { pr: 7, issue: 1, changeId: 'issue-1', log: `Zforge-Verified-Code: ${'b'.repeat(64)}`, who: {} };
   it('b1: a /zforge fix with nothing to fix is refused, no run', async () => {
     const gh = client({ comments: [ic(14, 'alice', '/zforge fix', '2026-12-17T10:00:00Z')] });
     expect((await pendingCommand(gh, { ...ctx, stage: 'done', facts: facts({ planDrafted: true, built: true }) })).line).toBe('refused 14');
@@ -384,7 +384,7 @@ describe('classifyComment with the merge line off', () => {
 });
 
 describe('/zforge update (item 8)', () => {
-  const ctx = { pr: 7, issue: 1, changeId: 'issue-1', log: '' };
+  const ctx = { pr: 7, issue: 1, changeId: 'issue-1', log: '', who: {} };
   const F = { specDrafted: true, specApproved: true, planDrafted: true, planApproved: true, built: true, verified: true } as never;
   it('a pending update comes first, whatever the stage; a revise or fix behind it stays pending', async () => {
     const comments = [ic(20, 'alice', '/zforge fix the typo', '2026-12-17T10:00:00Z'), ic(21, 'bob', '/zforge update', '2026-12-17T10:01:00Z')];
@@ -413,13 +413,13 @@ describe('c4: a command on a ticket stopped before the agent', () => {
   it('is refused with one comment, never "started"; an update still runs', async () => {
     const F = { specDrafted: true, planDrafted: false, built: false, verified: false, deployed: false } as never;
     const gh = client({ comments: [ic(30, 'alice', '/zforge revise smaller', '2026-12-17T10:00:00Z')] });
-    expect((await pendingCommand(gh, { pr: 7, issue: 1, changeId: 'issue-1', log: '', stage: 'await-spec-approval', facts: F, blocked: 'blocked' })).line).toBe('refused 30');
+    expect((await pendingCommand(gh, { pr: 7, issue: 1, changeId: 'issue-1', log: '', who: {}, stage: 'await-spec-approval', facts: F, blocked: 'blocked' })).line).toBe('refused 30');
     expect(gh.posted).toHaveLength(1);
     expect(gh.posted[0]).toContain('<!-- zforge:command-handled 30 -->');
     expect(gh.posted[0]).toContain('the ticket is blocked');
     expect(gh.posted[0]).not.toContain('command-started');
     const u = client({ comments: [ic(31, 'alice', '/zforge update', '2026-12-17T10:00:00Z')] });
-    expect((await pendingCommand(u, { pr: 7, issue: 1, changeId: 'issue-1', log: '', stage: 'build', facts: F, blocked: 'parts' })).line).toBe('update 31');
+    expect((await pendingCommand(u, { pr: 7, issue: 1, changeId: 'issue-1', log: '', who: {}, stage: 'build', facts: F, blocked: 'parts' })).line).toBe('update 31');
   });
 });
 
@@ -427,11 +427,11 @@ describe('m8: a command on a closed or merged pull request', () => {
   it('gets one refusal and no run', async () => {
     const F = { specDrafted: true, planDrafted: true, built: true, verified: true, deployed: false } as never;
     const gh = { ...client({ comments: [ic(40, 'alice', '/zforge fix the typo', '2026-12-17T10:00:00Z')] }), prOpen: async () => false };
-    expect((await pendingCommand(gh, { pr: 7, issue: 1, changeId: 'issue-1', log: '', stage: 'done', facts: F })).line).toBe('refused 40');
+    expect((await pendingCommand(gh, { pr: 7, issue: 1, changeId: 'issue-1', log: '', who: {}, stage: 'done', facts: F })).line).toBe('refused 40');
     expect(gh.posted).toHaveLength(1);
     expect(gh.posted[0]).toContain('this pull request is closed or merged');
     const open = { ...client({ comments: [ic(40, 'alice', '/zforge fix the typo', '2026-12-17T10:00:00Z')] }), prOpen: async () => true };
-    expect((await pendingCommand(open, { pr: 7, issue: 1, changeId: 'issue-1', log: '', stage: 'done', facts: F })).line).toBe('fix 40');
+    expect((await pendingCommand(open, { pr: 7, issue: 1, changeId: 'issue-1', log: '', who: {}, stage: 'done', facts: F })).line).toBe('fix 40');
   });
 });
 

@@ -1,3 +1,5 @@
+import { identityOf, type Identity } from '../github/identity.js';
+import { commitIdentity } from '../github/app.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -91,6 +93,31 @@ export function csv(v: unknown): string[] {
 
 export function config(values: Record<string, unknown>): ZforgeConfig {
   return loadConfig(typeof values['config'] === 'string' ? values['config'] : './zforge.yaml');
+}
+
+/**
+ * zforge's App, from the config the command was given (the workflow passes the default branch's). A config that cannot
+ * be read names no App, so only the workflow's bot is zforge.
+ */
+export function identityFrom(values: Record<string, unknown>): Identity {
+  try {
+    return identityOf(config(values));
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Who zforge's own commits are by, from the config of the default branch (--config, else ZFORGE_CONFIG, the trusted
+ * copy). The workspace's file is never read for it; a config that cannot be read names no App.
+ */
+export function commitIdentityFrom(values: Record<string, unknown>): ReturnType<typeof commitIdentity> {
+  const path = typeof values['config'] === 'string' ? values['config'] : process.env['ZFORGE_CONFIG'];
+  try {
+    return commitIdentity(path === undefined || path === '' ? undefined : loadConfig(path));
+  } catch {
+    return commitIdentity(undefined);
+  }
 }
 
 export function folderFor(values: Record<string, unknown>): EvidenceFolder {

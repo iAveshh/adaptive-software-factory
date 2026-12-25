@@ -24,6 +24,8 @@ export const JIRA_SITE_RE = /^[a-z0-9][a-z0-9-]{0,62}\.atlassian\.net$/;
 export const JIRA_SECRET = 'JIRA_API_TOKEN';
 /** The repository secret that holds zforge's Jira e-mail when jira.email is not set (a public repository keeps it out of zforge.yaml). */
 export const JIRA_EMAIL_SECRET = 'JIRA_EMAIL';
+/** The repository secret that holds the private key of the project's own GitHub App (github.app). */
+export const APP_KEY_SECRET = 'ZFORGE_GITHUB_APP_KEY';
 /** The Jira issue link type whose inward links block a ticket, when jira.blocksLinkType is not set. */
 export const JIRA_BLOCKS_DEFAULT = 'Blocks';
 
@@ -212,6 +214,22 @@ export const zforgeConfigSchema = z.strictObject({
     kind: z.literal('github'),
     defaultBranch: z.string().min(1),
   }),
+  /**
+   * The GitHub App that gives zforge its own name and logo on GitHub (`zforge identity` writes it). `botId` is how
+   * zforge knows the App again, also after a rename. Absent stays absent.
+   */
+  github: z
+    .strictObject({
+      app: z
+        .strictObject({
+          enabled: z.boolean().default(true),
+          slug: z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,33})$/, 'must be the slug of a GitHub App, such as zforge-acme'),
+          clientId: z.string().regex(/^[A-Za-z0-9._]{5,64}$/, 'must be the client id of a GitHub App'),
+          botId: z.number().int().positive(),
+        })
+        .optional(),
+    })
+    .optional(),
   deploy: z.strictObject({
     adapter: z.literal('command'),
     command: z.string().min(1),
@@ -382,6 +400,11 @@ export const zforgeConfigSchema = z.strictObject({
   }
   if (c.deploy.secrets.includes(JIRA_SECRET)) issue(['deploy', 'secrets'], `deploy.secrets may not include ${JIRA_SECRET}: the deploy command never sees the Jira token`);
   if (c.deploy.secrets.includes(JIRA_EMAIL_SECRET)) issue(['deploy', 'secrets'], `deploy.secrets may not include ${JIRA_EMAIL_SECRET}: it reaches only the trusted Jira steps`);
+  if (c.deploy.secrets.includes(APP_KEY_SECRET)) issue(['deploy', 'secrets'], `deploy.secrets may not include ${APP_KEY_SECRET}: the deploy command never sees the key of zforge's GitHub App`);
+  // Without the limit the agent's code runs as the user of the trusted step, which holds the App's token.
+  if (c.github?.app?.enabled === true && (c.network === undefined || c.network.mode === 'off')) {
+    issue(['github', 'app'], 'needs network.mode report or enforce: run `zforge settings set network.mode report`, or remove github.app from zforge.yaml');
+  }
   if (c.agents === undefined) {
     if (c.harness === undefined) issue(['harness'], 'set either harness or agents');
     if (c.harness === 'copilot' && c.harnessVersion === undefined) {
@@ -423,6 +446,7 @@ export const zforgeConfigSchema = z.strictObject({
   }
   if (a.secret === JIRA_SECRET) at('secret', `${JIRA_SECRET} is the Jira token of the trusted ticket step; the agent never sees it`);
   if (a.secret === JIRA_EMAIL_SECRET) at('secret', `${JIRA_EMAIL_SECRET} reaches only the trusted Jira steps; the agent never sees it`);
+  if (a.secret === APP_KEY_SECRET) at('secret', `${APP_KEY_SECRET} is the key of zforge's GitHub App; the agent never sees it`);
   keepOutOfDeploy(a);
 }).transform((c) => {
   // The refinement above guarantees that exactly one form is present, and a harness in agents or localHarnesses.
@@ -458,6 +482,11 @@ export function approverWords(approvers: readonly string[] | undefined): string 
 
 /** A sentence's first letter in capitals. */
 export const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** The login the project's GitHub App posts as; undefined without one. */
+export function appLogin(c: Pick<ZforgeConfig, 'github'>): string | undefined {
+  return c.github?.app === undefined ? undefined : `${c.github.app.slug}[bot]`;
+}
 
 /** True when zforge.yaml configures a CI agent (`agents` is empty for a local-only team). */
 export function hasCiAgent(config: Pick<ZforgeConfig, 'agents'>): boolean {

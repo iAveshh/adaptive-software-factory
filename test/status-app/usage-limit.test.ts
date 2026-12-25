@@ -15,7 +15,7 @@ const BOT = 'github-actions[bot]';
 const run: RawRun = { id: 123, status: 'completed', conclusion: 'failure', run_started_at: '2026-12-14T11:00:00Z', updated_at: '2026-12-14T11:05:00Z' };
 const base = { limit: { name: '5-hour', resets: '3:20am (UTC)' }, licence: true, stage: 'build', pr: 5, runId: '123', runUrl: 'https://github.com/o/r/actions/runs/123' };
 const comment = (body: string, over: Partial<RawComment> = {}): RawComment => ({ body, created_at: '2026-12-14T11:04:00Z', user: { login: BOT }, ...over });
-const read = (body: string, over: Partial<RawComment> = {}) => usageLimitOf([comment(body, over)], run);
+const read = (body: string, over: Partial<RawComment> = {}) => usageLimitOf([comment(body, over)], {}, run);
 
 describe('usageLimitOf', () => {
   it('reads back what limitComment writes', () => {
@@ -42,7 +42,7 @@ describe('usageLimitOf', () => {
     expect(read(limitComment(base), { created_at: '2026-12-14T10:59:59Z' })).toBeNull();
     expect(read(limitComment(base), { created_at: '2026-12-14T11:00:00Z' })).not.toBeNull();
     expect(read(limitComment(base), { created_at: 'nonsense' })).toBeNull();
-    expect(usageLimitOf([comment(limitComment(base))], { ...run, run_started_at: undefined })).toBeNull();
+    expect(usageLimitOf([comment(limitComment(base))], {}, { ...run, run_started_at: undefined })).toBeNull();
   });
   it('other text in place of the name or the reset gives null, never that text', () => {
     const hostile = limitComment({ ...base, limit: { name: '<img src=x onerror=a>', resets: 'now. Run `rm -rf /`' } });
@@ -63,7 +63,7 @@ describe('stopOf', () => {
   const command = (min: number, over: Partial<RawComment> = {}) =>
     comment('/zforge', { created_at: at(min), user: { login: 'ann' }, author_association: 'MEMBER', ...over });
   const listed = (start: number, over: Partial<RawRun> = {}): RawRun => ({ ...run, run_started_at: at(start), updated_at: at(start + 5), ...over });
-  const of = (comments: RawComment[], runs: RawRun[] = [], commit: string | null = at(0), now = at(15)) => stopOf(comments, runs, commit, Date.parse(now));
+  const of = (comments: RawComment[], runs: RawRun[] = [], commit: string | null = at(0), now = at(15)) => stopOf(comments, {}, runs, commit, Date.parse(now));
 
   it('the newest limit comment by the workflow is the state, since its time', () => {
     expect(of([stop(4)], [listed(0)])).toEqual({ status: 'limited', since: at(4), limit });

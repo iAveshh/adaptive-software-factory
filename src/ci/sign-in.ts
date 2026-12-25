@@ -51,6 +51,9 @@ export function commandsFingerprint(config: ZforgeConfig): string {
   if (env !== undefined && hasLocalResources(env)) parts.push({ environments: sortDeep(env) });
   // The client's CI adds the ci stages and the read permissions to the render; waitMinutes and requiredChecks are read at run time.
   if (config.ci.enabled) parts.push({ ci: true });
+  // The App's token step and the commits' author are rendered from it.
+  const app = config.github?.app;
+  if (app !== undefined) parts.push({ githubApp: [app.enabled, app.slug, app.clientId, app.botId] });
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
 

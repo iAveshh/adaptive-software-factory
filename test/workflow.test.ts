@@ -12,6 +12,7 @@ import { getAdapter } from '../src/harness/index.js';
 import { claudeCodeAdapter, CLAUDE_CODE_VERSION } from '../src/harness/claude-code.js';
 import type { HarnessAdapter } from '../src/harness/types.js';
 import { PINNED_ACTIONS, renderWorkflow, stackCommandPrefixes, WORKFLOW_MAX_BYTES } from '../src/ci/workflow.js';
+import { SIGNATURE } from '../src/github/signature.js';
 import { commandsFingerprint, signInFingerprint } from '../src/ci/sign-in.js';
 import { agentHosts } from '../src/net/hosts.js';
 import { CONFIG_SCRIPT, harnessCommand, MAX_ITERATIONS, MODEL_PLACEHOLDER, PRELUDE_CORE, PRELUDE_LOADER, PRELUDE_SHA256 } from '../src/ci/script.js';
@@ -1051,8 +1052,8 @@ describe('a zforge stop is never silent', () => {
   it('posts the reason on the ticket issue, with a marker, when there is no pull request', () => {
     // gh stands in as a function that prints its arguments.
     const out = say('Zforge stopped: x.', 'PR=""; ISSUE=7; gh() { printf "<%s>" "$@"; }');
-    expect(out).toBe('zforge: Zforge stopped: x.\n<issue><comment><7><--body><<!-- zforge:stopped -->\nZforge stopped: x.>');
-    expect(say('y', 'PR=5; ISSUE=7; gh() { printf "<%s>" "$@"; }')).toBe('zforge: y\n<pr><comment><5><--body><y>');
+    expect(out).toBe(`zforge: Zforge stopped: x.\n<issue><comment><7><--body><<!-- zforge:stopped -->\nZforge stopped: x.\n\n${SIGNATURE}>`);
+    expect(say('y', 'PR=5; ISSUE=7; gh() { printf "<%s>" "$@"; }')).toBe(`zforge: y\n<pr><comment><5><--body><y\n\n${SIGNATURE}>`);
   });
   it('writes the reason to the log when there is no pull request', () => {
     expect(say('Zforge stopped: protected files differ from the default branch.')).toBe('zforge: Zforge stopped: protected files differ from the default branch.\n');
@@ -1520,9 +1521,9 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (merge line, fifth review: remote_check compares the protected files with git diff): with the prelude's
     // sha256 masked, the six renders without the line are byte for byte d4cef26's.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '279a3b83134a68f76c0fa85e8e201a1e262a6ac66f1a4f1fd2ede1e4516500a9'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '795b9110301f40e1c9a6f6c288c7c7af3bc2afe4c9bb3eed62ce13166385d75f'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '806886b07929bb1703d3404c30f084339e489576703e545965449e2b15860be5'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '62ee38c933380d65bd70cf52edff3df57e7d81e6feacb2516d85b43018561343'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'e93e2f3123927976e1371f3fdf82e397279d2b73f9a3eacdc27c8827b39c0223'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'a7b7b2b5c08e9238b46e6b8d70baa5d380cfa3cdfdcb61b1595486d6ac01532f'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1655,9 +1656,9 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (merge line, fifth review: remote_check compares the protected files with git diff): with the prelude's
     // sha256 masked, the six renders without the line are byte for byte d4cef26's.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'bfdea480d6809cefca0f0ce483a8436eda605941c2f941fb5d0bbc6829d3081e'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'e9882b5e6642531357b81fdadd7b309edb0368a15ef9960c67a6259b9d201653'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '0436db9070038e56575943489257c9be1492894982d54c775805a09a45f20e5b'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '20de09e3e5735031677fa49efc3c66ff1cbd9a8a4f0c23a6a9cde8ddfafbba86'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'b7af2e8479de636d3800eef1a1afd1c6a551b489ca063435efbe5048017c916b'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '4ed3f86c5bf96f5e0f64377ca428f0778ba23f32ef219037d822adce6ab1d180'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -1918,7 +1919,8 @@ describe('AI review in the workflow', () => {
 
   it('on (local mode): a review or fix commit by the workflow bot is not taken as a local run', () => {
     const run = runOf(render(ai({ harness: undefined, agents: [], localHarnesses: ['claude-code'] })), 'run', 'harness');
-    expect(run).toContain("grep -q 'github-actions\\[bot\\]' <<< \"$(fgit log -1 --format='%an%n%ae%n%cn%n%ce' \"$LOCAL_COMMIT\"");
+    expect(run).toContain("names=\"$(fgit log -1 --format='%an%n%ae%n%cn%n%ce' \"$LOCAL_COMMIT\"");
+    expect(run).toContain("grep -q 'github-actions\\[bot\\]' <<< \"$names\"");
   });
 
   it('on: a workflow_dispatch trigger with a change input, accepted by the run job', () => {
@@ -2169,10 +2171,10 @@ describe('off render pin (Batch B, network limits)', () => {
   // `review waiting` takes --local); render diff checked.
   // Re-pinned 2026-12-24 (failure comment, third round): three lines of the failure comment in each copy; render diff checked.
   const PINNED: Record<string, string> = {
-    'anthropic-key': '08fde19e4416710c446a91f9d0b9dd9d882bba7f5db5392e33bdeec392ccb2b2',
-    'claude-licence': '48d389b2dd669188c8beffccebf4424659193c149a56da3bb1b1ed95b68a7d76',
-    'openrouter-key': 'fa17b6c00c886886664981bf4b0894012523ff43f067012c121a8c408bc9d1e5',
-    'copilot-licence': '24650ced1fc2433c8b205cd0aaa80eb213e0f379f5cbbfb3982086d24080792b',
+    'anthropic-key': '56116d56e6b79baa26838e41fae37a87afbe30b5dc4b74def0bc5dec668c7024',
+    'claude-licence': '2ab1afcbde2e50249f9f0d4eebd5b10237ef0b3773ffec394e4d20a4c3017484',
+    'openrouter-key': '354ba4bf69421847db6f9db3dd2075d5e69410e775505fad978263d3fc23e5fe',
+    'copilot-licence': '0d23e3d0cb3555bafb9278fe6ccd1bd2dc173869b3d2ff7c6cdc574f3702dd1f',
   };
   // Re-pinned 2026-12-24 (the builder's runs get 120 steps), here and above: only `--max-turns 60` became 120 on the builder's
   // command line in the claude-code renders (render diff against the commit before checked). copilot-licence did not move.
@@ -2213,7 +2215,8 @@ describe('off render pin (Batch B, network limits)', () => {
   // Re-pinned for usage limit stops (2026-12-24), here and above: run_harness learned limit_comment, side_comment and limit_free, a
   // failed verify run records nothing, and a refused agent commit line includes Zforge-Usage-Limit (render diff against the commit
   // before checked: only those lines, and the prelude's ci_rounds).
-  it('off render, prelude hash aside, is the render before Batch B', () => {
+    // Re-pinned 2026-12-24 (GitHub identity B2): the zforge line at the end of each shell comment, and say_take and say_post.
+it('off render, prelude hash aside, is the render before Batch B', () => {
     for (const [name, c, h] of kinds) expect(pinOf(c, h), name).toBe(PINNED[name]);
   });
 });
@@ -3044,7 +3047,7 @@ describe('stack.tools in the workflow', () => {
     for (const u of uses(on)) expect(Object.values(PINNED_ACTIONS)).toContain(u);
     const pins = Object.fromEntries(Object.values(PINNED_ACTIONS).map((r) => [r, 'd'.repeat(40)]));
     for (const u of uses(parse(renderWorkflow(withTools(), adapter, { pins })) as Obj)) expect(u).toMatch(/@d{40}$/);
-    expect(Object.values(PINNED_ACTIONS)).toEqual(['actions/checkout@v7', 'actions/setup-node@v7', 'actions/upload-artifact@v7', 'actions/setup-python@v7', 'actions/setup-java@v6', 'actions/setup-go@v7', 'actions/setup-dotnet@v6']);
+    expect(Object.values(PINNED_ACTIONS)).toEqual(['actions/checkout@v7', 'actions/setup-node@v7', 'actions/upload-artifact@v7', 'actions/create-github-app-token@v3', 'actions/setup-python@v7', 'actions/setup-java@v6', 'actions/setup-go@v7', 'actions/setup-dotnet@v6']);
   });
 
   /** Runs the stack-tools script with fake programs; returns the exit status, the output and GITHUB_ENV. */
@@ -3147,7 +3150,7 @@ describe('the merge line in the workflow', () => {
     // Re-pinned 2026-12-24 (merge line, fourth review: line_verified, NEEDS_VERIFY, resolve_unchecked; render diff checked).
     // Re-pinned 2026-12-24 (merge line, fifth review: line_verified only from this job's own tests, always written; render diff checked).
     const text = renderWorkflow(zforgeConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } }), adapter);
-    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('d76056420126885a9df98194d490f9f52f2287a295e9dddac319098235754260');
+    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('ced211e121db4327c024425db3d555463e482ff3f6582faf45c568b47800dce5');
   });
 
   it('on: every script parses, and the widest render stays under 460,000 bytes', () => {
