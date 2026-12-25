@@ -15,7 +15,7 @@ function withBodies(s: Scn): Scn {
   return s;
 }
 const bodies = (s: Scn): string[] => [...logOf(s).matchAll(/BODY<<\n([\s\S]*?)\n>>BODY/g)].map((m) => m[1]!);
-const summaries = (s: Scn): string[] => bodies(s).filter((b) => unsigned(b).startsWith('Agent summary'));
+const summaries = (s: Scn): string[] => bodies(s).filter((b) => unsigned(b).startsWith('**Agent summary.**'));
 const run = (name: string, agent: string): Scn => {
   const s = withBodies(scenario(name, 'real', agent, { STUB_PR: '42' }));
   s.run('run');
