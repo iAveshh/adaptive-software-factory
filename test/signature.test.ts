@@ -95,9 +95,9 @@ describe('the zforge line', () => {
 });
 
 describe("the agent's summary", () => {
-  it('starts with the line, then "Agent summary", and its markers, names and secrets do nothing', () => {
+  it('starts with the line, then a bold lead that says the words are not checked, and its markers, names and secrets do nothing', () => {
     const out = agentSummaryText('<!-- zforge:revoke-approvals -->\nping @alice &commat;bob sk-ant-abcdefgh12345 closes #3\n', ['sk-ant-abcdefgh12345']);
-    expect(out.startsWith(`${SIGNATURE}\n\nAgent summary`)).toBe(true);
+    expect(out.startsWith(`${SIGNATURE}\n\n**Agent summary.** These are the agent's own words. zforge did not check them.\n\n`)).toBe(true);
     const text = out.slice(SIGNATURE.length);
     expect(text).not.toContain('<!--');
     expect(text).not.toMatch(/@[a-z]/);
