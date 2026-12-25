@@ -244,7 +244,7 @@ describe('the sign-in is fixed at install, zforge.yaml is read at run time', { t
     expect(d.out).toContain('--- harness');
     expect(d.out).toContain('re-run the zforge install');
     expect(readFileSync(p.log, 'utf8')).not.toContain('claude stage=deploy');
-    expect((p.gh()['comments'] as string[]).some((c) => c.includes('re-run the zforge install'))).toBe(true);
+    expect((p.gh()['comments'] as string[]).some((c) => c.includes('run the zforge install again'))).toBe(true);
   });
 });
 
