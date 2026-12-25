@@ -887,6 +887,7 @@ ${GOOD_SPEC.replace('## Problem', '## Problem\nRevised.')}SPEC`;
 
   it('item 6: a pending /zforge fix on a verified change runs once with the human findings and replies in the thread with the pushed commit', async () => {
     const fixer = `cp zforge-work/review/human-findings.json "$DIR/findings-copy"
+printf '%s' '{"h1":{"result":"fixed","text":"renamed it"}}' > zforge-work/review/answers.json
 echo fixed > app.txt && git add app.txt && git commit -qm fix`;
     const s = scenario('fix', fixer);
     sh(s.work, `git switch -q -c ${BR} && echo code > app.txt && git add app.txt && git commit -qm code && mkdir -p zforge-evidence/${ID} && echo '{"zforgeVersion":"0","harness":null,"auth":null,"tier":"medium","gates":["spec","plan","deploy"]}' > zforge-evidence/${ID}/meta.json && echo '# Spec' > zforge-evidence/${ID}/spec.md && echo '# Plan' > zforge-evidence/${ID}/plan.md && echo ok > zforge-evidence/${ID}/test-output.txt && git add -A && git commit -qm 'zforge: evidence for issue-1 (verify)' -m 'Zforge-Verified-Code: ${'a'.repeat(64)}' && git push -q origin ${BR} && git switch -q main && git branch -q -D ${BR}`);
@@ -913,6 +914,23 @@ echo fixed > app.txt && git add app.txt && git commit -qm fix`;
     expect((JSON.parse(s.remoteFile(BR, `zforge-evidence/${ID}/cost.json`)!) as { runs: { stage: string }[] }).runs.map((x) => x.stage)).toEqual(['human-fix']);
   }, 60_000);
 
+  it('W37: a /zforge fix with points that have no answer is not handled; the third time it is used up', async () => {
+    const s = scenario('fix-unanswered', 'true');
+    sh(s.work, `git switch -q -c ${BR} && echo code > app.txt && git add app.txt && git commit -qm code && mkdir -p zforge-evidence/${ID} && echo '{"zforgeVersion":"0","harness":null,"auth":null,"tier":"medium","gates":["spec","plan","deploy"]}' > zforge-evidence/${ID}/meta.json && echo '# Spec' > zforge-evidence/${ID}/spec.md && echo '# Plan' > zforge-evidence/${ID}/plan.md && echo ok > zforge-evidence/${ID}/test-output.txt && git add -A && git commit -qm 'zforge: evidence for issue-1 (verify)' -m 'Zforge-Verified-Code: ${'a'.repeat(64)}' && git push -q origin ${BR} && git switch -q main && git branch -q -D ${BR}`);
+    const gh = fakeGh({ pr: 7, events: approved, prComments: [{ id: 601, login: 'alice', at: '2099-01-02T00:00:00Z', updatedAt: '2099-01-02T00:00:00Z', body: '/zforge fix do not deadlock' }] });
+    const log = (): string[] => sh(s.dir, `git --git-dir="${s.origin}" log --format=%B "refs/heads/${BR}"`).split('\n');
+    for (const attempt of [1, 2, 3]) {
+      const r = await run(s, {}, gh);
+      expect(r.code, r.out + '|' + r.err + JSON.stringify(gh.bodies)).toBe(1);
+      expect(r.out).toContain('Answering /zforge fix (comment 601)');
+      expect(r.err).toContain('points without an answer (h1)');
+      expect(log().filter((l) => l === 'Zforge-Fix-Unanswered: command 601'), String(attempt)).toHaveLength(Math.min(attempt, 2));
+      expect(gh.bodies.filter((b) => b.startsWith(`<!-- zforge:fix-unanswered 601 ${attempt} -->`))).toHaveLength(1);
+    }
+    expect(gh.bodies.some((b) => b.includes('command-failed'))).toBe(false);
+    expect((await run(s, {}, gh)).out).not.toContain('Answering /zforge fix');
+  }, 120_000);
+
   it('B1: zforge run claims the command before the agent; a run that then fails says once to comment it again', async () => {
     const s = scenario('revise-fails', 'exit 3');
     sh(s.work, `git switch -q -c ${BR} && mkdir -p zforge-evidence/${ID} && echo '{"zforgeVersion":"0","harness":null,"auth":null,"tier":"medium","gates":["spec","plan","deploy"]}' > zforge-evidence/${ID}/meta.json && echo '# Spec' > zforge-evidence/${ID}/spec.md && git add -A && git commit -qm spec && git push -q origin ${BR} && git switch -q main && git branch -q -D ${BR}`);
@@ -928,7 +946,7 @@ echo fixed > app.txt && git add app.txt && git commit -qm fix`;
     sh(s.work, `git switch -q -c ${BR} && mkdir -p zforge-evidence/${ID} && echo '{"zforgeVersion":"0","harness":null,"auth":null,"tier":"medium","gates":["spec","plan","deploy"]}' > zforge-evidence/${ID}/meta.json && echo '# Spec' > zforge-evidence/${ID}/spec.md && git add -A && git commit -qm spec && git push -q origin ${BR} && git switch -q main && git branch -q -D ${BR}`);
     const r = await run(s, {}, fakeGh({ pr: 7, prComments: [{ id: 501, login: 'alice', at: '2099-01-01T00:00:00Z', updatedAt: '2099-01-01T00:00:00Z', body: '/zforge revise x' }] }));
     expect(r.code).toBe(1);
-    expect(r.err).toContain('Zforge-Command-Handled or Zforge-Usage-Limit line');
+    expect(r.err).toContain('Zforge-Command-Handled, Zforge-Usage-Limit or Zforge-Fix-Unanswered line');
     const fix = fakeGh({ pr: 7, prComments: [{ id: 502, login: 'alice', at: '2099-01-01T00:00:00Z', updatedAt: '2099-01-01T00:00:00Z', body: '/zforge fix' }] });
     const early = scenario('fix-early', 'true');
     const f = await run(early, {}, fix);
@@ -2074,7 +2092,7 @@ exit \${SL_EXIT:-0} ;; esac
 
     describe('/zforge fix at await-ci with ci.enabled (the client\'s CI results)', () => {
       const CI_YAML = (y: string): string => `${y}ci:\n  enabled: true\n`;
-      const COPY = 'cp zforge-work/ci-results.md "$DIR/ci-copy" || true\necho fixed > app.txt && git add app.txt && git commit -qm fix';
+      const COPY = 'cp zforge-work/ci-results.md "$DIR/ci-copy" || true\nprintf %s \'{"h1":{"result":"fixed","text":"renamed"}}\' > zforge-work/review/answers.json\necho fixed > app.txt && git add app.txt && git commit -qm fix';
       const fixComment = { id: 601, login: 'alice', at: '2099-01-02T00:00:00Z', updatedAt: '2099-01-02T00:00:00Z', body: '/zforge fix' };
       const review = { threads: [{ id: 'T', isResolved: false, rootCommentId: 70 }], reviewComments: [{ id: 70, login: 'bob', at: '2099-01-01T00:00:00Z', body: 'rename this', path: 'app.txt', line: 1 }] };
       const run1 = (state: 'fail' | 'pass', extra: Partial<FakeCi> = {}): { ci: FakeCi; code: string } => ({
@@ -2452,7 +2470,15 @@ ${GOOD_SPEC.replace('## Problem', '## Problem\nRevised.')}SPEC`;
 git commit -q --allow-empty -m 'note' -m 'Zforge-Usage-Limit: command 5'`);
     const r = await run(s);
     expect(r.code).toBe(1);
-    expect(r.err).toContain('Zforge-Usage-Limit line; nothing was pushed');
+    expect(r.err).toContain('Zforge-Usage-Limit or Zforge-Fix-Unanswered line; nothing was pushed');
+    expect(s.remoteTip(BR)).toBeNull();
+  }, 60_000);
+  it('an agent commit with a Zforge-Fix-Unanswered line is refused', async () => {
+    const s = scenario('u-limit-forged', `${DRAFT_SPEC}
+git commit -q --allow-empty -m 'note' -m 'Zforge-Fix-Unanswered: command 5'`);
+    const r = await run(s);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('Zforge-Usage-Limit or Zforge-Fix-Unanswered line; nothing was pushed');
     expect(s.remoteTip(BR)).toBeNull();
   }, 60_000);
 });

@@ -174,8 +174,8 @@ export async function commitEvidence(
   } catch (e) {
     return none(`could not remove zforge-work/: ${(e as Error).message}`);
   }
-  const forged = (await git(['log', '--format=%B', `${start}..HEAD`])).split('\n').some((l) => /^Zforge-(Verified-Code|Local-Run|Ticket-Sig|Command-Handled|Usage-Limit):/.test(l));
-  if (forged) return none('an agent commit carries a Zforge-Verified-Code, Zforge-Local-Run, Zforge-Ticket-Sig, Zforge-Command-Handled or Zforge-Usage-Limit line');
+  const forged = (await git(['log', '--format=%B', `${start}..HEAD`])).split('\n').some((l) => /^Zforge-(Verified-Code|Local-Run|Ticket-Sig|Command-Handled|Usage-Limit|Fix-Unanswered):/.test(l));
+  if (forged) return none('an agent commit carries a Zforge-Verified-Code, Zforge-Local-Run, Zforge-Ticket-Sig, Zforge-Command-Handled, Zforge-Usage-Limit or Zforge-Fix-Unanswered line');
   const evRel = `zforge-evidence/${changeId}`;
   const ev = join(worktree, evRel);
   if (isLink(join(worktree, 'zforge-evidence')) || isLink(ev)) return none('the evidence folder is a symlink');
@@ -223,6 +223,26 @@ function regularFile(path: string, max = MAX_EVIDENCE): Buffer | null {
     return st.isFile() && st.size <= max ? readFileSync(path) : null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * The answers of a person's /zforge fix in a local run, read before zforge-work/ is removed, as the workflow's
+ * answers_take: a regular file with one link, at most `max` bytes, in real folders; else null.
+ */
+export function fixAnswers(worktree: string, max: number): string | null {
+  const review = join(worktree, 'zforge-work', 'review');
+  const file = join(review, 'answers.json');
+  let fd: number | undefined;
+  try {
+    if (isLink(join(worktree, 'zforge-work')) || isLink(review) || !lstatSync(file).isFile()) return null;
+    fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    const st = fstatSync(fd);
+    return st.isFile() && st.nlink === 1 && st.size <= max ? readFileSync(fd, 'utf8') : null;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
 }
 
