@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { zforgeConfigSchema, type ZforgeConfig } from '../src/config/schema.js';
 import { main } from '../src/cli/main.js';
-import { buildPrText, PR_BODY_MAX, READ_MAX } from '../src/cli/pr-body.js';
+import { buildPrText, defang, PR_BODY_MAX, READ_MAX } from '../src/cli/pr-body.js';
 import type { TestIntegrity } from '../src/evidence/test-integrity.js';
 import { GOOD_PR, GOOD_SPEC, jiraSpec } from './helpers/docs.js';
 import { signedFirst } from '../src/github/signature.js';
@@ -593,5 +593,20 @@ describe('buildPrText spend', () => {
   it('says a corrupt file is unknown, and no file gives no line', () => {
     expect(body({ 'cost.json': '{"costUsd":"@all"}' })).toContain('Spend: unknown (cost.json could not be read)\nTier:');
     expect(body({})).not.toContain('Spend:');
+  });
+});
+
+describe('defang and alert boxes', () => {
+  it('agent text can neither draw a box nor define the label of ours', () => {
+    for (const s of ['> [!IMPORTANT]', '> [!warning]\n> x', '[!IMPORTANT]: https://evil.example', '[ !IMPORTANT ]: https://evil.example',
+      '[\n!IMPORTANT]: u', '> \\[!NOTE]', '> [\\!NOTE]', '> &#x5b;!NOTE]', '> [&#x21;NOTE]', '> &lsqb;&excl;NOTE]']) {
+      const out = defang(s);
+      expect(out, s).toMatch(/(?:\[|&#x5b;|&lsqb;)\u200b/);
+      expect(out, s).not.toContain('[!');
+      expect(defang(out), s).toBe(out);
+    }
+    // Decimal entities are dead already: the `&#` before digits is broken for issue numbers.
+    expect(defang('&#91;!NOTE] [&#33;NOTE]')).not.toMatch(/&#\d/);
+    expect(defang('[a link](u) ![image](u)')).toBe('[a link](u) ![image](u)');
   });
 });

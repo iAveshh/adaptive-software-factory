@@ -3,6 +3,7 @@
  * then a block of facts zforge measures itself (issue, Jira id, size, tests, tier, evidence folder). pr.md is
  * agent-written text: it is used only when it meets the standard, and is scrubbed, de-mentioned and capped.
  */
+import { closer } from '../github/layout.js';
 import { SIGNATURE, signedFirst } from '../github/signature.js';
 import { closeSync, existsSync, openSync, readSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -150,28 +151,16 @@ const BLOCK_HEADING = 'Zforge facts (measured by zforge)';
 
 /**
  * pr.md's part of the body: no issue links (also through the entities of # and @), no raw HTML at all (every `<` is
- * escaped, so no comment, details, script, pre or similar block can hide or swallow text), and no copy of the block
- * heading.
+ * escaped, so no comment, details, script, pre or similar block can hide or swallow text), no alert box and no
+ * definition of its label (`[!` broken, also through a backslash, entities or space), and no copy of the block heading.
  */
 export const defang = (s: string): string =>
   unlink(s)
     .replace(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b/gi, (m) => `${m[0]}\u200b${m.slice(1)}`)
     .replace(/&(?=num;|commat;|#0*(?:35|64)(?![0-9])|#x0*(?:23|40)(?![0-9a-f]))/gi, '&amp;')
     .replace(/</g, '&lt;')
+    .replace(/(?:\[|&(?:#x0*5b|lbrack|lsqb);)(?=\s*(?:\\?!|&(?:#x0*21|excl);))/gi, '$&\u200b')
     .replace(/Zforge facts \(measured by zforge\)/gi, (m) => `${m.slice(0, 12)}\u200b${m.slice(12)}`);
-
-/** The fence that closes a code block still open at the end of `text` (with a leading newline), or ''. */
-function closer(text: string): string {
-  let open: string | null = null;
-  for (const line of text.split('\n')) {
-    const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-    if (m === null) continue;
-    if (open === null) {
-      if (!(m[1]![0] === '`' && m[2]!.includes('`'))) open = m[1]!;
-    } else if (m[1]![0] === open[0] && m[1]!.length >= open.length && m[2]!.trim() === '') open = null;
-  }
-  return open === null ? '' : `\n${open}`;
-}
 
 /** The evidence files the pull request is built from. */
 export const PR_SOURCES = ['pr.md', 'spec.md', 'meta.json', 'test-result.json', 'baseline.json', 'cost.json'] as const;
