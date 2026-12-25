@@ -4,6 +4,7 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 ## Unreleased
 
+- A `build` or fix run stopped at the time limit or the step limit no longer loses its work: zforge puts its unpushed commits and uncommitted files on `zforge/<id>` (not counted as built or verified), and the next build goes on from them. The builder also pushes after each task, and its prompt names the time limit. It is tested against stand-ins only.
 - Fixed: a finished run could be rewound with `fatal: shallow file has changed since we read it`, because git's background maintenance ran in the trusted copy of the repository. It is off there now, and a read that meets this error is tried again.
 - A branch of your own that changes a protected path no longer stops a running change, when GitHub's activity log shows that only person accounts pushed it during the run (an automation that pushes with a person's token looks like a person). The job log gets a notice. Tags, merges, pushes by the agent or an app, an unreadable log, `auth: copilot-licence` and `auth: openai-compatible` still stop the run.
 - A run stopped by the check after the agent now gets one comment instead of two, and it says how to try again.

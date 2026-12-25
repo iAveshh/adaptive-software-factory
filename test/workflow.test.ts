@@ -1443,7 +1443,7 @@ describe('trusted format step (stack.formatCommand)', () => {
     expect(assign('deploy')).toBe("FORMAT_NOTE=''");
     expect((harnessStep('run')['run'] as string).split('\n')).toContain("FORMAT_NOTE=''");
     const prompt = (harnessStep('run')['run'] as string).split('\n').find((l) => l.trim().startsWith('ZFORGE_PROMPT='))!;
-    expect(prompt).toContain('such as another package script or tool.$FORMAT_NOTE${CMD_NOTE:-}"');
+    expect(prompt).toContain('such as another package script or tool.$FORMAT_NOTE${CMD_NOTE:-}${RUN_NOTE:-}"');
     for (const job of ['run', 'deploy']) expect((w['jobs'][job].steps as Obj[]).find((s) => s['id'] === 'config')!['env']['ZFORGE_COMMANDS']).toBe(commandsFingerprint(withFormat()));
   });
 });
@@ -1521,9 +1521,9 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (merge line, fifth review: remote_check compares the protected files with git diff): with the prelude's
     // sha256 masked, the six renders without the line are byte for byte d4cef26's.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '0fe39b50f8b6de4f67f57c2f9816830da4416870e966ecb4c628ec30f3283599'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '471ee0080bb9eaf859ac781ebcfa26ad3a50d521e2a4aeddab468c202bb4afd9'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'c511e24dd948f62c6486d90f1c3961daf5f603b7df31f6b22c99b96cd34dfd8e'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'cbc43aaad8fb2af268b858cf981cd2b82ba55cd8686ee86284b5a3f60eb76a69'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'a9c6ca4fdaf54f999f2c756f548cbd50c0f632f9f6d4c29902e9e6db01b869a4'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'b0b53dab504f00f49939d25e66a5bd92261b7dd3ea0cac69a1dad95e3a607de7'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1656,9 +1656,9 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (merge line, fifth review: remote_check compares the protected files with git diff): with the prelude's
     // sha256 masked, the six renders without the line are byte for byte d4cef26's.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'd44d4781d9460cbf9c22ed85005a40969ff584d11dac23af064e2c300375e3c0'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'b9782bac34f83b290f145e12ddf37568e8bdaa9cc991a2839a44e3ae47f4f365'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '6261f6e4d3815036e44b033ec1bdcd2257a2c4e28b35f19e16d5d608eb3dcede'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'c1887febe7fa734b031b1e7ef9a5f9ea975a99b67a35df7c279bb43456642362'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'a1e28239bc83e7c8fc5c999d0f260a41c77619d9eaa95720f681b8b7f2fa879f'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '610fcf14e17f199ff155a71598aa1cebd2cc0d37822769170c0c8011cc3fdd35'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2171,10 +2171,10 @@ describe('off render pin (Batch B, network limits)', () => {
   // `review waiting` takes --local); render diff checked.
   // Re-pinned 2026-12-24 (failure comment, third round): three lines of the failure comment in each copy; render diff checked.
   const PINNED: Record<string, string> = {
-    'anthropic-key': 'a1d7530b69b3b94e5517f447f1ed81cba82fce859c684f8ccfc94620f5bf3aa0',
-    'claude-licence': 'f3655ae4ca450c1280151133addcf8d088abce22a8e58ff2a3bf3ac16434051d',
-    'openrouter-key': '29ac2909116d3e32942171a08b8b0b5c22ba2f0d55d2ddb83e502dbce596c270',
-    'copilot-licence': '4ea6d199bab02805e8ee295226833c2bf6d873f57e245ac674baadc658a80468',
+    'anthropic-key': '0eda4646b6f74f1899a1b123a51e453cde7264d51430cddf85f695fabdc446de',
+    'claude-licence': '3aeea1ee7680a7502d552d7163aad343f27c52c9c5aced1f679350bd3877c259',
+    'openrouter-key': '9ee36b0ea1463e5392cca5b9e4f1cce1900c8e92322929397ed19c1f4c691235',
+    'copilot-licence': 'dd0d9774b8fe41c0cc48d03dafdc43fd641c65db3dd086791ace6989f7680937',
   };
   // Re-pinned 2026-12-24 (the builder's runs get 120 steps), here and above: only `--max-turns 60` became 120 on the builder's
   // command line in the claude-code renders (render diff against the commit before checked). copilot-licence did not move.
@@ -2217,6 +2217,8 @@ describe('off render pin (Batch B, network limits)', () => {
   // before checked: only those lines, and the prelude's ci_rounds).
     // Re-pinned 2026-12-24 (GitHub identity B2): the zforge line at the end of each shell comment, and say_take and say_post.
   // Re-pinned 2026-12-24 (wave 2 repairs): only the prelude's sha256, net_try's retry pattern and run_harness's `again` line, now try_again, moved (render diff against the commit before checked).
+  // Re-pinned 2026-12-25 (kept work), here and above: keep_unfinished, run_harness's RUN_NOTE and `stopped` lines and SAVED_NOTE in
+  // the failure comment (every render holds the same run_harness).
   it('off render, prelude hash aside, is the render before Batch B', () => {
     for (const [name, c, h] of kinds) expect(pinOf(c, h), name).toBe(PINNED[name]);
   });
@@ -3151,7 +3153,7 @@ describe('the merge line in the workflow', () => {
     // Re-pinned 2026-12-24 (merge line, fourth review: line_verified, NEEDS_VERIFY, resolve_unchecked; render diff checked).
     // Re-pinned 2026-12-24 (merge line, fifth review: line_verified only from this job's own tests, always written; render diff checked).
     const text = renderWorkflow(zforgeConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } }), adapter);
-    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('c062ce5fbdb7344e7baabf6a083156f7f67e886ca580a0fa4f8a2df32ddb0ff3');
+    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('ef490a6338f7b3871da48637e5a212205e2b6e7f18905da3667b10a0973daa2f');
   });
 
   it('on: every script parses, and the widest render stays under 460,000 bytes', () => {

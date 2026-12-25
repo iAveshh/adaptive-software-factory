@@ -63,7 +63,7 @@ describe('a build or fix run stopped at a limit keeps its work', { timeout: 600_
   });
 
   it('step limit with nothing committed: the files are saved', () => {
-    const { p, j } = stopped('kept-steps', stop(`mkdir -p src && ${LEFT} && git init -q nested && echo x > nested/a`, STEPS));
+    const { p, j } = stopped('kept-steps', stop(`mkdir -p src && ${LEFT} && git init -q nested && git -C nested -c user.name=a -c user.email=a@b commit -q --allow-empty -m n`, STEPS));
     expect(subjects(p), j.out).toContain(WIP);
     expect(p.remoteFile('src/helper.js')).toBe('module.exports = 2;');
     expect(failed(p)).toContain('limit of steps before it finished.');
@@ -95,6 +95,7 @@ describe('a build or fix run stopped at a limit keeps its work', { timeout: 600_
     ["a commit of zforge's evidence folder", 'echo x > "zforge-evidence/$ID/notes.txt" && git add -f "zforge-evidence/$ID/notes.txt" && git commit -qm ev && rm "zforge-evidence/$ID/notes.txt"', 'protected files or in zforge'],
     ['a submodule', `${COMMIT} && git update-index --add --cacheinfo "160000,$(git rev-parse HEAD),sub" && git commit -qm sub`, 'submodule'],
     ['an unfinished merge', `${COMMIT} && git rev-parse HEAD > .git/MERGE_HEAD`, 'merge or a rebase'],
+    ['a conflict left in the index', `${COMMIT} && printf '100644 %s 1\\ttest.js\\n100644 %s 2\\ttest.js\\n' "$(git rev-parse HEAD:test.js)" "$(git rev-parse HEAD:test.js)" | git update-index --index-info`, 'merge or a rebase'],
     ['conflict markers', `${COMMIT} && printf '<<<<<<< a\\nx\\n=======\\ny\\n>>>>>>> b\\n' > src/clash.js`, 'conflict marker'],
     ["the job's token in a file", `${COMMIT} && echo "t=$GH_TOKEN" > src/token.txt`, 'secret'],
     ['a person pushed meanwhile', `${COMMIT} && git clone -q -b "zforge/$ID" "$ORIGIN_PATH" ../p-$$ && (cd ../p-$$ && git config user.email h@h && git config user.name h && echo mine > person.txt && git add person.txt && git commit -qm person && git push -q origin HEAD)`, 'moved'],

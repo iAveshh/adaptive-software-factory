@@ -41,7 +41,7 @@ export function timeNote(minutes: string): string {
 }
 
 /** A build run on a branch that already has code: an earlier run stopped, or a person pushed. */
-export const EARLIER_NOTE = ' Earlier work: this branch already has code outside zforge-evidence/. It can be unfinished work of this plan: read git log and git diff, check each task of the plan against it, go on with what is missing and do not start again.';
+export const EARLIER_NOTE = ' Earlier work: this branch already has code outside zforge-evidence/. It can be unfinished work of this plan: read git log and the files it changed, check each task of the plan against it, go on with what is missing and do not start again.';
 
 /** The project commands as the prompt lists them (each JSON-quoted, comma-separated), as the workflow's PROJECT_COMMANDS. */
 export function projectCommandsText(commands: readonly string[]): string {

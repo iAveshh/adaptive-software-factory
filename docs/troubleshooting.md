@@ -46,7 +46,7 @@ Start here: run `zforge check` in your clone. It changes nothing and prints the 
 | `stage ... did not advance after a run` | read the run log, correct the ticket or spec, comment `/zforge` |
 | `iteration cap reached` | comment `/zforge` |
 | `Zforge run failed at stage ...` | open the linked run, then comment `/zforge` (before the pull request exists: remove the label `zforge` from the issue and add it again; a failed `/zforge revise` or `/zforge fix`: comment that command again; a failed CI fix round: comment `/zforge fix <what to do>`) |
-| `... the agent reached its limit of steps before it finished` | try the stage again, as in the `Zforge run failed` row |
+| `... the agent reached its limit of steps before it finished` | comment `/zforge`. For a build or fix, the comment says whether the unfinished work is on the branch; the next run goes on from it. When it says the work was not saved, it names the reason |
 | `... the agent was stopped after 20 minutes, before it finished` | try the stage again, as in the `Zforge run failed` row |
 | `Zforge paused at stage ...: the Claude licence reached its ... limit` | your change is not at fault. Wait for the reset time in the comment, then comment `/zforge` (before the pull request exists: remove the label `zforge` from the issue and add it again) |
 | `verification of stage verify was not recorded` | follow the reason given; often failing tests or a new push |

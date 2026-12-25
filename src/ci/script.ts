@@ -1094,9 +1094,8 @@ keep_unfinished() {
     not_saved "the work tree could not be read"
     return 0
   fi
-  # A name ending in / is a repository inside this one: never looked into.
+  # A repository inside this one is listed with a / at its end, which update-index passes over.
   while IFS= read -r -d '' f; do
-    [[ "$f" != */ ]] || continue
     printf '%s\\0' "$f"
     n=$((n + 1))
     if [ -f "$f" ] && [ ! -L "$f" ]; then bytes=$((bytes + $(stat -c %s -- "$f"))); fi
