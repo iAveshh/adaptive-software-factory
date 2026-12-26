@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -555,6 +555,26 @@ describe('another open change merged into this branch (its commits are not on th
     const { base, tip } = mergedOtherChange();
     for (const log of [inShell('own_log "$BASE_SHA..refs/remotes/tip"', tip, base), await git(['log', '-E', `--grep=${ownSubject(ID)}`, '--format=%B', tip, '--not', base])]) {
       expect(handledFromLog(log)).toEqual([{ kind: 'revise-spec', id: 11 }]);
+    }
+  });
+
+  it('every subject zforge gives a change\'s commit counts, also one a later version adds', async () => {
+    const sources = ['src/ci/script.ts', 'src/local/run.ts', 'src/local/run-steps.ts'].map((f) => readFileSync(join(import.meta.dirname, '..', f), 'utf8')).join('\n');
+    const written = [...sources.matchAll(/["'`]zforge: ([a-z][a-z ]* for) (?=%s|\$)/g)].map((m) => m[1]!);
+    expect(written).toEqual(expect.arrayContaining(['command for', 'evidence for', 'stamp for', 'usage limit for', 'ci fix for']));
+    const kinds = [...new Set([...written, 'unanswered fix for', 'stopped fix for'])];
+    commit('base', { 'src/a.ts': 'a' });
+    const base = run(['rev-parse', 'HEAD']).trim();
+    const subjects = [...kinds.map((k) => `zforge: ${k} ${ID}`), `zforge: update zforge/${ID} from main`];
+    for (const [n, subject] of subjects.entries()) {
+      commit(`${subject}\n\nMark: ${n}`);
+      commit(`${subject.replace(ID, `${ID}0`)}\n\nMark: other`);
+    }
+    const tip = run(['rev-parse', 'HEAD']).trim();
+    run(['update-ref', 'refs/remotes/tip', tip]);
+    const marks = subjects.map((_, n) => `Mark: ${n}`).reverse();
+    for (const log of [inShell('own_log "$BASE_SHA..refs/remotes/tip"', tip, base), await git(['log', '-E', `--grep=${ownSubject(ID)}`, '--format=%B', tip, '--not', base])]) {
+      expect(log.split('\n').filter((l) => l.startsWith('Mark: '))).toEqual(marks);
     }
   });
 });

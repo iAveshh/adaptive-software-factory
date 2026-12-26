@@ -1567,7 +1567,7 @@ effective_tier() {
 # The subject of the commits zforge makes for this change. Another open change merged into the branch brings its own such
 # commits, which are not on the default branch: a record (a Zforge-* line) is read from these subjects only.
 own_re() {
-  printf '^zforge: (command for |evidence for |stamp for |usage limit for |ci fix for |update zforge/)%s( |$)' "$ID"
+  printf '^zforge: ([a-z][a-z ]* for |update zforge/)%s( |$)' "$ID"
 }
 # The messages of this change's own commits, in $FR; the arguments are the range.
 own_log() {

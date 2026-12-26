@@ -170,7 +170,7 @@ export async function verifiedAt(git: Git, tip: string, changeId: string, base: 
  * brings its own such commits, which are not on the default branch: its records must never count for this one.
  */
 export const ownSubject = (changeId: string): string =>
-  `^zforge: (command for |evidence for |stamp for |usage limit for |ci fix for |update zforge/)${reEscape(changeId)}( |$)`;
+  `^zforge: ([a-z][a-z ]* for |update zforge/)${reEscape(changeId)}( |$)`;
 
 /**
  * As path_time: the newest committer date (ISO, seconds, Z) among the commits on tip that touched
