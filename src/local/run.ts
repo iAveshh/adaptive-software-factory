@@ -49,7 +49,7 @@ import { reviewerCommand } from '../cli/harness-args.js';
 import { loadProfile } from '../env/profile.js';
 import { resolveEnvironments } from '../env/resolve.js';
 import { hasLocalResources } from '../env/schema.js';
-import { minimalEnv } from '../cli/run-tests.js';
+import { forwardedEnv, minimalEnv } from '../cli/run-tests.js';
 import { toolPath } from '../cli/runner.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import type { Finding } from '../review/findings.js';
@@ -113,8 +113,12 @@ export interface RunDeps {
 export const SKILLS: Partial<Record<Stage, string>> = {
   'draft-spec': 'zforge-intake', 'draft-plan': 'zforge-plan', build: 'zforge-build', verify: 'zforge-verify', 'ai-review': 'zforge-review', 'ai-fix': 'zforge-build',
 };
+/** The stages whose agent runs the tests, which use the local resources' variables. */
+const TEST_STAGES: readonly string[] = ['build', 'verify', 'ai-fix'];
+
 /**
- * The names of the local resources' variables, for the agent's prompt (as the workflow's prompt has them). Resolved from
+ * The names of the local resources' variables: for the agent's prompt (as the workflow's prompt has them), and for the
+ * app and the e2e command of a local AI review (as the workflow's ZFORGE_ENV_NAMES). Resolved from
  * the installed packs in the worktree; names only, never values. A config that does not resolve gives no note: the CI run
  * (and the install) refuse it with the reasons.
  */
@@ -975,6 +979,15 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       }
     }
 
+    // The workflow sets every variable of the local resources; here they are the member's own. Checked before any paid
+    // run, for the stages that use them. zforge.yaml has no way to mark one optional, so all count.
+    const envNames = localEnvNames(config, path);
+    const usesServices = TEST_STAGES.includes(stage) || (reviewing && (config.aiReview.e2e?.command !== undefined || (config.aiReview.e2e?.start !== undefined && config.aiReview.e2e.ready !== undefined)));
+    const unset = usesServices ? envNames.filter((n) => env[n] === undefined) : [];
+    if (unset.length > 0) {
+      throw new Stop(`the ${stage} stage uses your local services, and these variables are not set here: ${unset.join(', ')}. Start the services, export the variables and run again (${DOCS}/guides/services.md#local-runs); nothing was run`);
+    }
+
     // 6. Labels: CI sees the change is run locally.
     for (const n of [issueNumber, pr]) {
       if (n === null) continue;
@@ -1088,7 +1101,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     const prefixes = stackCommandPrefixes(config);
     // Code already on the branch before a build: an earlier run, or a person's push.
     const earlier = stage === 'build' && (await wt(['diff', '--name-only', `${baseSha}...${start}`, '--', '.', ':(exclude)zforge-evidence'])).trim() !== '';
-    const prompt = stagePrompt({ minutes: o.timeoutMinutes ?? 30, earlier, skill, changeId: id, stage: stage, pr, tier: st.tier, facts: st.facts, projectCommands: projectCommandsText(prefixes), local: true, format: config.stack.formatCommand !== undefined, envNames: localEnvNames(config, path), ...(command === null ? {} : { command: command.kind }), ...(command?.result.ids === undefined ? {} : { findingIds: command.result.ids }), ...(ciResults ? { ciResults } : {}) });
+    const prompt = stagePrompt({ minutes: o.timeoutMinutes ?? 30, earlier, skill, changeId: id, stage: stage, pr, tier: st.tier, facts: st.facts, projectCommands: projectCommandsText(prefixes), local: true, format: config.stack.formatCommand !== undefined, envNames, ...(command === null ? {} : { command: command.kind }), ...(command?.result.ids === undefined ? {} : { findingIds: command.result.ids }), ...(ciResults ? { ciResults } : {}) });
     // The reviewer's command comes from the same builder as CI's (harness-args), never from the builder's allowance.
     const buildCommand = (p: string, second = false): ReturnType<typeof adapter.headless> => reviewing
       ? reviewerCommand(config, adapter.id, { prompt: p, cwd: path, local: true, tier: st.tier, browser: playwright !== null && e2e?.use.includes('browser') === true, ...(second ? { secondLook: true } : {}), ...(second ? (secondModel === undefined ? {} : { model: secondModel }) : (model === undefined ? {} : { model })) })
@@ -1188,7 +1201,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
             appStartedAt = Date.now(); // the port was just found free
             out(`Starting the app: ${e2e.start}`);
           };
-          const app = await (d.startApp ?? startApp)({ cmd: e2e.start, ready: e2e.ready, timeoutMs: e2e.readyTimeoutSeconds * 1000, cwd: path, env, onSpawn });
+          const app = await (d.startApp ?? startApp)({ cmd: e2e.start, ready: e2e.ready, timeoutMs: e2e.readyTimeoutSeconds * 1000, cwd: path, env, envNames, onSpawn });
           if (app.ok) {
             appPid = app.pid;
             appExited = app.exited;
@@ -1200,7 +1213,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         }
         if (e2e?.command !== undefined) {
           mkdirSync(join(path, E2E_DIR, 'home'), { recursive: true });
-          const r = await runCheck(e2e.command, path, minimalEnv(join(path, E2E_DIR, 'home'), env));
+          const r = await runCheck(e2e.command, path, { ...minimalEnv(join(path, E2E_DIR, 'home'), env), ...forwardedEnv(env, envNames) });
           writeFileSync(join(path, COMMAND_OUT), scrubSecrets(`$ ${e2e.command}\n${r.output}\n[exit ${r.exitCode}]\n`, secretValuesFrom(env)));
           appendReviewLog({ kind: 'command', exit: r.exitCode }, { [REVIEW_LOG_ENV]: reviewLog });
         }
