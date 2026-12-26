@@ -252,8 +252,9 @@ describe('a test proof names a test that runs', () => {
       "it('skipped from inside', function () { this.skip(); });",
       "describe.skip('a skipped group', () => {\n  it('inside a skipped group', () => { expect(f(')')).toBe(1); });\n});",
       "it('after the skipped group', () => {});",
+      "it('not skipped by its option', { skip: false }, () => {});",
     ].join('\n'),
-    ['after the skipped group'],
+    ['after the skipped group', 'not skipped by its option'],
     ['skipped with skip', 'still to be written', 'skipped with xit', 'skipped on CI', 'expected to fail', 'skipped by an option', 'skipped from inside', 'inside a skipped group']
       .map((n): [string, RegExp] => [n, SKIPPED]));
   });

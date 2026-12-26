@@ -199,7 +199,7 @@ function jsHits(code: string, bare: string, name: string): Hit[] {
     // A title that is not a literal (`it(c.name, ...)`): its end is the first comma of the call.
     const after = title?.end ?? at + Math.max(0, bare.slice(at, end).indexOf(','));
     const skipped = m[1]!.startsWith('x') || mods.some((x) => /^(?:skip|skipIf|runIf|todo|fixme|fails|failing|ignore)$/.test(x))
-      || /^\s*,\s*\{[^{}]*\b(?:skip|todo|ignore)\s*:\s*(?!false\b)/.test(code.slice(after, after + 300));
+      || /^\s*,\s*\{[^{}]*\b(?:skip|todo|ignore)\s*:(?!\s*false\b)/.test(code.slice(after, after + 300));
     if (skipped && isGroup) skippedGroups.push([m.index, end]);
     const off = skipped || (!isGroup && (!hasBody(code, bare, after) || /\b(?:this|t|ctx|context)\.skip\s*\(/.test(bare.slice(i, end))));
     if (!off && !isGroup) running.push(m.index);
@@ -306,7 +306,7 @@ function otherHits(family: Family, text: string, code: string, bare: string, nam
     const rest = code.slice(title.end, code.indexOf('\n', title.end) >>> 0);
     const open = bare.indexOf('(', m.index);
     const chained = open >= 0 && open < at && /^\s*->\s*(?:skip|todo)\b/.test(bare.slice(closeOf(bare, open) + 1, closeOf(bare, open) + 100));
-    add(m.index, title.end, m[1]!.startsWith('x') || chained || /\bskip:\s*(?!false\b)/.test(rest));
+    add(m.index, title.end, m[1]!.startsWith('x') || chained || /\bskip:(?!\s*false\b)/.test(rest));
   }
   if (family === 'other') {
     for (const m of code.matchAll(new RegExp(`(['"])${escaped(name)}\\1`, 'g'))) hits.push({ at: m.index, skipped: false });
