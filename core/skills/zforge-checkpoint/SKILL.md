@@ -25,7 +25,7 @@ In a `verify` run, add this to the `pre-done` and `pre-deploy` questions: the te
 
 ## Steps
 
-zforge checks the record against the run: it counts only when the answer is there, given before the `checkpoint record` call that names it. Ask and record in the main session, never in a subagent. Each checkpoint needs its own question and its own answer: one answer never serves two records.
+zforge checks the record against the run: it counts only when the answer is there, given before the `checkpoint record` call that names it. A reviewer's answer without APPROVE, CONCERNS or STOP is no answer: ask again. Ask and record in the main session, never in a subagent. Each checkpoint needs its own question and its own answer: one answer never serves two records.
 
 1. On a harness with an `advisor` tool, state the specific question for this checkpoint and the artefact it is about (spec, plan, diff summary or failure), then call the tool. No such tool counts as unavailable (step 3).
 2. Record the answer: `node .zforge/zforge.mjs checkpoint record --change <id> --id <ckpt> --source advisor --verdict <approve|concerns|stop> --summary "<text>"`.

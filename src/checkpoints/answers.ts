@@ -3,7 +3,7 @@
  * `checkpoint record` calls, in the order they happened. Read from the run's `stream-json` output or from the session
  * transcript the Stop hook names; both hold the same message content blocks. Only the main thread counts.
  *
- * UNVERIFIED on a real run: how Claude Code writes the advisor's blocks (`server_tool_use` named `advisor`, then
+ * UNVERIFIED(cc-advisor-blocks) on a real run: how Claude Code writes the advisor's blocks (`server_tool_use` named `advisor`, then
  * `advisor_tool_result` holding `advisor_result` or `advisor_redacted_result`; the names are in the 2.1.354 program) and
  * that the transcript holds them as the stream does. A plain `tool_use` / `tool_result` pair named `advisor` is read too.
  * A shape that is not recognised gives no answer: the record then does not count, and the reviewer is asked instead.
@@ -35,20 +35,40 @@ type Block = Record<string, unknown>;
 
 const isObject = (v: unknown): v is Block => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** The words of a tool result: a string, or its first text block (Claude Code adds its own notes as later blocks). */
+/** The words of a tool result: a string, or all its text blocks but the note Claude Code adds about the subagent. */
 function resultText(content: unknown): string {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
-  const first = content.find((c) => isObject(c) && c['type'] === 'text' && typeof c['text'] === 'string') as Block | undefined;
-  return first === undefined ? '' : (first['text'] as string);
+  return content.flatMap((c) => (isObject(c) && c['type'] === 'text' && typeof c['text'] === 'string' && !c['text'].startsWith('agentId:') ? [c['text']] : [])).join('\n');
 }
 
-/** The reviewer's verdict is the first word of its answer (core/agents/reviewer.md). */
-export function saysStop(answer: string): boolean {
-  const first = answer.split('\n').map((l) => l.replace(/^[\s*_#>`-]+/, '')).find((l) => l !== '') ?? '';
-  const line = first.replace(/^verdict[\s*_]*:[\s*_]*/i, '');
-  return /^STOP\b/.test(line) || /^stop\s*[*_`]*\s*($|[.:,!—–-])/i.test(line);
+export type Said = 'approve' | 'concerns' | 'stop';
+
+/** What may stand before a verdict on its line: markdown, quotes, brackets, a check box, numbering, emoji. */
+const LEAD = /^(?:\[[ xX]\]|\d{1,2}[.)]|[a-zA-Z]\)|[\s\p{P}\p{S}\p{M}\p{Cf}])+/u;
+/** A label before a verdict, such as `Final verdict:` or `My verdict is`. */
+const LABEL = /^(?:[a-z]+\s+){0,3}?(?:verdict|decision|overall|recommendation|result|answer|assessment|conclusion)(?:\s+is\b|[\s*_`]*[:=>—–-])/i;
+
+/** The verdict a line is or starts with. A word not in capitals counts only where it cannot be the start of a sentence. */
+function lineVerdict(line: string, first: boolean): Said | null {
+  const bare = line.replace(LEAD, '');
+  const label = LABEL.exec(bare)?.[0];
+  const m = /^(approve|concerns|stop)(?![\p{L}\p{N}_])/iu.exec(label === undefined ? bare : bare.slice(label.length).replace(LEAD, ''));
+  if (m === null) return null;
+  const word = m[1]!;
+  const rest = m.input.slice(word.length);
+  const counts = word === word.toUpperCase() || label !== undefined || /^[\s\p{P}\p{S}]*$/u.test(rest) || (first && /^[\s*_`]*(?:[.:,!—–]|-\s)/.test(rest));
+  return counts ? (word.toLowerCase() as Said) : null;
 }
+
+/** The verdict of an answer (core/agents/reviewer.md), wherever its line is; STOP wins. Null: it holds none. */
+export function verdictOf(answer: string): Said | null {
+  const found = new Set(answer.split('\n').filter((l) => l.trim() !== '').map((l, i) => lineVerdict(l, i === 0)));
+  return (['stop', 'concerns', 'approve'] as const).find((v) => found.has(v)) ?? null;
+}
+
+/** The advisor answers in its own form, so only a first line that starts with STOP is a STOP. */
+const advisorStops = (answer: string): boolean => lineVerdict(answer.split('\n').find((l) => l.trim() !== '') ?? '', true) === 'stop';
 
 const flag = (command: string, name: string): string | undefined => new RegExp(`--${name}(?:\\s+|=)["']?([a-z-]+)`).exec(command)?.[1];
 
@@ -67,7 +87,10 @@ export function seenIn(output: string): Seen {
   let conversation = false;
   let pos = 0;
   const answer = (from: 'advisor' | 'reviewer', text: string): void => {
-    answers.push({ from, pos: ++pos, stop: from === 'reviewer' && saysStop(text), text });
+    // A reviewer's text without a verdict (an API error, "OK") is no answer: it is asked again.
+    const said = from === 'reviewer' ? verdictOf(text) : null;
+    if (from === 'reviewer' && said === null) return;
+    answers.push({ from, pos: ++pos, stop: from === 'reviewer' ? said === 'stop' : advisorStops(text), text });
   };
   for (const line of output.split('\n')) {
     let v: unknown;

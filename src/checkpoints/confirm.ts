@@ -44,7 +44,8 @@ function fromAgent(r: unknown): CheckpointRecord | null {
   return {
     id: o['id'] as CheckpointId,
     source: o['source'],
-    ...(typeof o['advisorError'] === 'string' ? { advisorError: o['advisorError'] } : {}),
+    // Only the advisor can fail that way; on another record it would skip the confirmation.
+    ...(o['source'] === 'advisor' && typeof o['advisorError'] === 'string' ? { advisorError: o['advisorError'] } : {}),
     summary: typeof o['summary'] === 'string' ? o['summary'] : '',
     at: typeof o['at'] === 'string' ? o['at'] : '',
     ...((VERDICTS as readonly unknown[]).includes(verdict) ? { verdict: verdict as CheckpointRecord['verdict'] } : {}),
@@ -112,14 +113,15 @@ export function confirmRecords(o: ConfirmInput): Confirmed {
   const seen = seenIn(o.output);
   const match = matcher(seen);
   const explained = new Set<Answer>();
-  const reviewerStops = o.confirmable ? seen.answers.filter((a) => a.stop) : [];
+  const stopAnswers = o.confirmable ? seen.answers.filter((a) => a.stop) : [];
+  const sourceOf = (a: Answer): CheckpointRecord['source'] => (a.from === 'advisor' ? 'advisor' : 'reviewer-subagent');
   const words = (a: Answer): string => clean(a.text, STOP_REASON_CAP, o.secrets);
   const at = o.now.toISOString();
   const unconfirmed: CheckpointRecord[] = [];
   for (const r of added) {
     if (r.verdict === 'stop') {
       r.at = at;
-      const answer = r.source === 'reviewer-subagent' ? reviewerStops.find((a) => !explained.has(a)) : undefined;
+      const answer = stopAnswers.find((a) => !explained.has(a) && sourceOf(a) === r.source);
       if (answer !== undefined) {
         explained.add(answer);
         r.reason = words(answer);
@@ -129,12 +131,13 @@ export function confirmRecords(o: ConfirmInput): Confirmed {
       unconfirmed.push(r);
     }
   }
-  // A reviewer said STOP and the agent recorded none (or an approval): zforge records it.
-  for (const a of reviewerStops) {
+  // A reviewer or the advisor said STOP and the agent recorded none (or an approval): zforge records it.
+  for (const a of stopAnswers) {
     if (explained.has(a)) continue;
-    const call = seen.calls.find((c) => c.pos > a.pos && c.source === 'reviewer-subagent' && (CHECKPOINT_IDS as readonly string[]).includes(c.id));
+    const source = sourceOf(a);
+    const call = seen.calls.find((c) => c.pos > a.pos && c.source === source && (CHECKPOINT_IDS as readonly string[]).includes(c.id));
     const id = (call?.id as CheckpointId | undefined) ?? STAGE_CHECKPOINT[o.stage] ?? 'stuck';
-    added.push({ id, source: 'reviewer-subagent', verdict: 'stop', summary: 'zforge recorded the reviewer\'s STOP', at, reason: words(a) });
+    added.push({ id, source, verdict: 'stop', summary: `zforge recorded the ${a.from}'s STOP`, at, reason: words(a) });
   }
   const all = [...before, ...added];
   refreshStops(o.folder, all, o.code);
@@ -160,18 +163,18 @@ export function confirmRecords(o: ConfirmInput): Confirmed {
 export const stopMarker = (stops: CheckpointRecord[]): string =>
   `<!-- zforge:stop ${createHash('sha256').update(stops.map((s) => `${s.id} ${s.at} ${s.subject ?? ''}`).join('\n')).digest('hex').slice(0, 16)} -->`;
 
-/** The one comment about the STOPs that hold: the reviewer's words (or the agent's note), and what a person can do. */
+/** The one comment about the STOPs that hold: the reviewer's (or advisor's) words (or the agent's note), and what a person can do. */
 export function stopNote(stops: CheckpointRecord[], secrets: string[]): string {
   const said = stops.map((s) => {
     const text = clean(s.reason ?? s.summary, STOP_REASON_CAP, secrets);
-    const whose = s.reason !== undefined ? 'The reviewer\'s words (an agent wrote them, zforge did not check them)' : 'The agent\'s note (zforge did not check it)';
+    const whose = s.reason !== undefined ? `The ${s.source === 'advisor' ? 'advisor' : 'reviewer'}'s words (an agent wrote them, zforge did not check them)` : 'The agent\'s note (zforge did not check it)';
     return `Checkpoint \`${s.id}\`. ${whose}:\n\n${(text === '' ? '(none)' : text).split(/\r?\n/).map((l) => `> ${oneLine(l)}`).join('\n')}`;
   });
   const docs = new Set(stops.map((s) => STOP_DOCS[s.id]));
   const change = docs.has('spec') ? '`/zforge revise <what to change>`' : docs.has('plan') ? '`/zforge revise <what to change>`' : '`/zforge fix <what to do>`';
   return [
     stopMarker(stops),
-    'Zforge stopped: a reviewer said STOP, so nothing is deployed and the change is not announced as ready for review.',
+    `Zforge stopped: ${stops.every((s) => s.source === 'advisor') ? 'the advisor' : 'a reviewer'} said STOP, so nothing is deployed and the change is not announced as ready for review.`,
     ...said,
     `To go on, change what it is about (${change}), or overrule it: a person with write access comments \`/dismiss stop <reason>\` as a new comment, then \`/zforge\`. The STOP holds until one of the two.`,
   ].join('\n\n');

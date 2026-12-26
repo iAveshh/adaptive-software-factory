@@ -84,7 +84,7 @@ export function dropCheckpoint(folder: EvidenceFolder, id: CheckpointId): boolea
 function satisfies(r: CheckpointRecord): boolean {
   if (r.unconfirmed !== undefined) return false;
   if (r.verdict === 'stop') return r.overruled !== undefined;
-  return r.source === 'reviewer-subagent' || (r.source === 'advisor' && r.advisorError === undefined);
+  return r.advisorError === undefined && (r.source === 'reviewer-subagent' || r.source === 'advisor');
 }
 
 /** The document a STOP at this checkpoint is about; the others are about the code. */
