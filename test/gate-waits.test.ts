@@ -70,6 +70,17 @@ describe('gate --kind await-review on a plain /zforge (W30)', () => {
     expect(f.posted).toHaveLength(2);
     expect(f.posted[1]).toContain('`cy` requests changes');
   });
+
+  it('each reason is answered once for the same code', async () => {
+    const f = fake();
+    await postGate(f.gh, g);
+    await postGate(f.gh, { ...g, asked: true });
+    await postGate(f.gh, { ...g, changes: ['cy'] });
+    expect(await postGate(f.gh, { ...g, changes: ['cy'], asked: true })).toBe('posted');
+    expect(f.posted[3]).toContain('`cy` requests changes, and that is still open');
+    expect(await postGate(f.gh, { ...g, changes: ['cy'], asked: true })).toBe('skipped');
+    expect(await postGate(f.gh, { ...g, asked: true })).toBe('skipped');
+  });
 });
 
 describe('the merge line says what a person must do (W64, W65)', () => {

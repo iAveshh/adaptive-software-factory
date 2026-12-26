@@ -200,9 +200,9 @@ export async function postGate(gh: GateClient, g: GateInput, warn: (m: string) =
       return `\nzforge could not request a review from ${who.join(', ')}: ask by hand.`;
     }
   };
-  /** A person's /zforge that would be answered by nothing: said once per code what is awaited. */
-  const stillWaits = async (what: string): Promise<'posted' | 'skipped'> => {
-    const mark = `<!-- zforge:review-awaited ${g.code ?? 'unknown'} -->`;
+  /** A person's /zforge that would be answered by nothing: said once per code and reason (`why`) what is awaited. */
+  const stillWaits = async (why: string, what: string): Promise<'posted' | 'skipped'> => {
+    const mark = `<!-- zforge:review-awaited ${g.code ?? 'unknown'} ${why} -->`;
     return g.asked !== true || has(mark) ? 'skipped' : post(`${mark}\nZforge: nothing moved. ${what}`);
   };
   switch (g.kind) {
@@ -249,7 +249,7 @@ export async function postGate(gh: GateClient, g: GateInput, warn: (m: string) =
         // F12: said once for this code and these people.
         const mark = `<!-- zforge:deploy-held ${g.code ?? 'unknown'} ${asking.join(',')} -->`;
         const who = asking.map((l) => `\`${l}\``).join(', ');
-        if (has(mark)) return stillWaits(`${who} ${asking.length === 1 ? 'requests' : 'request'} changes, and that is still open. After the approval or dismissal of that review, comment \`/zforge\` again.`);
+        if (has(mark)) return stillWaits(asking.join(','), `${who} ${asking.length === 1 ? 'requests' : 'request'} changes, and that is still open. After the approval or dismissal of that review, comment \`/zforge\` again.`);
         return post(`<!-- zforge:await-review -->\n${mark}\nZforge holds the deploy: ${who} ${asking.length === 1 ? 'requests' : 'request'} changes. Nothing is deployed until ${asking.length === 1 ? 'that review is' : 'those reviews are'} dismissed or replaced by an approval; then comment \`/zforge\`. To have the points worked on, comment \`/zforge fix\`.`);
       }
       // Every configured reviewer (n4), in requests of at most REVIEW_REQUEST_MAX logins each.
@@ -262,7 +262,7 @@ export async function postGate(gh: GateClient, g: GateInput, warn: (m: string) =
       // Said once per lost approval and code, also when this code's wait was announced before.
       const lostMark = g.lost === undefined ? '' : `<!-- zforge:approval-lost ${g.lost.at} ${g.code ?? 'unknown'} -->`;
       if (!first && has(key) && (lostMark === '' || has(lostMark))) {
-        return stillWaits(`This high-risk change still waits for the approval of a configured reviewer (${reviewers.join(',')}) on this pull request. After it, comment \`/zforge\` again.`);
+        return stillWaits('approval', `This high-risk change still waits for the approval of a configured reviewer (${reviewers.join(',')}) on this pull request. After it, comment \`/zforge\` again.`);
       }
       const failed = await askReview();
       const lost = g.lost === undefined ? '' : `${lostMark}\nThe approval of \`${g.lost.login}\` no longer counts: ${g.lost.dismissed
