@@ -1,3 +1,6 @@
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { commandPeople } from '../src/cli/command.js';
 import { namedByPlan } from '../src/github/plan-moved.js';
@@ -25,7 +28,7 @@ describe('zforge command people says which files of the plan changed (W70)', () 
     vi.unstubAllEnvs();
   });
 
-  const fake = (o: { files?: string[]; comments?: string[]; by?: string; fail?: RegExp } = {}): { run: CommandRunner; posted: string[]; paths: string[] } => {
+  const fake = (o: { files?: string[]; comments?: string[]; by?: string; byId?: number; fail?: RegExp } = {}): { run: CommandRunner; posted: string[]; paths: string[] } => {
     const posted: string[] = [];
     const paths: string[] = [];
     const ok = (x: unknown) => ({ stdout: JSON.stringify(x), exitCode: 0 });
@@ -37,7 +40,7 @@ describe('zforge command people says which files of the plan changed (W70)', () 
       if (path === 'repos/o/r/commits?sha=zforge%2Fissue-1&path=zforge-evidence%2Fissue-1%2Fplan.md&per_page=1') return ok([{ sha: PLAN_AT }]);
       if (path === `repos/o/r/compare/${PLAN_AT}...main`) return ok({ files: (o.files ?? ['src/a.ts', 'src/unnamed.ts']).map((filename) => ({ filename })) });
       if (path === `repos/o/r/contents/zforge-evidence/issue-1/plan.md?ref=${PLAN_AT}`) return ok({ content: Buffer.from('Edit `src/a.ts` and src/old.ts.').toString('base64') });
-      if (path === 'repos/o/r/issues/4/comments') return ok([(o.comments ?? []).map((body) => ({ body, user: { login: o.by ?? 'github-actions[bot]' }, created_at: '2026-12-26T00:00:00Z' }))]);
+      if (path === 'repos/o/r/issues/4/comments') return ok([(o.comments ?? []).map((body) => ({ body, user: { login: o.by ?? 'github-actions[bot]', id: o.byId ?? 1 }, created_at: '2026-12-26T00:00:00Z' }))]);
       return ok([[]]);
     };
     return { run, posted, paths };
@@ -78,6 +81,19 @@ describe('zforge command people says which files of the plan changed (W70)', () 
     const forged = fake({ comments: [g.posted[0]!], by: 'someone' });
     await people(forged, 'build');
     expect(forged.posted).toHaveLength(1);
+  });
+
+  it('counts its own comment posted as the App, and no one else under another id', async () => {
+    const temp = mkdtempSync(join(tmpdir(), 'w70-'));
+    writeFileSync(join(temp, 'zforge.yaml'), readFileSync('test/fixtures/zforge.valid.yaml', 'utf8') + '\nnetwork:\n  mode: report\n  deps: [registry.npmjs.org]\ngithub:\n  app:\n    enabled: true\n    slug: zforge-acme\n    clientId: Iv23liAbCdEf\n    botId: 4242\n');
+    vi.stubEnv('RUNNER_TEMP', temp);
+    const marker = `<!-- zforge:plan-moved ${PLAN_AT} -->`;
+    const own = fake({ comments: [marker], by: 'zforge-acme[bot]', byId: 4242 });
+    await people(own, 'verify');
+    expect(own.posted).toEqual([]);
+    const other = fake({ comments: [marker], by: 'other-app[bot]', byId: 4243 });
+    await people(other, 'verify');
+    expect(other.posted).toHaveLength(1);
   });
 
   it('names at most 20 files', async () => {
