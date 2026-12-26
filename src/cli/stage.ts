@@ -384,7 +384,7 @@ export async function classify(argv: string[]): Promise<number> {
     issue: { type: 'string' },
   });
   const cfg = config(v);
-  let changedPaths = csv(v['paths']);
+  let changedPaths: string[] | null = csv(v['paths']);
   let labels = csv(v['labels']);
   if (typeof v['pr'] === 'string') {
     if (v['paths'] !== undefined || v['labels'] !== undefined) throw new UsageError('--pr cannot be combined with --paths/--labels');

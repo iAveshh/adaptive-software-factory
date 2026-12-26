@@ -196,16 +196,17 @@ describe('on win32, with an orphan that holds the output', () => {
     await released(before);
   }, 10_000);
 
-  it.each(CASES)('runOne lets go of the pipes, child %s', async (_what, script) => {
+  // A child that has exited has finished, not timed out, whatever still holds its output.
+  it.each(CASES)('runOne lets go of the pipes, child %s', async (what, script) => {
     const before = pipes();
-    expect((await runOne(script(), { PATH: process.env['PATH']! }, [], 300)).timedOut).toBe(true);
+    expect((await runOne(script(), { PATH: process.env['PATH']! }, [], 300)).timedOut).toBe(what === 'still running');
     await released(before);
   }, 10_000);
 
-  it.each(CASES)('deploy lets go of the pipes, child %s', async (_what, script) => {
+  it.each(CASES)('deploy lets go of the pipes, child %s', async (what, script) => {
     const before = pipes();
     const r = await new CommandDeployAdapter({ adapter: 'command', command: script(), timeoutSeconds: 0.3 } as never).deploy({ environment: 'staging', cwd: dir });
-    expect(r.timedOut).toBe(true);
+    expect(r.timedOut).toBe(what === 'still running');
     await released(before);
   }, 10_000);
 });

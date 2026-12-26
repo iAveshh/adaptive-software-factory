@@ -246,7 +246,7 @@ if (a[0] === 'pr' && (a[1] === 'create' || a[1] === 'edit') && a.includes('--tit
 if (a[0] === 'pr' && a[1] === 'create') { S.pr = PRN; S.prCreatedBy = 'workflow'; save(); out('https://github.com/o/r/pull/' + PRN + '\\n'); }
 // A git read of the remote, without the caller's GIT_ variables (they point at the workspace's refs and objects).
 const bare = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
-if (a[0] === 'pr' && a[1] === 'diff') out(cp.execFileSync('git', ['--git-dir=' + process.env.ORIGIN_PATH, 'diff', '--name-only', 'main...' + BRANCH], { encoding: 'utf8', env: bare() }));
+if (a[0] === 'api' && /\\/pulls\\/\\d+\\/files\\?/.test(a[1])) out(cp.execFileSync('git', ['--git-dir=' + process.env.ORIGIN_PATH, 'diff', '--name-only', '--no-renames', 'main...' + BRANCH], { encoding: 'utf8', env: bare() }).split('\\n').filter(Boolean).map((f) => JSON.stringify([f, null]) + '\\n').join(''));
 // The merge line: the branch's activity (the origin's post-receive hook writes it), the pull request of a branch, the
 // repository's merge methods, the merge itself and the dispatch of a turn.
 const git = (...x) => cp.execFileSync('git', ['--git-dir=' + process.env.ORIGIN_PATH, ...x], { encoding: 'utf8', env: { ...bare(), GIT_AUTHOR_NAME: 'GitHub', GIT_AUTHOR_EMAIL: 'g@h', GIT_COMMITTER_NAME: 'GitHub', GIT_COMMITTER_EMAIL: 'g@h' } }).trim();
@@ -426,7 +426,7 @@ fi
 case "$ZFORGE_STAGE" in
   ai-review)
     mkdir -p zforge-work/review
-    echo '{"findings":[],"criteria":[{"criterion":1,"verdict":"met","evidence":"test.js"},{"criterion":2,"verdict":"met","evidence":"test.js"}]}' > zforge-work/review/findings.json
+    echo '{"findings":[],"load":{"needed":false,"why":"stand-in review"},"criteria":[{"criterion":1,"verdict":"met","by":"code","file":"test.js","line":1,"why":"stand-in review","evidence":"test.js"},{"criterion":2,"verdict":"met","by":"code","file":"test.js","line":1,"why":"stand-in review","evidence":"test.js"}]}' > zforge-work/review/findings.json
     ;;
   draft-spec)
     git status | head -1 | grep -q "zforge/$ID"

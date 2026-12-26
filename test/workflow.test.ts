@@ -1524,10 +1524,12 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (merge line, fourth review: remote_check's RESOLVING exception in the shared prelude, evidence_times' NEEDS_VERIFY): with the prelude's sha256 masked, the six renders without the line are byte for byte cfa22c9's (checked by diff).
     // Re-pinned 2026-12-24 (merge line, fifth review: remote_check compares the protected files with git diff): with the prelude's
     // sha256 masked, the six renders without the line are byte for byte d4cef26's.
+    // Re-pinned 2026-12-25 (review proofs): the reviewer's renders gained REVIEW_HEAD and `review record --head` only (checked by
+    // taking those lines out of the new renders, which gives the old hashes).
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'a5e693d0d13584e358ea0bd6dde2b05ff23ff9ea17916e49898f9e3d63a9a6fb'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'b057c1a8b73bc3f26bc0275883947d9635535b46fb9adb6c1f3f049d368ad910'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'e3269d9f00ee570ceada50d72a31b3e4789b147626df5b6aa7e7f542053ce45e'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'd278375eaaf4b4d43e654590dcf2893ced027bd2874b02c470b57ccee432ec32'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '0e6c1695128da917dc9bd8d95e1de83ebb3ff31c5b8094eabc4d96eedff6a477'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '008018ca39e385236cc23db143af14138a52bef262f7cb704e14c3e7b54df8f9'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1665,9 +1667,9 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (merge line, fifth review: remote_check compares the protected files with git diff): with the prelude's
     // sha256 masked, the six renders without the line are byte for byte d4cef26's.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '46941949ed93b0c46360c875541a9404a0dd08142771bcda6c2176fcb34b5820'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '92f4987f475c9a3fd5e470fe9196914da78282caaf17ee1e2aa7f2899f15393f'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'c6b4bf9149997dfe570eefa5d0e3a1b55496d7f7bcf598ffe208c29ec8365366'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'cf6da7992fa343010f2ff8bc7e3e3cc171e9fe28f11cf75d4d624ac9f8464742'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '02e3d152f16c64eb0b257c03d6864c9328aebedd920fe0002fb04fcf9796e4dd'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '87ff0c1064e7a529811478697c279cd54e5d3e1aff26bec01d0655ed1514e293'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2179,14 +2181,13 @@ describe('off render pin (Batch B, network limits)', () => {
   // Re-pinned 2026-12-24 (review fixes of T8 and T9): deploy-check passes the default branch (and, in the AI renders,
   // `review waiting` takes --local); render diff checked.
   // Re-pinned 2026-12-24 (failure comment, third round): three lines of the failure comment in each copy; render diff checked.
-  // Re-pinned 2026-12-25 (a person's /zforge fix needs an answer for every point, W37): answers_take, give_back (limit_free uses it),
-  // fix_input, fix_done, the longer fix note, the run's stop, and the refused Zforge-Fix-Unanswered line (render diff checked).
-  // The same day: the recorded answers (Zforge-Fix-Answer) in fix_done and in the refused trailers (render diff checked).
+  // Re-pinned 2026-12-25 (review proofs): the reviewer's renders gained REVIEW_HEAD and `review record --head` only (checked by
+  // taking those lines out of the new renders, which gives the old hashes).
   const PINNED: Record<string, string> = {
-    'anthropic-key': 'f402e4c9bb0abeba03ef346443dfcd2fbccecfb43ec80c9be6a59cd11ab48627',
-    'claude-licence': 'b1faa91489ec7ebbf4c84fcc06078532d3846c6be676eccde96cda5ece208c04',
-    'openrouter-key': 'c7b027605df9c11086dfcb4eb063d8e22d4a77b6c392e4088dc02d8890d7bb14',
-    'copilot-licence': '2e109bd915a756033733e308a4d9ca938ad2c5dcc2fe9cecd67acd908f146e85',
+    'anthropic-key': 'ae961e1012e51dff32b6f3bbe68bd6d8acd789f23a47e73e0798e23746f34a91',
+    'claude-licence': '67399ea324165615cd0ab97361794c50983eb81d6a44a88eb8e03bb8a139f0ed',
+    'openrouter-key': 'fa20d2121ee810ddcbdeeb3ff0a518c443470bea7cd0d25df0259aeccb1141e8',
+    'copilot-licence': '591221d1d48c95855306235a13e78e65c186ae4bd8f94c46107e0d34d6953311',
   };
   // Re-pinned 2026-12-24 (the builder's runs get 120 steps), here and above: only `--max-turns 60` became 120 on the builder's
   // command line in the claude-code renders (render diff against the commit before checked). copilot-licence did not move.
@@ -3208,9 +3209,7 @@ esac
     // Re-pinned 2026-12-25 (the job line says on the pull request when it ends badly: one new step; render diff checked).
     // Re-pinned 2026-12-25 (the line runs daily: a second cron, and the health job takes only Monday's; render diff checked).
     const text = renderWorkflow(zforgeConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } }), adapter);
-    // Re-pinned 2026-12-25 (a person's /zforge fix needs an answer for every point, W37): answers_take, give_back (limit_free uses it),
-    // fix_input, fix_done, the longer fix note, the run's stop, and the refused Zforge-Fix-Unanswered line (render diff checked).
-    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('ffb37a15fb25146a4ef76cfcf793c686cbb27791f62c74f9b1a42cacba80de00');
+    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('c41f570f0281e5bb3cc8b5e8bcf7ef6ed0c4aa76c3934618864053c5928eed1a');
   });
 
   it('on: every script parses, and the widest render stays under 460,000 bytes', () => {

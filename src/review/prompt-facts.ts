@@ -7,7 +7,7 @@ import type { ReviewLevel } from './level.js';
 
 /** Ids of findings zforge computes itself: the reviewer cannot act on them, so the prompt does not list them. */
 export const TRUSTED_FINDING_IDS: readonly string[] = ['e2e-none-ran', 'e2e-app-start', 'e2e-port-in-use', 'e2e-install-failed', 'reviewer-changed-files',
-  'findings-dropped', 'criteria-unverified', 'criteria-unmet'];
+  'findings-dropped', 'criteria-unverified', 'criteria-unmet', 'load-unchecked'];
 
 /**
  * The "Review facts" the reviewer's run prompt carries, computed from trusted data only (the config, whether the app
@@ -72,6 +72,8 @@ export function reviewFactsText(o: {
   const ac = o.spec === undefined ? 0 : criteriaCount(o.spec);
   if (ac > 0) {
     parts.push(`The spec lists ${ac} acceptance ${ac === 1 ? 'criterion' : 'criteria'}; findings.json needs a criteria list with one entry for ${ac === 1 ? 'number 1' : `each number 1 to ${ac}`}, with a verdict (met, not-met or unverified) and its evidence, or the round is not green. An unverified criterion keeps the round from green until a person decides, so use unverified only for a criterion you truly cannot check.`);
+    parts.push('Each met needs by (live, test or code) with proof zforge checks; a criterion a passing test really exercises is met by test, also when you could not try it live.');
+    parts.push('findings.json also needs a load object saying whether the change can fail under many requests at once and how that was checked (review burst, or reading the code with why).');
   }
   if (n > 0) parts.push(`The spec lists ${n} open question${n === 1 ? '' : 's'}; each is a decision unless answered in ai-review-decisions.json.`);
   return parts.length === 0 ? '' : `Review facts: ${parts.join(' ')}`;
