@@ -276,7 +276,7 @@ if (a[0] === 'pr' && a[1] === 'view' && k.includes('--jq .labels[].name')) { if 
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json labels')) out({ labels: S.prLabels.map((name) => ({ name })) });
 if (a[0] === 'issue' && a[1] === 'view' && k.includes('--json labels')) out({ labels: S.issueLabels.map((name) => ({ name })) });
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json reviews')) out({ reviews: S.reviews });
-if (a[0] === 'api' && /\\/pulls\\/\\d+\\/reviews$/.test(a[1])) out([S.reviews.map((r) => ({ user: r.author ?? null, state: r.state, submitted_at: r.submittedAt, commit_id: r.commit_id }))]);
+if (a[0] === 'api' && /\\/pulls\\/\\d+\\/reviews$/.test(a[1])) out([S.reviews.map((r) => ({ id: r.id, user: r.author ?? null, state: r.state, submitted_at: r.submittedAt, commit_id: r.commit_id }))]);
 // The --jq filter's contains("...") strings: a comment counts when it contains all of them, and one of each
 // "(contains(a) or contains(b))" group.
 const counts = (k) => { const found = (t) => [...t.matchAll(/contains\\("([^"]*)"\\)/g)].map((m) => m[1]); const any = [...k.matchAll(/\\((contains\\("[^"]*"\\)(?: or contains\\("[^"]*"\\))+)\\)/g)]; const need = found(any.reduce((t, m) => t.replace(m[0], ''), k)); return (c) => need.length > 0 && need.every((x) => c.includes(x)) && any.every((m) => found(m[1]).some((x) => c.includes(x))); };
@@ -811,8 +811,8 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
         EVENT_NAME: '', ISSUE_NUMBER: '', PR_NUMBER: '', PR_HEAD_REF: '',
         ...event, ...extra,
       };
-      // `early` runs only after a failed step (failure()); test/workflow.test.ts covers it.
-      const steps = (wf['jobs'][kind].steps as Obj[]).filter((s) => typeof s['run'] === 'string' && s['id'] !== 'harness-setup' && !String(s['if'] ?? '').startsWith('failure()'));
+      // `early` and `line-failed` run only after a failed step (failure()); test/workflow.test.ts covers them.
+      const steps = (wf['jobs'][kind].steps as Obj[]).filter((s) => typeof s['run'] === 'string' && s['id'] !== 'harness-setup' && !String(s['if'] ?? '').includes('failure()'));
       // The gate job of the event, whose change id the run and deploy jobs queue under.
       if (event['EVENT_NAME']) {
         const gateOut = join(rt, 'gate-out');

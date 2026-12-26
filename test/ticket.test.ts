@@ -314,7 +314,7 @@ process.stderr.write('unexpected: ' + k + '\\n'); process.exit(9);
 });
 
 describe('gate comments (zforge gate)', async () => {
-  const { postGate } = await import('../src/github/gate.js');
+  const { lostApproval, postGate } = await import('../src/github/gate.js');
   const fake = (o: { comments?: string[]; author?: string } = {}) => {
     const calls: string[] = [];
     const posted: string[] = [];
@@ -351,6 +351,37 @@ describe('gate comments (zforge gate)', async () => {
     expect(await text({ mergeLine: false })).not.toContain('/zforge merge');
     expect(await text({})).not.toContain('/zforge merge');
     expect(await text({ mergeLine: true, stage: 'deploy' })).not.toContain('/zforge merge');
+  });
+
+  it('await-review: says that an approval is gone, why and what to do, once, also for a code announced before', async () => {
+    const f = fake();
+    const code = 'c'.repeat(64);
+    const g = { kind: 'await-review' as const, pr: 4, code, reviewers: ['rev1'], deployApproval: 'environment' as const, requesters: [], mergeLine: true };
+    await postGate(f.gh, g);
+    const lost = { login: 'rev1', at: '2026-12-24T10:00:00Z', dismissed: true };
+    expect(await postGate(f.gh, { ...g, lost })).toBe('posted');
+    expect(await postGate(f.gh, { ...g, lost })).toBe('skipped');
+    expect(f.posted[1]).toContain('The approval of `rev1` no longer counts: the review was dismissed.');
+    expect(f.posted[1]).toContain('approves this pull request again, then comment `/zforge`');
+    expect(f.posted[1]).toContain('after a push by a person comment `/zforge merge` again');
+    await postGate(f.gh, { ...g, mergeLine: false, lost: { ...lost, at: '2026-12-24T11:00:00Z', dismissed: false } });
+    expect(f.posted[2]).toContain('it was given on other code');
+    expect(f.posted[2]).not.toContain('/zforge merge');
+    // Also the first time the change waits.
+    const h = fake();
+    await postGate(h.gh, { ...g, lost });
+    expect(h.posted[0]).toContain('High-risk change verified');
+    expect(h.posted[0]).toContain('no longer counts');
+  });
+
+  it('lostApproval: the newest approval or dismissal of a configured reviewer; none while changes are requested', () => {
+    const r = (login: string, state: string, n: number) => ({ login, state, submittedAt: `2026-12-24T10:00:0${n}Z` });
+    expect(lostApproval([r('rev1', 'APPROVED', 1), r('rev1', 'COMMENTED', 2)], ['Rev1'])).toEqual({ login: 'rev1', at: '2026-12-24T10:00:01Z', dismissed: false });
+    expect(lostApproval([r('rev1', 'DISMISSED', 1)], ['rev1'])).toMatchObject({ dismissed: true });
+    expect(lostApproval([r('rev1', 'APPROVED', 1), r('rev2', 'DISMISSED', 2)], ['rev1', 'rev2'])).toMatchObject({ login: 'rev2' });
+    expect(lostApproval([r('mallory', 'APPROVED', 1), r('x[bot]', 'APPROVED', 2)], ['rev1', 'x[bot]'])).toBeUndefined();
+    expect(lostApproval([r('rev1', 'APPROVED', 1), r('rev2', 'CHANGES_REQUESTED', 2)], ['rev1', 'rev2'])).toBeUndefined();
+    expect(lostApproval([], ['rev1'])).toBeUndefined();
   });
 
   it('review-ready: once per code, never asks the pull request author; await-review asks the configured reviewers each run', async () => {

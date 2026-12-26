@@ -73,8 +73,8 @@ describe('triggers', () => {
     expect(wf['on']['issues']).toEqual({ types: ['labeled'] });
     expect(wf['on']['pull_request']).toEqual({ types: ['labeled', 'synchronize', 'closed'] });
     expect(wf['on']['issue_comment']).toEqual({ types: ['created'] });
-    expect(wf['on']['schedule']).toHaveLength(1);
-    expect(wf['on']['schedule'][0].cron).toMatch(/^\S+ \S+ \S+ \S+ \S+$/);
+    // With the merge line: every day once, Monday's apart from the other days' (only that one runs the weekly jobs).
+    expect(wf['on']['schedule']).toEqual([{ cron: '17 5 * * 1' }, { cron: '17 5 * * 0,2-6' }]);
   });
   it('never uses pull_request_target or workflow_run anywhere', () => {
     const text = renderWorkflow(config, adapter);
@@ -93,7 +93,7 @@ describe('triggers', () => {
     expect(cond).toContain("startsWith(github.event.label.name, 'zforge:')");
   });
   it('schedule runs only the health job', () => {
-    expect(wf['jobs']['health']['if']).toBe("github.event_name == 'schedule'");
+    expect(wf['jobs']['health']['if']).toBe("github.event_name == 'schedule' && github.event.schedule == '17 5 * * 1'");
     expect(wf['jobs']['gate']['if']).not.toMatch(/schedule/);
     const body = wf['jobs']['health'].steps.map((s: Obj) => s['run'] ?? '').join('\n');
     expect(body).toContain('git show "origin/$DEFAULT_BRANCH:.zforge/zforge.mjs" > "$RUNNER_TEMP/zforge-trusted.mjs"');
@@ -182,7 +182,7 @@ describe('secrets', () => {
         where.push(`${job}:${s['id'] ?? s['name']}`);
       }
     // predeploy and deploy are the trusted deploy-job steps (A5): they read PR labels/events and persist deploy.json.
-    expect(where.sort()).toEqual(['deploy-check:check', 'deploy-check:config', 'deploy:config', 'deploy:deploy', 'deploy:early', 'deploy:harness', 'deploy:predeploy', 'deploy:resolve', 'deploy:restore', 'deploy:ticket', 'gate:gate', 'line:config', 'line:line', 'run:config', 'run:early', 'run:harness', 'run:resolve', 'run:stale', 'run:ticket']);
+    expect(where.sort()).toEqual(['deploy-check:check', 'deploy-check:config', 'deploy:config', 'deploy:deploy', 'deploy:early', 'deploy:harness', 'deploy:predeploy', 'deploy:resolve', 'deploy:restore', 'deploy:ticket', 'gate:gate', 'line:config', 'line:line', 'line:line-failed', 'run:config', 'run:early', 'run:harness', 'run:resolve', 'run:stale', 'run:ticket']);
   });
   it('renders no secret values', () => {
     expect(renderWorkflow(config, adapter)).not.toMatch(/sk-ant|ghp_/);
@@ -1455,6 +1455,7 @@ describe('AI review in the workflow', () => {
   const sha = (s: string): string => execFileSync('sha256sum', { input: s, encoding: 'utf8' }).split(' ')[0]!;
 
   it('on, default: the render is the one before round 2, byte for byte', () => {
+    // Re-pinned 2026-12-25 (W39: branch_update reads the default branch again for /zforge update; only that block differs, render diff checked).
     // Re-pinned for stack environments (2026-12-21): the config step publishes ZFORGE_STACK_HOME and ZFORGE_STACK_PATH, and the builder agent's line runs with them; nothing else moved (render diff checked).
     // Re-pinned after that change's review: the agent program is found on the trusted PATH (agent_program) and BUNDLE_PATH is gone.
     // Taken after the /dismiss change and before AI reviewer round 2 (lows, reviewer model per level, second look).
@@ -1535,6 +1536,7 @@ describe('AI review in the workflow', () => {
   });
 
   it('off: equals the workflow rendered before the AI reviewer, byte for byte', () => {
+    // Re-pinned 2026-12-25 (W39: branch_update reads the default branch again for /zforge update; only that block differs, render diff checked).
     // Re-pinned 2026-12-21: the Claude Code pin moved to 2.1.354 (the claude-code values only).
     // The sha256 of the current off render, for each kind of sign-in. It differs from the render before the AI reviewer
     // (63077a8) only in the RECORD_NAMES list (the reviewer's agent-written records, review-e2e.json among them, and the
@@ -2236,6 +2238,7 @@ describe('off render pin (Batch B, network limits)', () => {
   // failed verify run records nothing, and a refused agent commit line includes Zforge-Usage-Limit (render diff against the commit
   // before checked: only those lines, and the prelude's ci_rounds).
     // Re-pinned 2026-12-24 (GitHub identity B2): the zforge line at the end of each shell comment, and say_take and say_post.
+// Re-pinned 2026-12-25 (W39: branch_update reads the default branch again for /zforge update; only that block differs, render diff checked).
 it('off render, prelude hash aside, is the render before Batch B', () => {
     for (const [name, c, h] of kinds) expect(pinOf(c, h), name).toBe(PINNED[name]);
   });
@@ -3129,6 +3132,14 @@ describe('the merge line in the workflow', () => {
     for (const w of ['TURN_NOTE', 'merged-note', 'resolve_turn', 'resolve_left', 'resolve-check']) expect(without, w).not.toContain(w);
   });
 
+  it('daily with the merge line (a lost turn), weekly without it; the health job stays weekly', () => {
+    const without = render(mk(off));
+    expect(without['on']['schedule']).toEqual([{ cron: '17 5 * * 1' }]);
+    expect(without['jobs']['health']['if']).toBe("github.event_name == 'schedule'");
+    expect(on['on']['schedule'].map((c: Obj) => c['cron'])).toEqual(['17 5 * * 1', '17 5 * * 0,2-6']);
+    expect(on['jobs']['health']['if']).toContain("github.event.schedule == '17 5 * * 1'");
+  });
+
   it('on: the closed trigger, the turn input, and the outputs the job line reads', () => {
     expect(on['on']['pull_request']['types']).toEqual(['labeled', 'synchronize', 'closed']);
     expect(on['on']['workflow_dispatch']['inputs']['turn']).toMatchObject({ required: false, type: 'string' });
@@ -3155,7 +3166,7 @@ describe('the merge line in the workflow', () => {
       expect(writers).toEqual(o === on ? ['line'] : ['line', 'restart']);
       const job = o['jobs']['line'];
       expect((job['steps'] as Obj[])[0]!['with']['ref']).toBe('${{ github.event.repository.default_branch }}');
-      expect((job['steps'] as Obj[]).filter((s) => s['run'] !== undefined).map((s) => s['id'])).toEqual(['config', 'line']);
+      expect((job['steps'] as Obj[]).filter((s) => s['run'] !== undefined).map((s) => s['id'])).toEqual(['config', 'line', 'line-failed']);
       expect(JSON.stringify(job)).not.toContain('secrets.');
     }
     expect(stepOf(onAi, 'line', 'line')['env']['RESTARTED']).toBe('${{ needs.restart.outputs.restarted }}');
@@ -3165,8 +3176,43 @@ describe('the merge line in the workflow', () => {
     expect(stepOf(onAi, 'run', 'harness')['run']).toContain('[ -z "${ZFORGE_TURN:-}" ]; then');
   });
 
+  it('on: a job line that ends badly tells the person on the pull request, once per run; a step that succeeded says nothing', () => {
+    const step = stepOf(on, 'line', 'line-failed');
+    expect(step['if']).toBe("(failure() || cancelled()) && steps.line.outcome != 'success'");
+    // GH_REPO: it must also speak when the checkout is what failed.
+    expect(step['env']).toMatchObject({ GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}', CHANGE: '${{ needs.gate.outputs.change || github.event.inputs.change }}' });
+    const dir = mkdtempSync(join(tmpdir(), 'line-failed-'));
+    const log = join(dir, 'log');
+    writeFileSync(join(dir, 'gh'), `#!/bin/bash
+printf '%s\\n' "$*" >> "${log}"
+case "$1 $2" in
+  "pr list") echo "\${OPEN_PR-7}" ;;
+  "api repos/o/r/issues/7/comments") printf '%s\\n' "\${SEEN:-}" ;;
+esac
+`);
+    chmodSync(join(dir, 'gh'), 0o755);
+    const run = (env: Record<string, string>): string => {
+      writeFileSync(log, '');
+      const r = spawnSync('bash', ['--noprofile', '--norc', '-c', step['run'] as string], { encoding: 'utf8', env: { PATH: `${dir}:${process.env['PATH']}`, GITHUB_REPOSITORY: 'o/r', GITHUB_RUN_ID: '99', CHANGE: 'issue-1', ...env } });
+      expect(r.status, r.stderr).toBe(0);
+      return readFileSync(log, 'utf8');
+    };
+    const said = run({});
+    expect(said).toContain('--head zforge/issue-1');
+    expect(said).toContain('pr comment 7 --repo o/r --body <!-- zforge:line-failed 99 -->');
+    expect(said).toContain('merging could not be finished');
+    expect(said).toContain('Nothing is known to be lost');
+    expect(said).toContain('`/zforge merge` again');
+    expect(run({ SEEN: '<!-- zforge:line-failed 99 -->' })).not.toContain('pr comment');
+    // A sweep has no change; a closed pull request is not open.
+    expect(run({ CHANGE: '' })).toBe('');
+    expect(run({ CHANGE: '../x' })).toBe('');
+    expect(run({ OPEN_PR: '' })).not.toContain('pr comment');
+  });
+
   // The pins above turn the line off; this one is the default render, line on. Moved only after reading the diff.
   it('on: the default render is pinned', () => {
+    // Re-pinned 2026-12-25 (W39: branch_update reads the default branch again for /zforge update; only that block differs, render diff checked).
     // Re-pinned 2026-12-24 (merge line, fourth review: line_verified, NEEDS_VERIFY, resolve_unchecked; render diff checked).
     // Re-pinned 2026-12-24 (merge line, fifth review: line_verified only from this job's own tests, always written; render diff checked).
     // Re-pinned 2026-12-25 (the pull request description follows the run): pr_text takes the stage and the code signature, pr_edit,

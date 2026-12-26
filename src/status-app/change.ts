@@ -430,7 +430,8 @@ export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSum
   const commits = parseCommits(rawCommits);
   const facts = factsFromCommits(commits, deploy);
   const labelEvents = labelEventsFromRest(rawEvents);
-  let reviews = reviewsFromRest(rawReviews);
+  const seen = reviewsFromRest(rawReviews, rawEvents);
+  let reviews = seen;
   if (ai !== null) {
     facts.aiReview = aiFacts(ai, verifiedCodeOf(commits), labelEvents);
     // As src/gates/facts.ts: with the reviewer on (not overridden), an approval counts only after the green record.
@@ -506,7 +507,7 @@ export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSum
     commits,
     runs: runs.data.workflow_runs ?? [],
     labelEvents,
-    reviews: rawReviews,
+    reviews: rawReviews.map((r, i) => ({ ...r, state: seen[i]!.state })),
     comments,
     stage,
     status,

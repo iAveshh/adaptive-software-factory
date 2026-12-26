@@ -322,8 +322,10 @@ export interface Review {
  *   labels:       gh pr view <n> --repo <repo> --json labels
  *   issueLabels:  gh issue view <n> --repo <repo> --json labels
  *   permission:   gh api repos/<repo>/collaborators/<login>/permission
- *   reviews:      gh api repos/<repo>/pulls/<n>/reviews --paginate --slurp   (REST: commit_id per review)
+ *   reviews:      gh api repos/<repo>/pulls/<n>/reviews --paginate --slurp   (REST: commit_id per review); with a
+ *                 DISMISSED one also gh api repos/<repo>/issues/<n>/events --paginate --slurp
  *   comment:      gh pr comment <n> --repo <repo> --body <body>
+ *   closeIssue:   gh api -X PATCH repos/<repo>/issues/<n> --input <private temp file>
  *   postComment:  gh api -X POST repos/<repo>/issues/<n>/comments --input <private temp file>
  *   issueComments, revocations, zforgeComments: gh api repos/<repo>/issues/<n>/comments --paginate --slurp
  *   issueComment: gh api repos/<repo>/issues/comments/<id>
@@ -482,7 +484,16 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
   }
 
   async reviews(pr: number): Promise<Review[]> {
-    return reviewsFromRest(await this.restReviews(pr));
+    const raw = await this.restReviews(pr);
+    if (!raw.some((r) => r.state === 'DISMISSED')) return reviewsFromRest(raw);
+    // Who dismissed is in the issue events only. Unreadable: every dismissal stands.
+    let events: RestLabelEvent[] = [];
+    try {
+      events = (JSON.parse(await this.gh(['api', `repos/${this.repo}/issues/${pr}/events`, '--paginate', '--slurp'])) as unknown[]).flat() as RestLabelEvent[];
+    } catch {
+      /* as dismissed */
+    }
+    return reviewsFromRest(raw, events);
   }
 
   async reviewBodies(pr: number): Promise<{ id: number; login: string; authorId?: number; body: string; state?: string; at?: string }[]> {
@@ -850,6 +861,11 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
     };
   }
 
+  /** Closes an issue as completed. */
+  async closeIssue(n: number): Promise<void> {
+    await this.ghPost(`repos/${this.repo}/issues/${n}`, { state: 'closed', state_reason: 'completed' }, 'PATCH');
+  }
+
   /** The branch exists on this repository (REST 404: it does not). Other failures throw.
    * gh api writes the error body to stdout (stderr is dropped by the runner), so 404 is read from its JSON status. */
   async branchExists(branch: string): Promise<boolean> {
@@ -1196,8 +1212,11 @@ function pagesOf(out: string, key: string): { items: unknown[] } {
   return { items };
 }
 
-/** A REST issue event (`/issues/{n}/events`), the fields label events use. */
-export type RestLabelEvent = { event?: string; label?: { name?: string }; actor?: { login?: string } | null; created_at?: string; id?: number };
+/** A REST issue event (`/issues/{n}/events`), the fields label events and review dismissals use. */
+export type RestLabelEvent = {
+  event?: string; label?: { name?: string }; actor?: { login?: string } | null; created_at?: string; id?: number;
+  dismissed_review?: { review_id?: number; state?: string; dismissal_commit_id?: string | null } | null;
+};
 
 /** The label events among REST issue events. */
 export function labelEventsFromRest(raw: RestLabelEvent[]): LabelEvent[] {
@@ -1217,9 +1236,33 @@ export function labelEventsFromRest(raw: RestLabelEvent[]): LabelEvent[] {
 /** A REST pull request review (`/pulls/{n}/reviews`), the fields a Review uses. */
 export type RestReview = { id?: number; user?: { login?: string; id?: unknown } | null; state?: string; submitted_at?: string; commit_id?: string | null; body?: string | null };
 
-export function reviewsFromRest(raw: RestReview[]): Review[] {
+/**
+ * A push takes approvals away where the branch rule says so, and zforge pushes to a change itself (its deploy record,
+ * the merge of the default branch). zforge judges an approval by the code signature, so such an approval is given back
+ * as APPROVED and then counts, like any other, only for the code it was given on. GitHub tells the two apart in the
+ * issue events: `review_dismissed` carries `dismissed_review` { review_id, state, dismissal_message,
+ * dismissal_commit_id }, and `dismissal_commit_id` is there only when a push dismissed the review
+ * (docs.github.com, "Issue event types", review_dismissed). UNVERIFIED(cc-review-dismissed) on real GitHub.
+ *
+ * Only the newest dismissal of the review counts, only of an approval, and only when its reviewer did not approve,
+ * request changes or get dismissed again later. Anything else, or no events: it stays dismissed.
+ */
+function dismissedByPush(r: RestReview, raw: RestReview[], events: RestLabelEvent[]): boolean {
+  if (r.state !== 'DISMISSED' || typeof r.id !== 'number') return false;
+  const last = events
+    .filter((e) => e.event === 'review_dismissed' && e.dismissed_review?.review_id === r.id)
+    .sort((a, b) => (a.id ?? 0) - (b.id ?? 0))
+    .pop()?.dismissed_review;
+  if (last === undefined || last === null || !/^[0-9a-f]{40}$/.test(last.dismissal_commit_id ?? '') || last.state?.toLowerCase() !== 'approved') return false;
+  const mine = raw.map((x) => ({ x, login: x.user?.login ?? '', ...(x.state === undefined ? {} : { state: x.state }) })).filter((x) => x.login !== '');
+  return latestDecisive(mine, (m) => m.x.submitted_at).get((r.user?.login ?? '').toLowerCase())?.x === r;
+}
+
+/** `events`: the pull request's issue events; without them a dismissed review stays dismissed. */
+export function reviewsFromRest(raw: RestReview[], events: RestLabelEvent[] = []): Review[] {
   return raw.map((r) => {
-    const v: Review = { login: r.user?.login ?? '', ...authorIdOf(r.user), state: String(r.state ?? '') };
+    const state = dismissedByPush(r, raw, events) ? 'APPROVED' : String(r.state ?? '');
+    const v: Review = { login: r.user?.login ?? '', ...authorIdOf(r.user), state };
     if (r.submitted_at) v.submittedAt = r.submitted_at;
     if (typeof r.commit_id === 'string' && /^[0-9a-f]{40}$/.test(r.commit_id)) v.commitId = r.commit_id;
     return v;
@@ -1322,6 +1365,20 @@ export function approverCheck(permission: (login: string) => Promise<string | nu
     if (!cache.has(key)) cache.set(key, permission(login).catch(() => null).then((role) => role !== null && APPROVER_ROLES.has(role)));
     return cache.get(key)!;
   };
+}
+
+/**
+ * Each login's latest decisive review (APPROVED, CHANGES_REQUESTED or DISMISSED; a COMMENTED or PENDING review changes
+ * nothing), by lowercase login. `reviews`: in any order when each has its time, else oldest first.
+ */
+export function latestDecisive<T extends { login: string; state?: string }>(reviews: readonly T[], time: (r: T) => string | undefined): Map<string, T> {
+  const at = (r: T): number => Date.parse(time(r) ?? '') || 0;
+  const last = new Map<string, T>();
+  for (const r of [...reviews].sort((a, b) => at(a) - at(b))) {
+    const st = (r.state ?? '').toUpperCase();
+    if (st === 'APPROVED' || st === 'CHANGES_REQUESTED' || st === 'DISMISSED') last.set(r.login.toLowerCase(), r);
+  }
+  return last;
 }
 
 /**

@@ -1343,6 +1343,30 @@ git push -q origin ${BR} && git switch -q main`);
     expect(g2.bodies.find((b) => b.includes('conflict-help'))).toContain('```text\napp.txt\n```');
   }, 90_000);
 
+  it('(W39) the default branch moved since the run started: /zforge update is not used up, and the next run answers it', async () => {
+    const s = scenario('update-stale', 'true');
+    sh(s.work, `git switch -q -c ${BR} && mkdir -p zforge-evidence/${ID} && echo ${META} > zforge-evidence/${ID}/meta.json && echo '# Spec' > zforge-evidence/${ID}/spec.md && git add -A && git commit -qm spec && git push -q origin ${BR} && git switch -q main`);
+    const gh = fakeGh({ pr: 7, prComments: [{ id: 802, login: 'alice', at: '2099-01-01T00:00:00Z', body: '/zforge update' }] });
+    const real = gh.issueComments.bind(gh);
+    let landed = false;
+    gh.issueComments = async (n: number) => {
+      if (!landed) {
+        landed = true;
+        sh(s.work, 'echo x > other.txt && git add other.txt && git commit -qm m && git push -q origin main && git reset -q --hard HEAD~1 && git update-ref refs/remotes/origin/main HEAD');
+      }
+      return real(n);
+    };
+    const tip = s.remoteTip(BR);
+    const r = await run(s, {}, gh);
+    expect(r.err).toContain('not used up');
+    expect(gh.bodies.filter((b) => b.includes('already has everything'))).toEqual([]);
+    expect(s.remoteTip(BR)).toBe(tip);
+    const next = await run(s, {}, gh);
+    expect(next.code, next.err).toBe(0);
+    expect(s.lastCommitMessage(BR)).toContain('Zforge-Command-Handled: update 802');
+    expect(gh.bodies.some((b) => b.startsWith('<!-- zforge:updated '))).toBe(true);
+  }, 90_000);
+
   it('item 5: a blocked ticket stops before the agent with one comment on the issue; a part gets feature.md and the facts lines', async () => {
     const rel = (o: { blockers?: RelIssue[]; parts?: RelIssue[] }) => ({
       issueParent: async () => ({ number: 50, title: 'Big', body: 'The feature.', state: 'open' as const, reason: null, sameRepo: true }),

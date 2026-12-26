@@ -10,7 +10,7 @@
  * the author association alone (M4).
  */
 import { isZforge, type Identity } from './identity.js';
-import { approverCheck, isBotLogin, unedited, type IssueComment, type ReviewComment, type ReviewThread } from './client.js';
+import { approverCheck, isBotLogin, unedited, type IssueComment, type ReviewComment, type ReviewThread, latestDecisive } from './client.js';
 import { box, stopText } from './layout.js';
 import { LOGIN_RE } from './ticket.js';
 import type { RunFacts, Stage } from '../gates/gates.js';
@@ -362,11 +362,7 @@ export async function humanFindings(o: {
     else left++;
   }
   // The latest decisive review of each person: its body when it requests changes (a dismissed one reads DISMISSED).
-  const latest = new Map<string, ReviewBody>();
-  for (const r of [...o.reviews].sort((a, b) => (Date.parse(a.at ?? '') || 0) - (Date.parse(b.at ?? '') || 0) || a.id - b.id)) {
-    const st = (r.state ?? '').toUpperCase();
-    if (st === 'APPROVED' || st === 'CHANGES_REQUESTED' || st === 'DISMISSED') latest.set(r.login.toLowerCase(), r);
-  }
+  const latest = latestDecisive([...o.reviews].sort((a, b) => a.id - b.id), (r) => r.at);
   for (const r of latest.values()) {
     if ((r.state ?? '').toUpperCase() !== 'CHANGES_REQUESTED' || r.body.trim() === '' || zforgeText(r.body) || isBotLogin(r.login) || !(await o.isPerson(r.login))) continue;
     if (!add({ file: 'pull request review', title: `Changes requested by ${r.login}`, body: cut(lf(r.body), FIX_TEXT_CAP, `[cut at ${FIX_TEXT_CAP} characters]`) })) left++;

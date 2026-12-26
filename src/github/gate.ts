@@ -6,7 +6,7 @@
  * per document, code or ticket; the CI agent posts as the same bot and could pre-post a marker: that silences a notice
  * only, never a gate (docs/workflow.md, limits).
  */
-import { APPROVER_ROLES, approvalsFromEvents, isBotLogin, limitApprovals, type IssueComment, type LabelEvent } from './client.js';
+import { APPROVER_ROLES, approvalsFromEvents, isBotLogin, latestDecisive, limitApprovals, type IssueComment, type LabelEvent, type Review } from './client.js';
 import { approverWords, capital } from '../config/schema.js';
 import { DOCS } from '../docs-url.js';
 import { LOGIN_RE, PEOPLE_MAX } from './ticket.js';
@@ -55,6 +55,8 @@ export interface GateInput {
   /** await-review: the configured reviewers; and the deploy approval mode. */
   reviewers?: string[];
   deployApproval?: 'environment' | 'label';
+  /** await-review: a reviewer approved before, and that approval does not count now (lostApproval). */
+  lost?: LostApproval;
   /** deploy-approval: the time an approval must post-date (facts' deployUpdatedAt), when known. */
   since?: string;
   /** spec-ready: a plan exists already. plan-ready: code is built already. Neither is written again. */
@@ -210,6 +212,23 @@ export async function notCountedApproval(
   return a.at === undefined ? { actor: a.actor } : { actor: a.actor, at: a.at };
 }
 
+/** `at`: the review's time. `dismissed`: GitHub's state says so (by a person, or by a push that zforge cannot read). */
+export interface LostApproval { login: string; at: string; dismissed: boolean }
+
+/**
+ * Asked while a change waits for its review: the newest approval or dismissal among the configured reviewers' decisive
+ * reviews, which then no longer counts. Undefined when nobody approved, or a reviewer requests changes (the cause then).
+ */
+export function lostApproval(reviews: readonly Review[], reviewers: readonly string[]): LostApproval | undefined {
+  const allowed = new Set(reviewers.map((r) => r.toLowerCase()));
+  const mine = reviews.filter((r) => LOGIN_RE.test(r.login) && !isBotLogin(r.login) && allowed.has(r.login.toLowerCase()));
+  const last = [...latestDecisive(mine, (r) => r.submittedAt).values()];
+  if (last.some((r) => r.state.toUpperCase() === 'CHANGES_REQUESTED')) return undefined;
+  const newest = last.sort((a, b) => Date.parse(a.submittedAt ?? '') - Date.parse(b.submittedAt ?? '')).pop();
+  if (newest === undefined || Number.isNaN(Date.parse(newest.submittedAt ?? ''))) return undefined;
+  return { login: newest.login, at: new Date(Date.parse(newest.submittedAt!)).toISOString().replace('.000Z', 'Z'), dismissed: newest.state.toUpperCase() === 'DISMISSED' };
+}
+
 const reviewKey = (code: string): string => `<!-- zforge:review-ready ${code} -->`;
 
 /**
@@ -318,13 +337,20 @@ export async function postGate(gh: GateClient, g: GateInput, warn: (m: string) =
       }
       const key = reviewKey(g.code ?? 'unknown');
       const first = !has('<!-- zforge:await-review -->');
-      if (!first && has(key)) return 'skipped';
+      // Said once per lost approval and code, also when this code's wait was announced before.
+      const lostMark = g.lost === undefined ? '' : `<!-- zforge:approval-lost ${g.lost.at} ${g.code ?? 'unknown'} -->`;
+      if (!first && has(key) && (lostMark === '' || has(lostMark))) return 'skipped';
       const failed = (await askReview()).trim();
       const tail = [...(failed === '' ? [] : [failed]), `<sub>Checked code: \`${g.code ?? 'unknown'}\`</sub>`];
+      const lost = g.lost === undefined ? [] : [`The approval of \`${g.lost.login}\` no longer counts: ${g.lost.dismissed
+        ? 'the review was dismissed'
+        : 'it was given on other code (somebody pushed, or the default branch was merged in), or before the AI reviewer last passed the change'}.${g.mergeLine === true ? ' A change in the merge line goes back to it by itself after the new approval. After a push by a person, comment `/zforge merge` again.' : ''}`];
+      const marks = lostMark === '' ? key : `${key}\n${lostMark}`;
       if (!first) {
         return post([
-          `${key}\n**The change was verified again.**`,
-          box('IMPORTANT', '**Your turn: approve the new code.** A configured reviewer approves this pull request again. Then comment `/zforge`.'),
+          `${marks}\n**${g.lost === undefined ? 'The change was verified again' : 'An approval no longer counts'}.**`,
+          box('IMPORTANT', `**Your turn: approve ${g.lost === undefined ? 'the new code' : 'again'}.** A configured reviewer${g.lost === undefined ? '' : ` (${reviewers.join(', ')})`} approves this pull request again, then comment \`/zforge\`.`),
+          ...lost,
           ...tail,
         ].join('\n\n'));
       }
@@ -332,7 +358,7 @@ export async function postGate(gh: GateClient, g: GateInput, warn: (m: string) =
         ? 'A person with write access adds the label `zforge:deploy-approved`, and zforge goes on by itself. It counts only when added after the current code was verified: a label added before that must be removed and added again.'
         : 'Approve the protected environment for the deploy.';
       return post([
-        `<!-- zforge:await-review -->\n${key}\n### Ready for review: high-risk change`,
+        `<!-- zforge:await-review -->\n${marks}\n### Ready for review: high-risk change`,
         box('IMPORTANT', [
           '**Your turn: three steps, in this order.**',
           `1. A configured reviewer (${reviewers.join(', ')}) approves this pull request.`,
@@ -340,6 +366,7 @@ export async function postGate(gh: GateClient, g: GateInput, warn: (m: string) =
           `3. ${step}`,
         ].join('\n')),
         "An approval counts only for the code it was given on. Any new code push needs a new approval. zforge's own commits that only save records do not.",
+        ...lost,
         ...tail,
       ].join('\n\n'));
     }
