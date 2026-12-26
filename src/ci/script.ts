@@ -647,25 +647,21 @@ fi
 }
 
 /**
- * Step `stale`: workflow-level (not agent) stale-approval mechanism. When a push to the PR touched spec.md or
- * plan.md, the matching approval label is removed, so the human has to approve again. env: BEFORE_SHA, AFTER_SHA,
- * ZFORGE_CHANGE_ID, ZFORGE_PR, GH_TOKEN. If the pushed range cannot be resolved (force push), remove both.
+ * Step `stale`: workflow-level (not agent) stale-approval mechanism. A push to the PR that touched spec.md or plan.md
+ * (both when the range cannot be resolved: force push) takes the matching approval label off, unless `stale-labels`
+ * says it was given after that push (src/cli/stale-labels.ts). env: BEFORE_SHA, AFTER_SHA, ZFORGE_CHANGE_ID, ZFORGE_PR,
+ * GH_TOKEN, GITHUB_EVENT_PATH.
  */
 export const STALE_SCRIPT = `set -euo pipefail
 ${TRUSTED_TOOLS}PR="$ZFORGE_PR"
 export GH_REPO="$GITHUB_REPOSITORY"
 ${TRAP}${GIT_ROOTS}${TGIT}ID="$ZFORGE_CHANGE_ID"
-remove() {
-  gh pr edit "$ZFORGE_PR" --remove-label "$1" || echo "::notice::label $1 not removed (absent?)"
-}
-if tgit cat-file -e "$BEFORE_SHA^{commit}" 2> /dev/null && tgit cat-file -e "$AFTER_SHA^{commit}" 2> /dev/null; then
-  CHANGED="$(tgit diff --name-only "$BEFORE_SHA" "$AFTER_SHA")"
-  if grep -qxF "zforge-evidence/$ID/spec.md" <<< "$CHANGED"; then remove zforge:spec-approved; fi
-  if grep -qxF "zforge-evidence/$ID/plan.md" <<< "$CHANGED"; then remove zforge:plan-approved; fi
-else
-  remove zforge:spec-approved
-  remove zforge:plan-approved
-fi
+C="$(tgit diff --name-only "$BEFORE_SHA" "$AFTER_SHA")" || C="zforge-evidence/$ID/spec.md zforge-evidence/$ID/plan.md"
+D=""
+for d in spec plan; do [[ "$C" != *"zforge-evidence/$ID/$d.md"* ]] || D="$D $d"; done
+[ -n "$D" ] || exit 0
+R="$(${CLI} stale-labels $D)" || R="$D"
+for d in $R; do gh pr edit "$PR" --remove-label "zforge:$d-approved" || echo "::notice::label zforge:$d-approved not removed (absent?)"; done
 `;
 
 /**
