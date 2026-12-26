@@ -941,11 +941,12 @@ export async function classifyComment(gh: Pick<CommandClient, 'issueComments' | 
  * for any other event. Before that: `closed` when the pull request is closed or merged (a `/zforge`, revise, fix or
  * update there gets its one answer; a merge command goes on), and `newer` for an answer comment that a newer comment's
  * run reads too. A state or a newer comment that cannot be read ends nothing. `comment` and `line` are read only when
- * needed; a comment that cannot be read throws (the workflow goes on).
+ * needed; a comment that cannot be read throws (the workflow goes on). `deploy`: this is the deploy job; a person approved
+ * that deploy, so a newer answer does not end it.
  */
 export async function runKind(
   gh: Pick<CommandClient, 'issueComments' | 'listReviewComments' | 'permission' | 'comment' | 'prOpen'> & { issueComment(id: number): Promise<{ id: number; login: string; body: string; bot: boolean }> },
-  o: { pr: number; event: string; comment: () => number; line: () => boolean },
+  o: { pr: number; event: string; comment: () => number; line: () => boolean; deploy: boolean },
 ): Promise<string> {
   let open = true;
   try {
@@ -953,7 +954,7 @@ export async function runKind(
   } catch {
     process.stderr.write(`::warning::whether pull request #${o.pr} is still open could not be read; the run goes on\n`);
   }
-  const older = async (id: number, thread: boolean): Promise<boolean> => newerAnswerRun(gh, { pr: o.pr, id, thread }).catch(() => false);
+  const older = async (id: number, thread: boolean): Promise<boolean> => !o.deploy && newerAnswerRun(gh, { pr: o.pr, id, thread }).catch(() => false);
   if (o.event !== 'issue_comment') {
     if (!open) {
       process.stderr.write(`::notice::pull request #${o.pr} is closed or merged: no agent runs\n`);

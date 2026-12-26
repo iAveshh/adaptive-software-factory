@@ -617,7 +617,7 @@ describe('newerAnswerRun (W8, W49): several answers give one run', () => {
 });
 
 describe('runKind: what a run of a pull request is', () => {
-  const run = async (body: string, o: { open?: boolean | 'fail'; event?: string; bot?: boolean; login?: string; posted?: string[]; more?: C[]; fail?: boolean } = {}) => {
+  const run = async (body: string, o: { open?: boolean | 'fail'; event?: string; bot?: boolean; login?: string; posted?: string[]; more?: C[]; fail?: boolean; deploy?: boolean } = {}) => {
     const out: string[] = [];
     const mine = said(9, body, { login: o.login ?? 'alice' });
     const gh = {
@@ -627,7 +627,7 @@ describe('runKind: what a run of a pull request is', () => {
       prOpen: async () => { if (o.open === 'fail') throw new Error('x'); return o.open ?? true; },
       issueComment: async () => ({ id: 9, login: mine.login, body, bot: o.bot ?? false }),
     };
-    return { kind: await runKind(gh, { pr: 7, event: o.event ?? 'issue_comment', comment: () => 9, line: () => true }), out };
+    return { kind: await runKind(gh, { pr: 7, event: o.event ?? 'issue_comment', comment: () => 9, line: () => true, deploy: o.deploy ?? false }), out };
   };
   it('a closed pull request: every event ends; revise, fix and update get the refusal a later run finds, /zforge one line', async () => {
     for (const event of ['pull_request', 'pull_request_review_comment', 'run']) expect((await run('', { open: false, event })).kind, event).toBe('closed');
@@ -652,5 +652,8 @@ describe('runKind: what a run of a pull request is', () => {
     expect((await run('/decide d1 a')).kind).toBe('other');
     expect((await run('/decide d1 a', { more: [said(10, '/decide d2 b')] })).kind).toBe('newer');
     expect((await run('/decide d1 a', { more: [said(10, '/decide d2 b')], fail: true })).kind).toBe('other');
+    // The deploy job: a person approved that deploy, so a newer answer does not end it; a closed pull request does.
+    for (const event of ['issue_comment', 'pull_request_review_comment']) expect((await run('/decide d1 a', { event, more: [said(10, '/decide d2 b')], deploy: true })).kind, event).toBe('other');
+    expect((await run('/decide d1 a', { open: false, deploy: true })).kind).toBe('closed');
   });
 });

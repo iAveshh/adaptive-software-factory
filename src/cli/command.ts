@@ -71,7 +71,7 @@ export async function commandClassify(argv: string[]): Promise<number> {
   const gh = client(required(v, 'repo'));
   const pr = parsePr(required(v, 'pr'));
   const event = typeof v['event'] === 'string' ? v['event'] : 'issue_comment';
-  process.stdout.write(`${await runKind(gh, { pr, event, comment: () => commentId(required(v, 'comment')), line: () => mergeLineOn(v) })}\n`);
+  process.stdout.write(`${await runKind(gh, { pr, event, comment: () => commentId(required(v, 'comment')), line: () => mergeLineOn(v), deploy: process.env['GITHUB_JOB'] === 'deploy' })}\n`);
   return 0;
 }
 
