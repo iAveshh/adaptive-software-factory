@@ -48,7 +48,7 @@ Start here: run `zforge check` in your clone. It changes nothing and prints the 
 | `left ... points without an answer` | the fix run did not answer every point of your `/zforge fix`: read the list, then comment `/zforge` to try again (at most twice), or write a new `/zforge fix` that says it more clearly |
 | `fix` still has points without an answer (merge line) | as in the row above, then comment `/zforge merge` again |
 | `Zforge run failed at stage ...` | open the linked run, then comment `/zforge` (before the pull request exists: remove the label `zforge` from the issue and add it again; a failed `/zforge revise` or `/zforge fix`: comment that command again; a failed CI fix round: comment `/zforge fix <what to do>`) |
-| `... the agent reached its limit of steps before it finished` | try the stage again, as in the `Zforge run failed` row |
+| `... the agent reached its limit of steps before it finished` | comment `/zforge`. For a build or fix, the comment says whether the unfinished work is on the branch; the next run goes on from it. When it says the work was not saved, it names the reason. A stopped `/zforge fix` with work on the branch is given back: `/zforge` runs it again with all its points |
 | `... the agent was stopped after 20 minutes, before it finished` | try the stage again, as in the `Zforge run failed` row |
 | `Zforge paused at stage ...: the Claude licence reached its ... limit` | your change is not at fault. Wait for the reset time in the comment, then comment `/zforge` (before the pull request exists: remove the label `zforge` from the issue and add it again) |
 | `verification of stage verify was not recorded` | follow the reason given; often failing tests or a new push |
@@ -64,7 +64,7 @@ You see `the agent modified protected files or git state`. The agent changed `.z
 3. If it was, make it on your default branch through a reviewed pull request. Then comment `/zforge`, or add the label `zforge` again.
 4. If it was not, fix the ticket that led the agent there. Delete any stray branch and start again.
 
-If the comment says `the automatic rewind FAILED`, treat the branch as untrusted and check it by hand. Earlier approvals no longer count, so approve again. If it says other refs changed protected paths, a person or the agent pushed them. zforge did not touch them; check them yourself.
+If the comment says `the automatic rewind FAILED`, treat the branch as untrusted and check it by hand. Earlier approvals no longer count, so approve again. If it says other refs changed protected paths, the agent may have pushed them, or zforge could not tell who did (a tag, a merge, or a sign-in that hands the agent a person's token, `openai-compatible` included). zforge did not touch them; check them yourself. A branch that only person accounts pushed during the run is a notice in the job log and does not stop it.
 
 ## `/zforge merge` did not merge
 

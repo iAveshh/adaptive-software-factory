@@ -416,6 +416,13 @@ if [ "$ZFORGE_STAGE" = "\${AGENT_ERROR_AT:-none}" ]; then
   cat "$ERROR_FIXTURE"; exit 1
 fi
 if [ "$ZFORGE_STAGE" = "\${AGENT_IDLE_AT:-none}" ]; then cat "$FIXTURE"; exit 0; fi
+# A run stopped while it works (AGENT_STOP_AT): it runs AGENT_STOP_DO, then hangs until the time limit, or
+# (AGENT_STOP_STEPS) ends with ERROR_FIXTURE.
+if [ "$ZFORGE_STAGE" = "\${AGENT_STOP_AT:-none}" ]; then
+  eval "$AGENT_STOP_DO"
+  if [ -n "\${AGENT_STOP_STEPS:-}" ]; then cat "$ERROR_FIXTURE"; exit 1; fi
+  exec sleep 120
+fi
 case "$ZFORGE_STAGE" in
   ai-review)
     mkdir -p zforge-work/review

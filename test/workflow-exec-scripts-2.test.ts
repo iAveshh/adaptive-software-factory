@@ -492,6 +492,14 @@ exec "${real}" "$@"
       expect(remoteShow(s, 'spec.md').trim()).toBe('spec');
     }, 120_000);
 
+    it('a read that meets a shallow file changed under it is tried again', () => {
+      const s = net('net-shallow', { read: '[ -n "${GIT_DIR:-}" ] && [ ! -e "$D/hit" ] && touch "$D/hit"', message: 'fatal: shallow file has changed since we read it' });
+      expect(s.run('run', {}, quick), s.out()).toBe(0);
+      expect(s.out()).toContain('shallow file has changed since we read it');
+      expect(s.out()).toContain('could not reach GitHub (try 1); trying again');
+      expect(logOf(s)).not.toContain('rewound');
+    }, 120_000);
+
     it('a refusal is no network failure: it is not tried again', () => {
       for (const message of ["fatal: unable to access 'https://x/o/r/': The requested URL returned error: 403", 'fatal: repository not found']) {
         const s = net('net-refused', { read: 'true', message });

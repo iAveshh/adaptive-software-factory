@@ -941,6 +941,52 @@ echo fixed > app.txt && git add app.txt && git commit -qm fix`;
     expect((await run(s, {}, gh)).out).not.toContain('Answering /zforge fix');
   }, 120_000);
 
+  it.each(['time', 'steps'] as const)('a /zforge fix stopped at the %s limit is given back, at most twice', async (limit) => {
+    const s = scenario(`fix-stopped-${limit}`, 'true');
+    sh(s.work, `git switch -q -c ${BR} && echo code > app.txt && git add app.txt && git commit -qm code && mkdir -p zforge-evidence/${ID} && echo '{"zforgeVersion":"0","harness":null,"auth":null,"tier":"medium","gates":["spec","plan","deploy"]}' > zforge-evidence/${ID}/meta.json && echo '# Spec' > zforge-evidence/${ID}/spec.md && echo '# Plan' > zforge-evidence/${ID}/plan.md && echo ok > zforge-evidence/${ID}/test-output.txt && git add -A && git commit -qm 'zforge: evidence for issue-1 (verify)' -m 'Zforge-Verified-Code: ${'a'.repeat(64)}' && git push -q origin ${BR} && git switch -q main && git branch -q -D ${BR}`);
+    const gh = fakeGh({ pr: 7, events: approved, prComments: [{ id: 601, login: 'alice', at: '2099-01-02T00:00:00Z', updatedAt: '2099-01-02T00:00:00Z', body: '/zforge fix do not deadlock' }] });
+    const log = (): string[] => sh(s.dir, `git --git-dir="${s.origin}" log --format=%B "refs/heads/${BR}"`).split('\n');
+    const spawnHarness: SpawnHarness = async () => (limit === 'time'
+      ? { exitCode: 1, stdout: '', timedOut: true }
+      : { exitCode: 1, stdout: readFileSync(join(process.cwd(), 'test/fixtures/claude-run-max-turns.json'), 'utf8'), timedOut: false });
+    for (const attempt of [1, 2, 3]) {
+      const r = await run(s, {}, gh, { spawnHarness });
+      expect(r.code, r.out + '|' + r.err).toBe(1);
+      expect(r.out).toContain('Answering /zforge fix (comment 601)');
+      expect(log().filter((l) => l === 'Zforge-Fix-Unanswered: command 601'), String(attempt)).toHaveLength(Math.min(attempt, 2));
+      if (attempt < 3) {
+        expect(r.err).toContain('The /zforge fix is not used up: run the same command again to run it with all its points.');
+        expect(gh.bodies.some((b) => b.includes('command-failed'))).toBe(false);
+      }
+      for (const w of sh(s.work, 'git worktree list --porcelain').split('\n').filter((l) => l.startsWith('worktree ')).slice(1)) sh(s.work, `git worktree remove --force "${w.slice(9)}"`);
+      sh(s.work, `git branch -q -D ${BR} || true`);
+    }
+    expect(gh.bodies.filter((b) => b.includes('<!-- zforge:command-failed 601 -->'))).toHaveLength(1);
+  }, 120_000);
+
+  it.each([
+    ['failed for another reason', async (): Promise<Awaited<ReturnType<SpawnHarness>>> => ({ exitCode: 3, stdout: '', timedOut: false })],
+    ['timed out after it changed the git configuration', async (_c: string, _a: string[], o: { cwd: string }): Promise<Awaited<ReturnType<SpawnHarness>>> => { sh(o.cwd, 'git config core.pager less'); return { exitCode: 1, stdout: '', timedOut: true }; }],
+  ])('a /zforge fix that %s is not given back', async (name, spawnHarness) => {
+    const s = scenario(`fix-kept-${name.length}`, 'true');
+    sh(s.work, `git switch -q -c ${BR} && echo code > app.txt && git add app.txt && git commit -qm code && mkdir -p zforge-evidence/${ID} && echo '{"zforgeVersion":"0","harness":null,"auth":null,"tier":"medium","gates":["spec","plan","deploy"]}' > zforge-evidence/${ID}/meta.json && echo '# Spec' > zforge-evidence/${ID}/spec.md && echo '# Plan' > zforge-evidence/${ID}/plan.md && echo ok > zforge-evidence/${ID}/test-output.txt && git add -A && git commit -qm 'zforge: evidence for issue-1 (verify)' -m 'Zforge-Verified-Code: ${'a'.repeat(64)}' && git push -q origin ${BR} && git switch -q main && git branch -q -D ${BR}`);
+    const gh = fakeGh({ pr: 7, events: approved, prComments: [{ id: 601, login: 'alice', at: '2099-01-02T00:00:00Z', updatedAt: '2099-01-02T00:00:00Z', body: '/zforge fix do not deadlock' }] });
+    const r = await run(s, {}, gh, { spawnHarness });
+    expect(r.code).toBe(1);
+    expect(sh(s.dir, `git --git-dir="${s.origin}" log --format=%B "refs/heads/${BR}"`)).not.toContain('Zforge-Fix-Unanswered');
+    expect(gh.bodies.filter((b) => b.includes('<!-- zforge:command-failed 601 -->'))).toHaveLength(1);
+  }, 60_000);
+
+  it('a /zforge revise that timed out is not given back', async () => {
+    const s = scenario('revise-timeout', 'true');
+    sh(s.work, `git switch -q -c ${BR} && mkdir -p zforge-evidence/${ID} && echo '{"zforgeVersion":"0","harness":null,"auth":null,"tier":"medium","gates":["spec","plan","deploy"]}' > zforge-evidence/${ID}/meta.json && echo '# Spec' > zforge-evidence/${ID}/spec.md && git add -A && git commit -qm spec && git push -q origin ${BR} && git switch -q main && git branch -q -D ${BR}`);
+    const gh = fakeGh({ pr: 7, prComments: [{ id: 501, login: 'alice', at: '2099-01-01T00:00:00Z', updatedAt: '2099-01-01T00:00:00Z', body: '/zforge revise x' }] });
+    const r = await run(s, {}, gh, { spawnHarness: async () => ({ exitCode: 1, stdout: '', timedOut: true }) });
+    expect(r.code).toBe(1);
+    expect(sh(s.dir, `git --git-dir="${s.origin}" log --format=%B "refs/heads/${BR}"`)).not.toContain('Zforge-Fix-Unanswered');
+    expect(gh.bodies.filter((b) => b.includes('<!-- zforge:command-failed 501 -->'))).toHaveLength(1);
+  }, 60_000);
+
   it('W37: a retried /zforge fix in a local run asks only for the open items and lists all at the end', async () => {
     const answer = `if [ -f "$DIR/tried" ]; then cp zforge-work/review/human-findings.json "$DIR/findings-copy"; printf %s '{"h2":{"result":"not-fixed","text":"no b"}}' > zforge-work/review/answers.json
 else touch "$DIR/tried"; printf %s '{"h1":{"result":"not-fixed","text":"no a"}}' > zforge-work/review/answers.json; fi`;
@@ -955,6 +1001,34 @@ else touch "$DIR/tried"; printf %s '{"h1":{"result":"not-fixed","text":"no a"}}'
     const all = gh.bodies.find((b) => b.startsWith('<!-- zforge:fix-answers 601 -->'));
     expect(all, gh.bodies.join('\n')).toContain('no a (answered in an earlier try)');
     expect(all).toContain('no b');
+  }, 120_000);
+
+  it.each([
+    ['an earlier try changed code', 'echo fixed >> app.txt && git add app.txt && git commit -qm fix', '', true],
+    ['no try changed code', 'true', '', false],
+    ['only a person changed code between the tries', 'true', 'echo person >> app.txt', false],
+    ['the earlier change was taken back', 'echo fixed >> app.txt && git add app.txt && git commit -qm fix', 'echo code > app.txt', false],
+  ])('a retried /zforge fix in a local run that says fixed and changes nothing, when %s', async (name, change, between, ok) => {
+    const answer = `if [ -f "$DIR/tried" ]; then printf %s '{"h2":{"result":"fixed","text":"b"}}' > zforge-work/review/answers.json
+else touch "$DIR/tried"; ${change}; printf %s '{"h1":{"result":"not-fixed","text":"no a"}}' > zforge-work/review/answers.json; fi`;
+    const s = scenario(`fix-earlier-${name.length}`, answer);
+    sh(s.work, `git switch -q -c ${BR} && echo code > app.txt && git add app.txt && git commit -qm code && mkdir -p zforge-evidence/${ID} && echo '{"zforgeVersion":"0","harness":null,"auth":null,"tier":"medium","gates":["spec","plan","deploy"]}' > zforge-evidence/${ID}/meta.json && echo '# Spec' > zforge-evidence/${ID}/spec.md && echo '# Plan' > zforge-evidence/${ID}/plan.md && echo ok > zforge-evidence/${ID}/test-output.txt && git add -A && git commit -qm 'zforge: evidence for issue-1 (verify)' -m 'Zforge-Verified-Code: ${'a'.repeat(64)}' && git push -q origin ${BR} && git switch -q main && git branch -q -D ${BR}`);
+    const gh = fakeGh({ pr: 7, events: approved, prComments: [{ id: 601, login: 'alice', at: '2099-01-02T00:00:00Z', updatedAt: '2099-01-02T00:00:00Z', body: '/zforge fix\n- a\n- b' }] });
+    await run(s, {}, gh);
+    const pushed = sh(s.dir, `git --git-dir="${s.origin}" log -1 --format=%H "refs/heads/${BR}" -- app.txt`);
+    if (between !== '') {
+      sh(s.dir, `git clone -q -b ${BR} "${s.origin}" person && cd person && ${between} && git -c user.name=h -c user.email=h@h commit -qam person && git push -q origin HEAD`);
+      sh(s.work, `git branch -q -D ${BR} || true`);
+    }
+    const again = await run(s, {}, gh);
+    const all = gh.bodies.find((b) => b.startsWith('<!-- zforge:fix-answers 601 -->'));
+    if (ok) {
+      expect(again.code, again.out + '|' + again.err).toBe(0);
+      expect(all, gh.bodies.join('\n')).toContain(`an earlier try of this command did (commit ${pushed})`);
+    } else {
+      expect(again.err).toContain('points without an answer (h2)');
+      expect(all).toBeUndefined();
+    }
   }, 120_000);
 
   it('an agent commit with a Zforge-Fix-Answer line is refused', async () => {
@@ -1307,6 +1381,25 @@ printf '%s' "$ZFORGE_PROMPT"`);
     }
   });
 
+  it('the builder stages name the time limit, a build with code on the branch names the earlier work, as in CI', () => {
+    const script = runHarnessScript('cmd', '', null, ['npm test']);
+    const lines = /\n( {2}case "\$stage" in build \| ai-fix \| resolve\) RUN_NOTE=".*" ;; esac)\n.*(RUN_NOTE="\$RUN_NOTE.*"); fi\n/.exec(script)!;
+    const facts = { specDrafted: true, planDrafted: true, built: false, verified: false, deployed: false };
+    const shell = (stage: string, earlier: boolean): string => sh(root, `HARNESS_TIMEOUT=1200; stage=${stage}; RUN_NOTE=""
+${lines[1]}
+${earlier ? lines[2] : ':'}
+printf '[%s]' "$RUN_NOTE"`).slice(1, -1);
+    const o = { skill: 's', changeId: 'issue-1', tier: 'high' as const, facts, projectCommands: '"npm test"', pr: 1, local: false };
+    const plain = stagePrompt({ ...o, stage: 'build' });
+    expect(shell('build', false)).toContain('zforge stops this run after 20 minutes.');
+    expect(stagePrompt({ ...o, stage: 'build', minutes: 20 })).toBe(plain + shell('build', false));
+    expect(stagePrompt({ ...o, stage: 'build', minutes: 20, earlier: true })).toBe(plain + shell('build', true));
+    expect(shell('build', true)).toContain('do not start again');
+    for (const stage of ['ai-fix', 'resolve'] as const) expect(stagePrompt({ ...o, stage, minutes: 20 })).toBe(stagePrompt({ ...o, stage }) + shell(stage, false));
+    expect(stagePrompt({ ...o, stage: 'verify', minutes: 20, earlier: true })).toBe(stagePrompt({ ...o, stage: 'verify' }));
+    expect(shell('verify', false)).toBe('');
+  });
+
   // A branch at build with spec and plan approved; `more` adds further commands (run on the zforge branch).
   const META = `'{"zforgeVersion":"0","harness":null,"auth":null,"tier":"medium","gates":["spec","plan","deploy"]}'`;
   const approved: LabelEvent[] = [
@@ -1322,6 +1415,16 @@ git push -q origin ${BR} && git switch -q main`);
   const CI_BUILD = `echo 'tests ok' > zforge-evidence/${ID}/test-output.txt && git add -A && git commit -qm "zforge: evidence for ${ID} (build)" -m "Zforge-Evidence-Changed: test-output.txt" -m "Zforge-Verified-Code: none"`;
   const LOCAL_VERIFY = `echo '# Review' > zforge-evidence/${ID}/review.md && git add -A && git commit -qm "zforge: evidence for ${ID} (verify)" -m "Zforge-Evidence-Changed: review.md" -m "Zforge-Local-Run: claude-code 2.1.319"`;
   const BUILD_BODY = 'echo more >> code.txt && git add code.txt && git commit -qm more';
+
+  it('a build on a branch that already has code is told so, with the local time limit', async () => {
+    const s = scenario('build-earlier', BUILD_BODY);
+    planned(s, 'echo half > half.txt && git add half.txt && git commit -qm half');
+    let told = '';
+    const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), { spawnHarness: async (_c, args) => { told = args.join(' '); return { exitCode: 1, stdout: '', timedOut: false }; } });
+    expect(r.code).not.toBe(0);
+    expect(told).toContain(' Time limit: zforge stops this run after 30 minutes.');
+    expect(told).toContain(' Earlier work: this branch already has code outside zforge-evidence/.');
+  }, 60_000);
 
   it('runs build again when CI rejected the local build for leaving no code', async () => {
     const s = scenario('build-nocode', BUILD_BODY);

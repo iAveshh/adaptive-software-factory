@@ -108,7 +108,7 @@ export async function commandDoneCmd(argv: string[]): Promise<number> {
   const kind = required(v, 'kind');
   if (kind !== 'revise-spec' && kind !== 'revise-plan' && kind !== 'fix') throw new UsageError('--kind must be revise-spec, revise-plan or fix');
   const changed = required(v, 'changed');
-  if (changed !== 'yes' && changed !== 'no' && changed !== 'lost' && changed !== 'failed') throw new UsageError('--changed must be yes, no, lost or failed');
+  if (changed !== 'yes' && changed !== 'no' && changed !== 'lost' && changed !== 'failed' && !(changed === 'earlier' && kind === 'fix')) throw new UsageError('--changed must be yes, no, lost or failed (a fix also: earlier)');
   // failed (B1): the claimed command's run failed; no commit is needed.
   const commit = changed === 'failed' ? '0'.repeat(40) : required(v, 'commit');
   if (!/^[0-9a-f]{40}$/.test(commit)) throw new UsageError('--commit must be a full commit id');
@@ -126,11 +126,11 @@ export async function commandDoneCmd(argv: string[]): Promise<number> {
   if (kind === 'fix' && changed !== 'failed') {
     const given = required(v, 'given-back');
     if (!/^[0-9]{1,4}$/.test(given)) throw new UsageError('--given-back must be a number');
-    judged = judgeFix({ findings: readFileSync(required(v, 'findings'), 'utf8'), answers: copied(required(v, 'answers')), changed: changed === 'yes', givenBack: Number(given), secrets: secretValuesFrom() });
+    judged = judgeFix({ findings: readFileSync(required(v, 'findings'), 'utf8'), answers: copied(required(v, 'answers')), changed: changed === 'yes' || changed === 'earlier', givenBack: Number(given), secrets: secretValuesFrom() });
     // After the verdict: what the workflow's commit that gives the command back records.
     process.stdout.write(`${[judged.verdict, ...(judged.verdict === 'retry' ? answerLines(commentId(required(v, 'comment')), judged) : [])].join('\n')}\n`);
   }
-  const n = await commandDone(gh, { pr: parsePr(required(v, 'pr')), kind, id: commentId(required(v, 'comment')), commit, changed: changed === 'yes', lost: changed === 'lost', threads, failed: changed === 'failed', ...(judged === undefined ? {} : { judged }) });
+  const n = await commandDone(gh, { pr: parsePr(required(v, 'pr')), kind, id: commentId(required(v, 'comment')), commit, changed: changed === 'yes' || changed === 'earlier', earlier: changed === 'earlier', lost: changed === 'lost', threads, failed: changed === 'failed', ...(judged === undefined ? {} : { judged }) });
   process.stdout.write(`${kind}: ${n} posted\n`);
   return 0;
 }
