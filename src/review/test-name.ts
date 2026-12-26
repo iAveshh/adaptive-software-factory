@@ -2,7 +2,13 @@
  * Does a file of the reviewed commit hold a test of this name, and does that test run? A small reader of the text, not a
  * parser: comments and strings are told apart, a skip is looked for on the test, around it and in its body. What it
  * cannot tell (a conditional skip) counts as skipped. Seen as far as this file only, never a test config.
+ *
+ * The name may also be the one a test run prints: with the titles of the groups around it, and with the placeholder of a
+ * table or loop title filled in. What fills it must stand in the table or list of this file, so a made-up case name is
+ * not found.
  */
+
+import { sliceSafe } from '../cli/pr-body.js';
 
 export type TestFound = 'runs' | 'skipped' | 'absent';
 
@@ -130,6 +136,221 @@ function literal(code: string, i: number): { value: string; end: number } | null
   return next === null ? { value, end: j + 1 } : { value: value + next.value, end: next.end };
 }
 
+/** Every bracket of `bare` and its partner, in one pass: the closing one of an opening one and the other way. */
+function pairs(bare: string): Map<number, number> {
+  const out = new Map<number, number>();
+  const open: number[] = [];
+  for (const m of bare.matchAll(/[()[\]{}]/g)) {
+    if ('([{'.includes(m[0])) open.push(m.index);
+    else {
+      const at = open.pop();
+      if (at !== undefined) out.set(at, m.index).set(m.index, at);
+    }
+  }
+  return out;
+}
+
+interface Values { strings: string[]; numbers: string[] }
+
+/** The strings and numbers written between `from` and `to`, added to `out`. Comments are blanked, so they give none. */
+function valuesIn(code: string, bare: string, from: number, to: number, out: Values = { strings: [], numbers: [] }): Values {
+  const part = bare.slice(from, to);
+  for (let i = 0; i < part.length; i++) {
+    const q = part[i]!;
+    if (q !== "'" && q !== '"' && q !== '`') continue;
+    const end = part.indexOf(q, i + 1);
+    if (end < 0) break;
+    out.strings.push(code.slice(from + i + 1, from + end).replace(/\\(['"`\\])/g, '$1'));
+    i = end;
+  }
+  for (const m of part.matchAll(/(?<![\w$.])-?\d[\d_]*(?:\.\d+)?(?![\w$])/g)) out.numbers.push(m[0].replace(/_/g, ''));
+  return out;
+}
+
+/** The values of a tagged table (`each` with a backtick): what its `${...}` hold. */
+function taggedValues(text: string): Values {
+  const out: Values = { strings: [], numbers: [] };
+  for (const m of text.replace(/^\s*\/\/.*$/gm, '').matchAll(/\$\{([^{}]*)\}/g)) {
+    const { code, bare } = lex(m[1]!, 'js');
+    valuesIn(code, bare, 0, code.length, out);
+  }
+  return out;
+}
+
+/** What can stand at a placeholder: one of `values`, or (`null`) any whole number. */
+type Slot = { values: Set<string>; lengths: number[] } | null;
+type Token = string | Slot;
+type Kind = 'text' | 'number' | 'quoted' | 'named';
+
+/** A `$name` value longer than this is printed cut, with `…` (the test runner's default). */
+const NAMED_CUT = 40;
+
+function slot(v: Values, kind: Kind): Slot {
+  const strings = kind === 'number' ? [] : kind === 'quoted' ? v.strings.flatMap((s) => [`'${s}'`, `"${s}"`]) : v.strings;
+  const cut = kind === 'named' ? v.strings.filter((s) => s.length > NAMED_CUT).map((s) => `${sliceSafe(s, NAMED_CUT - 1)}…`) : [];
+  const values = new Set([...strings, ...cut, ...v.numbers].map(squash).filter((s) => s !== ''));
+  return { values, lengths: [...new Set([...values].map((s) => s.length))] };
+}
+
+/** Steps of placeholder matching for one name in one file: past them, a title with a placeholder is not matched. */
+const STEPS = 2_000_000;
+
+/** Where in `name` the title `tokens` can end when it starts at one of `starts`. Sets of places, so nothing backtracks. */
+function matchTitle(name: string, starts: Iterable<number>, tokens: Token[], budget: { steps: number }): Set<number> {
+  let at = new Set(starts);
+  for (const t of tokens) {
+    const next = new Set<number>();
+    for (const p of at) {
+      if (typeof t === 'string') {
+        if (name.startsWith(t, p)) next.add(p + t.length);
+        continue;
+      }
+      if (budget.steps <= 0) return new Set();
+      if (t === null) {
+        for (let q = p; /\d/.test(name[q] ?? ''); q++, budget.steps--) next.add(q + 1);
+        continue;
+      }
+      for (const n of t.lengths) {
+        budget.steps--;
+        if (p + n <= name.length && t.values.has(name.slice(p, p + n))) next.add(p + n);
+      }
+    }
+    at = next;
+    if (at.size === 0) break;
+  }
+  return at;
+}
+
+/** Between a group's title and what is in it, as a person writes it or a run prints it. */
+const SEPARATORS = [' > ', ' › ', ' '];
+const after = (name: string, ends: Iterable<number>): number[] =>
+  [...ends].flatMap((e) => SEPARATORS.filter((s) => name.startsWith(s, e)).map((s) => e + s.length));
+
+/** A loop of the file: where its body is, the names it binds and the list it goes over. */
+interface Loop { from: number; to: number; vars: Set<string>; list: Range | null }
+
+const words = (s: string): Set<string> => new Set(s.match(/[A-Za-z_$][\w$]*/g) ?? []);
+
+/** The `for ... of`, `forEach` and `map` loops, in the order they start. */
+function loopsOf(code: string, bare: string, pair: Map<number, number>): Loop[] {
+  const out: Loop[] = [];
+  for (const m of bare.matchAll(/(?<![\w$.])for\s*(?:await\s*)?\(|\.\s*(?:forEach|map)\s*\(/g)) {
+    const open = m.index + m[0].length - 1;
+    const close = pair.get(open) ?? bare.length;
+    if (m[0].startsWith('for')) {
+      const head = /^\s*(?:const|let|var)\s+([\s\S]*?)\s+of\s+/.exec(code.slice(open + 1, Math.min(close, open + 400)));
+      if (head === null) continue;
+      let start = skipSpace(code, close + 1);
+      // Without braces the body is the call that follows at once.
+      if (code[start] !== '{') start += /^[\w$.\s]{0,200}\(/.exec(code.slice(start, start + 201))?.[0].length ?? 0;
+      if (code[start] !== '{') start--;
+      out.push({ from: close, to: pair.get(start) ?? close, vars: words(head[1]!), list: [open + 1 + head[0].length, close] });
+      continue;
+    }
+    const start = code.slice(open + 1, open + 200);
+    const param = /^\s*(?:async\s+)?(?:function\b[^(]*)?\(\s*(\{[^}]*\}|\[[^\]]*\]|[A-Za-z_$][\w$]*)/.exec(start) ?? /^\s*(?:async\s+)?([A-Za-z_$][\w$]*)\s*=>/.exec(start);
+    if (param === null) continue;
+    // What the loop is called on: an array written here, or a name.
+    let end = m.index;
+    while (/\s/.test(bare[end - 1] ?? '')) end--;
+    let from = end;
+    if (bare[end - 1] === ']') from = pair.get(end - 1) ?? end;
+    else while (from > 0 && end - from < 100 && /[\w$]/.test(bare[from - 1]!)) from--;
+    const owned = /[\w$.)\]]/.test(bare[from - 1] ?? '');
+    out.push({ from: open, to: close, vars: words(param[1]!), list: from < end && !owned ? [from, end] : null });
+  }
+  return out;
+}
+
+/**
+ * The titles of the calls of one file as tokens. The source of a value is the table of an `each` or the list of a loop
+ * around the call: written there, or the `const` of that name above it. Anything else gives no value.
+ */
+function titles(code: string, bare: string): (title: string, at: number, each: Each | null, template: boolean) => Token[] {
+  let pair: Map<number, number> | undefined;
+  let consts: Map<string, number[]> | undefined;
+  let loops: Loop[] | undefined;
+  let nextLoop = 0;
+  const around: Loop[] = [];
+  const read = new Map<string, Values>();
+  const slots = new Map<Values, Map<Kind, Slot>>();
+  const none: Values = { strings: [], numbers: [] };
+  const brackets = (): Map<number, number> => (pair ??= pairs(bare));
+  const cached = (key: string, make: () => Values): Values => read.get(key) ?? read.set(key, make()).get(key)!;
+  const slotOf = (v: Values, kind: Kind): Slot => {
+    const mine = slots.get(v) ?? slots.set(v, new Map()).get(v)!;
+    return mine.get(kind) ?? mine.set(kind, slot(v, kind)).get(kind)!;
+  };
+
+  /** The values of the list written at `range`, seen from the call at `at`. */
+  const listed = ([from, to]: Range, at: number): Values => {
+    const start = skipSpace(code, from);
+    if (code[start] === '[') return cached(`${start}`, () => valuesIn(code, bare, start, to));
+    const name = /^([A-Za-z_$][\w$]*)(?:\s+as\s+const)?\s*$/.exec(code.slice(start, Math.min(to, start + 200)))?.[1];
+    if (name === undefined) return none;
+    if (consts === undefined) {
+      consts = new Map();
+      for (const m of code.matchAll(/(?<![\w$.])const\s+([A-Za-z_$][\w$]*)\s*(?::[^=;\n]{0,200})?=\s*(?=[[{])/g)) {
+        if (bare[m.index] !== 'c') continue;
+        const all = consts.get(m[1]!) ?? consts.set(m[1]!, []).get(m[1]!)!;
+        all.push(m.index + m[0].length);
+      }
+    }
+    const value = [...(consts.get(name) ?? [])].reverse().find((p) => p < at);
+    return value === undefined ? none : cached(`${value}`, () => valuesIn(code, bare, value, brackets().get(value) ?? value));
+  };
+
+  /** The values of a loop variable (`c`, `c.name`) used at `at`; calls come in the order of the file. */
+  const looped = (expression: string, at: number): Values => {
+    const root = /^\s*([A-Za-z_$][\w$]*)(?:\??\.[A-Za-z_$][\w$]*|\[\d+\])*\s*$/.exec(expression)?.[1];
+    if (root === undefined) return none;
+    loops ??= loopsOf(code, bare, brackets());
+    // `around` is kept to the loops that hold the place read, the innermost last.
+    const leave = (p: number): void => {
+      while (around.length > 0 && around.at(-1)!.to < p) around.pop();
+    };
+    for (; nextLoop < loops.length && loops[nextLoop]!.from < at; nextLoop++) {
+      leave(loops[nextLoop]!.from);
+      around.push(loops[nextLoop]!);
+    }
+    leave(at);
+    let n = around.length - 1;
+    while (n >= 0 && !around[n]!.vars.has(root)) n--;
+    const loop = around[n];
+    return loop?.list == null ? none : listed(loop.list, at);
+  };
+
+  return (title, at, each, template) => {
+    const marks = each === null ? (template ? /\$\{([^{}]*)\}/g : null) : /\$\{([^{}]*)\}|%[%#$sidfjpo]|\$(?:\d+|[A-Za-z_]\w*(?:\.\w+)*)/g;
+    if (marks === null) return [];
+    const table = (): Values => (each!.tagged !== undefined ? cached(`t${each!.tagged[0]}`, () => taggedValues(code.slice(...each!.tagged!)))
+      : listed(each!.list!, at));
+    const out: Token[] = [];
+    let last = 0;
+    for (const m of title.matchAll(marks)) {
+      if (out.length > 40) return [];
+      out.push(title.slice(last, m.index));
+      last = m.index + m[0].length;
+      const mark = m[0];
+      if (mark.startsWith('${')) out.push(template ? slotOf(looped(m[1]!, at), 'text') : mark);
+      else if (mark === '%%') out.push('%');
+      else if (mark === '%#' || mark === '%$') out.push(null);
+      else if (mark.startsWith('%')) out.push(slotOf(table(), mark === '%s' ? 'text' : /%[idf]/.test(mark) ? 'number' : 'quoted'));
+      else out.push(slotOf(table(), 'named'));
+    }
+    if (last === 0) return [];
+    out.push(title.slice(last));
+    return out.map((t, i) => {
+      if (typeof t !== 'string') return t;
+      const one = t.replace(/\s+/g, ' ');
+      return i === 0 ? one.trimStart() : i === out.length - 1 ? one.trimEnd() : one;
+    });
+  };
+}
+
+/** The table of an `each` call: written in brackets, or a tagged template. */
+interface Each { list?: Range; tagged?: Range }
+
 interface Hit { at: number; skipped: boolean }
 type Range = [number, number];
 const inside = (ranges: Range[], at: number): boolean => ranges.some(([a, b]) => at > a && at < b);
@@ -158,10 +379,16 @@ function hasBody(code: string, bare: string, at: number): boolean {
 }
 
 /**
- * JavaScript and TypeScript: the name is the quoted first argument of a test call. A test runs when it has a body and
- * nothing skips it; a group (describe) when such a test is inside it.
+ * JavaScript and TypeScript: the name is the title of a test call (its quoted first argument, or that with its
+ * placeholders filled in), alone or after the titles of the groups around it, and the file's path. A test runs when it
+ * has a body and nothing skips it; a group (describe) when such a test is inside it.
  */
-function jsHits(code: string, bare: string, name: string): Hit[] {
+function jsHits(path: string, code: string, bare: string, name: string): Hit[] {
+  const starts = [0, ...[path, path.slice(path.lastIndexOf('/') + 1)].flatMap((p) => after(name, name.startsWith(p) ? [p.length] : []))];
+  const tokens = titles(code, bare);
+  const budget = { steps: STEPS };
+  /** The groups around the call that is read, each with where its titles can end in `name`. */
+  const groups: { end: number; ends: Set<number> }[] = [];
   const found: (Hit & { end: number; group: boolean })[] = [];
   const skippedGroups: Range[] = [];
   /** Where the tests that run are. */
@@ -173,6 +400,7 @@ function jsHits(code: string, bare: string, name: string): Hit[] {
     let i = m.index + m[0].length;
     /** A modifier that takes its own brackets before the call's: each(...), skipIf(...). */
     let group = false;
+    let each: Each | null = null;
     for (;;) {
       i = skipSpace(code, i);
       const word = /^\.\s*([A-Za-z]+)/.exec(code.slice(i, i + 40));
@@ -183,10 +411,13 @@ function jsHits(code: string, bare: string, name: string): Hit[] {
       } else if (code[i] === '`' && group) {
         const table = literal(code, i);
         if (table === null) break;
+        each = { tagged: [i, table.end] };
         i = table.end;
         group = false;
       } else if (code[i] === '(' && group) {
-        i = closeOf(bare, i) + 1;
+        const close = closeOf(bare, i);
+        if (/^(?:each|for)$/.test(mods.at(-1)!)) each = { list: [i + 1, close] };
+        i = close + 1;
         group = false;
       } else break;
     }
@@ -197,13 +428,22 @@ function jsHits(code: string, bare: string, name: string): Hit[] {
     const at = skipSpace(code, i + 1);
     const title = literal(code, at);
     // A title that is not a literal (`it(c.name, ...)`): its end is the first comma of the call.
-    const after = title?.end ?? at + Math.max(0, bare.slice(at, end).indexOf(','));
+    const comma = title === null ? bare.slice(at, end).indexOf(',') : -1;
+    const past = title?.end ?? at + Math.max(0, comma);
     const skipped = m[1]!.startsWith('x') || mods.some((x) => /^(?:skip|skipIf|runIf|todo|fixme|fails|failing|ignore)$/.test(x))
-      || /^\s*,\s*\{[^{}]*\b(?:skip|todo|ignore)\s*:(?!\s*false\b)/.test(code.slice(after, after + 300));
+      || /^\s*,\s*\{[^{}]*\b(?:skip|todo|ignore)\s*:(?!\s*false\b)/.test(code.slice(past, past + 300));
     if (skipped && isGroup) skippedGroups.push([m.index, end]);
-    const off = skipped || (!isGroup && (!hasBody(code, bare, after) || /\b(?:this|t|ctx|context)\.skip\s*\(/.test(bare.slice(i, end))));
+    const off = skipped || (!isGroup && (!hasBody(code, bare, past) || /\b(?:this|t|ctx|context)\.skip\s*\(/.test(bare.slice(i, end))));
     if (!off && !isGroup) running.push(m.index);
-    if (title !== null && squash(title.value) === name) found.push({ at: m.index, end, group: isGroup, skipped: off });
+    while (groups.length > 0 && groups.at(-1)!.end < m.index) groups.pop();
+    const from = [...starts, ...after(name, groups.at(-1)?.ends ?? [])];
+    const written = title === null ? '' : squash(title.value);
+    const ends = written === '' ? new Set<number>() : matchTitle(name, from, [written], budget);
+    const filled = title !== null ? tokens(title.value, m.index, each, code[at] === '`')
+      : comma > 0 ? tokens(`\${${code.slice(at, at + comma)}}`, m.index, null, true) : [];
+    if (filled.length > 0) for (const e of matchTitle(name, from, filled, budget)) ends.add(e);
+    if (isGroup) groups.push({ end, ends });
+    if (ends.has(name.length)) found.push({ at: m.index, end, group: isGroup, skipped: off });
   }
   const runs = running.filter((at) => !inside(skippedGroups, at));
   return found.map((h) => ({ at: h.at, skipped: h.skipped || inside(skippedGroups, h.at) || (h.group && !runs.some((at) => at > h.at && at < h.end)) }));
@@ -275,6 +515,11 @@ function declarations(family: Family, name: string): { at: RegExp; isTest: (head
 
 /** Every other language: a test function of this name, or a test call (`test("name")`, `it 'name'`) with it. */
 function otherHits(family: Family, text: string, code: string, bare: string, name: string): Hit[] {
+  // A pytest case (`test_x[case]`) is the parametrized function; a Go subtest (`TestX/sub case`) is text in TestX.
+  const bracket = family === 'python' ? name.indexOf('[') : -1;
+  const isCase = bracket > 0 && name.endsWith(']');
+  const plain = isCase ? name.slice(0, bracket) : name;
+  const go = family === 'go' ? /^((?:Test|Fuzz)\w*)\/(.+)$/.exec(name) : null;
   const indented = family === 'python' || family === 'ruby' || family === 'elixir';
   const off: Range[] = [];
   // A skipped class or group takes what is in it with it.
@@ -289,13 +534,24 @@ function otherHits(family: Family, text: string, code: string, bare: string, nam
     hits.push({ at, skipped: all || skipped || inside(off, at) || SKIP_HEADER[family].test(header(code, bare, at, end)) || SKIP_BODY.test(bare.slice(Math.max(a, end), b)) });
   };
   // `Class.method`, `Class::method`: the function is the last part.
-  const last = /^[\w$]+(?:(?:::|\.|#|\/)[\w$]+)+$/.test(name) ? name.split(/::|\.|#|\//).at(-1)! : name;
-  const decl = declarations(family, last);
+  const last = family === 'python' && plain.includes('::') ? plain.slice(plain.lastIndexOf('::') + 2)
+    : /^[\w$]+(?:(?:::|\.|#|\/)[\w$]+)+$/.test(plain) ? plain.split(/::|\.|#|\//).at(-1)! : plain;
+  const decl = declarations(family, go === null ? last : go[1]!);
+  const spaced = (s: string): string => s.replace(/\s/g, '_');
+  /** Whether the body of the declaration that ends at `end` holds the subtest's text (spaces are printed as `_`). */
+  const hasSubtest = (at: number, end: number): boolean => {
+    const [a, b] = body(bare, at, end, indented);
+    const texts = new Set(valuesIn(code, bare, a, b).strings.map(spaced));
+    const sub = spaced(go![2]!);
+    return texts.has(sub) || sub.split('/').every((s) => texts.has(s));
+  };
   // Read in `code`, for a Kotlin name in backticks; one that starts inside a string is not a declaration.
   for (const m of decl === null ? [] : code.matchAll(decl.at)) {
     if (bare[m.index] !== code[m.index]) continue;
     const end = m.index + m[0].length;
-    if (decl!.isTest(header(code, bare, m.index, end))) add(m.index, end, false);
+    const head = header(code, bare, m.index, end);
+    if (!decl!.isTest(head) || (isCase && !/@[\w.]*\bparametrize\b/.test(head)) || (go !== null && !hasSubtest(m.index, end))) continue;
+    add(m.index, end, false);
   }
   const call = /(\.Run|(?<![\w$.])(?:it|test|specify|describe|context|xit|xspecify|xdescribe|xcontext|fit))(?![\w$])[ \t]*\(?\s*(?=['"`])/g;
   for (const m of code.matchAll(call)) {
@@ -314,12 +570,23 @@ function otherHits(family: Family, text: string, code: string, bare: string, nam
   return hits;
 }
 
-/** How the test `name` stands in `text`, the file at `path`. */
+/** Most names one proof may join. */
+const PARTS_MAX = 8;
+
+/** How the test `name` stands in `text`, the file at `path`. Several names joined by `;` or a new line must all stand. */
 export function findTest(path: string, text: string, name: string): TestFound {
   const family = FAMILIES[/\.([A-Za-z0-9]+)$/.exec(path)?.[1]?.toLowerCase() ?? ''] ?? 'other';
   const { code, bare } = lex(text.replace(/\r\n/g, '\n'), family);
-  const wanted = squash(name);
-  const hits = family === 'js' ? jsHits(code, bare, wanted) : otherHits(family, text, code, bare, wanted);
-  if (hits.some((h) => !h.skipped)) return 'runs';
-  return hits.length > 0 ? 'skipped' : 'absent';
+  const one = (wanted: string): TestFound => {
+    const hits = family === 'js' ? jsHits(path, code, bare, wanted) : otherHits(family, text, code, bare, wanted);
+    if (hits.some((h) => !h.skipped)) return 'runs';
+    return hits.length > 0 ? 'skipped' : 'absent';
+  };
+  const whole = one(squash(name));
+  if (whole !== 'absent') return whole;
+  const parts = name.split(/; |\n/).map(squash).filter((p) => p !== '');
+  if (parts.length < 2 || parts.length > PARTS_MAX || parts.some((p) => tooShort(p) !== null)) return 'absent';
+  const each = parts.map(one);
+  if (each.includes('absent')) return 'absent';
+  return each.includes('skipped') ? 'skipped' : 'runs';
 }
