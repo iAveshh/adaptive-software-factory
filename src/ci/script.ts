@@ -4128,12 +4128,13 @@ branch_update() {
   fetch_tip && base_full && d="$(mktemp -d "$RUNNER_TEMP/upd.XXXXXX")" || return 1
   # W39, W81: the default branch as it is now, not as it was when this job started. A newer one is taken as BASE_SHA only
   # with the same protected files (the guard's baseline, the CLI and the config are theirs). Else, or when it cannot be
-  # read, an automatic update goes on with BASE_SHA, and a /zforge update is not used up.
-  local now=""
+  # read, an automatic update goes on with BASE_SHA, and a /zforge update is not used up. BASE_SHA takes the newer one
+  # only with a merge: the workspace clone holds it only then.
+  local now="" b="$BASE_SHA"
   if fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/$DEFAULT_BRANCH:refs/remotes/now" && now="$(fgit rev-parse refs/remotes/now)" && [ "$(prot_sig "$now")" = "$BASE_LS" ]; then
-    BASE_SHA="$now"
+    b="$now"
   elif [ -z "$cmd" ]; then
-    echo "$DEFAULT_BRANCH not read afresh"
+    echo "not read afresh"
   elif [ -z "$now" ]; then
     echo "::warning::$DEFAULT_BRANCH could not be read; /zforge update (comment $cmd) is left for a later run"
     return 0
@@ -4144,7 +4145,7 @@ Zforge: $DEFAULT_BRANCH changed zforge's protected files while this run was work
     return 0
   fi
   printf '%s\\0' "\${PROTECTED[@]}" > "$d/p"
-  r="$(tcli update plan --git-dir "$FR" --tip "$RTIP" --base "$BASE_SHA" --change "$ID" --stage "$STAGE" --default-branch "$DEFAULT_BRANCH" --protected-file "$d/p" --repo "$GITHUB_REPOSITORY" --pr "$PR" --config "$ZFORGE_CONFIG" \${cmd:+--command "$cmd"}${line ? ' ${TURN_ON:+--turn --conflicts-out "$d/conflicts.md"}' : ''})" || return 1
+  r="$(tcli update plan --git-dir "$FR" --tip "$RTIP" --base "$b" --change "$ID" --stage "$STAGE" --default-branch "$DEFAULT_BRANCH" --protected-file "$d/p" --repo "$GITHUB_REPOSITORY" --pr "$PR" --config "$ZFORGE_CONFIG" \${cmd:+--command "$cmd"}${line ? ' ${TURN_ON:+--turn --conflicts-out "$d/conflicts.md"}' : ''})" || return 1
   case "$r" in
     "merged "*)
       read -r _ c why n <<< "$r"
@@ -4157,6 +4158,7 @@ Zforge: $DEFAULT_BRANCH changed zforge's protected files while this run was work
         UPD=stop
         return 0
       fi
+      BASE_SHA=$b
       tgit fetch -q --no-tags "$FR" "$c" && tgit update-ref "refs/remotes/origin/zforge/$ID" "$c" && tgit reset -q --mixed "$c" && sync_to_pushed && upd_evidence "$c" || return 1
       [ "$why" = command ] || UPDATED=1
       # C3: the dependencies the job installed are the pre-merge tree's: they are installed again before the next build or
@@ -4167,7 +4169,7 @@ Zforge: $DEFAULT_BRANCH changed zforge's protected files while this run was work
 ${line ? `    "resolve "*)
       read -r _ c _ n <<< "$r"
       [[ "$c" =~ ^[0-9a-f]{40}$ ]] || return 1
-      UPD=resolve RESOLVE_AT="$c" RESOLVE_BEHIND="$n" CONFLICTS="$d/conflicts.md"
+      UPD=resolve BASE_SHA=$b RESOLVE_AT="$c" RESOLVE_BEHIND="$n" CONFLICTS="$d/conflicts.md"
       ;;
 ` : ''}    conflicts) UPD=wait ;;
     # posted: the CLI said why in this run, so the generic failure comment of on_exit is not added.

@@ -351,15 +351,19 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
       expect(script).toContain(at);
       return script.replace(at, () => `${at}  [ -e "$RUNNER_TEMP/landed" ] || ( git clone -q -b main "$ORIGIN_PATH" "$RUNNER_TEMP/landed" && cd "$RUNNER_TEMP/landed" && echo new > ${file} && git add ${file} && git -c user.email=h@h -c user.name=h commit -qm landed && git push -q origin HEAD ) > /dev/null 2>&1\n`);
     };
-    const run = (name: string, mutate: (s: string) => string): { s: ReturnType<typeof scenario>; before: string } => {
-      const s = scenario(name, 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'build,done', REAL_CLI: bundle, ZFORGE_TICKET_SIG: '' }, { preBranch: true });
+    // The stub names the stage of each iteration; a merge takes one, so the agent runs at the second.
+    const run = (name: string, mutate: (s: string) => string, stages = 'build,done'): { s: ReturnType<typeof scenario>; before: string } => {
+      const s = scenario(name, 'fake', 'echo AGENT >> "$LOG"; sed "s/^/CHANGED /" zforge-work/changed-files.txt >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: stages, REAL_CLI: bundle, ZFORGE_TICKET_SIG: '' }, { preBranch: true });
       const before = remoteRef(s);
       expect(s.run('run', {}, mutate), name).toBe(0);
       return { s, before };
     };
     const onBranch = (s: ReturnType<typeof scenario>): string => sh(s.work, `git --git-dir="${s.origin}" ls-tree --name-only zforge/issue-1`);
-    const merged = run('w81-merged', landed('new.txt'));
+    const merged = run('w81-merged', landed('new.txt'), 'build,build,done');
     expect(onBranch(merged.s)).toContain('new.txt');
+    // Merged, so the files the change touches are counted from the newer commit: what the merge brought is not one.
+    expect(logOf(merged.s)).toContain('AGENT');
+    expect(logOf(merged.s)).not.toContain('CHANGED new.txt');
     // The protected files moved: the job's guard rests on the old ones, so it goes on with the commit it started on.
     const prot = run('w81-protected', landed('AGENTS.md'));
     expect(onBranch(prot.s)).not.toContain('AGENTS.md');
@@ -375,6 +379,25 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     expect(onBranch(unread.s)).not.toContain('new.txt');
     expect(unread.s.out()).toContain('not read afresh');
     expect(logOf(unread.s)).toContain('AGENT');
+  });
+  it('(W81) an update that merges nothing keeps the commit the job started on, which the workspace clone holds', () => {
+    const at = 'branch_update() {\n';
+    const run = (name: string, stages: string, file: string): ReturnType<typeof scenario> => {
+      const s = scenario(name, 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: stages, REAL_CLI: bundle, ZFORGE_TICKET_SIG: '' }, { preBranch: true });
+      expect(
+        s.run('run', {}, (script) => {
+          expect(script).toContain(at);
+          return script.replace(at, () => `${at}  [ -e "$RUNNER_TEMP/landed" ] || ( git clone -q -b main "$ORIGIN_PATH" "$RUNNER_TEMP/landed" && cd "$RUNNER_TEMP/landed" && mkdir -p $(dirname ${file}) && echo new > ${file} && git add ${file} && git -c user.email=h@h -c user.name=h commit -qm landed && git push -q origin HEAD ) > /dev/null 2>&1\n`);
+        }),
+        s.out(),
+      ).toBe(0);
+      expect(logOf(s), name).toContain('AGENT');
+      expect(logOf(s), name).not.toContain('could not list the files');
+      return s;
+    };
+    // ai-fix does not merge by itself; build does not merge for another change's evidence alone.
+    run('h1-ai-fix', 'ai-fix,done', 'new.txt');
+    run('h1-evidence', 'build,done', 'zforge-evidence/issue-9/spec.md');
   });
   it('(W70) the build and verify prompts end with what zforge says about files changed since the plan', () => {
     const s = scenario('w70', 'fake', 'printf "PROMPT %s\\n" "$*" >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'build,verify,done', PLAN_NOTE: ' CHANGED-SINCE src/a.ts.' }, { preBranch: true });
