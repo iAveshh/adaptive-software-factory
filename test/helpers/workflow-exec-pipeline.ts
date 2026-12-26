@@ -276,7 +276,7 @@ if (a[0] === 'pr' && a[1] === 'view' && k.includes('--jq .labels[].name')) { if 
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json labels')) out({ labels: S.prLabels.map((name) => ({ name })) });
 if (a[0] === 'issue' && a[1] === 'view' && k.includes('--json labels')) out({ labels: S.issueLabels.map((name) => ({ name })) });
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json reviews')) out({ reviews: S.reviews });
-if (a[0] === 'api' && /\\/pulls\\/\\d+\\/reviews$/.test(a[1])) out([S.reviews.map((r) => ({ id: r.id, user: r.author ?? null, state: r.state, submitted_at: r.submittedAt, commit_id: r.commit_id }))]);
+if (a[0] === 'api' && /\\/pulls\\/\\d+\\/reviews$/.test(a[1])) out([S.reviews.map((r) => ({ id: r.id, body: r.body, user: r.author ?? null, state: r.state, submitted_at: r.submittedAt, commit_id: r.commit_id }))]);
 // The --jq filter's contains("...") strings: a comment counts when it contains all of them.
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json comments')) { const need = [...k.matchAll(/contains\\("([^"]*)"\\)/g)].map((m) => m[1]); out(String(S.comments.filter((c) => need.length > 0 && need.every((x) => c.includes(x))).length) + '\\n'); }
 if (a[0] === 'issue' && a[1] === 'view' && k.includes('--json comments')) { const need = [...k.matchAll(/contains\\("([^"]*)"\\)/g)].map((m) => m[1]); out(String((S.issueComments || []).filter((c) => need.length > 0 && need.every((x) => c.includes(x))).length) + '\\n'); }
@@ -519,6 +519,11 @@ case "$ZFORGE_STAGE" in
     n="$(ls "$LOG".aifix-* 2> /dev/null | wc -l)"
     if [ -f zforge-work/ci-results.md ]; then cp zforge-work/ci-results.md "$LOG.ciresults-$n"; fi
     echo "$n" > "$LOG.aifix-$n"
+    # What a person's /zforge fix gave it, and its prompt. AGENT_ANSWERS: the answers file it writes.
+    if [ -f zforge-work/review/human-findings.json ]; then cp zforge-work/review/human-findings.json "$LOG.human-$n"; printf '%s' "$2" > "$LOG.prompt-$n"; fi
+    if [ -n "\${AGENT_ANSWERS:-}" ]; then mkdir -p zforge-work/review && printf '%s' "$AGENT_ANSWERS" > zforge-work/review/answers.json; fi
+    # AGENT_ANSWERS_LINK: the answers file is a link to a file outside the work tree.
+    if [ -n "\${AGENT_ANSWERS_LINK:-}" ]; then mkdir -p zforge-work/review && printf '%s' "$AGENT_ANSWERS_LINK" > "$LOG.outside" && ln -s "$LOG.outside" zforge-work/review/answers.json; fi
     # AGENT_RACE: a person pushes to the branch while the fix runs (the shell words that make their commit).
     if [ -n "\${AGENT_RACE:-}" ]; then
       R="$(mktemp -d)/racer"
@@ -571,6 +576,7 @@ if [ -n "\${AGENT_LOCK_WORK:-}" ]; then mkdir -p zforge-work/d && touch zforge-w
 if [ "$ZFORGE_STAGE" = "\${AGENT_LIMIT_AT:-none}" ]; then limit; fi
 # An agent commit with a line only zforge's own commits may carry.
 if [ "$ZFORGE_STAGE" = "\${AGENT_FORGE_LIMIT_AT:-none}" ]; then git commit -q --allow-empty -m "$(printf 'note\\n\\nZforge-Usage-Limit: command 5')" && git push -q origin HEAD; fi
+if [ "$ZFORGE_STAGE" = "\${AGENT_FORGE_FIX_AT:-none}" ]; then git commit -q --allow-empty -m "$(printf 'note\\n\\n%s' "$AGENT_FORGE_FIX_LINE")" && git push -q origin HEAD; fi
 # A run that is killed before it prints anything.
 if [ "$ZFORGE_STAGE" = "\${AGENT_SILENT_AT:-none}" ]; then exit 1; fi
 cat "$FIXTURE"

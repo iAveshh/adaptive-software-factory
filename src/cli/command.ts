@@ -12,9 +12,11 @@
  *   `failed`: the one "comment it again" comment of a claimed command whose run failed (B1).
  * - `pending ... --local [--mention "a b"]`: a zforge:local change; only the one note that the member's run answers it.
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { classifyComment, commandDone, pendingCommand } from '../github/command.js';
+import { ANSWERS_MAX, answerLines, classifyComment, commandDone, judgeFix, pendingCommand, type FixJudged } from '../github/command.js';
+import { secretValuesFrom } from '../evidence/secrets.js';
+import { idsNote } from '../local/prompt.js';
 import { GhCliClient } from '../github/client.js';
 import { voiceFromEnv } from '../github/voice.js';
 import { STAGES, type Stage } from '../gates/gates.js';
@@ -40,6 +42,16 @@ const commentId = (s: string): number => {
 function trusted(v: Record<string, unknown>): Record<string, unknown> {
   const temp = process.env['RUNNER_TEMP'];
   return typeof v['config'] === 'string' || temp === undefined ? v : { ...v, config: join(temp, 'zforge.yaml') };
+}
+
+/** The workflow's copy of the agent's answers file: a regular file within the cap, else none. */
+function copied(path: string): string | null {
+  try {
+    const st = lstatSync(path);
+    return st.isFile() && st.size <= ANSWERS_MAX ? readFileSync(path, 'utf8') : null;
+  } catch {
+    return null;
+  }
 }
 
 /** A config that cannot be read says on: then nothing is answered here. */
@@ -81,6 +93,7 @@ export async function commandPending(argv: string[]): Promise<number> {
   const r = await pendingCommand(gh, { pr, issue: issueNo, changeId, stage, facts, log, who: identityFrom(trusted(v)), ...(local === undefined ? {} : { local }), ...(blocked === undefined ? {} : { blocked }) });
   if (r.feedback !== undefined) writeFileSync(join(out, 'feedback.md'), r.feedback, { mode: 0o600 });
   if (r.findings !== undefined) writeFileSync(join(out, 'human-findings.json'), r.findings, { mode: 0o600 });
+  if (r.ids !== undefined) writeFileSync(join(out, 'ids'), idsNote(r.ids), { mode: 0o600 });
   if (r.threads !== undefined) writeFileSync(join(out, 'threads.json'), JSON.stringify(r.threads), { mode: 0o600 });
   process.stdout.write(`${r.line}\n`);
   return 0;
@@ -89,7 +102,7 @@ export async function commandPending(argv: string[]): Promise<number> {
 export async function commandDoneCmd(argv: string[]): Promise<number> {
   const v = parse(argv, {
     repo: { type: 'string' }, pr: { type: 'string' }, kind: { type: 'string' }, comment: { type: 'string' }, commit: { type: 'string' }, changed: { type: 'string' },
-    threads: { type: 'string' },
+    threads: { type: 'string' }, findings: { type: 'string' }, answers: { type: 'string' }, 'given-back': { type: 'string' },
   });
   const gh = client(required(v, 'repo'));
   const kind = required(v, 'kind');
@@ -108,7 +121,16 @@ export async function commandDoneCmd(argv: string[]): Promise<number> {
       /* no threads file: nothing to reply to */
     }
   }
-  const n = await commandDone(gh, { pr: parsePr(required(v, 'pr')), kind, id: commentId(required(v, 'comment')), commit, changed: changed === 'yes', lost: changed === 'lost', threads, failed: changed === 'failed' });
+  // A fix that ran is judged first, and the verdict printed before anything is posted: it holds when posting fails.
+  let judged: FixJudged | undefined;
+  if (kind === 'fix' && changed !== 'failed') {
+    const given = required(v, 'given-back');
+    if (!/^[0-9]{1,4}$/.test(given)) throw new UsageError('--given-back must be a number');
+    judged = judgeFix({ findings: readFileSync(required(v, 'findings'), 'utf8'), answers: copied(required(v, 'answers')), changed: changed === 'yes', givenBack: Number(given), secrets: secretValuesFrom() });
+    // After the verdict: what the workflow's commit that gives the command back records.
+    process.stdout.write(`${[judged.verdict, ...(judged.verdict === 'retry' ? answerLines(commentId(required(v, 'comment')), judged) : [])].join('\n')}\n`);
+  }
+  const n = await commandDone(gh, { pr: parsePr(required(v, 'pr')), kind, id: commentId(required(v, 'comment')), commit, changed: changed === 'yes', lost: changed === 'lost', threads, failed: changed === 'failed', ...(judged === undefined ? {} : { judged }) });
   process.stdout.write(`${kind}: ${n} posted\n`);
   return 0;
 }

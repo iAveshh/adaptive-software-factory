@@ -46,12 +46,13 @@ export function earlyComment(o: { id: number }): string {
 }
 
 /** Why a request no longer counts, told once per comment (per branch tip when no comment can be named). */
-export function outComment(o: { why: 'off' | 'edited' | 'fix-after' | 'pushed-after' | 'unreadable'; id?: number; tip: string; changeId: string }): string {
+export function outComment(o: { why: 'off' | 'edited' | 'fix-after' | 'fix-open' | 'pushed-after' | 'unreadable'; id?: number; tip: string; changeId: string }): string {
   const [what, text] = {
     off: ['off', 'this change was taken out of the merge line.'],
     edited: ['edited', `the \`/zforge merge\` comment was edited after it was written, so it does not count. ${AGAIN[0]!.toUpperCase()}${AGAIN.slice(1)} as a new comment.`],
     'fix-after': ['fix', `this change was taken out of the merge line: a \`/zforge fix\` or \`/zforge revise\` came after the request. When it is finished again, ${AGAIN}.`],
     'pushed-after': ['pushed', `this change was taken out of the merge line: somebody pushed to zforge/${o.changeId} after the \`/zforge merge\` comment, which does not cover that code. Look at it, then ${AGAIN}.`],
+    'fix-open': ['fix-open', `this change was taken out of the merge line: a \`/zforge fix\` still has points without an answer. Comment \`/zforge\` to try them again, or write a new \`/zforge fix\`. When it is finished again, ${AGAIN}.`],
     unreadable: ['unreadable', `nothing was merged: GitHub did not show what is needed to tell that the \`/zforge merge\` comment covers this code (who pushed, and when). ${AGAIN[0]!.toUpperCase()}${AGAIN.slice(1)}.`],
   }[o.why];
   return `${marker(what!, o.id ?? o.tip)}\nZforge: ${text}`;
