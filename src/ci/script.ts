@@ -483,6 +483,8 @@ BR="zforge/$ID"
 if [ "$EVENT_NAME" = issue_comment ]; then
   K="$(${CLI} command classify --repo "$GITHUB_REPOSITORY" --pr "$PR" --comment "\${COMMENT_ID:-0}")" || K=failed
   case "$K" in resume | revise | fix | update${line ? ' | merge | merge-off' : ''} | other | failed) ;; *) skip "the comment starts no zforge run ($K)" ;; esac
+  # A plain /zforge that would change nothing is still answered (gate --asked).
+  if [ "$K" = resume ]; then echo "ZFORGE_ASKED=1" >> "$GITHUB_ENV"; fi
 ${line ? `  # A merge command acts only on a finished change: the loop ends such a run before any agent, update or push.
   if [ "$K" = failed ] && [ "\${MERGE_COMMENT:-}" = true ]; then K=merge; fi
   case "$K" in merge | merge-off) echo "ZFORGE_MERGE_RUN=1" >> "$GITHUB_ENV" ;; esac
@@ -4330,7 +4332,7 @@ ${ai === null ? '' : `    ai-review) SKILL=zforge-review ;;
       break
       ;;
 `}${ci ? ciArms(ai) : ''}    await-review)
-      gate await-review --code "\${TIP_CODE:-unknown}" --facts "$FACTS"
+      gate await-review --code "\${TIP_CODE:-unknown}" --facts "$FACTS" \${ZFORGE_ASKED:+--asked}
       DONE=1
       break
       ;;
@@ -4367,6 +4369,7 @@ ${ai === null ? '' : `    ai-review) SKILL=zforge-review ;;
         break
       fi
       review_gate review-ready
+      gate deploy-wait --code "$TIP_CODE" --run "$GITHUB_RUN_ID"
       echo "code=$TIP_CODE" >> "$GITHUB_OUTPUT"
       echo "stage=deploy" >> "$GITHUB_OUTPUT"
       DONE=1
