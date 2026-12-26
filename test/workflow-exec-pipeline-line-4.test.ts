@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { AFTER_VERDICT, LEFT, agentRuns, approve, bodies, branchOf, clone, command, conflicting, dispatched, finish, git, limitComments, lineState, main, ok, onMain, onMainNow, patch, prOf, restarting, say, tick, tipOfBranch, turn, turnWith, verifyRuns, write } from './helpers/merge-line.js';
+import { AFTER_VERDICT, LEFT, agentRuns, approve, bodies, branchOf, clone, command, conflicting, dispatched, finish, git, limitComments, lineState, main, ok, onMain, onMainNow, patch, prOf, read, restarting, say, tick, tipOfBranch, turn, turnWith, verifyRuns, write } from './helpers/merge-line.js';
 import { ISSUE, LABELED, localPush, pipeline, sh, toLocalBuild, usePipelineBundle } from './helpers/workflow-exec-pipeline.js';
 
 usePipelineBundle();
@@ -27,6 +27,9 @@ describe('the merge line in the workflow (4)', { timeout: 900_000 }, () => {
     const t = turn(p);
     ok(t.run);
     expect(bodies(p, 2, 'its steps run on your computer')).toHaveLength(1);
+    // It gave up its turn: the description must not say that it is in turn and that nothing is needed.
+    expect(read(p, 2).prBody).not.toContain('zforge merges it in its turn');
+    expect(read(p, 2).prBody).toContain('The newest zforge comment below says where this change stands.');
     expect(t.line).toContain('issue-2: gave up its turn');
     expect(agentRuns(p)).toBe(agents);
     expect(onMain(p, 'src/two.js')).toBe(false);

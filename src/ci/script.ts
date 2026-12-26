@@ -4799,6 +4799,7 @@ const LINE_HEAD = `  if [ "$i" = 1 ] && [ -n "$MERGE_RUN" ]; then
 /** A turn of a change that no CI agent runs: a current one is finished as it is; one behind needs the member. */
 const LINE_LOCAL_TURN = `  if [ -n "$TURN_ON" ] && [ -n "$LOCAL_MODE" ] && ! { base_full && fgit merge-base --is-ancestor "$BASE_SHA" refs/remotes/tip; }; then
     comment "${dq(yourTurn('**This change has its turn to merge, but it is behind.**', 'Comment `/zforge update`, run `node .zforge/zforge.mjs run $ID` on your computer, and when it is finished comment `/zforge merge` again.', '`zforge/$ID` is behind `$DEFAULT_BRANCH`, and its steps run on your computer.'))}"
+    PR_AT=none
     DONE=1
     break
   fi

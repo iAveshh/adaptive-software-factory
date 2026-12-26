@@ -3245,7 +3245,7 @@ esac
     // deployed comment (merge box, spend fold) and RUN_URL; render diff checked.
     // Re-pinned 2026-12-26 (merge of main, the merge line repairs, in the approved layout): render diff checked against this branch before the merge: only main's added lines, the two new comments in our layout.
     const text = renderWorkflow(zforgeConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } }), adapter);
-    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('e89343ffdb786b9ce8e5c143083166b84fb4ce07c10bf9b70d50ef93ff903b04');
+    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('25b3f20b48f5f3650914301d92efe56a52dbe8b5e0ca2a01b49cf268dc9b7e2d');
   });
 
   it('on: every script parses, and the widest render stays under 460,000 bytes', () => {
