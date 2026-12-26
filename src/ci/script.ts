@@ -3347,6 +3347,7 @@ ${line ? '  [ "$stage" != verify ] || own_verified\n' : ''}  # A verify run whos
         why="$why: the agent was stopped after $((HARNESS_TIMEOUT / 60)) minutes, before it finished"
       fi
       again="$(try_again)"
+      again="\${again/to try again/to try this step again}"
       if [ "$stage" = ai-fix ] && [ -n "$stopped" ] && [ -n "\${HUMAN_FIX:-}" ] && [ -z "\${CI_FIX_RUN:-}" ] && { [ "$PERSIST_CODE" != "$TIP_CODE" ] || [ "$CMD_GIVEN" -gt 0 ]; }; then
         fix_stopped
         again="$FIX_TODO"

@@ -190,7 +190,7 @@ describe('a failed agent run says why on the change', { timeout: 600_000 }, () =
     const j = p.job('run', ISSUE, { AGENT_ERROR_AT: 'draft-spec', ...MAX });
     expect(j.rc, j.out).not.toBe(0);
     expect(one(p)).toContain(STEPS);
-    expect(one(p)).toContain('> **What to do:** to try this step again, remove the `zforge` label from this issue and add it again.');
+    expect(one(p)).toContain('> **What to do:** to try this step again, remove the label `zforge` from this issue and add it again.');
     expect(one(p)).toContain(FINE);
     expect(one(p)).not.toContain('comment `/zforge`');
   });
