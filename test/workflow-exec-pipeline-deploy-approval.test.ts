@@ -215,7 +215,7 @@ describe('the job environment is fixed at install, zforge.yaml is read at run ti
     refusedDeploy(p, d);
     expect(d.out).toContain('re-run the zforge install');
     expect(d.out).not.toContain('--- harness');
-    expect((p.gh()['comments'] as string[]).some((c) => c.includes('re-run the zforge install'))).toBe(true);
+    expect((p.gh()['comments'] as string[]).some((c) => c.includes('run the zforge install again'))).toBe(true);
   });
 });
 

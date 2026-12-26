@@ -1,14 +1,16 @@
-**zforge stopped: the agent changed files that only people may change.**
+**zforge stopped: the agent changed protected files or git's own state.**
 
 > [!WARNING]
 > **What to do:** comment `/zforge` to try again. If it stops here a second time, open the [run log](#): the ticket may need a person.
 
-Nothing is lost or half done: zforge took those changes back, and no other work was dropped.
+zforge put the branch back to how it was before this run. No pushed work was dropped. What the agent did in this run and had not pushed is gone; the next run does it again.
 
 <details>
-<summary>Which files are protected</summary>
+<summary>What is protected</summary>
 
-`zforge.yaml`, `CODEOWNERS`, the folders `.zforge` and `.claude`, the GitHub workflows, and the settings of npm and git.
+Files: `zforge.yaml`, `CODEOWNERS`, the folders `.zforge` and `.claude`, the GitHub workflows, the settings of npm and git, and others.
+
+Git's own state: the folder `.git` with its settings, replace refs, and which branch is checked out.
 
 </details>
 

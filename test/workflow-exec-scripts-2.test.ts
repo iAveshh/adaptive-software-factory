@@ -109,13 +109,13 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
       const s = scenario(`q4-${PERM}`, 'real', 'echo AGENT >> "$LOG"', { PERM });
       stopped(s);
       expect(logOf(s)).toContain('gh api repos/o/r/collaborators/amy/permission');
-      expect(posted(s)).toBe(signed('<!-- zforge:stopped -->\n**zforge stopped: the `zforge` label was added by amy, who does not have write access to this repository, or the check could not be made.**\n\n> [!WARNING]\n> **What to do:** a person with write access removes the label `zforge` and adds it again.\n\nThe agent was not run.'));
+      expect(posted(s)).toBe(signed('<!-- zforge:stopped -->\n**zforge stopped: it could not confirm that amy, who added the label `zforge`, may start it.**\n\n> [!WARNING]\n> **What to do:** a person with write access removes the label `zforge` and adds it again.\n\nThey do not have write access to this repository, or the check failed. The agent was not run.'));
     }
     // The CLI itself fails: the shell posts the same text, with "someone".
     const failed = scenario('q4-cli-fail', 'fake', 'echo AGENT >> "$LOG"', { STARTER: 'fail' });
     stopped(failed);
     expect(logOf(failed)).toContain('cli ticket starter --repo o/r --login amy --out ');
-    expect(posted(failed)).toBe(`<!-- zforge:stopped -->\n${SIGNATURE}\n\n` + '**zforge stopped: the `zforge` label was added by someone, who does not have write access to this repository, or the check could not be made.**\n\n> [!WARNING]\n> **What to do:** a person with write access removes the label `zforge` and adds it again.\n\nThe agent was not run.\n');
+    expect(posted(failed)).toBe(`<!-- zforge:stopped -->\n${SIGNATURE}\n\n` + '**zforge stopped: it could not confirm that the person who added the label `zforge` may start it.**\n\n> [!WARNING]\n> **What to do:** a person with write access removes the label `zforge` and adds it again.\n\nThey do not have write access to this repository, or the check failed. The agent was not run.\n');
     const stop = scenario('q4-stop', 'fake', 'echo AGENT >> "$LOG"', { STARTER: 'stop' });
     stopped(stop);
     expect(posted(stop)).toContain('no write access');

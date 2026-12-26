@@ -256,7 +256,7 @@ exec "${join(bin, 'gh-stub')}" "$@"
       expect(out).toContain('iterations=6');
       expect(out).toContain('change=issue-1');
       expect(s.out()).not.toContain('iteration cap reached');
-      expect(logOf(s)).not.toMatch(/gh pr comment 42 .*iteration cap/);
+      expect(logOf(s)).not.toMatch(/gh pr comment 42 .*used all its rounds/);
     });
 
     it('(AI7) the reviewer sees the pushed tree: an ai-fix run\'s uncommitted edit is discarded before the review', () => {

@@ -232,7 +232,7 @@ own_sha() { if [ -e "$RUNNER_TEMP/moved" ]; then rm "$RUNNER_TEMP/moved"; echo 0
   });
   it("the config and resolve comments after the token exists are the App's", () => {
     const s = post('app-guard', 'cat "$FIXTURE"', { PERM: 'read' });
-    const [w] = writes(s).filter((x) => x.body.includes('does not have write access'));
+    const [w] = writes(s).filter((x) => x.body.includes('do not have write access'));
     expect(w, readFileSync(`${s.dir}/resolve.out`, 'utf8')).toMatchObject({ who: 'app', call: 'api -X POST repos/o/r/issues/1/comments' });
   });
 });

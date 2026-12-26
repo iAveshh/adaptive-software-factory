@@ -657,6 +657,19 @@ describe('the pull request description, layout A', () => {
     expect(body).not.toContain('https://github.com/o/');
   });
 
+  it('shows the rows that fit of a points table that is too long, the ones not passed first, and counts the rest', () => {
+    const n = 400;
+    const each = (f: (i: number) => string): string => Array.from({ length: n }, (_, i) => f(i + 1)).join('\n');
+    const spec = SPEC.replace(/## Acceptance criteria\n[\s\S]*?(?=\n## )/, `## Acceptance criteria\n${each((i) => `- Point ${i} ${'x'.repeat(250)}`)}\n`);
+    const lines = each((i) => `- AC${i}: read in the diff - ${i === n ? 'failed' : 'passed'}`);
+    const body = build({ 'spec.md': spec, 'pr.md': PR.replace(/## How verified\n[^#]*/, `## How verified\n${lines}\n\n`), 'ai-review.json': null }).body;
+    const rows = body.split('\n').filter((l) => /^\| \d+ \|/.test(l));
+    expect(body.length).toBeLessThanOrEqual(PR_BODY_MAX);
+    expect(rows[0]).toContain(`| ${n} | Point ${n} `);
+    expect(rows.length).toBeGreaterThan(50);
+    expect(body).toContain(`\nand ${n - rows.length} more`);
+  });
+
   it('claims reviewed and deployed only for this code', () => {
     expect(at('done', {}, { 'ai-review.json': review({ codeSig: 'b'.repeat(64) }) })).toContain('It is built and tested, as of commit `abc1234`.');
     expect(at('done', { deployedCode: 'b'.repeat(64) }, { 'deploy.json': JSON.stringify({ success: true }) })).toContain('An older version of this code is deployed, not this one.');

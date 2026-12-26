@@ -18,6 +18,8 @@ const git = (p: Pipe, args: string): string => sh(p.dir, `git --git-dir="${p.ori
 const claimCommits = (p: Pipe): string[] => git(p, "log --format=%H main..refs/heads/zforge/issue-1 --grep='^Zforge-Ci-Fix: '").split('\n').filter(Boolean);
 const ciComments = (p: Pipe): string[] => [...(p.gh()['comments'] as string[]), ...((p.gh()['issueComments'] ?? []) as string[])].filter((c) => c.includes('<!-- zforge:await-ci '));
 const caseOf = (c: string): string => /<!-- zforge:await-ci [0-9a-f]{64} ([a-z0-9-]+) -->/.exec(c)![1]!;
+/** The description after a run that ends at the client's CI: it must not say that an agent works. */
+const waitsForChecks = (p: Pipe): void => expect(p.gh()['prBody']).toContain('**zforge waits for your own checks.**');
 const fixRuns = (p: Pipe): number => readdirSync(p.dir).filter((f) => f.startsWith('log.aifix-')).length;
 const deployed = (p: Pipe): boolean => existsSync(join(p.dir, 'deployed.json'));
 const setChecks = (p: Pipe, checks: Obj, more: Obj = {}): void => p.setGh((s) => { s.checks = checks; Object.assign(s, more); });
@@ -177,6 +179,7 @@ describe('client CI in the loop', { timeout: 600_000 }, () => {
     expect(ciComments(p).map(caseOf)).toEqual(['running']);
     expect(ciComments(p)[0]).toContain('have not finished (zforge\'s run waits at most 1 minutes for them)');
     expect(deployed(p)).toBe(false);
+    waitsForChecks(p);
   });
 
   it('a failed fix round: the comment names /zforge fix <what to do>, which is accepted; /zforge only ends at await-ci', () => {
@@ -266,6 +269,7 @@ describe('client CI in the loop', { timeout: 600_000 }, () => {
     expect(ciComments(p)[1]).toContain('will not try again by itself');
     expect(j.out).toContain('stage await-ci');
     expect(deployed(p)).toBe(false);
+    waitsForChecks(p);
   });
 
   it('after a no-op round the next run on the same code makes no claim, starts no agent and posts nothing more', () => {
@@ -501,6 +505,7 @@ describe('client CI in the loop', { timeout: 600_000 }, () => {
     expect(claimCommits(p)).toEqual([]);
     expect(fixRuns(p)).toBe(0);
     expect(ciComments(p).map(caseOf)).toEqual(['fix-later']);
+    waitsForChecks(p);
     // The next run, with time, fixes: round 1 of 2.
     const next = p.job('run', COMMENT, { AGENT_FIX_CODE: '1' }, FAST);
     expect(next.rc, next.out).toBe(0);
