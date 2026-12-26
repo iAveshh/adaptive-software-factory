@@ -1531,9 +1531,9 @@ describe('AI review in the workflow', () => {
     // renders: only the resolve step's classify call and the pull request checks before paid runs and posts changed.
     // Re-pinned 2026-12-26 (W73, W81, W70): the deploy-check job's right and step name, branch_update's fresh read and PNOTE in run_harness.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '1c433297722809ff7d97d118bac2d493f1eb942e2429b79802f397ed68bace11'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'ccf49d89df79bde3242d80fabf9ffac508ade7b12c1c4f540f927658fec711ed'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'd8d22f907496743a99553bba372776883fbd669a3a2705e7b19ee29035f577e1'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '2db153fa38c48f2a119faffbb67041ecac10051b4fc4bfa3740463e3c37a4946'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'a63957f95c8d8b83a3a5dfdab8993e18e5850528ea44c8de449ad0634830d282'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '163bff0307a8b9958446a703bd6e9e9f21ddd3aadc761273f241e515d829ea0d'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1675,9 +1675,9 @@ describe('AI review in the workflow', () => {
     // renders: only the resolve step's classify call and the pull request checks before paid runs and posts changed.
     // Re-pinned 2026-12-26 (W73, W81, W70): the deploy-check job's right and step name, branch_update's fresh read and PNOTE in run_harness.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '0049bd304e4f93d3a7dda5fb1bbc43135e2cc348d16aea78d8c64ba4a9e2b8c8'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'ed9a6c1c505fa252e669a6f82999c0eee0b9a820cb845c714cd330bed988efc5'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '59850f053518a3005f0e29329720b80d56ecf411a06e943f38d584d623423caa'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'c32a66cdfd7d63d25ef0b85e0184b2978fdf9723e3aa83d417523ed4b6780e69'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'c8e1f2ee3979bd7f3e39fc8ce12f9c1039df9360f44b1b761bc09d2d31bdbdd7'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '3824b438fe5be09fe7c5526d62ab626fa4f81b08a7375bef1f6c53b45bad96dd'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2195,10 +2195,10 @@ describe('off render pin (Batch B, network limits)', () => {
   // renders: only the resolve step's classify call and the pull request checks before paid runs and posts changed.
   // Re-pinned 2026-12-26 (W73, W81, W70): the deploy-check job's right and step name, branch_update's fresh read and PNOTE in run_harness.
   const PINNED: Record<string, string> = {
-    'anthropic-key': '92de9460e66cccc2f1d0f4dbda640821a07856f7f571abf025a0fd9e3df3245f',
-    'claude-licence': 'bc7c0298901dbb790148f434993662cc8609ab2bba9697f83c87418f705e5eaf',
-    'openrouter-key': 'be8d74d5d9d33d911633478405c4aea698b8bd7e4f24a9bb45151d48b0f36d9c',
-    'copilot-licence': '7e2512fc3f320dcd5558888ab0045ccf32fcae90a48e145230a99d88c3a1cc9f',
+    'anthropic-key': '7ef5dba95a7d4564b9a5ec0e20cf9107a94e299309f96c42e7e5591ae7907e6f',
+    'claude-licence': '3713d917fe1f81492cc8cdb79b80a444a5530742199631ce3bc8cf4401c507e8',
+    'openrouter-key': '57fa51f4eb7adbdb4892c7f4cb94a8a7bd699b96d0e666868f47804f6fc9b47a',
+    'copilot-licence': '534ccf5938fb4da593719b2f3cda81186289a08ddbb3c56c5d6f2582015713c4',
   };
   // Re-pinned 2026-12-24 (the builder's runs get 120 steps), here and above: only `--max-turns 60` became 120 on the builder's
   // command line in the claude-code renders (render diff against the commit before checked). copilot-licence did not move.
@@ -2241,6 +2241,8 @@ describe('off render pin (Batch B, network limits)', () => {
   // before checked: only those lines, and the prelude's ci_rounds).
     // Re-pinned 2026-12-24 (GitHub identity B2): the zforge line at the end of each shell comment, and say_take and say_post.
 // Re-pinned 2026-12-25 (W39: branch_update reads the default branch again for /zforge update; only that block differs, render diff checked).
+// Re-pinned 2026-12-26 (W83, W84): the verify and deploy stop comments come from the CLI (verify-note, deploy-note), and the
+// concurrent-push note moved into the prelude (raced_note) to keep the size limit.
 it('off render, prelude hash aside, is the render before Batch B', () => {
     for (const [name, c, h] of kinds) expect(pinOf(c, h), name).toBe(PINNED[name]);
   });
@@ -3237,7 +3239,7 @@ esac
     // renders: only the resolve step's classify call and the pull request checks before paid runs and posts changed.
     // Re-pinned 2026-12-26 (W73, W81, W70): the deploy-check job's right and step name, branch_update's fresh read and PNOTE in run_harness.
     const text = renderWorkflow(zforgeConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } }), adapter);
-    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('32d894ae74d2eadc7f62187e9c2c7b25e4ed774483ec75ed25c6b6c1aa092cda');
+    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('14ed1b57bbedd983515b0012b9aa86b950f867a4c66c9343251643b300cb2717');
   });
 
   it('on: every script parses, and the widest render stays under 460,000 bytes', () => {

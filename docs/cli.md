@@ -283,4 +283,4 @@ Evidence layout: `meta.json`, `spec.md`, `plan.md`, `test-output.txt`, `test-res
 
 ## Workflow-only commands
 
-The generated workflow also calls `line step` and `line wanted` for [the merge line](daily-use.md#the-merge-line). It calls `say` to post a comment, by the project's GitHub App when it can ([`github.app`](guides/identity.md)), and `agent-summary` to make the agent's `say.md` safe to post. You do not run them by hand.
+The generated workflow also calls `line step` and `line wanted` for [the merge line](daily-use.md#the-merge-line). It calls `say` to post a comment, by the project's GitHub App when it can ([`github.app`](guides/identity.md)), `agent-summary` to make the agent's `say.md` safe to post, `verify-note` for the comment of a verification that was not recorded, and `deploy-note` for the comment after a deploy. You do not run them by hand.

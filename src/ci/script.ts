@@ -2391,6 +2391,10 @@ comment() {
   printf 'zforge: %s\\n' "\${m//##\\[/ }"
   post_why "$1" || echo "::warning::could not post the comment"
 }
+# $1: the stage whose evidence went on top of a concurrent push.
+raced_note() {
+  comment "Zforge: a concurrent push to zforge/$ID raced the evidence persist of stage $1; the evidence was persisted on top of it (nothing was forced), so any spec or plan change in that range makes the matching approval stale."
+}
 # Git-side state the agent could abuse. Always cleaned; 1 if a forbidden file or a link was present, 2 if something could
 # not be removed or made (the caller stops).
 scrub_git() {
@@ -2944,7 +2948,7 @@ ${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv, appNet, net)}${KEEP_
   local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid pok attempt why built raced tell again began ran
   FIX_LOST=""
   FIX_TOLD=""
-  SAY=""
+  SAY="" SAID=""
   # Set when this run stopped at a usage limit of the account: the comment to post, and whether its claim was taken back.
   LIMIT_TEXT=""
   LIMIT_FREED=""
@@ -3166,7 +3170,7 @@ ${line ? `  # A failed turn that left the branch as it was keeps the record of i
   done
   PERSIST_SENT=""
   if [ "$pok" -eq 1 ] && [ -n "$raced" ]; then
-    comment "Zforge: a concurrent push to zforge/$ID raced the evidence persist of stage $stage; the evidence was persisted on top of it (nothing was forced), so any spec or plan change in that range makes the matching approval stale."
+    raced_note "$stage"
   fi
   if [ "$pok" -eq 0 ]; then
     echo "::error::could not persist the evidence"
@@ -3202,7 +3206,9 @@ ${line ? '  [ "$stage" != verify ] || own_verified\n' : ''}  # A verify run whos
     elif [ -z "$SYNC_FAILED" ] && [ "$bad" -ne 0 ]; then why="the verify agent run did not finish"; tell=side_comment
     elif [ -n "$SYNC_FAILED" ] || [ -z "$TESTED_SIG" ]; then why="the work tree could not be brought to, or compared with, the code pushed to zforge/$ID"
     else why="code was pushed during the verify run, so the tested code is no longer the code on zforge/$ID; comment /zforge to verify the new code"; fi
-    "$tell" "Zforge: the verification of stage verify was not recorded: $why."
+    # The run loop stops after this one: one comment with the reason and the next step, and none that only says it stopped.
+    [ "$bad" -ne 0 ] || SAID="$(tcli verify-note --change "$ID" --why "$why" --base "$BASE_SHA" --config "$ZFORGE_CONFIG")" || :
+    "$tell" "\${SAID:-Zforge: the verification of stage verify was not recorded: $why.}"
   fi
   if [ "$bad" -ne 0 ]; then
     if [ -z "$LIMIT_TEXT" ]; then
@@ -3409,7 +3415,7 @@ local_persist() {
   done
   PERSIST_SENT=""
   if [ "$pok" -eq 1 ] && [ -n "$raced" ]; then
-    comment "Zforge: a concurrent push to zforge/$ID raced the evidence persist of stage $stage; the evidence was persisted on top of it (nothing was forced), so any spec or plan change in that range makes the matching approval stale."
+    raced_note "$stage"
   fi
   if [ "$pok" -eq 0 ]; then
     echo "::error::could not persist the evidence"
@@ -3507,16 +3513,17 @@ ${line ? '  # This job ran the trusted tests of this code itself.\n  [ "$stage" 
 ` : ''}  if [ "$stage" != verify ] && [ -n "\${PERSIST_FORGED:-}" ]; then
     comment "Zforge: the verification record of stage $stage was cleared: a commit pushed while CI checked the local run carries a Zforge-Verified-Code line (or that range could not be read)."
   fi
+  local failing="\${TESTS_FAILED:+$(tcli verify-note --change "$ID" --only-tests --config "$ZFORGE_CONFIG")}"
   if [ "$stage" = verify ] && [ "\${PERSIST_VCODE:-none}" = none ]; then
     if [ -n "\${PERSIST_FORGED:-}" ]; then why="a commit pushed while CI checked it carries a Zforge-Verified-Code line, which only zforge's own evidence commits may carry (or that range could not be read)"
     elif [ -n "\${LINKS_BAD:-}" ]; then why="the tree has a symlink that resolves into zforge-evidence/, or a symlink inside it ($LINKS_BAD); remove it (code must not reach the evidence folder)"
     elif [ -n "$TESTS_FAILED" ]; then why="the trusted tests failed (see zforge-evidence/$ID/test-output.txt)"
     else why="the code on zforge/$ID changed while CI checked it, or the work tree could not be compared with it"; fi
-    comment "Zforge stopped: the verification of the local verify run was not recorded: $why. Run the stage locally again: node .zforge/zforge.mjs run $ID"
+    comment "Zforge stopped: the verification of the local verify run was not recorded: $why. Run the stage locally again: node .zforge/zforge.mjs run $ID$failing"
     return 1
   fi
   if [ -n "$TESTS_FAILED" ]; then
-    comment "Zforge stopped: the trusted tests failed on the code of the local $stage run (see zforge-evidence/$ID/test-output.txt). Fix it and run the stage locally again: node .zforge/zforge.mjs run $ID"
+    comment "Zforge stopped: the trusted tests failed on the code of the local $stage run (see zforge-evidence/$ID/test-output.txt). Fix it and run the stage locally again: node .zforge/zforge.mjs run $ID$failing"
     return 1
   fi
 }
@@ -4418,7 +4425,7 @@ ${ai === null ? '' : `  # An ai-fix run changes the code: the verify after it ma
 `}  if [ "$STAGE" = "$LAST" ]${format ? ' && ! fmt_reverify' : ''}; then
     echo "::error::stage $STAGE repeated without progress"
     node -e '${reportSay(300)}${REPORT_ACTIONS}' "$LAST_RESULT" 2> /dev/null || echo "agent: no readable output"
-    comment "Zforge stopped: stage $STAGE did not advance after a run."
+    [ -n "\${SAID:-}" ] || comment "Zforge stopped: stage $STAGE did not advance after a run."
     FAILED=1
     break
   fi
@@ -5019,7 +5026,8 @@ fi
 # comment: a failure here changes nothing about the deploy.
 SPEND="$(tcli cost show --change "$ID" --config "$ZFORGE_CONFIG" 2> /dev/null || true)"
 [ -z "$SPEND" ] || SPEND=$'\\n\\n'"$SPEND"
-if [ "$DRC" -eq 0 ]; then comment "Zforge: deployed (see zforge-evidence/$ID/deploy.json).$SPEND"; else comment "Zforge: the deploy failed (exit $DRC); see zforge-evidence/$ID/deploy.json.$SPEND"; fi
+MSG="$(tcli deploy-note --change "$ID" --commit "$DEPLOY_TIP" --config "$ZFORGE_CONFIG")" || if [ "$DRC" -eq 0 ]; then MSG="Zforge: deployed (see zforge-evidence/$ID/deploy.json)."; else MSG="Zforge: the deploy failed (exit $DRC); see zforge-evidence/$ID/deploy.json."; fi
+comment "$MSG$SPEND"
 exit "$DRC"
 `;
 }
