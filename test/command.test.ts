@@ -645,6 +645,16 @@ describe('runKind: what a run of a pull request is', () => {
     for (const [body, o] of [['/zforge', { login: 'eve' }], ['/zforge', { bot: true }], ['/decide d1 a', {}]] as const) expect((await run(body, { ...o, open: false })).out, body).toEqual([]);
     expect((await run('/zforge merge off', { open: false })).kind).toBe('merge-off');
   });
+  it('the deploy job of a closed pull request: undeployed, and one comment says that nothing was deployed, whatever started it', async () => {
+    for (const [event, body] of [['pull_request', ''], ['issue_comment', '/zforge'], ['issue_comment', '/decide d1 a'], ['pull_request_review_comment', '/decide a']] as const) {
+      const r = await run(body, { event, open: false, deploy: true });
+      expect(r.kind, body).toBe('undeployed');
+      expect(r.out, body).toHaveLength(1);
+      expect(r.out[0]).toContain('nothing was deployed: this pull request was merged or closed before its deploy ran');
+      expect((await run(body, { event, open: false, deploy: true, posted: r.out })).out, body).toEqual([]);
+    }
+    expect((await run('', { event: 'pull_request', open: 'fail', deploy: true })).kind).toBe('other');
+  });
   it('an open one, or a state that cannot be read: as before; an answer with a newer one is newer', async () => {
     expect((await run('', { event: 'pull_request' })).kind).toBe('other');
     expect((await run('', { event: 'pull_request', open: 'fail' })).kind).toBe('other');
@@ -654,6 +664,6 @@ describe('runKind: what a run of a pull request is', () => {
     expect((await run('/decide d1 a', { more: [said(10, '/decide d2 b')], fail: true })).kind).toBe('other');
     // The deploy job: a person approved that deploy, so a newer answer does not end it; a closed pull request does.
     for (const event of ['issue_comment', 'pull_request_review_comment']) expect((await run('/decide d1 a', { event, more: [said(10, '/decide d2 b')], deploy: true })).kind, event).toBe('other');
-    expect((await run('/decide d1 a', { open: false, deploy: true })).kind).toBe('closed');
+
   });
 });

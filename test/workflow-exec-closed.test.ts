@@ -46,6 +46,15 @@ describe('a closed or merged pull request', { timeout: 120_000 }, () => {
       }
     }
   });
+  it('the deploy job of one merged before its deploy fails and says so (the CLI knows the job by GITHUB_JOB); its run job only ends', () => {
+    const closed = withState(scenario('cl-deploy', 'fake', AGENT, { ...PUSH, PR_STATE: 'closed', CLASSIFY: 'real', REAL_CLI: bundle, STAGES: 'deploy' }, { setup: WITH_SPEC(), wf: wfAi }));
+    expect(closed.run('deploy', { GITHUB_JOB: 'deploy' })).not.toBe(0);
+    expect(resolveOut(closed)).toContain('nothing was deployed');
+    expect(logOf(closed)).toContain('nothing was deployed: this pull request was merged or closed');
+    const run = withState(scenario('cl-deploy-run', 'fake', AGENT, { ...PUSH, PR_STATE: 'closed', CLASSIFY: 'real', REAL_CLI: bundle, STAGES: 'deploy' }, { setup: WITH_SPEC(), wf: wfAi }));
+    expect(run.run('run', { GITHUB_JOB: 'run' })).toBe(0);
+    expect(logOf(run)).not.toContain('nothing was deployed');
+  });
   it('merged while the run works: no further agent run, no failure, no comment', () => {
     const s = withState(scenario('cl-mid', 'fake', `${AGENT}; touch "$RUNNER_TEMP/merged"`, { ...PUSH, PR_GONE: '1', STAGES: 'draft-plan,build,await-review' }, { setup: WITH_SPEC(), wf: wfAi }));
     expect(s.run('run'), s.out()).toBe(0);

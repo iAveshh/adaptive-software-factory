@@ -4,7 +4,8 @@
  *   that started a comment run, read by id through the API (never through the workflow's expressions): resume, revise,
  *   fix, update, other (no /zforge command: a /decide answer; also every other event), unknown (one comment, then the run
  *   ends) or denied (no write access; the run ends); closed (the pull request is closed or merged) and newer (a newer
- *   comment's run reads this answer too) end the run.
+ *   comment's run reads this answer too) end the run. undeployed: the deploy job (GITHUB_JOB) of a closed one; it
+ *   fails, with one comment.
  * - `pending --repo R --pr n --change <id> --stage <stage> --facts <json> --log <file> --out <dir>`: prints none or
  *   `<revise-spec|revise-plan|fix|update> <comment id>` (a pending update first); a redraft gets <dir>/feedback.md, a fix <dir>/human-findings.json and
  *   <dir>/threads.json. A refused command gets its comment here and prints none. `--log`: this change's own commit

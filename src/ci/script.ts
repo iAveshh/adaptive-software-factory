@@ -483,7 +483,7 @@ BR="zforge/$ID"
 # comment's run reads too (newer) ends the run here. A read that fails goes on (the loop acts only on authorised commands).
 if [ -n "$PR" ]; then
   K="$(${CLI} command classify --repo "$GITHUB_REPOSITORY" --pr "$PR" --comment "\${COMMENT_ID:-0}" --event "$EVENT_NAME")" || K=failed
-  case "$K" in resume | revise | fix | update${line ? ' | merge | merge-off' : ''} | other | failed) ;; *) skip "no zforge run ($K)" ;; esac
+  case "$K" in resume | revise | fix | update${line ? ' | merge | merge-off' : ''} | other | failed) ;; undeployed) exit 1 ;; *) skip "no zforge run ($K)" ;; esac
   # A plain /zforge that would change nothing is still answered (gate --asked).
   if [ "$K" = resume ]; then echo "ZFORGE_ASKED=1" >> "$GITHUB_ENV"; fi
 ${line ? `  # A merge command acts only on a finished change: the loop ends such a run before any agent, update or push.

@@ -936,13 +936,15 @@ export async function classifyComment(gh: Pick<CommandClient, 'issueComments' | 
   return p.kind;
 }
 
+const UNDEPLOYED = '<!-- zforge:not-deployed -->';
 /**
  * What the run of pull request `pr` is (`zforge command classify`): classifyComment's answer for a comment run, `other`
  * for any other event. Before that: `closed` when the pull request is closed or merged (a `/zforge`, revise, fix or
  * update there gets its one answer; a merge command goes on), and `newer` for an answer comment that a newer comment's
  * run reads too. A state or a newer comment that cannot be read ends nothing. `comment` and `line` are read only when
  * needed; a comment that cannot be read throws (the workflow goes on). `deploy`: this is the deploy job; a person approved
- * that deploy, so a newer answer does not end it.
+ * that deploy, so a newer answer does not end it, and on a closed pull request it is `undeployed`: one comment, and the
+ * job fails (a green job would show the environment as deployed).
  */
 export async function runKind(
   gh: Pick<CommandClient, 'issueComments' | 'listReviewComments' | 'permission' | 'comment' | 'prOpen'> & { issueComment(id: number): Promise<{ id: number; login: string; body: string; bot: boolean }> },
@@ -953,6 +955,17 @@ export async function runKind(
     open = (await gh.prOpen?.(o.pr)) !== false;
   } catch {
     process.stderr.write(`::warning::whether pull request #${o.pr} is still open could not be read; the run goes on\n`);
+  }
+  if (!open && o.deploy) {
+    process.stderr.write(`::error::nothing was deployed: pull request #${o.pr} is closed or merged\n`);
+    try {
+      if (!(await gh.issueComments(o.pr)).some((x) => x.body.includes(UNDEPLOYED))) {
+        await gh.comment(o.pr, `${UNDEPLOYED}\nZforge: nothing was deployed: this pull request was merged or closed before its deploy ran. If it was closed, reopen it and comment \`/zforge\`. If it was merged, its code is on the default branch and zforge does not deploy it: deploy it as your project does, or open a follow-up ticket.`);
+      }
+    } catch {
+      process.stderr.write('::warning::the comment that nothing was deployed could not be posted\n');
+    }
+    return 'undeployed';
   }
   const older = async (id: number, thread: boolean): Promise<boolean> => !o.deploy && newerAnswerRun(gh, { pr: o.pr, id, thread }).catch(() => false);
   if (o.event !== 'issue_comment') {
