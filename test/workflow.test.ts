@@ -3248,12 +3248,12 @@ esac
 describe('no second deploy request for the same code (T9)', () => {
   const job = (w: Obj): Obj => w['jobs']['deploy-check'];
 
-  it('a job of its own, with no agent, no secret and only read rights; the run job keeps its rights', () => {
+  it('a job of its own, with no agent and no secret; it may only read, and comment on the pull request (W73); the run job keeps its rights', () => {
     const j = job(wf);
     expect(j['name']).toBe('deploy-check (${{ needs.gate.outputs.change }} ${{ needs.run.outputs.code }})');
     expect(j['needs']).toEqual(['gate', 'run']);
     expect(j['if']).toBe("needs.run.outputs.stage == 'deploy'");
-    expect(j['permissions']).toEqual({ contents: 'read', actions: 'read' });
+    expect(j['permissions']).toEqual({ contents: 'read', actions: 'read', 'pull-requests': 'write' });
     expect(j['timeout-minutes']).toBe(5);
     expect(j['outputs']).toEqual({ ask: '${{ steps.check.outputs.ask }}' });
     expect(j['environment']).toBeUndefined();
