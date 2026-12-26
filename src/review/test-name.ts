@@ -550,8 +550,8 @@ function tokensOf(code: string, bare: string, pair: Map<number, number>): Js['to
       if (loop === undefined || loop.list === null) return null;
       let source = looped.get(loop);
       if (source === undefined) {
-        // A `continue`, or an `if (...) return`, before the call may leave a row out: what cannot be told is skipped.
-        leftOut ??= places(bare, /(?<![\w$.])(?:continue(?![\w$])|if\s{0,50}\([^()\n]{0,200}\)\s{0,50}\{?\s{0,50}return(?![\w$]))/g);
+        // A `continue`, a bare `return` or an `if (...) return` before the call may leave a row out: it counts as skipped.
+        leftOut ??= places(bare, /(?<![\w$.])(?:continue(?![\w$])|return(?=[ \t]{0,50}[;}\n])|if\s{0,50}\((?:[^()\n]|\([^()\n]{0,100}\)){0,200}\)\s{0,50}\{?\s{0,50}return(?![\w$]))/g);
         source = { ...listed(loop.list, at, budget), skipped: between(leftOut, loop.from, at) };
         looped.set(loop, source);
       }

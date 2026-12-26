@@ -252,6 +252,13 @@ describe('the values of one title come from one row, under their own key or colu
     look(t, ['tagged kept'], 'runs');
     look(t, ['tagged left out'], 'skipped');
   });
+  it('a bare return, or one behind a condition with a call, may leave a case out', () => {
+    const t = src("[{ name: 'guarded by a call' }].forEach((c) => { if (isOff(c)) return; it(c.name, () => {}); });",
+      "[{ name: 'left after a log' }].forEach((c) => { if (c.off) { log(c); return; } it(c.name, () => {}); });",
+      "[{ name: 'helper returns a value' }].forEach((c) => { const n = () => { return 1; }; it(c.name, () => {}); });");
+    look(t, ['helper returns a value'], 'runs');
+    look(t, ['guarded by a call', 'left after a log'], 'skipped');
+  });
 });
 
 describe('smaller readings', () => {
