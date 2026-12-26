@@ -1532,9 +1532,9 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-26 (all six and the pins below): main's later changes and their texts in the layout; keep_unpushed, the
     // records, pr_text and the stamp functions moved to the prelude (the size limit).
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '73988d8708527a5b8d3a97a1a4a26d58a8ba4f8745c6e1e94613e27461d1b897'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'f61d141059a73e1949bc49aa6148841c27d47de6480c643a6e2834b4bbb92499'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'a19558b00e6ca076f74de5bea73da52a08406147a006d9e4a96731092ea9f0f1'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '800447fb668d8de28b2c9ddaef835eb7ad2b7d9f711d85c0fd24c9b96e067e28'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'f440c6a2df62dc9f96c759ab872fc9acd23d7b956ce7f55e83bdcb5188fa22ff'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'c65247dabb29dcd37b40931e522db46454e715bc9d6fbb6368607ee4c72f5ad9'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1679,9 +1679,9 @@ describe('AI review in the workflow', () => {
     // line before its text (render diff checked: only those).
     // Re-pinned 2026-12-26 (merge of main, the merge line repairs, in the approved layout): render diff checked against this branch before the merge: only main's added lines, the two new comments in our layout.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '36fe02a31208acbfcfc17278ae99561f3390e3205626dcaa22316e8e4b5e9146'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '9f6da36e7940aa167e62196894f0a63194ab18730769872e9a774dfb9d6aaa74'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '81b93e683e52398bbd0fef8333f605561147c324851841d331bddcb3ceacef71'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '5fe3b21c57fca31d98ddbe886936bc51055b86dd306a27d9892d5f3cf88e9c64'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '25512c292a4c5ccaa8b9c2012a261324fff5648b8a51c34b3d74f761f47ff8ce'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'eacbcc22ef16b36dcabf7f28dff2c535ed8c1dc8023cdf3a867ad4a5045dbd74'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
