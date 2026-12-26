@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { readRunResult } from './bench/budget.js';
 import { runTrial, splitTicket } from './bench/trial.js';
 import { CLAUDE, zforgeYaml, root, usePipelineBundle } from './helpers/workflow-exec-pipeline.js';
 
@@ -34,7 +35,7 @@ describe('runTrial (row T1)', { timeout: 600_000 }, () => {
     expect(r.stage).toBe('done');
     expect(r.jobs).toBeLessThanOrEqual(12);
     expect(r.resultFiles.length).toBeGreaterThan(0);
-    expect(JSON.parse(readFileSync(r.resultFiles[0]!, 'utf8')).type).toBe('result');
+    expect(readRunResult(readFileSync(r.resultFiles[0]!, 'utf8')).seen).toBe(true);
     expect(readFileSync(join(r.tipDir, 'src/feature.js'), 'utf8')).toContain('module.exports');
     expect(r.refusedGh).toEqual([]);
     // The seed folder and the yaml given are the ones used, not the built-in ones.
