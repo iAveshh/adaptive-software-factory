@@ -277,7 +277,7 @@ export function descriptionRepaired(root: string, rec: ReviewRecord): boolean {
 }
 
 /** The findings that block green, decisions aside, as in isGreen: a low that is open, a high or medium not fixed. */
-const blockingFindings = (rec: ReviewRecord): Finding[] =>
+export const blockingFindings = (rec: ReviewRecord): Finding[] =>
   [...rec.findings, ...rec.bodyOnly].filter((f) => f.severity !== 'decision' && (f.severity === 'low' ? f.status === 'open' : f.status !== 'fixed'));
 
 /**

@@ -277,9 +277,11 @@ if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json labels')) out({ label
 if (a[0] === 'issue' && a[1] === 'view' && k.includes('--json labels')) out({ labels: S.issueLabels.map((name) => ({ name })) });
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json reviews')) out({ reviews: S.reviews });
 if (a[0] === 'api' && /\\/pulls\\/\\d+\\/reviews$/.test(a[1])) out([S.reviews.map((r) => ({ id: r.id, body: r.body, user: r.author ?? null, state: r.state, submitted_at: r.submittedAt, commit_id: r.commit_id }))]);
-// The --jq filter's contains("...") strings: a comment counts when it contains all of them.
-if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json comments')) { const need = [...k.matchAll(/contains\\("([^"]*)"\\)/g)].map((m) => m[1]); out(String(S.comments.filter((c) => need.length > 0 && need.every((x) => c.includes(x))).length) + '\\n'); }
-if (a[0] === 'issue' && a[1] === 'view' && k.includes('--json comments')) { const need = [...k.matchAll(/contains\\("([^"]*)"\\)/g)].map((m) => m[1]); out(String((S.issueComments || []).filter((c) => need.length > 0 && need.every((x) => c.includes(x))).length) + '\\n'); }
+// The --jq filter's contains("...") strings: a comment counts when it contains all of them, and one of each
+// "(contains(a) or contains(b))" group.
+const counts = (k) => { const found = (t) => [...t.matchAll(/contains\\("([^"]*)"\\)/g)].map((m) => m[1]); const any = [...k.matchAll(/\\((contains\\("[^"]*"\\)(?: or contains\\("[^"]*"\\))+)\\)/g)]; const need = found(any.reduce((t, m) => t.replace(m[0], ''), k)); return (c) => need.length > 0 && need.every((x) => c.includes(x)) && any.every((m) => found(m[1]).some((x) => c.includes(x))); };
+if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json comments')) { out(String(S.comments.filter(counts(k)).length) + '\\n'); }
+if (a[0] === 'issue' && a[1] === 'view' && k.includes('--json comments')) { out(String((S.issueComments || []).filter(counts(k)).length) + '\\n'); }
 if (a[0] === 'issue' && a[1] === 'comment') { (S.issueComments = S.issueComments || []).push(flag('--body')); save(); process.exit(0); }
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('headRefName,isCrossRepository')) out(BRANCH + ' false\\n');
 if ((a[0] === 'pr' || a[0] === 'issue') && a[1] === 'view') out('Title: ' + (S.ticketTitle ?? 'add a feature') + '\\n\\n' + (S.ticketBody ?? 'please'));

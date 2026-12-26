@@ -50,7 +50,7 @@ describe('a closed or merged pull request', { timeout: 120_000 }, () => {
     const closed = withState(scenario('cl-deploy', 'fake', AGENT, { ...PUSH, PR_STATE: 'closed', CLASSIFY: 'real', REAL_CLI: bundle, STAGES: 'deploy' }, { setup: WITH_SPEC(), wf: wfAi }));
     expect(closed.run('deploy', { GITHUB_JOB: 'deploy' })).not.toBe(0);
     expect(resolveOut(closed)).toContain('nothing was deployed');
-    expect(logOf(closed)).toContain('nothing was deployed: this pull request was merged or closed');
+    expect(logOf(closed)).toContain('**Nothing was deployed: this pull request was merged or closed before its deploy ran.**');
     expect(logOf(closed)).not.toContain('run failed');
     const run = withState(scenario('cl-deploy-run', 'fake', AGENT, { ...PUSH, PR_STATE: 'closed', CLASSIFY: 'real', REAL_CLI: bundle, STAGES: 'deploy' }, { setup: WITH_SPEC(), wf: wfAi }));
     expect(run.run('run', { GITHUB_JOB: 'run' })).toBe(0);
