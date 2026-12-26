@@ -25,7 +25,7 @@ describe('zforge command people says which files of the plan changed (W70)', () 
     vi.unstubAllEnvs();
   });
 
-  const fake = (o: { files?: string[]; comments?: string[]; fail?: RegExp } = {}): { run: CommandRunner; posted: string[]; paths: string[] } => {
+  const fake = (o: { files?: string[]; comments?: string[]; by?: string; fail?: RegExp } = {}): { run: CommandRunner; posted: string[]; paths: string[] } => {
     const posted: string[] = [];
     const paths: string[] = [];
     const ok = (x: unknown) => ({ stdout: JSON.stringify(x), exitCode: 0 });
@@ -37,7 +37,7 @@ describe('zforge command people says which files of the plan changed (W70)', () 
       if (path === 'repos/o/r/commits?sha=zforge%2Fissue-1&path=zforge-evidence%2Fissue-1%2Fplan.md&per_page=1') return ok([{ sha: PLAN_AT }]);
       if (path === `repos/o/r/compare/${PLAN_AT}...main`) return ok({ files: (o.files ?? ['src/a.ts', 'src/unnamed.ts']).map((filename) => ({ filename })) });
       if (path === `repos/o/r/contents/zforge-evidence/issue-1/plan.md?ref=${PLAN_AT}`) return ok({ content: Buffer.from('Edit `src/a.ts` and src/old.ts.').toString('base64') });
-      if (path === 'repos/o/r/issues/4/comments') return ok([(o.comments ?? []).map((body) => ({ body, user: { login: 'github-actions[bot]' }, created_at: '2026-12-26T00:00:00Z' }))]);
+      if (path === 'repos/o/r/issues/4/comments') return ok([(o.comments ?? []).map((body) => ({ body, user: { login: o.by ?? 'github-actions[bot]' }, created_at: '2026-12-26T00:00:00Z' }))]);
       return ok([[]]);
     };
     return { run, posted, paths };
@@ -74,6 +74,10 @@ describe('zforge command people says which files of the plan changed (W70)', () 
     const again = fake({ comments: [g.posted[0]!] });
     expect(await people(again, 'verify')).toContain('src/a.ts');
     expect(again.posted).toEqual([]);
+    // Only zforge's own comment counts: anyone can write the marker.
+    const forged = fake({ comments: [g.posted[0]!], by: 'someone' });
+    await people(forged, 'build');
+    expect(forged.posted).toHaveLength(1);
   });
 
   it('names at most 20 files', async () => {
