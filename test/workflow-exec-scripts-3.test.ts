@@ -42,7 +42,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
       const s = scenario(`wgf-i2-${line.slice(8, 15)}`, 'fake', `echo x > code.txt; git add -A; git commit -qm x -m '${line}'; git push -q origin HEAD; cat "$FIXTURE"`, { STUB_PR: '42', STAGES: 'build', ZFORGE_TICKET_SIG: '' }, { setup: WITH_SPEC() });
       const before = remoteRef(s);
       expect(s.run('run'), line).not.toBe(0);
-      expect(logOf(s), line).toContain('carries a Zforge-Command-Handled, Zforge-Ticket-Sig, Zforge-Usage-Limit or Zforge-Fix-Unanswered line');
+      expect(logOf(s), line).toContain('carries a Zforge-Command-Handled, Zforge-Ticket-Sig, Zforge-Usage-Limit, Zforge-Fix-Unanswered or Zforge-Fix-Answer line');
       expect(remoteRef(s), line).toBe(before);
     }
     const r = scenario('wgf-refused', 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'await-spec-approval', CMD_PENDING: 'refused 79', ZFORGE_TICKET_SIG: '' }, { setup: WITH_SPEC() });

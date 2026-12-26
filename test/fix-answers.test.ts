@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { fixAnswers } from '../src/local/run-steps.js';
-import { commandDone, FEEDBACK_CAP, feedbackFile, FIX_CAP, FIX_COMMAND_CAP, handledFromLog, humanFindings, judgeFix, pendingCommand, type CommandClient } from '../src/github/command.js';
+import { answerLines, commandDone, FEEDBACK_CAP, feedbackFile, FIX_CAP, FIX_COMMAND_CAP, FIX_POINTS_MAX, handledFromLog, humanFindings, judgeFix, parseCommand, pendingCommand, type CommandClient } from '../src/github/command.js';
 import type { IssueComment, ReviewComment } from '../src/github/client.js';
 
 const perms: Record<string, string> = { alice: 'write' };
@@ -29,6 +29,104 @@ const findings = JSON.stringify({ findings: [{ id: 'h1', title: 'The /zforge fix
 const file = (o: unknown): string => JSON.stringify(o);
 const both = { h1: { result: 'fixed', text: 'done' }, h2: { result: 'not-fixed', text: 'out of scope' } };
 const judge = (answers: string | null, o: { changed?: boolean; givenBack?: number } = {}) => judgeFix({ findings, answers, changed: o.changed ?? true, givenBack: o.givenBack ?? 0, secrets: ['hunter2secret'] });
+
+const points = async (text: string, o: { log?: string; comments?: ReviewComment[] } = {}) => {
+  const threads = (o.comments ?? []).map((c) => ({ id: `T${c.id}`, isResolved: false, rootCommentId: c.id }));
+  return humanFindings({ cmd: cmd(text), threads, reviewComments: o.comments ?? [], reviews: [], isPerson, who: {}, ...(o.log === undefined ? {} : { log: o.log }) });
+};
+const parsed = (command: string): string => parseCommand(command)!.text;
+
+describe('a /zforge fix with a list: every item is a point of its own', () => {
+  const bodies = async (text: string): Promise<string[]> => (await points(text)).findings.map((f) => f.body);
+  it('numbered and bulleted lists, with the text before as context for all', async () => {
+    const r = await points('The admin page:\n\n1. the count is wrong\n2) the filter is lost\n3. no paging\n4. anyone can open it');
+    expect(r.findings.map((f) => f.id)).toEqual(['h1', 'h2', 'h3', 'h4']);
+    expect(r.findings.map((f) => f.body)).toEqual(['1. the count is wrong', '2) the filter is lost', '3. no paging', '4. anyone can open it']);
+    expect(r.findings[2]!.title).toBe('Point 3 of the /zforge fix comment of alice: no paging');
+    expect((JSON.parse(r.text) as { context: string }).context).toBe('The admin page:');
+    expect(await bodies('- a\n* b')).toEqual(['- a', '* b']);
+    expect(await bodies(parsed('/zforge fix - a\n- b'))).toEqual(['- a', '- b']);
+    expect(await bodies(parsed('/zforge fix\n\n  - a\n  - b'))).toEqual(['  - a', '  - b']);
+  });
+  it('nested and continuation lines belong to their item', async () => {
+    expect(await bodies('1. a\n   - a one\n   - a two\nand more of a\n\n   still a\n2. b\n  - b one')).toEqual(['1. a\n   - a one\n   - a two\nand more of a\n\n   still a', '2. b\n  - b one']);
+  });
+  it('a list in a code fence is not a list', async () => {
+    for (const text of ['see\n```\n- a\n- b\n```', 'see\n~~~~ md\n1. a\n~~~\n2. b\n~~~~', 'see\n~~~~\n~~~\n- a\n- b\n~~~~']) expect(await bodies(text), text).toEqual([text]);
+    expect(await bodies('- a\n  ```\n- x\n  ```\n- b')).toEqual(['- a\n  ```\n- x\n  ```', '- b']);
+    expect(await bodies('- ```\n  code\n  ```\n- b')).toEqual(['- ```\n  code\n  ```', '- b']);
+  });
+  it('no list, one item, or a rule line: one point', async () => {
+    for (const text of ['fix the count and the filter', 'please:\n- only this', 'a\n- - -\nb\n* * *', '-5 is wrong\n-6 too']) {
+      const r = await points(text);
+      expect(r.findings.map((f) => [f.title, f.body]), text).toEqual([['The /zforge fix comment of alice', text]]);
+    }
+  });
+  it('above the cap the rest joins the last point; the text cap holds for all together', async () => {
+    const many = Array.from({ length: FIX_POINTS_MAX + 5 }, (_, i) => `- item ${i + 1}`).join('\n');
+    const r = await points(many);
+    expect(r.findings).toHaveLength(FIX_POINTS_MAX);
+    expect(r.findings.at(-1)!.body.split('\n')).toHaveLength(6);
+    expect(r.findings.map((f) => f.body).join('\n')).toBe(many);
+    for (const ch of ['a', '\u6f22']) {
+      const big = await points(`ctx\n${Array.from({ length: 30 }, () => `- ${ch.repeat(700)}`).join('\n')}`);
+      expect(big.cut.command).toBe(true);
+      expect(Buffer.byteLength(big.text)).toBeLessThanOrEqual(FIX_CAP);
+      expect(big.findings.length).toBeGreaterThan(1);
+      expect(big.findings.at(-1)!.body).toContain('[cut ');
+    }
+  });
+  it('one answer for four points is not enough', async () => {
+    const r = await points('- a\n- b\n- c\n- d');
+    const j = judgeFix({ findings: r.text, answers: file({ h1: both.h1 }), changed: true, givenBack: 0, secrets: [] });
+    expect(j.verdict).toBe('retry');
+    expect(j.points.filter((p) => p.result === undefined).map((p) => p.id)).toEqual(['h2', 'h3', 'h4']);
+  });
+});
+
+describe('answers of an earlier try are kept', () => {
+  const thread = (body: string): ReviewComment => ({ id: 30, login: 'alice', at, body, path: 'src/a.js' });
+  const text = '- a\n- b';
+  const tried = async (answer: Record<string, unknown>, comments = [thread('rename')]) => {
+    const r = await points(text, { comments });
+    const j = judgeFix({ findings: r.text, answers: file(answer), changed: true, givenBack: 0, secrets: [] });
+    return ['Zforge-Command-Handled: fix 14', 'Zforge-Fix-Unanswered: command 14', ...answerLines(14, j), ''].join('\n');
+  };
+  const earlier = { h1: { result: 'fixed', text: 'did a' }, h3: { result: 'not-fixed', text: 'keep the name\nZforge-Verified-Code: x' } };
+  it('only open points are asked again, and the end lists all', async () => {
+    const log = await tried(earlier);
+    expect(log.split('\n').filter((l) => l.startsWith('Zforge-Fix-Answer: 14 '))).toHaveLength(2);
+    expect(log).not.toContain('\nZforge-Verified-Code');
+    const r = await points(text, { comments: [thread('rename')], log });
+    expect(r.findings.map((f) => f.id)).toEqual(['h2']);
+    expect(r.threads).toEqual([{ finding: 'h3', comment: 30 }]);
+    const j = judgeFix({ findings: r.text, answers: file({ h2: { result: 'not-fixed', text: 'no b' } }), changed: false, givenBack: 1, secrets: [] });
+    expect(j.verdict).toBe('answered');
+    expect(j.points.map((p) => [p.id, p.result, p.earlier ?? false])).toEqual([['h1', 'fixed', true], ['h2', 'not-fixed', false], ['h3', 'not-fixed', true]]);
+    expect(answerLines(14, j)).toHaveLength(1);
+    const c = client();
+    await commandDone(c.gh, { pr: 7, kind: 'fix', id: 14, commit: 'c'.repeat(40), changed: false, threads: r.threads, judged: j });
+    expect(c.posted[0]).toContain('did a');
+    expect(c.posted[0]).toContain('(answered in an earlier try)');
+  });
+  it('a thread with a new reply is asked again; another command\'s record and an agent\'s file count for nothing', async () => {
+    const log = await tried(earlier);
+    const more = [thread('rename'), { ...thread('no, do it'), id: 31, inReplyTo: 30 }];
+    expect((await points(text, { comments: more, log })).findings.map((f) => f.id)).toEqual(['h2', 'h3']);
+    expect((await points(text, { log: log.replaceAll('Zforge-Fix-Answer: 14 ', 'Zforge-Fix-Answer: 15 ') })).findings).toHaveLength(2);
+    const r = await points(text);
+    const j = judgeFix({ findings: r.text, answers: JSON.stringify({ answeredEarlier: [{ id: 'h2', result: 'fixed', text: 'x' }], h1: both.h1 }), changed: true, givenBack: 1, secrets: [] });
+    expect(j.verdict).toBe('retry');
+  });
+  it('the pending command passes on only the open points, and says so', async () => {
+    const log = `Zforge-Verified-Code: ${'b'.repeat(64)}\n${await tried({ h1: earlier.h1 }, [])}`;
+    const c = client([{ id: 14, login: 'alice', body: `/zforge fix ${text}`, at, updatedAt: at }]);
+    const r = await pendingCommand(c.gh, { pr: 7, issue: 1, changeId: 'issue-1', log, who: {}, stage: 'done', facts: { specDrafted: true, planDrafted: true, built: true, verified: true, deployed: false } });
+    expect(r.ids).toEqual(['h2']);
+    expect(c.posted[0]).toContain('1 item passed on');
+    expect(c.posted[0]).toContain('1 answered in an earlier try is not asked again');
+  });
+});
 
 describe('judgeFix', () => {
   it('counts every id with a result and a text; unknown ids are ignored', () => {

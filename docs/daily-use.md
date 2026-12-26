@@ -59,7 +59,7 @@ Details that matter:
 - `/zforge fix` needs verified code. The text after it is optional if you left review comments.
 - Do not edit a `/zforge revise`, `/zforge fix` or `/decide` comment. Write a new one.
 - Each `revise`, `fix` or `update` runs once. If its run fails, comment it again.
-- A `fix` is handled only when every point has an answer. If some have none, the run stops and nothing is verified or deployed. Comment `/zforge` to try again, or write a new `/zforge fix`. After the third try the command is used up: `/zforge` then goes on without those points.
+- A `fix` is handled only when every point has an answer. In a numbered or bulleted list after the command, every item is a point (at most 20). A later try asks only for the points still open. If some have none, the run stops and nothing is verified or deployed. Comment `/zforge` to try again, or write a new `/zforge fix`. After the third try the command is used up: `/zforge` then goes on without those points.
 - A `fix` stopped at the time or step limit with half the work on the branch is not used up: comment `/zforge` and it runs again with all your points (the same cap of two retries). With `zforge run`, run the same command again.
 - Your command text is passed on up to 16,000 characters (fewer for some scripts). zforge says so when it cut something.
 - For a change built on a member's computer (label `zforge:local`), that member runs `zforge run <id>` after your comment.
@@ -81,7 +81,7 @@ If merging cannot be finished, zforge says so on the pull request: comment `/zfo
 
 A turn that stops at the Claude usage limit is different: the change keeps its place and the line waits. After the limit resets, comment `/zforge` on it. Any later step of the line also gives turns again.
 
-The command counts only from a person with write access, on an unedited comment. It does not cover code that a person pushes later, and a later `/zforge fix` or `/zforge revise` takes the change out. If the builder changed more than the conflicting files and the change's own records, zforge does not merge: it lists those files and asks you to look and comment `/zforge merge` again.
+The command counts only from a person with write access, on an unedited comment. If the change is not finished, the answer names the next step. A push starts no run by itself: after your own push comment `/zforge`, and `/zforge merge` again when the change is ready. It does not cover code that a person pushes later, and a later `/zforge fix` or `/zforge revise` takes the change out. If the builder changed more than the conflicting files and the change's own records, zforge does not merge: it lists those files and asks you to look. A new `/zforge merge` accepts exactly that code, and lands at once if the default branch has not moved. Conflict markers that are left in, or protected files that differ, are changed and verified (`/zforge`) first.
 
 A change built on a member's computer that is behind at its turn is not merged: comment `/zforge update`, run `zforge run <id>`, then comment `/zforge merge` again.
 
@@ -90,7 +90,7 @@ What it does not do:
 - **It is slow.** One turn is a verify and a review, about 10 to 25 minutes (an estimate).
 - **It starts no workflow on your default branch.** A deploy or release that runs "on push to main" does not start by itself. `zforge check` warns about such workflows.
 - **It does not start your own CI.** With `ci.enabled` or required checks the turn stops until a person starts them, for example with an empty commit.
-- **Branch rules still apply.** "Dismiss stale approvals" makes you approve again after the update.
+- **Branch rules still apply.** "Dismiss stale approvals" makes you approve again after the update. When only zforge's own deploy record was pushed, zforge still counts the dismissed approval, but a rule that requires an approval makes GitHub refuse the merge: approve again, then comment `/zforge merge`.
 - **High risk.** The turn does not wait for the reviewer. If other changes land before the approval, it goes round again.
 - **Changed workflow files on the default branch.** zforge's token cannot push them. Press "Update branch", then comment `/zforge merge` again.
 - **The last second.** A merge by a person in the same second as zforge's is noticed only afterwards, and zforge says so on the pull request.

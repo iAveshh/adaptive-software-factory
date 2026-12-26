@@ -27,7 +27,7 @@ import { cleanLine, createProgressWriter, pruneProgress } from './progress.js';
 import { pendingSpend } from './spend.js';
 import { projectCommandsText, stagePrompt, type CommandNoteKind } from './prompt.js';
 import { dropCheckpoint } from '../checkpoints/checkpoints.js';
-import { ANSWERS_MAX, commandDone, judgeFix, pendingCommand, UNANSWERED_RETRIES, type FixJudged, type PendingResult } from '../github/command.js';
+import { ANSWERS_MAX, answerLines, commandDone, judgeFix, pendingCommand, UNANSWERED_RETRIES, type FixJudged, type PendingResult } from '../github/command.js';
 import { changedConfig, changedHooks, disposeSnapshot, replaceRefs, snapshotGitConfig, snapshotHooks, type GitSnapshot } from './hardened-git.js';
 import { buildPrText, PR_SOURCES, READ_MAX } from '../cli/pr-body.js';
 import { integrityCounts, testIntegrity } from '../evidence/test-integrity.js';
@@ -1365,7 +1365,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       const n = j.points.filter((p) => p.result === undefined).map((p) => p.id).join(', ');
       if (j.verdict === 'final') return `The /zforge fix left points without an answer (${n}); the command is used up, so they stay open. Run again to go on without them, or comment /zforge fix again.`;
       try {
-        const back = (await hw(['commit-tree', `${tip}^{tree}`, '-p', tip, '-m', `zforge: unanswered fix for ${id}`, '-m', `Zforge-Fix-Unanswered: command ${command!.id}`])).trim();
+        const back = (await hw(['commit-tree', `${tip}^{tree}`, '-p', tip, '-m', `zforge: unanswered fix for ${id}`, '-m', `Zforge-Fix-Unanswered: command ${command!.id}`, ...answerLines(command!.id, j).flatMap((l) => ['-m', l])])).trim();
         await hw(['push', '--quiet', '--no-verify', 'origin', `${back}:refs/heads/${branch}`]);
       } catch (e) {
         err(`warning: the /zforge command could not be given back: ${firstLine(e)}`);

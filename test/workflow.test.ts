@@ -1517,6 +1517,7 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (failure comment, third round): three lines of the failure comment in each copy; render diff checked.
     // Re-pinned 2026-12-25 (a person's /zforge fix needs an answer for every point, W37): answers_take, give_back (limit_free uses it),
     // fix_input, fix_done, the longer fix note, the run's stop, and the refused Zforge-Fix-Unanswered line (render diff checked).
+  // The same day: the recorded answers (Zforge-Fix-Answer) in fix_done and in the refused trailers (render diff checked).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' }, mergeLine: { enabled: false } };
     // Re-pinned 2026-12-24 (main PRs 67, 70 and 71 merged into the merge line branch): with the prelude's sha256 masked, these renders
     // are byte for byte main's (checked for these six configs and one with the second look, ci and the network limits).
@@ -1524,15 +1525,16 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (merge line, fifth review: remote_check compares the protected files with git diff): with the prelude's
     // sha256 masked, the six renders without the line are byte for byte d4cef26's.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'fdae5aaaade4c44fd456d635b733423e5cda0798f825dd69a820945084b5eab6'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'cdc1a10cc9575b286bb1360a57a0b6dc5798cc7433da275ebb4c2d9e2e872285'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '7945e5c8efca1dd838b7f80e04b55543aff12a3b4296f910c90ce8bc0dad9a2c'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'b7804b60aea164fc47b5e2fa44bbea1c53175ad74fa0f085108b5ff1a432969b'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '1240339084a08238103285953e4e30e24e79af942ca1c51c9be99484268fc54c'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '41b2e2ed1b45cb61d08af7decdd8247f4a8b05a04d7717dc0d094bb198541b58'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
 
   // Re-pinned 2026-12-25 (a person's /zforge fix needs an answer for every point, W37): answers_take, give_back (limit_free uses it),
   // fix_input, fix_done, the longer fix note, the run's stop, and the refused Zforge-Fix-Unanswered line (render diff checked).
+  // The same day: the recorded answers (Zforge-Fix-Answer) in fix_done and in the refused trailers (render diff checked).
   it('off: equals the workflow rendered before the AI reviewer, byte for byte', () => {
     // Re-pinned 2026-12-25 (W39: branch_update reads the default branch again for /zforge update; only that block differs, render diff checked).
     // Re-pinned 2026-12-21: the Claude Code pin moved to 2.1.354 (the claude-code values only).
@@ -1662,9 +1664,9 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (merge line, fifth review: remote_check compares the protected files with git diff): with the prelude's
     // sha256 masked, the six renders without the line are byte for byte d4cef26's.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'a1bce16aeafc3186f5f0e23256ab193225fdcfe2235f9c697ac7d3f45aba4b2a'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'b988c81c3bed14f3a7cc02709f4b4c1e0033fa61f0300ad04122aa585b90c8c2'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '1ba71f25efefb5b62e44871a33b6be4e3d0f83af75e917b5181d2b77b1e13639'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '971222d6656da36f9271bee65f84feeb72e0824b128f66e4fee24975e2860149'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '66aebfcb50429ee610a227ee36ae2ead5eedcf58850aada3a3b8e0a3b6e0b639'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'be53b8633e9113c948d6132b92a1ab18a8f6b2fe0cbd43826be3e6779c49cac7'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2178,11 +2180,12 @@ describe('off render pin (Batch B, network limits)', () => {
   // Re-pinned 2026-12-24 (failure comment, third round): three lines of the failure comment in each copy; render diff checked.
   // Re-pinned 2026-12-25 (a person's /zforge fix needs an answer for every point, W37): answers_take, give_back (limit_free uses it),
   // fix_input, fix_done, the longer fix note, the run's stop, and the refused Zforge-Fix-Unanswered line (render diff checked).
+  // The same day: the recorded answers (Zforge-Fix-Answer) in fix_done and in the refused trailers (render diff checked).
   const PINNED: Record<string, string> = {
-    'anthropic-key': '090314252ada12f09971a3ab941fe14d4c85c49af079579704f0aff9c4b7712a',
-    'claude-licence': 'bb71d4b06aa269740a2dab33deb5767ba3191f02f8358043452df08b6dde4a06',
-    'openrouter-key': '44572992c517297ce5617190093c938b9c67d55f1b2be43f376e81e1ae309127',
-    'copilot-licence': '059391f24a78767d2b5784329aec47fed67b1a7daefc279f5ca1ba1600353368',
+    'anthropic-key': '9e29941b63283dee454c66ad7b2968b6beb4f4c45c33bf1c63c1b2a4ac6273a7',
+    'claude-licence': 'db47a5e32a786fa8f29861a5b598a41eb00bfd0735175e6a857d4162c31a3641',
+    'openrouter-key': 'cb52a836183fdefab1119b628683d5792816a1deed9e79338b2a7e212f94270a',
+    'copilot-licence': '17d6239de99dce976cb36594b0c826f861f1874e59fce51573af461ff43f0683',
   };
   // Re-pinned 2026-12-24 (the builder's runs get 120 steps), here and above: only `--max-turns 60` became 120 on the builder's
   // command line in the claude-code renders (render diff against the commit before checked). copilot-licence did not move.
@@ -3206,7 +3209,7 @@ esac
     const text = renderWorkflow(zforgeConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } }), adapter);
     // Re-pinned 2026-12-25 (a person's /zforge fix needs an answer for every point, W37): answers_take, give_back (limit_free uses it),
     // fix_input, fix_done, the longer fix note, the run's stop, and the refused Zforge-Fix-Unanswered line (render diff checked).
-    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('158269f2b8b9eb7a2a6fe71726bb5cb6235bb3ca4ed0f34c8f2f4237afb6b116');
+    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('c7c5dd02e4ea4455e9df803263fecadb370634d94ab00b49783fd1b5ed920754');
   });
 
   it('on: every script parses, and the widest render stays under 460,000 bytes', () => {

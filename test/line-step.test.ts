@@ -7,6 +7,7 @@ import { lineStepCmd, lineWantedCmd } from '../src/cli/line.js';
 import { bareGit, type RunGit } from '../src/git/branch-update.js';
 import { GhCliClient, type BranchPull, type BranchPush, type IssueComment, type MergeMethod, type Review } from '../src/github/client.js';
 import { loadConfig } from '../src/config/load.js';
+import { notFinishedComment, scopeComment } from '../src/line/comments.js';
 import { objection } from '../src/line/reviews.js';
 import { PROTECTED_PATHS } from '../src/install/install.js';
 import type { LineState } from '../src/line/state.js';
@@ -422,11 +423,43 @@ describe('lineStep', () => {
     expect(store.state.entries['issue-1']!.state).toBe('held');
     expect(hub.told(1)).toHaveLength(1);
     expect(hub.told(1)[0]).toContain('```text\nother.txt\n```');
-    expect(hub.told(1)[0]).toContain('comment `/zforge merge` again');
+    expect(hub.told(1)[0]).toContain('`/zforge merge` accepts exactly this code');
     // A new request covers it.
     ask(1);
     await step(ended('issue-1'));
     expect(hub.merges).toHaveLength(1);
+  });
+
+  it('after that refusal a new /zforge merge lands exactly this code with no further turn, while main has not moved', async () => {
+    change('issue-1', 1, { 'a.txt': 'a\n' });
+    ask(1);
+    onChange('issue-1', { 'other.txt': 'fixed in the turn\n' });
+    await step(ended('issue-1'));
+    expect(hub.told(1)[0]).toContain('```text\nother.txt\n```');
+    expect(hub.told(1)[0]).toContain('`/zforge merge` accepts exactly this code, and lands at once if main has not moved');
+    // The merge command's own run verifies nothing.
+    const tip = tipOf('zforge/issue-1');
+    await step(ended('issue-1', { command: ask(1), verified: false }));
+    expect(hub.merges).toEqual([{ pr: 1, sha: tip, method: 'merge' }]);
+    expect(dispatched).toEqual([]);
+  });
+
+  it('conflict markers that are left in: the comment does not offer to land that code', () => {
+    const text = scopeComment({ id: 1, tip: 'a'.repeat(40), changeId: 'issue-1', files: ['page.txt'], marked: ['page.txt'], defaultBranch: 'main' });
+    expect(text).not.toContain('accepts exactly this code');
+    expect(text).toContain('Remove the markers and push, comment `/zforge` so zforge verifies it, then comment `/zforge merge` again');
+  });
+
+  it('a protected file that differs from main: the comment does not offer to land it', async () => {
+    change('issue-1', 1, { 'a.txt': 'a\n' });
+    ask(1);
+    onChange('issue-1', { 'zforge.yaml': 'slipped in\n' });
+    await step(ended('issue-1'));
+    expect(hub.told(1)[0]).toContain('zforge.yaml');
+    expect(hub.told(1)[0]).not.toContain('accepts exactly this code');
+    expect(hub.told(1)[0]).toContain('must be as on main');
+    await step(ended('issue-1', { command: ask(1), verified: false }));
+    expect(hub.merges).toEqual([]);
   });
 
   it('GitHub refuses the merge: held, with its reason made inert', async () => {
@@ -504,6 +537,55 @@ describe('lineStep', () => {
     expect(hub.told(1)[1]).toContain(`<!-- zforge:line-early ${early} -->`);
     await step(ended('issue-1', { command: ask(1) }));
     expect(hub.merges).toHaveLength(1);
+  });
+
+  it('a turn given up says that a push needs a new /zforge merge, and a push does need one', async () => {
+    turn();
+    await step(ended('issue-1', { token: TOKEN1, outcome: 'failure', stage: 'verify' }));
+    expect(hub.told(1)[0]).toContain('gave up its turn');
+    expect(hub.told(1)[0]).toContain('goes back to its place by itself');
+    expect(hub.told(1)[0]).toContain('After a push by a person, or a `/zforge fix` or `/zforge revise`, it does not: comment `/zforge merge` again');
+    onChange('issue-1', { 'a.txt': 'fixed\n' }, 'alice');
+    await step(ended('issue-1'));
+    expect(hub.merges).toEqual([]);
+    expect(store.state.entries).toEqual({});
+  });
+
+  it('after a person pushed: the early merge comment names the next step, and they hear when it is finished', async () => {
+    const id = turn();
+    store.state.turn = null;
+    onChange('issue-1', { 'a.txt': 'fixed\n' }, 'alice');
+    const again = ask(1);
+    await step(ended('issue-1', { command: again, stage: 'verify' }));
+    expect(store.state.entries).toEqual({});
+    expect(hub.told(1)).toHaveLength(1);
+    expect(hub.told(1)[0]).toContain('not finished yet (stage verify)');
+    expect(hub.told(1)[0]).toContain('comment `/zforge`');
+    // The run that `/zforge` started ends finished.
+    await step(ended('issue-1'));
+    expect(hub.told(1)).toHaveLength(2);
+    expect(hub.told(1)[1]).toContain(`<!-- zforge:line-early ${again} -->`);
+    expect(hub.merges).toEqual([]);
+    expect(id).toBeLessThan(again);
+  });
+
+  it.each([
+    ['verify', 'comment `/zforge`'],
+    ['build', 'comment `/zforge`'],
+    ['ai-review', 'comment `/zforge`'],
+    ['deploy', 'comment `/zforge`'],
+    ['await-spec-approval', 'label zforge:spec-approved'],
+    ['await-plan-approval', 'label zforge:plan-approved'],
+    ['await-decision', '`/decide`'],
+    ['await-review', 'a named reviewer approves this pull request, then comment `/zforge`'],
+    ['await-deploy-approval', 'label zforge:deploy-approved'],
+    ['await-conflict-help', 'solve the conflicts and push, then comment `/zforge`'],
+    ['await-ai-review-help', "zforge's last comment"],
+  ])('"not finished" at %s names the next step', (stage, next) => {
+    const text = notFinishedComment({ id: 1, stage });
+    expect(text).toContain(`(stage ${stage})`);
+    expect(text).toContain(next);
+    expect(text).toContain('comment `/zforge merge` again');
   });
 
   it('the place is told once per command', async () => {

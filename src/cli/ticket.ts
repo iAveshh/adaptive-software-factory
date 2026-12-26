@@ -31,7 +31,7 @@ import { blockedStop, featureContext, postOnce, relationLines } from '../github/
 import { changedComment, changeSummary, deliveredStop, LOGIN_RE, recordStartedBy, parseSnapshot, PEOPLE_MAX, readTicket, requesters, snapshotRecord, starterCheck, ticketFile, TICKET_HEADER, type TicketParts } from '../github/ticket.js';
 import { approverCheck } from '../github/client.js';
 import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, required, requireInitialised, UsageError } from './context.js';
-import { GATE_KINDS, gateInputProblems, notCountedApproval, postGate, type GateInput, type GateKind } from '../github/gate.js';
+import { lostApproval, GATE_KINDS, gateInputProblems, notCountedApproval, postGate, type GateInput, type GateKind } from '../github/gate.js';
 import { spawnRunner } from './runner.js';
 import { isJiraChange, issueNumberOf } from '../change-id.js';
 import { specPlanApprovers } from '../config/schema.js';
@@ -353,6 +353,13 @@ export async function gateCmd(argv: string[]): Promise<number> {
     const cfg = config(v);
     g.reviewers = cfg.reviewers;
     g.deployApproval = cfg.deploy.approval;
+    g.mergeLine = cfg.mergeLine.enabled;
+    try {
+      const lost = lostApproval(await gh.reviews(pr), cfg.reviewers);
+      if (lost !== undefined) g.lost = lost;
+    } catch (e) {
+      warn(`the reviews could not be read: ${(e as Error).message.split('\n')[0]}`);
+    }
   }
   if (kind === 'review-ready' && str('config') !== undefined) g.mergeLine = config(v).mergeLine.enabled;
   if (v['in-turn'] === true) g.inTurn = true;

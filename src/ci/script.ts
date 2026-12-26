@@ -1948,10 +1948,10 @@ persist_evidence() {
       PERSIST_FORGED=1
       vcode=none
     fi
-    # I2: a commit pushed during an agent run that carries a Zforge-Command-Handled, -Ticket-Sig, -Usage-Limit or -Fix-Unanswered line (only
+    # I2: a commit pushed during an agent run that carries a Zforge-Command-Handled, -Ticket-Sig, -Usage-Limit, -Fix-Unanswered or -Fix-Answer line (only
     # zforge writes them; zforge run refuses them too) fails the persist, and the run is rewound.
-    if [ -z "\${LOCAL_MODE:-}" ] && grep -Eq '^Zforge-(Command-Handled|Ticket-Sig|Usage-Limit|Fix-Unanswered):' <<< "\${n:-}"; then
-      echo "::error::a commit pushed during the run carries a Zforge-Command-Handled, Zforge-Ticket-Sig, Zforge-Usage-Limit or Zforge-Fix-Unanswered line"
+    if [ -z "\${LOCAL_MODE:-}" ] && grep -Eq '^Zforge-(Command-Handled|Ticket-Sig|Usage-Limit|Fix-Unanswered|Fix-Answer):' <<< "\${n:-}"; then
+      echo "::error::a commit pushed during the run carries a Zforge-Command-Handled, Zforge-Ticket-Sig, Zforge-Usage-Limit, Zforge-Fix-Unanswered or Zforge-Fix-Answer line"
       PERSIST_HANDLED=1
       return 1
     fi
@@ -2856,8 +2856,8 @@ limit_comment() {
 side_comment() {
   if [ -z "$LIMIT_TEXT" ]; then comment "$1"; else echo "zforge: not posted, the run stopped at a usage limit: \${1//::/ }"; fi
 }
-# A trusted commit on the remote tip (its tree, pushed with a lease, as cmd_claim does it) with one trailer line $2, which
-# gives a claim back: the claim then does not count.
+# A trusted commit on the remote tip (its tree, pushed with a lease, as cmd_claim does it) with the trailer lines $2. The
+# first gives a claim back: the claim then does not count.
 give_back() {
   local tip commit
   fresh_repo
@@ -3092,7 +3092,7 @@ ${line ? `  # A failed turn that left the branch as it was keeps the record of i
     if [ -n "$PERSIST_LEASE_FAIL" ]; then
       concurrent_push_stop "$stage"
     elif [ -n "\${PERSIST_HANDLED:-}" ]; then
-      rewind_unpersisted "a commit pushed during the run carries a Zforge-Command-Handled, Zforge-Ticket-Sig, Zforge-Usage-Limit or Zforge-Fix-Unanswered line, which only zforge's own commits may carry"
+      rewind_unpersisted "a commit pushed during the run carries a Zforge-Command-Handled, Zforge-Ticket-Sig, Zforge-Usage-Limit, Zforge-Fix-Unanswered or Zforge-Fix-Answer line, which only zforge's own commits may carry"
     else
       rewind_unpersisted "could not persist the evidence of stage $stage"
     fi
@@ -3930,7 +3930,7 @@ doc_of() {
 # The answers of a person's fix, judged by the trusted CLI. 1: points have no answer (or that could not be told), and the
 # run stops here, as after a failed stage.
 fix_done() {
-  local v="" f="$RUNS/findings-$ITER.json" posted=yes
+  local v="" f="$RUNS/findings-$ITER.json" posted=yes rec nl=$'\\n'
   if [[ "$PERSISTED" =~ ^[0-9a-f]{40}$ ]]; then
     printf '%s\\n' "$CMD_FINDINGS" > "$f"
     v="$(tcli command done --repo "$GITHUB_REPOSITORY" --pr "$PR" --kind fix --comment "\${CMD#* }" --commit "$1" --changed "$2" --threads "$CMD_IN/threads.json" --findings "$f" --answers "$RUNS/answers-$ITER.json" --given-back "$CMD_GIVEN")" || posted=""
@@ -3939,7 +3939,9 @@ fix_done() {
   case "\${v%%$'\\n'*}" in
     answered) return 0 ;;
     retry)
-      if ! give_back "unanswered fix" "Zforge-Fix-Unanswered: command \${CMD#* }"; then comment "Zforge stopped: points of /zforge fix (comment \${CMD#* }) have no answer, and the command could not be given back. Write \\\`/zforge fix\\\` again."
+      # The answers this try did give are recorded with it: the next try asks only for the open points.
+      rec="$(grep -E "^Zforge-Fix-Answer: \${CMD#* } [0-9a-f]{32} [A-Za-z0-9+/]+={0,2}\$" <<< "$v" || true)"
+      if ! give_back "unanswered fix" "Zforge-Fix-Unanswered: command \${CMD#* }\${rec:+$nl$rec}"; then comment "Zforge stopped: points of /zforge fix (comment \${CMD#* }) have no answer, and the command could not be given back. Write \\\`/zforge fix\\\` again."
       elif [ -z "$posted" ]; then comment "Zforge stopped: points of /zforge fix (comment \${CMD#* }) have no answer. Comment \\\`/zforge\\\` to try them again."; fi
       ;;
     final) [ -n "$posted" ] || comment "Zforge stopped: points of /zforge fix (comment \${CMD#* }) have no answer and the command is used up. Comment \\\`/zforge\\\` to go on without them." ;;
