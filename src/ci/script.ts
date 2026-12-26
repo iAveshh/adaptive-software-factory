@@ -2880,7 +2880,7 @@ guard_after() {
     soft=1
     echo "::error::protected paths changed on other remote refs:$REF_REPORT"
     STOP_WHY="\${STOP_WHY:+$STOP_WHY. Also, }other branches changed protected files during this run"
-    STOP_TODO="check who changed them, then comment \\\`/zforge\\\`. The ${dq(RUN_LOG)} has more."
+    STOP_TODO="check who changed them. Then $(retry_how). The ${dq(RUN_LOG)} has more."
     STOP_MORE="${dq('This may be people working at the same time, or the agent. This workflow changed no branch outside `zforge/<id>`. The branches:\n\n```\n$REF_REPORT\n```')}"
   fi
   # The remote alone: rewind_unpersisted gives the one comment, with this reason.

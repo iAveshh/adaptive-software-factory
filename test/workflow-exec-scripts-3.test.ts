@@ -50,7 +50,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
       const s = scenario(`wgf-i2-${line.slice(8, 15)}`, 'fake', `echo x > code.txt; git add -A; git commit -qm x -m '${line}'; git push -q origin HEAD; cat "$FIXTURE"`, { STUB_PR: '42', STAGES: 'build', ZFORGE_TICKET_SIG: '' }, { setup: WITH_SPEC() });
       const before = remoteRef(s);
       expect(s.run('run'), line).not.toBe(0);
-      expect(logOf(s), line).toContain("carries a line that only zforge's own commits may carry (Zforge-Command-Handled, Zforge-Ticket-Sig or Zforge-Usage-Limit)");
+      expect(logOf(s), line).toContain("carries a line that only zforge's own commits may carry (Zforge-Command-Handled, Zforge-Ticket-Sig, Zforge-Usage-Limit, Zforge-Fix-Unanswered or Zforge-Fix-Answer)");
       expect(remoteRef(s), line).toBe(before);
     }
     const r = scenario('wgf-refused', 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'await-spec-approval', CMD_PENDING: 'refused 79', ZFORGE_TICKET_SIG: '' }, { setup: WITH_SPEC() });
@@ -233,14 +233,14 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     const s = scenario(`stop-${name.replace(/[^a-z]/g, '')}`, 'fake', `${FROM_CLONE(`${EVIL}; ${activity}`)}; cat "$FIXTURE"`, { STUB_PR: '42', STAGES: 'draft-spec' });
     expect(s.run('run', env)).not.toBe(0);
     expect(comments(s)).toHaveLength(1);
-    expect(comments(s)[0]).toMatch(/gh pr comment 42 .*refs\/heads\/evil changed protected paths.*The branch was rewound.*Comment \/zforge to try the stage again\./);
+    expect(logOf(s)).toMatch(/gh pr comment 42 [\s\S]*\*\*zforge stopped: other branches changed protected files[\s\S]*\*\*What to do:\*\* check who changed them\. Then comment `\/zforge` to try again\.[\s\S]*refs\/heads\/evil[\s\S]*zforge put the branch back/);
   });
 
   it('(F1-x) before the pull request exists the stop says to add the label again', () => {
     const s = scenario('stop-issue', 'real', `${FROM_CLONE(EVIL)}; ${WRITE_SPEC}`);
     expect(s.run('run')).not.toBe(0);
     expect(logOf(s).match(/gh issue comment 1 /g)).toHaveLength(1);
-    expect(logOf(s)).toContain('To try the stage again, remove the zforge label from this issue and add it again.');
+    expect(logOf(s)).toContain('**What to do:** check who changed them. Then to try again, remove the label `zforge` from this issue and add it again.');
   });
 
   it('(F1-xi) who pushed: only people since the run began, in an unbroken list that ends at this commit', () => {
@@ -286,7 +286,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     writeFileSync(join(s.dir, 'bin/git'), `#!/bin/bash\nif [ -f "$LOG.fail" ] && [[ " $* " == *" ls-remote "* ]]; then exit 1; fi\nexec ${realGit} "$@"\n`);
     chmodSync(join(s.dir, 'bin/git'), 0o755);
     expect(s.run('run')).not.toBe(0);
-    expect(logOf(s)).toMatch(/gh pr comment 42 .*\n\n\*\*zforge stopped: it could not read the branches on GitHub after the agent ran/);
+    expect(logOf(s)).toMatch(/gh pr comment 42 [\s\S]*?\*\*zforge stopped: it could not read the branches on GitHub after the agent ran/);
   });
   it('(F1-iv) a non-zforge branch that gains a workflow is reported, never rewritten', () => {
     const s = scenario('release', 'fake', FROM_CLONE(`git switch -q release; ${WF}; git push -q origin release`) + '; cat "$FIXTURE"',

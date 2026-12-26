@@ -334,7 +334,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     // F11: that note is no reason for a stop, so a later failure of the run still gets its own comment.
     const later = run('w39-later', 96, (script) => landed('AGENTS.md')(script).replace('    case "$UPD" in\n      merged) continue ;;', () => '    false\n    case "$UPD" in\n      merged) continue ;;'));
     expect(logOf(later.s)).toContain('<!-- zforge:update-later 96 -->');
-    expect(logOf(later.s)).toContain('Zforge run failed; see workflow logs.');
+    expect(logOf(later.s)).toContain('**zforge stopped: the run failed.**');
     // The default branch cannot be read: not claimed either.
     const unread = run('w39-unread', 95, (script) => {
       const at = 'refs/heads/$DEFAULT_BRANCH:refs/remotes/now';
