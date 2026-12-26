@@ -188,8 +188,9 @@ export async function deriveFacts(o: FactsInput): Promise<RunFacts> {
     built: nonBlank(p('test-output.txt')),
     // codeVerified (workflow, trusted): the newest Zforge-Verified-Code trailer on the remote branch equals the
     // CODE SIG of its tip, i.e. this exact code passed a trusted verify-stage test run. Evidence files alone never
-    // suffice: without the flag, verified is false (fail closed).
-    verified: verifyEvidence(o.folder, o.tier, requiredGates(o.config, o.tier), { exclude: ['deploy.json'], jiraKey, jiraTickets: o.config.jira?.tickets === true }).complete && o.codeVerified,
+    // suffice: without the flag, verified is false (fail closed). A STOP does not undo the verification (verifying the
+    // same code again changes nothing): `checkpoint stops` holds back what follows it.
+    verified: verifyEvidence(o.folder, o.tier, requiredGates(o.config, o.tier), { exclude: ['deploy.json'], jiraKey, jiraTickets: o.config.jira?.tickets === true, stopsAnswer: true }).complete && o.codeVerified,
     deployed,
   };
   if (o.specUpdatedAt !== undefined) facts.specUpdatedAt = o.specUpdatedAt;

@@ -14,7 +14,7 @@ import { requiredGates } from '../gates/gates.js';
 import { PROTECTED_PATHS } from '../install/install.js';
 import { raiseOnly } from '../risk/tier.js';
 import { ZFORGE_VERSION } from '../version.js';
-import type { Git } from './trusted-facts.js';
+import { codeSig, type Git } from './trusted-facts.js';
 import { plain } from '../cli/settings.js';
 
 const FLAT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
@@ -174,8 +174,8 @@ export async function commitEvidence(
   } catch (e) {
     return none(`could not remove zforge-work/: ${(e as Error).message}`);
   }
-  const forged = (await git(['log', '--format=%B', `${start}..HEAD`])).split('\n').some((l) => /^Zforge-(Verified-Code|Local-Run|Ticket-Sig|Command-Handled|Usage-Limit|Fix-Unanswered):/.test(l));
-  if (forged) return none('an agent commit carries a Zforge-Verified-Code, Zforge-Local-Run, Zforge-Ticket-Sig, Zforge-Command-Handled, Zforge-Usage-Limit or Zforge-Fix-Unanswered line');
+  const forged = (await git(['log', '--format=%B', `${start}..HEAD`])).split('\n').some((l) => /^Zforge-(Verified-Code|Local-Run|Ticket-Sig|Command-Handled|Usage-Limit|Fix-Unanswered|Fix-Answer):/.test(l));
+  if (forged) return none('an agent commit carries a Zforge-Verified-Code, Zforge-Local-Run, Zforge-Ticket-Sig, Zforge-Command-Handled, Zforge-Usage-Limit, Zforge-Fix-Unanswered or Zforge-Fix-Answer line');
   const evRel = `zforge-evidence/${changeId}`;
   const ev = join(worktree, evRel);
   if (isLink(join(worktree, 'zforge-evidence')) || isLink(ev)) return none('the evidence folder is a symlink');
@@ -215,6 +215,34 @@ const SCREENSHOT_RE = /^review-e2e-([1-9][0-9]?)\.png$/;
 export const FIX_EMPTY = 'review-fix-empty.json';
 /** The builder's replies a local ai-fix run commits; CI passes them to `review replies` and removes them. */
 export const REPLIES_INPUT = 'review-replies-input.json';
+
+/**
+ * As the workflow's earlier_fix: the newest commit of an earlier try of `/zforge fix` comment `id` (between its claim and
+ * the line that gave it back) that changed code, when the code at HEAD is not the code before the first claim. '' when
+ * there is none or it cannot be read.
+ */
+export async function earlierFix(git: Git, base: string, id: number, changeId: string): Promise<string> {
+  const claim = `Zforge-Command-Handled: fix ${id}`;
+  const given = [`Zforge-Usage-Limit: command ${id}`, `Zforge-Fix-Unanswered: command ${id}`];
+  try {
+    let from = '';
+    let first = '';
+    let hit = '';
+    for (const c of (await git(['log', '--topo-order', '--reverse', '--format=%H', 'HEAD', '--not', base])).split('\n').filter(Boolean)) {
+      const lines = (await git(['log', '-1', '--format=%B', c])).split('\n');
+      if (lines.includes(claim)) {
+        from = c;
+        first ||= c;
+      } else if (from !== '' && given.some((g) => lines.includes(g))) {
+        hit = (await git(['log', '-1', '--format=%H', `${from}..${c}`, '--not', base, '--', '.', ':(exclude)zforge-evidence'])).trim() || hit;
+        from = '';
+      }
+    }
+    return hit !== '' && (await codeSig(git, `${first}^`, changeId)) !== (await codeSig(git, 'HEAD', changeId)) ? hit : '';
+  } catch {
+    return '';
+  }
+}
 
 /** A regular file (never a link) of at most `max` bytes, else null. */
 function regularFile(path: string, max = MAX_EVIDENCE): Buffer | null {

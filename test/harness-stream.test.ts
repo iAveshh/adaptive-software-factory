@@ -9,11 +9,12 @@ const copilot = getAdapter('copilot');
 const opts = { cwd: '.', advisorEnabled: false };
 
 describe('claude-code stream-json', () => {
-  it('uses stream-json with --verbose only for a local run', () => {
+  it('uses stream-json with --verbose for a builder run, local or CI, and json for the CI reviewer', () => {
     const local = claude.headless('p', { ...opts, local: true }).args;
     expect(local).toContain('stream-json');
     expect(local).toContain('--verbose');
-    const ci = claude.headless('p', opts).args;
+    expect(claude.headless('p', opts).args).toContain('stream-json');
+    const ci = claude.headless('p', { ...opts, reviewer: { browser: false } }).args;
     expect(ci).toContain('json');
     expect(ci).not.toContain('stream-json');
     expect(ci).not.toContain('--verbose');

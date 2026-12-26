@@ -70,7 +70,7 @@ The known-bug set has planted bugs in a toy app, so it is easier than real work.
 | Features in several pull requests and the `/zforge` commands | partly seen (`acceptance/workflow-gaps.md`) |
 | A whole change in a project whose agent files are links; a project whose own title check judges zforge's title | not run |
 | Windows: timeouts and Ctrl-C of a local run | unit tests with fakes only |
-| The merge line (`/zforge merge`, conflicts solved by the builder) | built, tested against stand-ins only, not yet run on real GitHub (`acceptance/merge-line.md`) |
+| The merge line (`/zforge merge`, conflicts solved by the builder) | built, tested against stand-ins, partly seen on real GitHub on 2026-12-25 (`acceptance/merge-line.md`) |
 | Real cloud accounts (sandbox, deploy, promotion) | put off; not built |
 
 ## Known gaps and open defects
@@ -108,6 +108,8 @@ Each id appears in the source as `UNVERIFIED(<id>)` and has a step in the runboo
 | `total_cost_usd` on a successful run | `cc-cost-field` | phase1 0.i |
 | Claude Code on an OpenRouter key | `cc-openrouter` | phase1 0.xvii |
 | Environment protection rules: response shape, readable with the job token | `cc-env-rules` | phase1 0.xix |
+| The `review_dismissed` issue event carries `dismissal_commit_id` only when a push dismissed the review | `cc-review-dismissed` | `acceptance/merge-line.md` MC-5 |
+| Claude Code writes the advisor's answer in the run output and the transcript as zforge reads it; an answer it does not recognise does not count | `cc-advisor-blocks` | phase1 0.v |
 | Also in Phase 1: the `advisor` tool in `dontAsk` mode; the install warning for unpinned actions | (research file) | phase1 0.v, 0.vii |
 | REST review `commit_id` and fetching a review commit by SHA | (`workflow.md`, "Verified code") | phase1 0.xvi |
 | Which plans offer required reviewers on a private repository (seen once: HTTP 422 on a non-Enterprise account); assumed none on GitHub Free, Pro or Team | `cc-env-plans` | phase1 0.xx |

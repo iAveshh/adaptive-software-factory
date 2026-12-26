@@ -50,7 +50,7 @@ export interface Dismissal { login: string; at: string; reason: string; comment:
 /** The `file` of a finding about the pull request's description rather than a changed file. */
 export const PR_DESCRIPTION = 'PR description';
 
-const CAPS = { title: 120, body: 2000, suggestion: 4000, evidence: 1000 } as const;
+export const CAPS = { title: 120, body: 2000, suggestion: 4000, evidence: 1000 } as const;
 /** The most findings one round takes from the reviewer. */
 export const MAX_FINDINGS = 50;
 

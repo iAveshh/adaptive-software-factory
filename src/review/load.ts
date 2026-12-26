@@ -1,4 +1,4 @@
-import { PR_DESCRIPTION, withTrustedFinding, type Finding } from './findings.js';
+import { clean, oneLine, PR_DESCRIPTION, withTrustedFinding, type Finding } from './findings.js';
 import { criteriaHeld } from './criteria.js';
 
 export const LOAD_UNCHECKED_ID = 'load-unchecked';
@@ -7,6 +7,22 @@ export const LOAD_UNCHECKED_ID = 'load-unchecked';
 export interface LoadFacts { burstRan: boolean; canBurst: boolean }
 
 const filled = (v: unknown): boolean => typeof v === 'string' && v.trim() !== '';
+
+/** Longest text of the `load` object kept, as for the evidence of a criterion. */
+const TEXT_CAP = 600;
+
+/** What the reviewer said about load, kept for a person to question. */
+export interface LoadSaid { needed: boolean; why?: string | undefined; by?: 'burst' | 'code' | undefined; evidence?: string | undefined }
+
+/** The `load` object of a findings file that passed `loadProblem`, its texts cleaned; undefined for any other. */
+export function loadSaid(raw: unknown, f: LoadFacts, secrets: string[]): LoadSaid | undefined {
+  if (loadProblem(raw, f) !== null) return undefined;
+  const o = (raw as { load: Record<string, unknown> }).load;
+  const text = (v: unknown): string | undefined => (filled(v) ? oneLine(clean(oneLine(v as string), TEXT_CAP, secrets)) : undefined);
+  const why = text(o.why);
+  if (o.needed === false) return { needed: false, why };
+  return { needed: true, why, by: o.by as 'burst' | 'code', evidence: text(o.evidence) };
+}
 
 /** Why the `load` object of the findings file does not show that load was looked at; null when it does. */
 export function loadProblem(raw: unknown, f: LoadFacts): string | null {

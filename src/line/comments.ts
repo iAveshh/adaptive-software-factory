@@ -22,7 +22,22 @@ const named = (stage: string): string => (stage === 'await-conflict-help' || (ST
 
 export function notFinishedComment(o: { id: number; stage: string }): string {
   const stage = named(o.stage);
-  return `${notFinishedMarker(o.id)}\nZforge: not finished yet (stage ${stage}). Nothing was put in the merge line: ${AGAIN} when zforge says the change is ready.`;
+  return `${notFinishedMarker(o.id)}\nZforge: not finished yet (stage ${stage}). Nothing was put in the merge line. Next: ${nextStep(stage)}. When zforge says the change is ready (and deployed, where it deploys), ${AGAIN}.`;
+}
+
+/** What a person does for a change that waits at `stage`: a push or an old run starts nothing by itself. */
+function nextStep(stage: string): string {
+  switch (stage) {
+    case 'await-spec-approval': return 'a person approves the spec with the label zforge:spec-approved';
+    case 'await-plan-approval': return 'a person approves the plan with the label zforge:plan-approved';
+    case 'await-decision': return 'answer the open questions of the AI review (`/decide`)';
+    case 'await-review': return 'a named reviewer approves this pull request, then comment `/zforge`';
+    case 'await-deploy-approval': return 'a person with write access adds the label zforge:deploy-approved';
+    case 'await-conflict-help': return 'solve the conflicts and push, then comment `/zforge`';
+    case 'await-ai-review-help':
+    case 'unknown': return "do what zforge's last comment asks";
+    default: return 'comment `/zforge`, which goes on from there';
+  }
 }
 
 /** Told once, when the change is finished, to a merge comment that came too early. */
@@ -50,17 +65,23 @@ export function gaveUpComment(o: { token: string; changeId: string; outcome: str
   // Another finished run would not change this one: only a new request covers the code without a verification.
   if (o.unverified === true) return `${held} its run did not verify the code it finished with. The other changes go on. That code may never have been tested by zforge. Look at what changed since the \`/zforge merge\` comment; when the code is right, ${AGAIN}: the new comment covers the code as it is then.`;
   const why = o.outcome !== 'success' ? `its run ${o.outcome === 'cancelled' ? 'was cancelled' : 'failed'}` : stage === 'done' ? `its run did not take ${o.defaultBranch} in` : `its run stopped at stage ${stage}`;
-  return `${held} ${why}. The other changes go on. When it is finished again it goes back to its place by itself.`;
+  const next = o.outcome === 'success' && stage === 'await-review'
+    ? ' The code as it is now has no approval of a named reviewer (the merge of the default branch or a push changes the code). To go on, a named reviewer approves this pull request, then comment `/zforge`.'
+    : '';
+  return `${held} ${why}.${next} The other changes go on. When it is finished again it goes back to its place by itself. After a push by a person, or a \`/zforge fix\` or \`/zforge revise\`, it does not: ${AGAIN} then.`;
 }
 
-export function scopeComment(o: { id: number; tip: string; changeId: string; files: string[]; marked?: string[]; defaultBranch: string }): string {
+export function scopeComment(o: { id: number; tip: string; changeId: string; files: string[]; marked?: string[]; guarded?: string[]; defaultBranch: string }): string {
   return [
     marker('scope', `${o.tip} ${o.id}`),
     o.marked === undefined
       ? `Zforge: zforge/${o.changeId} was not merged. Since the \`/zforge merge\` comment, files changed that did not conflict with ${o.defaultBranch}:`
       : `Zforge: zforge/${o.changeId} was not merged. Conflict markers are left in, or files changed that did not conflict with ${o.defaultBranch}:`,
     fenced(o.files),
-    `Look at them; when they are right, ${AGAIN}.`,
+    // A new request takes the code as it is: not offered for code with markers, and it would not help a protected file.
+    o.guarded !== undefined || o.marked !== undefined
+      ? `${[...(o.marked === undefined ? [] : ['Remove the markers']), ...(o.guarded === undefined ? [] : [`Protected files (${o.guarded.length} of the list) must be as on ${o.defaultBranch}`])].join('. ')}${o.marked !== undefined && o.guarded === undefined ? ' and push' : '. Change that and push'}, comment \`/zforge\` so zforge verifies it, then ${AGAIN}.`
+      : `Look at them. When they are right, comment on this pull request: \`/zforge merge\` accepts exactly this code, and lands at once if ${o.defaultBranch} has not moved.`,
   ].join('\n');
 }
 
@@ -87,6 +108,18 @@ export function refusedMergeComment(o: { id: number; tip: string; changeId: stri
 
 export function failedMergeComment(o: { id: number; tip: string; changeId: string }): string {
   return `${marker('error', `${o.tip} ${o.id}`)}\nZforge: zforge/${o.changeId} could not be checked or merged (see the workflow logs). The other changes go on: ${AGAIN} to retry.`;
+}
+
+/** `token`: from the line's state, which an agent can write: only one that zforge makes is shown. */
+export function lostTurnComment(o: { token: string; changeId: string }): string {
+  return `${marker('lost', /^[0-9a-f]{32}$/.test(o.token) ? o.token : 'turn')}\nZforge: the turn of zforge/${o.changeId} in the merge line was lost (its run did not report back). It keeps its place, and zforge gives it a turn again.`;
+}
+
+export function reviewComment(o: { id: number; tip: string; changeId: string; objection: { why: 'changes'; logins: string[] } | { why: 'approval' } }): string {
+  const text = o.objection.why === 'changes'
+    ? `${o.objection.logins.map((l) => `\`${l}\``).join(', ')} requested changes, and that is still open. Resolve it with them (they approve or dismiss their review), then ${AGAIN}.`
+    : `this change needs the approval of a named reviewer, and there is none for its code (it may have been dismissed). When a reviewer has approved it, ${AGAIN}.`;
+  return `${marker('review', `${o.tip} ${o.id}`)}\nZforge: zforge/${o.changeId} was not merged: ${text}`;
 }
 
 export function movedComment(o: { merge: string; defaultBranch: string; base: string }): string {

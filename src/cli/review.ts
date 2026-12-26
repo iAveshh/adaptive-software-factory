@@ -19,9 +19,9 @@ import { applyDroppedFinding, clean, fingerprint, hunksFromDiff, validateFinding
 import { applySecondLook, type SecondLookSummary, candidatesFromRaw, parseSecondLook, secondLookCandidates, secondLookInput } from '../review/second-look.js';
 import { applyZforgeFindings, ZFORGE_STATE_IDS, localFacts, startFindingFrom, type ZforgeFacts } from '../review/zforge-findings.js';
 import { applyCriteriaFindings, parseCriteria } from '../review/criteria.js';
-import { applyLoadFinding } from '../review/load.js';
+import { applyLoadFinding, loadSaid } from '../review/load.js';
 import { burstLog, burstText, parseBurst, runBurst } from '../review/burst.js';
-import { commitFile, logObjects, proofChecker } from '../review/proof.js';
+import { commitFile, logObjects, proofChecker, proofShown } from '../review/proof.js';
 import { criteriaCount } from '../evidence/document.js';
 import {
   answeredIds, closeRepliedLows, DECISIONS_RECORD, nextRecord, POSTED_RECORD, readDecisions, readPosted, readReplies, readReviewRecord, REPLIES_RECORD, REVIEW_RECORD,
@@ -325,12 +325,13 @@ export async function reviewRecord(argv: string[]): Promise<number> {
     prove: proofChecker({
       log, read: (path) => commitFile(resolve(folder.root, '..', '..'), head, path), testsPassed: testsPassed(folder),
     }),
+    show: proofShown(log),
   });
-  const loaded = applyLoadFinding(checked.validated, {
-    n: spec === undefined ? undefined : criteriaCount(spec), raw, previous,
+  const loadFacts = {
     burstRan: logObjects(log).some((e) => e['kind'] === 'burst'),
     canBurst: aiCfg.e2e?.start !== undefined && aiCfg.e2e.ready !== undefined && aiCfg.e2e.use.includes('api'),
-  });
+  };
+  const loaded = applyLoadFinding(checked.validated, { n: spec === undefined ? undefined : criteriaCount(spec), raw, previous, ...loadFacts });
   const validated = applyDroppedFinding(loaded, { dropped, previous });
   const round = roundFindings(prev, validated, current);
   const rec = nextRecord(prev, {
@@ -339,6 +340,7 @@ export async function reviewRecord(argv: string[]): Promise<number> {
     validated, current, e2e: { passed, failed },
     answered: answeredIds(recordedAnswers, [...round.findings, ...round.bodyOnly]),
     dropped, criteria: checked.criteria, secondLook, prSha: prSha(folder.root),
+    load: spec !== undefined && criteriaCount(spec) > 0 ? loadSaid(raw, loadFacts, secrets) : undefined,
   });
   writeEvidence(folder, REVIEW_RECORD, JSON.stringify(rec, null, 2), secrets);
   const c = rec.history[rec.history.length - 1]!.counts;

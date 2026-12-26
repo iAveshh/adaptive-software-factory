@@ -2,7 +2,7 @@
 
 A bigger test than the team trial: 80 tickets in 5 waves on `iAveshh/zforge-trial-orders`, an order desk with a TypeScript app, Postgres and a small Python service. Every agent runs on Haiku 5.5 on a Claude licence. Claude plays the runner, the approver and the product owner. Hidden tests, which the agents never see, check each merged ticket.
 
-The owner's ruling of 2026-12-24: run all waves first, write down what each one teaches, and decide on the repairs together after the last wave. Only a gap that stops a wave is brought to the owner before that. So the rows below say what was seen, not what will be built.
+The owner's ruling of 2026-12-24: run all waves first, write down what each one teaches, and decide on the repairs together after the last wave. Only a gap that stops a wave is brought to the owner before that. Since 2026-12-25 the serious bugs are being repaired without waiting for the last wave; new features still wait. The State column says where each row stands.
 
 Costs are zforge's own estimates at API prices.
 
@@ -14,10 +14,10 @@ All 10 merged, 24 of 24 hidden tests pass on the main branch. 100 recorded agent
 | --- | --- | --- |
 | W1 | Verify runs stopped at the limit of 60 steps, on four tickets. The comment did not say why. | Repaired, PR 71 (it paused the wave) |
 | W2 | The stop hook could not write its counter, so it never told the agent which checkpoint was missing. | Repaired, PR 71 |
-| W3 | In two tickets the agent recorded an answer of the advisor that never came, and zforge counted it. zforge takes the agent's word for `checkpoint record --source advisor`, so how many of the other advisor records are real is not known. | Open. Advisor off from wave 2 on |
-| W4 | With Haiku the advisor gave no answer in 15 of 43 checkpoints, and one run ended in the middle of an advisor call. | Open. Advisor off from wave 2 on |
+| W3 | In two tickets the agent recorded an answer of the advisor that never came, and zforge counted it. zforge takes the agent's word for `checkpoint record --source advisor`, so how many of the other advisor records are real is not known. | Repaired, waits for wave 4: a record counts only when zforge saw the answer in the run. Advisor off from wave 2 on |
+| W4 | With Haiku the advisor gave no answer in 15 of 43 checkpoints, and one run ended in the middle of an advisor call. | Repaired, waits for wave 4: a missing answer no longer counts and the reviewer is asked. A reviewer is told that test results from before the verify run are no reason for a STOP. Why the advisor gives no answer is not changed. Advisor off from wave 2 on |
 | W5 | Two changes, each green alone and merged without a conflict, broke main together. | Open. The merge order work (`/zforge merge`, PR 73, merged after wave 1) is meant to cover it for changes merged that way |
-| W6 | A person pushed a branch with a workflow change while an agent ran for another change. zforge stopped that change and dropped 20 minutes of work. | Open, a repair is prepared but not proposed |
+| W6 | A person pushed a branch with a workflow change while an agent ran for another change. zforge stopped that change and dropped 20 minutes of work. | Repaired, waits for wave 4 |
 | W7 | An old deploy request holds the queue: the run for newer code waits until a person rejects it, and no comment says so. | Open |
 | W8 | Each answer (`/decide`) starts its own run. Four queued runs (three answers and one update) held one deploy request back for 20 minutes. | Open |
 | W9 | Questions that a person settled at the spec come back as blocking questions at the review. A section that says "None" is counted as a question too. | Repaired, waits for wave 4: "None" is no longer counted, and the review reads what people settled |
@@ -43,7 +43,7 @@ Not hands-off: main was merged by hand into 9 changes to solve conflicts, and tw
 
 | Id | What was seen | State |
 | --- | --- | --- |
-| W19 | A finished spec was dropped because one read of the remote failed after the run (`shallow file has changed since we read it`). The comment does not say how to go on. | Open, a repair is prepared but not proposed |
+| W19 | A finished spec was dropped because one read of the remote failed after the run (`shallow file has changed since we read it`). The comment does not say how to go on. | Repaired, waits for wave 4 |
 | W20 | 19 of 23 first specs and 15 of 23 first plans were sent back, three of those plans mainly for a new migration number. In the plans the design was mostly right; the tests were not: they could not run as written, or existing tests that break were not named. The same mistakes (a test that needs the invoice service but does not start it, "revert the commit" for a change with a migration) come back in ticket after ticket, because nothing is carried over from one ticket to the next. | Open. Belongs to the question whether zforge learns from its own runs |
 | W21 | "Set up the network limit" takes about 2.5 to 5 minutes in every run that was measured, longer than writing a spec or a plan. It is most of the waiting time, and `/zforge revise` shows nothing until it is over. | Open |
 | W22 | A long `/zforge revise` comment is cut at 2,000 characters without a word. The lost end held the owner's answers. | Repaired, waits for wave 4: the command's own text is passed on up to 16,000 characters, and zforge says when something was cut |
@@ -58,12 +58,12 @@ Not hands-off: main was merged by hand into 9 changes to solve conflicts, and tw
 | W31 | The AI review misses faults that only show when the app is run under load. On the sign-in change a separate reviewer on Opus 5.6 found that many sign-in calls at once stall every page. On the admin page the same kind of reviewer found that several switches of one admin at once block each other: 46 of 70 requests answered 500. zforge's review, its verify stage, about 1,280 tests and two readers of the design had all passed it. | Repaired, waits for wave 4. The reviewer must say whether the change can fail under load, and has a burst command |
 | W32 | A new draft after `/zforge revise` can bring new contradictions, and nothing checks it. One new spec would have broken signing out. A person who only looks for their own points would approve it. | Open |
 | W33 | An app with a sign-in cannot be checked by the AI review. The reviewer has no account, there is no setting for one, and `review http` hides the value of a session cookie. On the admin page 14 of 17 criteria came back as "unverified", which zforge turns into a high finding that no fix run can repair. One change earlier the same kind of criteria were called "met" from the tests alone. | Partly repaired, waits for wave 4. A criterion a passing test exercises counts as met, without a session. The reviewer still has no account |
-| W34 | The agent has 20 minutes for each stage, fixed in the code. On the admin page the project's full test run took 105 seconds and the approved plan asked for about 14 of them. Two builds were stopped at the limit (in the first, about 16 minutes went to tests), and all their work was thrown away, because nothing had been committed. zforge measures the time of the tests before the agent starts, but nobody compares it with the plan. | Open. The tests of the app were made faster by hand |
+| W34 | The agent has 20 minutes for each stage, fixed in the code. On the admin page the project's full test run took 105 seconds and the approved plan asked for about 14 of them. Two builds were stopped at the limit (in the first, about 16 minutes went to tests), and all their work was thrown away, because nothing had been committed. zforge measures the time of the tests before the agent starts, but nobody compares it with the plan. | Repaired, waits for wave 4: the work of a stopped run is saved, the builder pushes after each task and is told the limit. Still open: nobody compares the test time with the plan |
 | W35 | A spec named a migration number that main already used. The app would not have started. Only the approver saw it. | Open, with W20 |
 | W36 | A comment that settles an open point of a plan, written just before the approval label, never reaches the build. | Repaired, waits for wave 4: the build reads the comments on the plan before its approval |
 | W37 | The first `/zforge fix` on the admin page was counted as handled, but the agent only answered the old findings of the AI review and did not mention the person's four points, one of them serious. Sent again in sharper words, it worked. | Repaired, waits for wave 4: the fix run must answer every point, else it is not handled and the run stops |
 | W38 | The same evidence (tests and reading the code, no session) was called "unverified" in two review rounds and "met" in the next two. So it is luck whether the change is stopped or passes. | Repaired, waits for wave 4. Each met names its proof (live, test or code) and zforge checks it |
-| W39 | `/zforge update` answered that the branch already had everything from main, minutes after a change had been merged there. The answer came from a run that was queued before the merge, and the command was used up. | Open |
+| W39 | `/zforge update` answered that the branch already had everything from main, minutes after a change had been merged there. The answer came from a run that was queued before the merge, and the command was used up. | Repaired, waits for wave 4: `/zforge update` reads the default branch again before it compares |
 
 What went well:
 
@@ -72,6 +72,50 @@ What went well:
 - The hidden tests found no fault in the merged code of the wave.
 - A contradiction between a ticket and its own feature issue was found in the spec.
 - A change that was planned with the old name of a renamed field noticed the rename and used the new name.
+
+## Wave 3: 20 tickets that collide on purpose (2026-12-25)
+
+All 20 merged. Hidden tests on the main branch: 45 pass, none fails; one more waits for a ticket of a later wave. 252 recorded agent runs, 15.46 USD, all on Haiku 5.5. One change with five rounds of conflicts and questions took 4.56 USD of it.
+
+This wave was the first big use of the merge line (`/zforge merge`) on real GitHub, after a try with three small changes. zforge merged 7 of the 20, five of them without a person solving anything in the code; in the other two a person solved conflicts first. A person merged 13: three because the line could not take them (W57, W58), two after a green turn that the line refused (W61), one on purpose, to move main during another change's turn, one after a contradiction that a person had to decide, and the last six, which were taken out of the line before it had finished with them, together as one branch, tested and read by a separate Opus 5.6 reviewer.
+
+What worked: nothing broken reached main. The line caught a removed function that another change used, a migration number used twice, and two shipping rules that contradict each other. In the last case the builder named the contradiction, changed nothing and asked. It solved most conflicts of the order list correctly by itself.
+
+What it cost: at least 26 stops needed a person, a turn takes 10 to 20 minutes, and a change that a person has to help goes back to the end.
+
+| Id | What was seen | State |
+| --- | --- | --- |
+| **Serious** | | |
+| W40 | A "STOP" of the reviewer before a deploy stops nothing. On one change it said STOP because the migration reaches the shared database before the merge. The answer was not stored, zforge's own comment said "ready for review", the deploy job asked another reviewer, got "APPROVE" and deployed. The person who approves the deploy never saw the STOP. | Open, handed to the repair work |
+| W41 | A finished build (10 minutes of work) was thrown away because one read of the remote failed after the run. The next `/zforge` built it from zero. | Open, with W19 |
+| W42 | A change can stand still without a word: when the AI review is paused, `/decide` and `/dismiss` are recorded, but nothing goes on until somebody writes a plain `/zforge`. A second pause for the same code makes no comment at all. | Open, handed to the repair work |
+| W43 | One refactor that moved a function to another file made zforge give up on all three changes to that function. The step that solves conflicts may touch only the files with a conflict, so it cannot put the change where the code is now. And it reads scope sentences of a merged ticket ("existing tests pass unchanged", "this file exports only the constant") as promises for ever. Once it had a solution that passed all tests and threw it away. | Open, for the talk after the last wave |
+| W57 | A high-risk change can never enter the merge line on its own approval. After the deploy zforge pushes its record of the deploy, and the branch rule that zforge's own setup proposes dismisses the approval at each push. The merge of main at its turn does the same again. | Open, handed to the repair work |
+| W58 | The label that overrides the AI review counts for one state of the code. A turn in the merge line always makes new code, so a change with one criterion that the reviewer cannot check stops at every turn, for ever. Two changes went round like this (one three times) until a person merged them by hand. | Open, for the talk after the last wave |
+| W67 | Two changes can store a wrong number together although both are right alone. One stored the shipping of old invoices as 7.50 in its migration; the other had meanwhile made invoices with 15.00. No test of either change shows it. The person who joined them found it and repaired the migration. zforge had asked about the rule, not about the stored invoices. | Open |
+| **Costs time and people** | | |
+| W44 | "Set up the network limit" takes 3.5 to 4.4 minutes in each run (W21). From reading the code, not measured: it searches the whole disk of the runner about five times. `/zforge merge` pays it too, only to write one entry into the queue. | Open, handed to the repair work |
+| W45 | A finding about the text of the pull request can be repaired by no stage. It costs a useless fix run and then a pause for a person. | Open, with W11 and W29 |
+| W46 | A high finding that waits for a person's decision starts a fix run first, which can do nothing, and then pauses instead of waiting. | Open |
+| W47 | Settled questions came back as blocking decisions on 11 of 20 changes ("None, but if ..." or "assumed for now"). "- None." with a dash is counted as a question. An answer given before the question exists, in the text of a `/zforge` comment, is not read: the same question came as a decision 14 minutes later. | Open, with W9 |
+| W48 | The reviewer's own request command refuses "&", so an address with two query parameters cannot be checked. The criterion comes back as unverified and a person must set a label. | Open, handed to the repair work |
+| W49 | Answers to one change are handled one after another, each in a full run: three answers of one minute took 17 minutes. | Open, with W8 |
+| W50 | A ticket that adds an npm package cannot be built with the project's commands alone: no command may write the lock file. Once a person pushed the lock file before the plan was approved; once the approver gave the entry in a comment and the builder wrote it into the file by hand. Both worked. | Open |
+| W61 | At its turn a change got new columns from main, and the verify stage repaired three of its own test files for them. Then the line refused the merge, because files had changed that did not conflict with main. The question to a person is right, but the only answer is a new `/zforge merge`, which costs one more full turn. | Open, handed to the repair work |
+| W62 | An open "Request changes" of a reviewer does not keep a change out of the line. zforge spent two full turns on it and then tried to merge. GitHub refused, because of the branch rule that zforge's setup proposes. Without such a rule nothing in zforge would have stopped it (read in the code, not tested). | Open, handed to the repair work |
+| W59 | Two changes with the same migration number: the tests at the turn caught it, so nothing broke. But no step of zforge may give a migration a new number, and the line knows no order between changes, so a person must renumber and watch which one lands first. | Open, for the talk after the last wave |
+| W60 | A false "the ticket changed after the spec was drafted" when a person merges another open change into the branch. zforge reads the other change's record. | Open, handed to the repair work |
+| W63 | The review (Haiku 5.5) answers differently from round to round on the same code: ten criteria that round 8 had checked were "unverified" in round 9, and decisions that a person had answered came back after a turn. The review stopped one change three times this way. To be compared with Opus 5.6 as reviewer in wave 4. | Open |
+| W64 | A merge by hand while another change has its turn costs that change a full new turn, because the line rightly tests it again with the new main. Nothing tells the person before they merge. | Open |
+| **Confusing or small** | | |
+| W51 | The merge line says "when it is finished again it goes back to its place by itself". After the push it had asked for, it took the change out and asked for `/zforge merge` again. | Open |
+| W52 | The pause comment offers `/dismiss` for criteria without a verdict, which zforge then refuses, and lists answered decisions as open. | Open, with W18 |
+| W53 | After a merge by the line the ticket stays open, although the pull request says "Closes". | Open |
+| W54 | Three sister tickets with the same sentence ("the order in the API has ...") were read in two ways: two put the field into the list, one did not. Nobody compares sister changes. | Open |
+| W55 | The reviewer passed a search page that answers 500 for one odd address (`%00`). | Open, with W31 |
+| W56 | New tests that count table columns break as soon as a sister change adds a column. | Open |
+| W65 | A person's push to a change that waits in the line can stay without a run and without a comment. Hours later the turn ends with "somebody pushed", and the next `/zforge merge` is refused as "not finished yet", without saying that a plain `/zforge` is needed. | Open, handed to the repair work |
+| W66 | On a high-risk change the reviewer before the deploy said STOP because the saved test result was older than the merge of main. The workflow writes that file only after the agent has finished, so this STOP should come each time (seen once). Nothing followed from it (see W40). | Open |
 
 ## Later waves
 

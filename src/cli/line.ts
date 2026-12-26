@@ -2,7 +2,7 @@
  * `zforge line ...` (trusted, workflow only; docs/superpowers/specs/2026-12-24-merge-line-design.md):
  * - `step --repo R --default-branch B --git-dir <dir> [--protected-file <file>] [--config C] [--change <id> --token <t>
  *   --outcome <success|failure|cancelled> --stage <stage> --tip <sha> --base <sha> --restarted yes|no --command <comment id> --limited yes|no --verified <code sig>]`:
- *   one step of the merge line after a run (without --change: after a closed pull request, or the weekly sweep). Prints
+ *   one step of the merge line after a run (without --change: after a closed pull request, or the daily sweep). Prints
  *   what it did.
  * - `wanted --repo R --pr n --change <id> [--token <t>] --git-dir <dir> [--config C]`: prints `turn <request id>` (this run
  *   has the turn; with ` verify` after it when the code is no longer that of the request), `queue <request id>` (the
@@ -16,7 +16,7 @@ import { bareGit, type RunGit } from '../git/branch-update.js';
 import { GhCliClient, type CommandRunner } from '../github/client.js';
 import { dispatchArgs } from '../review/restart.js';
 import { PROTECTED_PATHS } from '../install/install.js';
-import { codeAsAsked, lineStep, readAgain, readRequest, type RunEnd } from '../line/step.js';
+import { codeAsAsked, lineStep, patient, readAgain, readRequest, type RunEnd } from '../line/step.js';
 import { gitLineStore } from '../line/store.js';
 import { config, parse, parsePr, required, UsageError, commitIdentityFrom } from './context.js';
 import { spawnRunner } from './runner.js';
@@ -85,7 +85,8 @@ export async function lineStepCmd(argv: string[], exec: CommandRunner = spawnRun
       limited: v['limited'] === 'yes', command: Number(matching(v, 'command', /^([1-9][0-9]{0,18})?$/, 'a comment id')) || null,
     };
   }
-  if (!config(v).mergeLine.enabled) {
+  const cfg = config(v);
+  if (!cfg.mergeLine.enabled) {
     write('the merge line is off (mergeLine.enabled: false)\n');
     return 0;
   }
@@ -95,14 +96,14 @@ export async function lineStepCmd(argv: string[], exec: CommandRunner = spawnRun
   const git = await lineGit(v, repo);
   const done = await lineStep(
     {
-      gh, git, store: gitLineStore(git, warn),
+      gh, git, store: gitLineStore(git, warn, sleep),
       // The workflow of the default branch runs the turn, as for a restarted AI review.
       dispatch: async (change, t) => (await exec('gh', [...dispatchArgs(change, defaultBranch, t), '--repo', repo])).exitCode === 0,
       token: () => randomBytes(16).toString('hex'),
       now: () => new Date(),
       sleep,
     },
-    { run, defaultBranch, protectedPaths },
+    { run, defaultBranch, protectedPaths, config: cfg },
   );
   write(done.map((l) => `merge line: ${l}\n`).join(''));
   return 0;
@@ -119,10 +120,10 @@ export async function lineWantedCmd(argv: string[], exec: CommandRunner = spawnR
   };
   if (!config(v).mergeLine.enabled) return say('no disabled');
   try {
-    const git = await lineGit(v, repo);
+    const git = patient(await lineGit(v, repo), sleep);
     const { request, tip } = await readAgain(sleep, () => readRequest({ gh, git }, change, pr), (x) => !x.request.counts && x.request.why === 'unreadable');
     if (!request.counts) return say(`no ${request.why}`);
-    const { turn } = (await gitLineStore(git, warn).load()).state;
+    const { turn } = (await gitLineStore(git, warn, sleep).load()).state;
     if (t === '' || turn?.change !== change || turn.token !== t) return say(`queue ${request.id}`);
     return say(`turn ${request.id}${(await codeAsAsked(git, { codeAt: request.codeAt, tip, change })) ? '' : ' verify'}`);
   } catch (e) {

@@ -17,17 +17,21 @@ Follow `superpowers:requesting-code-review` for the reviewer fallback. Use it wh
 - `pre-done`: given the test output, `review.md` and `security.md`, is this change complete and safe for human review?
 - `pre-deploy`: is the verified evidence complete and is anything about this deploy risky or irreversible?
 
+In a `verify` run, add this to the `pre-done` and `pre-deploy` questions: the test results on disk are from before this run; zforge runs the tests again on the final code after this run, overwrites `test-output.txt` and `test-result.json` and holds the change when they fail. Their age, or that they are from before a merge of the default branch, is no reason for STOP or concerns. A failing result that is about the present code still is.
+
 ## What the change is
 
 `zforge-work/changed-files.txt` lists the files this change adds, edits or removes; the workflow writes it before the run. Every other file was already on the default branch and is not part of the change. Put that list in the artefact you give the advisor or the reviewer, and say so. A file that is not on the list may be read for context, but is not a reason to hold this change. An empty list means no code has changed yet.
 
 ## Steps
 
+zforge checks the record against the run: it counts only when the answer is there, given before the `checkpoint record` call that names it. A reviewer's answer without APPROVE, CONCERNS or STOP is no answer: ask again. Ask and record in the main session, never in a subagent. Each checkpoint needs its own question and its own answer: one answer never serves two records.
+
 1. On a harness with an `advisor` tool, state the specific question for this checkpoint and the artefact it is about (spec, plan, diff summary or failure), then call the tool. No such tool counts as unavailable (step 3).
-2. Record the answer: `node .zforge/zforge.mjs checkpoint record --change <id> --id <ckpt> --source advisor --summary "<text>"`.
-3. On any advisor error, timeout, unavailability or empty answer, first record `node .zforge/zforge.mjs checkpoint record --change <id> --id <ckpt> --source advisor --advisor-error "<message>"` with a non-empty message. Then run the `reviewer` subagent on the strongest model the harness plan allows (`zforge.yaml` advisor.model if set), give it the same question and artefact, and record `node .zforge/zforge.mjs checkpoint record --change <id> --id <ckpt> --source reviewer-subagent --summary "<text>"`.
+2. Record the answer: `node .zforge/zforge.mjs checkpoint record --change <id> --id <ckpt> --source advisor --verdict <approve|concerns|stop> --summary "<text>"`.
+3. On any advisor error, timeout, unavailability or empty answer, first record `node .zforge/zforge.mjs checkpoint record --change <id> --id <ckpt> --source advisor --advisor-error "<message>"` with a non-empty message. Then run the `reviewer` subagent on the strongest model the harness plan allows (`zforge.yaml` advisor.model if set), give it the same question and artefact, and record `node .zforge/zforge.mjs checkpoint record --change <id> --id <ckpt> --source reviewer-subagent --verdict <approve|concerns|stop> --summary "<text>"`. Do the same when zforge says it saw no answer of the advisor.
 4. An advisor error is never a silent skip: the checkpoint stays unsatisfied until the advisor or the reviewer subagent has answered and been recorded.
-5. If the advisor or reviewer says STOP or raises a blocking concern, do not proceed: comment on the PR with the concern and end the run.
+5. If the advisor or reviewer says STOP or raises a blocking concern, record it with `--verdict stop`, do not proceed, comment on the PR with the concern and end the run. Never ask again for a better answer: a STOP holds until what it is about changes or a person overrules it.
 6. On harnesses without a native advisor (Copilot, Cursor) go straight to the `reviewer` subagent and record `--source reviewer-subagent`.
 7. Summaries contain the conclusion and reasons only, never secrets, tokens or environment values.
 

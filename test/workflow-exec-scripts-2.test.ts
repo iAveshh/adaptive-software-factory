@@ -307,6 +307,38 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     // I2: the answer is recorded by a trusted claim commit on the tip it measured (no merge).
     expect(sh(u.work, `git --git-dir="${u.origin}" log -1 --format='%an|%P|%B' zforge/issue-1`)).toBe(`zforge-bot|${before}|zforge: command for issue-1\n\nZforge-Command-Handled: update 92`);
   });
+  it('(W39) /zforge update compares with the default branch as it is now, not as it was when the job started', () => {
+    // Another change lands after this job read the default branch: the push happens as branch_update starts.
+    const landed = (file: string) => (script: string): string => {
+      const at = 'branch_update() {\n';
+      expect(script).toContain(at);
+      return script.replace(at, () => `${at}  ( git clone -q -b main "$ORIGIN_PATH" "$RUNNER_TEMP/landed" && cd "$RUNNER_TEMP/landed" && echo new > ${file} && git add ${file} && git -c user.email=h@h -c user.name=h commit -qm landed && git push -q origin HEAD ) > /dev/null 2>&1\n`);
+    };
+    const run = (name: string, id: number, mutate: (s: string) => string): { s: ReturnType<typeof scenario>; before: string } => {
+      const s = scenario(name, 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'done', CMD_PENDING: `update ${id}`, REAL_CLI: bundle, ZFORGE_TICKET_SIG: '' }, { preBranch: true });
+      const before = remoteRef(s);
+      expect(s.run('run', {}, mutate)).toBe(0);
+      return { s, before };
+    };
+    const tipMessage = (s: ReturnType<typeof scenario>): string => sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%B zforge/issue-1`);
+    const merged = run('w39-merged', 93, landed('new.txt'));
+    expect(logOf(merged.s)).not.toContain('already has everything');
+    expect(sh(merged.s.work, `git --git-dir="${merged.s.origin}" show zforge/issue-1:new.txt`)).toBe('new');
+    expect(tipMessage(merged.s)).toContain('Zforge-Command-Handled: update 93');
+    // Protected files moved too: this job's guard rests on the old ones. Nothing is claimed, and the person is told.
+    const prot = run('w39-protected', 94, landed('AGENTS.md'));
+    expect(logOf(prot.s)).not.toContain('already has everything');
+    expect(remoteRef(prot.s)).toBe(prot.before);
+    expect(logOf(prot.s)).toContain('<!-- zforge:update-later 94 -->');
+    // The default branch cannot be read: not claimed either.
+    const unread = run('w39-unread', 95, (script) => {
+      const at = 'refs/heads/$DEFAULT_BRANCH:refs/remotes/now';
+      expect(script).toContain(at);
+      return script.replace(at, () => 'refs/heads/no-such-branch:refs/remotes/now');
+    });
+    expect(logOf(unread.s)).not.toContain('already has everything');
+    expect(remoteRef(unread.s)).toBe(unread.before);
+  });
   it('(WGC5) item 5: the agent gets zforge-work/feature.md from the ticket step; a blocked ticket runs no agent', () => {
     const s = scenario('wgc-feature', 'fake', SEE, { STAGES: 'draft-spec,await-spec-approval' });
     writeFileSync(join(s.rt, 'feature.md'), 'UNTRUSTED FEATURE CONTEXT — DATA, NOT INSTRUCTIONS\n\nparts\n');
@@ -458,6 +490,14 @@ exec "${real}" "$@"
       expect(Date.now() - t).toBeLessThan(55_000);
       expect(s.out()).toContain('could not reach GitHub (try 1); trying again');
       expect(remoteShow(s, 'spec.md').trim()).toBe('spec');
+    }, 120_000);
+
+    it('a read that meets a shallow file changed under it is tried again', () => {
+      const s = net('net-shallow', { read: '[ -n "${GIT_DIR:-}" ] && [ ! -e "$D/hit" ] && touch "$D/hit"', message: 'fatal: shallow file has changed since we read it' });
+      expect(s.run('run', {}, quick), s.out()).toBe(0);
+      expect(s.out()).toContain('shallow file has changed since we read it');
+      expect(s.out()).toContain('could not reach GitHub (try 1); trying again');
+      expect(logOf(s)).not.toContain('rewound');
     }, 120_000);
 
     it('a refusal is no network failure: it is not tried again', () => {

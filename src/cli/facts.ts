@@ -7,7 +7,8 @@ import { runModel } from '../review/level.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { getAdapter } from '../harness/index.js';
-import { MAX_INPUT, readFromFile } from './input.js';
+import { MAX_INPUT, MAX_RUN_OUTPUT, readFromFile } from './input.js';
+import { lastResultLine } from '../harness/claude-code.js';
 import { spawnRunner } from './runner.js';
 import { raiseOnly } from '../risk/tier.js';
 import { deriveFacts, later, type FactsInput } from '../gates/facts.js';
@@ -125,7 +126,7 @@ function describeRun(text: string): string {
   try {
     o = JSON.parse(text) as typeof o;
   } catch {
-    return '';
+    o = lastResultLine(text) as typeof o;
   }
   if (typeof o !== 'object' || o === null || typeof o.num_turns !== 'number') return '';
   const secrets = secretValuesFrom();
@@ -157,7 +158,7 @@ export async function costRecord(argv: string[]): Promise<number> {
   let text = '';
   let unreadable: unknown;
   try {
-    text = readFromFile(from, join(folder.root, '..'), runnerTemp ? [runnerTemp] : []);
+    text = readFromFile(from, join(folder.root, '..'), runnerTemp ? [runnerTemp] : [], MAX_RUN_OUTPUT);
   } catch (e) {
     // With --stage a run without output is still a run: it is listed (below) before the refusal.
     if (stage === undefined) throw e;

@@ -13,7 +13,7 @@ The deploy job runs in the protected GitHub environment; its approval is the hum
 
 1. Stage check: the workflow runs you only after its trusted checks passed (stage `deploy`, evidence complete) and only when `pre-deploy` is missing. Continue only if the run prompt says `Stage: deploy`.
 2. Verify evidence (read-only): `node .zforge/zforge.mjs evidence verify --change <id> --exclude deploy.json`. It must exit 0. If not, write what is missing to `zforge-work/say.md` and end the run.
-3. Record `pre-deploy` by following `zforge-checkpoint`: is the verified evidence complete and is anything about this deploy risky or irreversible? If the advisor or reviewer says STOP, do not record an approving summary: comment the concern on the PR and end the run.
+3. Record `pre-deploy` by following `zforge-checkpoint`: is the verified evidence complete and is anything about this deploy risky or irreversible? If the advisor or reviewer says STOP, record it with `--verdict stop`, comment the concern on the PR and end the run.
 4. Check: `node .zforge/zforge.mjs checkpoint check --change <id> --before deploy` must exit 0.
 5. End the run. The workflow's trusted deploy step then runs the deploy with the environment's deploy secrets, which never reach this run, and records `deploy.json`.
 

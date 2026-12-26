@@ -63,7 +63,9 @@ describe('checkpoint records', () => {
     expect(fallbackNeeded(bad)).toBe(true);
     recordCheckpoint(folder, bad);
     expect(missingCheckpoints(folder, ['pre-design'])).toEqual(['pre-design']);
-    const fb = rec({ source: 'reviewer-subagent', advisorError: 'timeout' });
+    recordCheckpoint(folder, rec({ source: 'reviewer-subagent', advisorError: 'timeout' }));
+    expect(missingCheckpoints(folder, ['pre-design'])).toEqual(['pre-design']);
+    const fb = rec({ source: 'reviewer-subagent' });
     expect(fallbackNeeded(fb)).toBe(false);
     recordCheckpoint(folder, fb);
     expect(missingCheckpoints(folder, ['pre-design'])).toEqual([]);

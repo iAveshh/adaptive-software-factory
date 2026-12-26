@@ -42,6 +42,40 @@ describe('GhCliClient', () => {
     await expect(new GhCliClient(fake('', 1).run, 'o/r').branchPull('zforge/x')).rejects.toThrow();
   });
 
+  describe('reviews: an approval that GitHub dismissed because of a push', () => {
+    const rest = (id: number, state: string, login = 'rev1', at = id) => ({ id, user: { login }, state, submitted_at: `2026-12-24T10:00:0${at}Z`, commit_id: 'a'.repeat(40) });
+    const dismissal = (id: number, review_id: number, o: { commit?: string | null; state?: string } = {}) => ({
+      id, event: 'review_dismissed', actor: { login: 'x' }, created_at: `2026-12-24T11:00:0${id}Z`,
+      dismissed_review: { review_id, state: o.state ?? 'approved', dismissal_message: null, ...(o.commit === null ? {} : { dismissal_commit_id: o.commit ?? 'b'.repeat(40) }) },
+    });
+    const states = async (reviews: unknown[], events: unknown[] | 'down'): Promise<string[]> => {
+      const run: CommandRunner = async (_c, args) => (args[1]!.endsWith('/reviews') ? { stdout: JSON.stringify([reviews]), exitCode: 0 }
+        : events === 'down' ? { stdout: '', exitCode: 1 } : { stdout: JSON.stringify([events]), exitCode: 0 });
+      return (await new GhCliClient(run, 'o/r').reviews(4)).map((r) => r.state);
+    };
+
+    it('counts as the approval it was', async () => {
+      expect(await states([rest(1, 'DISMISSED')], [dismissal(2, 1)])).toEqual(['APPROVED']);
+    });
+
+    it('a dismissal by a person holds, also after one by a push', async () => {
+      expect(await states([rest(1, 'DISMISSED')], [dismissal(2, 1, { commit: null })])).toEqual(['DISMISSED']);
+      expect(await states([rest(1, 'DISMISSED')], [dismissal(2, 1), dismissal(3, 1, { commit: null })])).toEqual(['DISMISSED']);
+    });
+
+    it('stays dismissed: events that cannot be read, no event, another review\'s event, or not an approval', async () => {
+      expect(await states([rest(1, 'DISMISSED')], 'down')).toEqual(['DISMISSED']);
+      expect(await states([rest(1, 'DISMISSED')], [])).toEqual(['DISMISSED']);
+      expect(await states([rest(1, 'DISMISSED')], [dismissal(2, 9)])).toEqual(['DISMISSED']);
+      expect(await states([rest(1, 'DISMISSED')], [dismissal(2, 1, { state: 'changes_requested' })])).toEqual(['DISMISSED']);
+    });
+
+    it('not when the same reviewer decided again later; a comment and another reviewer change nothing', async () => {
+      expect(await states([rest(1, 'DISMISSED'), rest(2, 'CHANGES_REQUESTED')], [dismissal(3, 1)])).toEqual(['DISMISSED', 'CHANGES_REQUESTED']);
+      expect(await states([rest(1, 'DISMISSED'), rest(2, 'COMMENTED'), rest(3, 'CHANGES_REQUESTED', 'rev2')], [dismissal(4, 1)])).toEqual(['APPROVED', 'COMMENTED', 'CHANGES_REQUESTED']);
+    });
+  });
+
   it('mergeMethods reads what the repository allows, null where it does not say', async () => {
     const { run } = fake(JSON.stringify({ allow_merge_commit: false, allow_squash_merge: true, allow_rebase_merge: false }));
     expect(await new GhCliClient(run, 'o/r').mergeMethods()).toEqual({ merge: false, squash: true, rebase: false });
@@ -207,10 +241,17 @@ describe('GhCliClient', () => {
     expect(await new GhCliClient(r2, 'o/r').staleReviewDismissal('main')).toEqual({ classic: 'no', rules: 'no' });
   });
 
-  it('changedPaths uses gh pr diff --name-only', async () => {
-    const { run, calls } = fake('a.ts\nb/c.ts\n');
-    expect(await new GhCliClient(run, 'o/r').changedPaths(3)).toEqual(['a.ts', 'b/c.ts']);
-    expect(calls[0]).toEqual({ cmd: 'gh', args: ['pr', 'diff', '3', '--repo', 'o/r', '--name-only'] });
+  it('changedPaths reads the PR files API: both names of a rename, names as they are', async () => {
+    const out = ['["src/util/login.ts","src/auth/login.ts"]', '["src/auth/caf\u00e9.ts",null]', '["b/c.ts",null]'].join('\n') + '\n';
+    const { run, calls } = fake(out);
+    expect(await new GhCliClient(run, 'o/r').changedPaths(3)).toEqual(['src/util/login.ts', 'src/auth/login.ts', 'src/auth/caf\u00e9.ts', 'b/c.ts']);
+    expect(calls[0]).toEqual({ cmd: 'gh', args: ['api', 'repos/o/r/pulls/3/files?per_page=100', '--paginate', '--jq', '.[] | [.filename, .previous_filename] | @json'] });
+  });
+
+  it('changedPaths cannot tell at the 3000 files the API stops at (null)', async () => {
+    const files = (n: number): string => Array.from({ length: n }, (_, i) => `["f${i}",null]`).join('\n') + '\n';
+    expect(await new GhCliClient(fake(files(2999)).run, 'o/r').changedPaths(3)).toHaveLength(2999);
+    expect(await new GhCliClient(fake(files(3000)).run, 'o/r').changedPaths(3)).toBeNull();
   });
 
   it('labels uses gh pr view --json labels', async () => {
@@ -574,5 +615,18 @@ describe('GhCliClient: checks', () => {
     expect(await new GhCliClient(routed({ '/rules/': '[[]]', '/branches/main': JSON.stringify({}) }).run, 'o/r').requiredChecks('main')).toBeNull();
     expect(await new GhCliClient(routed({ '/rules/': 1 }).run, 'o/r').requiredChecks('main')).toBeNull();
     expect(await new GhCliClient(routed({ '/rules/': '[[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"a"}]}}]]', '/branches/main': 1 }).run, 'o/r').requiredChecks('main')).toBeNull();
+  });
+});
+
+describe('closeIssue', () => {
+  it('closes the issue as completed', async () => {
+    const seen: { args: string[]; input: unknown }[] = [];
+    const gh = new GhCliClient(async (_c, args) => {
+      seen.push({ args, input: JSON.parse(readFileSync(args[args.indexOf('--input') + 1]!, 'utf8')) });
+      return { stdout: '{}', exitCode: 0 };
+    }, 'o/r');
+    await gh.closeIssue(7);
+    expect(seen[0]!.args.slice(0, 4)).toEqual(['api', '-X', 'PATCH', 'repos/o/r/issues/7']);
+    expect(seen[0]!.input).toEqual({ state: 'closed', state_reason: 'completed' });
   });
 });

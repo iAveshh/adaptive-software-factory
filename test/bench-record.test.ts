@@ -39,6 +39,10 @@ describe('trialJson', () => {
     expect(j).toMatchObject({ pass: true, parts: { hidden: true, seedTests: true, format: null }, turns: 12, cost: { total: 0.375, perRun: [0.25, 0.125] }, integrity: null, jobs: 4 });
     // A run with no readable cost makes the total unknown, never zero.
     expect(trialJson({ ticket: '1', publicSolution: 'no', trial: 1, zforgeCommit: 'a', model: 'm', harnessVersion: 'h', run: { ...run, resultFiles: [f1, f3] }, grade: null, reviewRounds: null, integrity: null, wallMs: 1, reviewer: 'off', network: 'open' }).cost).toEqual({ total: null, perRun: [0.25, null] });
+    // zforge's CI builder prints stream-json: one object per line, the result last.
+    const f4 = join(d, 'run-4-stream.json');
+    writeFileSync(f4, `${JSON.stringify({ type: 'system', subtype: 'init' })}\n${JSON.stringify({ type: 'result', total_cost_usd: 0.5, num_turns: 3 })}\n`);
+    expect(trialJson({ ticket: '1', publicSolution: 'no', trial: 1, zforgeCommit: 'a', model: 'm', harnessVersion: 'h', run: { ...run, resultFiles: [f4] }, grade: null, reviewRounds: null, integrity: null, wallMs: 1, reviewer: 'off', network: 'open' })).toMatchObject({ turns: 3, cost: { total: 0.5, perRun: [0.5] } });
     // The cost.json total wins when it is given. An ungraded trial has pass null.
     const u = trialJson({ ticket: '1', publicSolution: 'no', trial: 1, zforgeCommit: 'a', model: 'm', harnessVersion: 'h', run, grade: null, costJsonTotal: 0.5, reviewRounds: null, integrity: null, wallMs: 1, reviewer: 'off', network: 'open' });
     expect(u).toMatchObject({ pass: null, parts: null, cost: { total: 0.5 } });

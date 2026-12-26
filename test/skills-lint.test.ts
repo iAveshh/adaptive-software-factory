@@ -163,6 +163,19 @@ describe('core skills content versus the library', () => {
         for (const id of requiredCheckpointsBefore(stage, tier)) expect(CHECKPOINT_IDS).toContain(id);
   });
 
+  it('a reviewer is told that old test results are no reason for STOP, since zforge runs the tests again', () => {
+    const texts = {
+      'zforge-verify': bundle.skills.find((x) => x.name === 'zforge-verify')!.content,
+      'zforge-checkpoint': bundle.skills.find((x) => x.name === 'zforge-checkpoint')!.content,
+      reviewer: bundle.agents.find((x) => x.name === 'reviewer')!.content,
+    };
+    for (const [name, text] of Object.entries(texts)) {
+      expect(text, name).toMatch(/runs the tests again/);
+      expect(text, name).toMatch(/no reason (for|to say) STOP/);
+      expect(text, name).toMatch(/failing result[^.]*present code/i);
+    }
+  });
+
   it('a checkpoint reviewer is told which files the change touches (D12)', () => {
     const skill = bundle.skills.find((x) => x.name === 'zforge-checkpoint')!.content;
     const reviewer = bundle.agents.find((x) => x.name === 'reviewer')!.content;
@@ -194,7 +207,7 @@ describe('core skills content versus the library', () => {
         for (const command of commands) {
           n += 1;
           const argv = [...command.slice(prefix.length).matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]!);
-          const filled = argv.map((a, i) => (!/^<.*>$/.test(a) ? a : argv[i - 1] === '--change' ? 'c1' : argv[i - 1] === '--id' ? 'stuck' : argv[i - 1] === '--source' ? 'reviewer-subagent' : 'text'));
+          const filled = argv.map((a, i) => (!/^<.*>$/.test(a) ? a : argv[i - 1] === '--verdict' ? 'approve' : argv[i - 1] === '--change' ? 'c1' : argv[i - 1] === '--id' ? 'stuck' : argv[i - 1] === '--source' ? 'reviewer-subagent' : 'text'));
           expect(await main([...filled, '--evidence-dir', dir]), `${name}: ${command}`).toBe(0);
         }
       }
@@ -216,6 +229,10 @@ describe('core skills content versus the library', () => {
 
   it('zforge-plan says which project commands a plan may rely on', () => {
     expect(skill('zforge-plan')).toContain('must not rely on any other project command');
+  });
+
+  it('zforge-build resolve mode: a merged spec\'s statement about its own time is no contradiction', () => {
+    expect(skill('zforge-build')).toContain('A statement in the spec of a merged change about its own time ("existing tests pass unchanged", "no other file changes") is not a promise about later changes and is no contradiction.');
   });
 
   it('zforge-build runs the configured build command before finishing, and says why', () => {
