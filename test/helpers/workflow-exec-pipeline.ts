@@ -214,6 +214,8 @@ console.log('fmt: formatted');
 const DEPLOY_JS = `const fs = require('fs'), path = require('path');
 fs.writeFileSync(path.join(__dirname, '..', 'deployed.json'), JSON.stringify({ hasToken: process.env.DEPLOY_TOKEN === 'dep-secret-value', gh: process.env.GH_TOKEN ?? null, sawEvidence: fs.existsSync(path.join(__dirname, 'zforge-evidence')) }));
 console.log('deployed with ' + process.env.DEPLOY_TOKEN);
+// A test's ../DEPLOY_FAIL: the deploy fails and says why, as a real one would.
+if (fs.existsSync(path.join(__dirname, '..', 'DEPLOY_FAIL'))) { console.error('release refused: quota used up'); process.exit(3); }
 `;
 
 /** Stub gh: GitHub state in $GHSTATE (JSON); logs every call. */
@@ -300,6 +302,8 @@ if (a[0] === 'api' && /^repos\\/o\\/r\\/pulls\\?head=/.test(a[1])) out([[]]);
 if (a[0] === 'api' && a[1] === 'graphql' && k.includes('reviewThreads(')) out([{ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } } } } }]);
 if (a[0] === 'api' && a[1] === 'graphql' && k.includes('parent { number title body')) out({ data: { repository: { issue: { parent: (S.relations || {}).parent ?? null } } } });
 if (a[0] === 'api' && a[1] === 'graphql' && k.includes('blockedBy(first: 50)')) out({ data: { repository: { issue: { subIssues: { nodes: [] }, blockedBy: { nodes: (S.relations || {}).blockers ?? [] }, parent: null } } } });
+// zforge command people (W70) asks for the commit that wrote plan.md: the default branch does not move here, so none.
+if (a[0] === 'api' && /^repos\\/o\\/r\\/commits\\?sha=[^&]+&path=zforge-evidence[^&]+plan\\.md&per_page=1$/.test(a[1])) out([]);
 // The deploy environment's protection rules; envRules null: the API call fails.
 if (a.length === 2 && a[0] === 'api' && /^repos\\/o\\/r\\/environments\\/[^/]+$/.test(a[1])) { if (S.envRules === null) process.exit(1); out({ name: 'staging', protection_rules: S.envRules }); }
 if (a[0] === 'api' && /\\/collaborators\\/[^/]+\\/permission$/.test(a[1])) {
@@ -308,6 +312,8 @@ if (a[0] === 'api' && /\\/collaborators\\/[^/]+\\/permission$/.test(a[1])) {
   out({ permission: S.perms[login] === 'maintain' ? 'write' : S.perms[login], role_name: S.perms[login] });
 }
 if (a[0] === 'pr' && a[1] === 'comment') {
+  // GH_FAIL_COMMENT: a comment that holds this text cannot be posted.
+  if (process.env.GH_FAIL_COMMENT && flag('--body').includes(process.env.GH_FAIL_COMMENT)) { process.stderr.write('HTTP 502'); process.exit(1); }
   S.comments.push(flag('--body'));
   (S.commentLog = S.commentLog || []).push({ id: S.comments.length, body: flag('--body'), user: { login: 'github-actions[bot]' }, created_at: new Date().toISOString() });
   save(); process.exit(0);
@@ -905,7 +911,7 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
         cur['GITHUB_PATH'] = stepPath;
         // The runner execs the step's shell directly (default `bash -e {0}`) on a script file.
         const file = join(rt, `step-${step['id']}.sh`);
-        writeFileSync(file, step['id'] === 'harness' && mutate !== undefined ? mutate((step['run'] as string).replace(PRELUDE_LOADER, () => PRELUDE_CORE)) : step['run']);
+        writeFileSync(file, (step['id'] === 'harness' || (step['id'] === 'deploy' && extra['MUTATE_DEPLOY_STEP'] === '1')) && mutate !== undefined ? mutate((step['run'] as string).replace(PRELUDE_LOADER, () => PRELUDE_CORE)) : step['run']);
         const argv = String(step['shell'] ?? 'bash -e {0}').split(' ').map((x) => (x === '{0}' ? file : x));
         const r = spawnSync(argv[0]!, argv.slice(1), { cwd: ws, env: cur, encoding: 'utf8' });
         if (existsSync(stepEnv)) for (const l of readFileSync(stepEnv, 'utf8').split('\n')) { const i = l.indexOf('='); if (i > 0) envAcc[l.slice(0, i)] = l.slice(i + 1); }

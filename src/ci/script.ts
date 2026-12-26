@@ -677,7 +677,8 @@ ${CLI} review restart --change "$CHANGE" --stage "$AI_STAGE" --outcome "$JOB_OUT
 
 /**
  * Step `check` of the deploy-check job (deploy.approval: environment): `ask=no` when the trusted CLI finds a deploy of
- * the same change and code already open in an earlier run; else, and on any failure, `ask=yes`. env: GH_TOKEN,
+ * the same change and code already open in an earlier run, a closed pull request, or protected files that differ from
+ * the default branch (W73; it comments then); else, and on any failure, `ask=yes`. env: GH_TOKEN,
  * DEFAULT_BRANCH, CHANGE, CODE (the run job's verified CODE SIG).
  */
 export const DEPLOY_CHECK_SCRIPT = `set -euo pipefail
@@ -2384,7 +2385,11 @@ comment() {
   local m="\${1//[$'\\r\\n']/ }"
   m="\${m//::/ }"
   printf 'zforge: %s\\n' "\${m//##\\[/ }"
-  post_why "$1" || echo "::warning::could not post the comment"
+  post_why "$1" || { SAID=""; echo "::warning::could not post the comment"; }
+}
+# $1: the stage whose evidence went on top of a concurrent push.
+raced_note() {
+  comment "Zforge: a concurrent push to zforge/$ID raced the evidence persist of stage $1; the evidence was persisted on top of it (nothing was forced), so any spec or plan change in that range makes the matching approval stale."
 }
 # Git-side state the agent could abuse. Always cleaned; 1 if a forbidden file or a link was present, 2 if something could
 # not be removed or made (the caller stops).
@@ -2939,7 +2944,7 @@ ${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv, appNet, net)}${KEEP_
   local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid pok attempt why built raced tell again began ran
   FIX_LOST=""
   FIX_TOLD=""
-  SAY=""
+  SAY="" SAID=""
   # Set when this run stopped at a usage limit of the account: the comment to post, and whether its claim was taken back.
   LIMIT_TEXT=""
   LIMIT_FREED=""
@@ -2958,7 +2963,7 @@ ${command.includes(MODEL_ARGS) ? READ_MODEL : ''}  # Verify runs for code that i
   if grep -q '"stop"' "$EV/checkpoints.json" 2> /dev/null; then
     tcli checkpoint stops --change "$ID" --code "\${TIP_CODE:-unknown}" --config "$ZFORGE_CONFIG" > /dev/null || echo "::warning::the STOP records could not be refreshed"
   fi
-  CKPT=ok
+  CKPT=ok PNOTE=""
   CKPT_NOTE="$RUNS/ckpt-$ITER-note"
   rm -f -- "$CKPT_NOTE" "$RUNS/ckpt-$ITER-before.json"
   if [ -f "$EV/checkpoints.json" ] && [ ! -L "$EV/checkpoints.json" ]; then cp -- "$EV/checkpoints.json" "$RUNS/ckpt-$ITER-before.json" || return 1; fi
@@ -2970,12 +2975,13 @@ ${line ? '  if [ "$stage" = resolve ]; then cp -- "$CONFLICTS" zforge-work/confl
   if [ -n "\${CMD_IN:-}" ]; then
     { [ ! -f "$CMD_IN/feedback.md" ] || cp -- "$CMD_IN/feedback.md" zforge-work/; } && { [ ! -f "$CMD_IN/human-findings.json" ] || { mkdir -p zforge-work/review && cp -- "$CMD_IN/human-findings.json" zforge-work/review/; }; }${ci ? ' && { [ ! -f "$CMD_IN/ci-results.md" ] || cp -- "$CMD_IN/ci-results.md" zforge-work/; }' : ''} || return 1
   fi
-  # What people with write access said (W24, W36), for the agents that would otherwise ask it again or undo it.
+  # What people with write access said (W24, W36), for the agents that would otherwise ask it again or undo it. At build
+  # and verify the command also prints PNOTE, the sentence about files changed since the plan was drafted (W70).
   case "$stage" in
     build | verify | ai-review | ai-fix)
       if [ -n "$PR" ]; then
         rm -f -- "$RUNS/people-$ITER.md"
-        tcli command people --repo "$GITHUB_REPOSITORY" --pr "$PR" --stage "$stage" --facts "$FACTS" --out "$RUNS/people-$ITER.md" || echo "::warning::what people wrote on the pull request could not be read; the agent runs without it"
+        PNOTE="$(tcli command people --repo "$GITHUB_REPOSITORY" --pr "$PR" --stage "$stage" --facts "$FACTS" --out "$RUNS/people-$ITER.md")" || echo "::warning::what people wrote could not be read"
         [ ! -f "$RUNS/people-$ITER.md" ] || cp -- "$RUNS/people-$ITER.md" zforge-work/people.md || return 1
       fi
       ;;
@@ -2984,7 +2990,7 @@ ${line ? '  if [ "$stage" = resolve ]; then cp -- "$CONFLICTS" zforge-work/confl
   RUN_NOTE=""
   case "$stage" in build | ai-fix | resolve) RUN_NOTE="${timeNote('$((HARNESS_TIMEOUT / 60))')}" ;; esac
   if [ "$stage" = build ] && fetch_tip && branch_has_code; then RUN_NOTE="$RUN_NOTE${EARLIER_NOTE}"; fi
-  ZFORGE_PROMPT="${SHELL_PROMPT}"
+  ZFORGE_PROMPT="${SHELL_PROMPT}$PNOTE"
   if [ "$stage" = verify ]; then ZFORGE_PROMPT="$ZFORGE_PROMPT${TEST_RESULTS_NOTE}"; fi
 ${line ? `  # A turn of the merge line: verify and the AI review hear which changes were merged in.
   if [ -n "\${TURN_ON:-}" ] && { [ "$stage" = verify ] || [ "$stage" = ai-review ]; }; then ZFORGE_PROMPT="$ZFORGE_PROMPT\${TURN_NOTE:-}"; fi
@@ -3160,7 +3166,7 @@ ${line ? `  # A failed turn that left the branch as it was keeps the record of i
   done
   PERSIST_SENT=""
   if [ "$pok" -eq 1 ] && [ -n "$raced" ]; then
-    comment "Zforge: a concurrent push to zforge/$ID raced the evidence persist of stage $stage; the evidence was persisted on top of it (nothing was forced), so any spec or plan change in that range makes the matching approval stale."
+    raced_note "$stage"
   fi
   if [ "$pok" -eq 0 ]; then
     echo "::error::could not persist the evidence"
@@ -3196,7 +3202,9 @@ ${line ? '  [ "$stage" != verify ] || own_verified\n' : ''}  # A verify run whos
     elif [ -z "$SYNC_FAILED" ] && [ "$bad" -ne 0 ]; then why="the verify agent run did not finish"; tell=side_comment
     elif [ -n "$SYNC_FAILED" ] || [ -z "$TESTED_SIG" ]; then why="the work tree could not be brought to, or compared with, the code pushed to zforge/$ID"
     else why="code was pushed during the verify run, so the tested code is no longer the code on zforge/$ID; comment /zforge to verify the new code"; fi
-    "$tell" "Zforge: the verification of stage verify was not recorded: $why."
+    # The run loop stops after this one: one comment with the reason and the next step, and none that only says it stopped.
+    [ "$bad" -ne 0 ] || SAID="$(tcli verify-note --change "$ID" --why "$why" --base "$BASE_SHA" --config "$ZFORGE_CONFIG")" || :
+    "$tell" "\${SAID:-Zforge: the verification of stage verify was not recorded: $why.}"
   fi
   if [ "$bad" -ne 0 ]; then
     if [ -z "$LIMIT_TEXT" ]; then
@@ -3403,7 +3411,7 @@ local_persist() {
   done
   PERSIST_SENT=""
   if [ "$pok" -eq 1 ] && [ -n "$raced" ]; then
-    comment "Zforge: a concurrent push to zforge/$ID raced the evidence persist of stage $stage; the evidence was persisted on top of it (nothing was forced), so any spec or plan change in that range makes the matching approval stale."
+    raced_note "$stage"
   fi
   if [ "$pok" -eq 0 ]; then
     echo "::error::could not persist the evidence"
@@ -3501,16 +3509,17 @@ ${line ? '  # This job ran the trusted tests of this code itself.\n  [ "$stage" 
 ` : ''}  if [ "$stage" != verify ] && [ -n "\${PERSIST_FORGED:-}" ]; then
     comment "Zforge: the verification record of stage $stage was cleared: a commit pushed while CI checked the local run carries a Zforge-Verified-Code line (or that range could not be read)."
   fi
+  local failing="\${TESTS_FAILED:+$(tcli verify-note --change "$ID" --only-tests --config "$ZFORGE_CONFIG")}"
   if [ "$stage" = verify ] && [ "\${PERSIST_VCODE:-none}" = none ]; then
     if [ -n "\${PERSIST_FORGED:-}" ]; then why="a commit pushed while CI checked it carries a Zforge-Verified-Code line, which only zforge's own evidence commits may carry (or that range could not be read)"
     elif [ -n "\${LINKS_BAD:-}" ]; then why="the tree has a symlink that resolves into zforge-evidence/, or a symlink inside it ($LINKS_BAD); remove it (code must not reach the evidence folder)"
     elif [ -n "$TESTS_FAILED" ]; then why="the trusted tests failed (see zforge-evidence/$ID/test-output.txt)"
     else why="the code on zforge/$ID changed while CI checked it, or the work tree could not be compared with it"; fi
-    comment "Zforge stopped: the verification of the local verify run was not recorded: $why. Run the stage locally again: node .zforge/zforge.mjs run $ID"
+    comment "Zforge stopped: the verification of the local verify run was not recorded: $why. Run the stage locally again: node .zforge/zforge.mjs run $ID$failing"
     return 1
   fi
   if [ -n "$TESTS_FAILED" ]; then
-    comment "Zforge stopped: the trusted tests failed on the code of the local $stage run (see zforge-evidence/$ID/test-output.txt). Fix it and run the stage locally again: node .zforge/zforge.mjs run $ID"
+    comment "Zforge stopped: the trusted tests failed on the code of the local $stage run (see zforge-evidence/$ID/test-output.txt). Fix it and run the stage locally again: node .zforge/zforge.mjs run $ID$failing"
     return 1
   fi
 }
@@ -4120,26 +4129,26 @@ branch_update() {
   own="$(own_sha)" || return 1
   [ -n "$own" ] || return 0
   fetch_tip && base_full && d="$(mktemp -d "$RUNNER_TEMP/upd.XXXXXX")" || return 1
-  # W39: a /zforge update is compared with the default branch as it is now, not as it was when this job started. A newer
-  # one is taken as BASE_SHA only with the same protected files (the guard's baseline, the CLI and the config are theirs).
-  if [ -n "$cmd" ]; then
-    local now=""
-    if ! { fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/$DEFAULT_BRANCH:refs/remotes/now" && now="$(fgit rev-parse refs/remotes/now)"; }; then
-      echo "::warning::$DEFAULT_BRANCH could not be read; /zforge update (comment $cmd) is left for a later run"
-      return 0
-    fi
-    if [ "$now" != "$BASE_SHA" ]; then
-      if [ "$(prot_sig "$now")" != "$BASE_LS" ]; then
-        # post_why, not comment (F11): no reason for a stop, so a later failure still gets its own comment.
-        post_why "<!-- zforge:update-later $cmd -->
+  # W39, W81: the default branch as it is now, not as it was when this job started. A newer one is taken as BASE_SHA only
+  # with the same protected files (the guard's baseline, the CLI and the config are theirs). Else, or when it cannot be
+  # read, an automatic update goes on with BASE_SHA, and a /zforge update is not used up. BASE_SHA takes the newer one
+  # only with a merge: the workspace clone holds it only then.
+  local now="" b="$BASE_SHA"
+  if fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/$DEFAULT_BRANCH:refs/remotes/now" && now="$(fgit rev-parse refs/remotes/now)" && [ "$(prot_sig "$now")" = "$BASE_LS" ]; then
+    b="$now"
+  elif [ -z "$cmd" ]; then
+    echo "not read afresh"
+  elif [ -z "$now" ]; then
+    echo "::warning::$DEFAULT_BRANCH could not be read; /zforge update (comment $cmd) is left for a later run"
+    return 0
+  else
+    # post_why, not comment (F11): no reason for a stop, so a later failure still gets its own comment.
+    post_why "<!-- zforge:update-later $cmd -->
 Zforge: $DEFAULT_BRANCH changed zforge's protected files while this run was working, so zforge/$ID was not updated. The \\\`/zforge update\\\` is not used up: the next run answers it (comment \\\`/zforge\\\` to start one)." || echo "::warning::could not post the comment"
-        return 0
-      fi
-      BASE_SHA="$now"
-    fi
+    return 0
   fi
   printf '%s\\0' "\${PROTECTED[@]}" > "$d/p"
-  r="$(tcli update plan --git-dir "$FR" --tip "$RTIP" --base "$BASE_SHA" --change "$ID" --stage "$STAGE" --default-branch "$DEFAULT_BRANCH" --protected-file "$d/p" --repo "$GITHUB_REPOSITORY" --pr "$PR" --config "$ZFORGE_CONFIG" \${cmd:+--command "$cmd"}${line ? ' ${TURN_ON:+--turn --conflicts-out "$d/conflicts.md"}' : ''})" || return 1
+  r="$(tcli update plan --git-dir "$FR" --tip "$RTIP" --base "$b" --change "$ID" --stage "$STAGE" --default-branch "$DEFAULT_BRANCH" --protected-file "$d/p" --repo "$GITHUB_REPOSITORY" --pr "$PR" --config "$ZFORGE_CONFIG" \${cmd:+--command "$cmd"}${line ? ' ${TURN_ON:+--turn --conflicts-out "$d/conflicts.md"}' : ''})" || return 1
   case "$r" in
     "merged "*)
       read -r _ c why n <<< "$r"
@@ -4152,6 +4161,7 @@ Zforge: $DEFAULT_BRANCH changed zforge's protected files while this run was work
         UPD=stop
         return 0
       fi
+      BASE_SHA=$b
       tgit fetch -q --no-tags "$FR" "$c" && tgit update-ref "refs/remotes/origin/zforge/$ID" "$c" && tgit reset -q --mixed "$c" && sync_to_pushed && upd_evidence "$c" || return 1
       [ "$why" = command ] || UPDATED=1
       # C3: the dependencies the job installed are the pre-merge tree's: they are installed again before the next build or
@@ -4162,7 +4172,7 @@ Zforge: $DEFAULT_BRANCH changed zforge's protected files while this run was work
 ${line ? `    "resolve "*)
       read -r _ c _ n <<< "$r"
       [[ "$c" =~ ^[0-9a-f]{40}$ ]] || return 1
-      UPD=resolve RESOLVE_AT="$c" RESOLVE_BEHIND="$n" CONFLICTS="$d/conflicts.md"
+      UPD=resolve BASE_SHA=$b RESOLVE_AT="$c" RESOLVE_BEHIND="$n" CONFLICTS="$d/conflicts.md"
       ;;
 ` : ''}    conflicts) UPD=wait ;;
     # posted: the CLI said why in this run, so the generic failure comment of on_exit is not added.
@@ -4413,7 +4423,7 @@ ${ai === null ? '' : `  # An ai-fix run changes the code: the verify after it ma
 `}  if [ "$STAGE" = "$LAST" ]${format ? ' && ! fmt_reverify' : ''}; then
     echo "::error::stage $STAGE repeated without progress"
     node -e '${reportSay(300)}${REPORT_ACTIONS}' "$LAST_RESULT" 2> /dev/null || echo "agent: no readable output"
-    comment "Zforge stopped: stage $STAGE did not advance after a run."
+    [ -n "\${SAID:-}" ] || comment "Zforge stopped: stage $STAGE did not advance after a run."
     FAILED=1
     break
   fi
@@ -5014,7 +5024,8 @@ fi
 # comment: a failure here changes nothing about the deploy.
 SPEND="$(tcli cost show --change "$ID" --config "$ZFORGE_CONFIG" 2> /dev/null || true)"
 [ -z "$SPEND" ] || SPEND=$'\\n\\n'"$SPEND"
-if [ "$DRC" -eq 0 ]; then comment "Zforge: deployed (see zforge-evidence/$ID/deploy.json).$SPEND"; else comment "Zforge: the deploy failed (exit $DRC); see zforge-evidence/$ID/deploy.json.$SPEND"; fi
+MSG="$(tcli deploy-note --change "$ID" --commit "$DEPLOY_TIP" --config "$ZFORGE_CONFIG")" || if [ "$DRC" -eq 0 ]; then MSG="Zforge: deployed (see zforge-evidence/$ID/deploy.json)."; else MSG="Zforge: the deploy failed (exit $DRC); see zforge-evidence/$ID/deploy.json."; fi
+comment "$MSG$SPEND"
 exit "$DRC"
 `;
 }
