@@ -61,8 +61,11 @@ export async function requestOf(o: {
   const id = found.id;
   const asked = Date.parse(found.at);
   if (id === undefined || Number.isNaN(asked)) return { counts: false, why: 'unreadable' };
-  if (!unedited(found)) return { counts: false, why: 'edited', id };
-  if (fixed) return { counts: false, why: 'fix-after', id };
+  // A newer comment that was answered "not finished" is the last one the person wrote: when the request before it is
+  // dead, they hear about that comment once the change is finished, not again about the old one.
+  const dead = (why: 'edited' | 'fix-after' | 'pushed-after'): RequestState => (early === undefined ? { counts: false, why, id } : tooEarly());
+  if (!unedited(found)) return dead('edited');
+  if (fixed) return dead('fix-after');
   const unreadable: RequestState = { counts: false, why: 'unreadable', id };
 
   const times = o.pushes.map((p) => Date.parse(p.at));
@@ -73,7 +76,7 @@ export async function requestOf(o: {
   try {
     for (const [i, p] of o.pushes.entries()) {
       if (times[i]! < asked || p.actor === WORKFLOW_BOT) continue;
-      if (!(await o.sameTree(p.before, p.after))) return { counts: false, why: 'pushed-after', id };
+      if (!(await o.sameTree(p.before, p.after))) return dead('pushed-after');
     }
   } catch {
     return unreadable;
