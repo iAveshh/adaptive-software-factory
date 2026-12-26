@@ -1530,9 +1530,9 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-26 (closed pull requests and newer answers). Render diff read for the claude-code default and AI-off
     // renders: only the resolve step's classify call and the pull request checks before paid runs and posts changed.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '3de6f44655cdb9e78a3f7133dac59d7b2586f98cb8b08d3a2b9cff58b161b13d'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '64c68b2927828e0cad61a179746f9ee1eabdccd8e3c12449866c816c40f73553'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'b5ffa921076191fc5762f0c72f9b07065244306efaea08ac7eb8fc5c88095a8c'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '26304ce9ac64d22d650595be9320861dcdbf946d47d819312de1ea48bb2d1571'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '37d8b91fb9504f7bf48515eb88edbccad60f3f11554d281d109ea2bd19dec926'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'ad5220d86fca3b1aa9d53311a24017bf4115ff0fd5a48af75333ca5b04f169f2'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1673,9 +1673,9 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-26 (closed pull requests and newer answers). Render diff read for the claude-code default and AI-off
     // renders: only the resolve step's classify call and the pull request checks before paid runs and posts changed.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '9c7b8310c07f6e935453b65418531cdaba181698bfd2bb001e226591f08c5b5e'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'f013c388e33a99a58f936e6db601fa6fd88f2f28922b2caf7471f360ac88cd1c'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'd1524459988f18737641099aaa935c8a65f436d4627072321556eeeb75b227c3'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'b310ab1865ac734993f1909a4ed2fdef921a4c9ccc2ffe3542fa3c13e3ec392a'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'c4e63459323a53cd34a9b81751e0f9eebf824cf35e1b14ca539eb072a1533ece'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'cbab225a36e2a6c173a6809b569d38e4b8ece38a70ef66ea1a8cbd6851b8fa7c'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2192,10 +2192,10 @@ describe('off render pin (Batch B, network limits)', () => {
   // Re-pinned 2026-12-26 (closed pull requests and newer answers). Render diff read for the claude-code default and AI-off
   // renders: only the resolve step's classify call and the pull request checks before paid runs and posts changed.
   const PINNED: Record<string, string> = {
-    'anthropic-key': '8c41e8374a6080f7c2cd56f0d505bd8be415d241a995b49bd537030e57f9a5a8',
-    'claude-licence': 'b33c3af4e8cc63408d9733206115d4c10ebd9d333f7408dd1cd4b4dcbdfbba67',
-    'openrouter-key': '935cf4bf3d9a5e011340444d36b87efb52f40a7fb5ba2a09b8e0c1b9da71534c',
-    'copilot-licence': '40a2f1676facda96dbdcf6cc8ca8be17fbeb52f3581f3cef0152e3e9425d93be',
+    'anthropic-key': '0134f8e87c61b2d6138826436b2d02d0cf5634f46fe87c8f3ecc758bf5b85463',
+    'claude-licence': '1172d21c5a11bfb0c78df9e2d211e8cd4e45d73f00b1c7a2f7b35eb691a34370',
+    'openrouter-key': '1a21bb4b6421b335463c44f8f41a7a9cf3c43797a55f3afa44fafcdfe5967a76',
+    'copilot-licence': '7d1252dcfc7be5e0e2171cd211dd92d99ae9acff3e44ae0942b22ca873d6799c',
   };
   // Re-pinned 2026-12-24 (the builder's runs get 120 steps), here and above: only `--max-turns 60` became 120 on the builder's
   // command line in the claude-code renders (render diff against the commit before checked). copilot-licence did not move.
@@ -3233,7 +3233,7 @@ esac
     // Re-pinned 2026-12-26 (closed pull requests and newer answers). Render diff read for the claude-code default and AI-off
     // renders: only the resolve step's classify call and the pull request checks before paid runs and posts changed.
     const text = renderWorkflow(zforgeConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } }), adapter);
-    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('1eac1dfa8d2aba5d45dc1c0d2d5eb61c0879bc09bd3cf6932ff4b1611d739484');
+    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('de18c880d642da6c1ae4e8d2909ee876fe955be2cc0df6e96cb5262e4ccc8912');
   });
 
   it('on: every script parses, and the widest render stays under 460,000 bytes', () => {
