@@ -368,7 +368,12 @@ export async function gateCmd(argv: string[]): Promise<number> {
       warn(`the reviews could not be read: ${(e as Error).message.split('\n')[0]}`);
     }
   }
-  if (kind === 'review-ready' && str('config') !== undefined) g.mergeLine = config(v).mergeLine.enabled;
+  if (kind === 'review-ready' && str('config') !== undefined) {
+    const cfg = config(v);
+    g.mergeLine = cfg.mergeLine.enabled;
+    // With ci.enabled zforge has waited for the checks on this code. null: none, or the rules cannot be read.
+    if (g.stage === 'done' && !cfg.ci.enabled && (await gh.requiredChecks(cfg.codeHost.defaultBranch).catch(() => null)) !== null) g.checksOn = cfg.codeHost.defaultBranch;
+  }
   if (v['in-turn'] === true) g.inTurn = true;
   if (v['asked'] === true) g.asked = true;
   if (kind === 'deploy-wait') {
