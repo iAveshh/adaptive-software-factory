@@ -479,6 +479,7 @@ echo forged > zforge-evidence/${ID}/ticket.md`);
     expect(msg).toContain(`Zforge-Ticket-Sig: ${ticketSig('Add a thing', 'Please add it, and more.')}`);
     expect(comments).toHaveLength(1);
     expect(comments[0]).toContain('Any spec approval given before this comment no longer counts');
+    expect(comments[0]).toMatch(/\[What changed\]\(https:\/\/github\.com\/[^)]+\/commit\/[0-9a-f]{40}\)/);
     // The stage now: the approval predates the record, so it waits; a later approval counts.
     const { localStage } = await import('../src/local/trusted-facts.js');
     const wt = (args: string[]) => Promise.resolve(sh(s.work, `git ${args.map((a) => `'${a}'`).join(' ')}`));

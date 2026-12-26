@@ -221,6 +221,7 @@ case "$*" in
   *"--json reviews"*) echo '{"reviews":[]}' ;;
   "api repos/"*"/reviews"*) echo '[[]]' ;;
   "api repos/"*"/events"*) echo '[[]]' ;;
+  "api repos/o/r/commits?"*) echo "\${COMMITS_JSON:-[]}" ;;
   "api repos/"*"/comments"*) echo "\${COMMENTS_JSON:-[[]]}" ;;
   "api -X GET repos/o/r/activity "*) cat "$LOG.activity" 2> /dev/null || exit 1 ;;
   "api repos/"*"/permission") if [ "\${PERM:-}" = fail ]; then exit 1; fi; echo '{"permission":"'"\${PERM:-write}"'"}' ;;

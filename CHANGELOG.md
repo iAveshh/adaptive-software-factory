@@ -4,6 +4,7 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 ## Unreleased
 
+- The notice that a ticket changed now links what changed and says what to do when something is new (`/zforge revise` before there is a plan, `/zforge fix` once the change is verified, else edit spec.md and plan.md).
 - A plan approved while the default branch moved is not built on old facts without a word: the build and verify prompts name the files of the plan that changed since it was drafted, and one comment on the pull request tells people. Nothing stops. **Needs your attention:** `zforge update`.
 - Fixed: zforge asked a person to approve a deploy that could only stop, because the default branch had changed protected files since the check, or the pull request was closed. It asks no more; where protected files differ, a comment says what to do. **Needs your attention:** run `zforge update` to get the new workflow; the job `deploy-check` now also has `pull-requests: write`, for that comment.
 - Fixed: the automatic merge of the default branch before plan, build or verify took it as it was when the run was triggered. It now takes it as it is at that moment, as `/zforge update` does. **Needs your attention:** `zforge update`.
