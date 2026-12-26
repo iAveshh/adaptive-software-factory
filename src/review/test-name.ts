@@ -233,9 +233,13 @@ const textValue = (value: string, num: boolean, budget: Budget): Val => {
 const WORD = /^(?:true|false|null|undefined)(?![\w$.])/;
 const wordValue = (text: string): Val => ({ text, num: false, word: true });
 
+/** Lists and objects nested deeper than this are not read: each level is a call of `valueAt`. */
+const DEPTH_MAX = 50;
+
 /** The value written from `from` to `to`: a string, a number, a literal word, a list or an object, and nothing done to it. */
-function valueAt(code: string, bare: string, pair: Map<number, number>, [from, to]: Range, budget: Budget): Val {
+function valueAt(code: string, bare: string, pair: Map<number, number>, [from, to]: Range, budget: Budget, depth = 0): Val {
   spend(budget);
+  if (depth > DEPTH_MAX) return null;
   const i = skipSpace(code, from);
   if (code[i] === "'" || code[i] === '"' || code[i] === '`') {
     const s = literal(code, i);
@@ -246,7 +250,7 @@ function valueAt(code: string, bare: string, pair: Map<number, number>, [from, t
   const word = WORD.exec(code.slice(i, i + 12))?.[0];
   if (word !== undefined) return tail(code, i + word.length) < to ? null : wordValue(word);
   if ((code[i] !== '[' && code[i] !== '{') || tail(code, (pair.get(i) ?? bare.length) + 1) < to) return null;
-  if (code[i] === '[') return { items: parts(bare, pair, i, budget).map((p) => valueAt(code, bare, pair, p, budget)) };
+  if (code[i] === '[') return { items: parts(bare, pair, i, budget).map((p) => valueAt(code, bare, pair, p, budget, depth + 1)) };
   const keys = new Map<string, Val>();
   let skip = false;
   for (const [a, b] of parts(bare, pair, i, budget)) {
@@ -258,7 +262,7 @@ function valueAt(code: string, bare: string, pair: Map<number, number>, [from, t
     const name = key[1] ?? key[2] ?? key[3]!;
     const start = at + key[0].length;
     if (/^(?:skip|todo)$/.test(name) && !(key[4] === ':' && /^\s{0,50}false\b/.test(code.slice(start, start + 60)))) skip = true;
-    keys.set(name, key[4] === ':' ? valueAt(code, bare, pair, [start, b], budget) : null);
+    keys.set(name, key[4] === ':' ? valueAt(code, bare, pair, [start, b], budget, depth + 1) : null);
   }
   return { keys, skip };
 }

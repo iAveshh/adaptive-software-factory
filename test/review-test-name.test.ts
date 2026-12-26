@@ -345,4 +345,11 @@ describe('the work is bounded', () => {
   it('thousands of loops and loop titles', () => {
     timed(`const L = ['x1'];\nfor (const c of L) { it(c.name, () => {}); }\n`.repeat(20000), 'a made up test name');
   }, 60_000);
+  it('a value nested very deep in a table is no value', () => {
+    for (const [open, close] of [['[', ']'], ['{ a: ', ' }']] as const) {
+      const text = `it.each([${open.repeat(5000)}1${close.repeat(5000)}])('takes %s', () => {});\nit('plain title here', () => {});`;
+      look(text, ['takes 1'], 'absent');
+      look(text, ['plain title here'], 'runs');
+    }
+  });
 });
