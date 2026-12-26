@@ -115,7 +115,7 @@ describe('a met needs proof zforge can check', () => {
     await held(test('src/a.test.ts', "it's quoted"));
     await refused(test('src/b.test.ts', 'returns 404'), /is not in the reviewed commit/);
     await refused(test('src/a.ts', 'two three'), /is not a test file/);
-    await refused(test('src/a.test.ts', 'returns 500 on a bad id'), /is not in src\/a\.test\.ts/);
+    await refused(test('src/a.test.ts', 'returns 500 on a bad id'), /the test "returns 500 on a bad id" is not in src\/a\.test\.ts/);
     await refused(test('src/a.test.ts', 'it'), /too short/);
     await refused(met({ by: 'test' }), /names no test/);
     put('src/new.test.ts', 'not committed anywhere');
@@ -124,6 +124,21 @@ describe('a met needs proof zforge can check', () => {
     await refused(test('src/a.test.ts', 'rejects ${kind} ids with 400'), /test run did not pass/);
     rmSync(join(ev, ID, 'test-result.json'));
     await refused(test('src/a.test.ts', 'rejects ${kind} ids with 400'), /test run did not pass/);
+  });
+  it('the reason names the test that was looked for, and the name can do no harm where it is shown', async () => {
+    const name = 'has `tick` | pipe @octocat <!-- <b>x</b>\nfixes #5';
+    const got = await one(met({ by: 'test', test: { file: 'src/a.test.ts', name } }));
+    expect(got.evidence).toContain('the test "has `tick` | pipe @');
+    expect(got.evidence).not.toMatch(/\n|<!--|<b>|@octocat|fixes #5/);
+    const row = criteriaTable(rec().criteria!).full.split('\n').at(-1)!;
+    expect(row).toContain('the test "has `tick` \\| pipe');
+    expect(row.match(/(?<!\\)\|/g)).toHaveLength(4);
+    expect(all()[0]!.body).not.toMatch(/<!--|<b>|@octocat/);
+    expect(readFileSync(join(ev, ID, 'ai-review.json'), 'utf8')).not.toMatch(/@octocat|<b>/);
+    put('src/s.test.ts', "it.skip('a test left out', () => {});");
+    git('add', '-A');
+    git('commit', '-qm', 's');
+    await refused(met({ by: 'test', test: { file: 'src/s.test.ts', name: 'a test left out' } }), /the test "a test left out" in src\/s\.test\.ts is skipped or todo/);
   });
   it('by code: the line exists in the reviewed commit, and why says nothing can run it', async () => {
     const code = (f: string, line: number, why?: string) => met({ by: 'code', file: f, line, ...(why === undefined ? {} : { why }) });
@@ -223,7 +238,7 @@ describe('a test proof names a test that runs', () => {
     for (const [name, why] of bad) await refused(test(path, name), why);
   };
   const SKIPPED = /is skipped or todo/;
-  const ABSENT = /the named test is not in/;
+  const ABSENT = /the test ".+" is not in /;
 
   it('in JavaScript and TypeScript it is the quoted first argument of a test call', async () => {
     await each('src/b.test.ts', [

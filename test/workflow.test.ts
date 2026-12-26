@@ -1531,10 +1531,15 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-26 (merge of main, the merge line repairs, in the approved layout): render diff checked against this branch before the merge: only main's added lines, the two new comments in our layout.
     // Re-pinned 2026-12-26 (all six and the pins below): main's later changes and their texts in the layout; keep_unpushed, the
     // records, pr_text and the stamp functions moved to the prelude (the size limit).
+    // Re-pinned 2026-12-25 (review proofs): the reviewer's renders gained REVIEW_HEAD and `review record --head` only (checked by
+    // taking those lines out of the new renders, which gives the old hashes).
+    // Re-pinned 2026-12-26 (the network set-up's three looks at once): only the prelude's sha256 changed in these renders.
+    // Re-pinned 2026-12-26 (closed pull requests and newer answers). Render diff read for the claude-code default and AI-off
+    // renders: only the resolve step's classify call and the pull request checks before paid runs and posts changed.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '1433fa859d24d9fd2a7bb82540f7dc05cadfd9d5a02119cc85809537c929f91f'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '599f1c925ad5cac7033457d49a34fe2c166a7175c1a689ab647433510b2ea24d'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'aecdaeae955978d1827cf8f1b27f75c468559198451dc8c561dd4d929262b784'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '02bebe310e517b644272a03d100514e6c1f93b0add02a411a5ae943c3affee28'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '9fe8ab2e60dc8f688af373126f64b5c53b3ff7035ff437326628d75a53a9bfb3'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '12a4d22b89fdcd79e8dccac33a2a74a729b077698d23f8c1a10eef5a84124610'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1678,10 +1683,13 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-25 (the zforge line is the first thing in every text): post_why calls sign(), and each shell comment has the
     // line before its text (render diff checked: only those).
     // Re-pinned 2026-12-26 (merge of main, the merge line repairs, in the approved layout): render diff checked against this branch before the merge: only main's added lines, the two new comments in our layout.
+    // Re-pinned 2026-12-26 (the network set-up's three looks at once): only the prelude's sha256 changed in these renders.
+    // Re-pinned 2026-12-26 (closed pull requests and newer answers). Render diff read for the claude-code default and AI-off
+    // renders: only the resolve step's classify call and the pull request checks before paid runs and posts changed.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '2839f59dd8e8919c1ff3a1d368b8bcf7025f4263cb836c0c003afd99a3202bce'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '65cab7bc572351797fd6123803b4c6e603359e9820c8f2b1fbb8597b9c387476'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'cd155ef00574ce55330c1a44012676b5a0a940fcc25900114b9bcb2d04d35332'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'a9cdd596cfee686710df4a7d05630f07ba91d08714d9d79562b6dc7c3c65168a'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '2516b681bc6a878e72e2ff419ea5b387d89918d78659e1ce8b9ff56ba4d368df'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '0f8895e4ac67d743d215b57af969e87fee4b07e8b8b04ff681984cea8660a269'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2202,11 +2210,15 @@ describe('off render pin (Batch B, network limits)', () => {
   // Re-pinned 2026-12-25 (review repairs of the GitHub text), here and above: the sign step's marker loop, stop and comment
   // texts, the stamped comment, spec/plan ready --facts, and when the description is redrawn; render diff checked.
   // Re-pinned 2026-12-26 (merge of main, the merge line repairs, in the approved layout): render diff checked against this branch before the merge: only main's added lines, the two new comments in our layout.
+  // Re-pinned 2026-12-25 (review proofs): the reviewer's renders gained REVIEW_HEAD and `review record --head` only (checked by
+  // taking those lines out of the new renders, which gives the old hashes).
+  // Re-pinned 2026-12-26 (closed pull requests and newer answers). Render diff read for the claude-code default and AI-off
+  // renders: only the resolve step's classify call and the pull request checks before paid runs and posts changed.
   const PINNED: Record<string, string> = {
-    'anthropic-key': 'e8decae5a2d3d4a60d3e28cf23c88ef307967d8ada9a0589233fee9ee8672940',
-    'claude-licence': 'c1a4d2e45dbe90fca710f6464436ebb8d57b5ac2d4ebe3be322b7d36cad53625',
-    'openrouter-key': 'e5cb09e9ae73c2b0a05a3bc5b5a48d01cf561d0ac8f571c86f677ff8a446a602',
-    'copilot-licence': 'f98e37a06c8b4a6f63ed88236a5f2b6104afd8435bc49b447d8ea56d22f806de',
+    'anthropic-key': '23968db98875a86bfaf88d318860969caa8407ca23da806af7d28b1588eb3c34',
+    'claude-licence': '5791d4c497022fa410e892efd363b68e1a0c16f1386b0697ee8a67b96799750c',
+    'openrouter-key': 'af03557d64af0c155534bc7acbfd7647870a89ea9448cacf10d31406980bd521',
+    'copilot-licence': 'b2ae4d9f7c72966bf51947b308252819dc693479b4f5a44a2ef0fc6929a3c23a',
   };
   // Re-pinned 2026-12-24 (the builder's runs get 120 steps), here and above: only `--max-turns 60` became 120 on the builder's
   // command line in the claude-code renders (render diff against the commit before checked). copilot-licence did not move.
@@ -3244,8 +3256,12 @@ esac
     // Re-pinned 2026-12-25 (the workflow's stop texts in the approved layout): only the texts of comments, the deploy job's
     // deployed comment (merge box, spend fold) and RUN_URL; render diff checked.
     // Re-pinned 2026-12-26 (merge of main, the merge line repairs, in the approved layout): render diff checked against this branch before the merge: only main's added lines, the two new comments in our layout.
+    // Re-pinned 2026-12-25 (the job line says on the pull request when it ends badly: one new step; render diff checked).
+    // Re-pinned 2026-12-25 (the line runs daily: a second cron, and the health job takes only Monday's; render diff checked).
+    // Re-pinned 2026-12-26 (closed pull requests and newer answers). Render diff read for the claude-code default and AI-off
+    // renders: only the resolve step's classify call and the pull request checks before paid runs and posts changed.
     const text = renderWorkflow(zforgeConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } }), adapter);
-    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('25b3f20b48f5f3650914301d92efe56a52dbe8b5e0ca2a01b49cf268dc9b7e2d');
+    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('6ee7c133caccfa0b6f0e91e18980b4a8c45256b7411b6f24cd4236f4d29c88a1');
   });
 
   it('on: every script parses, and the widest render stays under 460,000 bytes', () => {

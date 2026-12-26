@@ -588,8 +588,10 @@ On 2026-12-25 the owner changed this for bugs: the serious ones are repaired now
 - [x] The AI review asks for proof and looks at load (W31, W38, part of W33): merged, PR 79.
 - [x] An advisor or reviewer answer counts only when zforge saw it, and a STOP is kept (W3, W4): merged, PR 81.
 - [x] The risk tier sees both names of a renamed file, and changes with more than 300 files work: merged, PR 82.
-- [ ] zforge goes on after an answer or a dismissal, and agents read what people wrote: PR 84.
-- [ ] The faults of the merge line (repaired in PRs 78 and 83) and the smaller gaps seen in wave 3: PR 85 holds the waits without a word and part of the slow start. The State column of `acceptance/stress-test.md` says what is still open.
+- [x] zforge goes on after an answer or a dismissal, and agents read what people wrote: merged, PR 84. Not seen on real GitHub yet, waits for wave 5.
+- [x] The smaller gaps seen in wave 3, the waits without a word and part of the slow start: merged, PR 85. The State column of `acceptance/stress-test.md` says what is still open.
+- [x] No paid work on a change that is merged or closed, and one run for several answers (W68, W76): merged, PR 86, waits for wave 5.
+- [x] The AI review finds the cases of a table test by the name the test run prints (W71): merged, PR 87, waits for wave 5.
 - [ ] Waves 4 and 5 run with the repairs and show whether they hold on real GitHub.
 
 The waves:
@@ -597,12 +599,12 @@ The waves:
 - [x] Wave 1 (10 small tickets): learnings W1 to W18 recorded.
 - [x] Wave 2 (24 connected tickets): learnings W19 to W39 recorded.
 - [x] Wave 3 (20 tickets that collide on purpose): learnings W40 to W67 recorded.
-- [ ] Wave 4: record its learnings.
+- [x] Wave 4 (16 tickets: unclear ones, planted bugs, faults on purpose): learnings W68 to W89 recorded.
 - [ ] Wave 5: record its learnings.
 - [ ] After the last wave, with the owner: go through the learnings that are still open and decide on the new features among them.
 - [ ] In the same talk: should zforge learn from its own runs? That is Phase 2 and the parked branch `lessons` (one lesson per change, read by later agents). It was parked because ticket text could influence later agents, and because no need was shown.
 
-Changed on 2026-12-25: the owner wants the serious bugs repaired at once ("fix these"); pull requests 76 to 79 and 81 to 83 are merged (2026-12-26). They go into the test repository between waves 3 and 4. None of them has been seen on real GitHub yet; wave 4 is that test. From wave 4 on Sonnet 5.6 builds and Opus 5.6 reviews; the ceiling of the whole test is 300 USD at API prices, on the owner's licence.
+Changed on 2026-12-25: the owner wants the serious bugs repaired at once ("fix these"); pull requests 76 to 79 and 81 to 83 are merged (2026-12-26). They ran in wave 4 on real GitHub; the State column says which of them were seen working. From wave 4 on Sonnet 5.6 builds and Opus 5.6 reviews; the ceiling of the whole test is 300 USD at API prices, on the owner's licence.
 
 Three learnings of wave 3 wait for the talk after the last wave: the step that solves conflicts may touch only the files with a conflict (W43), the override of the review counts for one state of the code (W58), and nobody in zforge may renumber a migration (W59).
 

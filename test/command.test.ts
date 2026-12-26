@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   classifyComment, commandDone, decide, FEEDBACK_HEADER, feedbackFile, FINDINGS_HEADER, FIX_THREADS_MAX, handledFromLog, humanFindings, isResume, newestCommand,
-  COMMANDS_HELP, parseCommand, pendingCommand, REVISE_CAP, wasVerified, peopleFile, peopleFor, PEOPLE_HEADER, FEEDBACK_CAP, type CommandClient, type CommandComment, type ReviewBody,
+  COMMANDS_HELP, newerAnswerRun, parseCommand, pendingCommand, runKind, REVISE_CAP, wasVerified, peopleFile, peopleFor, PEOPLE_HEADER, FEEDBACK_CAP, type CommandClient, type CommandComment, type ReviewBody,
 } from '../src/github/command.js';
 import { GhCliClient, type IssueComment, type ReviewComment, type ReviewThread } from '../src/github/client.js';
 import type { RunFacts } from '../src/gates/gates.js';
@@ -574,5 +574,103 @@ describe('several /zforge commands before a run (R6, N3)', () => {
     expect(r.feedback).not.toContain('unrelated');
     expect(gh.posted[0]).toContain('It also passes on 1 earlier `/zforge revise` comment.');
     expect(handledFromLog('Zforge-Command-Handled: revise-spec 3\nZforge-Command-Handled: with-3 1').filter((h) => h.kind === 'revise-spec')).toHaveLength(1);
+  });
+});
+
+type C = IssueComment & { id: number };
+const sec = (n: number): string => `2026-12-17T10:00:0${n}Z`;
+const said = (id: number, body: string, o: Partial<C> = {}): C => ({ id, body, login: 'alice', at: sec(1), updatedAt: o.at ?? sec(1), association: 'MEMBER', ...o });
+const reply = (id: number, body: string, o: Partial<ReviewComment> = {}): ReviewComment => ({ id, body, login: 'alice', at: sec(1), updatedAt: o.at ?? sec(1), association: 'MEMBER', inReplyTo: 5, path: 'a', ...o });
+const answersGh = (issue: C[], review: ReviewComment[] = []) => ({ issueComments: async () => issue, listReviewComments: async () => review, permission: async (l: string) => (l === 'eve' ? 'read' : 'write') });
+
+describe('newerAnswerRun (W8, W49): several answers give one run', () => {
+  const ask = (issue: C[], id: number, review: ReviewComment[] = [], thread = false) => newerAnswerRun(answersGh(issue, review), { pr: 7, id, thread });
+  it('three answers within a second: the two older runs end, the newest never does', async () => {
+    const all = [said(1, '/decide d1 a'), said(2, '/decide d2 b'), said(3, '/decide d3 c')];
+    expect(await Promise.all([1, 2, 3].map((id) => ask(all, id)))).toEqual([true, true, false]);
+    const dismissed = [said(1, '/dismiss f1 a'), said(2, '/dismiss f2 b')];
+    expect(await Promise.all([1, 2].map((id) => ask(dismissed, id)))).toEqual([true, false]);
+  });
+  it('a newer plain /zforge takes either over; a /decide and a /dismiss do not take each other over', async () => {
+    expect(await ask([said(1, '/decide d1 a'), said(2, '/zforge')], 1)).toBe(true);
+    expect(await ask([said(1, '/dismiss f1 no'), said(2, '/zforge')], 1)).toBe(true);
+    expect(await ask([said(1, '/decide d1 a'), said(2, '/dismiss f1 no')], 1)).toBe(false);
+    expect(await ask([said(1, '/dismiss f1 no'), said(2, '/decide d1 a')], 1)).toBe(false);
+  });
+  it('nothing else takes a run over', async () => {
+    for (const [why, other] of [
+      ['a stranger', said(2, '/decide d1 b', { login: 'eve' })],
+      ['a bot', said(2, '/decide d1 b', { bot: true })],
+      ['no accepted association', said(2, '/zforge', { association: 'CONTRIBUTOR' })],
+      ['edited', said(2, '/decide d1 b', { updatedAt: sec(5) })],
+      ['another command', said(2, '/zforge fix')],
+      ['starts no run', said(2, '/decide\nb')],
+      ['plain words', said(2, 'looks good')],
+    ] as const) expect(await ask([said(1, '/decide d1 a'), other], 1), why).toBe(false);
+  });
+  it('across the two kinds of comment the times count, and equal times skip nothing', async () => {
+    const issue = [said(100, '/decide d1 a', { at: sec(2) })];
+    expect(await ask(issue, 5, [reply(5, '/decide yes', { at: sec(1) })], true)).toBe(true);
+    expect(await ask(issue, 500, [reply(500, '/decide yes', { at: sec(3) })], true)).toBe(false);
+    expect(await ask(issue, 100, [reply(500, '/decide yes', { at: sec(3) })])).toBe(true);
+    expect(await ask(issue, 100, [reply(500, '/decide yes', { at: sec(2) })])).toBe(false);
+    expect(await ask(issue, 500, [reply(500, '/decide yes', { at: sec(2) })], true)).toBe(false);
+  });
+  it('a comment that is not found, or is no answer, goes on; a failed read throws', async () => {
+    expect(await ask([said(2, '/zforge')], 1)).toBe(false);
+    expect(await ask([said(2, '/zforge')], 5, [reply(5, 'why?')], true)).toBe(false);
+    await expect(newerAnswerRun({ ...answersGh([]), issueComments: async () => { throw new Error('x'); } }, { pr: 7, id: 1, thread: false })).rejects.toThrow('x');
+  });
+});
+
+describe('runKind: what a run of a pull request is', () => {
+  const run = async (body: string, o: { open?: boolean | 'fail'; event?: string; bot?: boolean; login?: string; posted?: string[]; more?: C[]; fail?: boolean; deploy?: boolean } = {}) => {
+    const out: string[] = [];
+    const mine = said(9, body, { login: o.login ?? 'alice' });
+    const gh = {
+      ...answersGh([mine, ...(o.more ?? []), ...(o.posted ?? []).map((b, i) => said(100 + i, b, { login: 'z' }))]),
+      ...(o.fail === true ? { listReviewComments: async (): Promise<ReviewComment[]> => { throw new Error('x'); } } : {}),
+      comment: async (_pr: number, b: string) => void out.push(b),
+      prOpen: async () => { if (o.open === 'fail') throw new Error('x'); return o.open ?? true; },
+      issueComment: async () => ({ id: 9, login: mine.login, body, bot: o.bot ?? false }),
+    };
+    return { kind: await runKind(gh, { pr: 7, event: o.event ?? 'issue_comment', comment: () => 9, line: () => true, deploy: o.deploy ?? false }), out };
+  };
+  it('a closed pull request: every event ends; revise, fix and update get the refusal a later run finds, /zforge one line', async () => {
+    for (const event of ['pull_request', 'pull_request_review_comment', 'run']) expect((await run('', { open: false, event })).kind, event).toBe('closed');
+    for (const k of ['fix', 'revise', 'update']) {
+      const r = await run(`/zforge ${k}`, { open: false });
+      expect(r.kind).toBe('closed');
+      expect(r.out[0], k).toContain(`<!-- zforge:command-handled 9 -->\n**\`/zforge ${k}\` of @alice was not run:** this pull request is closed or merged.`);
+    }
+    const plain = await run('/zforge', { open: false });
+    expect(plain.out).toHaveLength(1);
+    expect(plain.out[0]).toContain('Nothing was run: this pull request is closed or merged');
+    expect((await run('/zforge', { open: false, posted: plain.out })).out).toEqual([]);
+  });
+  it('a closed pull request: nothing is said to a stranger, a bot or an answer, and a merge command goes on', async () => {
+    for (const [body, o] of [['/zforge', { login: 'eve' }], ['/zforge', { bot: true }], ['/decide d1 a', {}]] as const) expect((await run(body, { ...o, open: false })).out, body).toEqual([]);
+    expect((await run('/zforge merge off', { open: false })).kind).toBe('merge-off');
+  });
+  it('the deploy job of a closed pull request: undeployed, and one comment says that nothing was deployed, whatever started it', async () => {
+    for (const [event, body] of [['pull_request', ''], ['issue_comment', '/zforge'], ['issue_comment', '/decide d1 a'], ['pull_request_review_comment', '/decide a']] as const) {
+      const r = await run(body, { event, open: false, deploy: true });
+      expect(r.kind, body).toBe('undeployed');
+      expect(r.out, body).toHaveLength(1);
+      expect(r.out[0]).toContain('**Nothing was deployed: this pull request was merged or closed before its deploy ran.**');
+      expect((await run(body, { event, open: false, deploy: true, posted: r.out })).out, body).toEqual([]);
+    }
+    expect((await run('', { event: 'pull_request', open: 'fail', deploy: true })).kind).toBe('other');
+  });
+  it('an open one, or a state that cannot be read: as before; an answer with a newer one is newer', async () => {
+    expect((await run('', { event: 'pull_request' })).kind).toBe('other');
+    expect((await run('', { event: 'pull_request', open: 'fail' })).kind).toBe('other');
+    expect((await run('/zforge', { open: 'fail' })).kind).toBe('resume');
+    expect((await run('/decide d1 a')).kind).toBe('other');
+    expect((await run('/decide d1 a', { more: [said(10, '/decide d2 b')] })).kind).toBe('newer');
+    expect((await run('/decide d1 a', { more: [said(10, '/decide d2 b')], fail: true })).kind).toBe('other');
+    // The deploy job: a person approved that deploy, so a newer answer does not end it; a closed pull request does.
+    for (const event of ['issue_comment', 'pull_request_review_comment']) expect((await run('/decide d1 a', { event, more: [said(10, '/decide d2 b')], deploy: true })).kind, event).toBe('other');
+
   });
 });

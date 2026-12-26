@@ -628,6 +628,65 @@ export interface PendingResult {
   also?: string[];
 }
 
+/** m8: the one answer to a command on a closed or merged pull request. */
+const closedRefusal = (cmd: { id: number; kind: string; login: string }): string =>
+  `${handledMarker(cmd.id)}\n${notRun(cmd, 'this pull request is closed or merged. Open a follow-up ticket for more work, or reopen the pull request and write the command again.')}`;
+
+/**
+ * The command that started a run on a closed or merged pull request: one short answer, once, to a person with write
+ * access; no agent runs. `/zforge revise|fix|update` gets the refusal a later run would find as recorded.
+ */
+export async function answerClosed(gh: Pick<CommandClient, 'issueComments' | 'permission' | 'comment'>, c: { pr: number; id: number; login: string; body: string; bot: boolean }): Promise<void> {
+  const kind = parseCommand(c.body)?.kind;
+  if (c.bot || (kind !== 'resume' && kind !== 'revise' && kind !== 'fix' && kind !== 'update')) return;
+  if (!(await personOf((l) => gh.permission(l))(c.login))) return;
+  const text = kind === 'resume'
+    ? `${answeredMarker(c.id)}\n**Nothing was run: this pull request is closed or merged.** For more work, open a follow-up ticket.`
+    : closedRefusal({ id: c.id, kind, login: c.login });
+  const marker = text.split('\n')[0]!;
+  if (!(await gh.issueComments(c.pr)).some((x) => x.body.includes(marker))) await gh.comment(c.pr, text);
+}
+
+/** The author associations the workflow's `if` accepts for a comment run. */
+const RUN_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
+
+interface AnswerComment { id?: number; login: string; at: string; updatedAt?: string; body: string; association?: string; bot?: boolean; inReplyTo?: number }
+
+/**
+ * W8, W49: whether a newer comment surely starts a run that records this answer comment too: a newer one of the same
+ * kind (`/decide`, a reply in a review thread counts; or `/dismiss`) or a plain `/zforge`, by a person the workflow
+ * accepts with write access, not edited since (the run is started by the text as created). A `/decide` run and a
+ * `/dismiss` run do not do each other's work (they go on at different stages), so neither takes the other over. Ids of
+ * the two kinds of comment cannot be compared: across kinds the times are, and equal times skip nothing. False when
+ * this comment is not found or is no answer. Throws when a read fails (the caller goes on).
+ */
+export async function newerAnswerRun(
+  gh: Pick<CommandClient, 'issueComments' | 'listReviewComments' | 'permission'>,
+  c: { pr: number; id: number; thread: boolean },
+): Promise<boolean> {
+  const [issue, review] = await Promise.all([gh.issueComments(c.pr), gh.listReviewComments(c.pr)]);
+  const mine = (c.thread ? review : issue).find((x) => x.id === c.id);
+  if (mine === undefined) return false;
+  const kindOf = (x: AnswerComment, thread: boolean): 'decide' | 'dismiss' | 'resume' | null => {
+    const b = x.body.toLowerCase();
+    if (thread) return x.inReplyTo !== undefined && b.startsWith('/decide ') ? 'decide' : null;
+    if (b.startsWith('/decide ')) return 'decide';
+    if (b.startsWith('/dismiss ')) return 'dismiss';
+    return parseCommand(x.body)?.kind === 'resume' ? 'resume' : null;
+  };
+  const kind = kindOf(mine, c.thread);
+  if (kind !== 'decide' && kind !== 'dismiss') return false;
+  const isPerson = personOf((l) => gh.permission(l));
+  const all = [...issue.map((x) => ({ x: x as AnswerComment, thread: false })), ...review.map((x) => ({ x: x as AnswerComment, thread: true }))];
+  for (const { x, thread } of all) {
+    const k = kindOf(x, thread);
+    if ((k !== kind && k !== 'resume') || x.id === undefined) continue;
+    const newer = thread === c.thread ? x.id > c.id : Date.parse(x.at) > Date.parse(mine.at);
+    if (newer && x.updatedAt === x.at && x.bot !== true && RUN_ASSOCIATIONS.has(x.association ?? '') && (await isPerson(x.login))) return true;
+  }
+  return false;
+}
+
 /** What a "started" comment says when a text did not reach the agent whole. */
 function cutNote(command: boolean, texts: number): string {
   return `${command ? ` Your command text was too long, so its end was cut off (the limit is 16,000 characters, fewer for some scripts). Put what is missing into review comments or a later command.` : ''}${texts > 0 ? ` ${texts} other text${texts === 1 ? ' was' : 's were'} cut at ${FIX_TEXT_CAP.toLocaleString('en-US')} characters.` : ''}`;
@@ -670,7 +729,7 @@ export async function pendingCommand(gh: CommandClient, o: { pr: number; issue: 
   };
   // m8: a closed or merged pull request runs no command: one refusal, recorded by the caller's claim.
   if (typeof gh.prOpen === 'function' && !(await gh.prOpen(o.pr))) {
-    await refuseOnce(`${handledMarker(cmd.id)}\n${notRun(cmd, 'this pull request is closed or merged. Open a follow-up ticket for more work, or reopen the pull request and write the command again.')}`);
+    await refuseOnce(closedRefusal(cmd));
     return { line: `refused ${cmd.id}` };
   }
   // /zforge update: the caller merges (src/git/branch-update.ts) and answers; any stage, no agent.
@@ -898,4 +957,54 @@ export async function classifyComment(gh: Pick<CommandClient, 'issueComments' | 
     await gh.comment(c.pr, `${marker}\n${text}`);
   }
   return p.kind;
+}
+
+const UNDEPLOYED = '<!-- zforge:not-deployed -->';
+/**
+ * What the run of pull request `pr` is (`zforge command classify`): classifyComment's answer for a comment run, `other`
+ * for any other event. Before that: `closed` when the pull request is closed or merged (a `/zforge`, revise, fix or
+ * update there gets its one answer; a merge command goes on), and `newer` for an answer comment that a newer comment's
+ * run reads too. A state or a newer comment that cannot be read ends nothing. `comment` and `line` are read only when
+ * needed; a comment that cannot be read throws (the workflow goes on). `deploy`: this is the deploy job; a person approved
+ * that deploy, so a newer answer does not end it, and on a closed pull request it is `undeployed`: one comment, and the
+ * job fails (a green job would show the environment as deployed).
+ */
+export async function runKind(
+  gh: Pick<CommandClient, 'issueComments' | 'listReviewComments' | 'permission' | 'comment' | 'prOpen'> & { issueComment(id: number): Promise<{ id: number; login: string; body: string; bot: boolean }> },
+  o: { pr: number; event: string; comment: () => number; line: () => boolean; deploy: boolean },
+): Promise<string> {
+  let open = true;
+  try {
+    open = (await gh.prOpen?.(o.pr)) !== false;
+  } catch {
+    process.stderr.write(`::warning::whether pull request #${o.pr} is still open could not be read; the run goes on\n`);
+  }
+  if (!open && o.deploy) {
+    process.stderr.write(`::error::nothing was deployed: pull request #${o.pr} is closed or merged\n`);
+    try {
+      if (!(await gh.issueComments(o.pr)).some((x) => x.body.includes(UNDEPLOYED))) {
+        await gh.comment(o.pr, `${UNDEPLOYED}\n**Nothing was deployed: this pull request was merged or closed before its deploy ran.**\n\n${box('IMPORTANT', '**Your turn, by what happened to it:**\n- **Merged:** its code is on the default branch and zforge does not deploy it. Deploy it as your project does, or open a follow-up ticket.\n- **Closed:** reopen it and comment `/zforge`.')}`);
+      }
+    } catch {
+      process.stderr.write('::warning::the comment that nothing was deployed could not be posted\n');
+    }
+    return 'undeployed';
+  }
+  const older = async (id: number, thread: boolean): Promise<boolean> => !o.deploy && newerAnswerRun(gh, { pr: o.pr, id, thread }).catch(() => false);
+  if (o.event !== 'issue_comment') {
+    if (!open) {
+      process.stderr.write(`::notice::pull request #${o.pr} is closed or merged: no agent runs\n`);
+      return 'closed';
+    }
+    return o.event === 'pull_request_review_comment' && (await older(o.comment(), true)) ? 'newer' : 'other';
+  }
+  const c = { pr: o.pr, ...(await gh.issueComment(o.comment())) };
+  if (!open) {
+    const k = parseCommand(c.body)?.kind;
+    if (k === 'merge' || k === 'merge-off') return classifyComment(gh, c, { line: o.line() });
+    await answerClosed(gh, c);
+    return 'closed';
+  }
+  const kind = await classifyComment(gh, c, { line: o.line() });
+  return kind === 'other' && (await older(c.id, false)) ? 'newer' : kind;
 }

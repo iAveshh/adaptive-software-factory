@@ -740,6 +740,13 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       }
       const stop = deliveredStop({ issue: ticketNo, repo: o.repo, defaultBranch, evidenceOnDefault, prs });
       if (stop !== null) throw new Stop(terminalStop(stop));
+    } else {
+      // A Jira key or another id: as CI's resolve, a merged or closed pull request with none open gets no agent run.
+      const own = (await d.gh.pullsByHead?.(branch).catch(() => {
+        err(`warning: the pull requests of ${branch} could not be read; the run goes on`);
+        return [];
+      }) ?? []).filter((p) => p.headRepo.toLowerCase() === o.repo.toLowerCase());
+      if (own.length > 0 && !own.some((p) => p.state === 'open')) throw new Stop(`pull request #${Math.max(...own.map((p) => p.number))} of ${branch} is merged or closed; nothing was run. Reopen it to go on, or start a new ticket.`);
     }
 
     // 4. The branch: from the remote zforge/<id> when it exists, else from the default branch.
