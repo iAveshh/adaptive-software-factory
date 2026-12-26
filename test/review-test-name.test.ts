@@ -46,7 +46,7 @@ describe('a case of a table is found under the title as printed', () => {
       "    [\"noon isn't before noon\", '2026-03-06'],",
       "  ])('%s', (_n, placed) => {});",
       "  it.each([[2, 3, -1.5]])('adds %i and %d and %f', () => {});",
-      "  it.each([['pear']])('takes %j or %o', () => {});",
+      "  it.each([['pear', 'fig']])('takes %j or %o', () => {});",
       "  it.each([['plum']])('takes %p', () => {});",
       "  it.each([['x1']])('row %# and %$ are 100%% of %s', () => {});",
       "  test.for([{ name: 'alpha', a: { b: 'beta' } }])('case $name has $a.b.', () => {});",
@@ -55,9 +55,9 @@ describe('a case of a table is found under the title as printed', () => {
       '});',
     );
     look(t, ['costs 1000 cents', 'Friday morning gives Tuesday', "noon isn't before noon", 'delivery date > Friday morning gives Tuesday', 'delivery date Friday morning gives Tuesday',
-      'test/x.test.ts > delivery date > Friday morning gives Tuesday', '%s', 'adds 2 and 3 and -1.5', 'adds 3 and 3 and 3', 'takes "pear" or \'pear\'',
+      'test/x.test.ts > delivery date > Friday morning gives Tuesday', '%s', 'adds 2 and 3 and -1.5', 'takes "pear" or \'fig\'',
       "takes 'plum'", 'row 0 and 1 are 100% of x1', 'case alpha has beta.', 'region north > sends the parcel', 'delivery date > region north'], 'runs');
-    look(t, ['Friday morning gives Monday', 'only in a comment row', 'only in a block row', 'adds 2 and 4 and 3', 'adds 1000 and 3 and 3', 'adds two and 3 and 3', 'takes pear or pear',
+    look(t, ['Friday morning gives Monday', 'only in a comment row', 'only in a block row', 'adds 2 and 4 and 3', 'adds 3 and 3 and 3', 'takes "fig" or \'pear\'', 'adds 1000 and 3 and 3', 'adds two and 3 and 3', 'takes pear or pear',
       'row one and 1 are 100% of x1', 'case gamma has beta.', 'region south > sends the parcel', 'Friday morning'], 'absent');
   });
   it('from a table held in a const of this file, or a tagged template', () => {
@@ -80,7 +80,7 @@ describe('a case of a table is found under the title as printed', () => {
     look("it.each([['pear']])('keeps ${raw} for %s', () => {});", ['keeps pear for pear'], 'absent');
   });
   it('%i takes a number only, and a commented line of a tagged table is no row', () => {
-    const t = src("it.each([['two', 2]])('adds %i up', () => {});", 'test.each`', '  who', '  // ${\'commented name\'}', "  ${'real name'}", "`('greets $who', () => {});");
+    const t = src("it.each([['two'], [2]])('adds %i up', () => {});", 'test.each`', '  who', '  // ${\'commented name\'}', "  ${'real name'}", "`('greets $who', () => {});");
     look(t, ['adds 2 up', 'greets real name'], 'runs');
     look(t, ['adds two up', 'greets commented name'], 'absent');
   });
@@ -182,6 +182,99 @@ describe('other languages', () => {
   });
 });
 
+describe('a name the plain reading found before is still found, with the same answer', () => {
+  it('go suites, packages and methods', () => {
+    const go = src('package a', 'func TestSuite(t *testing.T) { suite.Run(t, new(S)) }', 'func (s *S) TestMethod() { s.True(true) }', 'func TestOff(t *testing.T) { t.Skip() }');
+    look(go, ['TestSuite/TestMethod', 'pkg/TestSuite', 'S.TestMethod'], 'runs', 'a_test.go');
+    look(go, ['pkg/TestOff'], 'skipped', 'a_test.go');
+  });
+  it('pytest, ruby and java names in parts', () => {
+    const py = src('class TestSums:', '    def test_sum(self):', '        assert 1');
+    look(py, ['tests/test_a.py::TestSums.test_sum', 'TestSums.test_sum', 'test_a.py::TestSums::test_sum', 'test_a.py::TestGone::test_sum', 'TestSums#test_sum',
+      'tests/test_a/TestSums/test_sum'], 'runs', 'tests/test_a.py');
+    look('def test_adds\nend', ['SumsTest#test_adds', 'SumsTest::test_adds'], 'runs', 'a_test.rb');
+    look('@Test\nvoid addsUp() {}', ['SumsTest.addsUp', 'com.example.SumsTest#addsUp'], 'runs', 'SumsTest.java');
+  });
+  it('a literal title that reads like a path, a placeholder or a list', () => {
+    const t = src("it.skip('group one here', () => {});", "describe('group', () => { it('one here', () => {}); });", "it.each([['a']])('shows %s', () => {});",
+      "it('one; two', () => {});");
+    look(t, ['group one here'], 'skipped');
+    look(t, ['shows %s', 'one; two'], 'runs');
+  });
+});
+
+describe('the values of one title come from one row, under their own key or column', () => {
+  it('positional placeholders take the columns of one row', () => {
+    const t = src("it.each([['admin', 'allowed'], ['guest', 'refused']])('%s is %s', () => {});", "it.each(['flat one', 'flat two'])('flat %s and %s', () => {});",
+      "it.each([['a1'], ['b1']])('case %# of %$ %s', () => {});");
+    look(t, ['admin is allowed', 'guest is refused', 'case 0 of 1 a1', 'case 1 of 2 b1'], 'runs');
+    look(t, ['guest is allowed', 'admin is refused', 'allowed is admin', 'flat flat one and flat two', 'case 999 of 2 b1', 'case 0 of 1 b1'], 'absent');
+  });
+  it('$ and ${...} take the value of that key or column', () => {
+    const t = src("it.each([{ who: 'guest', ok: 'refused' }, { who: 'admin', ok: 'allowed' }])('$who is $ok', () => {});",
+      "for (const c of [{ name: 'real name', input: 'the user is deleted' }]) it(c.name, () => {});",
+      "for (const { role, can: verb } of [{ role: 'owner', can: 'writes' }, { role: 'reader', can: 'reads' }]) it(`the ${role} ${verb}`, () => {});",
+      "for (const [left, right] of [['north', 'south'], ['east', 'west']]) it(`${left} to ${right}`, () => {});",
+      "for (const x of ['outer one', 'outer two']) for (const y of ['inner one', 'inner two']) it(`${x} and ${y} and ${x}`, () => {});",
+      "test.each`\n  left | right\n  ${'red'} | ${'blue'}\n  ${'green'} | ${'pink'}\n`('$left beside $right', () => {});");
+    look(t, ['guest is refused', 'admin is allowed', 'real name', 'the owner writes', 'the reader reads', 'north to south', 'east to west',
+      'outer one and inner two and outer one', 'red beside blue', 'green beside pink'], 'runs');
+    look(t, ['guest is allowed', 'refused is guest', 'the user is deleted', 'the owner reads', 'the writes owner', 'north to west', 'south to north',
+      'outer one and inner two and outer two', 'red beside pink', 'blue beside red'], 'absent');
+  });
+  it('only the list itself, not one that is filtered, cut or joined', () => {
+    const t = src("for (const c of ['one real', 'one gone'].filter((x) => x !== 'one gone')) it(`does ${c}`, () => {});",
+      "it.each([['two real'], ['two gone']].slice(0, 1))('%s', () => {});", "const A = ['three gone'].filter(Boolean);", "const B = ['four gone']\n  .map(String);",
+      "const C = ['five kept'] as const;", "const D = ['six kept'] satisfies string[];", "it.each(A)('%s', () => {});", "it.each(B)('%s', () => {});",
+      "it.each(C)('%s', () => {});", "for (const d of D) it(d, () => {});", "it.each(C.concat(A))('joined %s', () => {});",
+      "it.each([['real case', () => fail('never a case')]])('%s', () => {});");
+    look(t, ['five kept', 'six kept', 'real case'], 'runs');
+    look(t, ['does one real', 'does one gone', 'two real', 'two gone', 'three gone', 'four gone', 'joined five kept', 'never a case'], 'absent');
+  });
+  it('a row or a loop that leaves a case out counts as skipped', () => {
+    const t = src("it.each([{ name: 'row kept', skip: false }, { name: 'row left out', skip: true }, { name: 'row to do', todo: 'later' }])('$name', () => {});",
+      "for (const c of [{ name: 'flag kept' }, { name: 'flag left out', skip: true }]) it(c.name, () => {});",
+      "for (const c of [{ name: 'passed over', off: true }]) { if (c.off) continue; it(c.name, () => {}); }",
+      "[{ name: 'returned early' }].forEach((c) => { if (c.off) return; it(c.name, () => {}); });",
+      "describe.each([{ area: 'west side', skip: true }])('$area', () => { it('sends it', () => {}); });");
+    look(t, ['row kept', 'flag kept'], 'runs');
+    look(t, ['row left out', 'row to do', 'flag left out', 'passed over', 'returned early', 'west side', 'west side > sends it'], 'skipped');
+  });
+  it('a value that something is done to, or that a spread may replace, is no value', () => {
+    const t = src("it.each([['loud word'.toUpperCase()]])('%s', () => {});", "it.each([['sum word' + suffix]])('%s', () => {});",
+      "it.each([['turned one', 'turned two'].reverse()])('%s first', () => {});", "it.each([{ name: 'before spread', ...other }])('$name', () => {});",
+      "it.each([...imported, ['after spread']])('case %# %s', () => {});", "it.each([...imported, ['past spread']])('%s', () => {});");
+    look(t, ['past spread'], 'runs');
+    look(t, ['loud word', 'sum word', 'turned one first', 'before spread', 'case 1 after spread', 'case 0 after spread'], 'absent');
+  });
+  it('a skip column of a tagged table', () => {
+    const t = src('test.each`', '  name | skip', "  ${'tagged kept'} | ${false}", "  ${'tagged left out'} | ${true}", "`('$name', () => {});");
+    look(t, ['tagged kept'], 'runs');
+    look(t, ['tagged left out'], 'skipped');
+  });
+});
+
+describe('smaller readings', () => {
+  it('a typed table', () => {
+    look("it.each<[string]>([['typed row']])('%s', () => {});", ['typed row'], 'runs');
+  });
+  it('the const the call can see', () => {
+    const t = src("const L = ['right one'];", "function f() { const L = ['wrong one']; }", 'for (const c of L) it(`x ${c}`, () => {});');
+    look(t, ['x right one'], 'runs');
+    look(t, ['x wrong one'], 'absent');
+  });
+  it('go: a subtest is named by Run or by a table row, not by any string', () => {
+    const go = src('package a', 'func TestX(t *testing.T) {', '\tfor name, c := range map[string]int{"by map key": 1} {', '\t\tt.Run(name, nil)', '\t}',
+      '\tfor _, c := range []struct{ desc string }{{desc: "by desc key"}} {', '\t}', '\tfor _, n := range []string{"flat one", "flat two"} {', '\t}',
+      '\tt.Run("real sub", func(t *testing.T) {})', '\tt.Fatal("wrong total")', '}');
+    look(go, ['TestX/by map key', 'TestX/by desc key', 'TestX/flat two', 'TestX/real sub'], 'runs', 'a_test.go');
+    look(go, ['TestX/wrong total'], 'absent', 'a_test.go');
+  });
+  it('a title joined from very many strings', () => {
+    look(`it(${"'a'+".repeat(20000)}'b', () => {});\nit('a plain one', () => {});`, ['a plain one'], 'runs');
+  });
+});
+
 describe('the work is bounded', () => {
   const timed = (text: string, name: string, path = F): void => {
     const from = Date.now();
@@ -197,6 +290,31 @@ describe('the work is bounded', () => {
     const t = `const R = [${rows}];\n` + `it.each(R)('${'%s'.repeat(20)}!', () => {});\n`.repeat(20000);
     timed(t, 'a'.repeat(300));
   }, 60_000);
+  const extra = (text: string, name: string): void => {
+    const from = Date.now();
+    findTest(F, text, name);
+    expect(Date.now() - from).toBeLessThan(3000);
+  };
+  const eight = Array.from({ length: 8 }, (_, i) => `made up name ${i}`).join('; ');
+  it('deeply nested tables', () => {
+    extra("it.each(['aa', ".repeat(5000) + '1' + "])('%s x', () => {})".repeat(5000), eight);
+  }, 120_000);
+  it('deeply nested loops', () => {
+    extra("['aa',".repeat(5000) + '1' + '].map((c) => { it(`${c} x`, () => {}) })'.repeat(5000), eight);
+  }, 120_000);
+  it('many loop heads followed by long runs of spaces', () => {
+    extra('it(`${c}`, () => {});\n' + `for (const${' '.repeat(390)}\n`.repeat(2000) + `for (const${' '.repeat(190)}o${' '.repeat(190)}\n`.repeat(1000), eight);
+  }, 120_000);
+  it('5 MB of ordinary tests and eight names', () => {
+    const one = "describe('a group of things', () => {\n  it('does the thing it says', () => {\n    expect(1).toBe(1);\n  });\n});\n";
+    extra(one.repeat(Math.ceil((5 * 1024 * 1024) / one.length)), eight);
+  }, 120_000);
+  it('a budget that is used up leaves the plain titles', () => {
+    const rows = Array.from({ length: 2000 }, (_, i) => `['r${i}']`).join(',');
+    const t = `const R = [${rows}];\n` + "it.each(R)('a made %s up', () => {});\n".repeat(3000) + "it('plain title here', () => {});";
+    look(t, ['plain title here'], 'runs');
+    look(t, ['a made nothing up'], 'absent');
+  }, 120_000);
   it('thousands of loops and loop titles', () => {
     timed(`const L = ['x1'];\nfor (const c of L) { it(c.name, () => {}); }\n`.repeat(20000), 'a made up test name');
   }, 60_000);
