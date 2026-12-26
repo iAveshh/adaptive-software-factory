@@ -4868,6 +4868,8 @@ if [ "$STAGE" = done ] && [ -n "\${PREDEPLOY:-}" ]; then
 fi
 if [ "$STAGE" != deploy ]; then
   echo "::error::next-stage is $STAGE, not deploy; refusing"
+  # "Request changes", or an approval that no longer counts, while the deploy waited: say so, once per case.
+  case "$STAGE" in await-review) tcli gate --repo "$GITHUB_REPOSITORY" --pr "$PR" --requesters "" --id "$ID" --tier "$TIER" --config "$ZFORGE_CONFIG" --kind await-review --code "\${TIP_CODE:-unknown}" --facts "$FACTS" || echo "::warning::the await-review comment could not be posted" ;; esac
 ${ci ? `  # The client's CI is the reason: say so on the pull request, once per code and case. This job never waits: with
   # CI_WAITED=yes a running or missing check reads as await-ci, never ci, and gets the running or not-started comment. It
   # starts no fix round, so a failure gets the "failed" comment (--rounds 2).

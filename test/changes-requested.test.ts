@@ -25,6 +25,13 @@ describe('an open "Request changes" holds the deploy (F12)', () => {
     expect(f.changesRequested).toEqual(['bob']);
     expect((await derive([review('bob', 'DISMISSED', '2026-12-20T11:00:00Z')])).changesRequested).toBeUndefined();
   });
+  it('a role lookup that fails stops the run: nobody\'s request is dropped for it (fail closed)', async () => {
+    const config = loadConfig(resolve('test/fixtures/zforge.valid.yaml'));
+    const folder = { root: mkdtempSync(resolve(tmpdir(), 'f12-')), changeId: 'issue-1' };
+    // As GhCliClient: permission() reads a failed lookup as no access, permissionStrict() throws.
+    const client = { ...gh([review('bob', 'CHANGES_REQUESTED', '2026-12-20T11:00:00Z')]), permission: async () => null, permissionStrict: async () => { throw new Error('the permission lookup failed'); } } as unknown as GithubClient;
+    await expect(deriveFacts({ folder, tier: 'low', config, codeVerified: true, review: { gh: client, pr: 7, currentCommits: new Set() } })).rejects.toThrow('the permission lookup failed');
+  });
   it('the stage is a wait instead of the deploy; without a deploy nothing changes', () => {
     const held = { ...facts, changesRequested: ['bob'] };
     for (const tier of ['low', 'medium'] as const) {
