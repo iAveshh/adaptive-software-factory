@@ -331,7 +331,7 @@ describe('a held deploy (F12): "Request changes" while the deploy waits for its 
     const j = toVerified(p);
     expect(j.stage, j.out).toBe('deploy');
     p.setGh((s) => { s.reviews.push({ id: 71, author: { login: 'rev1' }, state: 'CHANGES_REQUESTED', body: 'not yet', submittedAt: new Date().toISOString(), commit_id: null }); });
-    const held = (): string[] => (p.gh()['comments'] as string[]).filter((c) => c.includes('Zforge holds the deploy: `rev1` requests changes.'));
+    const held = (): string[] => (p.gh()['comments'] as string[]).filter((c) => c.includes('**zforge holds the deploy: `rev1` requests changes.**'));
     refusedDeploy(p, p.job('deploy', LABELED));
     expect(held()).toHaveLength(1);
     refusedDeploy(p, p.job('deploy', LABELED));

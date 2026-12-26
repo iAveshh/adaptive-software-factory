@@ -1034,7 +1034,7 @@ else touch "$DIR/tried"; ${change}; printf %s '{"h1":{"result":"not-fixed","text
     const all = gh.bodies.find((b) => b.startsWith('<!-- zforge:fix-answers 601 -->'));
     if (ok) {
       expect(again.code, again.out + '|' + again.err).toBe(0);
-      expect(all, gh.bodies.join('\n')).toContain(`an earlier try of this command did (commit ${pushed})`);
+      expect(all, gh.bodies.join('\n')).toContain(`arlier try of this command did (commit \`${pushed.slice(0, 12)}\`)`);
     } else {
       expect(again.err).toContain('points without an answer (h2)');
       expect(all).toBeUndefined();
@@ -1056,10 +1056,10 @@ else touch "$DIR/tried"; echo fixed >> app.txt && git add app.txt && git commit 
     expect(again.code, again.out + '|' + again.err).toBe(1);
     expect(all).toBeUndefined();
     const open = two.bodies.find((b) => b.startsWith('<!-- zforge:fix-unanswered 602 '))?.replace(/\u200b/g, '');
-    expect(open, again.out + '|' + again.err + two.bodies.join('\n')).toContain('left 1 of 2 points without an answer');
+    expect(open, again.out + '|' + again.err + two.bodies.join('\n')).toContain('1 of 2 points of `/zforge fix` have no answer');
     expect(open).toContain('- h2, The /zforge fix comment of alice: the agent said fixed, but the run changed no code');
     expect(open).toContain('- h1, The /zforge fix comment of alice: fixed. The agent says: a');
-    expect(open).toContain(`an earlier try of this command did (commit ${pushed})`);
+    expect(open).toContain(`arlier try of this command did (commit \`${pushed.slice(0, 12)}\`)`);
     // The try that claimed the newer comment changed no code: a further retry credits it with nothing.
     sh(s.work, `for w in $(git worktree list --porcelain | sed -n 's/^worktree //p' | tail -n +2); do git worktree remove --force "$w"; done; git branch -q -D ${BR} || true`);
     const third = await run(s, {}, two);
