@@ -564,6 +564,22 @@ describe('readChange timeline and owner', () => {
       expect(v.timeline[3].approvedBy).toBe('iAveshh');
     });
 
+    it('an approval a push dismissed counts as zforge counts it; one a person dismissed does not', async () => {
+      const cfg = await config((c) => ({ ...c, tiers: { ...c.tiers, default: 'high' } }));
+      const read = (commit?: string) => readChange(fake({
+        '/pulls/16/commits': upTo('3e463c0'),
+        '/issues/16/events': [...events16.filter((e) => e.label?.name !== 'zforge:deploy-approved'),
+          { id: 9, event: 'review_dismissed', dismissed_review: { review_id: 1, state: 'approved', ...(commit === undefined ? {} : { dismissal_commit_id: commit }) } }],
+        '/issues/16/comments': [...comments16, marker],
+        '/pulls/16/reviews': [{ ...approval, id: 1, state: 'DISMISSED' }],
+        [RUNS16]: RUN_OK,
+      }), REPO, { ...open16, head: { ...pr16.head, sha: upTo('3e463c0').at(-1)!.sha } }, cfg);
+      const pushed = await read('a'.repeat(40));
+      expect(pushed.stage).not.toBe('await-review');
+      expect(pushed.timeline[3].approvedBy).toBe('iAveshh');
+      expect((await read()).stage).toBe('await-review');
+    });
+
     it('code pushed after the approval makes it stale: the card waits on review, with no approver', async () => {
       const v = await withCommits([...upTo('3e463c0'), code, reverify]);
       expect(v).toMatchObject({ stage: 'await-review', status: 'waiting' });

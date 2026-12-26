@@ -3749,11 +3749,11 @@ fix_done() {
     retry)
       # The answers this try did give are recorded with it: the next try asks only for the open points.
       rec="$(grep -E "^Zforge-Fix-Answer: \${CMD#* } [0-9a-f]{32} [A-Za-z0-9+/]+={0,2}\$" <<< "$v" || true)"
-      if ! give_back "unanswered fix" "Zforge-Fix-Unanswered: command \${CMD#* }\${rec:+$nl$rec}"; then comment "Zforge stopped: points of /zforge fix (comment \${CMD#* }) have no answer, and the command could not be given back. Write \`/zforge fix\` again."
-      elif [ -z "$posted" ]; then comment "Zforge stopped: points of /zforge fix (comment \${CMD#* }) have no answer. Comment \`/zforge\` to try them again."; fi
+      if ! give_back "unanswered fix" "Zforge-Fix-Unanswered: command \${CMD#* }\${rec:+$nl$rec}"; then comment "Zforge stopped: points of /zforge fix (comment \${CMD#* }) have no answer, and the command could not be given back. Write \\\`/zforge fix\\\` again."
+      elif [ -z "$posted" ]; then comment "Zforge stopped: points of /zforge fix (comment \${CMD#* }) have no answer. Comment \\\`/zforge\\\` to try them again."; fi
       ;;
-    final) [ -n "$posted" ] || comment "Zforge stopped: points of /zforge fix (comment \${CMD#* }) have no answer and the command is used up. Comment \`/zforge\` to go on without them." ;;
-    *) comment "Zforge stopped: the answers to /zforge fix (comment \${CMD#* }) could not be checked. If its points are still open, write \`/zforge fix\` again." ;;
+    final) [ -n "$posted" ] || comment "Zforge stopped: points of /zforge fix (comment \${CMD#* }) have no answer and the command is used up. Comment \\\`/zforge\\\` to go on without them." ;;
+    *) comment "Zforge stopped: the answers to /zforge fix (comment \${CMD#* }) could not be checked. If its points are still open, write \\\`/zforge fix\\\` again." ;;
   esac
   return 1
 }
