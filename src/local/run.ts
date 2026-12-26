@@ -1400,7 +1400,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     // A spec drafted for the ticket as read before the run: its snapshot and signature go with it (item 1).
     // A person's fix: the agent's answers, read before commitEvidence removes zforge-work/.
     const answers = humanFix ? fixAnswers(path, ANSWERS_MAX) : null;
-    const judge = (changed: boolean): FixJudged => judgeFix({ findings: command!.result.findings!, answers, changed, givenBack: command!.givenBack, secrets: secretValuesFrom(env) });
+    const judge = (changed: boolean, credited: number[] = []): FixJudged => judgeFix({ findings: command!.result.findings!, answers, changed, credited, givenBack: command!.givenBack, secrets: secretValuesFrom(env) });
     // Points without an answer: the command is given back by a commit of its own on `tip` (its tree), at most twice.
     const unanswered = async (j: FixJudged, tip: string): Promise<string> => {
       const n = j.points.filter((p) => p.result === undefined).map((p) => p.id).join(', ');
@@ -1472,8 +1472,9 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         : (await hw(['rev-parse', '-q', '--verify', `${start}:${doc}`]).catch(() => '')).trim() !== (await hw(['rev-parse', '-q', '--verify', `HEAD:${doc}`]).catch(() => '')).trim();
       // The replies name the commit that changed the code, not the evidence commit on top of it (as CI's cmd_done).
       const fixCommit = humanFix && changed ? (await hw(['log', '-1', '--format=%H', `${start}..HEAD`, '--', '.', ':(exclude)zforge-evidence']).catch(() => '')).trim() : '';
-      const earlier = humanFix && !changed ? await earlierFix(hw, baseSha, command.ids, id) : '';
-      const judged = humanFix ? judge(changed || earlier !== '') : undefined;
+      const tried = humanFix && !changed ? await earlierFix(hw, baseSha, command.ids, id) : { commit: '', ids: [] };
+      const earlier = tried.commit;
+      const judged = humanFix ? judge(changed, tried.ids) : undefined;
       await commandDone(d.gh, { pr, kind: command.kind, id: command.id, commit: earlier || (/^[0-9a-f]{40}$/.test(fixCommit) ? fixCommit : pushed), changed: changed || earlier !== '', earlier: earlier !== '', threads: command.result.threads ?? [], ...(judged === undefined ? {} : { judged }) })
         .catch((e: unknown) => err(`warning: the answer to the /zforge command could not be posted: ${firstLine(e)}`));
       if (judged !== undefined && judged.verdict !== 'answered') stopped = await unanswered(judged, pushed);
