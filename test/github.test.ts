@@ -42,6 +42,40 @@ describe('GhCliClient', () => {
     await expect(new GhCliClient(fake('', 1).run, 'o/r').branchPull('zforge/x')).rejects.toThrow();
   });
 
+  describe('reviews: an approval that GitHub dismissed because of a push', () => {
+    const rest = (id: number, state: string, login = 'rev1', at = id) => ({ id, user: { login }, state, submitted_at: `2026-12-24T10:00:0${at}Z`, commit_id: 'a'.repeat(40) });
+    const dismissal = (id: number, review_id: number, o: { commit?: string | null; state?: string } = {}) => ({
+      id, event: 'review_dismissed', actor: { login: 'x' }, created_at: `2026-12-24T11:00:0${id}Z`,
+      dismissed_review: { review_id, state: o.state ?? 'approved', dismissal_message: null, ...(o.commit === null ? {} : { dismissal_commit_id: o.commit ?? 'b'.repeat(40) }) },
+    });
+    const states = async (reviews: unknown[], events: unknown[] | 'down'): Promise<string[]> => {
+      const run: CommandRunner = async (_c, args) => (args[1]!.endsWith('/reviews') ? { stdout: JSON.stringify([reviews]), exitCode: 0 }
+        : events === 'down' ? { stdout: '', exitCode: 1 } : { stdout: JSON.stringify([events]), exitCode: 0 });
+      return (await new GhCliClient(run, 'o/r').reviews(4)).map((r) => r.state);
+    };
+
+    it('counts as the approval it was', async () => {
+      expect(await states([rest(1, 'DISMISSED')], [dismissal(2, 1)])).toEqual(['APPROVED']);
+    });
+
+    it('a dismissal by a person holds, also after one by a push', async () => {
+      expect(await states([rest(1, 'DISMISSED')], [dismissal(2, 1, { commit: null })])).toEqual(['DISMISSED']);
+      expect(await states([rest(1, 'DISMISSED')], [dismissal(2, 1), dismissal(3, 1, { commit: null })])).toEqual(['DISMISSED']);
+    });
+
+    it('stays dismissed: events that cannot be read, no event, another review\'s event, or not an approval', async () => {
+      expect(await states([rest(1, 'DISMISSED')], 'down')).toEqual(['DISMISSED']);
+      expect(await states([rest(1, 'DISMISSED')], [])).toEqual(['DISMISSED']);
+      expect(await states([rest(1, 'DISMISSED')], [dismissal(2, 9)])).toEqual(['DISMISSED']);
+      expect(await states([rest(1, 'DISMISSED')], [dismissal(2, 1, { state: 'changes_requested' })])).toEqual(['DISMISSED']);
+    });
+
+    it('not when the same reviewer decided again later; a comment and another reviewer change nothing', async () => {
+      expect(await states([rest(1, 'DISMISSED'), rest(2, 'CHANGES_REQUESTED')], [dismissal(3, 1)])).toEqual(['DISMISSED', 'CHANGES_REQUESTED']);
+      expect(await states([rest(1, 'DISMISSED'), rest(2, 'COMMENTED'), rest(3, 'CHANGES_REQUESTED', 'rev2')], [dismissal(4, 1)])).toEqual(['APPROVED', 'COMMENTED', 'CHANGES_REQUESTED']);
+    });
+  });
+
   it('mergeMethods reads what the repository allows, null where it does not say', async () => {
     const { run } = fake(JSON.stringify({ allow_merge_commit: false, allow_squash_merge: true, allow_rebase_merge: false }));
     expect(await new GhCliClient(run, 'o/r').mergeMethods()).toEqual({ merge: false, squash: true, rebase: false });

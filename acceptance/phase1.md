@@ -89,6 +89,7 @@ Fill the Result column here, or in the results file; the owner must leave no row
 | environment `protection_rules` shape; readable with `actions: read` | ids `cc-env-rules`; `src/github/client.ts` (`environmentHasReviewers`) | 0.xix | |
 | which plans offer required reviewers on a private repository | ids `cc-env-plans`; `src/config/schema.ts` (`deploy.approval`), `docs/onboarding.md` ("Deploy approval"), `docs/workflow.md`, `docs/status.md` | 0.xx | |
 | REST review `commit_id` field (`gh api repos/<repo>/pulls/<n>/reviews --paginate --slurp`) and fetching a review commit by SHA | `src/github/client.ts` (`reviews`), `docs/workflow.md` ("Verified code", point 4) | 0.xvi | |
+| The `review_dismissed` issue event carries `dismissed_review.dismissal_commit_id` when a push dismissed the review, and not when a person did (docs only) | ids `cc-review-dismissed`; `src/github/client.ts` (`dismissedByPush`), `docs/workflow.md` ("Verified code", point 4) | `acceptance/merge-line.md` MC-5 | |
 | OpenRouter sign-in variables for Claude Code | ids `cc-openrouter`; `src/harness/claude-code.ts` (ciAuth) | 0.xvii | |
 | `gh pr edit --remove-label` errors on a label the repository does not have | ids cc-unknown-label; `src/ci/script.ts` (`revoke_approvals`) | 0.xxi | resolved 2026-12-19 |
 | the agent step's `env:` expression sees `FACTORY_LOCAL` set by an earlier step through `GITHUB_ENV` (no source tag; docs only) | `docs/status.md`, `docs/workflow.md` ("Local runs"), `src/ci/workflow.ts` | L7 | |

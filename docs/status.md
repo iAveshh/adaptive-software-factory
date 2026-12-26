@@ -108,6 +108,7 @@ Each id appears in the source as `UNVERIFIED(<id>)` and has a step in the runboo
 | `total_cost_usd` on a successful run | `cc-cost-field` | phase1 0.i |
 | Claude Code on an OpenRouter key | `cc-openrouter` | phase1 0.xvii |
 | Environment protection rules: response shape, readable with the job token | `cc-env-rules` | phase1 0.xix |
+| The `review_dismissed` issue event carries `dismissal_commit_id` only when a push dismissed the review | `cc-review-dismissed` | `acceptance/merge-line.md` MC-5 |
 | Also in Phase 1: the `advisor` tool in `dontAsk` mode; the install warning for unpinned actions | (research file) | phase1 0.v, 0.vii |
 | REST review `commit_id` and fetching a review commit by SHA | (`workflow.md`, "Verified code") | phase1 0.xvi |
 | Which plans offer required reviewers on a private repository (seen once: HTTP 422 on a non-Enterprise account); assumed none on GitHub Free, Pro or Team | `cc-env-plans` | phase1 0.xx |
