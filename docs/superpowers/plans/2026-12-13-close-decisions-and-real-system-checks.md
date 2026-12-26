@@ -591,6 +591,7 @@ On 2026-12-25 the owner changed this for bugs: the serious ones are repaired now
 - [x] zforge goes on after an answer or a dismissal, and agents read what people wrote: merged, PR 84. Not seen on real GitHub yet, waits for wave 5.
 - [x] The smaller gaps seen in wave 3, the waits without a word and part of the slow start: merged, PR 85. The State column of `acceptance/stress-test.md` says what is still open.
 - [x] No paid work on a change that is merged or closed, and one run for several answers (W68, W76): merged, PR 86, waits for wave 5.
+- [x] The AI review finds the cases of a table test by the name the test run prints (W71): merged, PR 87, waits for wave 5.
 - [ ] Waves 4 and 5 run with the repairs and show whether they hold on real GitHub.
 
 The waves:
