@@ -877,6 +877,8 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
           if (n) cur[k] = p.runOut[n[1]!] ?? '';
         }
         if (cur['ZFORGE_SKIP'] === '1' && !['config', 'resolve'].includes(step['id'])) break;
+        // The limit's set-up and the install of the run job are left out for a /zforge merge run.
+        if (String(step['if'] ?? '').includes("env.ZFORGE_MERGE_RUN != '1'") && cur['ZFORGE_MERGE_RUN'] === '1') continue;
         if (step['id'] === 'harness' && kind === 'deploy' && outputs['predeploy']?.['need_agent'] !== '1') continue;
         // The deploy agent step's if: never for a change labelled zforge:local.
         if (step['id'] === 'harness' && String(step['if'] ?? '').includes("env.ZFORGE_LOCAL != '1'") && cur['ZFORGE_LOCAL'] === '1') continue;
