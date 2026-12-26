@@ -749,11 +749,17 @@ echo 'on: push' > .github/workflows/x.yml`);
 
   it('refuses a local zforge branch with commits not on GitHub instead of resetting it', async () => {
     const s = scenario('local-branch', DRAFT_SPEC);
-    sh(s.work, `git branch ${BR} && git switch -q ${BR} && git commit -q --allow-empty -m mine && git switch -q main`);
+    sh(s.work, `git branch ${BR} && git switch -q ${BR} && git commit -q --allow-empty -m "$(printf 'mi\\033[31mne')" && git switch -q main`);
     const r = await run(s);
     expect(r.code).toBe(1);
-    expect(r.err.trim()).toBe(`your local branch ${BR} has commits not on GitHub; push or delete it first`);
-    expect(sh(s.work, `git log -1 --format=%s ${BR}`)).toBe('mine');
+    const tip = sh(s.work, `git rev-parse --short ${BR}`);
+    expect(r.err.split('\n')[0]).toMatch(new RegExp(`^your local branch ${BR} has commits not on GitHub: ${tip} mi.*ne$`));
+    // Checked out nowhere: no folder to free.
+    expect(r.err).not.toContain('switch --detach');
+    expect(r.err).toContain(`git branch kept/${ID}-${tip} ${BR}\n  git branch -D ${BR}\n`);
+    // A subject is printed without its control characters.
+    expect(r.err).not.toContain('\u001b');
+    expect(sh(s.work, `git log -1 --format=%s ${BR}`)).toContain('mi');
     expect(s.ran()).toBe(false);
   }, 60_000);
 
@@ -767,7 +773,7 @@ git push -q origin HEAD:refs/heads/${BR}`);
     const r = await run(s);
     expect(r.code).toBe(1);
     expect(s.worktrees()).toHaveLength(1);
-    expect(r.err.trim()).toBe(`the branch ${BR} changed on GitHub during the run (an agent push or another member); nothing more was pushed; check it on GitHub; the worktree is kept at ${join(s.tmp, s.worktrees()[0]!)}`);
+    expect(r.err.split('\n')[0]).toBe(`the branch ${BR} changed on GitHub during the run (a push); nothing more was pushed; check it on GitHub; the worktree is kept at ${join(s.tmp, s.worktrees()[0]!)}`);
     expect(s.lastCommitMessage(BR)).toBe('feature');
 
     // Another member pushes to the branch while the agent runs.
@@ -775,7 +781,7 @@ git push -q origin HEAD:refs/heads/${BR}`);
 git -C "$DIR/work" push -q origin main:refs/heads/${BR}`);
     const r2 = await run(m);
     expect(r2.code).toBe(1);
-    expect(r2.err.trim()).toBe(`the branch ${BR} changed on GitHub during the run (an agent push or another member); nothing more was pushed; check it on GitHub; the worktree is kept at ${join(m.tmp, m.worktrees()[0]!)}`);
+    expect(r2.err.split('\n')[0]).toBe(`the branch ${BR} changed on GitHub during the run (a push); nothing more was pushed; check it on GitHub; the worktree is kept at ${join(m.tmp, m.worktrees()[0]!)}`);
     expect(m.lastCommitMessage(BR)).toBe('init');
   }, 60_000);
 
@@ -833,6 +839,83 @@ ${base}`],
     }
   }, 120_000);
 
+  // Seen in the stress test: with network.mode on, CI's baseline commit holds network.json too, and the build was lost.
+  it('puts the run on top of a baseline commit that also holds the network record; anything else still stops it', async () => {
+    const dir = `zforge-evidence/${ID}`;
+    const ci = (cmd: string, subject = 'baseline'): string => `${DRAFT_SPEC}
+git clone -q "$(git remote get-url origin)" "$DIR/ci"
+cd "$DIR/ci" && git config user.name zforge-bot && git config user.email b@x && git switch -q ${BR}
+mkdir -p ${dir} && echo '{"measured":true}' > ${dir}/baseline.json
+${cmd}
+git add -A && git commit -qm 'zforge: evidence for ${ID} (${subject})' && git push -q origin ${BR}`;
+    const onGitHub = (s: ReturnType<typeof scenario>, record: boolean): void => {
+      sh(s.work, record
+        ? `git switch -q -c ${BR} && mkdir -p ${dir} && echo '{"runs":[1]}' > ${dir}/network.json && git add -A && git commit -qm deps && git push -q origin ${BR} && git switch -q main && git branch -q -D ${BR}`
+        : `git push -q origin main:refs/heads/${BR}`);
+    };
+    for (const record of [false, true]) {
+      const s = scenario(`ci-network-${record}`, ci(`echo '{"runs":[2]}' > ${dir}/network.json`));
+      onGitHub(s, record);
+      const r = await run(s, { keep: true });
+      expect(r.err).not.toContain('changed on GitHub');
+      expect(r.code).toBe(0);
+      const git = (c: string): string => sh(s.work, `git fetch -q origin && git ${c}`);
+      expect(git(`show origin/${BR}:${dir}/baseline.json`)).toBe('{"measured":true}');
+      expect(git(`show origin/${BR}:${dir}/network.json`)).toBe('{"runs":[2]}');
+      expect(git(`diff --name-only origin/${BR}~1 origin/${BR}`)).not.toMatch(/baseline\.json|network\.json/);
+      // The kept folder follows: both records are CI's, and nothing shows as changed.
+      const kept = join(s.tmp, s.worktrees()[0]!);
+      expect(sh(kept, `git status --porcelain -- ${dir}`)).toBe('');
+      expect(readFileSync(join(kept, dir, 'network.json'), 'utf8').trim()).toBe('{"runs":[2]}');
+    }
+    const cases: [string, string, boolean][] = [
+      ['third-file', ci(`echo 1 > ${dir}/network.json && echo 1 > ${dir}/cost.json`), false],
+      ['record-deleted', ci(`git rm -q ${dir}/network.json`), true],
+      ['record-executable', ci(`echo 1 > ${dir}/network.json && chmod +x ${dir}/network.json`), false],
+      ['record-link', ci(`ln -s ../../lib.txt ${dir}/network.json`), false],
+      ['record-alone', ci(`echo 1 > ${dir}/network.json && rm ${dir}/baseline.json`), false],
+      ['other-change', ci('mkdir -p zforge-evidence/issue-999 && echo 1 > zforge-evidence/issue-999/network.json'), false],
+    ];
+    for (const [name, body, record] of cases) {
+      const q = scenario(`moved-${name}`, body);
+      onGitHub(q, record);
+      const rq = await run(q);
+      expect(rq.code, name).toBe(1);
+      expect(rq.err, name).toContain(`the branch ${BR} changed on GitHub during the run`);
+      expect(sh(q.work, `git fetch -q origin && git log --format=%s origin/${BR}`), name).not.toContain('(draft-spec)');
+    }
+  }, 120_000);
+
+  // Seen in the stress test: after a lost run the next start said "push or delete it first", and either loses something.
+  it('after a lost run, says who moved the branch, and the printed commands save the work and let the next run go on', async () => {
+    const once = (subject: string): string => `${DRAFT_SPEC}
+[ -e "$DIR/once" ] || { touch "$DIR/once"; git clone -q "$(git remote get-url origin)" "$DIR/ci"; cd "$DIR/ci"; git config user.name z; git config user.email z@x; git switch -q -c ${BR} 2> /dev/null || git switch -q ${BR}; git commit -q --allow-empty -m '${subject}'; git push -q origin ${BR}; cd - > /dev/null; }`;
+    const commands = (err: string): string => err.split('\n').filter((l) => l.startsWith('  git ')).join('\n');
+    for (const [name, subject, who] of [['ours', `zforge: evidence for ${ID} (ticket)`, `zforge's own commit "zforge: evidence for ${ID} (ticket)"`], ['theirs', 'mine', 'a push']] as const) {
+      for (const folderGone of [false, true]) {
+        const s = scenario(`lost-${name}-${folderGone}`, once(subject));
+        const r = await run(s);
+        expect(r.code).toBe(1);
+        expect(r.err).toContain(`changed on GitHub during the run (${who})`);
+        const kept = join(s.tmp, s.worktrees()[0]!);
+        const tip = sh(s.work, `git rev-parse --short ${BR}`);
+        const steps = [`git branch kept/${ID}-${tip} ${BR}`, `git -C "${kept}" switch --detach`, `git branch -D ${BR}`];
+        expect(commands(r.err)).toBe(steps.map((c) => `  ${c}`).join('\n'));
+        if (folderGone) rmSync(kept, { recursive: true, force: true });
+        const second = await run(s);
+        expect(second.code).toBe(1);
+        expect(second.err.split('\n')[0]).toBe(`your local branch ${BR} has commits not on GitHub: ${tip} zforge: evidence for ${ID} (draft-spec)`);
+        expect(commands(second.err)).toBe([steps[0], folderGone ? 'git worktree prune' : steps[1], steps[2]].map((c) => `  ${c}`).join('\n'));
+        sh(s.work, commands(second.err));
+        const third = await run(s);
+        expect(third.err).toBe('');
+        expect(third.code).toBe(0);
+        expect(sh(s.work, `git log -1 --format=%s kept/${ID}-${tip}`)).toBe(`zforge: evidence for ${ID} (draft-spec)`);
+        if (!folderGone) expect(existsSync(join(kept, '.zforge'))).toBe(true);
+      }
+    }
+  }, 180_000);
+
   it('a rejected push overwrites nothing and says to run again', async () => {
     const s = scenario('rejected', DRAFT_SPEC);
     let first = true;
@@ -847,7 +930,8 @@ ${base}`],
       },
     });
     expect(r.code).toBe(1);
-    expect(r.err.trim()).toBe(`Someone else pushed to ${BR} while this ran; nothing was overwritten. Run again.`);
+    expect(r.err.split('\n')[0]).toBe(`Someone else pushed to ${BR} while this ran (a push); nothing was overwritten; the worktree is kept at ${join(s.tmp, s.worktrees()[0]!)}`);
+    expect(r.err).toContain(`git branch -D ${BR}`);
     expect(s.lastCommitMessage(BR)).toBe('race');
     expect(s.worktrees()).toHaveLength(1);
   }, 60_000);

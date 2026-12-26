@@ -474,33 +474,77 @@ async function remoteTip(git: Git, branch: string): Promise<string | null> {
   return line ? line.split('\t')[0]! : null;
 }
 
+/** Who moved the branch from `from` to `to`: zforge's own commit when all of them are, else "a push". */
+async function movedBy(git: Git, branch: string, id: string, from: string, to: string | null): Promise<string> {
+  try {
+    await git(['fetch', '--quiet', '--no-tags', '--no-recurse-submodules', 'origin', `refs/heads/${branch}`]);
+    const subjects = (await git(['log', '--format=%s', `${from}..${String(to)}`])).split('\n').filter(Boolean);
+    // The whole subject must be zforge's form: it is printed.
+    const head = `zforge: evidence for ${id} `;
+    const own = (s: string): boolean => (s.startsWith(head) && /^\([a-z0-9-]+\)$/.test(s.slice(head.length))) || s === `zforge: stamp for ${id}`;
+    return subjects.length > 0 && subjects.every(own) ? `zforge's own commit "${subjects[0]}"` : 'a push';
+  } catch {
+    return 'a push';
+  }
+}
+
 /**
- * The branch moved on GitHub during the run. When all that was added since `from` is the baseline record CI makes before
+ * The commands that save the commits of the local zforge branch under another name and free the branch, so that the next
+ * run starts. A folder that has the branch checked out is only detached: it keeps every file.
+ */
+async function saveSteps(git: Git, branch: string, id: string): Promise<string> {
+  const tip = (await git(['rev-parse', '--short', `refs/heads/${branch}`])).trim();
+  const holder = (await git(['worktree', 'list', '--porcelain']).catch(() => ''))
+    .split('\n\n')
+    .find((b) => b.split('\n').includes(`branch refs/heads/${branch}`));
+  const path = holder?.split('\n')[0]!.slice('worktree '.length);
+  const steps = [
+    `git branch kept/${id}-${tip} ${branch}`,
+    ...(path === undefined ? [] : [existsSync(path) ? `git -C "${path}" switch --detach` : 'git worktree prune']),
+    `git branch -D ${branch}`,
+  ];
+  return `To save the commits and go on, run these in your checkout, then run again (the next run does the stage again; the saved branch keeps the commits${path === undefined ? '' : ', the folder keeps its files'}):\n${steps.map((c) => `  ${c}`).join('\n')}`;
+}
+
+/**
+ * The branch moved on GitHub during the run. When all that was added since `from` is the baseline commit CI makes before
  * a build (its push of this command's own update merge starts that run), the run's commits are made again on top of it
  * and true is returned: the branch can be pushed. Anything else: false, with the branch as it was. No rebase: each
- * commit keeps the files the checks before the push saw, plus CI's record (a replay could drop a merge, and with it what
+ * commit keeps the files the checks before the push saw, plus CI's records (a replay could drop a merge, and with it what
  * the merge hid). `gitWith(env)` is the run's hardened git with more environment.
  */
 async function onTopOfBaseline(gitWith: (extra: NodeJS.ProcessEnv) => Git, tmp: string, branch: string, id: string, from: string, to: string): Promise<boolean> {
   const git = gitWith({});
+  // What CI's baseline persist can hold: the baseline, and with network.mode on the network record (net_report writes it
+  // for the install and the test run). persist_evidence stages every evidence file that differs, but before a build no
+  // other step writes one (cost.json is written only by agent runs).
   const record = `zforge-evidence/${id}/baseline.json`;
+  const records = [record, `zforge-evidence/${id}/network.json`];
+  const touched = new Set<string>();
   const lines = async (args: string[]): Promise<string[]> => (await git(args)).split('\n').filter(Boolean);
   const dir = mkdtempSync(join(tmp, 'zforge-idx-'));
   try {
     await git(['fetch', '--quiet', '--no-tags', '--no-recurse-submodules', 'origin', `refs/heads/${branch}`]);
     if ((await git(['rev-parse', 'FETCH_HEAD'])).trim() !== to) return false;
-    // CI's side: a straight line of baseline commits, each with that one file (a commit without files is another push).
+    // CI's side: a straight line of baseline commits, each with the baseline and at most the network record, both regular
+    // files (a deleted one, any other file, or a commit without files is another push).
     const theirs = await lines(['rev-list', '--reverse', '--topo-order', `${from}..${to}`]);
     let parent = from;
     for (const c of theirs) {
       const [parents, subject] = (await git(['log', '-1', '--format=%P%n%s', c])).split('\n');
       const files = (await git(['diff-tree', '--no-commit-id', '--name-only', '-r', '--no-renames', '-z', c])).split('\0').filter(Boolean);
-      if (parents !== parent || subject !== `zforge: evidence for ${id} (baseline)` || files.length !== 1 || files[0] !== record) return false;
+      if (parents !== parent || subject !== `zforge: evidence for ${id} (baseline)` || !files.includes(record)) return false;
+      if (!files.every((f) => records.includes(f))) return false;
+      for (const f of files) touched.add(f);
       parent = c;
     }
     if (theirs.length === 0 || parent !== to) return false;
-    const blob = /^100644 blob ([0-9a-f]{40,64})\t/.exec(await git(['ls-tree', to, '--', record]))?.[1];
-    if (blob === undefined) return false;
+    const blobs: string[] = [];
+    for (const f of touched) {
+      const blob = /^100644 blob ([0-9a-f]{40,64})\t/.exec(await git(['ls-tree', to, '--', f]))?.[1];
+      if (blob === undefined) return false;
+      blobs.push('--cacheinfo', `100644,${blob},${f}`);
+    }
     // The run's side: a straight line too.
     const head = (await git(['rev-parse', `refs/heads/${branch}`])).trim();
     const ours = await lines(['rev-list', '--reverse', '--topo-order', `${from}..${head}`]);
@@ -512,7 +556,7 @@ async function onTopOfBaseline(gitWith: (extra: NodeJS.ProcessEnv) => Git, tmp: 
       parent = c;
       const g = gitWith({ GIT_INDEX_FILE: join(dir, 'index'), GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_AUTHOR_DATE: date });
       await g(['read-tree', c]);
-      await g(['update-index', '--add', '--cacheinfo', `100644,${blob},${record}`]);
+      await g(['update-index', '--add', ...blobs]);
       const tree = (await g(['write-tree'])).trim();
       tip = (await g(['commit-tree', tree, '-p', tip, '-m', (await git(['log', '-1', '--format=%B', c])).replace(/\n+$/, '')])).trim();
     }
@@ -523,8 +567,8 @@ async function onTopOfBaseline(gitWith: (extra: NodeJS.ProcessEnv) => Git, tmp: 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-  // Only for a worktree that is kept: its index and the record follow the new commit.
-  await git(['reset', '-q']).then(() => git(['checkout', '-q', 'HEAD', '--', record])).catch(() => '');
+  // Only for a worktree that is kept: its index and CI's records follow the new commit.
+  await git(['reset', '-q']).then(() => git(['checkout', '-q', 'HEAD', '--', ...touched])).catch(() => '');
   return true;
 }
 
@@ -749,7 +793,10 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     }
     if (localTip !== '' && localTip !== start) {
       const behind = await g(['merge-base', '--is-ancestor', localTip, start]).then(() => true, () => false);
-      if (!behind) throw new Stop(`your local branch ${branch} has commits not on GitHub; push or delete it first`);
+      if (!behind) {
+        const list = (await g(['log', '-n', '10', '--format=%h %s', `${start}..${localTip}`])).split('\n').map((l) => cleanLine(l)).filter((l) => l !== null);
+        throw new Stop(`your local branch ${branch} has commits not on GitHub: ${list.join(', ')}\n${await saveSteps(g, branch, id)}`);
+      }
     }
     const tmp = (d.tmpdir ?? osTmpdir)();
     runTmp = tmp;
@@ -1453,7 +1500,8 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       startRemote = nowRemote;
     }
     if (nowRemote !== startRemote) {
-      throw new Stop(`the branch ${branch} changed on GitHub during the run (an agent push or another member); nothing more was pushed; check it on GitHub; ${kept}`);
+      const who = await movedBy(hw, branch, id, startRemote ?? baseSha, nowRemote);
+      throw new Stop(`the branch ${branch} changed on GitHub during the run (${who}); nothing more was pushed; check it on GitHub; ${kept}\n${await saveSteps(hw, branch, id)}`);
     }
     try {
       await hw(['push', '--quiet', '--no-verify', 'origin', `refs/heads/${branch}:refs/heads/${branch}`]);
@@ -1462,7 +1510,10 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       const mine = (await hw(['rev-parse', `refs/heads/${branch}`]).catch(() => '')).trim();
       if (mine === '' || (await remoteTip(hw, branch).catch(() => null)) !== mine) {
         const m = String((e as Error).message);
-        if (/rejected|non-fast-forward|fetch first|stale info/.test(m)) throw new Stop(`Someone else pushed to ${branch} while this ran; nothing was overwritten. Run again.`);
+        if (/rejected|non-fast-forward|fetch first|stale info/.test(m)) {
+          const who = await movedBy(hw, branch, id, startRemote ?? baseSha, await remoteTip(hw, branch).catch(() => null));
+          throw new Stop(`Someone else pushed to ${branch} while this ran (${who}); nothing was overwritten; ${kept}\n${await saveSteps(hw, branch, id)}`);
+        }
         throw new Stop(`git push failed: ${firstLine(e)}; ${kept}`);
       }
       err(`warning: git push reported an error (${firstLine(e)}), but ${branch} on GitHub has this run's commit; going on`);
