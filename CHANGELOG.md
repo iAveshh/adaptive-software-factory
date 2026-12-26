@@ -5,6 +5,7 @@ Each release has a section here. Read "Needs your attention" before you update a
 ## Unreleased
 
 - With the network limit on, "Set up the network limit" is faster (the three checks of the runner's disk run at the same time) and logs the seconds of each part. A `/zforge merge` run skips it and the install.
+- Fixed: zforge waited without a word in some places. When it hands over to the deploy it now says where to approve it and that newer pushes wait behind that request. A plain `/zforge` on a high-risk change that still waits for a review is answered once, naming who is awaited. The merge line's comments now say to comment `/zforge` after a push, and what a merge by hand costs the change that has its turn.
 - Fixed: the AI review could take as proof a JavaScript test that never runs: one without a body, one under `describe(..., { skip: true })`, or a `describe` with no running test. `test<Type>(...)` and `Deno.test(...)` are now read.
 - Fixed: a reviewer's STOP given in a build or fix run that then hit the time or step limit was dropped when zforge saved the unfinished work. It now holds the saved code.
 - Fixed: on a low or medium change the deploy ignored a "Request changes" review of a person with write access. The deploy now waits, one comment says why, and `/zforge` goes on after the review is dismissed or replaced by an approval.

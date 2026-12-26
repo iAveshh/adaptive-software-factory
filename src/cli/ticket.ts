@@ -341,6 +341,7 @@ export async function gateCmd(argv: string[]): Promise<number> {
     code: { type: 'string' }, stage: { type: 'string' }, facts: { type: 'string' }, id: { type: 'string' }, from: { type: 'string' }, sig: { type: 'string' },
     record: { type: 'string' }, planned: { type: 'boolean' }, doc: { type: 'string' }, deployed: { type: 'string' },
     commits: { type: 'string' }, rounds: { type: 'string' }, waited: { type: 'string' }, local: { type: 'boolean' }, 'no-time': { type: 'boolean' }, 'in-turn': { type: 'boolean' },
+    asked: { type: 'boolean' }, run: { type: 'string' },
   });
   const kind = required(v, 'kind') as GateKind;
   if (!GATE_KINDS.includes(kind)) throw new UsageError(`--kind must be one of ${GATE_KINDS.join(', ')}`);
@@ -369,6 +370,16 @@ export async function gateCmd(argv: string[]): Promise<number> {
   }
   if (kind === 'review-ready' && str('config') !== undefined) g.mergeLine = config(v).mergeLine.enabled;
   if (v['in-turn'] === true) g.inTurn = true;
+  if (v['asked'] === true) g.asked = true;
+  if (kind === 'deploy-wait') {
+    const cfg = config(v);
+    g.environment = cfg.deploy.environment;
+    g.deployApproval = cfg.deploy.approval;
+    const run = str('run');
+    const repo = required(v, 'repo');
+    if (run !== undefined && /^[0-9]+$/.test(run)) g.run = `${process.env['GITHUB_SERVER_URL'] || 'https://github.com'}/${repo}/actions/runs/${run}`;
+    g.secrets = secretValuesFrom();
+  }
   if (kind === 'ci') {
     // The checks are read again here, so the comment says what is true now; green on this read posts nothing.
     const cfg = config(v);

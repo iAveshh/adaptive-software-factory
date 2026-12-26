@@ -26,7 +26,7 @@ zforge opens a pull request and comments when it waits for you.
 | Plan approval (medium and high risk) | add `zforge:plan-approved` |
 | High risk | a reviewer named in `zforge.yaml` approves the pull request, then someone comments `/zforge` |
 | Deploy, if you set one up | approve the run in Actions, or add `zforge:deploy-approved`, as your setup says |
-| Merge | Read the diff. If GitHub asks for a review, approve the pull request. If the change was deployed, approve after the deploy: the deploy adds a commit that can dismiss an earlier approval. Then merge, or comment `/zforge merge` and zforge merges it in its turn (see [the merge line](#the-merge-line)). |
+| Merge | Read the diff. If GitHub asks for a review, approve the pull request. If the change was deployed, approve after the deploy: the deploy adds a commit that can dismiss an earlier approval. Then merge, or comment `/zforge merge` and zforge merges it in its turn (see [the merge line](#the-merge-line)). A merge by hand makes a change that has its turn at that moment be tested again. |
 
 Any person with write access can approve a spec or plan. With `approvals.reviewersOnly: true` in `zforge.yaml`, only the people in `reviewers` can. Another person's label then gets a comment and does not count: a reviewer who agrees removes it and adds it again. Turning it on, or taking somebody off `reviewers`, also applies to open changes: a reviewer removes and adds both labels again.
 

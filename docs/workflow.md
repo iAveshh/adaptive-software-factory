@@ -307,6 +307,8 @@ The Claude Code model is not fixed at install. Right before each agent run, `run
 
 Verification time (`facts --code-verified-at`): walking the zforge branch newest first over the commits with a `Zforge-Verified-Code` trailer, the run of commits whose value is the tip's CODE SIG; the time is the latest committer date among the oldest commit of that run and the older commits back to and including the one that ends the run. Evidence-only zforge commits keep it; a code change verified again moves it forward. No verification time means no deploy approval counts. A durable revocation raises it, and `revoke_approvals` removes `zforge:deploy-approved` with the other two labels. A failed removal of that one label is ignored only when the pull request's labels can be read and do not include it (in `environment` mode the repository need not have the label).
 
+In both modes the run that announces stage `deploy` posts one comment for each verified code (`<!-- zforge:deploy-wait <code> -->`): the environment, the run and who approves; with `label` only as what holds if the environment has reviewers (the run job cannot read its rules). The deploy job shares the change's concurrency group with the run job, so a waiting request holds newer runs of that change until it is approved or rejected; zforge cancels nothing by itself. A plain `/zforge` at `await-review` that would post nothing is answered once per code (`<!-- zforge:review-awaited <code> -->`).
+
 In both modes `deploy-gate` also refuses when the environment the job was rendered with differs from `deploy.environment`: re-run the install after renaming it.
 
 ## Human gates

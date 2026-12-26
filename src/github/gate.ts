@@ -25,12 +25,17 @@ export interface GateClient {
   prAuthor(pr: number): Promise<string>;
 }
 
-export type GateKind = 'spec-ready' | 'plan-ready' | 'review-ready' | 'await-review' | 'deploy-approval' | 'ticket-changed' | 'ci';
-export const GATE_KINDS: readonly GateKind[] = ['spec-ready', 'plan-ready', 'review-ready', 'await-review', 'deploy-approval', 'ticket-changed', 'ci'];
+export type GateKind = 'spec-ready' | 'plan-ready' | 'review-ready' | 'await-review' | 'deploy-approval' | 'deploy-wait' | 'ticket-changed' | 'ci';
+export const GATE_KINDS: readonly GateKind[] = ['spec-ready', 'plan-ready', 'review-ready', 'await-review', 'deploy-approval', 'deploy-wait', 'ticket-changed', 'ci'];
 
 export interface GateInput {
   kind: GateKind;
   pr: number;
+  /** await-review: the run was started by a person's plain /zforge. */
+  asked?: boolean;
+  /** deploy-wait: the run that hands over to the deploy job, and deploy.environment. */
+  run?: string;
+  environment?: string;
   /** The requester's logins (item 2). */
   requesters: string[];
   /** spec-ready / plan-ready: the document's trusted time. */
@@ -195,6 +200,11 @@ export async function postGate(gh: GateClient, g: GateInput, warn: (m: string) =
       return `\nzforge could not request a review from ${who.join(', ')}: ask by hand.`;
     }
   };
+  /** A person's /zforge that would be answered by nothing: said once per code what is awaited. */
+  const stillWaits = async (what: string): Promise<'posted' | 'skipped'> => {
+    const mark = `<!-- zforge:review-awaited ${g.code ?? 'unknown'} -->`;
+    return g.asked !== true || has(mark) ? 'skipped' : post(`${mark}\nZforge: nothing moved. ${what}`);
+  };
   switch (g.kind) {
     case 'spec-ready':
     case 'plan-ready': {
@@ -230,7 +240,7 @@ export async function postGate(gh: GateClient, g: GateInput, warn: (m: string) =
       const over = g.overridden === true ? ' The AI review did not approve this code: a person overrode it with the label zforge:ai-review-override (the history of this pull request shows who), so its open findings still stand. They are in its last comment.' : '';
       const line = g.stage !== 'done' || g.mergeLine !== true ? '' : g.inTurn === true
         ? ' You need not comment again: it is in the merge line, and zforge goes on with its turn.'
-        : ' Comment `/zforge merge` and zforge merges it in its turn, tested with everything merged before it; you can also merge it yourself.';
+        : ' Comment `/zforge merge` and zforge merges it in its turn, tested with everything merged before it; you can also merge it yourself, but a change that has its turn in the line at that moment is then tested again from the start.';
       return post(`${key}\nChange verified (code ${g.code ?? 'unknown'}). ${next}${line}${over}${failed}`);
     }
     case 'await-review': {
@@ -238,8 +248,8 @@ export async function postGate(gh: GateClient, g: GateInput, warn: (m: string) =
       if (asking.length > 0) {
         // F12: said once for this code and these people.
         const mark = `<!-- zforge:deploy-held ${g.code ?? 'unknown'} ${asking.join(',')} -->`;
-        if (has(mark)) return 'skipped';
         const who = asking.map((l) => `\`${l}\``).join(', ');
+        if (has(mark)) return stillWaits(`${who} ${asking.length === 1 ? 'requests' : 'request'} changes, and that is still open. After the approval or dismissal of that review, comment \`/zforge\` again.`);
         return post(`<!-- zforge:await-review -->\n${mark}\nZforge holds the deploy: ${who} ${asking.length === 1 ? 'requests' : 'request'} changes. Nothing is deployed until ${asking.length === 1 ? 'that review is' : 'those reviews are'} dismissed or replaced by an approval; then comment \`/zforge\`. To have the points worked on, comment \`/zforge fix\`.`);
       }
       // Every configured reviewer (n4), in requests of at most REVIEW_REQUEST_MAX logins each.
@@ -251,7 +261,9 @@ export async function postGate(gh: GateClient, g: GateInput, warn: (m: string) =
       const first = !has('<!-- zforge:await-review -->');
       // Said once per lost approval and code, also when this code's wait was announced before.
       const lostMark = g.lost === undefined ? '' : `<!-- zforge:approval-lost ${g.lost.at} ${g.code ?? 'unknown'} -->`;
-      if (!first && has(key) && (lostMark === '' || has(lostMark))) return 'skipped';
+      if (!first && has(key) && (lostMark === '' || has(lostMark))) {
+        return stillWaits(`This high-risk change still waits for the approval of a configured reviewer (${reviewers.join(',')}) on this pull request. After it, comment \`/zforge\` again.`);
+      }
       const failed = await askReview();
       const lost = g.lost === undefined ? '' : `${lostMark}\nThe approval of \`${g.lost.login}\` no longer counts: ${g.lost.dismissed
         ? 'the review was dismissed'
@@ -272,6 +284,16 @@ export async function postGate(gh: GateClient, g: GateInput, warn: (m: string) =
         ? `Change verified (${key}, but the time of that verification could not be read from zforge/${g.id ?? 'the change'}, so no deploy approval can count and nothing will be deployed. Adding zforge:deploy-approved does not help yet: comment /zforge to read it again, and if this persists check the workflow logs and the commit dates on that branch.`
         : `Change verified (${key}. Remaining human step: a person with write access adds the label zforge:deploy-approved (zforge resumes on it). An approval counts only when it was given after this verification: if the label is already on this pull request it is stale, so remove it and add it again.`;
       return post(`<!-- zforge:await-deploy-approval -->\n${text}`);
+    }
+    case 'deploy-wait': {
+      const key = `<!-- zforge:deploy-wait ${g.code ?? 'unknown'} -->`;
+      if (has(key)) return 'skipped';
+      const name = `"${inert(g.environment ?? '', g.secrets ?? [], 100)}"`;
+      const where = `${g.run ?? 'the newest zforge run in the Actions tab'}`;
+      const text = g.deployApproval === 'label'
+        ? `The deploy job runs next, in ${where}. If the GitHub environment ${name} has required reviewers, it waits there until one of them approves it ("Review deployments").`
+        : `The deploy waits until a required reviewer of the GitHub environment ${name} approves it: open ${where} and choose "Review deployments".`;
+      return post(`${key}\n${text} While a deploy request is open, runs for newer pushes to this change wait behind it: rejecting it frees them. If that run has ended, look for the newest zforge run in the Actions tab.`);
     }
     case 'ci': {
       const ci = g.ci;
