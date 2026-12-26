@@ -89,8 +89,9 @@ function testProblem(test: CriterionEntry['test'], f: ProofFacts): string | null
   const text = f.read(test.file);
   if (text === null) return `${file} is not in the reviewed commit`;
   const found = findTest(test.file, text, test.name);
-  if (found === 'absent') return `the named test is not in ${file}`;
-  if (found === 'skipped') return `the named test in ${file} is skipped or todo`;
+  const named = `the test "${quote(test.name)}"`;
+  if (found === 'absent') return `${named} is not in ${file}`;
+  if (found === 'skipped') return `${named} in ${file} is skipped or todo`;
   return f.testsPassed ? null : "zforge's own test run did not pass for this code";
 }
 
