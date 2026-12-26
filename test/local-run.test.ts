@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -9,6 +9,7 @@ import type { CheckReport } from '../src/checks/state.js';
 import type { RelIssue } from '../src/github/relations.js';
 import { stagePrompt } from '../src/local/prompt.js';
 import { agentSaid } from '../src/local/run-steps.js';
+import { startApp } from '../src/review/e2e.js';
 import { gitRunner, nextStep, runLocal, SKILLS, WAITS_ON, type RunDeps, type RunOptions, type SpawnHarness } from '../src/local/run.js';
 import type { AppContext } from '../src/stack/win-processes.js';
 import { STAGES } from '../src/gates/gates.js';
@@ -2291,6 +2292,101 @@ exit \${SL_EXIT:-0} ;; esac
       expect(calls).toEqual([]);
       expect(readFileSync(join(s.dir, 'cmd-copy'), 'utf8')).toBe('$ echo checked\nchecked\n\n[exit 0]\n');
     }, 60_000);
+
+    describe('the local services\' variables (environments)', () => {
+      const DB = `environments:\n  resources:\n    db:\n      local:\n        pack: container@1\n        image: postgres:16.16@sha256:${'e'.repeat(64)}\n        port: 5432\n        outputs: { url: "postgres://localhost:{port}/postgres" }\n`;
+      const SERVICES = { ZFORGE_DB_HOST: 'db.internal', ZFORGE_DB_PORT: '6543', ZFORGE_DB_URL: 'postgres://me:pw-local-value@db.internal:6543/x' };
+      const withDb = (name: string, body: string, e2e = '    start: ./serve.sh\n    ready: http://localhost:8787\n    command: env | grep ^ZFORGE_ | cut -d= -f1,2- | sort\n'): Scn => {
+        const s = scenario(name, body, { yaml: (y) => `${withoutAiOff(y)}aiReview:\n  enabled: true\n${e2e === '' ? '' : `  e2e:\n${e2e}`}${DB}` });
+        cpSync(resolve('core/packs'), join(s.work, '.zforge/packs'), { recursive: true });
+        sh(s.work, 'git add -A && git commit -qm packs && git push -q origin main', s.env);
+        return s;
+      };
+      /** The real startApp with a process that is never started: what the app would get is kept. */
+      const spying = (got: NodeJS.ProcessEnv[]): Partial<RunDeps> => ({
+        startApp: (o) => {
+          let up = false;
+          return startApp({
+            ...o,
+            fetchImpl: (async () => {
+              if (!up) throw new Error('nothing answers');
+              return { status: 200 };
+            }) as never,
+            spawnImpl: (_c, _a, so) => {
+              got.push(so.env!);
+              up = true;
+              return { pid: 4242, on: () => undefined, unref: () => undefined };
+            },
+          });
+        },
+        stopApp: () => undefined,
+      });
+      const zforgeVars = (e: NodeJS.ProcessEnv): Record<string, string | undefined> => Object.fromEntries(Object.entries(e).filter(([k]) => k.startsWith('ZFORGE_')));
+
+      it('ai-review: the app and the e2e command get the variables CI gives them, and no other', async () => {
+        const s = withDb('env-app', `cp zforge-work/e2e/command.txt "$DIR/cmd-copy"\n${REVIEWER}`);
+        await verifiedBranch(s);
+        const got: NodeJS.ProcessEnv[] = [];
+        const r = await run(s, { env: { ...s.env, ...SERVICES, ZFORGE_OTHER_THING_URL: 'x', MY_TOKEN: 'nope' } }, fakeGh({ pr: 7, events: approved }), spying(got));
+        expect(r.code, r.err).toBe(0);
+        expect(got).toHaveLength(1);
+        expect(zforgeVars(got[0]!)).toEqual(SERVICES);
+        expect(got[0]!['MY_TOKEN']).toBeUndefined();
+        const cmd = readFileSync(join(s.dir, 'cmd-copy'), 'utf8');
+        expect(cmd).toContain('ZFORGE_DB_HOST=db.internal\nZFORGE_DB_PORT=6543\nZFORGE_DB_URL=');
+        expect(cmd).not.toContain('ZFORGE_OTHER_THING_URL');
+      }, 60_000);
+
+      it('ai-review: a name set by hand in ZFORGE_ENV_NAMES still works, next to the resolved ones', async () => {
+        const s = withDb('env-hand', REVIEWER);
+        await verifiedBranch(s);
+        const got: NodeJS.ProcessEnv[] = [];
+        const r = await run(s, { env: { ...s.env, ...SERVICES, ZFORGE_ENV_NAMES: 'ZFORGE_EXTRA_URL', ZFORGE_EXTRA_URL: 'extra' } }, fakeGh({ pr: 7, events: approved }), spying(got));
+        expect(r.code, r.err).toBe(0);
+        expect(zforgeVars(got[0]!)).toEqual({ ...SERVICES, ZFORGE_EXTRA_URL: 'extra' });
+      }, 60_000);
+
+      it('ai-review: a variable that is not set stops the run before the app and the agent, naming the names only', async () => {
+        const s = withDb('env-missing', REVIEWER);
+        await verifiedBranch(s);
+        const got: NodeJS.ProcessEnv[] = [];
+        const gh = fakeGh({ pr: 7, events: approved });
+        const r = await run(s, { env: { ...s.env, ZFORGE_DB_URL: SERVICES.ZFORGE_DB_URL } }, gh, spying(got));
+        expect(r.code).not.toBe(0);
+        expect(r.err).toContain('not set here: ZFORGE_DB_HOST, ZFORGE_DB_PORT.');
+        expect(r.err).toContain('docs/guides/services.md');
+        expect(r.err + r.out).not.toContain('pw-local-value');
+        expect(s.ran()).toBe(false);
+        expect(got).toEqual([]);
+        expect(gh.calls.filter((c) => c.startsWith('addLabel'))).toEqual([]);
+      }, 60_000);
+
+      it('ai-review without an app or a command uses no service: it runs without the variables', async () => {
+        const s = withDb('env-none', REVIEWER, '');
+        await verifiedBranch(s);
+        const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app([]));
+        expect(r.code, r.err).toBe(0);
+        expect(s.ran()).toBe(true);
+      }, 60_000);
+
+      it('build: the agent runs the tests, so a missing variable stops it too', async () => {
+        const s = withDb('env-build', REVIEWER);
+        sh(s.work, `git switch -q -c ${BR} && mkdir -p ${EV} && echo ${META} > ${EV}/meta.json && cd ${EV} && echo '# Spec' > spec.md && echo '# Plan' > plan.md && cd ../..
+for c in pre-design post-plan; do node .zforge/zforge.mjs checkpoint record --change ${ID} --id $c --source advisor --summary ok > /dev/null; done
+git add -A && git commit -qm planned && git push -q origin ${BR} && git switch -q main`, s.env);
+        const r = await run(s, {}, fakeGh({ pr: 7, events: approved }));
+        expect(r.code).not.toBe(0);
+        expect(r.err).toContain('not set here: ZFORGE_DB_HOST, ZFORGE_DB_PORT, ZFORGE_DB_URL.');
+        expect(s.ran()).toBe(false);
+      }, 60_000);
+
+      it('draft-spec uses no service: it runs without the variables', async () => {
+        const s = withDb('env-spec', DRAFT_SPEC);
+        const r = await run(s);
+        expect(r.err).not.toContain('not set here');
+        expect(s.ran()).toBe(true);
+      }, 60_000);
+    });
 
     it('ai-review: ZFORGE_PLAYWRIGHT_DIR outside the repository reaches the reviewer; inside it is dropped with a note', async () => {
       const yaml = (y: string): string => AI_YAML(y).replace('    ready: http://localhost:8787\n', '    ready: http://localhost:8787\n    use: [browser]\n');
