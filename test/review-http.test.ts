@@ -356,6 +356,19 @@ describe('zforge review http / screenshot CLI', () => {
     }
   });
 
+  it('logs a screenshot with its number, so a criterion can name it', async () => {
+    quiet();
+    useConfig({ start: 'x', ready: 'http://localhost:1/', use: ['browser'] });
+    const logFile = join(pwDir, 'shot-log.jsonl');
+    process.env['ZFORGE_REVIEW_LOG'] = logFile;
+    try {
+      expect(await reviewScreenshot(['/page', '4', '--playwright', pwDir], { spawnImpl: () => stubChild(0) })).toBe(0);
+    } finally {
+      delete process.env['ZFORGE_REVIEW_LOG'];
+    }
+    expect(JSON.parse(readFileSync(logFile, 'utf8').trim())).toMatchObject({ kind: 'screenshot', path: '/page', n: 4 });
+  });
+
   it('--form-file naming a directory or a missing file is a usage error; the built body is capped at 1 MiB', async () => {
     quiet();
     useConfig({ start: 'x', ready: 'http://localhost:1/', use: ['api'] });

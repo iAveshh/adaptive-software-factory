@@ -118,14 +118,14 @@ export const REVIEW_REQUEST_FILE = 'data/request.json';
  * The zforge CLI subcommands the AI REVIEWER may call: its only access to the app zforge started. They pin every
  * request to the `aiReview.e2e.ready` origin. Not part of AGENT_CLI_SUBCOMMANDS: the builder's allowance does not change.
  */
-export const REVIEWER_CLI_SUBCOMMANDS = ['review http', 'review screenshot'] as const;
+export const REVIEWER_CLI_SUBCOMMANDS = ['review http', 'review screenshot', 'review burst'] as const;
 
 /** Commands the reviewer never runs: raw HTTP and browser tools could reach any host, with the credential in the env. */
 export const REVIEWER_DENIED_COMMANDS = ['curl', 'wget', 'nc', 'ncat', 'ssh', 'scp', 'rsync', 'npx', 'playwright', 'npm', 'python', 'python3'];
 
 /**
  * The AI reviewer's allowance (stage ai-review): read tools, writes to its output files, `zforge-work/review/data/`
- * (request bodies) and E2E_DIR only, and the two reviewer CLI wrappers (no raw curl or browser: a prefix rule cannot
+ * (request bodies) and E2E_DIR only, and the reviewer CLI wrappers (no raw curl or browser: a prefix rule cannot
  * hold them to one host). No git at all: `git diff*` would also match `git difftool -x <cmd>` (any command) and
  * `git diff --no-index` reads any file; zforge writes the diff to `zforge-work/review/diff.patch` instead.
  * `dontAsk` refuses everything else; the deny list repeats the dangerous parts in case of a broader rule. The builder's

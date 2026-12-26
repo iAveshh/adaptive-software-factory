@@ -5,6 +5,7 @@ import { signed } from '../github/signature.js';
 import { withoutPostId } from '../github/voice.js';
 import { GhError, APPROVER_ROLES, isBotLogin, unedited, type IssueComment, type ReviewClient, type ReviewComment, type ReviewThread } from '../github/client.js';
 import type { CriterionVerdict } from './criteria.js';
+import type { LoadSaid } from './load.js';
 import { clean, counts, fingerprint, oneLine, PR_DESCRIPTION, visibleCode, type Finding, type Severity } from './findings.js';
 import { CHANGED_FILES_ID } from './zforge-findings.js';
 import { TRUSTED_FINDING_IDS } from './prompt-facts.js';
@@ -169,10 +170,18 @@ export function criteriaTable(criteria: CriterionVerdict[]): { full: string; cut
   const rank = (c: CriterionVerdict): number => (c.verdict === 'met' ? 1 : 0);
   const taken = criteria.map((c, i) => ({ c, i })).sort((a, b) => rank(a.c) - rank(b.c) || a.i - b.i).slice(0, MAX_ROWS)
     .sort((a, b) => a.i - b.i).map((x) => x.c);
-  const rows = taken.map((c) => `| ${c.criterion} | ${VERDICT_TEXT[c.verdict]} | ${cell(c.evidence)} |`);
+  const rows = taken.map((c) => `| ${c.criterion} | ${VERDICT_TEXT[c.verdict]}${c.by === undefined ? '' : ` (${c.by}${c.answered === undefined ? '' : `, answered ${c.answered.join(', ')}`})`} | ${cell(c.evidence)}${c.why === undefined ? '' : ` · Why nothing can run it: ${cell(c.why)}`} |`);
   const more = criteria.length - taken.length;
   const lines = [first, '', '| # | Verdict | Evidence |', '|---|---|---|', ...rows, ...(more > 0 ? ['', `(${more} more in the review record ai-review.json)`] : [])];
   return { full: lines.join('\n'), cut: first };
+}
+
+/** What the reviewer said it did about load, for a person to question; its texts are cleaned again. */
+function loadLine(load: LoadSaid): string {
+  const text = (s: string | undefined): string => oneLine(clean(s ?? '', CRITERION_EVIDENCE_CAP, []));
+  if (!load.needed) return `Under load: no check needed, because ${text(load.why)}`;
+  const why = load.why === undefined ? '' : ` (${text(load.why)})`;
+  return `Under load: needed${why}. ${load.by === 'burst' ? 'Checked by a burst' : 'Checked by reading only, no burst was sent'}: ${text(load.evidence)}`;
 }
 
 /** A body with CRLF line endings made LF (as GitHub may give a body back). */
@@ -285,6 +294,7 @@ export function reviewPayload(rec: ReviewRecord, headSha: string, posted: Readon
   const prev = rec.history.length >= 2 ? new Set(rec.history[rec.history.length - 2]!.open) : undefined;
   const entries: { full: string; cut: string }[] = [];
   if (rec.criteria !== undefined && rec.criteria.length > 0) entries.push(criteriaTable(rec.criteria));
+  if (rec.load !== undefined) entries.push({ full: loadLine(rec.load), cut: 'Under load: see the review record ai-review.json' });
   const gone = notConfirmedList(rec);
   if (gone !== null) entries.push(gone);
   for (const f of inline ? rec.bodyOnly : [...rec.bodyOnly, ...toPost]) {
@@ -956,8 +966,8 @@ export function pausedComment(rec: ReviewRecord, replies: Replies, code: string)
   const why = !noop ? 'the same findings stayed open without progress'
     : rec.fixNoop?.lost === true ? 'the builder\'s last fix run committed changes that did not reach the branch (its push was refused or did not happen)' : 'the builder\'s last fix run changed no code and replied to nothing';
   // Criteria the reviewer said it could not check (an explicit unverified with evidence): quoted, and a person decides.
-  const couldNot = open.some((f) => f.id === 'criteria-unverified') ? (rec.criteria ?? []).filter((c) => c.verdict === 'unverified' && c.evidence !== '') : [];
-  const incomplete = open.some((f) => f.id === 'findings-dropped') || (rec.criteria ?? []).some((c) => c.verdict === 'unverified' && c.evidence === '');
+  const couldNot = open.some((f) => f.id === 'criteria-unverified') ? (rec.criteria ?? []).filter((c) => c.verdict === 'unverified' && c.evidence !== '' && c.proofFailed !== true) : [];
+  const incomplete = open.some((f) => f.id === 'findings-dropped') || (rec.criteria ?? []).some((c) => c.verdict === 'unverified' && (c.evidence === '' || c.proofFailed === true));
   // zforge's sentence names at most PAUSED_QUOTED criteria; the reasons follow on their own lines, each in double
   // quotes with any double quote inside turned single, so a reason can neither close its quote nor read as zforge.
   const shown = couldNot.slice(0, PAUSED_QUOTED);

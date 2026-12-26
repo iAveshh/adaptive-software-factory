@@ -34,7 +34,8 @@ export interface ChecksClient {
 
 export interface GithubClient {
   labelEvents(pr: number): Promise<LabelEvent[]>;
-  changedPaths(pr: number): Promise<string[]>;
+  /** The PR's changed paths, a rename with both names; null when they cannot all be read (GitHub stops at 3000 files). */
+  changedPaths(pr: number): Promise<string[] | null>;
   labels(pr: number): Promise<string[]>;
   /** Labels of the ISSUE the change came from (gh issue view). */
   issueLabels(issue: number): Promise<string[]>;
@@ -315,10 +316,13 @@ export interface Review {
   commitId?: string;
 }
 
+/** The most files GitHub lists for a pull request: a list of this length may be cut short. */
+const MAX_PR_FILES = 3000;
+
 /*
  * gh calls used (tests assert these exact args):
  *   labelEvents:  gh api repos/<repo>/issues/<n>/events --paginate --slurp   (slurp => array of pages)
- *   changedPaths: gh pr diff <n> --repo <repo> --name-only
+ *   changedPaths: gh api repos/<repo>/pulls/<n>/files?per_page=100 --paginate --jq <[filename, previous_filename] per line>
  *   labels:       gh pr view <n> --repo <repo> --json labels
  *   issueLabels:  gh issue view <n> --repo <repo> --json labels
  *   permission:   gh api repos/<repo>/collaborators/<login>/permission
@@ -432,9 +436,15 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
     return labelEventsFromRest(pages.flat() as RestLabelEvent[]);
   }
 
-  async changedPaths(pr: number): Promise<string[]> {
-    const out = await this.gh(['pr', 'diff', String(pr), '--repo', this.repo, '--name-only']);
-    return out.split('\n').map((l) => l.trim()).filter(Boolean);
+  /*
+   * The files API, not `gh pr diff --name-only`: that gives only the new name of a rename, quotes non-ASCII names and
+   * fails above 300 files. One JSON line per file, so no name can be misread and no patch is downloaded.
+   */
+  async changedPaths(pr: number): Promise<string[] | null> {
+    const out = await this.gh(['api', `repos/${this.repo}/pulls/${pr}/files?per_page=100`, '--paginate', '--jq', '.[] | [.filename, .previous_filename] | @json']);
+    const files = out.split('\n').filter((l) => l.trim() !== '').map((l) => JSON.parse(l) as [string, string | null]);
+    if (files.length >= MAX_PR_FILES) return null;
+    return files.flat().filter((p): p is string => typeof p === 'string' && p !== '');
   }
 
   async labels(pr: number): Promise<string[]> {

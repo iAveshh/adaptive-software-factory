@@ -166,6 +166,13 @@ export async function verifiedAt(git: Git, tip: string, changeId: string, base: 
 }
 
 /**
+ * As own_re: matches the subject of the commits zforge makes for this change. Another open change merged into the branch
+ * brings its own such commits, which are not on the default branch: its records must never count for this one.
+ */
+export const ownSubject = (changeId: string): string =>
+  `^zforge: ([a-z][a-z ]* for |update zforge/)${reEscape(changeId)}( |$)`;
+
+/**
  * As path_time: the newest committer date (ISO, seconds, Z) among the commits on tip that touched
  * zforge-evidence/<id>/<file> or that name the file in a Zforge-Evidence-Changed trailer; null when none. The workflow
  * always passes `--not BASE_SHA` (M1: only this change's own commits), and localStage passes `notBase`.
@@ -174,19 +181,18 @@ export async function pathTime(git: Git, tip: string, changeId: string, file: 's
   // notBase: only this change's own commits (path_time ticket.md --not "$BASE_SHA").
   const range = notBase === undefined ? [tip] : [tip, '--not', notBase];
   const touched = await git(['log', '--format=%ct', ...range, '--', `zforge-evidence/${changeId}/${file}`]);
-  const named = await git(['log', '-E', '--format=%ct', `--grep=^Zforge-Evidence-Changed:.* ${file}( |$)`, ...range]);
+  const named = await git(['log', '-E', '--all-match', '--format=%ct', `--grep=^Zforge-Evidence-Changed:.* ${file}( |$)`, `--grep=${ownSubject(changeId)}`, ...range]);
   const times = `${touched}\n${named}`.split('\n').filter((l) => l.trim() !== '').map(Number);
   return times.length > 0 ? isoSeconds(Math.max(...times)) : null;
 }
 
 /**
- * As ticket_snap: the newest Zforge-Ticket-Sig on tip's own commits (tip --not base, never another change's commits on
- * the default branch), or null.
+ * As ticket_snap: the newest Zforge-Ticket-Sig on this change's own commits (tip --not base, and ownSubject), or null.
  */
-export async function ticketSnap(git: Git, tip: string, base: string): Promise<string | null> {
+export async function ticketSnap(git: Git, tip: string, base: string, changeId: string): Promise<string | null> {
   let body = '';
   try {
-    body = await git(['log', '--topo-order', '-1', '--format=%B', '--grep=^Zforge-Ticket-Sig: ', tip, '--not', base]);
+    body = await git(['log', '-E', '--all-match', '--topo-order', '-1', '--format=%B', '--grep=^Zforge-Ticket-Sig: ', `--grep=${ownSubject(changeId)}`, tip, '--not', base]);
   } catch {
     /* none */
   }
@@ -216,7 +222,7 @@ export async function effectiveTier(o: {
   /** meta.json's tier: only ever a floor. */
   meta: Tier;
 }): Promise<Tier> {
-  let changedPaths: string[] = [];
+  let changedPaths: string[] | null = [];
   let labels: string[] = [];
   if (o.pr !== null) {
     changedPaths = await o.gh.changedPaths(o.pr);
@@ -228,7 +234,7 @@ export async function effectiveTier(o: {
   let tier = classifyRisk(o.config, { changedPaths, labels });
   if (o.pr === null) {
     // The workflow's classify has no paths here; the diff paths may only raise that (a low rule must not lower it).
-    const diff = (await o.git(['diff', '--name-only', '-z', `${o.base}...${o.tip}`])).split('\0').filter(Boolean);
+    const diff = (await o.git(['diff', '--name-only', '-z', '--no-renames', `${o.base}...${o.tip}`])).split('\0').filter(Boolean);
     tier = raiseOnly(tier, classifyRisk(o.config, { changedPaths: diff, labels }));
   }
   return raiseOnly(tier, o.meta);

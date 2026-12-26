@@ -227,11 +227,13 @@ describe('zforge review facts', () => {
 });
 
 describe('acceptance criteria in the facts', () => {
+  const PROOF = ' Each met needs by (live, test or code) with proof zforge checks; a criterion a passing test really exercises is met by test, also when you could not try it live.'
+    + ' findings.json also needs a load object saying whether the change can fail under many requests at once and how that was checked (review burst, or reading the code with why).';
   const AC = (body: string): string => `# Spec\n\n## Acceptance criteria\n${body}\n\n## Open questions\nNone\n`;
   const facts = (spec?: string): string => reviewFactsText({ e2e: undefined, appStarted: true, previous: null, spec });
   it('says how many criteria the spec lists and that each needs a verdict', () => {
-    expect(facts(AC('- a\n- b\n- c'))).toBe('Review facts: The spec lists 3 acceptance criteria; findings.json needs a criteria list with one entry for each number 1 to 3, with a verdict (met, not-met or unverified) and its evidence, or the round is not green. An unverified criterion keeps the round from green until a person decides, so use unverified only for a criterion you truly cannot check.');
-    expect(facts(AC('1. a'))).toBe('Review facts: The spec lists 1 acceptance criterion; findings.json needs a criteria list with one entry for number 1, with a verdict (met, not-met or unverified) and its evidence, or the round is not green. An unverified criterion keeps the round from green until a person decides, so use unverified only for a criterion you truly cannot check.');
+    expect(facts(AC('- a\n- b\n- c'))).toBe('Review facts: The spec lists 3 acceptance criteria; findings.json needs a criteria list with one entry for each number 1 to 3, with a verdict (met, not-met or unverified) and its evidence, or the round is not green. An unverified criterion keeps the round from green until a person decides, so use unverified only for a criterion you truly cannot check.' + PROOF);
+    expect(facts(AC('1. a'))).toBe('Review facts: The spec lists 1 acceptance criterion; findings.json needs a criteria list with one entry for number 1, with a verdict (met, not-met or unverified) and its evidence, or the round is not green. An unverified criterion keeps the round from green until a person decides, so use unverified only for a criterion you truly cannot check.' + PROOF);
   });
   it('says nothing for prose criteria, a missing section or no spec; comes before the open questions; no quote, dollar, backtick or backslash', () => {
     expect(facts(AC('It works.'))).toBe('');

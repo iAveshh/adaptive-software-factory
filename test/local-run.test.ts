@@ -885,6 +885,16 @@ ${GOOD_SPEC.replace('## Problem', '## Problem\nRevised.')}SPEC`;
     expect(again.out).toContain('Nothing to run: issue-1 is at await-spec-approval.');
   }, 60_000);
 
+  // A person merged the open change issue-10 into this branch: its claims must not count against this change's limit.
+  it('another change\'s handled commands on the branch do not use up this change\'s redrafts', async () => {
+    const s = scenario('revise-merged', `cat zforge-work/feedback.md > /dev/null`);
+    const others = [1, 2, 3, 4, 5].map((n) => `Zforge-Command-Handled: revise-spec ${n}`).join('\n');
+    sh(s.work, `git switch -q -c ${BR} && mkdir -p zforge-evidence/${ID} && echo '{"zforgeVersion":"0","harness":null,"auth":null,"tier":"medium","gates":["spec","plan","deploy"]}' > zforge-evidence/${ID}/meta.json && printf '%s' '${GOOD_SPEC}' > zforge-evidence/${ID}/spec.md && git add -A && git commit -qm spec && git commit -q --allow-empty -m 'zforge: command for issue-10' -m '${others}' && git push -q origin ${BR} && git switch -q main && git branch -q -D ${BR}`);
+    const gh = fakeGh({ pr: 7, prComments: [{ id: 501, login: 'alice', at: '2099-01-01T00:00:00Z', updatedAt: '2099-01-01T00:00:00Z', body: '/zforge revise call it Size' }] });
+    const r = await run(s, {}, gh);
+    expect(r.out).toContain('Answering /zforge revise (comment 501) on #7: stage draft-spec.');
+  }, 60_000);
+
   it('item 6: a pending /zforge fix on a verified change runs once with the human findings and replies in the thread with the pushed commit', async () => {
     const fixer = `cp zforge-work/review/human-findings.json "$DIR/findings-copy"
 printf '%s' '{"h1":{"result":"fixed","text":"renamed it"}}' > zforge-work/review/answers.json
@@ -2082,6 +2092,10 @@ exit \${SL_EXIT:-0} ;; esac
       const folder = { root: evDir, changeId: ID };
       expect(writeReviewEvidence(wt, folder, { tampered: false, startFinding: null, secrets: [], e2eLog: log })).toBeNull();
       expect(readFileSync(join(evDir, 'review-e2e-log.jsonl'), 'utf8')).toContain('"status":200');
+      // The lines of many bursts still reach CI.
+      writeFileSync(log, '{"kind":"burst","sent":100}\n'.repeat(5000));
+      expect(writeReviewEvidence(wt, folder, { tampered: false, startFinding: null, secrets: [], e2eLog: log })).toBeNull();
+      expect(existsSync(join(evDir, 'review-e2e-log.jsonl'))).toBe(true);
       expect(writeReviewEvidence(wt, folder, { tampered: false, startFinding: null, secrets: [] })).toBeNull();
       expect(existsSync(join(evDir, 'review-e2e-log.jsonl'))).toBe(false);
     });
@@ -2104,6 +2118,10 @@ exit \${SL_EXIT:-0} ;; esac
       put('[]');
       expect(writeReviewEvidence(wt, folder, { tampered: false, startFinding: null, secrets: [] })).toBeNull();
       expect(written()).toEqual({ findings: [], zforge: { reviewerChangedFiles: false, startFinding: null } });
+      const load = { needed: false, why: 'wording' };
+      put(JSON.stringify({ findings: [], load }));
+      expect(writeReviewEvidence(wt, folder, { tampered: false, startFinding: null, secrets: [] })).toBeNull();
+      expect(written()).toEqual({ findings: [], load, zforge: { reviewerChangedFiles: false, startFinding: null } });
       put('{"findings":[],"criteria":"x"}');
       expect(writeReviewEvidence(wt, folder, { tampered: false, startFinding: null, secrets: [] })).toBeNull();
       expect(written()).toEqual({ findings: [], zforge: { reviewerChangedFiles: false, startFinding: null } });

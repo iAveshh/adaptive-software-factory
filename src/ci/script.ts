@@ -1130,6 +1130,7 @@ REVIEW_TAMPER=""
 REVIEW_SUM=""
 FIX_CODE=""
 FIX_REPLIES=""
+REVIEW_HEAD=""
 REVIEW_CMD=()
 ${ai.secondLook === true ? `# The reviewer's outputs are already taken; the second look's verdict file for review record; its result file, for its cost.
 SL_FROZEN=""
@@ -1164,6 +1165,8 @@ tree_restore() {
 review_diff() {
   local mb
   tgit fetch -q --no-tags "$FR" "$RTIP" || return 1
+  # The reviewed commit: review record checks the reviewer's proofs in its files.
+  REVIEW_HEAD="$RTIP"
   if ! mb="$(tgit merge-base "$BASE_SHA" "$RTIP")" || ! [[ "$mb" =~ ^[0-9a-f]{40}$ ]]; then return 2; fi
   { fgit cat-file -e "$mb^{commit}" 2> /dev/null || fgit fetch -q --no-tags "$ORIGIN_URL" "$mb"; } || return 1
   # Paths as they are (no octal quoting of non-ASCII names), so a finding's file matches the changed path.
@@ -1340,7 +1343,7 @@ ${ai.secondLook === true ? '    SL_OUT=""\n' : ''}    printf '%s\\n' '{"findings
   if [ "\${1:-}" = local ]; then facts=(--local-facts); else facts=(--reviewer-changed-files "$changed" --app-started "$REVIEW_APP_STARTED" --start-findings "$RD/start-findings.json"); rm -f -- "$RD/start-findings.json"; if [ "$REVIEW_APP_STARTED" = no ] && [ -n "$REVIEW_START_FINDING" ]; then printf '%s\\n' "$REVIEW_START_FINDING" > "$RD/start-findings.json" || return 1; fi; fi
   [[ "$TIP_CODE" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::no CODE SIG of the reviewed code"; return 1; }
   # The e2e that ran, from the trusted log (a local run's, taken from its commit; none when absent): never the agent's counts.
-  tcli review record --change "$ID" --findings "$f" --e2e "$RD/e2e.json" --diff "$RD/diff.patch" --changed-files "$RD/changed-files.txt" --code "$TIP_CODE" --config "$ZFORGE_CONFIG"${tier} --e2e-log "$RD/review-log.jsonl" "\${facts[@]}"${ai.secondLook === true ? ' \${SL_OUT:+--second-look "$SL_OUT"}' : ''}
+  tcli review record --change "$ID" --findings "$f" --e2e "$RD/e2e.json" --diff "$RD/diff.patch" --changed-files "$RD/changed-files.txt" --code "$TIP_CODE" --config "$ZFORGE_CONFIG"${tier} --e2e-log "$RD/review-log.jsonl" "\${facts[@]}" --head "$REVIEW_HEAD"${ai.secondLook === true ? ' \${SL_OUT:+--second-look "$SL_OUT"}' : ''}
 }
 # An ai-fix run that left the pushed code as it was ($1: the CODE SIG before the run) and recorded no replies ($2: the
 # replies record before it) is marked with review fix-noop: the next stage is await-ai-review-help, never another ai-fix.
@@ -1564,6 +1567,15 @@ effective_tier() {
     fi
   fi
 }
+# The subject of the commits zforge makes for this change. Another open change merged into the branch brings its own such
+# commits, which are not on the default branch: a record (a Zforge-* line) is read from these subjects only.
+own_re() {
+  printf '^zforge: ([a-z][a-z ]* for |update zforge/)%s( |$)' "$ID"
+}
+# The messages of this change's own commits, in $FR; the arguments are the range.
+own_log() {
+  fgit log -E --grep="$(own_re)" --format=%B "$@"
+}
 # Trusted spec/plan timestamps: the newest committer date among this change's own commits on the REMOTE zforge/<id>
 # branch (read in a fresh authenticated repo; --not BASE_SHA, M1: the trailer names files, not the change, so another
 # change's persist commit merged in from the default branch must never count) that touched the file or that a trusted
@@ -1573,7 +1585,7 @@ path_time() {
   local t f="$1"
   base_full || true
   shift
-  t="$({ fgit log --format=%ct refs/remotes/tip "$@" -- "$EV/$f"; fgit log -E --format=%ct --grep="^Zforge-Evidence-Changed:.* $f( |\$)" refs/remotes/tip "$@"; } | sort -n | tail -1)"
+  t="$({ fgit log --format=%ct refs/remotes/tip "$@" -- "$EV/$f"; fgit log -E --all-match --format=%ct --grep="^Zforge-Evidence-Changed:.* $f( |\$)" --grep="$(own_re)" refs/remotes/tip "$@"; } | sort -n | tail -1)"
   if [ -n "$t" ]; then date -u -d "@$t" +%Y-%m-%dT%H:%M:%SZ; fi
 }
 # spec.md / plan.md on the remote tip must be absent or a regular file of at most 5 MiB: a symlink, directory or
@@ -1599,7 +1611,7 @@ spec_plan_ok() {
 # in $FR; empty when none.
 ticket_snap() {
   base_full || true
-  { fgit log --topo-order -1 --format=%B --grep='^Zforge-Ticket-Sig: ' refs/remotes/tip --not "$BASE_SHA" 2> /dev/null || true; } | sed -n -E 's/^Zforge-Ticket-Sig: ([0-9a-f]{64})$/\\1/p' | tail -1
+  { fgit log -E --all-match --topo-order -1 --format=%B --grep='^Zforge-Ticket-Sig: ' --grep="$(own_re)" refs/remotes/tip --not "$BASE_SHA" 2> /dev/null || true; } | sed -n -E 's/^Zforge-Ticket-Sig: ([0-9a-f]{64})$/\\1/p' | tail -1
 }
 # Also the code facts: TIP_CODE (CODE SIG of the remote tip) and CODE_OK=yes iff the newest Zforge-Verified-Code
 # trailer on the branch equals it (this exact code passed a trusted verify-stage test run). And the ticket: TICKET_SNAP
@@ -1669,11 +1681,11 @@ ci_commits() {
 # CI_ROUNDS: the Zforge-Ci-Fix claims on this change's own commits (every claim counts, also two for one code; a round that
 # ran on the current code and left it unchanged makes it 2, see below). In local mode no round is automatic: 2 means the rounds are used up, so the stage is await-ci and /zforge fix runs the round.
 ci_rounds() {
-  CI_ROUNDS="$(fgit log --format=%B refs/remotes/tip --not "$BASE_SHA" 2> /dev/null | grep -Ec '^Zforge-Ci-Fix: [0-9a-f]{64}$' || true)"
+  CI_ROUNDS="$(own_log refs/remotes/tip --not "$BASE_SHA" 2> /dev/null | grep -Ec '^Zforge-Ci-Fix: [0-9a-f]{64}$' || true)"
   [[ "$CI_ROUNDS" =~ ^[0-9]{1,6}$ ]] || CI_ROUNDS=2
   # A claim whose run stopped at a usage limit does not count (limit_free names it).
   local freed c
-  freed="$(fgit log --format=%B refs/remotes/tip --not "$BASE_SHA" 2> /dev/null | sed -n -E 's/^Zforge-Usage-Limit: ci-fix ([0-9a-f]{40})$/\\1/p' | sort -u | tr '\\n' ' ' || true)"
+  freed="$(own_log refs/remotes/tip --not "$BASE_SHA" 2> /dev/null | sed -n -E 's/^Zforge-Usage-Limit: ci-fix ([0-9a-f]{40})$/\\1/p' | sort -u | tr '\\n' ' ' || true)"
   for c in $freed; do
     if [ "$CI_ROUNDS" -gt 0 ] && fgit log -1 --format=%B "$c" 2> /dev/null | grep -Eq '^Zforge-Ci-Fix: [0-9a-f]{64}$'; then CI_ROUNDS=$((CI_ROUNDS - 1)); fi
   done
@@ -2117,7 +2129,7 @@ deploy_tree_ok() {
   [[ "\${ZFORGE_VERIFIED_CODE:-}" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::no verified code signature from the run job"; return 1; }
   fetch_tip || { echo "::error::cannot read the remote tip"; return 1; }
   fgit merge-base --is-ancestor "$ZFORGE_VERIFIED_TIP" "$RTIP" 2> /dev/null || { echo "::error::the remote tip differs from the verified commit (not a descendant)"; return 1; }
-  outside="$(fgit diff --name-only "$ZFORGE_VERIFIED_TIP" "$RTIP" | { grep -v -E "^zforge-evidence/$ID/[^/]+\\$" || true; })" || return 1
+  outside="$(fgit diff --name-only --no-renames "$ZFORGE_VERIFIED_TIP" "$RTIP" | { grep -v -E "^zforge-evidence/$ID/[^/]+\\$" || true; })" || return 1
   if [ -n "$outside" ]; then
     echo "::error::the remote tip differs from the verified commit outside the evidence folder"
     return 1
@@ -3672,7 +3684,7 @@ cmd_pending() {
   out="$(mktemp -d "$RUNNER_TEMP/cmd.XXXXXX")" || return 0
   CMD_TIP="$(fgit rev-parse -q --verify 'refs/remotes/tip^{commit}' 2> /dev/null || true)"
   [[ "$CMD_TIP" =~ ^[0-9a-f]{40}$ ]] || return 0
-  base_full && fgit log --format=%B "$CMD_TIP" --not "$BASE_SHA" > "$out/log" 2> /dev/null || return 0
+  base_full && own_log "$CMD_TIP" --not "$BASE_SHA" > "$out/log" 2> /dev/null || return 0
   CMD_IN="$out"
   out="$(tcli command pending --repo "$GITHUB_REPOSITORY" --pr "$PR" --change "$ID" --stage "$STAGE" --facts "$FACTS" --log "$CMD_IN/log" --out "$CMD_IN" \${ISSUE:+\${ZFORGE_TICKET_STOP:+--blocked "$ZFORGE_TICKET_STOP"}})" || out=none
   # One run per command and job, whatever the branch says (C2: an id counts as seen once it is claimed, or answered by
@@ -3956,7 +3968,7 @@ ${ai === null && !ci ? '' : `  # One pass past the cap: a stage that runs no age
   if [ -n "$PR" ] && [ -z "$LOCAL_MODE" ]; then cmd_pending; fi
   # b3: a local change's command is answered by the member's zforge run; CI says so once.
   if [ -n "$PR" ] && [ -n "$LOCAL_MODE" ] && [ "$i" = 1 ]; then
-    fgit log --format=%B refs/remotes/tip --not "$BASE_SHA" > "$RUNNER_TEMP/cmd-local-log" 2> /dev/null \\
+    own_log refs/remotes/tip --not "$BASE_SHA" > "$RUNNER_TEMP/cmd-local-log" 2> /dev/null \\
       && tcli command pending --repo "$GITHUB_REPOSITORY" --pr "$PR" --change "$ID" --stage "$STAGE" --facts "$FACTS" --log "$RUNNER_TEMP/cmd-local-log" --out "$RUNNER_TEMP" --local --mention "$REQUESTERS" > /dev/null \\
       || echo "::warning::the zforge commands could not be read"
   fi
