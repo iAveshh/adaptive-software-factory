@@ -257,6 +257,46 @@ describe('a test proof names a test that runs', () => {
     ['skipped with skip', 'still to be written', 'skipped with xit', 'skipped on CI', 'expected to fail', 'skipped by an option', 'skipped from inside', 'inside a skipped group']
       .map((n): [string, RegExp] => [n, SKIPPED]));
   });
+  it('a JavaScript test without a body is no proof', async () => {
+    await each('src/nobody.test.ts', [
+      "it('has no body at all');",
+      "test('only a trailing comma',);",
+      "it('only a time limit', 5000);",
+      "test('only some options', { timeout: 5 });",
+      "it('an undefined body', undefined);",
+      "it('a body by name', body);",
+      "it('options then a body', { retry: 2 }, async () => {});",
+      "test('a body with one argument', done => done());",
+    ].join('\n'), ['a body by name', 'options then a body', 'a body with one argument'],
+    ['has no body at all', 'only a trailing comma', 'only a time limit', 'only some options', 'an undefined body'].map((n): [string, RegExp] => [n, SKIPPED]));
+  });
+  it('a test in a skipped group is no proof at any depth', async () => {
+    await each('src/deep.test.ts', [
+      "describe('switched off', { skip: true }, () => {\n  describe('nested one', () => {\n    it('under a skip option', () => {});\n  });\n});",
+      "suite('a todo suite', { todo: 'later' }, () => {\n  it('under a todo option', () => {});\n});",
+    ].join('\n'), [], ['under a skip option', 'under a todo option'].map((n): [string, RegExp] => [n, SKIPPED]));
+  });
+  it('a describe title is a proof only when a test inside it runs', async () => {
+    await each('src/groups.test.ts', [
+      "describe('a group that runs', () => {\n  describe('nested and running', () => {\n    it('one test', () => {});\n  });\n});",
+      "describe('a group of generated tests', () => {\n  cases.forEach((c) => it(c.name, () => {}));\n});",
+      "describe('an empty group', () => {});",
+      "describe('a group of todos', () => {\n  it.todo('not yet');\n  it('no body either');\n  it.skip('left out', () => {});\n});",
+      "describe('a group of skipped groups', () => {\n  xdescribe('inner', () => {\n    it('two test', () => {});\n  });\n});",
+    ].join('\n'), ['a group that runs', 'nested and running', 'a group of generated tests'],
+    ['an empty group', 'a group of todos', 'a group of skipped groups'].map((n): [string, RegExp] => [n, SKIPPED]));
+  });
+  it('a test call with a type argument and Deno.test are read', async () => {
+    await each('src/typed.test.ts', [
+      "test<Ctx>('with a type argument', (t) => {});",
+      "it<{ run: () => Promise<void> }>('with a nested type', () => {});",
+      "test.skip<Ctx>('typed and skipped', () => {});",
+      "Deno.test('a deno test', () => {});",
+      "Deno.test.ignore('an ignored deno test', () => {});",
+      "Deno.test('ignored by option', { ignore: true }, () => {});",
+    ].join('\n'), ['with a type argument', 'with a nested type', 'a deno test'],
+    ['typed and skipped', 'an ignored deno test', 'ignored by option'].map((n): [string, RegExp] => [n, SKIPPED]));
+  });
   it('a regular expression with a quote or a backtick does not hide the rest of a JavaScript file', async () => {
     await each('src/re.test.ts', [
       "const code = l.matchAll(/`([^`]+)`/g);",

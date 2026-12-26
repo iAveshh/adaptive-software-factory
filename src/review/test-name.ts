@@ -134,11 +134,39 @@ interface Hit { at: number; skipped: boolean }
 type Range = [number, number];
 const inside = (ranges: Range[], at: number): boolean => ranges.some(([a, b]) => at > a && at < b);
 
-/** JavaScript and TypeScript: the name is the quoted first argument of a test call. */
+/** The end of the type argument (`test<Ctx>(...)`) that opens at `i`; `i` when there is none. */
+function typeArgsEnd(bare: string, i: number): number {
+  if (bare[i] !== '<') return i;
+  for (let j = i, depth = 0; j < i + 300 && j < bare.length; j++) {
+    if (bare[j] === '<') depth++;
+    else if (bare[j] === '>' && bare[j - 1] !== '=' && --depth === 0) return j + 1;
+  }
+  return i;
+}
+
+/** Whether a body follows the title that ends at `at`: something to call, after the options when there are some. */
+function hasBody(code: string, bare: string, at: number): boolean {
+  let i = skipSpace(code, at);
+  if (code[i] !== ',') return false;
+  i = skipSpace(code, i + 1);
+  if (code[i] === '{') {
+    i = skipSpace(code, closeOf(bare, i) + 1);
+    if (code[i] !== ',') return false;
+    i = skipSpace(code, i + 1);
+  }
+  return !/^(?:[){\d]|(?:undefined|null)\b|$)/.test(code.slice(i, i + 12));
+}
+
+/**
+ * JavaScript and TypeScript: the name is the quoted first argument of a test call. A test runs when it has a body and
+ * nothing skips it; a group (describe) when such a test is inside it.
+ */
 function jsHits(code: string, bare: string, name: string): Hit[] {
-  const hits: Hit[] = [];
+  const found: (Hit & { end: number; group: boolean })[] = [];
   const skippedGroups: Range[] = [];
-  const call = /(?<![\w$.])(?:t\.)?(it|test|specify|describe|context|suite|xit|xtest|xspecify|xdescribe|xcontext|fit|fdescribe)(?![\w$])/g;
+  /** Where the tests that run are. */
+  const running: number[] = [];
+  const call = /(?<![\w$.])(?:t\.|Deno\.)?(it|test|specify|describe|context|suite|xit|xtest|xspecify|xdescribe|xcontext|fit|fdescribe)(?![\w$])/g;
   for (const m of code.matchAll(call)) {
     if (bare.slice(m.index, m.index + m[0].length) !== m[0]) continue; // inside a string
     const mods: string[] = [];
@@ -162,18 +190,23 @@ function jsHits(code: string, bare: string, name: string): Hit[] {
         group = false;
       } else break;
     }
+    i = skipSpace(code, typeArgsEnd(bare, i));
     if (code[i] !== '(') continue;
     const end = closeOf(bare, i);
-    const skipped = m[1]!.startsWith('x') || mods.some((x) => /^(?:skip|skipIf|runIf|todo|fixme|fails|failing)$/.test(x));
     const isGroup = /describe|context|suite/.test(m[1]!) || mods.includes('describe');
+    const at = skipSpace(code, i + 1);
+    const title = literal(code, at);
+    // A title that is not a literal (`it(c.name, ...)`): its end is the first comma of the call.
+    const after = title?.end ?? at + Math.max(0, bare.slice(at, end).indexOf(','));
+    const skipped = m[1]!.startsWith('x') || mods.some((x) => /^(?:skip|skipIf|runIf|todo|fixme|fails|failing|ignore)$/.test(x))
+      || /^\s*,\s*\{[^{}]*\b(?:skip|todo|ignore)\s*:\s*(?!false\b)/.test(code.slice(after, after + 300));
     if (skipped && isGroup) skippedGroups.push([m.index, end]);
-    const title = literal(code, skipSpace(code, i + 1));
-    if (title === null || squash(title.value) !== name) continue;
-    const off = skipped || /^\s*,\s*\{[^{}]*\b(?:skip|todo)\s*:\s*(?!false\b)/.test(code.slice(title.end, title.end + 300))
-      || (!isGroup && /\b(?:this|t|ctx|context)\.skip\s*\(/.test(bare.slice(i, end)));
-    hits.push({ at: m.index, skipped: off || inside(skippedGroups, m.index) });
+    const off = skipped || (!isGroup && (!hasBody(code, bare, after) || /\b(?:this|t|ctx|context)\.skip\s*\(/.test(bare.slice(i, end))));
+    if (!off && !isGroup) running.push(m.index);
+    if (title !== null && squash(title.value) === name) found.push({ at: m.index, end, group: isGroup, skipped: off });
   }
-  return hits;
+  const runs = running.filter((at) => !inside(skippedGroups, at));
+  return found.map((h) => ({ at: h.at, skipped: h.skipped || inside(skippedGroups, h.at) || (h.group && !runs.some((at) => at > h.at && at < h.end)) }));
 }
 
 /** The annotations and decorators above a declaration, with its own line up to the name. */
