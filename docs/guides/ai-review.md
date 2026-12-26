@@ -18,8 +18,8 @@ The reviewer also gives each numbered acceptance criterion of the spec a verdict
 
 A "met" says how it is shown, and zforge checks it. The posted table shows the kind:
 
-- `live`: a request the reviewer really sent to the running app, or a screenshot it took. The table shows the status the app answered. A request that was only ever answered with a 5xx, 401 or 403 proves nothing, unless the evidence names that status.
-- `test`: a test in a test file of the reviewed commit, named as written there, when zforge's own test run passed. A skipped, todo or commented-out test does not count. zforge reads the test file as text, so it can miss a skip set elsewhere (a config file, a build tag). This counts also where the app cannot be tried, for example behind a sign-in.
+- `live`: a request the reviewer really sent to the running app, or a screenshot it took. The table shows the status the app answered. A request that was only ever answered with a 5xx, 401, 403 or 404 proves nothing, unless the evidence names that status.
+- `test`: a test in a test file of the reviewed commit, named as written there, when zforge's own test run passed. A skipped, todo or commented-out test does not count, nor does a JavaScript test without a body or a `describe` with no running test inside it. zforge reads the test file as text, so it can miss a skip set elsewhere (a config file, a build tag). This counts also where the app cannot be tried, for example behind a sign-in.
 - `code`: a file and line, only for what nothing can run (documentation, configuration, wording), with the reason. The table shows the reason.
 
 A "met" whose proof does not hold counts as unverified, and the table says why.

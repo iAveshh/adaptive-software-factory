@@ -1224,6 +1224,42 @@ const lastIteration = (ai: AiReviewRender | null, ci = true): number => MAX_ITER
 
 const trustedRecords = (ai: boolean, net = false): string => `TRUSTED_RECORDS=(ticket.md baseline.json cost.json${ai ? ' ai-review.json ai-review-replies.json ai-review-decisions.json ai-review-posted.json' : ''}${net ? ' network.json' : ''})
 `;
+/** The agent's files and the trailer commit; static, so in the prelude (the workflow size limit). */
+const AGENT_FILE_FUNCTIONS = `# The agent's own comment: it writes zforge-work/say.md and trusted code posts it. say_take copies it after the agent has
+# ended and before work_close; only a small regular file (no link, no pipe) is read.
+say_take() {
+  local f=zforge-work/say.md copy="$RUNS/say-$ITER.md"
+  SAY=""
+  if [ ! -e "$f" ] && [ ! -L "$f" ]; then return 0; fi
+  rm -f -- "$copy"
+  if [ -L zforge-work ] || [ -L "$f" ] || [ ! -f "$f" ] || [ "$(stat -c %h -- "$f" 2> /dev/null)" != 1 ] \\
+    || ! dd if="$f" of="$copy" iflag=nofollow,nonblock bs=512 count=40 status=none 2> /dev/null || [ "$(wc -c < "$copy")" -gt 20000 ]; then
+    echo "::warning::zforge-work/say.md was not posted: it must be a regular file of at most 20,000 bytes"
+    return 0
+  fi
+  SAY="$copy"
+}
+# A person's /zforge fix: the agent's answers, copied as say_take copies (nothing that is not a small regular file).
+answers_take() {
+  local f=zforge-work/review/answers.json
+  rm -f -- "$RUNS/answers-$ITER.json"
+  [ -n "\${HUMAN_FIX:-}" ] && [ -z "\${CI_FIX_RUN:-}" ] || return 0
+  if [ -L zforge-work ] || [ -L zforge-work/review ] || [ -L "$f" ] || [ ! -f "$f" ] || [ "$(stat -c %h -- "$f" 2> /dev/null)" != 1 ]; then return 0; fi
+  dd if="$f" of="$RUNS/answers-$ITER.json" iflag=nofollow,nonblock bs=512 count=200 status=none 2> /dev/null || rm -f -- "$RUNS/answers-$ITER.json"
+}
+# A trusted commit on the remote tip (its tree, pushed with a lease, as cmd_claim does it) with the trailer lines $2. The
+# first gives a claim back: the claim then does not count.
+give_back() {
+  local tip commit
+  fresh_repo
+  tip="$(own_sha)" || return 1
+  fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/zforge/$ID:refs/remotes/tip" || return 1
+  [ "$(fgit rev-parse refs/remotes/tip)" = "$tip" ] || return 1
+  commit="$(printf 'zforge: %s for %s\\n\\n%s\\n' "$1" "$ID" "$2" | GIT_AUTHOR_NAME=${BOT_NAME} GIT_AUTHOR_EMAIL=${BOT_EMAIL} \\
+    GIT_COMMITTER_NAME=${BOT_NAME} GIT_COMMITTER_EMAIL=${BOT_EMAIL} fgit commit-tree "$tip^{tree}" -p "$tip")" || return 1
+  fgit push -q --force-with-lease="refs/heads/zforge/$ID:$tip" "$ORIGIN_URL" "$commit:refs/heads/zforge/$ID" || return 1
+}
+`;
 /** The checkpoint checks; in the prelude, so that no step carries them. */
 const CKPT_FUNCTIONS = `# A reviewer's STOP in checkpoints.json (checkpoint stops) holds back the step $1 (plan, build or done): returns 0 then,
 # its comment posted once; 1 when none holds. A person's /dismiss stop read here is persisted. A failed check holds back.
@@ -1557,7 +1593,7 @@ export GH_REPO="$GITHUB_REPOSITORY"
 gh auth setup-git
 ID="$ZFORGE_CHANGE_ID"
 PR="\${ZFORGE_PR:-}"
-${TRAP}${RUNNER_FILES}${GIT_ROOTS}${PRELUDE_TGIT}${NET_TRY}${FGIT}${TCLI}${KEEP_UNFINISHED}${CKPT_FUNCTIONS}EV="zforge-evidence/$ID"
+${TRAP}${RUNNER_FILES}${GIT_ROOTS}${PRELUDE_TGIT}${NET_TRY}${FGIT}${TCLI}${KEEP_UNFINISHED}${CKPT_FUNCTIONS}${AGENT_FILE_FUNCTIONS}EV="zforge-evidence/$ID"
 RUNS="$RUNNER_TEMP/zforge-runs"
 mkdir -p "$RUNS"
 # The network limit: the accounts that run repository code must not list or read the run's files (row N21).
@@ -2864,28 +2900,6 @@ work_open() {
     return 1
   fi
 }
-# The agent's own comment: it writes zforge-work/say.md and trusted code posts it. say_take copies it after the agent has
-# ended and before work_close; only a small regular file (no link, no pipe) is read.
-say_take() {
-  local f=zforge-work/say.md copy="$RUNS/say-$ITER.md"
-  SAY=""
-  if [ ! -e "$f" ] && [ ! -L "$f" ]; then return 0; fi
-  rm -f -- "$copy"
-  if [ -L zforge-work ] || [ -L "$f" ] || [ ! -f "$f" ] || [ "$(stat -c %h -- "$f" 2> /dev/null)" != 1 ] \\
-    || ! dd if="$f" of="$copy" iflag=nofollow,nonblock bs=512 count=40 status=none 2> /dev/null || [ "$(wc -c < "$copy")" -gt 20000 ]; then
-    echo "::warning::zforge-work/say.md was not posted: it must be a regular file of at most 20,000 bytes"
-    return 0
-  fi
-  SAY="$copy"
-}
-# A person's /zforge fix: the agent's answers, copied as say_take copies (nothing that is not a small regular file).
-answers_take() {
-  local f=zforge-work/review/answers.json
-  rm -f -- "$RUNS/answers-$ITER.json"
-  [ -n "\${HUMAN_FIX:-}" ] && [ -z "\${CI_FIX_RUN:-}" ] || return 0
-  if [ -L zforge-work ] || [ -L zforge-work/review ] || [ -L "$f" ] || [ ! -f "$f" ] || [ "$(stat -c %h -- "$f" 2> /dev/null)" != 1 ]; then return 0; fi
-  dd if="$f" of="$RUNS/answers-$ITER.json" iflag=nofollow,nonblock bs=512 count=200 status=none 2> /dev/null || rm -f -- "$RUNS/answers-$ITER.json"
-}
 # Posts it: on the pull request, before there is one on the ticket. The trusted CLI makes the text harmless. Never fails.
 say_post() {
   [ -n "$SAY" ] || return 0
@@ -2906,18 +2920,6 @@ limit_comment() {
 # A comment a usage limit makes pointless goes to the log only: the limit's own comment says what to do.
 side_comment() {
   if [ -z "$LIMIT_TEXT" ]; then comment "$1"; else echo "zforge: not posted, the run stopped at a usage limit: \${1//::/ }"; fi
-}
-# A trusted commit on the remote tip (its tree, pushed with a lease, as cmd_claim does it) with the trailer lines $2. The
-# first gives a claim back: the claim then does not count.
-give_back() {
-  local tip commit
-  fresh_repo
-  tip="$(own_sha)" || return 1
-  fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/zforge/$ID:refs/remotes/tip" || return 1
-  [ "$(fgit rev-parse refs/remotes/tip)" = "$tip" ] || return 1
-  commit="$(printf 'zforge: %s for %s\\n\\n%s\\n' "$1" "$ID" "$2" | GIT_AUTHOR_NAME=${BOT_NAME} GIT_AUTHOR_EMAIL=${BOT_EMAIL} \\
-    GIT_COMMITTER_NAME=${BOT_NAME} GIT_COMMITTER_EMAIL=${BOT_EMAIL} fgit commit-tree "$tip^{tree}" -p "$tip")" || return 1
-  fgit push -q --force-with-lease="refs/heads/zforge/$ID:$tip" "$ORIGIN_URL" "$commit:refs/heads/zforge/$ID" || return 1
 }
 # A stop at a usage limit costs nothing: the claim of this run, a CI fix round or a person's /zforge command, is given back.
 limit_free() {
@@ -2968,6 +2970,16 @@ ${line ? '  if [ "$stage" = resolve ]; then cp -- "$CONFLICTS" zforge-work/confl
   if [ -n "\${CMD_IN:-}" ]; then
     { [ ! -f "$CMD_IN/feedback.md" ] || cp -- "$CMD_IN/feedback.md" zforge-work/; } && { [ ! -f "$CMD_IN/human-findings.json" ] || { mkdir -p zforge-work/review && cp -- "$CMD_IN/human-findings.json" zforge-work/review/; }; }${ci ? ' && { [ ! -f "$CMD_IN/ci-results.md" ] || cp -- "$CMD_IN/ci-results.md" zforge-work/; }' : ''} || return 1
   fi
+  # What people with write access said (W24, W36), for the agents that would otherwise ask it again or undo it.
+  case "$stage" in
+    build | verify | ai-review | ai-fix)
+      if [ -n "$PR" ]; then
+        rm -f -- "$RUNS/people-$ITER.md"
+        tcli command people --repo "$GITHUB_REPOSITORY" --pr "$PR" --stage "$stage" --facts "$FACTS" --out "$RUNS/people-$ITER.md" || echo "::warning::what people wrote on the pull request could not be read; the agent runs without it"
+        [ ! -f "$RUNS/people-$ITER.md" ] || cp -- "$RUNS/people-$ITER.md" zforge-work/people.md || return 1
+      fi
+      ;;
+  esac
   export ZFORGE_STAGE="$stage"
   RUN_NOTE=""
   case "$stage" in build | ai-fix | resolve) RUN_NOTE="${timeNote('$((HARNESS_TIMEOUT / 60))')}" ;; esac
@@ -3033,9 +3045,7 @@ ${line ? `  # What the builder pushed for the conflicts is checked before anythi
     # Not contained: that is what the comment has to say, not the limit.
     [ "$viol" -eq 0 ] || LIMIT_TEXT=""
   fi
-` : ''}  # An advisor or reviewer answer counts only when the run shows it, and a reviewer's STOP is kept.
-  if [ "$stage" != ai-review ] && [ "$viol" -eq 0 ] && [ -n "$TDIR" ]; then ckpt_confirm || bad=1; fi
-  # A CI fix round and a person's /zforge fix both run as ai-fix: cost.json lists them under their own names.
+` : ''}  # A CI fix round and a person's /zforge fix both run as ai-fix: cost.json lists them under their own names.
   local agent=""
   if [ "$stage" = ai-fix ] && [ -n "\${CI_FIX_RUN:-}" ]; then agent=ci-fix; elif [ "$stage" = ai-fix ] && [ -n "\${HUMAN_FIX:-}" ]; then agent=human-fix; fi
   if [ -n "$TDIR" ] && ! tcli cost record --change "$ID" --from "$result" --config "$ZFORGE_CONFIG" --stage "$stage"${costTier} \${agent:+--agent "$agent"}; then
@@ -3063,6 +3073,9 @@ ${rv === null || rv.secondLook !== true ? '' : '  if [ -n "$SL_RESULT" ] && [ -n
   if [ -n "$stopped" ] && { [ "$stage" = build ] || [ "$stage" = ai-fix ]; }; then keep_unfinished "$stage"
     SAVED_NOTE="$SAVED_NOTE$LEFT_OUT"
   elif [ "$stage" = ai-fix ]; then keep_unpushed "$bad"; fi
+  # An advisor or reviewer answer counts only when the run shows it, and a reviewer's STOP is kept. After the save
+  # above: a STOP is bound to the code on the branch, so one given in a stopped run holds its saved work.
+  if [ "$stage" != ai-review ] && [ "$viol" -eq 0 ] && [ -n "$TDIR" ]; then ckpt_confirm || bad=1; fi
 ${rv === null ? '' : `  # The reviewer's findings (or the builder's replies) become trusted records before the persist below.
   if [ "$stage" = ai-review ] && [ "$bad" -eq 0 ] && [ -z "$REVIEW_TAMPER" ]; then review_evidence || bad=1; fi
   REVIEW_SUM=""
@@ -3714,6 +3727,16 @@ ai_answers() {
   # now, whatever stage comes next.
   if [ "$rec" != "$( { sha256sum < "$EV/ai-review.json"; } 2> /dev/null || true)" ]; then ai_post || return 1; fi
 }
+ai_record_sig() {
+  cat -- "$EV/ai-review.json" "$EV/ai-review-decisions.json" 2> /dev/null || true
+}
+# A fact of the AI review in FACTS: "green", or "unreviewed" (answers or replies nobody has reviewed for this code).
+ai_fact() {
+  node -e 'const a = JSON.parse(process.argv[1]).aiReview || {}; process.exit((process.argv[2] === "green" ? a.green : a.reviewedCode && (a.repliesNewer || a.onlyAnsweredDecisions)) === true ? 0 : 1)' "$FACTS" "$1"
+}
+ai_stuck() {
+  comment "Zforge: recorded, but this run does not go on with the change (stage $STAGE). If no other run starts, comment \\\`/zforge\\\` to go on."
+}
 ai_wait() {
   local before after posts rc=0
   AI_AGAIN=""
@@ -3966,11 +3989,14 @@ ${ci ? `    fix)
 # tip is taken after it (run_harness), so a rewind keeps the claim.
 cmd_claim() {
   local commit
+  local also=""
+  # N3: the earlier commands this one passes on are claimed with it.
+  if [ -n "\${CMD_IN:-}" ] && [ -f "$CMD_IN/also" ]; then also="$(sed -En 's/^with-[1-9][0-9]{0,18} [1-9][0-9]{0,18}$/Zforge-Command-Handled: &/p' "$CMD_IN/also")"; fi
   fresh_repo
   [ "$(own_sha)" = "$CMD_TIP" ] || return 1
   fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/zforge/$ID:refs/remotes/tip" || return 1
   [ "$(fgit rev-parse refs/remotes/tip)" = "$CMD_TIP" ] || return 1
-  commit="$(printf 'zforge: command for %s\\n\\nZforge-Command-Handled: %s\\n' "$ID" "$CMD" | GIT_AUTHOR_NAME=${BOT_NAME} GIT_AUTHOR_EMAIL=${BOT_EMAIL} \\
+  commit="$(printf 'zforge: command for %s\\n\\nZforge-Command-Handled: %s\\n%s' "$ID" "$CMD" "\${also:+$also$'\\n'}" | GIT_AUTHOR_NAME=${BOT_NAME} GIT_AUTHOR_EMAIL=${BOT_EMAIL} \\
     GIT_COMMITTER_NAME=${BOT_NAME} GIT_COMMITTER_EMAIL=${BOT_EMAIL} fgit commit-tree "$CMD_TIP^{tree}" -p "$CMD_TIP")" || return 1
   fgit push -q --force-with-lease="refs/heads/zforge/$ID:$CMD_TIP" "$ORIGIN_URL" "$commit:refs/heads/zforge/$ID" || return 1
   tgit fetch -q --no-tags "$FR" "$commit" || return 1
@@ -3996,7 +4022,7 @@ fix_done() {
   local v="" f="$RUNS/findings-$ITER.json" posted=yes rec nl=$'\\n'
   if [[ "$PERSISTED" =~ ^[0-9a-f]{40}$ ]]; then
     printf '%s\\n' "$CMD_FINDINGS" > "$f"
-    v="$(tcli command done --repo "$GITHUB_REPOSITORY" --pr "$PR" --kind fix --comment "\${CMD#* }" --commit "$1" --changed "$2" --threads "$CMD_IN/threads.json" --findings "$f" --answers "$RUNS/answers-$ITER.json" --given-back "$CMD_GIVEN")" || posted=""
+    v="$(tcli command done --repo "$GITHUB_REPOSITORY" --pr "$PR" --kind fix --comment "\${CMD#* }" --commit "$1" --changed "$2" --threads "$CMD_IN/threads.json" --findings "$f" --answers "$RUNS/answers-$ITER.json" --given-back "$CMD_GIVEN" --credited "$3")" || posted=""
     [ -n "$posted" ] || echo "::warning::the answer to the /zforge command could not be posted"
   fi
   case "\${v%%$'\\n'*}" in
@@ -4013,45 +4039,49 @@ fix_done() {
   return 1
 }
 # A person's /zforge fix that was given back is judged against the code from before its first try: the newest commit of an
-# earlier try of comment $1 (between its claim and the line that gave it back) that changed code, when the code of $2 is
-# not the code before the first claim. What changed between tries (main merged, a person's push) is no try. Nothing:
-# none, or it cannot be read.
+# earlier try of the comments $2... (this run's and the earlier ones passed on with it: between a claim and the line that
+# gave it back) that changed code, when the code of $1 is not the code before the first claim. What changed between tries (main merged, a person's push) is no try. After
+# the commit: the comments claimed by the tries that changed code. Nothing: none, or it cannot be read.
 earlier_fix() {
-  local c b d from="" first="" hit="" was now
-  for c in $(fgit log --topo-order --reverse --format=%H -E --grep="^Zforge-(Command-Handled: fix|Usage-Limit: command|Fix-Unanswered: command) $1\$" "$2" --not "$BASE_SHA"); do
+  local c b d from="" first="" hit="" was now tip="$1" ids cur="" got=""
+  shift
+  ids="$(IFS='|'; printf '%s' "$*")"
+  for c in $(fgit log --topo-order --reverse --format=%H -E --grep="^Zforge-(Command-Handled: fix|Usage-Limit: command|Fix-Unanswered: command) ($ids)\$" "$tip" --not "$BASE_SHA"); do
     b="$(fgit log -1 --format=%B "$c")" || return 0
-    if grep -qxF "Zforge-Command-Handled: fix $1" <<< "$b"; then
+    if grep -qxE "Zforge-Command-Handled: fix ($ids)" <<< "$b"; then
       from="$c"
       first="\${first:-$c}"
+      cur="$(sed -En 's/^Zforge-Command-Handled: (fix|with-[1-9][0-9]{0,18}) ([1-9][0-9]{0,18})$/\\2/p' <<< "$b" | tr '\\n' ' ')"
     elif [ -n "$from" ]; then
       d="$(fgit log -1 --format=%H "$from..$c" --not "$BASE_SHA" -- . ':(exclude)zforge-evidence')" || return 0
       hit="\${d:-$hit}"
+      [ -z "$d" ] || got="$got $cur"
       from=""
     fi
   done
   [ -n "$hit" ] || return 0
-  was="$(code_sig "$first^")" && now="$(code_sig "$2")" || return 0
-  [ "$was" = "$now" ] || printf '%s' "$hit"
+  was="$(code_sig "$first^")" && now="$(code_sig "$tip")" || return 0
+  [ "$was" = "$now" ] || printf '%s%s' "$hit" "$got"
 }
 cmd_done() {
-  local changed=yes at="$PERSISTED" c ok=0
+  local changed=yes at="$PERSISTED" c ok=0 credited=""
   if [ "$HUMAN_FIX" = 1 ]; then
     [ "\${PERSIST_CODE:-}" != "$TIP_CODE" ] || changed=no
     [ -z "\${FIX_LOST:-}" ] || changed=lost
     # The replies name the commit that changed the code, not the evidence commit on top of it.
     if [ "$changed" != lost ]; then
       # With the history (the persist's repository may be shallow, where its oldest commit seems to change every file).
-      c="$(FR=""; trap - EXIT; { fresh_repo && fgit fetch -q --no-tags "$ORIGIN_URL" "$PERSISTED" && base_full; } > /dev/null 2>&1 && { if [ "$changed" = yes ]; then fgit log -1 --format=%H "$PERSISTED" --not "$BASE_SHA" -- . ':(exclude)zforge-evidence'; else earlier_fix "\${CMD#* }" "$PERSISTED"; fi; } 2> /dev/null || true; rm -rf -- "\${FR:-/nonexistent}")"
-      if [[ "$c" =~ ^[0-9a-f]{40}$ ]]; then
-        at="$c"
-        [ "$changed" = yes ] || changed=earlier
+      c="$(FR=""; trap - EXIT; { fresh_repo && fgit fetch -q --no-tags "$ORIGIN_URL" "$PERSISTED" && base_full; } > /dev/null 2>&1 && { if [ "$changed" = yes ]; then fgit log -1 --format=%H "$PERSISTED" --not "$BASE_SHA" -- . ':(exclude)zforge-evidence'; else earlier_fix "$PERSISTED" "\${CMD#* }" $(sed -En 's/^with-[1-9][0-9]{0,18} ([1-9][0-9]{0,18})$/\\1/p' "$CMD_IN/also"); fi; } 2> /dev/null || true; rm -rf -- "\${FR:-/nonexistent}")"
+      if [[ "$c" =~ ^[0-9a-f]{40}( |$) ]]; then
+        at="\${c%% *}"
+        [ "$changed" = yes ] || { changed=earlier; credited="\${c#* }"; }
       fi
     fi
   elif [ "$(sha256sum < "$EV/\${STAGE#draft-}.md" 2> /dev/null || true)" = "$CMD_SUM" ]; then changed=no; fi
   # m1: a person's fix that changed nothing is not a repeat of the stage it replaced.
   LAST=""
   if [ "$HUMAN_FIX" = 1 ]; then
-    fix_done "$at" "$changed" || ok=1
+    fix_done "$at" "$changed" "$credited" || ok=1
   elif [[ "$PERSISTED" =~ ^[0-9a-f]{40}$ ]]; then
     tcli command done --repo "$GITHUB_REPOSITORY" --pr "$PR" --kind "\${CMD%% *}" --comment "\${CMD#* }" --commit "$at" --changed "$changed" --threads "$CMD_IN/threads.json" || echo "::warning::the answer to the /zforge command could not be posted"
   fi
@@ -4097,8 +4127,9 @@ branch_update() {
     fi
     if [ "$now" != "$BASE_SHA" ]; then
       if [ "$(prot_sig "$now")" != "$BASE_LS" ]; then
-        comment "<!-- zforge:update-later $cmd -->
-Zforge: $DEFAULT_BRANCH changed zforge's protected files while this run was working, so zforge/$ID was not updated. The \\\`/zforge update\\\` is not used up: the next run answers it (comment \\\`/zforge\\\` to start one)."
+        # post_why, not comment (F11): no reason for a stop, so a later failure still gets its own comment.
+        post_why "<!-- zforge:update-later $cmd -->
+Zforge: $DEFAULT_BRANCH changed zforge's protected files while this run was working, so zforge/$ID was not updated. The \\\`/zforge update\\\` is not used up: the next run answers it (comment \\\`/zforge\\\` to start one)." || echo "::warning::could not post the comment"
         return 0
       fi
       BASE_SHA="$now"
@@ -4165,27 +4196,50 @@ for i in ${Array.from({ length: lastIteration(ai, ci) }, (_, k) => k + 1).join('
 ${line ? LINE_HEAD : ''}${ai === null ? '' : `  # A member's replies to low findings are recorded before the facts, whatever stage comes next.
   if [ -n "$LOCAL_MODE" ]; then local_replies; fi
   # A run started by a /dismiss comment, with a CI agent: it reads and records the dismissals (ai_answers persists and
-  # posts) and ends. It starts no stage; the next run of the change goes on. In local mode no agent runs: the loop goes on.
+  # posts). It goes on only when answers nobody has reviewed yet wait, or its dismissals left nothing blocking or only a
+  # wait to announce. In local mode no agent runs: the loop goes on.
   if [ "$i" = 1 ] && [ -n "$DISMISS_RUN" ] && [ -z "$LOCAL_MODE" ]; then
-    if [ -n "$PR" ]; then ai_answers || { FAILED=1; break; }; fi
-    echo "::notice::a /dismiss run reads and records dismissals only"
-    DONE=1
-    break
+    GOES_ON=""
+    if [ -n "$PR" ]; then
+      before="$(ai_record_sig)"
+      ai_answers || { FAILED=1; break; }
+      compute_facts
+      compute_stage
+      if [ "$STAGE" = ai-review ] && ai_fact unreviewed; then GOES_ON=1
+      elif [ "$before" != "$(ai_record_sig)" ]; then
+        case "$STAGE" in
+          await-decision | await-ai-review-help) GOES_ON=1 ;;
+          ai-review | ai-fix | verify) ai_stuck ;;
+          *) if ai_fact green; then GOES_ON=1; fi ;;
+        esac
+      fi
+    fi
+    if [ -z "$GOES_ON" ]; then
+      echo "::notice::this /dismiss run recorded the dismissals; nothing else for it to do"
+      DONE=1
+      break
+    fi
   fi
   # A run started by an answer reads and persists the answers and goes on only when the stage before them is a
-  # decision wait or a pause. At any other stage it ends at once, before it reads or pushes anything: the next run of
-  # the change reads the answers from the pull request.
+  # decision wait or a pause, or recorded answers nobody has reviewed wait at ai-review (another run recorded them). At any
+  # other stage it ends at once, before it reads or pushes anything: the next run reads the answers from the pull request.
   if [ "$i" = 1 ] && [ -n "$ANSWER_RUN" ]; then
     compute_facts
     compute_stage
+    GOES_ON=""
     case "$STAGE" in
-      await-decision | await-ai-review-help) ;;
-      *)
-        echo "::notice::stage $STAGE is not a wait for answers: this answer run ends; the change's next iteration reads the answers"
-        DONE=1
-        break
-        ;;
+      await-decision | await-ai-review-help) GOES_ON=1 ;;
+      ai-review) if ai_fact unreviewed; then GOES_ON=1; fi ;;
     esac
+    if [ -z "$GOES_ON" ]; then
+      echo "::notice::stage $STAGE is not a wait for answers: this answer run ends; the change's next iteration reads the answers"
+      # Only a /decide comment is told (any reply in a review thread starts such a run).
+      case "$STAGE" in
+        ai-review | ai-fix | verify) if [ "\${GITHUB_EVENT_NAME:-}" = issue_comment ]; then ai_stuck; fi ;;
+      esac
+      DONE=1
+      break
+    fi
   fi
   if [ -n "$PR" ]; then ai_answers || { FAILED=1; break; }; fi
 `}  compute_facts
@@ -4278,7 +4332,7 @@ ${ai === null ? '' : `    ai-review) SKILL=zforge-review ;;
       break
       ;;
 `}${ci ? ciArms(ai) : ''}    await-review)
-      gate await-review --code "\${TIP_CODE:-unknown}"
+      gate await-review --code "\${TIP_CODE:-unknown}" --facts "$FACTS"
       DONE=1
       break
       ;;
@@ -4818,6 +4872,8 @@ if [ "$STAGE" = done ] && [ -n "\${PREDEPLOY:-}" ]; then
 fi
 if [ "$STAGE" != deploy ]; then
   echo "::error::next-stage is $STAGE, not deploy; refusing"
+  # "Request changes", or an approval that no longer counts, while the deploy waited: say so, once per case.
+  case "$STAGE" in await-review) tcli gate --repo "$GITHUB_REPOSITORY" --pr "$PR" --requesters "" --id "$ID" --tier "$TIER" --config "$ZFORGE_CONFIG" --kind await-review --code "\${TIP_CODE:-unknown}" --facts "$FACTS" || echo "::warning::the await-review comment could not be posted" ;; esac
 ${ci ? `  # The client's CI is the reason: say so on the pull request, once per code and case. This job never waits: with
   # CI_WAITED=yes a running or missing check reads as await-ci, never ci, and gets the running or not-started comment. It
   # starts no fix round, so a failure gets the "failed" comment (--rounds 2).

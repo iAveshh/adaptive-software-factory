@@ -45,6 +45,18 @@ describe('a person\'s /zforge fix', { timeout: 900_000 }, () => {
     expect(r.out).toContain('stage verify');
   });
 
+  it('two comments before a run (N3): both texts reach it, and one claim commit marks both', () => {
+    const p = ready('fix-two');
+    say(p, 1, '/zforge fix first point');
+    const r = run(p, '/zforge fix second point', { AGENT_FIX_CODE: '1', AGENT_ANSWERS: answers({ h1: ['fixed', 'did the first'], h2: ['fixed', 'did the second'], h3: ['fixed', 'renamed'] }) });
+    expect(r.rc, r.out).toBe(0);
+    expect(lines(p, CLAIM)).toBe(1);
+    expect(lines(p, /^Zforge-Command-Handled: with-[0-9]+ [0-9]+$/)).toBe(1);
+    expect(marked(p, 'fix-answers')[0]).toContain('h2, The /zforge fix comment of alice: fixed. The agent says: did the second');
+    // Nothing is pending any more.
+    expect(run(p, '/zforge').out).not.toContain('answering /zforge fix');
+  });
+
   it('that the agent ignores: the run stops, the command stays open, at most twice', () => {
     const p = ready('fix-none');
     const first = run(p, '/zforge fix do not deadlock');
@@ -193,6 +205,25 @@ describe('a person\'s /zforge fix', { timeout: 900_000 }, () => {
     expect(again.out).toContain('stage verify');
     expect(marked(p, 'fix-unanswered')).toHaveLength(0);
     expect(marked(p, 'fix-answers')[0]).toContain(`it changed no code itself; an earlier try of this command did (commit ${saved})`);
+  });
+
+  it('a newer command passes the older one on: an earlier try of the older one counts for its points, not for the newer comment', () => {
+    const p = ready('fix-earlier-passed');
+    run(p, '/zforge fix do not deadlock', { AGENT_FIX_CODE: '1', AGENT_ANSWERS: answers({ h1: ['fixed', 'a'] }) });
+    const pushed = git(p, `log -1 --format=%H ${BR} -- src`);
+    // h1: the older text; h2: the newer text; h3: the change request the older command's try was given.
+    const again = run(p, '/zforge fix and name it well', { AGENT_ANSWERS: answers({ h1: ['fixed', 'a'], h2: ['fixed', 'b'], h3: ['fixed', 'c'] }) });
+    expect(again.rc, again.out).not.toBe(0);
+    expect(marked(p, 'fix-answers')).toHaveLength(0);
+    const c = marked(p, 'fix-unanswered').at(-1)!;
+    expect(c).toContain('left 1 of 3 points without an answer');
+    expect(c).toContain('- h2, The /zforge fix comment of alice: the agent said fixed, but the run changed no code');
+    expect(c).toContain('- h3, Changes requested by rev1: fixed. The agent says: c');
+    expect(c).toContain(`an earlier try of this command did (commit ${pushed})`);
+    // The try that claimed the newer comment changed no code: a further retry credits it with nothing (h2 is all that is asked).
+    const third = run(p, '/zforge', { AGENT_ANSWERS: answers({ h2: ['fixed', 'b'] }) });
+    expect(third.rc, third.out).not.toBe(0);
+    expect(marked(p, 'fix-answers')).toHaveLength(0);
   });
 
   it.each([

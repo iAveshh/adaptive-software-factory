@@ -21,7 +21,7 @@ import { classify, nextStageCmd, validateConfig } from './stage.js';
 import { thirdPartyCheck } from './third-party.js';
 import { gateCmd, ticketBuild, ticketChanged, ticketGuard, ticketJiraId, ticketSnapshot, ticketStarter } from './ticket.js';
 import { SUBCOMMANDS } from './subcommands.js';
-import { commandClassify, commandDoneCmd, commandPending } from './command.js';
+import { commandClassify, commandDoneCmd, commandPending, commandPeople } from './command.js';
 import { updateDone, updateMergedNote, updatePlan, updateResolveCheck, updateResolveLeft } from './update.js';
 import { jiraCheck, jiraReport } from './jira.js';
 import { lineStepCmd, lineWantedCmd } from './line.js';
@@ -91,6 +91,7 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'ticket starter': ticketStarter,
   gate: gateCmd,
   'command classify': commandClassify,
+  'command people': commandPeople,
   'command pending': commandPending,
   'command done': commandDoneCmd,
   'update plan': updatePlan,

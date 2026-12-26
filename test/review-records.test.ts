@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { main } from '../src/cli/main.js';
 import { noProgress, validateFindings, type Finding } from '../src/review/findings.js';
 import { nextRecord, parseReviewRecord, readDecisions, readReplies, readReviewRecord, reviewerOwed, startBlocked, type ReviewRecord } from '../src/review/records.js';
-import { aiReviewFactsOf } from '../src/gates/facts.js';
+import { aiReviewFacts, aiReviewFactsOf } from '../src/gates/facts.js';
 import { nextStage } from '../src/gates/gates.js';
 import { codeSig, type Git } from '../src/local/trusted-facts.js';
 
@@ -798,5 +798,83 @@ describe('the review level in the record (B5)', () => {
     expect(parseReviewRecord({ ...good, level: 'max', model: 'anthropic/claude-opus-5-5' })).not.toBeNull();
     expect(parseReviewRecord({ ...good, level: 'thorough' })).toBeNull();
     expect(parseReviewRecord({ ...good, model: 'x y' })).toBeNull();
+  });
+});
+
+describe('a finding that depends on an open decision (R6)', () => {
+  const ctx = { changedFiles: ['src/a.ts'], hunks: { 'src/a.ts': [[10, 13]] as [number, number][] } };
+  const opts = { codeSig: SIG1, depth: 'balanced' as const, current: ctx, e2e: { passed: 0, failed: 0 }, answered: new Set<string>() };
+  const d1 = finding({ id: 'd1', severity: 'decision', title: 'Which?' });
+  const dep = finding({ id: 'h1', dependsOn: 'd1' });
+  const round = (entries: Record<string, unknown>[], prev: ReviewRecord | null = null, at = '2026-12-16T09:00:00Z'): ReviewRecord =>
+    nextRecord(prev, { ...opts, at, validated: validateFindings(entries, { ...ctx, previous: prev === null ? [] : [...prev.findings, ...prev.bodyOnly] }) });
+  const find = (r: ReviewRecord, id: string): Finding => [...r.findings, ...r.bodyOnly].find((f) => f.id === id)!;
+  const answer = { d1: { login: 'a', at: '2026-12-16T10:00:00Z', text: 'A', fingerprint: 'src/a.ts\u0000Which?' } };
+  const stageOf = (r: ReviewRecord, decisions = {}) => {
+    const ai = aiReviewFactsOf(r, {}, decisions, SIG1);
+    return nextStage([], [], [], { specDrafted: true, planDrafted: true, built: true, verified: true, deployed: false, aiReview: ai }, 'low');
+  };
+
+  it('keeps dependsOn only when it names a decision of the round that is open and unanswered', () => {
+    expect(find(round([d1, dep]), 'h1').dependsOn).toBe('d1');
+    expect(parseReviewRecord(JSON.parse(JSON.stringify(round([d1, dep]))))!.findings.concat(round([d1, dep]).bodyOnly).some((f) => f.dependsOn === 'd1')).toBe(true);
+    for (const bad of [[dep], [d1, finding({ id: 'h1', dependsOn: 'nope' })], [finding({ id: 'm9', severity: 'medium', title: 'other' }), finding({ id: 'h1', dependsOn: 'm9' })]])
+      expect(find(round(bad), 'h1')).not.toHaveProperty('dependsOn');
+    expect(find(nextRecord(null, { ...opts, at: 't', answered: new Set(['d1']), validated: validateFindings([d1, dep], ctx) }), 'h1')).not.toHaveProperty('dependsOn');
+  });
+
+  it('waits for the answer instead of starting ai-fix, and does not pause over it; an answer reviews again, then fixes', () => {
+    const r1 = round([d1, dep]);
+    const r2 = round([d1, dep], r1, '2026-12-16T09:30:00Z');
+    const r3 = round([d1, dep], r2, '2026-12-16T09:40:00Z');
+    expect(stageOf(r3)).toBe('await-decision');
+    expect(stageOf(r3, answer)).toBe('ai-review');
+    // After the answer the reviewer still lists the finding: one fix, not a pause.
+    const r4 = nextRecord(r3, { ...opts, at: '2026-12-16T11:00:00Z', answered: new Set(['d1']), validated: validateFindings([d1, dep], { ...ctx, previous: [...r3.findings, ...r3.bodyOnly] }) });
+    expect(stageOf(r4, answer)).toBe('ai-fix');
+  });
+
+  it('a finding that does not depend on it still starts ai-fix', () => {
+    expect(stageOf(round([d1, dep, finding({ id: 'm2', severity: 'medium', title: 'Other' })]))).toBe('ai-fix');
+    expect(stageOf(round([d1, dep, finding({ id: 'l2', severity: 'low', title: 'Low' })]))).toBe('ai-fix');
+  });
+
+  it('waits also beside a finding only the reviewer can clear', () => {
+    const r = round([d1, dep]);
+    r.bodyOnly.push({ id: 'criteria-unverified', severity: 'high', file: 'PR description', title: 'x', body: 'y', status: 'open' });
+    expect(stageOf(r)).toBe('await-decision');
+  });
+});
+
+describe('a finding on the pull request description is repaired in pr.md (R6, W29)', () => {
+  const pd = { id: 'p1', file: 'PR description', line: undefined, title: 'The description says the list is sorted; it is not' };
+  const writePr = (text: string): void => writeFileSync(join(ev, ID, 'pr.md'), text);
+  const readFacts = () => aiReviewFacts(join(ev, ID), rec(), rec().codeSig);
+  const review = async (entries: Record<string, unknown>[]): Promise<void> => {
+    expect(await record(entries, SIG1)).toBe(0);
+  };
+
+  it('a changed pr.md asks for another review instead of a pause, and only then', async () => {
+    writePr('# T\n\nThe list is sorted.\n');
+    await review([finding(pd)]);
+    expect(rec().prSha).toMatch(/^[0-9a-f]{64}$/);
+    expect(readFacts().repliesNewer).toBe(false);
+    writePr('# T\n\nThe list is not sorted.\n');
+    expect(readFacts().repliesNewer).toBe(true);
+    // The ai-fix run that did only this is no empty fix.
+    expect(await main(['review', 'fix-noop', ...common(), '--code', rec().codeSig])).toBe(0);
+    expect(rec().fixNoop).toBeUndefined();
+  });
+
+  it('a changed pr.md is nothing new for a finding on a file, or one moved there from outside the change', async () => {
+    for (const entry of [finding(), finding({ file: 'src/unchanged.ts' })]) {
+      writePr('# T\n\nbefore\n');
+      await review([entry]);
+      writePr('# T\n\nafter\n');
+      expect(readFacts().repliesNewer).toBe(false);
+      expect(await main(['review', 'fix-noop', ...common(), '--code', rec().codeSig])).toBe(0);
+      expect(rec().fixNoop).toBeDefined();
+      rmSync(join(ev, ID, 'ai-review.json'));
+    }
   });
 });

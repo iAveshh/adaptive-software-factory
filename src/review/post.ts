@@ -956,8 +956,10 @@ const pausedCodeMarker = (code: string): string => `<!-- zforge:ai-review-paused
  * the three ways on. `code` is the tip's CODE SIG. It stays under BODY_CAP: replies are cut from the last one back,
  * then finding lines left out, with a note.
  */
-export function pausedComment(rec: ReviewRecord, replies: Replies, code: string): string {
-  const open = all(rec).filter((f) => f.status === 'open');
+export function pausedComment(rec: ReviewRecord, replies: Replies, code: string, decisions: Decisions = {}): string {
+  // W18: a question a person answered is not open any more, though the record still says so until the next round.
+  const answeredNow = answeredDecisions(rec, decisions);
+  const open = all(rec).filter((f) => f.status === 'open' && !(f.severity === 'decision' && answeredNow.has(f.id)));
   const noop = rec.fixNoop?.codeSig === code;
   // Only the reviewer's own omissions open: the stage never asks the builder, and /zforge runs the reviewer again.
   const owed = reviewerOwed(rec);
@@ -997,12 +999,17 @@ export function pausedComment(rec: ReviewRecord, replies: Replies, code: string)
     entries.push({ full: '\nBuilder replies:', cut: '\nBuilder replies:' });
     for (const f of answered) entries.push({ full: `- ${f.id}: ${replies[f.id]!.text}`, cut: `- ${f.id}: (cut)` });
   }
+  // `/dismiss` closes neither zforge's own findings nor a decision (dismissable): say what does.
+  const own = open.filter((f) => TRUSTED_FINDING_IDS.includes(f.id)).map((f) => `\`${f.id}\``);
+  const dismiss = open.some((f) => f.severity !== 'decision' && !TRUSTED_FINDING_IDS.includes(f.id))
+    ? '; (4) a person with write access closes one finding with `/dismiss <id> <reason>` (the id is under each finding in the review)' : '';
+  const cannot = own.length === 0 ? '' : ` \`/dismiss\` cannot close zforge's own findings (${own.join(', ')}): only the label \`zforge:ai-review-override\` covers them.`;
   const tail = [
     ...(!untried ? [] : ['', open.some((f) => f.id === PORT_IN_USE_ID)
       ? 'The app could not be tried because its port was already in use. Free the port on the machine that runs the review, then comment `/zforge`.'
       : 'The app could not be tried. Check the install and the start command, then comment `/zforge`.']),
     '',
-    `Ways on: (1) push a fix to this branch; (2) comment \`/zforge\` to ${owed || untried ? 'run the reviewer again' : 'have the builder try the open findings once more'}; (3) a person with write access adds the label \`zforge:ai-review-override\`, which counts as green for the current code only (the pull request's history shows who added it); (4) a person with write access closes one finding with \`/dismiss <id> <reason>\` (the id is under each finding in the review).`,
+    `Ways on: (1) push a fix to this branch; (2) comment \`/zforge\` to ${owed || untried ? 'run the reviewer again' : 'have the builder try the open findings once more'}; (3) a person with write access adds the label \`zforge:ai-review-override\`, which counts as green for the current code only (the pull request's history shows who added it)${dismiss}.${cannot}`,
     '',
     PAUSED_MARKER,
     pausedCodeMarker(code),
@@ -1015,10 +1022,16 @@ export function pausedComment(rec: ReviewRecord, replies: Replies, code: string)
  * `mention`: the requester's logins (item 2), each matched against the login pattern here again; at most 5 are mentioned
  * after zforge's text (the only @mentions in the comment).
  */
-export async function postPaused(gh: ReviewClient, pr: number, rec: ReviewRecord, replies: Replies, code: string, log: PostedLog = new PostedLog({}), mention: string[] = []): Promise<boolean> {
+export async function postPaused(gh: ReviewClient, pr: number, rec: ReviewRecord, replies: Replies, code: string, log: PostedLog = new PostedLog({}), mention: string[] = [], decisions: Decisions = {}): Promise<boolean> {
   const m = pausedCodeMarker(code);
-  if ((await gh.issueComments(pr)).some((c) => c.body.includes(PAUSED_MARKER) && c.body.includes(m) && log.isIssueComment(c))) return false;
-  const body = signed(`${pausedComment(rec, replies, code)}${ccLine(mention)}`);
+  // One pause: this round, and the fix run that changed nothing, when there was one.
+  const at = `<!-- zforge:ai-review-paused-at ${rec.round} ${rec.fixNoop?.codeSig === code ? createHash('sha256').update(rec.fixNoop.at).digest('hex').slice(0, 16) : '-'} -->`;
+  const mine = (await gh.issueComments(pr)).filter((c) => c.body.includes(PAUSED_MARKER) && c.body.includes(m) && log.isIssueComment(c));
+  if (mine.some((c) => c.body.includes(at))) return false;
+  // W18: paused again for the same code: one sentence, not the whole list again.
+  const text = mine.length === 0 ? pausedComment(rec, replies, code, decisions)
+    : [`AI review paused again after round ${rec.round} on the same code. The ways on are in the comment above.`, '', PAUSED_MARKER, m].join('\n');
+  const body = signed(`${text}\n${at}${ccLine(mention)}`);
   log.issueComment(await gh.postComment(pr, body), body);
   return true;
 }

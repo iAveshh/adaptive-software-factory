@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { fixAnswers } from '../src/local/run-steps.js';
-import { answerLines, commandDone, FEEDBACK_CAP, feedbackFile, FIX_CAP, FIX_COMMAND_CAP, FIX_POINTS_MAX, handledFromLog, humanFindings, judgeFix, parseCommand, pendingCommand, type CommandClient } from '../src/github/command.js';
+import { answerLines, commandDone, FEEDBACK_CAP, feedbackFile, FIX_CAP, FIX_COMMAND_CAP, FIX_POINTS_MAX, handledFromLog, humanFindings, judgeFix, openFixes, parseCommand, pendingCommand, type CommandClient } from '../src/github/command.js';
 import type { IssueComment, ReviewComment } from '../src/github/client.js';
 
 const perms: Record<string, string> = { alice: 'write' };
@@ -45,6 +45,8 @@ describe('a /zforge fix with a list: every item is a point of its own', () => {
     expect(r.findings[2]!.title).toBe('Point 3 of the /zforge fix comment of alice: no paging');
     expect((JSON.parse(r.text) as { context: string }).context).toBe('The admin page:');
     expect(await bodies('- a\n* b')).toEqual(['- a', '* b']);
+    expect(await bodies('+ a\n+ b')).toEqual(['+ a', '+ b']);
+    expect((await points('+ a\n+ b')).findings[0]!.title).toBe('Point 1 of the /zforge fix comment of alice: a');
     expect(await bodies(parsed('/zforge fix - a\n- b'))).toEqual(['- a', '- b']);
     expect(await bodies(parsed('/zforge fix\n\n  - a\n  - b'))).toEqual(['  - a', '  - b']);
   });
@@ -125,6 +127,76 @@ describe('answers of an earlier try are kept', () => {
     expect(r.ids).toEqual(['h2']);
     expect(c.posted[0]).toContain('1 item passed on');
     expect(c.posted[0]).toContain('1 answered in an earlier try is not asked again');
+  });
+});
+
+describe('several /zforge fix comments and their points together (N3, W37)', () => {
+  const said = (id: number, body: string): IssueComment => ({ id, login: 'alice', body: `/zforge fix ${body}`, at, updatedAt: at });
+  const base = { pr: 7, issue: 1, changeId: 'issue-1', who: {}, stage: 'done' as const, facts: { specDrafted: true, planDrafted: true, built: true, verified: true, deployed: false } };
+  const verified = `Zforge-Verified-Code: ${'b'.repeat(64)}\n`;
+  type Given = { context?: string; findings: { id: string; body: string; key: string }[]; answeredEarlier?: { id: string }[] };
+  const given = (r: { findings?: string }): Given => JSON.parse(r.findings!) as Given;
+  it('every point of every passed-on comment needs an answer, and a retry keeps the answers, also when a newer comment came', async () => {
+    const two = [said(10, 'first:\n- a\n- b'), said(14, 'second:\n- c\n- a')];
+    const r = await pendingCommand(client(two).gh, { ...base, log: verified });
+    expect(r.ids).toEqual(['h1', 'h2', 'h3', 'h4']);
+    expect(given(r).findings.map((f) => f.body)).toEqual(['- a', '- b', '- c', '- a']);
+    expect(new Set(given(r).findings.map((f) => f.key)).size).toBe(4);
+    expect(given(r).context).toContain('first:');
+    expect(given(r).context).toContain('second:');
+    const half = judgeFix({ findings: r.findings!, answers: file({ h3: both.h1, h4: both.h1 }), changed: true, givenBack: 0, secrets: [] });
+    expect(half.verdict).toBe('retry');
+    const j = judgeFix({ findings: r.findings!, answers: file({ h1: both.h1, h3: both.h2 }), changed: true, givenBack: 0, secrets: [] });
+    const log = [verified, 'Zforge-Command-Handled: fix 14', 'Zforge-Command-Handled: with-14 10', 'Zforge-Fix-Unanswered: command 14', ...answerLines(14, j), ''].join('\n');
+    const again = await pendingCommand(client(two).gh, { ...base, log });
+    expect(again.also).toEqual(['with-14 10']);
+    expect(again.ids).toEqual(['h2', 'h4']);
+    expect(given(again).answeredEarlier!.map((a) => a.id)).toEqual(['h1', 'h3']);
+    const newer = await pendingCommand(client([...two, said(16, '- e\n- f')]).gh, { ...base, log });
+    expect(newer.also).toEqual(['with-16 10', 'with-16 14']);
+    expect(newer.ids).toEqual(['h2', 'h4', 'h5', 'h6']);
+  });
+
+  it('a run that changed no code: an earlier try counts only for the points of the comments it claimed', async () => {
+    const day = (h: number): string => `2026-12-17T0${h}:00:00Z`;
+    const comment = (id: number, body: string, h: number): IssueComment => ({ id, login: 'alice', body: `/zforge fix ${body}`, at: day(h), updatedAt: day(h) });
+    const thread = (id: number, h: number, more: Partial<ReviewComment> = {}): ReviewComment => ({ id, login: 'alice', body: `thread ${id}`, path: 'a.ts', at: day(h), ...more });
+    const g = client([comment(10, 'old', 2), comment(14, 'new', 4)], [thread(30, 1), thread(31, 3), thread(32, 1, { updatedAt: day(5) })]);
+    g.gh.listReviewThreads = async () => [30, 31, 32].map((rootCommentId) => ({ id: `t${rootCommentId}`, rootCommentId, isResolved: false }));
+    g.gh.reviewBodies = async () => [{ id: 70, login: 'alice', body: 'no time', state: 'CHANGES_REQUESTED' }];
+    const r = await pendingCommand(g.gh, { ...base, log: verified });
+    const all = Object.fromEntries(['h1', 'h2', 'h3', 'h4', 'h5', 'h6'].map((id) => [id, both.h1]));
+    const open = (credited?: number[]): string[] => judgeFix({ findings: r.findings!, answers: file(all), changed: false, ...(credited === undefined ? {} : { credited }), givenBack: 0, secrets: [] })
+      .points.filter((p) => p.result === undefined).map((p) => p.id);
+    // h1: comment 10; h2: comment 14; h3: a thread older than both; h4: between them; h5: edited after both; h6: no time.
+    expect(open()).toEqual(['h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
+    expect(open([10])).toEqual(['h2', 'h4', 'h5', 'h6']);
+    expect(open([14])).toEqual(['h1', 'h5', 'h6']);
+    expect(open([14, 10])).toEqual(['h5', 'h6']);
+  });
+
+  describe('a "with" claim holds only while the command that made it does', () => {
+    const H = 'Zforge-Command-Handled: ';
+    const U = 'Zforge-Fix-Unanswered: command ';
+    const L = 'Zforge-Usage-Limit: command ';
+    const ids = (l: string[]): number[] => [...new Set(handledFromLog(l.join('\n')).map((h) => h.id))].sort((a, b) => a - b);
+    it('a given-back command does not use up the points of an earlier one, which also was given back once', async () => {
+      const log = [H + 'fix 10', U + '10', H + 'fix 30', H + 'with-30 10', U + '30'];
+      expect(ids(log)).toEqual([]);
+      expect([...openFixes(log.join('\n'))].sort()).toEqual([10, 30]);
+      const r = await pendingCommand(client([said(10, '- a\n- b'), said(30, '- c')]).gh, { ...base, log: [verified, ...log].join('\n') });
+      expect(r.also).toEqual(['with-30 10']);
+      expect(given(r).findings.map((f) => f.body)).toEqual(['- a', '- b', '- c']);
+    });
+    it('holds while that command is handled, whatever the earlier one gave back before', () => {
+      expect(ids([H + 'fix 10', U + '10', H + 'fix 30', H + 'with-30 10'])).toEqual([10, 30]);
+      expect([...openFixes([H + 'fix 10', U + '10', H + 'fix 30', H + 'with-30 10'].join('\n'))]).toEqual([]);
+    });
+    it('a chain of three, given back at a usage limit, leaves all three open; a redraft too', () => {
+      expect(ids([H + 'fix 10', L + '10', H + 'fix 20', H + 'with-20 10', L + '20', H + 'fix 30', H + 'with-30 10', H + 'with-30 20', L + '30'])).toEqual([]);
+      expect(ids([H + 'revise-spec 10', L + '10', H + 'revise-spec 30', H + 'with-30 10', L + '30'])).toEqual([]);
+      expect(ids([H + 'fix 20', H + 'with-20 10', L + '20', H + 'fix 30', H + 'with-30 10', H + 'with-30 20'])).toEqual([10, 20, 30]);
+    });
   });
 });
 

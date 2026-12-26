@@ -869,7 +869,7 @@ node .zforge/zforge.mjs evidence write --change ${ID} --name spec.md <<'SPEC' > 
 ${GOOD_SPEC.replace('## Problem', '## Problem\nRevised.')}SPEC`;
     const s = scenario('revise', redraft);
     sh(s.work, `git switch -q -c ${BR} && mkdir -p zforge-evidence/${ID} && echo '{"zforgeVersion":"0","harness":null,"auth":null,"tier":"medium","gates":["spec","plan","deploy"]}' > zforge-evidence/${ID}/meta.json && printf '%s' '${GOOD_SPEC}' > zforge-evidence/${ID}/spec.md && git add -A && git commit -qm spec && git push -q origin ${BR} && git switch -q main && git branch -q -D ${BR}`);
-    const gh = fakeGh({ pr: 7, prComments: [{ id: 501, login: 'alice', at: '2099-01-01T00:00:00Z', updatedAt: '2099-01-01T00:00:00Z', body: '/zforge revise call it Size' }] });
+    const gh = fakeGh({ pr: 7, prComments: [{ id: 500, login: 'alice', at: '2098-01-01T00:00:00Z', updatedAt: '2098-01-01T00:00:00Z', body: '/zforge revise keep bytes' }, { id: 501, login: 'alice', at: '2099-01-01T00:00:00Z', updatedAt: '2099-01-01T00:00:00Z', body: '/zforge revise call it Size' }] });
     const r = await run(s, {}, gh);
     expect(r.code, r.err).toBe(0);
     expect(r.out).toContain('Answering /zforge revise (comment 501) on #7: stage draft-spec.');
@@ -880,7 +880,8 @@ ${GOOD_SPEC.replace('## Problem', '## Problem\nRevised.')}SPEC`;
     expect(msg).toMatch(/^zforge: evidence for issue-1 \(draft-spec\)\n/);
     expect(msg).not.toContain('Zforge-Command-Handled');
     // B1: claimed before the agent ran, by a commit of its own under the evidence commit.
-    expect(sh(s.dir, `git --git-dir="${s.origin}" log -1 --format=%B "refs/heads/${BR}~1"`)).toBe('zforge: command for issue-1\n\nZforge-Command-Handled: revise-spec 501');
+    expect(sh(s.dir, `git --git-dir="${s.origin}" log -1 --format=%B "refs/heads/${BR}~1"`)).toBe('zforge: command for issue-1\n\nZforge-Command-Handled: revise-spec 501\nZforge-Command-Handled: with-501 500');
+    expect(readFileSync(join(s.dir, 'feedback-copy'), 'utf8')).toContain('keep bytes');
     expect(s.remoteFile(BR, `zforge-evidence/${ID}/spec.md`)).toContain('Revised.');
     expect(gh.bodies[0]).toContain('<!-- zforge:command-started 501 -->');
     // Handled: the next run has nothing to answer and stops at the gate.
@@ -900,19 +901,21 @@ ${GOOD_SPEC.replace('## Problem', '## Problem\nRevised.')}SPEC`;
 
   it('item 6: a pending /zforge fix on a verified change runs once with the human findings and replies in the thread with the pushed commit', async () => {
     const fixer = `cp zforge-work/review/human-findings.json "$DIR/findings-copy"
+cp zforge-work/people.md "$DIR/people-copy"
 printf '%s' '{"h1":{"result":"fixed","text":"renamed it"}}' > zforge-work/review/answers.json
 echo fixed > app.txt && git add app.txt && git commit -qm fix`;
     const s = scenario('fix', fixer);
     sh(s.work, `git switch -q -c ${BR} && echo code > app.txt && git add app.txt && git commit -qm code && mkdir -p zforge-evidence/${ID} && echo '{"zforgeVersion":"0","harness":null,"auth":null,"tier":"medium","gates":["spec","plan","deploy"]}' > zforge-evidence/${ID}/meta.json && echo '# Spec' > zforge-evidence/${ID}/spec.md && echo '# Plan' > zforge-evidence/${ID}/plan.md && echo ok > zforge-evidence/${ID}/test-output.txt && git add -A && git commit -qm 'zforge: evidence for issue-1 (verify)' -m 'Zforge-Verified-Code: ${'a'.repeat(64)}' && git push -q origin ${BR} && git switch -q main && git branch -q -D ${BR}`);
     const gh = fakeGh({
       pr: 7, events: approved,
-      prComments: [{ id: 601, login: 'alice', at: '2099-01-02T00:00:00Z', updatedAt: '2099-01-02T00:00:00Z', body: '/zforge fix' }],
+      prComments: [{ id: 600, login: 'alice', at: '2099-01-01T12:00:00Z', updatedAt: '2099-01-01T12:00:00Z', body: '/decide d1 keep the old name' }, { id: 601, login: 'alice', at: '2099-01-02T00:00:00Z', updatedAt: '2099-01-02T00:00:00Z', body: '/zforge fix' }],
       threads: [{ id: 'T', isResolved: false, rootCommentId: 70 }],
       reviewComments: [{ id: 70, login: 'bob', at: '2099-01-01T00:00:00Z', body: 'rename this', path: 'app.txt', line: 1 }],
     });
     const r = await run(s, {}, gh);
     expect(r.code, r.err).toBe(0);
     expect(r.out).toContain('Answering /zforge fix (comment 601) on #7: stage ai-fix.');
+    expect(readFileSync(join(s.dir, 'people-copy'), 'utf8')).toMatch(/^UNTRUSTED WORDS OF PEOPLE[\s\S]*keep the old name/);
     expect(JSON.parse(readFileSync(join(s.dir, 'findings-copy'), 'utf8')).findings[0]).toMatchObject({ id: 'h1', file: 'app.txt', line: 1 });
     expect(readFileSync(join(s.dir, 'args'), 'utf8')).toContain('Fix the findings in zforge-work/review/human-findings.json');
     const msg = s.lastCommitMessage(BR);
@@ -1032,6 +1035,31 @@ else touch "$DIR/tried"; ${change}; printf %s '{"h1":{"result":"not-fixed","text
       expect(again.err).toContain('points without an answer (h2)');
       expect(all).toBeUndefined();
     }
+  }, 120_000);
+
+  it('a newer /zforge fix passes the older one on: a try of the older one counts for its point, not for the newer comment', async () => {
+    const answer = `if [ -f "$DIR/tried" ]; then printf %s '{"h1":{"result":"fixed","text":"a"},"h2":{"result":"fixed","text":"b"}}' > zforge-work/review/answers.json
+else touch "$DIR/tried"; echo fixed >> app.txt && git add app.txt && git commit -qm fix; printf %s '{}' > zforge-work/review/answers.json; fi`;
+    const s = scenario('fix-earlier-passed', answer);
+    sh(s.work, `git switch -q -c ${BR} && echo code > app.txt && git add app.txt && git commit -qm code && mkdir -p zforge-evidence/${ID} && echo '{"zforgeVersion":"0","harness":null,"auth":null,"tier":"medium","gates":["spec","plan","deploy"]}' > zforge-evidence/${ID}/meta.json && echo '# Spec' > zforge-evidence/${ID}/spec.md && echo '# Plan' > zforge-evidence/${ID}/plan.md && echo ok > zforge-evidence/${ID}/test-output.txt && git add -A && git commit -qm 'zforge: evidence for issue-1 (verify)' -m 'Zforge-Verified-Code: ${'a'.repeat(64)}' && git push -q origin ${BR} && git switch -q main && git branch -q -D ${BR}`);
+    const comment = (id: number, body: string) => ({ id, login: 'alice', at: `2099-01-02T00:0${id - 601}:00Z`, updatedAt: `2099-01-02T00:0${id - 601}:00Z`, body });
+    const gh = fakeGh({ pr: 7, events: approved, prComments: [comment(601, '/zforge fix a')] });
+    await run(s, {}, gh);
+    const pushed = sh(s.dir, `git --git-dir="${s.origin}" log -1 --format=%H "refs/heads/${BR}" -- app.txt`);
+    const two = fakeGh({ pr: 7, events: approved, prComments: [comment(601, '/zforge fix a'), comment(602, '/zforge fix b')] });
+    const again = await run(s, {}, two);
+    const all = two.bodies.find((b) => b.startsWith('<!-- zforge:fix-answers 602 -->'));
+    expect(again.code, again.out + '|' + again.err).toBe(1);
+    expect(all).toBeUndefined();
+    const open = two.bodies.find((b) => b.startsWith('<!-- zforge:fix-unanswered 602 '))?.replace(/\u200b/g, '');
+    expect(open, again.out + '|' + again.err + two.bodies.join('\n')).toContain('left 1 of 2 points without an answer');
+    expect(open).toContain('- h2, The /zforge fix comment of alice: the agent said fixed, but the run changed no code');
+    expect(open).toContain('- h1, The /zforge fix comment of alice: fixed. The agent says: a');
+    expect(open).toContain(`an earlier try of this command did (commit ${pushed})`);
+    // The try that claimed the newer comment changed no code: a further retry credits it with nothing.
+    sh(s.work, `for w in $(git worktree list --porcelain | sed -n 's/^worktree //p' | tail -n +2); do git worktree remove --force "$w"; done; git branch -q -D ${BR} || true`);
+    const third = await run(s, {}, two);
+    expect(third.err).toContain('points without an answer (h2)');
   }, 120_000);
 
   it('an agent commit with a Zforge-Fix-Answer line is refused', async () => {

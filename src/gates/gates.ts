@@ -30,6 +30,8 @@ export interface RunFacts {
   deployUpdatedAt?: string;
   /** A configured human reviewer approved the PR (trusted, from the PR reviews). Required for the high tier. */
   reviewApproved?: boolean;
+  /** With a PR: who has write access and requests changes now (F12); the deploy waits for them. */
+  changesRequested?: string[] | undefined;
   /** The AI reviewer's state for the tip (trusted, from the review records); absent or disabled: no review stages. */
   aiReview?: AiReviewFacts;
   /** The client's own CI checks on the verified code (trusted, read by the CLI); absent or disabled: no ci stages. */
@@ -171,6 +173,8 @@ export function nextStage(
   // High tier: a configured human reviewer must approve the verified change before deploy or done.
   if (tier !== undefined && humanReviewerRequired(tier) && facts.reviewApproved !== true) return 'await-review';
   if (required.includes('deploy') && !facts.deployed) {
+    // F12: a person with write access requests changes: nothing is deployed, on any tier.
+    if ((facts.changesRequested?.length ?? 0) > 0) return 'await-review';
     // 'environment': the CI environment protection rule enforces the gate. 'label': this stage machine does.
     return deployApproval === 'label' && !approved('deploy') ? 'await-deploy-approval' : 'deploy';
   }

@@ -11,7 +11,7 @@ import { approverWords, capital } from '../config/schema.js';
 import { DOCS } from '../docs-url.js';
 import { LOGIN_RE, PEOPLE_MAX } from './ticket.js';
 import { STAGES } from '../gates/gates.js';
-import { sectionOf } from '../evidence/document.js';
+import { openQuestionCount, sectionOf } from '../evidence/document.js';
 import { defang, sliceSafe, unmention } from '../cli/pr-body.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { inert } from '../checks/results.js';
@@ -54,6 +54,8 @@ export interface GateInput {
   /** await-review: the configured reviewers; and the deploy approval mode. */
   reviewers?: string[];
   deployApproval?: 'environment' | 'label';
+  /** await-review: who requests changes (F12); the comment then says only that. */
+  changes?: string[];
   /** await-review: a reviewer approved before, and that approval does not count now (lostApproval). */
   lost?: LostApproval;
   /** deploy-approval: the time an approval must post-date (facts' deployUpdatedAt), when known. */
@@ -82,12 +84,12 @@ export const QUESTIONS_CAP = 2000;
  * Item 4 (S2): the document's "Open questions" section for the spec- and plan-ready comments, as zforge-built text: the
  * agent's words scrubbed, defanged (no links, closing keywords or HTML: every `<` broken by a zero-width space, so no hidden marker), without
  * mentions, cut at QUESTIONS_CAP and fenced with a backtick run longer than any in it, so the quote cannot close the
- * block. '' when the document has no such section (a plan need not); a line saying there are none when it says None.
+ * block. '' when the document has no such section (a plan need not); a line saying there are none when it asks nothing.
  */
 export function openQuestions(doc: string, kind: 'spec' | 'plan', secrets: string[] = []): string {
   const s = sectionOf(doc, 'Open questions');
   if (s === null) return '';
-  if (s.empty) return `Open questions in the ${kind}: none.`;
+  if (s.empty || openQuestionCount(doc) === 0) return `Open questions in the ${kind}: none.`;
   // Inside the fence an entity prints as typed (b6): `<` is followed by a zero-width space instead of escaped, which
   // keeps it visible and still forges no hidden marker.
   const text = sliceSafe(unmention(defang(scrubSecrets(s.body.trim(), secrets))).replace(/&lt;/g, '<\u200b'), QUESTIONS_CAP);
@@ -232,6 +234,14 @@ export async function postGate(gh: GateClient, g: GateInput, warn: (m: string) =
       return post(`${key}\nChange verified (code ${g.code ?? 'unknown'}). ${next}${line}${over}${failed}`);
     }
     case 'await-review': {
+      const asking = (g.changes ?? []).filter((l) => LOGIN_RE.test(l));
+      if (asking.length > 0) {
+        // F12: said once for this code and these people.
+        const mark = `<!-- zforge:deploy-held ${g.code ?? 'unknown'} ${asking.join(',')} -->`;
+        if (has(mark)) return 'skipped';
+        const who = asking.map((l) => `\`${l}\``).join(', ');
+        return post(`<!-- zforge:await-review -->\n${mark}\nZforge holds the deploy: ${who} ${asking.length === 1 ? 'requests' : 'request'} changes. Nothing is deployed until ${asking.length === 1 ? 'that review is' : 'those reviews are'} dismissed or replaced by an approval; then comment \`/zforge\`. To have the points worked on, comment \`/zforge fix\`.`);
+      }
       // Every configured reviewer (n4), in requests of at most REVIEW_REQUEST_MAX logins each.
       const reviewers = [...new Set((g.reviewers ?? []).filter((l) => LOGIN_RE.test(l)))];
       for (let k = 0; k < reviewers.length; k += REVIEW_REQUEST_MAX) {

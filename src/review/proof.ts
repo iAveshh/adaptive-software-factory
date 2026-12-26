@@ -61,8 +61,8 @@ function statuses(request: string, log: Record<string, unknown>[]): { found: boo
   return { found: mine.length > 0, answered: [...new Set(mine.map((e) => e['status']).filter((s): s is number => typeof s === 'number'))] };
 }
 
-/** An answer that shows the change did not do its work, unless the criterion is about that refusal or fault. */
-const failure = (s: number): boolean => s >= 500 || s === 401 || s === 403;
+/** An answer that shows the change did not do its work, unless the criterion is about that refusal, fault or missing page. */
+const failure = (s: number): boolean => s >= 500 || s === 401 || s === 403 || s === 404;
 
 function liveProblem(request: string | undefined, evidence: string, log: Record<string, unknown>[]): string | null {
   const r = (request ?? '').trim();

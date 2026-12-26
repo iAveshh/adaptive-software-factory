@@ -421,6 +421,8 @@ export function parseFacts(text: string): RunFacts {
   const r = o as Record<string, unknown>;
   for (const k of BOOLS) if (typeof r[k] !== 'boolean') throw new UsageError(`--facts.${k} must be a boolean`);
   if (r['reviewApproved'] !== undefined && typeof r['reviewApproved'] !== 'boolean') throw new UsageError('--facts.reviewApproved must be a boolean');
+  const asking = r['changesRequested'];
+  if (asking !== undefined && (!Array.isArray(asking) || asking.some((l) => typeof l !== 'string'))) throw new UsageError('--facts.changesRequested must be a list of logins');
   for (const k of ['specUpdatedAt', 'planUpdatedAt', 'deployUpdatedAt', 'ticketChangedAt']) {
     if (r[k] !== undefined && (typeof r[k] !== 'string' || Number.isNaN(Date.parse(r[k])))) {
       throw new UsageError(`--facts.${k} must be an ISO timestamp string`);

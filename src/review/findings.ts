@@ -9,6 +9,8 @@ export interface Finding {
   file: string;
   line?: number;
   criterion?: number;
+  /** The id of an open decision this finding cannot be fixed without (checked by trusted code when the round is recorded). */
+  dependsOn?: string;
   title: string;
   body: string;
   suggestion?: string;
@@ -66,7 +68,7 @@ const STATUSES: readonly Finding['status'][] = ['open', 'fixed', 'accepted'];
 /** One entry as read from the reviewer's file, before it is checked against the change. */
 interface RawFinding {
   id: string; severity: Severity; file: string; line?: number; criterion?: number; title: string; body: string;
-  suggestion?: string; evidence?: string; status: Finding['status'];
+  suggestion?: string; evidence?: string; status: Finding['status']; dependsOn?: string;
   /** True when the entry named no file (read as `PR description`). */
   noFile?: boolean;
 }
@@ -109,6 +111,7 @@ function readEntry(item: unknown): RawFinding | null {
   if (suggestion !== undefined) r.suggestion = suggestion;
   const evidence = text(o.evidence);
   if (evidence !== undefined) r.evidence = evidence;
+  if (typeof o.dependsOn === 'string' && ID_RE.test(o.dependsOn)) r.dependsOn = o.dependsOn;
   return r;
 }
 
@@ -326,6 +329,7 @@ export function validateFindings(
       status: trustedStatus({ id: r.id, severity, status: r.status }, was, replies, codeChanged),
     };
     if (was !== undefined ? was.outside === true : outside) f.outside = true;
+    if (r.dependsOn !== undefined) f.dependsOn = r.dependsOn;
     // A reopened finding (closed before, open now) drops the stale rejected mark; it is no candidate again because its id is in `previous`.
     if (was?.secondLook !== undefined && !(was.secondLook.verdict === 'rejected' && f.status === 'open')) f.secondLook = was.secondLook;
     if (r.criterion !== undefined) f.criterion = r.criterion;

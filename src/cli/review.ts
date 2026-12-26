@@ -25,8 +25,7 @@ import { commitFile, logObjects, proofChecker, proofShown } from '../review/proo
 import { criteriaCount } from '../evidence/document.js';
 import {
   answeredIds, closeRepliedLows, DECISIONS_RECORD, nextRecord, POSTED_RECORD, readDecisions, readPosted, readReplies, readReviewRecord, REPLIES_RECORD, REVIEW_RECORD,
-  roundFindings, type Decisions, type PostedIds, type Replies, type ReviewRecord,
-} from '../review/records.js';
+  roundFindings, type Decisions, type PostedIds, type Replies, type ReviewRecord, descriptionRepaired, prSha } from '../review/records.js';
 import { Blocked, COMMON_OPTS, config, folderFor, identityFrom, parse, parsePr, required, requireInitialised, tierFlag, UsageError } from './context.js';
 import { ghClient } from './stage.js';
 import type { ReviewClient } from '../github/client.js';
@@ -340,7 +339,7 @@ export async function reviewRecord(argv: string[]): Promise<number> {
     ...(levelsInUse(cfgAll.aiReview) ? { level, model: recordedModel(cfgAll, level, folder.root) } : {}),
     validated, current, e2e: { passed, failed },
     answered: answeredIds(recordedAnswers, [...round.findings, ...round.bodyOnly]),
-    dropped, criteria: checked.criteria, secondLook,
+    dropped, criteria: checked.criteria, secondLook, prSha: prSha(folder.root),
     load: spec !== undefined && criteriaCount(spec) > 0 ? loadSaid(raw, loadFacts, secrets) : undefined,
   });
   writeEvidence(folder, REVIEW_RECORD, JSON.stringify(rec, null, 2), secrets);
@@ -584,6 +583,10 @@ export async function reviewFixNoop(argv: string[]): Promise<number> {
     process.stdout.write('no review record for this code: nothing marked\n');
     return 0;
   }
+  if (descriptionRepaired(folder.root, rec)) {
+    process.stdout.write('the pull request description changed: nothing marked, the reviewer looks again\n');
+    return 0;
+  }
   const next: ReviewRecord = { ...rec, fixNoop: { codeSig: code, at: new Date().toISOString(), ...(v['lost'] === true ? { lost: true } : {}) } };
   writeEvidence(folder, REVIEW_RECORD, JSON.stringify(next, null, 2), secretValuesFrom());
   process.stdout.write(`round ${rec.round}: the fix changed nothing; waiting for a person\n`);
@@ -605,7 +608,7 @@ export async function reviewPaused(argv: string[], gh?: ReviewClient): Promise<n
   requireInitialised(folder);
   const rec = latestRecord(folder);
   if (rec === null) throw new Blocked(`no ${REVIEW_RECORD}: nothing to report`, [`no ${REVIEW_RECORD}: nothing to report`]);
-  const done = await postPaused(gh ?? ghClient(v), pr, rec, replies(folder), code, postedLog(folder, v), mention);
+  const done = await postPaused(gh ?? ghClient(v), pr, rec, replies(folder), code, postedLog(folder, v), mention, decisions(folder));
   process.stdout.write(done ? 'paused comment posted\n' : 'paused comment already posted for this code\n');
   return 0;
 }
@@ -747,17 +750,33 @@ function realInside(p: string, dir: string, what: string): string {
 export async function reviewHttp(argv: string[], deps: { fetchImpl?: FetchLike } = {}): Promise<number> {
   const { values, positionals } = parseAppArgs(argv, {
     'data-file': { type: 'string' }, header: { type: 'string', multiple: true },
-    form: { type: 'string', multiple: true }, 'form-file': { type: 'string', multiple: true },
+    form: { type: 'string', multiple: true }, 'form-file': { type: 'string', multiple: true }, query: { type: 'string', multiple: true },
   });
-  if (positionals.length !== 2) throw new UsageError('usage: zforge review http <METHOD> <path> [--data-file <file> | --form name=value... --form-file name=path...] [--header "Name: value"]...');
+  if (positionals.length !== 2) throw new UsageError('usage: zforge review http <METHOD> <path> [--query name=value]... [--data-file <file> | --form name=value... --form-file name=path...] [--header "Name: value"]...');
   const method = positionals[0]!.toUpperCase();
   if (!(HTTP_METHODS as readonly string[]).includes(method)) throw new UsageError(`METHOD must be one of ${HTTP_METHODS.join('|')}`);
   assertNotBlocked();
   const cfg = config({});
-  const url = refused(() => reviewUrl(positionals[1]!, reviewOrigin(cfg, 'api')));
-  const headers = refused(() => ((values['header'] as string[] | undefined) ?? []).map(parseHeader));
   const secrets = secretValuesFrom();
-  refuseSecret('path', positionals[1]!, secrets);
+  // --query: the command may not hold `&`, so the CLI encodes each pair and joins them.
+  const pairs = ((values['query'] as string[] | undefined) ?? []).map((q) => {
+    const at = q.indexOf('=');
+    if (at < 1) throw new UsageError('--query must be name=value with a name');
+    try {
+      const pair = `${encodeURIComponent(q.slice(0, at))}=${encodeURIComponent(q.slice(at + 1))}`;
+      refuseSecret('query', pair, secrets);
+      return pair;
+    } catch (e) {
+      if (e instanceof URIError) throw new UsageError('--query holds a character that cannot be encoded');
+      throw e;
+    }
+  });
+  const given = positionals[1]!;
+  if (pairs.length > 0 && given.includes('#')) throw new UsageError('--query cannot be added to a path with a #');
+  const path = pairs.length === 0 ? given : `${given}${given.includes('?') ? '&' : '?'}${pairs.join('&')}`;
+  const url = refused(() => reviewUrl(path, reviewOrigin(cfg, 'api')));
+  const headers = refused(() => ((values['header'] as string[] | undefined) ?? []).map(parseHeader));
+  refuseSecret('path', given, secrets);
   for (const [, v] of headers) refuseSecret('header', v, secrets);
   let body: Uint8Array | undefined;
   if (typeof values['data-file'] === 'string') {
@@ -798,7 +817,7 @@ export async function reviewHttp(argv: string[], deps: { fetchImpl?: FetchLike }
   }
   const text = await httpRequest({ method: method as HttpMethod, url, headers, ...(body === undefined ? {} : { body }), secrets, ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}) });
   const status = /^HTTP (\d{3})/.exec(text);
-  if (status !== null) appendReviewLog({ kind: 'http', method, path: positionals[1]!.slice(0, 200), status: Number(status[1]) });
+  if (status !== null) appendReviewLog({ kind: 'http', method, path: path.slice(0, 200), status: Number(status[1]) });
   process.stdout.write(text);
   return 0;
 }

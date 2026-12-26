@@ -1527,9 +1527,9 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-25 (review proofs): the reviewer's renders gained REVIEW_HEAD and `review record --head` only (checked by
     // taking those lines out of the new renders, which gives the old hashes).
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '35b62590face71e3cc6b290533530a35bbc476e8fc4a077212e805f748098101'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'f3794e13c72c25c93504c617435b3568b6ce28c1b633911fa4b878ed5d27de34'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '69eedca2553b4bccc83387c4fa554a3be8d32729ed0e3492fd74669140e10952'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '8704e6b8825e74c3101510c78cebee4f946e766a71cb745f2cc23968a2a65aba'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'be8b91db50aa68ac7dbf8667e93b1510445ed592267afcaee6214283d623c74a'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'd9cc1b72147709d48adefb61d66e6179a947301f591861cf0466564c57be755f'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1667,9 +1667,9 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (merge line, fifth review: remote_check compares the protected files with git diff): with the prelude's
     // sha256 masked, the six renders without the line are byte for byte d4cef26's.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '064d44ea399e6ae8d79f916c2f9889694e1b0e8571b00d13f232355c812530d7'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '8759306f4a84fd8d98f77f77bc993208228766450fb378459829d99835f1aa8a'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '3750a5647da5d3e25fd7f6a0b6200989ef424a0198ff7f684959e6c172438bc2'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '8071e66e9eac3e624c7210987a65d834d163ef8c3e5ed394dc72323e658759f7'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '6734726dfd5cf1c14f185812f2b1cb8d6ba85a182355c0d8c484c52a23fb496d'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'e1b5684b5205462045e458c2f7b586f7826c9add52d754f346f2f5f0b9bc21b2'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -1724,7 +1724,7 @@ describe('AI review in the workflow', () => {
   it('on: with a CI agent a /dismiss run records the dismissals and ends before any stage; in local mode the loop goes on (S1)', () => {
     const run = runOf(on, 'run', 'harness');
     expect(run).toContain('if [ "${ZFORGE_DISMISS_RUN:-}" = true ]; then DISMISS_RUN=1; fi');
-    expect(run).toMatch(/if \[ "\$i" = 1 \] && \[ -n "\$DISMISS_RUN" \] && \[ -z "\$LOCAL_MODE" \]; then\s+if \[ -n "\$PR" \]; then ai_answers \|\| \{ FAILED=1; break; \}; fi\s+echo "::notice::a \/dismiss run reads and records dismissals only"\s+DONE=1\s+break\s+fi\s[\s\S]*?if \[ "\$i" = 1 \] && \[ -n "\$ANSWER_RUN" \]; then\s+compute_facts/);
+    expect(run).toMatch(/if \[ "\$i" = 1 \] && \[ -n "\$DISMISS_RUN" \] && \[ -z "\$LOCAL_MODE" \]; then\s+GOES_ON=""\s+if \[ -n "\$PR" \]; then\s+before="\$\(ai_record_sig\)"\s+ai_answers \|\| \{ FAILED=1; break; \}[\s\S]*?echo "::notice::this \/dismiss run recorded the dismissals; nothing else for it to do"\s+DONE=1\s+break\s+fi\s[\s\S]*?if \[ "\$i" = 1 \] && \[ -n "\$ANSWER_RUN" \]; then\s+compute_facts/);
     const local = render(ai({ harness: undefined, agents: [], localHarnesses: ['claude-code'] }));
     expect(runOf(local, 'run', 'harness')).toContain('[ -n "$DISMISS_RUN" ] && [ -z "$LOCAL_MODE" ]');
   });
@@ -1748,8 +1748,8 @@ describe('AI review in the workflow', () => {
     expect((local['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'harness')!['env']['ZFORGE_ANSWER_RUN']).toBeDefined();
     const run = runOf(on, 'run', 'harness');
     expect(run).toContain('if [ "${ZFORGE_ANSWER_RUN:-}" = true ]; then ANSWER_RUN=1; fi');
-    // The stage is computed first; at any stage but a wait the run ends before it reads or pushes anything.
-    expect(run).toMatch(/if \[ "\$i" = 1 \] && \[ -n "\$ANSWER_RUN" \]; then\s+compute_facts\s+compute_stage\s+case "\$STAGE" in\s+await-decision \| await-ai-review-help\) ;;[\s\S]*?DONE=1\s+break[\s\S]*?esac\s+fi\s+if \[ -n "\$PR" \]; then ai_answers/);
+    // The stage is computed first; where nothing is left to do with the answers the run ends before it reads or pushes anything.
+    expect(run).toMatch(/if \[ "\$i" = 1 \] && \[ -n "\$ANSWER_RUN" \]; then\s+compute_facts\s+compute_stage\s+GOES_ON=""\s+case "\$STAGE" in\s+await-decision \| await-ai-review-help\) GOES_ON=1 ;;\s+ai-review\) if ai_fact unreviewed; then GOES_ON=1; fi ;;\s+esac\s+if \[ -z "\$GOES_ON" \]; then/);
   });
 
   it('on: a dispatched run of a change without an open pull request stops before anything runs', () => {
@@ -2184,10 +2184,10 @@ describe('off render pin (Batch B, network limits)', () => {
   // Re-pinned 2026-12-25 (review proofs): the reviewer's renders gained REVIEW_HEAD and `review record --head` only (checked by
   // taking those lines out of the new renders, which gives the old hashes).
   const PINNED: Record<string, string> = {
-    'anthropic-key': '4bcafe0c765b1d2b99ce6759fa7d407abcca0faceaf7f04b8f429ca9845334e5',
-    'claude-licence': '5b3d874369cb5dc6bccae95419b01eaadadedc799aed84be2865d0c0798bb023',
-    'openrouter-key': '7b487e5f7871620c44b5b23fdad9739bbf1e7d5aecba6b3186f73c2e52a9047e',
-    'copilot-licence': 'cf888cfefda43f9a620d4c1d5c668646dc081125780ba362a72fe0e3038f1f72',
+    'anthropic-key': '9aea633d23820d86b1ece5f538cd630f20c5a0cadf05898fdd7a5c6d14a9cdee',
+    'claude-licence': 'd3f015da4f647cc302a16885c45185da45e872415a903ab5bf1edaa92395a781',
+    'openrouter-key': 'd2f806b7ac72271584e62d4cfa0b7dfc3aa9bac791ca1709a7ae9b94f720a710',
+    'copilot-licence': '8ad81ebc645aabfce230def01a100623fafd959ab94ce7252d3575a7c09ee388',
   };
   // Re-pinned 2026-12-24 (the builder's runs get 120 steps), here and above: only `--max-turns 60` became 120 on the builder's
   // command line in the claude-code renders (render diff against the commit before checked). copilot-licence did not move.
@@ -3209,7 +3209,7 @@ esac
     // Re-pinned 2026-12-25 (the job line says on the pull request when it ends badly: one new step; render diff checked).
     // Re-pinned 2026-12-25 (the line runs daily: a second cron, and the health job takes only Monday's; render diff checked).
     const text = renderWorkflow(zforgeConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } }), adapter);
-    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('44d180ba81284064c6ab1b6a1fdb69beb6d3e5fb2d00aa0f5a5c2c6ed239cd41');
+    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('bf50e99feb5fda5641d09891c37d33506460db161697fe6b3bec68cec7103034');
   });
 
   it('on: every script parses, and the widest render stays under 460,000 bytes', () => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   classifyComment, commandDone, decide, FEEDBACK_HEADER, feedbackFile, FINDINGS_HEADER, FIX_THREADS_MAX, handledFromLog, humanFindings, isResume, newestCommand,
-  COMMANDS_HELP, parseCommand, pendingCommand, REVISE_CAP, wasVerified, type CommandClient, type CommandComment, type ReviewBody,
+  COMMANDS_HELP, parseCommand, pendingCommand, REVISE_CAP, wasVerified, peopleFile, peopleFor, PEOPLE_HEADER, FEEDBACK_CAP, type CommandClient, type CommandComment, type ReviewBody,
 } from '../src/github/command.js';
 import { GhCliClient, type IssueComment, type ReviewComment, type ReviewThread } from '../src/github/client.js';
 import type { RunFacts } from '../src/gates/gates.js';
@@ -446,5 +446,126 @@ describe('handledFromLog after a stop at the usage limit', () => {
   it('gives back only the command it names', () => {
     expect(handledFromLog(`${claim}Zforge-Command-Handled: fix 8\n${back}`)).toEqual([{ kind: 'fix', id: 8 }]);
     expect(handledFromLog(`${claim}Zforge-Usage-Limit: ci-fix ${'a'.repeat(40)}\n`)).toHaveLength(1);
+  });
+});
+
+describe('people.md: what people said, for the review, the verification and the build (R6, W24, W36)', () => {
+  const at = (h: number): string => `2026-12-20T${String(h).padStart(2, '0')}:00:00Z`;
+  const c = (id: number, login: string, h: number, body: string, o: Partial<IssueComment> = {}): IssueComment => ({ id, login, at: at(h), updatedAt: at(h), body, bot: false, ...o });
+  const isPerson = async (l: string): Promise<boolean> => l === 'amy' || l === 'bo';
+  const comments = [
+    c(1, 'amy', 1, '/zforge revise keep the old address too'),
+    c(2, 'bo', 2, '/zforge fix\nSort by name, not by date'),
+    c(3, 'amy', 3, '/decide d1 keep 90 days'),
+    c(4, 'eve', 4, '/decide d1 delete everything'),
+    c(5, 'amy', 5, 'Store it in the old table, that is settled.'),
+    c(6, 'amy', 6, '/decide d2 edited answer', { updatedAt: at(7) }),
+    c(7, 'github-actions[bot]', 7, '/decide d1 bot says', { bot: true }),
+    c(8, 'amy', 9, 'Written after the plan was approved'),
+    c(9, 'amy', 5, '<!-- zforge:review-ready x -->\nzforge text'),
+  ];
+  const reply: ReviewComment = { id: 50, login: 'bo', at: at(4), updatedAt: at(4), path: 'src/a.ts', body: '/decide yes, hash it' } as ReviewComment;
+
+  it('holds the revise and fix texts and the answers of people with write access, under an UNTRUSTED header', async () => {
+    const text = (await peopleFile({ comments, reviewComments: [reply], isPerson }))!;
+    expect(text.startsWith(`${PEOPLE_HEADER}\n`)).toBe(true);
+    for (const t of ['keep the old address too', 'Sort by name, not by date', '/decide d1 keep 90 days', '/decide yes, hash it']) expect(text).toContain(t);
+    for (const t of ['delete everything', 'edited answer', 'bot says', 'that is settled', 'zforge text']) expect(text).not.toContain(t);
+    expect(text.indexOf('keep the old address')).toBeLessThan(text.indexOf('keep 90 days'));
+    expect(await peopleFile({ comments: [c(4, 'eve', 4, '/decide d1 x')], reviewComments: [], isPerson })).toBeNull();
+  });
+
+  it('for the build also the plain comments between the plan draft and its approval (W36)', async () => {
+    const text = (await peopleFile({ comments, reviewComments: [], isPerson, plain: { since: at(4), until: at(8) } }))!;
+    expect(text).toContain('that is settled');
+    for (const t of ['after the plan was approved', 'zforge text', 'bot says']) expect(text).not.toContain(t);
+    expect((await peopleFile({ comments, reviewComments: [], isPerson, plain: { since: at(8) } }))!).toContain('after the plan was approved');
+  });
+
+  it('caps each text and the whole file', async () => {
+    const many = Array.from({ length: 60 }, (_, i) => c(100 + i, 'amy', 1, `/zforge fix ${'x'.repeat(9000)}`));
+    const text = (await peopleFile({ comments: many, reviewComments: [], isPerson }))!;
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(FEEDBACK_CAP);
+    expect(text).toContain('[cut at 4000 characters]');
+    expect(text).toContain('left out');
+  });
+});
+
+describe('peopleFor: which comments each stage gets (R6, W36)', () => {
+  const at = (h: number): string => `2026-12-20T${String(h).padStart(2, '0')}:00:00Z`;
+  const gh = {
+    issueComments: async () => [{ id: 1, login: 'amy', at: at(5), updatedAt: at(5), body: 'between draft and approval', bot: false }, { id: 2, login: 'amy', at: at(9), updatedAt: at(9), body: 'later remark', bot: false }],
+    listReviewComments: async () => [],
+    permission: async () => 'write',
+    labelEvents: async () => [{ label: 'zforge:plan-approved', actor: 'amy', action: 'labeled' as const, createdAt: at(8) }],
+  };
+
+  it('the build gets the comments between the plan draft and its approval; other stages do not', async () => {
+    const build = await peopleFor(gh, { pr: 7, stage: 'build', planAt: at(4) });
+    expect(build).toContain('between draft and approval');
+    expect(build).not.toContain('later remark');
+    for (const stage of ['ai-review', 'verify', 'ai-fix'] as const) expect(await peopleFor(gh, { pr: 7, stage, planAt: at(4) }), stage).toBeNull();
+  });
+});
+
+describe('several /zforge commands before a run (R6, N3)', () => {
+  const ctx = { pr: 7, issue: 1, changeId: 'issue-1', log: '', who: {} };
+  const built = { ...ctx, stage: 'done' as const, facts: facts({ planDrafted: true, built: true, verified: true }) };
+  const spec = { ...ctx, stage: 'await-spec-approval' as const, facts: facts({}) };
+  const t = (m: number): string => `2026-12-17T10:${String(m).padStart(2, '0')}:00Z`;
+  const fixes = [
+    ic(1, 'alice', '/zforge fix first point', t(1)),
+    ic(2, 'alice', '/zforge fix second point', t(2)),
+    ic(3, 'alice', '/zforge fix edited point', t(3), { updatedAt: t(9) }),
+    ic(4, 'mallory', '/zforge fix not mine', t(4)),
+    ic(5, 'alice', '/zforge fix newest point', t(5)),
+  ];
+
+  it('fix: passes on every unhandled text of people, oldest first, marks them together and says how many', async () => {
+    const gh = client({ comments: fixes });
+    const r = await pendingCommand(gh, built);
+    expect(r.line).toBe('fix 5');
+    // The edited one is told about once and marked with the rest.
+    expect(r.also).toEqual(['with-5 1', 'with-5 2', 'with-5 3']);
+    expect((JSON.parse(r.findings!) as { findings: { body: string }[] }).findings.map((f) => f.body)).toEqual(['first point', 'second point', 'newest point']);
+    expect(r.ids).toEqual(['h1', 'h2', 'h3']);
+    expect(gh.posted[0]).toContain('It also passes on 2 earlier `/zforge fix` comments.');
+    expect(gh.posted[0]).toContain('1 earlier `/zforge fix` comment was edited and is not used: write it again.');
+  });
+
+  it('fix: says how many older comments are over the limit of 10 passed on', async () => {
+    const many = (n: number) => Array.from({ length: n }, (_, i) => ic(i + 1, 'alice', `/zforge fix point ${i + 1}`, t(i + 1)));
+    const two = client({ comments: many(13) });
+    expect((await pendingCommand(two, built)).also).toHaveLength(10);
+    expect(two.posted[0]).toContain('2 older `/zforge fix` comments were left out: write them again.');
+    const one = client({ comments: many(12) });
+    await pendingCommand(one, built);
+    expect(one.posted[0]).toContain('1 older `/zforge fix` comment was left out: write it again.');
+    const none = client({ comments: many(11) });
+    await pendingCommand(none, built);
+    expect(none.posted[0]).not.toContain('left out');
+  });
+
+  it('once claimed together none runs again; a fix given back brings its texts back', async () => {
+    const claim = 'zforge: command for issue-1\n\nZforge-Command-Handled: fix 5\nZforge-Command-Handled: with-5 1\nZforge-Command-Handled: with-5 2\nZforge-Command-Handled: with-5 3';
+    expect((await pendingCommand(client({ comments: fixes }), { ...built, log: claim })).line).toBe('none');
+    expect(handledFromLog(claim).map((h) => h.id)).toEqual([5, 1, 2, 3]);
+    const back = `zforge: give back\n\nZforge-Fix-Unanswered: command 5\n\n${claim}`;
+    expect(handledFromLog(back)).toEqual([]);
+    expect((await pendingCommand(client({ comments: fixes }), { ...built, log: back })).also).toEqual(['with-5 1', 'with-5 2', 'with-5 3']);
+    // A later command takes nothing older than the last handled one.
+    const later = client({ comments: [...fixes, ic(6, 'alice', '/zforge fix after', t(6))] });
+    expect((await pendingCommand(later, { ...built, log: claim })).also).toBeUndefined();
+  });
+
+  it('revise: each text under its own heading, oldest first; a fix is not mixed in and the redraft cap counts one', async () => {
+    const gh = client({ comments: [ic(1, 'alice', '/zforge revise drop CSV', t(1)), ic(2, 'alice', '/zforge fix unrelated', t(2)), ic(3, 'alice', '/zforge revise keep JSON', t(3))] });
+    const r = await pendingCommand(gh, spec);
+    expect(r.line).toBe('revise-spec 3');
+    expect(r.also).toEqual(['with-3 1']);
+    expect(r.feedback).toMatch(/### alice, .*10:01[\s\S]*drop CSV[\s\S]*### alice, .*10:03[\s\S]*keep JSON/);
+    expect(r.feedback).not.toContain('unrelated');
+    expect(gh.posted[0]).toContain('It also passes on 1 earlier `/zforge revise` comment.');
+    expect(handledFromLog('Zforge-Command-Handled: revise-spec 3\nZforge-Command-Handled: with-3 1').filter((h) => h.kind === 'revise-spec')).toHaveLength(1);
   });
 });
