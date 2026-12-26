@@ -282,6 +282,26 @@ describe('smaller readings', () => {
   });
 });
 
+describe('the literal words true, false, null and undefined are values', () => {
+  it('for %s, $name and %j, not for a number', () => {
+    const t = src("it.each([{ on: true }])('flag is $on', () => {});", "it.each([['a word', null]])('%s and %s', () => {});",
+      "it.each([undefined])('value given %s', () => {});", "it.each([[false, null]])('json is %j then %j', () => {});",
+      "it.each([[true]])('number is %d', () => {});");
+    look(t, ['flag is true', 'a word and null', 'value given undefined', 'json is false then null'], 'runs');
+    look(t, ['flag is false', 'a word and undefined', "json is 'false' then null", 'number is true'], 'absent');
+  });
+  it('in a loop and a tagged table', () => {
+    const t = src('for (const c of [{ key: null }]) { it(`key holds ${c.key}`, () => {}); }',
+      'test.each`', '  a | b', '  ${true} | ${undefined}', "`('cells $a and $b', () => {});");
+    look(t, ['key holds null', 'cells true and undefined'], 'runs');
+    look(t, ['key holds true', 'cells false and undefined'], 'absent');
+  });
+  it('an identifier that starts like one is no literal', () => {
+    const t = src("it.each([trueish, nullable, null.x, !true])('value is %s', () => {});");
+    look(t, ['value is true', 'value is null', 'value is trueish', 'value is nullable'], 'absent');
+  });
+});
+
 describe('the work is bounded', () => {
   const timed = (text: string, name: string, path = F): void => {
     const from = Date.now();

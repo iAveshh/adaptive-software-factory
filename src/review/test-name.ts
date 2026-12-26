@@ -178,7 +178,7 @@ function hasBody(code: string, bare: string, pair: Map<number, number>, at: numb
 }
 
 /** A literal value of a table or list, as a run would print it. `null`: nothing that can be read here. */
-type Val = { text: string; num: boolean } | { items: Val[] } | { keys: Map<string, Val>; skip: boolean } | null;
+type Val = { text: string; num: boolean; word?: boolean } | { items: Val[] } | { keys: Map<string, Val>; skip: boolean } | null;
 /** The rows of one table or list. `numbered`: no spread among them, so the place of each row is known. */
 interface Rows { rows: Val[]; numbered: boolean }
 /** A loop of the file: its body, the path from a row to each name it binds, and where the list it goes over is written. */
@@ -229,7 +229,11 @@ const textValue = (value: string, num: boolean, budget: Budget): Val => {
   return text === '' ? null : { text, num };
 };
 
-/** The value written from `from` to `to`: a string, a number, a list or an object, and nothing done to it. */
+/** A literal word a run prints as it is written. */
+const WORD = /^(?:true|false|null|undefined)(?![\w$.])/;
+const wordValue = (text: string): Val => ({ text, num: false, word: true });
+
+/** The value written from `from` to `to`: a string, a number, a literal word, a list or an object, and nothing done to it. */
 function valueAt(code: string, bare: string, pair: Map<number, number>, [from, to]: Range, budget: Budget): Val {
   spend(budget);
   const i = skipSpace(code, from);
@@ -239,6 +243,8 @@ function valueAt(code: string, bare: string, pair: Map<number, number>, [from, t
   }
   const number = /^-?\d[\d_]*(?:\.\d+)?(?![\w$.])/.exec(code.slice(i, i + 40));
   if (number !== null) return tail(code, i + number[0].length) < to ? null : textValue(number[0].replace(/_/g, ''), true, budget);
+  const word = WORD.exec(code.slice(i, i + 12))?.[0];
+  if (word !== undefined) return tail(code, i + word.length) < to ? null : wordValue(word);
   if ((code[i] !== '[' && code[i] !== '{') || tail(code, (pair.get(i) ?? bare.length) + 1) < to) return null;
   if (code[i] === '[') return { items: parts(bare, pair, i, budget).map((p) => valueAt(code, bare, pair, p, budget)) };
   const keys = new Map<string, Val>();
@@ -270,7 +276,7 @@ function taggedRows(text: string, budget: Budget): Rows {
       const s = m[1]!.trim();
       const string = literal(s, 0);
       if (string !== null) return string.end === s.length ? textValue(string.value, false, budget) : null;
-      if (s === 'false') return { text: s, num: false };
+      if (WORD.exec(s)?.[0] === s) return wordValue(s);
       return /^-?\d[\d_]*(?:\.\d+)?$/.test(s) ? textValue(s.replace(/_/g, ''), true, budget) : null;
     });
     const keys = new Map(header.map((h, n) => [h, items[n] ?? null]));
@@ -351,6 +357,8 @@ const NAMED_CUT = 40;
 
 function printed(v: Val, kind: Kind): (string | null)[] {
   if (v === null || !('text' in v) || (kind === 'number' && !v.num)) return [];
+  // %j prints these bare; `undefined` is no JSON.
+  if (kind === 'quoted' && v.word) return v.text === 'undefined' ? [] : [v.text];
   if (kind === 'quoted' && !v.num) return [`'${v.text}'`, `"${v.text}"`];
   return kind === 'named' && !v.num && v.text.length > NAMED_CUT ? [v.text, `${sliceSafe(v.text, NAMED_CUT - 1)}…`] : [v.text];
 }
