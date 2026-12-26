@@ -273,12 +273,44 @@ describe('zforge review record', () => {
     expect(r.green).toBe(false);
   });
 
-  it('a carried finding on a file the change no longer touches is fixed, and the round can be green', async () => {
-    expect(await record([finding()])).toBe(0);
+  it('a carried low finding on a file the change no longer touches is fixed, and the round can be green', async () => {
+    expect(await record([finding({ severity: 'low' })])).toBe(0);
     expect(await record([], SIG2, undefined, { diff: '', changed: 'src/b.ts\n' })).toBe(0);
     const r = rec();
     expect([...r.findings, ...r.bodyOnly].map((x) => [x.id, x.status])).toEqual([['h1', 'fixed']]);
     expect(r.green).toBe(true);
+  });
+
+  // A file the change added and then renamed drops out of the list of changed files with nothing to show for it.
+  it('a high or medium left out on a file that left the list stays open, on the PR description, and names the path', async () => {
+    for (const severity of ['high', 'medium']) {
+      rmSync(join(ev, ID, 'ai-review.json'), { force: true });
+      expect(await record([finding({ severity })])).toBe(0);
+      expect(await record([], SIG2, undefined, { diff: '', changed: 'src/b.ts\n' })).toBe(0);
+      let r = rec();
+      expect([...r.findings, ...r.bodyOnly].map((x) => [x.id, x.status])).toEqual([['h1', 'open']]);
+      expect(r.bodyOnly[0]).toMatchObject({ file: 'PR description', outside: true });
+      expect('line' in r.bodyOnly[0]!).toBe(false);
+      expect(r.bodyOnly[0]!.body).toMatch(/^On src\/a\.ts \(/);
+      expect(r.green).toBe(false);
+      // Carried again without growing; the reviewer can still say it is fixed once the code changed.
+      const body = r.bodyOnly[0]!.body;
+      expect(await record([], SIG2, undefined, { diff: '', changed: 'src/b.ts\n' })).toBe(0);
+      expect(rec().bodyOnly[0]!.body).toBe(body);
+      expect(await record([finding({ severity, status: 'fixed' })], SIG2, undefined, { diff: '', changed: 'src/b.ts\n' })).toBe(0);
+      expect(rec().bodyOnly[0]!.status).toBe('open');
+      expect(await record([finding({ severity, status: 'fixed' })], SIG3, undefined, { diff: '', changed: 'src/b.ts\n' })).toBe(0);
+      r = rec();
+      expect(r.bodyOnly[0]!.status).toBe('fixed');
+      expect(r.green).toBe(true);
+    }
+  });
+
+  it('a closed high on a file that left the list is left as it was', async () => {
+    expect(await record([finding()])).toBe(0);
+    expect(await record([finding({ status: 'fixed' })], SIG2)).toBe(0);
+    expect(await record([], SIG3, undefined, { diff: '', changed: 'src/b.ts\n' })).toBe(0);
+    expect([...rec().findings, ...rec().bodyOnly][0]).toMatchObject({ file: 'src/a.ts', status: 'fixed', body: finding().body });
   });
 
   it('a corrupt replies or decisions record is refused, not read as empty', async () => {
@@ -460,7 +492,7 @@ describe('nextRecord outcome fields (M1)', () => {
     expect('closedRound' in h || 'closedBy' in h).toBe(false);
   });
   it('closedBy is left-change when the file left the change, and trusted for a zforge-computed id', () => {
-    const r1 = nextRecord(null, { ...opts(SIG1), validated: validateFindings([finding()], ctx) });
+    const r1 = nextRecord(null, { ...opts(SIG1), validated: validateFindings([finding({ severity: 'low' })], ctx) });
     const r2 = nextRecord(r1, { ...opts(SIG2), current: { changedFiles: ['src/b.ts'], hunks: {} }, validated: empty });
     expect(byId(r2, 'h1')).toMatchObject({ status: 'fixed', raisedRound: 1, closedRound: 2, closedBy: 'left-change' });
     const t: Finding = { id: 'findings-dropped', severity: 'high', file: 'PR description', title: 'Findings from the reviewer could not be read', body: 'b', status: 'open' };

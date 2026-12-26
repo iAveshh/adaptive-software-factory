@@ -41,6 +41,8 @@ process.stderr.write('unexpected: ' + k + '\\n'); process.exit(9);
   return `${d}:${process.env['PATH']}`;
 }
 
+const files = (pr: number): string => `api repos/o/r/pulls/${pr}/files?per_page=100 --paginate --jq .[] | [.filename, .previous_filename] | @json`;
+
 describe('A1 evidence raise-tier', () => {
   it('raises the tier and rewrites gates from the config; refuses lowering or equal', () => {
     expect(run(['evidence', 'init', '--change', 'r1', '--tier', 'low']).code).toBe(0);
@@ -72,7 +74,7 @@ describe('A1 classify from trusted sources', () => {
     const events = [[{ id: 1, event: 'labeled', label: { name: 'risk:high' }, actor: { login: 'alice' }, created_at: '2026-01-01T00:00:00Z' },
       { id: 2, event: 'unlabeled', label: { name: 'risk:high' }, actor: { login: 'github-actions[bot]' }, created_at: '2026-01-02T00:00:00Z' }]];
     const PATH = stubGh({
-      'pr diff 7 --repo o/r --name-only': 'README.md\n',
+      [files(7)]: '["README.md",null]\n',
       'pr view 7 --repo o/r --json labels': '{"labels":[]}',
       'api repos/o/r/issues/7/events --paginate --slurp': JSON.stringify(events),
       'issue view 4 --repo o/r --json labels': '{"labels":[]}',
@@ -80,9 +82,29 @@ describe('A1 classify from trusted sources', () => {
     expect(run(['classify', '--pr', '7', '--repo', 'o/r'], { env: { PATH } }).out).toBe('high\n');
     expect(run(['classify', '--pr', '7', '--issue', '4', '--repo', 'o/r', '--floor', 'low'], { env: { PATH } }).out).toBe('high\n');
   });
+  const withFiles = (out: string, more: Record<string, string> = {}): string => stubGh({
+    ...more,
+    [files(8)]: out,
+    'pr view 8 --repo o/r --json labels': '{"labels":[]}',
+    'api repos/o/r/issues/8/events --paginate --slurp': '[[]]',
+  });
+  it('a file renamed out of a high-risk folder keeps the high tier', () => {
+    const PATH = withFiles('["src/util/pay.ts","src/payments/pay.ts"]\n', { 'pr diff 8 --repo o/r --name-only': 'src/util/pay.ts\n' });
+    expect(run(['classify', '--pr', '8', '--repo', 'o/r', '--floor', 'low'], { env: { PATH } }).out).toBe('high\n');
+  });
+  it('a change of more than 300 files is classified (gh pr diff fails with 406 there)', () => {
+    const PATH = withFiles(Array.from({ length: 301 }, (_, i) => `["docs/f${i}.md",null]`).join('\n') + '\n');
+    const r = run(['classify', '--pr', '8', '--repo', 'o/r'], { env: { PATH } });
+    expect(r.out, r.err).toBe('medium\n');
+  });
+  it('a change at the 3000 files limit of the API is high: the rest is unknown', () => {
+    const PATH = withFiles(Array.from({ length: 3000 }, (_, i) => `["docs/f${i}.md",null]`).join('\n') + '\n');
+    const r = run(['classify', '--pr', '8', '--repo', 'o/r'], { env: { PATH } });
+    expect(r.out, r.err).toBe('high\n');
+  });
   it('a path rule applies once the PR exists; --floor never lowers', () => {
     const PATH = stubGh({
-      'pr diff 8 --repo o/r --name-only': 'src/payments/pay.ts\n',
+      [files(8)]: '["src/payments/pay.ts",null]\n',
       'pr view 8 --repo o/r --json labels': '{"labels":[]}',
       'api repos/o/r/issues/8/events --paginate --slurp': '[[]]',
     });
