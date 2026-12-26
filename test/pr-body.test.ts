@@ -711,6 +711,10 @@ describe('the pull request description, layout A', () => {
     expect(build().body).not.toContain('[!');
   });
 
+  it('says when the test record is not zforge\'s own', () => {
+    expect(build({ 'test-result.json': '{"untrusted":true}' }).body).toContain('| **Tests and build** | Not known: the test record was not written by zforge |');
+  });
+
   it('a test result counts for the newest code only when its record names it', () => {
     const row = (result: Record<string, unknown>, over: Partial<Parameters<typeof buildPrText>[0]> = {}): string =>
       /\| \*\*Tests and build\*\* \| (.*) \|/.exec(build({ 'test-result.json': JSON.stringify({ command: 'npm test', ...result }) }, over).body)![1]!;

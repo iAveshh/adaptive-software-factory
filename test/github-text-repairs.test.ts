@@ -41,6 +41,14 @@ describe('the ready comments', () => {
     }
     expect(await ready({ doc })).toContain('Planning starts by itself.');
   });
+  it('do not promise planning to a local change whose plan exists', async () => {
+    const text = await ready({ local: true, planned: true, id: 'issue-3' });
+    expect(text).toContain('The next step starts when the person who runs this change runs `node .zforge/zforge.mjs run issue-3`.');
+    expect(text).not.toContain('Planning starts');
+  });
+  it('leave room for a later comment that asks to comment again, during a merge turn', async () => {
+    expect(await ready({ kind: 'review-ready', stage: 'done', mergeLine: true, inTurn: true })).toContain('You need not comment again, unless a newer zforge comment asks for it.');
+  });
 });
 
 describe('the zforge line and marker lines', () => {

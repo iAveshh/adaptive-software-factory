@@ -259,7 +259,8 @@ export function buildPrText(o: {
   const stale = o.code !== undefined && ranOn !== null && ranOn !== o.code;
   const current = o.code === undefined || ranOn === o.code;
   const passedText = tr?.['flaky'] === true && codes !== null ? `Passed on the second try (flaky: the first run ended with exit code ${codes[0]})` : 'Passed';
-  const tests = exit === null ? 'Not run yet'
+  const tests = tr?.['untrusted'] === true ? 'Not known: the test record was not written by zforge'
+    : exit === null ? 'Not run yet'
     : stale ? `${exit !== 0 ? '⚠️ Failed' : 'Passed'} for an earlier version of the code. Not tested yet for the newest.`
       // A record of an earlier release names no code.
       : `${exit !== 0 ? `⚠️ Failed (exit code ${exit})` : passedText}${current ? '' : ' in the last test run'}`;

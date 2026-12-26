@@ -118,17 +118,31 @@ const POINTS_MAX = 8;
 
 /**
  * A point draws only inline code and bold: outside code spans `[` is escaped (no link, picture or reference), a bare
- * address is broken, and a leading `#` cannot start a heading.
+ * address is broken, and a `#` cannot start a heading, also behind quote or list markers. The tokens are GitHub's: an
+ * escaped character, a code span, or a run of backticks nothing closes (so an escaped backtick opens no span).
  */
-const plainPoint = (p: string): string =>
-  p
-    .split(/((?<!`)(`+)(?!`)[\s\S]*?(?<!`)\2(?!`))/)
-    // The split gives text, span, its backticks, text, ...
-    .map((part, i) => (i % 3 === 2 ? '' : i % 3 === 1 ? part : part
+export const plainPoint = (p: string): string => {
+  // The split gives text, token, the span's backticks, text, ...
+  const parts = p.split(/(\\[\s\S]|(`+)(?!`)[\s\S]*?(?<!`)\2(?!`)|`+)/);
+  let out = '';
+  let text = '';
+  const flush = (): void => {
+    out += text
       .replace(/(\\*)\[/g, (_, s: string) => `${s}${s.length % 2 === 1 ? '' : '\\'}[`)
-      .replace(/:(?=\/\/)|\bwww(?=\.)/gi, '$&\u200b')))
-    .join('')
-    .replace(/^#/, '\\#');
+      .replace(/:(?=\/\/)|\bwww(?=\.)/gi, '$&\u200b');
+    text = '';
+  };
+  for (let i = 0; i < parts.length; i += 3) {
+    text += parts[i]!;
+    if (parts[i + 2] === undefined) text += parts[i + 1] ?? '';
+    else {
+      flush();
+      out += parts[i + 1]!;
+    }
+  }
+  flush();
+  return out.replace(/^((?:(?:[>*+-]|\d{1,9}[.)])[ \t]*)*)#/, '$1\\#');
+};
 
 /**
  * What the approver says yes to, in the document's own words: the spec's goals, the plan's task titles. One line each,
@@ -171,7 +185,7 @@ function readyText(g: GateInput, doc: 'spec' | 'plan'): string {
   // A plan under this spec, or code for this plan, exists already: it is kept, and `/zforge revise` is refused.
   const kept = doc === 'spec' ? g.planned === true : g.built === true;
   const starts = g.local === true
-    ? `${after} starts when the person who runs this change runs \`node .zforge/zforge.mjs run ${id ?? '<id>'}\`.`
+    ? `${kept ? 'The next step' : after} starts when the person who runs this change runs \`node .zforge/zforge.mjs run ${id ?? '<id>'}\`.`
     : kept ? 'zforge goes on by itself.' : `${after} starts by itself.`;
   const tier = `risk level ${g.tier ?? 'unknown'}`;
   const where = g.docUrl !== undefined ? `([read the full ${doc}](${g.docUrl}), ${tier})` : `(${tier}${id === undefined ? '' : `; the full ${doc} is \`zforge-evidence/${id}/${doc}.md\` on the branch`})`;
@@ -328,7 +342,7 @@ export async function postGate(gh: GateClient, g: GateInput, warn: (m: string) =
       const deployedOlder = g.deployed === undefined ? '' : `**The deployed code is older.** Commit ${g.deployed.slice(0, 12)} was deployed, and the code changed after that (a fix, or a merge of the main branch). A change deploys once, so the code checked here is not deployed. If a fix made after the deploy must be deployed, open a follow-up ticket.`;
       const merge = g.stage === 'done' && !(g.mergeLine === true && g.inTurn === true);
       const head = g.stage === 'done' && g.mergeLine === true && g.inTurn === true
-        ? '**The change is built and its checks passed.** It is in the merge line, and zforge goes on with its turn. You need not comment again.'
+        ? '**The change is built and its checks passed.** It is in the merge line, and zforge goes on with its turn. You need not comment again, unless a newer zforge comment asks for it.'
         : g.stage === 'deploy' ? '**The change is built and its checks passed.** It is ready for review. zforge deploys it next.'
           : g.stage === 'await-deploy-approval' ? '**The change is built and its checks passed.** It is ready for review. The deploy waits for its approval: see the comment that follows.'
             : '**The change is built and its checks passed.**';

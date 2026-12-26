@@ -2315,7 +2315,7 @@ trusted_tests() {
   rm -f -- "\${outs[@]/#/$EV/}"
   # The code the tests run on, for the description: only when the work tree holds the code of the branch's tip.
   local code=() sig
-  if [ "$phase" = tests ]; then
+  if [ "$phase" = tests ] && [ -z "\${SYNC_FAILED:-}" ]; then
     sig="$(FR=""; trap - EXIT; { fetch_tip && worktree_code_is "$RTIP" && code_sig "$RTIP"; } 2> /dev/null || true; rm -rf -- "\${FR:-/nonexistent}")"
     [[ ! "$sig" =~ ^[0-9a-f]{64}$ ]] || code=(--code "$sig")
   fi
@@ -3601,18 +3601,22 @@ stamp_backed() {
   return 1
 }
 # The record of the ids just stamped, saying what changed ($1: the file names; $2: the spec, plan and ticket ids now; $3:
-# the spec and plan ids stamped before). Nothing stamped before: nothing is known to have changed, and nothing is asked.
+# the spec and plan ids stamped before), decided per document: one not stamped before is not called changed. A changed
+# ticket voids the approvals of the spec.
 stamped_comment() {
-  local what="" again="" text of=it
-  [[ "$1" != *spec.md* ]] || what="the spec"
-  [[ "$1" != *plan.md* ]] || what="\${what:+$what and }the plan"
-  [[ "$1" != *ticket.md* ]] || what="\${what:+$what and }the ticket"
-  [[ "$1" != *spec.md* && "$1" != *ticket.md* ]] || again="the spec"
-  [[ "$1" != *plan.md* ]] || again="\${again:+$again and }the plan"
-  [[ "$what" != *" and "* ]] || of=them
-  if [ "$3" = "none none" ]; then text="**zforge recorded $what. An approval given before this comment does not count.**"
-  else text="**\${what^} changed. Earlier approvals of $of no longer count.**"$'\\n\\n''> [!IMPORTANT]'$'\\n'"> **Your turn: approve $again again.**"; fi
-  local -a r=($2)
+  local changed="" of="" fresh="" text it=it
+  local -a r=($2) was=($3)
+  if [[ "$1" == *spec.md* ]]; then if [ "\${was[0]}" = none ]; then fresh="the spec"; else changed="the spec" of="the spec"; fi; fi
+  if [[ "$1" == *plan.md* ]]; then if [ "\${was[1]}" = none ]; then fresh="\${fresh:+$fresh and }the plan"; else changed="\${changed:+$changed and }the plan" of="\${of:+$of and }the plan"; fi; fi
+  if [[ "$1" == *ticket.md* ]]; then
+    if [ "\${was[0]}" = none ]; then fresh="\${fresh:+$fresh and }the ticket"; else changed="\${changed:+$changed and }the ticket"; [[ "$of" == *"the spec"* ]] || of="the spec\${of:+ and $of}"; fi
+  fi
+  if [ -z "$changed" ]; then text="**zforge recorded $fresh. An approval given before this comment does not count.**"
+  else
+    if [ "$of" = "$changed" ]; then if [[ "$of" == *" and "* ]]; then it=them; fi; else it="$of"; fi
+    text="**\${changed^} changed. Earlier approvals of $it no longer count.**"$'\\n\\n''> [!IMPORTANT]'$'\\n'"> **Your turn: approve $of again.**"
+    [ -z "$fresh" ] || text+=$'\\n\\n'"zforge also recorded $fresh. An approval given before this comment does not count."
+  fi
   comment "<!-- zforge:stamped spec=\${r[0]} plan=\${r[1]} ticket=\${r[2]} -->
 $text"
 }
@@ -3886,6 +3890,8 @@ pr_text() {
   [ -z "$code" ] || a+=(--code "$code")
   PRT="$(mktemp -d "$RUNNER_TEMP/prt.XXXXXX")" && mkdir "$PRT/$ID" || return 1
   for n in ${PR_SOURCES.join(' ')}${net ? ' network.json' : ''}; do fgit cat-file blob "refs/remotes/tip:$EV/$n" > "$PRT/$ID/$n" 2> /dev/null || rm -f "$PRT/$ID/$n"; done
+  # Only a test record that zforge's own commit put there is read as a result.
+  [ ! -f "$PRT/$ID/test-result.json" ] || [ "$(fgit log -1 --format='%cn %ce' refs/remotes/tip -- "$EV/test-result.json")" = "${BOT_NAME} ${BOT_EMAIL}" ] || echo '{"untrusted":true}' > "$PRT/$ID/test-result.json"
   fgit fetch -q --no-tags "$ORIGIN_URL" "$BASE_SHA" && fgit diff --numstat "$BASE_SHA...$RTIP" -- . ':(exclude)zforge-evidence' > "$PRT/n" 2> /dev/null || rm -f "$PRT/n"
   # The patch for the test-integrity line, in its own statement: a failure removes only "$PRT/p" (the line says unknown).
   # --text: a file with a NUL byte or a -diff attribute shows its lines, so a skip marker in it cannot hide.
@@ -5116,7 +5122,7 @@ if ! trusted_tests; then
   exit 1
 fi
 # A new copy: the tests could have rewritten it.
-extract_trusted || { ${stopCall("after the tests, zforge's own checked copy of its tool could not be made again", TRY, 'Nothing was deployed.')}; exit 1; }
+extract_trusted || { ${stopCall("it could not prepare its own tool after the tests", TRY, 'Nothing was deployed.')}; exit 1; }
 # The CLI's own deploy checks (evidence, checkpoints, no prior success) against the real evidence folder FIRST; then
 # the evidence folder is hidden and the deploy command runs (I-1), writing deploy.json into OUT_DIR.
 ZFORGE_DEPLOY_ALLOWED=1 tcli deploy --change "$ID" --check-only --config "$ZFORGE_CONFIG"
