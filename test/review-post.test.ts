@@ -845,7 +845,7 @@ describe('only zforge\'s own posts count (recorded ids, unedited bodies)', () =>
     expect(await paused(gh, 7, again, {}, code)).toBe(true);
     expect(await paused(gh, 7, again, {}, code)).toBe(false);
     const body = gh.issue[gh.issue.length - 1]!.body;
-    expect(body).toContain('AI review paused again after round 1 on the same code. The ways on are in the comment above.');
+    expect(body).toContain('**zforge stopped: the AI review paused again after round 1, on the same code.**\n\n> [!WARNING]\n> **What to do:** choose one of the ways in the comment above.');
     expect(body).not.toContain('Open findings:');
     expect(gh.issue).toHaveLength(2);
   });

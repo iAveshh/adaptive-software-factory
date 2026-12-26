@@ -974,7 +974,7 @@ describe('lineStep', () => {
     expect(hub.merges).toEqual([]);
     expect(dispatched).toEqual([]);
     expect(store.state.entries['issue-1']).toEqual({ request: id, state: 'queued' });
-    expect(hub.told(1)).toEqual([expect.stringContaining('did not show who pushed and when')]);
+    expect(hub.told(1)).toEqual([expect.stringContaining('did not show what is needed (who pushed, and when)')]);
   });
 
   it('a lost lease redoes the step, at most 3 times, and merges nothing before the state is saved', async () => {
