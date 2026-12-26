@@ -993,6 +993,34 @@ else touch "$DIR/tried"; printf %s '{"h1":{"result":"not-fixed","text":"no a"}}'
     expect(all).toContain('no b');
   }, 120_000);
 
+  it.each([
+    ['an earlier try changed code', 'echo fixed >> app.txt && git add app.txt && git commit -qm fix', '', true],
+    ['no try changed code', 'true', '', false],
+    ['only a person changed code between the tries', 'true', 'echo person >> app.txt', false],
+    ['the earlier change was taken back', 'echo fixed >> app.txt && git add app.txt && git commit -qm fix', 'echo code > app.txt', false],
+  ])('a retried /zforge fix in a local run that says fixed and changes nothing, when %s', async (name, change, between, ok) => {
+    const answer = `if [ -f "$DIR/tried" ]; then printf %s '{"h2":{"result":"fixed","text":"b"}}' > zforge-work/review/answers.json
+else touch "$DIR/tried"; ${change}; printf %s '{"h1":{"result":"not-fixed","text":"no a"}}' > zforge-work/review/answers.json; fi`;
+    const s = scenario(`fix-earlier-${name.length}`, answer);
+    sh(s.work, `git switch -q -c ${BR} && echo code > app.txt && git add app.txt && git commit -qm code && mkdir -p zforge-evidence/${ID} && echo '{"zforgeVersion":"0","harness":null,"auth":null,"tier":"medium","gates":["spec","plan","deploy"]}' > zforge-evidence/${ID}/meta.json && echo '# Spec' > zforge-evidence/${ID}/spec.md && echo '# Plan' > zforge-evidence/${ID}/plan.md && echo ok > zforge-evidence/${ID}/test-output.txt && git add -A && git commit -qm 'zforge: evidence for issue-1 (verify)' -m 'Zforge-Verified-Code: ${'a'.repeat(64)}' && git push -q origin ${BR} && git switch -q main && git branch -q -D ${BR}`);
+    const gh = fakeGh({ pr: 7, events: approved, prComments: [{ id: 601, login: 'alice', at: '2099-01-02T00:00:00Z', updatedAt: '2099-01-02T00:00:00Z', body: '/zforge fix\n- a\n- b' }] });
+    await run(s, {}, gh);
+    const pushed = sh(s.dir, `git --git-dir="${s.origin}" log -1 --format=%H "refs/heads/${BR}" -- app.txt`);
+    if (between !== '') {
+      sh(s.dir, `git clone -q -b ${BR} "${s.origin}" person && cd person && ${between} && git -c user.name=h -c user.email=h@h commit -qam person && git push -q origin HEAD`);
+      sh(s.work, `git branch -q -D ${BR} || true`);
+    }
+    const again = await run(s, {}, gh);
+    const all = gh.bodies.find((b) => b.startsWith('<!-- zforge:fix-answers 601 -->'));
+    if (ok) {
+      expect(again.code, again.out + '|' + again.err).toBe(0);
+      expect(all, gh.bodies.join('\n')).toContain(`an earlier try of this command did (commit ${pushed})`);
+    } else {
+      expect(again.err).toContain('points without an answer (h2)');
+      expect(all).toBeUndefined();
+    }
+  }, 120_000);
+
   it('an agent commit with a Zforge-Fix-Answer line is refused', async () => {
     const s = scenario('u-answer-forged', `${DRAFT_SPEC}
 git commit -q --allow-empty -m 'note' -m 'Zforge-Fix-Answer: 5 0123456789abcdef0123456789abcdef e30='`);

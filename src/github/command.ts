@@ -626,7 +626,8 @@ export interface FixJudged {
 
 /**
  * The agent's answers (`answers`: the text of answers.json, null when there is no file that may be read) against the
- * findings the run was given. Every id needs a result and a text; "fixed" counts only when the run changed code.
+ * findings the run was given. Every id needs a result and a text; "fixed" counts only when `changed`: this try, or an
+ * earlier one of the same command, changed code.
  * Unknown ids are ignored. The answers of earlier tries come with the findings (`answeredEarlier`, from zforge's own
  * record, read before the agent ran), never from the agent's file. Throws when the findings cannot be read (nothing is counted as answered then).
  */
@@ -690,6 +691,8 @@ export async function commandDone(gh: Pick<CommandClient, 'issueComments' | 'com
   pr: number; kind: 'revise-spec' | 'revise-plan' | 'fix'; id: number; commit: string; changed: boolean; threads: { finding: string; comment: number }[];
   /** The run's commits never reached the branch (its push was refused). */
   lost?: boolean;
+  /** This try changed no code; an earlier try of the command did (`commit` is that try's). */
+  earlier?: boolean;
   /** B1: the run of a claimed command failed; a claimed command never runs again by itself. */
   failed?: boolean;
   /** A fix run's answers (judgeFix): the comment that lists them, and what the thread replies say. */
@@ -715,9 +718,10 @@ export async function commandDone(gh: Pick<CommandClient, 'issueComments' | 'com
   const replied = new Set((await gh.listReviewComments(o.pr)).filter((c) => c.body.includes(marker) && c.inReplyTo !== undefined).map((c) => c.inReplyTo!));
   let n = 0;
   const what = o.lost === true ? `its commits did not reach the branch (commit ${o.commit} records the run)`
+    : o.earlier === true ? `it changed no code itself; an earlier try of this command did (commit ${o.commit})`
     : o.changed ? `the commit that followed it is ${o.commit}` : `it changed no code (commit ${o.commit} records the run)`;
   if (o.judged !== undefined) {
-    const summary = fixSummary(o.id, o.judged, what, o.changed);
+    const summary = fixSummary(o.id, o.judged, what, o.changed && o.earlier !== true);
     if (!(await gh.issueComments(o.pr)).some((c) => c.body.startsWith(summary.split('\n')[0]!))) {
       await gh.comment(o.pr, summary);
       n++;

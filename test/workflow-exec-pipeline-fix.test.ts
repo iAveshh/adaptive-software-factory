@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { command, finish, git, onMain, prOf, read, say, write } from './helpers/merge-line.js';
-import { pipeline, usePipelineBundle, type Pipe } from './helpers/workflow-exec-pipeline.js';
+import { pipeline, sh, usePipelineBundle, type Pipe } from './helpers/workflow-exec-pipeline.js';
 usePipelineBundle();
 
 const BR = 'refs/heads/zforge/issue-1';
@@ -179,6 +179,44 @@ describe('a person\'s /zforge fix', { timeout: 900_000 }, () => {
     const said = stops(comments(p).slice(n));
     expect(said).toHaveLength(1);
     expect(said[0]).toContain('This was the third try, so the `/zforge fix` is used up and its points can still be open.');
+  });
+
+  // A retry is compared with the code from before the first try, not only with the code at its own start.
+  const BOTH = answers({ h1: ['fixed', 'a'], h2: ['fixed', 'b'] });
+
+  it('stopped with saved work that covers everything: a retry that changes nothing and says fixed is answered and verified', () => {
+    const p = ready('fix-earlier');
+    run(p, '/zforge fix do not deadlock', STOPPED(HALF));
+    const saved = git(p, `log -1 --format=%H ${BR} -- src`);
+    const again = run(p, '/zforge', { AGENT_ANSWERS: BOTH });
+    expect(again.rc, again.out).toBe(0);
+    expect(again.out).toContain('stage verify');
+    expect(marked(p, 'fix-unanswered')).toHaveLength(0);
+    expect(marked(p, 'fix-answers')[0]).toContain(`it changed no code itself; an earlier try of this command did (commit ${saved})`);
+  });
+
+  it.each([
+    ['only a person changed code between the tries', 'true', 'echo "// person" >> src/one.js'],
+    ['the saved work was taken back', HALF, 'git rm -q src/feature.js'],
+  ])('a retry that says fixed is not answered when %s', (name, first, person) => {
+    const p = ready(`fix-earlier-${name.split(' ')[0]}`);
+    run(p, '/zforge fix do not deadlock', first === 'true' ? {} : STOPPED(first));
+    expect(lines(p, GIVEN)).toBe(1);
+    const at = `${p.log}.person`;
+    sh(p.dir, `git clone -q -b zforge/issue-1 "${p.origin}" "${at}" && cd "${at}" && ${person} && git -c user.name=h -c user.email=h@h commit -qam person && PUSHER=alice git push -q origin HEAD`);
+    const again = run(p, '/zforge', { AGENT_ANSWERS: BOTH });
+    expect(again.rc, again.out).not.toBe(0);
+    expect(marked(p, 'fix-answers')).toHaveLength(0);
+    expect(marked(p, 'fix-unanswered').at(-1)).toContain('the agent said fixed, but the run changed no code');
+  });
+
+  it('a retry after a pushed fix that left a point open: fixed counts, and the comment names the commit of that try', () => {
+    const p = ready('fix-earlier-pushed');
+    run(p, '/zforge fix do not deadlock', { AGENT_FIX_CODE: '1', AGENT_ANSWERS: answers({ h1: ['fixed', 'a'] }) });
+    const pushed = git(p, `log -1 --format=%H ${BR} -- src`);
+    const again = run(p, '/zforge', { AGENT_ANSWERS: answers({ h2: ['fixed', 'b'] }) });
+    expect(again.rc, again.out).toBe(0);
+    expect(marked(p, 'fix-answers')[0]).toContain(`an earlier try of this command did (commit ${pushed})`);
   });
 
   it.each([

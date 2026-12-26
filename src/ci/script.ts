@@ -3949,16 +3949,40 @@ fix_done() {
   esac
   return 1
 }
+# A person's /zforge fix that was given back is judged against the code from before its first try: the newest commit of an
+# earlier try of comment $1 (between its claim and the line that gave it back) that changed code, when the code of $2 is
+# not the code before the first claim. What changed between tries (main merged, a person's push) is no try. Nothing:
+# none, or it cannot be read.
+earlier_fix() {
+  local c b d from="" first="" hit="" was now
+  for c in $(fgit log --topo-order --reverse --format=%H -E --grep="^Zforge-(Command-Handled: fix|Usage-Limit: command|Fix-Unanswered: command) $1\$" "$2" --not "$BASE_SHA"); do
+    b="$(fgit log -1 --format=%B "$c")" || return 0
+    if grep -qxF "Zforge-Command-Handled: fix $1" <<< "$b"; then
+      from="$c"
+      first="\${first:-$c}"
+    elif [ -n "$from" ]; then
+      d="$(fgit log -1 --format=%H "$from..$c" --not "$BASE_SHA" -- . ':(exclude)zforge-evidence')" || return 0
+      hit="\${d:-$hit}"
+      from=""
+    fi
+  done
+  [ -n "$hit" ] || return 0
+  was="$(code_sig "$first^")" && now="$(code_sig "$2")" || return 0
+  [ "$was" = "$now" ] || printf '%s' "$hit"
+}
 cmd_done() {
   local changed=yes at="$PERSISTED" c ok=0
   if [ "$HUMAN_FIX" = 1 ]; then
     [ "\${PERSIST_CODE:-}" != "$TIP_CODE" ] || changed=no
     [ -z "\${FIX_LOST:-}" ] || changed=lost
     # The replies name the commit that changed the code, not the evidence commit on top of it.
-    if [ "$changed" = yes ]; then
+    if [ "$changed" != lost ]; then
       # With the history (the persist's repository may be shallow, where its oldest commit seems to change every file).
-      c="$(FR=""; trap - EXIT; { fresh_repo && fgit fetch -q --no-tags "$ORIGIN_URL" "$PERSISTED" && base_full; } > /dev/null 2>&1 && fgit log -1 --format=%H "$PERSISTED" --not "$BASE_SHA" -- . ':(exclude)zforge-evidence' 2> /dev/null || true; rm -rf -- "\${FR:-/nonexistent}")"
-      if [[ "$c" =~ ^[0-9a-f]{40}$ ]]; then at="$c"; fi
+      c="$(FR=""; trap - EXIT; { fresh_repo && fgit fetch -q --no-tags "$ORIGIN_URL" "$PERSISTED" && base_full; } > /dev/null 2>&1 && { if [ "$changed" = yes ]; then fgit log -1 --format=%H "$PERSISTED" --not "$BASE_SHA" -- . ':(exclude)zforge-evidence'; else earlier_fix "\${CMD#* }" "$PERSISTED"; fi; } 2> /dev/null || true; rm -rf -- "\${FR:-/nonexistent}")"
+      if [[ "$c" =~ ^[0-9a-f]{40}$ ]]; then
+        at="$c"
+        [ "$changed" = yes ] || changed=earlier
+      fi
     fi
   elif [ "$(sha256sum < "$EV/\${STAGE#draft-}.md" 2> /dev/null || true)" = "$CMD_SUM" ]; then changed=no; fi
   # m1: a person's fix that changed nothing is not a repeat of the stage it replaced.
