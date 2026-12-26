@@ -1627,6 +1627,81 @@ review_replies() {
 `;
 }
 
+/** The pull request's title and body, for the run job's loop and the deploy job. In the prelude: both steps use it. */
+const PR_TEXT = `# The pull request title and body (PRT/t, PRT/b), built by the trusted CLI from pr.md, spec.md, meta.json,
+# test-result.json and baseline.json on the authenticated remote tip, the measured size (no size when it cannot be
+# measured), the test-integrity facts of the diff, the ticket's relations (item 5, read from the API) and the base
+# (item 8, measured in the fresh repository). $1: the stage the run stands at ('' none); the rest goes to pr-body.
+pr_text() {
+  local n code st="\${1:-}" a=()
+  shift || true
+  fetch_tip || return 1
+  code="$(code_sig "$RTIP" || true)"
+  [[ "$code" =~ ^[0-9a-f]{64}$ ]] || code=""
+  a=("$@")
+  # The stage speaks of the code its facts were read from, never of a push that came after.
+  [ -z "$st" ] || { [ -n "\${TIP_CODE:-}" ] && [ "$TIP_CODE" != "$code" ]; } || a+=(--stage "$st")
+  [ -z "$code" ] || a+=(--code "$code")
+  PRT="$(mktemp -d "$RUNNER_TEMP/prt.XXXXXX")" && mkdir "$PRT/$ID" || return 1
+  for n in ${PR_SOURCES.join(' ')}\${FX_NET:+ network.json}; do fgit cat-file blob "refs/remotes/tip:$EV/$n" > "$PRT/$ID/$n" 2> /dev/null || rm -f "$PRT/$ID/$n"; done
+  # Only a test record that zforge's own commit put there is read as a result.
+  [ ! -f "$PRT/$ID/test-result.json" ] || [ "$(fgit log -1 --format='%cn %ce' refs/remotes/tip -- "$EV/test-result.json")" = "${BOT_NAME} ${BOT_EMAIL}" ] || echo '{"untrusted":true}' > "$PRT/$ID/test-result.json"
+  fgit fetch -q --no-tags "$ORIGIN_URL" "$BASE_SHA" && fgit diff --numstat "$BASE_SHA...$RTIP" -- . ':(exclude)zforge-evidence' > "$PRT/n" 2> /dev/null || rm -f "$PRT/n"
+  # The patch for the test-integrity line, in its own statement: a failure removes only "$PRT/p" (the line says unknown).
+  # --text: a file with a NUL byte or a -diff attribute shows its lines, so a skip marker in it cannot hide.
+  fgit diff -M -U0 --text --no-color --no-ext-diff --no-textconv "$BASE_SHA...$RTIP" -- . ':(exclude)zforge-evidence' > "$PRT/p" 2> /dev/null || rm -f "$PRT/p"
+  tcli pr-body --change "$ID" --evidence-dir "$PRT" --numstat-file "$PRT/n" --patch-file "$PRT/p" --title-out "$PRT/t" --body-out "$PRT/b" --config "$ZFORGE_CONFIG" \\
+    --repo "$GITHUB_REPOSITORY" --git-dir "$FR" --tip "$RTIP" --base "$BASE_SHA" \${FX_NET:+--network-file "$PRT/$ID/network.json"} "\${a[@]}"
+}
+# The description follows the run. A failure is only a warning: in a subshell, so nothing of it reaches the run.
+pr_edit() {
+  ( pr_text "$@" && gh pr edit "$PR" --title "$(cat "$PRT/t")" --body-file "$PRT/b" > /dev/null ) || echo "::warning::could not update the pull request description"
+}
+`;
+
+/** What zforge stamped, and what it says of a new stamp (local_records). In the prelude: the workflow file has a size limit. */
+const STAMP_FUNCTIONS = `# The spec.md, plan.md and ticket.md blob ids CI last stamped: the newest record comment on the pull request whose author
+# is github-actions[bot] (no one else posts as it). Prints "<spec> <plan> <ticket>", none for each when there is no record
+# (a record written before ticket.md was stamped says unset: its ticket blob is not compared, b4).
+stamped_ids() {
+  local json
+  json="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate --slurp)" || return 1
+  printf '%s' "$json" | node -e 'let p;try{p=JSON.parse(require("fs").readFileSync(0,"utf8"))}catch{process.exit(1)}let s="none none none";for(const c of [p].flat(2)){const m=c&&c.user&&c.user.login==="github-actions[bot]"&&typeof c.body==="string"&&/<!-- zforge:stamped spec=([0-9a-f]{40}|none) plan=([0-9a-f]{40}|none)(?: ticket=([0-9a-f]{40}|none))? -->/.exec(c.body);if(m)s=m[1]+" "+m[2]+" "+(m[3]||"unset")}process.stdout.write(s)'
+}
+# A CI agent comments with the job token, as github-actions[bot] too, so a record counts only when a zforge commit on
+# the branch (committer zforge-bot, no Zforge-Local-Run) holds exactly its spec and plan blobs: the commit the stamp
+# pushed before posting it. A record the agent made up names blobs no such commit holds, and is ignored.
+stamp_backed() {
+  local c
+  for c in $(fgit log --format=%H --committer='^${BOT_NAME} <${BOT_EMAIL_PATTERN}>' --invert-grep --grep='^Zforge-Local-Run:' refs/remotes/tip 2> /dev/null); do
+    # Only the stamp and evidence commits (never a format commit, which holds whatever the tip had).
+    case "$(fgit log -1 --format=%s "$c" 2> /dev/null || true)" in "zforge: stamp for $ID" | "zforge: evidence for $ID ("*) ;; *) continue ;; esac
+    [ "$(fgit rev-parse -q --verify "$c:$EV/spec.md" 2> /dev/null || echo none) $(fgit rev-parse -q --verify "$c:$EV/plan.md" 2> /dev/null || echo none) $(if [ "$3" = unset ]; then echo unset; else fgit rev-parse -q --verify "$c:$EV/ticket.md" 2> /dev/null || echo none; fi)" != "$1 $2 $3" ] || return 0
+  done
+  return 1
+}
+# The record of the ids just stamped, saying what changed ($1: the file names; $2: the spec, plan and ticket ids now; $3:
+# the spec and plan ids stamped before), decided per document: one not stamped before is not called changed. A changed
+# ticket voids the approvals of the spec.
+stamped_comment() {
+  local changed="" of="" fresh="" text it=it
+  local -a r=($2) was=($3)
+  if [[ "$1" == *spec.md* ]]; then if [ "\${was[0]}" = none ]; then fresh="the spec"; else changed="the spec" of="the spec"; fi; fi
+  if [[ "$1" == *plan.md* ]]; then if [ "\${was[1]}" = none ]; then fresh="\${fresh:+$fresh and }the plan"; else changed="\${changed:+$changed and }the plan" of="\${of:+$of and }the plan"; fi; fi
+  if [[ "$1" == *ticket.md* ]]; then
+    if [ "\${was[0]}" = none ]; then fresh="\${fresh:+$fresh and }the ticket"; else changed="\${changed:+$changed and }the ticket"; [[ "$of" == *"the spec"* ]] || of="the spec\${of:+ and $of}"; fi
+  fi
+  if [ -z "$changed" ]; then text="**zforge recorded $fresh. An approval given before this comment does not count.**"
+  else
+    if [ "$of" = "$changed" ]; then if [[ "$of" == *" and "* ]]; then it=them; fi; else it="$of"; fi
+    text="**\${changed^} changed. Earlier approvals of $it no longer count.**"$'\\n\\n''> [!IMPORTANT]'$'\\n'"> **Your turn: approve $of again.**"
+    [ -z "$fresh" ] || text+=$'\\n\\n'"zforge also recorded $fresh. An approval given before this comment does not count."
+  fi
+  comment "<!-- zforge:stamped spec=\${r[0]} plan=\${r[1]} ticket=\${r[2]} -->
+$text"
+}
+`;
+
 /**
  * The part of every trusted step's prelude that is the same in all of them (no render parameter). The workflow does not
  * carry it in each step: the installer writes it to .zforge/prelude.sh, the config step copies it from the DEFAULT
@@ -1642,7 +1717,7 @@ export GH_REPO="$GITHUB_REPOSITORY"
 gh auth setup-git
 ID="$ZFORGE_CHANGE_ID"
 PR="\${ZFORGE_PR:-}"
-${TRAP}${RUNNER_FILES}${GIT_ROOTS}${PRELUDE_TGIT}${NET_TRY}${FGIT}${TCLI}${KEEP_UNFINISHED}${CKPT_FUNCTIONS}${AGENT_FILE_FUNCTIONS}EV="zforge-evidence/$ID"
+${TRAP}${RUNNER_FILES}${GIT_ROOTS}${PRELUDE_TGIT}${NET_TRY}${FGIT}${TCLI}${KEEP_UNFINISHED}${KEEP_UNPUSHED}${RECORD_FUNCTIONS}${PR_TEXT}${STAMP_FUNCTIONS}${CKPT_FUNCTIONS}${AGENT_FILE_FUNCTIONS}EV="zforge-evidence/$ID"
 RUNS="$RUNNER_TEMP/zforge-runs"
 mkdir -p "$RUNS"
 # The network limit: the accounts that run repository code must not list or read the run's files (row N21).
@@ -2995,7 +3070,7 @@ limit_free() {
   give_back "usage limit" "Zforge-Usage-Limit: $line" || return 1
   LIMIT_FREED=1
 }
-${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv, appNet, net)}${KEEP_UNPUSHED}run_harness() {
+${rv === null ? '' : reviewFunctions(rv, appNet, net)}run_harness() {
   local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid pok attempt why built raced tell again began ran
   FIX_LOST=""
   FIX_TOLD=""
@@ -3580,46 +3655,6 @@ ${line ? '  # This job ran the trusted tests of this code itself.\n  [ "$stage" 
     return 1
   fi
 }
-# The spec.md, plan.md and ticket.md blob ids CI last stamped: the newest record comment on the pull request whose author
-# is github-actions[bot] (no one else posts as it). Prints "<spec> <plan> <ticket>", none for each when there is no record
-# (a record written before ticket.md was stamped says unset: its ticket blob is not compared, b4).
-stamped_ids() {
-  local json
-  json="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate --slurp)" || return 1
-  printf '%s' "$json" | node -e 'let p;try{p=JSON.parse(require("fs").readFileSync(0,"utf8"))}catch{process.exit(1)}let s="none none none";for(const c of [p].flat(2)){const m=c&&c.user&&c.user.login==="github-actions[bot]"&&typeof c.body==="string"&&/<!-- zforge:stamped spec=([0-9a-f]{40}|none) plan=([0-9a-f]{40}|none)(?: ticket=([0-9a-f]{40}|none))? -->/.exec(c.body);if(m)s=m[1]+" "+m[2]+" "+(m[3]||"unset")}process.stdout.write(s)'
-}
-# A CI agent comments with the job token, as github-actions[bot] too, so a record counts only when a zforge commit on
-# the branch (committer zforge-bot, no Zforge-Local-Run) holds exactly its spec and plan blobs: the commit the stamp
-# pushed before posting it. A record the agent made up names blobs no such commit holds, and is ignored.
-stamp_backed() {
-  local c
-  for c in $(fgit log --format=%H --committer='^${BOT_NAME} <${BOT_EMAIL_PATTERN}>' --invert-grep --grep='^Zforge-Local-Run:' refs/remotes/tip 2> /dev/null); do
-    # Only the stamp and evidence commits (never a format commit, which holds whatever the tip had).
-    case "$(fgit log -1 --format=%s "$c" 2> /dev/null || true)" in "zforge: stamp for $ID" | "zforge: evidence for $ID ("*) ;; *) continue ;; esac
-    [ "$(fgit rev-parse -q --verify "$c:$EV/spec.md" 2> /dev/null || echo none) $(fgit rev-parse -q --verify "$c:$EV/plan.md" 2> /dev/null || echo none) $(if [ "$3" = unset ]; then echo unset; else fgit rev-parse -q --verify "$c:$EV/ticket.md" 2> /dev/null || echo none; fi)" != "$1 $2 $3" ] || return 0
-  done
-  return 1
-}
-# The record of the ids just stamped, saying what changed ($1: the file names; $2: the spec, plan and ticket ids now; $3:
-# the spec and plan ids stamped before), decided per document: one not stamped before is not called changed. A changed
-# ticket voids the approvals of the spec.
-stamped_comment() {
-  local changed="" of="" fresh="" text it=it
-  local -a r=($2) was=($3)
-  if [[ "$1" == *spec.md* ]]; then if [ "\${was[0]}" = none ]; then fresh="the spec"; else changed="the spec" of="the spec"; fi; fi
-  if [[ "$1" == *plan.md* ]]; then if [ "\${was[1]}" = none ]; then fresh="\${fresh:+$fresh and }the plan"; else changed="\${changed:+$changed and }the plan" of="\${of:+$of and }the plan"; fi; fi
-  if [[ "$1" == *ticket.md* ]]; then
-    if [ "\${was[0]}" = none ]; then fresh="\${fresh:+$fresh and }the ticket"; else changed="\${changed:+$changed and }the ticket"; [[ "$of" == *"the spec"* ]] || of="the spec\${of:+ and $of}"; fi
-  fi
-  if [ -z "$changed" ]; then text="**zforge recorded $fresh. An approval given before this comment does not count.**"
-  else
-    if [ "$of" = "$changed" ]; then if [[ "$of" == *" and "* ]]; then it=them; fi; else it="$of"; fi
-    text="**\${changed^} changed. Earlier approvals of $it no longer count.**"$'\\n\\n''> [!IMPORTANT]'$'\\n'"> **Your turn: approve $of again.**"
-    [ -z "$fresh" ] || text+=$'\\n\\n'"zforge also recorded $fresh. An approval given before this comment does not count."
-  fi
-  comment "<!-- zforge:stamped spec=\${r[0]} plan=\${r[1]} ticket=\${r[2]} -->
-$text"
-}
 # Before facts, one trusted empty commit when needed, made and pushed like persist_evidence's (zforge-bot, the real
 # date, a lease on the tip it read; the workspace is moved to it):
 # STAMP (by content, never by push range: GitHub cancels a pending run when a later push arrives): spec.md / plan.md / ticket.md
@@ -3873,37 +3908,6 @@ if [ "\${GITHUB_EVENT_NAME:-}" = workflow_dispatch ]${jiraStart ? ' && [ -z "${Z
 fi
 `;
 
-/** The pull request's title and body, for the run job's loop and the deploy job. */
-const prText = (net: boolean): string => `# The pull request title and body (PRT/t, PRT/b), built by the trusted CLI from pr.md, spec.md, meta.json,
-# test-result.json and baseline.json on the authenticated remote tip, the measured size (no size when it cannot be
-# measured), the test-integrity facts of the diff, the ticket's relations (item 5, read from the API) and the base
-# (item 8, measured in the fresh repository). $1: the stage the run stands at ('' none); the rest goes to pr-body.
-pr_text() {
-  local n code st="\${1:-}" a=()
-  shift || true
-  fetch_tip || return 1
-  code="$(code_sig "$RTIP" || true)"
-  [[ "$code" =~ ^[0-9a-f]{64}$ ]] || code=""
-  a=("$@")
-  # The stage speaks of the code its facts were read from, never of a push that came after.
-  [ -z "$st" ] || { [ -n "\${TIP_CODE:-}" ] && [ "$TIP_CODE" != "$code" ]; } || a+=(--stage "$st")
-  [ -z "$code" ] || a+=(--code "$code")
-  PRT="$(mktemp -d "$RUNNER_TEMP/prt.XXXXXX")" && mkdir "$PRT/$ID" || return 1
-  for n in ${PR_SOURCES.join(' ')}${net ? ' network.json' : ''}; do fgit cat-file blob "refs/remotes/tip:$EV/$n" > "$PRT/$ID/$n" 2> /dev/null || rm -f "$PRT/$ID/$n"; done
-  # Only a test record that zforge's own commit put there is read as a result.
-  [ ! -f "$PRT/$ID/test-result.json" ] || [ "$(fgit log -1 --format='%cn %ce' refs/remotes/tip -- "$EV/test-result.json")" = "${BOT_NAME} ${BOT_EMAIL}" ] || echo '{"untrusted":true}' > "$PRT/$ID/test-result.json"
-  fgit fetch -q --no-tags "$ORIGIN_URL" "$BASE_SHA" && fgit diff --numstat "$BASE_SHA...$RTIP" -- . ':(exclude)zforge-evidence' > "$PRT/n" 2> /dev/null || rm -f "$PRT/n"
-  # The patch for the test-integrity line, in its own statement: a failure removes only "$PRT/p" (the line says unknown).
-  # --text: a file with a NUL byte or a -diff attribute shows its lines, so a skip marker in it cannot hide.
-  fgit diff -M -U0 --text --no-color --no-ext-diff --no-textconv "$BASE_SHA...$RTIP" -- . ':(exclude)zforge-evidence' > "$PRT/p" 2> /dev/null || rm -f "$PRT/p"
-  tcli pr-body --change "$ID" --evidence-dir "$PRT" --numstat-file "$PRT/n" --patch-file "$PRT/p" --title-out "$PRT/t" --body-out "$PRT/b" --config "$ZFORGE_CONFIG" \\
-    --repo "$GITHUB_REPOSITORY" --git-dir "$FR" --tip "$RTIP" --base "$BASE_SHA"${net ? ' --network-file "$PRT/$ID/network.json"' : ''} "\${a[@]}"
-}
-# The description follows the run. A failure is only a warning: in a subshell, so nothing of it reaches the run.
-pr_edit() {
-  ( pr_text "$@" && gh pr edit "$PR" --title "$(cat "$PRT/t")" --body-file "$PRT/b" > /dev/null ) || echo "::warning::could not update the pull request description"
-}
-`;
 
 export function runHarnessScript(command: string, head = '', credential: string | null = null, projectCommands: string[] = [], mode: LoopMode = 'agent', format = false, ai: AiReviewRender | null = null, envNames: readonly string[] = [], ci = false, net = false, jiraId = false, line = false, dispatch: { jiraStart: boolean } | null = null): string {
   if (credential !== null && !ENV_NAME.test(credential)) throw new Error(`invalid credential env name ${JSON.stringify(credential)}`);
@@ -4010,7 +4014,7 @@ baseline() {
   fi
   printf '{"measured":false,"reason":"%s"}\n' "$why" > "$EV/baseline.json"
 }
-${prText(net)}# Opens the pull request after intake (trusted; the agent never needs gh pr create).
+# Opens the pull request after intake (trusted; the agent never needs gh pr create).
 open_pr() {
   local own
   own="$(own_sha)" || return 1
@@ -5108,7 +5112,7 @@ fi
 export function deployStepScript(secretNames: string[] = [], ai: AiReviewRender | null = null, ci = false, net = false, install = false, line = false): string {
   const unset = secretNames.filter((n) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(n)).join(' ');
   return `${prelude('false', '', [], false, ai, false, false, [], false, net)}
-${prText(net)}${deployChecks(ci)}tcli checkpoint check --change "$ID" --before deploy --config "$ZFORGE_CONFIG"
+${deployChecks(ci)}tcli checkpoint check --change "$ID" --before deploy --config "$ZFORGE_CONFIG"
 if ! deploy_tree_ok; then
   [ -n "$COMMENTED" ] || ${stopCall('the code to deploy differs from the verified commit', TRY, 'Something changed after the verification, or the work folder is not clean. Nothing was deployed.')}
   exit 1

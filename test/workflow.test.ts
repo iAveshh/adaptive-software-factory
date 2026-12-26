@@ -1529,10 +1529,12 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-25 (the zforge line is the first thing in every text): post_why calls sign(), and each shell comment has the
     // line before its text (render diff checked: only those).
     // Re-pinned 2026-12-26 (merge of main, the merge line repairs, in the approved layout): render diff checked against this branch before the merge: only main's added lines, the two new comments in our layout.
+    // Re-pinned 2026-12-26 (all six and the pins below): main's later changes and their texts in the layout; keep_unpushed, the
+    // records, pr_text and the stamp functions moved to the prelude (the size limit).
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'cf7508f425a123f77bbaecc38c0d6e62ae5d981b62934e386a799999fdd6adc4'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '14a955eaf3763a168d69e21e8ae42cc6ed1f6f1e1e5f7b74ef758cef061d73ce'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '00247ce46f145e23880c0de1b9a03728505142683a649235e2361a780204568e'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '73988d8708527a5b8d3a97a1a4a26d58a8ba4f8745c6e1e94613e27461d1b897'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'f61d141059a73e1949bc49aa6148841c27d47de6480c643a6e2834b4bbb92499'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'a19558b00e6ca076f74de5bea73da52a08406147a006d9e4a96731092ea9f0f1'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1677,9 +1679,9 @@ describe('AI review in the workflow', () => {
     // line before its text (render diff checked: only those).
     // Re-pinned 2026-12-26 (merge of main, the merge line repairs, in the approved layout): render diff checked against this branch before the merge: only main's added lines, the two new comments in our layout.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'afd57c92dfcb8d662dd10064038f719ce16542735534a452f220582e80ca36a1'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'a89f19c4e5e60e8bfe75bdc67b8c3a45979ca6318ab662abf4846b6d42088a30'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'f548d23ca2c1f0742b23ff61642e26d8d3e18df542328bd971a7f37a4cb64048'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '36fe02a31208acbfcfc17278ae99561f3390e3205626dcaa22316e8e4b5e9146'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '9f6da36e7940aa167e62196894f0a63194ab18730769872e9a774dfb9d6aaa74'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '81b93e683e52398bbd0fef8333f605561147c324851841d331bddcb3ceacef71'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -1734,7 +1736,7 @@ describe('AI review in the workflow', () => {
   it('on: with a CI agent a /dismiss run records the dismissals and ends before any stage; in local mode the loop goes on (S1)', () => {
     const run = runOf(on, 'run', 'harness');
     expect(run).toContain('if [ "${ZFORGE_DISMISS_RUN:-}" = true ]; then DISMISS_RUN=1; fi');
-    expect(run).toMatch(/if \[ "\$i" = 1 \] && \[ -n "\$DISMISS_RUN" \] && \[ -z "\$LOCAL_MODE" \]; then\s+GOES_ON=""\s+if \[ -n "\$PR" \]; then\s+before="\$\(ai_record_sig\)"\s+ai_answers \|\| \{ FAILED=1; break; \}[\s\S]*?echo "::notice::this \/dismiss run recorded the dismissals; nothing else for it to do"\s+DONE=1\s+break\s+fi\s[\s\S]*?if \[ "\$i" = 1 \] && \[ -n "\$ANSWER_RUN" \]; then\s+compute_facts/);
+    expect(run).toMatch(/if \[ "\$i" = 1 \] && \[ -n "\$DISMISS_RUN" \] && \[ -z "\$LOCAL_MODE" \]; then\s+GOES_ON=""\s+if \[ -n "\$PR" \]; then\s+before="\$\(ai_record_sig\)"\s+ai_answers \|\| \{ FAILED=1; break; \}[\s\S]*?echo "::notice::this \/dismiss run recorded the dismissals; nothing else for it to do"[\s\S]*?DONE=1\s+break\s+fi\s[\s\S]*?if \[ "\$i" = 1 \] && \[ -n "\$ANSWER_RUN" \]; then\s+compute_facts/);
     const local = render(ai({ harness: undefined, agents: [], localHarnesses: ['claude-code'] }));
     expect(runOf(local, 'run', 'harness')).toContain('[ -n "$DISMISS_RUN" ] && [ -z "$LOCAL_MODE" ]');
   });
@@ -2201,10 +2203,10 @@ describe('off render pin (Batch B, network limits)', () => {
   // texts, the stamped comment, spec/plan ready --facts, and when the description is redrawn; render diff checked.
   // Re-pinned 2026-12-26 (merge of main, the merge line repairs, in the approved layout): render diff checked against this branch before the merge: only main's added lines, the two new comments in our layout.
   const PINNED: Record<string, string> = {
-    'anthropic-key': '1749b69303f562e30658b7b81012a7065746e19f571b6222d791f3a061b9a2ab',
-    'claude-licence': '6cfcd19053716992b97214ce9dc4392b88d84abb10c44d4021f6060afb7e638b',
-    'openrouter-key': 'ad4729821711d6ee5a601ba68cb750f6c32b609497e0b1266a67a3d6409f5e59',
-    'copilot-licence': '1d2ac1cb5c4d10e63ce304bab4ddee92afea70558036fc6859c0110dfdca53aa',
+    'anthropic-key': '46095a06d860b2ccb3bd6b91c4c6efb0ee1264bc4e6c0d45a62103160261dc2f',
+    'claude-licence': '6cfe99618396dd5b77c13e5b540b5c80c02a7fc0ceec614d22909b87300b2197',
+    'openrouter-key': 'c93e935badc6153abdcc42f53327141da1e62d306b0a45675d489aec1a2c0728',
+    'copilot-licence': '89a84f1676a5b2405a0007d722fc40f96a3e625ad60f48518931edb97f0334d9',
   };
   // Re-pinned 2026-12-24 (the builder's runs get 120 steps), here and above: only `--max-turns 60` became 120 on the builder's
   // command line in the claude-code renders (render diff against the commit before checked). copilot-licence did not move.
@@ -2880,15 +2882,13 @@ describe('network limits in the workflow (Phase 3, Tasks 11 and 12)', () => {
     expect(stepOf(w({ mode: 'off' }, {}, true), 'run', 'deps')!['run']).not.toContain('net_report');
   });
   it('Task 14: the pull-request body gets --network-file only with the limit on (a workflow rendered before still builds the body)', () => {
-    const body = (o: Obj): string => { const h = stepOf(o, 'run', 'harness')!['run'] as string; return h.slice(h.indexOf('\npr_text() {'), h.indexOf('\n}\n', h.indexOf('\npr_text() {'))); };
-    const on = body(w(NET, {}, true));
-    expect(on).toContain('--base "$BASE_SHA" --network-file "$PRT/$ID/network.json"');
-    expect(on).toMatch(/for n in [^;\n]* network\.json; do fgit cat-file blob/);
-    for (const net of [undefined, { mode: 'off' }]) {
-      const off = body(w(net, {}, true));
-      expect(off).not.toContain('network');
-      expect(off).toMatch(/--base "\$BASE_SHA" "\$\{a\[@\]\}"$/);
-    }
+    // pr_text is in the prelude and asks FX_NET, which only a render with the limit on sets.
+    const body = PRELUDE_CORE.slice(PRELUDE_CORE.indexOf('\npr_text() {'), PRELUDE_CORE.indexOf('\n}\n', PRELUDE_CORE.indexOf('\npr_text() {')));
+    expect(body).toContain('--base "$BASE_SHA" ${FX_NET:+--network-file "$PRT/$ID/network.json"} "${a[@]}"');
+    expect(body).toMatch(/for n in [^;\n]*\$\{FX_NET:\+ network\.json\}; do fgit cat-file blob/);
+    const run = (o: Obj): string => stepOf(o, 'run', 'harness')!['run'] as string;
+    expect(run(w(NET, {}, true))).toContain('\nFX_NET=1\n');
+    for (const net of [undefined, { mode: 'off' }]) expect(run(w(net, {}, true))).not.toContain('FX_NET=1');
   });
   it('size: the largest render with the limit on is at most 4,000 bytes larger than the same config with the mode off', () => {
     for (const a of [adapter]) {
@@ -3245,7 +3245,7 @@ esac
     // deployed comment (merge box, spend fold) and RUN_URL; render diff checked.
     // Re-pinned 2026-12-26 (merge of main, the merge line repairs, in the approved layout): render diff checked against this branch before the merge: only main's added lines, the two new comments in our layout.
     const text = renderWorkflow(zforgeConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } }), adapter);
-    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('70ec9123ee8788e9a5b7eee96d3eb0ba38ba2a37059c17ff88b62119fd2ac0d1');
+    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('494325854d433d2a5ddf9676b47a22b424fee4cfb9e8574bfdfb7016afe6acf4');
   });
 
   it('on: every script parses, and the widest render stays under 460,000 bytes', () => {
