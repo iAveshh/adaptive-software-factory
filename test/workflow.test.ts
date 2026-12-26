@@ -533,8 +533,9 @@ describe('jobs', () => {
     expect(s['if']).toContain('synchronize');
     expect(s['env']['BEFORE_SHA']).toBe('${{ github.event.before }}');
     expect(s['env']['AFTER_SHA']).toBe('${{ github.event.after }}');
-    expect(s['run']).toContain('zforge:spec-approved');
-    expect(s['run']).toContain('zforge:plan-approved');
+    expect(s['run']).toContain('for d in spec plan');
+    expect(s['run']).toContain('stale-labels $D');
+    expect(s['run']).toContain('zforge:$d-approved');
     expect(s['run']).toContain('--remove-label');
   });
   it('ticket step writes the untrusted header to a file and the prompt only names the path', () => {
@@ -1529,11 +1530,11 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-26 (the network set-up's three looks at once): only the prelude's sha256 changed in these renders.
     // Re-pinned 2026-12-26 (closed pull requests and newer answers). Render diff read for the claude-code default and AI-off
     // renders: only the resolve step's classify call and the pull request checks before paid runs and posts changed.
-    // Re-pinned 2026-12-26 (W73, W81, W70): the deploy-check job's right and step name, branch_update's fresh read and PNOTE in run_harness.
+    // Re-pinned 2026-12-26 (an approval given after a push stays): only the `stale` step's script changed (workflow.ts is untouched).
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '44d61eaea002f9591a8737b2271c251e06c438976f2787474930d53807364082'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '89250cbf128440fc4e40a2ca99c8665a8f7ad67882515bd99f0ace1f0615443f'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'ce3d911b9ddb073a3faf3be0a910da6ebd278e68f65e274202ef62bf4a875da7'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '7ceca48240bee8e8b0967ee7e314bab90e779e304cb6ac66ba57582170ec2d46'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '211abb409918ab936927f2ac71a72e0ef87f5039013261f8f4376bf5706c5194'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '27e50c22199aabf4cc50e113cff83f60aedf3be72a0ee006727903538cbc0343'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1673,11 +1674,11 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-26 (the network set-up's three looks at once): only the prelude's sha256 changed in these renders.
     // Re-pinned 2026-12-26 (closed pull requests and newer answers). Render diff read for the claude-code default and AI-off
     // renders: only the resolve step's classify call and the pull request checks before paid runs and posts changed.
-    // Re-pinned 2026-12-26 (W73, W81, W70): the deploy-check job's right and step name, branch_update's fresh read and PNOTE in run_harness.
+    // Re-pinned 2026-12-26 (an approval given after a push stays): only the `stale` step's script changed (workflow.ts is untouched).
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'ca9855143a091300189043f4ee5de1a97ea241eedbc1002f2d534be50d32fc53'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '99cd23590e70f392379b56e3bd9bfe8a6f8db8cb46b32bad1c0d3b8043050cdc'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '69cd0e7f0e2c5d23a5af09c28a41ef73e59a9bd008f7c77cce58dd737811ae51'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'd16b4fdb8ce3057bd85919025e2f8fdc82285b8337e2bf6b3306ccab6651ff71'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '1c9a2a0a98ae0672ecb806a76b48e663c7fa65b52fdfb64f326eba599427c266'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'a27257246f0776323bd2e698262528683835ebb0f3982f3fca899b9691b7d394'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2193,12 +2194,12 @@ describe('off render pin (Batch B, network limits)', () => {
   // taking those lines out of the new renders, which gives the old hashes).
   // Re-pinned 2026-12-26 (closed pull requests and newer answers). Render diff read for the claude-code default and AI-off
   // renders: only the resolve step's classify call and the pull request checks before paid runs and posts changed.
-  // Re-pinned 2026-12-26 (W73, W81, W70): the deploy-check job's right and step name, branch_update's fresh read and PNOTE in run_harness.
+  // Re-pinned 2026-12-26 (an approval given after a push stays): only the `stale` step's script changed (workflow.ts is untouched).
   const PINNED: Record<string, string> = {
-    'anthropic-key': '34afe9d4a2d0bc7a722fa448caa1ef1a1e3ac1daeb595d63a55ef8acaae2db06',
-    'claude-licence': '962e1ba196834f764c36f272352334024b435c13e21aa7e6a90c200b8464b004',
-    'openrouter-key': '16c207e7119a63f4734a431b763641b9a3abb250dcd5397923e5c2edc0a400b6',
-    'copilot-licence': 'de63d303077bfdbf1f4cdf423b07c64f65552149c22e71dcf896ef01ffa5dd2f',
+    'anthropic-key': '825796420f49d2eb629bf886374e0c43f21dbf41ec64d90674dc256550cbc1f5',
+    'claude-licence': '6db83316eb9cd2c3e34d989350bedfd9150e47334ea25d2ce310e5f137e58785',
+    'openrouter-key': 'c378a55f6aa9b8132e04e89cb2946925922f5cfe295be44a81e371ceffc2f180',
+    'copilot-licence': '0a45b7b5b53aa027a18f75e7abd58dea934d74a98e4ac3d4c25da96bebf6245f',
   };
   // Re-pinned 2026-12-24 (the builder's runs get 120 steps), here and above: only `--max-turns 60` became 120 on the builder's
   // command line in the claude-code renders (render diff against the commit before checked). copilot-licence did not move.
@@ -3237,9 +3238,9 @@ esac
     // Re-pinned 2026-12-25 (the line runs daily: a second cron, and the health job takes only Monday's; render diff checked).
     // Re-pinned 2026-12-26 (closed pull requests and newer answers). Render diff read for the claude-code default and AI-off
     // renders: only the resolve step's classify call and the pull request checks before paid runs and posts changed.
-    // Re-pinned 2026-12-26 (W73, W81, W70): the deploy-check job's right and step name, branch_update's fresh read and PNOTE in run_harness.
+    // Re-pinned 2026-12-26 (an approval given after a push stays): only the `stale` step's script changed (workflow.ts is untouched).
     const text = renderWorkflow(zforgeConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } }), adapter);
-    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('675340e714837ded83a6797d3150e30ea39e5c399fe23837b95fac4edc73c190');
+    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('b105c4aa07ba488ee4cd3f2268bab1feada92a3a1d07af39ac783604ce4ac864');
   });
 
   it('on: every script parses, and the widest render stays under 460,000 bytes', () => {
