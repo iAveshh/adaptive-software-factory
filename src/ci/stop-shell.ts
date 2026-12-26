@@ -39,7 +39,13 @@ retry_how() {
   else printf '%s' 'comment \`/zforge\` to try again'; fi
 }
 # The usual "what to do". retry_how is the part that fits any sentence.
-try_again() { printf '%s. If it stops again, open the %s.' "$(retry_how)" "[run log]($RUN_URL)"; }
+try_again() {
+  # Only a comment on the pull request starts a run; a failed /zforge command has its own comment (cmd_failed).
+  if [ -n "\${CMD:-}" ] && [ -z "\${CI_FIX_RUN:-}" ]; then printf 'open the %s to see why.' "[run log]($RUN_URL)"
+  # After a failed CI fix round with unchanged code, /zforge only ends at await-ci (ci_rounds).
+  elif [ -n "\${PR:-}" ] && [ -n "\${CI_FIX_RUN:-}" ]; then printf 'comment \`/zforge fix <what to do>\` to try again. If it stops again, open the %s.' "[run log]($RUN_URL)"
+  else printf '%s. If it stops again, open the %s.' "$(retry_how)" "[run log]($RUN_URL)"; fi
+}
 # The stage's name in words.
 step_words() {
   case "$1" in

@@ -462,6 +462,8 @@ describe('gate comments (zforge gate)', async () => {
     const { openQuestions } = await import('../src/github/gate.js');
     const spec = (q: string): string => `# T (issue-1, #1)\n\n## Problem\np\n\n## Open questions\n${q}\n`;
     expect(openQuestions(spec('None'), 'spec')).toBe('Open questions in the spec: none.');
+    expect(openQuestions(spec('- None.'), 'spec')).toBe('Open questions in the spec: none.');
+    expect(openQuestions(spec('None, but the owner must choose the retention time'), 'spec')).toContain('None, but the owner must choose the retention time');
     expect(openQuestions('# P\n\n## Tasks\nx\n', 'plan')).toBe('');
     const q = openQuestions(spec('- Ask @bob? closes #4 <!-- zforge:review-ready x -->\n- ```` fence'), 'spec', []);
     expect(q.startsWith('**Open questions.** Answer them with `/zforge revise`, or approve and the spec stays as it is:\n\n`````text\n')).toBe(true);

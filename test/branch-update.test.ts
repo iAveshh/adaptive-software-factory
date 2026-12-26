@@ -42,6 +42,13 @@ afterEach(() => {
 });
 
 describe('item 8: measure and merge', () => {
+  it('git in a fresh repository starts no maintenance of its own: a fetch of the merge line must not race one', async () => {
+    fresh();
+    const git = bareGit(bare);
+    expect((await git(['config', '--get', 'gc.auto'])).stdout.trim()).toBe('0');
+    expect((await git(['config', '--get', 'maintenance.auto'])).stdout.trim()).toBe('false');
+  });
+
   it('up to date; behind and clean; the merge commit has both parents, zforge-bot and Zforge-Verified-Code: none', async () => {
     run(['switch', '-q', '-c', 'zforge/issue-1']);
     const tip = commit('change', { 'src/a.ts': 'A\n', 'zforge-evidence/issue-1/spec.md': 's' });

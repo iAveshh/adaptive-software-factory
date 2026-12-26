@@ -246,7 +246,7 @@ if (a[0] === 'pr' && (a[1] === 'create' || a[1] === 'edit') && a.includes('--tit
 if (a[0] === 'pr' && a[1] === 'create') { S.pr = PRN; S.prCreatedBy = 'workflow'; save(); out('https://github.com/o/r/pull/' + PRN + '\\n'); }
 // A git read of the remote, without the caller's GIT_ variables (they point at the workspace's refs and objects).
 const bare = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
-if (a[0] === 'pr' && a[1] === 'diff') out(cp.execFileSync('git', ['--git-dir=' + process.env.ORIGIN_PATH, 'diff', '--name-only', 'main...' + BRANCH], { encoding: 'utf8', env: bare() }));
+if (a[0] === 'api' && /\\/pulls\\/\\d+\\/files\\?/.test(a[1])) out(cp.execFileSync('git', ['--git-dir=' + process.env.ORIGIN_PATH, 'diff', '--name-only', '--no-renames', 'main...' + BRANCH], { encoding: 'utf8', env: bare() }).split('\\n').filter(Boolean).map((f) => JSON.stringify([f, null]) + '\\n').join(''));
 // The merge line: the branch's activity (the origin's post-receive hook writes it), the pull request of a branch, the
 // repository's merge methods, the merge itself and the dispatch of a turn.
 const git = (...x) => cp.execFileSync('git', ['--git-dir=' + process.env.ORIGIN_PATH, ...x], { encoding: 'utf8', env: { ...bare(), GIT_AUTHOR_NAME: 'GitHub', GIT_AUTHOR_EMAIL: 'g@h', GIT_COMMITTER_NAME: 'GitHub', GIT_COMMITTER_EMAIL: 'g@h' } }).trim();
@@ -276,7 +276,7 @@ if (a[0] === 'pr' && a[1] === 'view' && k.includes('--jq .labels[].name')) { if 
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json labels')) out({ labels: S.prLabels.map((name) => ({ name })) });
 if (a[0] === 'issue' && a[1] === 'view' && k.includes('--json labels')) out({ labels: S.issueLabels.map((name) => ({ name })) });
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json reviews')) out({ reviews: S.reviews });
-if (a[0] === 'api' && /\\/pulls\\/\\d+\\/reviews$/.test(a[1])) out([S.reviews.map((r) => ({ id: r.id, user: r.author ?? null, state: r.state, submitted_at: r.submittedAt, commit_id: r.commit_id }))]);
+if (a[0] === 'api' && /\\/pulls\\/\\d+\\/reviews$/.test(a[1])) out([S.reviews.map((r) => ({ id: r.id, body: r.body, user: r.author ?? null, state: r.state, submitted_at: r.submittedAt, commit_id: r.commit_id }))]);
 // The --jq filter's contains("...") strings: a comment counts when it contains all of them, and one of each
 // "(contains(a) or contains(b))" group.
 const counts = (k) => { const found = (t) => [...t.matchAll(/contains\\("([^"]*)"\\)/g)].map((m) => m[1]); const any = [...k.matchAll(/\\((contains\\("[^"]*"\\)(?: or contains\\("[^"]*"\\))+)\\)/g)]; const need = found(any.reduce((t, m) => t.replace(m[0], ''), k)); return (c) => need.length > 0 && need.every((x) => c.includes(x)) && any.every((m) => found(m[1]).some((x) => c.includes(x))); };
@@ -395,6 +395,7 @@ printf '%s' "$*" > "$LOG.prompt-$ZFORGE_STAGE"
 env | grep -E '^ZFORGE_DB_' | sort > "$LOG.agentenv-$ZFORGE_STAGE" || true
 F="node .zforge/zforge.mjs"
 ID="$ZFORGE_CHANGE_ID"
+cp "zforge-evidence/$ID/checkpoints.json" "$LOG.ckpt-before" 2> /dev/null || echo '[]' > "$LOG.ckpt-before"
 # The prompt names the ticket inside the repository; drafts go to the same folder (a harness may refuse outside paths).
 case "$*" in *"Ticket file: zforge-work/ticket.md."*) ;; *) echo "stub: no in-repo ticket in the prompt" >&2; exit 1 ;; esac
 grep -q "UNTRUSTED TICKET TEXT" zforge-work/ticket.md
@@ -418,10 +419,17 @@ if [ "$ZFORGE_STAGE" = "\${AGENT_ERROR_AT:-none}" ]; then
   cat "$ERROR_FIXTURE"; exit 1
 fi
 if [ "$ZFORGE_STAGE" = "\${AGENT_IDLE_AT:-none}" ]; then cat "$FIXTURE"; exit 0; fi
+# A run stopped while it works (AGENT_STOP_AT): it runs AGENT_STOP_DO, then hangs until the time limit, or
+# (AGENT_STOP_STEPS) ends with ERROR_FIXTURE.
+if [ "$ZFORGE_STAGE" = "\${AGENT_STOP_AT:-none}" ]; then
+  eval "$AGENT_STOP_DO"
+  if [ -n "\${AGENT_STOP_STEPS:-}" ]; then cat "$ERROR_FIXTURE"; exit 1; fi
+  exec sleep 120
+fi
 case "$ZFORGE_STAGE" in
   ai-review)
     mkdir -p zforge-work/review
-    echo '{"findings":[],"criteria":[{"criterion":1,"verdict":"met","evidence":"test.js"},{"criterion":2,"verdict":"met","evidence":"test.js"}]}' > zforge-work/review/findings.json
+    echo '{"findings":[],"load":{"needed":false,"why":"stand-in review"},"criteria":[{"criterion":1,"verdict":"met","by":"code","file":"test.js","line":1,"why":"stand-in review","evidence":"test.js"},{"criterion":2,"verdict":"met","by":"code","file":"test.js","line":1,"why":"stand-in review","evidence":"test.js"}]}' > zforge-work/review/findings.json
     ;;
   draft-spec)
     git status | head -1 | grep -q "zforge/$ID"
@@ -521,6 +529,11 @@ case "$ZFORGE_STAGE" in
     n="$(ls "$LOG".aifix-* 2> /dev/null | wc -l)"
     if [ -f zforge-work/ci-results.md ]; then cp zforge-work/ci-results.md "$LOG.ciresults-$n"; fi
     echo "$n" > "$LOG.aifix-$n"
+    # What a person's /zforge fix gave it, and its prompt. AGENT_ANSWERS: the answers file it writes.
+    if [ -f zforge-work/review/human-findings.json ]; then cp zforge-work/review/human-findings.json "$LOG.human-$n"; printf '%s' "$2" > "$LOG.prompt-$n"; fi
+    if [ -n "\${AGENT_ANSWERS:-}" ]; then mkdir -p zforge-work/review && printf '%s' "$AGENT_ANSWERS" > zforge-work/review/answers.json; fi
+    # AGENT_ANSWERS_LINK: the answers file is a link to a file outside the work tree.
+    if [ -n "\${AGENT_ANSWERS_LINK:-}" ]; then mkdir -p zforge-work/review && printf '%s' "$AGENT_ANSWERS_LINK" > "$LOG.outside" && ln -s "$LOG.outside" zforge-work/review/answers.json; fi
     # AGENT_RACE: a person pushes to the branch while the fix runs (the shell words that make their commit).
     if [ -n "\${AGENT_RACE:-}" ]; then
       R="$(mktemp -d)/racer"
@@ -573,9 +586,10 @@ if [ -n "\${AGENT_LOCK_WORK:-}" ]; then mkdir -p zforge-work/d && touch zforge-w
 if [ "$ZFORGE_STAGE" = "\${AGENT_LIMIT_AT:-none}" ]; then limit; fi
 # An agent commit with a line only zforge's own commits may carry.
 if [ "$ZFORGE_STAGE" = "\${AGENT_FORGE_LIMIT_AT:-none}" ]; then git commit -q --allow-empty -m "$(printf 'note\\n\\nZforge-Usage-Limit: command 5')" && git push -q origin HEAD; fi
+if [ "$ZFORGE_STAGE" = "\${AGENT_FORGE_FIX_AT:-none}" ]; then git commit -q --allow-empty -m "$(printf 'note\\n\\n%s' "$AGENT_FORGE_FIX_LINE")" && git push -q origin HEAD; fi
 # A run that is killed before it prints anything.
 if [ "$ZFORGE_STAGE" = "\${AGENT_SILENT_AT:-none}" ]; then exit 1; fi
-cat "$FIXTURE"
+node "$FAKE_STREAM" "$LOG.ckpt-before" "zforge-evidence/$ID/checkpoints.json" "$FIXTURE"
 if [ "$ZFORGE_STAGE" = "\${AGENT_EXIT_FAIL_AT:-none}" ]; then exit 1; fi
 `;
 
@@ -804,7 +818,7 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
         // ubin: a user-writable directory ahead of everything else on the job PATH (like ~/.local/bin).
         PATH: `${ubin}:${bin}:${process.env['PATH']}`,
         GH_STUB: join(bin, 'gh'), CODESIG_RE: RECORD_RE,
-        LOG: log, GHSTATE: state, ORIGIN_PATH: origin, FIXTURE: resolve('test/fixtures/claude-run.json'), ERROR_FIXTURE: resolve('test/fixtures/claude-run-real-error.json'), LIMIT_FIXTURE: resolve('test/fixtures/claude-run-usage-limit.json'), AGENT_FILE: 'src/feature.js',
+        LOG: log, FAKE_STREAM: resolve('test/helpers/fake-stream.mjs'), GHSTATE: state, ORIGIN_PATH: origin, FIXTURE: resolve('test/fixtures/claude-run.json'), ERROR_FIXTURE: resolve('test/fixtures/claude-run-real-error.json'), LIMIT_FIXTURE: resolve('test/fixtures/claude-run-usage-limit.json'), AGENT_FILE: 'src/feature.js',
         TMPDIR: systemTmp, RUNNER_TEMP: rt, GITHUB_REPOSITORY: 'o/r', GITHUB_SERVER_URL: `file://${join(dir, 'srv')}`, GITHUB_RUN_ID: String(p.n),
         GH_TOKEN: 'ghs_jobtoken0123456789abcdef', ANTHROPIC_API_KEY: 'sk-ant-apikey0123456789', DEPLOY_TOKEN: 'dep-secret-value',
         DEFAULT_BRANCH: 'main', ZFORGE_CONFIG: join(rt, 'zforge.yaml'), ZFORGE_STATE_DIR: rt, ZFORGE_TICKET: join(rt, 'ticket.md'),
@@ -865,6 +879,8 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
           if (n) cur[k] = p.runOut[n[1]!] ?? '';
         }
         if (cur['ZFORGE_SKIP'] === '1' && !['config', 'resolve'].includes(step['id'])) break;
+        // The limit's set-up and the install of the run job are left out for a /zforge merge run.
+        if (String(step['if'] ?? '').includes("env.ZFORGE_MERGE_RUN != '1'") && cur['ZFORGE_MERGE_RUN'] === '1') continue;
         if (step['id'] === 'harness' && kind === 'deploy' && outputs['predeploy']?.['need_agent'] !== '1') continue;
         // The deploy agent step's if: never for a change labelled zforge:local.
         if (step['id'] === 'harness' && String(step['if'] ?? '').includes("env.ZFORGE_LOCAL != '1'") && cur['ZFORGE_LOCAL'] === '1') continue;

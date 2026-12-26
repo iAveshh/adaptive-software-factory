@@ -26,7 +26,7 @@ zforge opens a pull request and comments when it waits for you.
 | Plan approval (medium and high risk) | add `zforge:plan-approved` |
 | High risk | a reviewer named in `zforge.yaml` approves the pull request, then someone comments `/zforge` |
 | Deploy, if you set one up | approve the run in Actions, or add `zforge:deploy-approved`, as your setup says |
-| Merge | Read the diff. If GitHub asks for a review, approve the pull request. If the change was deployed, approve after the deploy: the deploy adds a commit that can dismiss an earlier approval. Then merge, or comment `/zforge merge` and zforge merges it in its turn (see [the merge line](#the-merge-line)). |
+| Merge | Read the diff. If GitHub asks for a review, approve the pull request. If the change was deployed, approve after the deploy: the deploy adds a commit that can dismiss an earlier approval. Then merge, or comment `/zforge merge` and zforge merges it in its turn (see [the merge line](#the-merge-line)). A merge by hand makes a change that has its turn at that moment be tested again. |
 
 Any person with write access can approve a spec or plan. With `approvals.reviewersOnly: true` in `zforge.yaml`, only the people in `reviewers` can. Another person's label then gets a comment and does not count: a reviewer who agrees removes it and adds it again. Turning it on, or taking somebody off `reviewers`, also applies to open changes: a reviewer removes and adds both labels again.
 
@@ -46,12 +46,13 @@ Write the command on the first line of a new comment. You need write, maintain o
 |---|---|
 | `/zforge` | runs the current stage again, and resumes a paused AI review |
 | `/zforge revise <what to change>` | redrafts the spec or plan that waits for approval, at most 3 times each |
-| `/zforge fix <what to fix>` | one fix run after verification, for your text, unresolved review threads and requests for changes |
+| `/zforge fix <what to fix>` | one fix run after verification, for your text, unresolved review threads and requests for changes. zforge then lists each point as fixed or not fixed |
 | `/zforge update` | merges the default branch into the change now; the code is then verified again |
 | `/zforge merge` | puts a finished change in [the merge line](#the-merge-line) |
 | `/zforge merge off` | takes it out again |
 | `/decide <id> <answer>` | answers a question of the AI reviewer |
 | `/dismiss <id> <reason>` | closes one finding of the AI reviewer that is a false alarm |
+| `/dismiss stop <reason>`, then `/zforge` | overrules a reviewer's STOP (write access). [How it works](how-it-works.md) |
 
 Details that matter:
 
@@ -59,6 +60,9 @@ Details that matter:
 - `/zforge fix` needs verified code. The text after it is optional if you left review comments.
 - Do not edit a `/zforge revise`, `/zforge fix` or `/decide` comment. Write a new one.
 - Each `revise`, `fix` or `update` runs once. If its run fails, comment it again.
+- A `fix` is handled only when every point has an answer. In a numbered or bulleted list after the command, every item is a point (at most 20). A later try asks only for the points still open. If some have none, the run stops and nothing is verified or deployed. Comment `/zforge` to try again, or write a new `/zforge fix`. After the third try the command is used up: `/zforge` then goes on without those points.
+- A `fix` stopped at the time or step limit with half the work on the branch is not used up: comment `/zforge` and it runs again with all your points (the same cap of two retries). With `zforge run`, run the same command again.
+- Your command text is passed on up to 16,000 characters (fewer for some scripts). zforge says so when it cut something.
 - For a change built on a member's computer (label `zforge:local`), that member runs `zforge run <id>` after your comment.
 
 ## The merge line

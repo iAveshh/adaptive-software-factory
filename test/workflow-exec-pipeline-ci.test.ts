@@ -418,7 +418,8 @@ describe('client CI in the loop', { timeout: 600_000 }, () => {
     expect(claimCommits(p)).toHaveLength(1);
     // The command runs again and changes nothing; the crashed round is still unused.
     p.setGh((s) => { s.commandBody = '/zforge'; });
-    const next = p.job('run', COMMENT, {}, FAST);
+    // Its one point is answered, so the run goes on (W37).
+    const next = p.job('run', COMMENT, { AGENT_ANSWERS: '{"h1":{"result":"not-fixed","text":"nothing to build"}}' }, FAST);
     expect(next.out).toContain('answering /zforge fix');
     expect(next.out).toContain('stage ci-fix');
     expect(claimCommits(p)).toHaveLength(2);

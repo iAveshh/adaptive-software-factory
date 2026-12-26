@@ -42,6 +42,12 @@ type Step = Record<string, unknown>;
 
 const TEMP = '${{ runner.temp }}';
 const SKIP_GUARD = "env.ZFORGE_SKIP != '1'";
+/**
+ * The run job's limit set-up and install, with the limit on and the merge line: left out for a `/zforge merge` run (resolve,
+ * before them, sets ZFORGE_MERGE_RUN). Its loop ends at the first iteration, so it starts no agent and runs nothing of the
+ * change; without the install there is nothing to limit. Should it get further, net_active stops it (no ZFORGE_NET).
+ */
+const notMergeRun = (config: ZforgeConfig): string => (netOn(config) && config.mergeLine.enabled ? `${SKIP_GUARD} && env.ZFORGE_MERGE_RUN != '1'` : SKIP_GUARD);
 /** ci.enabled: the config step writes the job's start, so the run loop knows how much job time is left. */
 const CI_JOB_START = 'date +%s > "$RUNNER_TEMP/zforge-job-start"\n';
 
@@ -394,6 +400,8 @@ function harnessFixedEnv(config: ZforgeConfig, cred: string | null): Record<stri
     ZFORGE_SIGN_IN: signInFingerprint(config),
     // The NAME of the credential variable, so the failure reports can blank its value whatever it is called.
     ZFORGE_CREDENTIAL_ENV: cred ?? '',
+    // An endpoint key of your own may be a GitHub token in a form zforge does not know (person_pushed).
+    ...(config.agents[0]?.auth === 'openai-compatible' ? { ZFORGE_CREDENTIAL_OWN: '1' } : {}),
     // The client's CI (ci.enabled): the trusted shell reads the checks and counts fix rounds.
     ...(config.ci.enabled ? { ZFORGE_CI: '1' } : {}),
   };
@@ -422,7 +430,7 @@ function depsStep(config: ZforgeConfig, deploy = false): Step[] {
   // loaded). So the step holds GH_TOKEN: the prelude signs gh in, and the stop comment needs it. The install never gets it
   // (run-tests starts the account's command with `env -i`, after `unset GH_TOKEN GITHUB_TOKEN`). A prelude without the
   // token was not feasible: the failure comment of net_stop could not be posted.
-  if (netOn(config)) return [{ id: 'deps', name: 'Install dependencies (as zforge-code; this step holds the job token, the install never gets it; isolated from later steps)', if: SKIP_GUARD, env: TRUSTED_ENV(), run: depsScript(cmd, true, deploy) }];
+  if (netOn(config)) return [{ id: 'deps', name: 'Install dependencies (as zforge-code; this step holds the job token, the install never gets it; isolated from later steps)', if: deploy ? SKIP_GUARD : notMergeRun(config), env: TRUSTED_ENV(), run: depsScript(cmd, true, deploy) }];
   return [{ id: 'deps', name: 'Install dependencies (no secrets, isolated from later steps)', if: SKIP_GUARD, run: depsScript(cmd) }];
 }
 
@@ -434,7 +442,7 @@ function depsStep(config: ZforgeConfig, deploy = false): Step[] {
  */
 function netStep(config: ZforgeConfig): Step[] {
   if (!netOn(config)) return [];
-  return [{ id: 'net', name: 'Set up the network limit (trusted, before any repository code)', if: SKIP_GUARD, env: { ...TRUSTED_ENV(), ...netEnv(config) }, run: netSetupScript() }];
+  return [{ id: 'net', name: 'Set up the network limit (trusted, before any repository code)', if: notMergeRun(config), env: { ...TRUSTED_ENV(), ...netEnv(config) }, run: netSetupScript() }];
 }
 /** What net_setup reads: the mode and the lists, literals of the render (empty with the limit off). */
 function netEnv(config: ZforgeConfig): Record<string, string> {

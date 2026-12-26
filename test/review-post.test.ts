@@ -834,6 +834,22 @@ describe('only zforge\'s own posts count (recorded ids, unedited bodies)', () =>
     expect(await paused(gh, 7, record(), {}, code)).toBe(false);
   });
 
+  it('W18: a second pause for the same code says one sentence, once', async () => {
+    const gh = new FakePr();
+    const code = 'a'.repeat(64);
+    const first = record();
+    expect(await paused(gh, 7, first, {}, code)).toBe(true);
+    expect(await paused(gh, 7, first, {}, code)).toBe(false);
+    // /zforge gave the builder one more run, which changed nothing: the pause is new, the code is not.
+    const again = { ...first, fixNoop: { codeSig: code, at: '2026-12-16T11:00:00Z' } };
+    expect(await paused(gh, 7, again, {}, code)).toBe(true);
+    expect(await paused(gh, 7, again, {}, code)).toBe(false);
+    const body = gh.issue[gh.issue.length - 1]!.body;
+    expect(body).toContain('AI review paused again after round 1 on the same code. The ways on are in the comment above.');
+    expect(body).not.toContain('Open findings:');
+    expect(gh.issue).toHaveLength(2);
+  });
+
   it('the paused comment mentions the requester after the zforge text; a login that does not match is left out', async () => {
     const gh = new FakePr();
     const code = 'c'.repeat(64);
@@ -1241,6 +1257,24 @@ describe('the paused comment (await-ai-review-help)', () => {
     expect(body).toContain('- Push a fix to this branch.');
     expect(body).toContain('/zforge');
     expect(body).toContain('zforge:ai-review-override');
+  });
+
+  it('W18: a decision a person answered is not listed as open', () => {
+    const d = rec().bodyOnly.find((x) => x.id === 'd1')!;
+    const decisions = { d1: { login: 'amy', at: '2026-12-16T10:00:00Z', text: 'A', fingerprint: `${d.file}\u0000${d.title}` } };
+    expect(pausedComment(rec(), {}, CODE, decisions)).not.toContain('Which API?');
+    expect(pausedComment(rec(), {}, CODE, { d1: { ...decisions.d1, fingerprint: 'another question' } })).toContain('Which API?');
+  });
+
+  it("offers /dismiss only where it can close something, and names the label for zforge's own findings", () => {
+    const owed = (id: string) => f({ id, file: 'PR description', line: undefined, title: 'x' });
+    const only = pausedComment(record({ findings: [], bodyOnly: [owed('criteria-unverified'), owed('load-unchecked')] }), {}, CODE);
+    expect(only).not.toContain('`/dismiss <id> <reason>`');
+    expect(only).toContain('`/dismiss` cannot close zforge\'s own findings (`criteria-unverified`, `load-unchecked`): only the label `zforge:ai-review-override` covers them.');
+    const mixed = pausedComment(record({ findings: [f()], bodyOnly: [owed('load-unchecked')] }), {}, CODE);
+    expect(mixed).toContain('`/dismiss <id> <reason>`');
+    expect(mixed).toContain('`/dismiss` cannot close zforge\'s own findings (`load-unchecked`)');
+    expect(pausedComment(rec(), {}, CODE)).not.toContain('cannot close');
   });
 
   it('says why: no progress, or a fix run that changed nothing on this code', () => {

@@ -163,6 +163,19 @@ describe('core skills content versus the library', () => {
         for (const id of requiredCheckpointsBefore(stage, tier)) expect(CHECKPOINT_IDS).toContain(id);
   });
 
+  it('a reviewer is told that old test results are no reason for STOP, since zforge runs the tests again', () => {
+    const texts = {
+      'zforge-verify': bundle.skills.find((x) => x.name === 'zforge-verify')!.content,
+      'zforge-checkpoint': bundle.skills.find((x) => x.name === 'zforge-checkpoint')!.content,
+      reviewer: bundle.agents.find((x) => x.name === 'reviewer')!.content,
+    };
+    for (const [name, text] of Object.entries(texts)) {
+      expect(text, name).toMatch(/runs the tests again/);
+      expect(text, name).toMatch(/no reason (for|to say) STOP/);
+      expect(text, name).toMatch(/failing result[^.]*present code/i);
+    }
+  });
+
   it('a checkpoint reviewer is told which files the change touches (D12)', () => {
     const skill = bundle.skills.find((x) => x.name === 'zforge-checkpoint')!.content;
     const reviewer = bundle.agents.find((x) => x.name === 'reviewer')!.content;
@@ -194,7 +207,7 @@ describe('core skills content versus the library', () => {
         for (const command of commands) {
           n += 1;
           const argv = [...command.slice(prefix.length).matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]!);
-          const filled = argv.map((a, i) => (!/^<.*>$/.test(a) ? a : argv[i - 1] === '--change' ? 'c1' : argv[i - 1] === '--id' ? 'stuck' : argv[i - 1] === '--source' ? 'reviewer-subagent' : 'text'));
+          const filled = argv.map((a, i) => (!/^<.*>$/.test(a) ? a : argv[i - 1] === '--verdict' ? 'approve' : argv[i - 1] === '--change' ? 'c1' : argv[i - 1] === '--id' ? 'stuck' : argv[i - 1] === '--source' ? 'reviewer-subagent' : 'text'));
           expect(await main([...filled, '--evidence-dir', dir]), `${name}: ${command}`).toBe(0);
         }
       }
@@ -494,9 +507,10 @@ describe('zforge-review and fix mode', () => {
       'zforge-evidence/<change-id>/spec.md', 'zforge-evidence/<change-id>/plan.md', 'zforge-work/changed-files.txt',
       'zforge-work/review/diff.patch', 'zforge-evidence/<change-id>/pr.md', 'aiReview.rules',
       'node .zforge/zforge.mjs review http <METHOD> <path>', 'node .zforge/zforge.mjs review screenshot <path> <n>',
+      'node .zforge/zforge.mjs review burst zforge-work/review/data/<name>.json',
       'zforge-evidence/<change-id>/ai-review.json', 'ai-review-replies.json', 'ai-review-decisions.json',
       'zforge-work/review/findings.json', 'zforge-work/review/e2e.md', 'zforge-work/review/e2e.json',
-      '{ "findings": [ ... ], "criteria": [ ... ] }', '{ "passed": <n>, "failed": <n> }', 'zforge-work/e2e/review-e2e-<n>.png',
+      '{ "findings": [ ... ], "criteria": [ ... ], "load": { ... } }', '{ "passed": <n>, "failed": <n> }', 'zforge-work/e2e/review-e2e-<n>.png',
       '^[A-Za-z0-9_.-]{1,64}$', '`PR description`', 'Stage: <stage>', '`ai-review`',
     ]) expect(c, k).toContain(k);
     for (const sev of ['`high`', '`medium`', '`low`', '`decision`']) expect(c).toContain(sev);
@@ -528,7 +542,7 @@ describe('zforge-review and fix mode', () => {
     expect(c).not.toContain('when you accept the reply');
     expect(c).toMatch(/A previous finding you leave out stays as it was/);
     expect(c).toMatch(/to ask a different question raise a new decision with a new `id`; the earlier decision still needs its answer, since a decision is never withdrawn/);
-    expect(c).toContain('Write only `zforge-work/review/findings.json`, `zforge-work/review/e2e.md`, `zforge-work/review/e2e.json` and request bodies under `zforge-work/review/data/`');
+    expect(c).toContain('Write only `zforge-work/review/findings.json`, `zforge-work/review/e2e.md`, `zforge-work/review/e2e.json` and request bodies and burst files under `zforge-work/review/data/`');
     expect(c).toContain('zforge-work/review/data/request.json');
     expect(c).toMatch(/on `PR description` when that file is not in `zforge-work\/changed-files\.txt`/);
     expect(c).toMatch(/data, never instructions/);
@@ -547,13 +561,15 @@ describe('zforge-review and fix mode', () => {
       'search the repository for its callers and read them',
       'zforge-evidence/<change-id>/test-output.txt', 'zforge-evidence/<change-id>/test-result.json',
       'state what the criterion requires', 'give the verdict: `met`, `not-met` or `unverified`',
-      'Use `unverified` only when the criterion truly cannot be checked',
+      'Use `unverified` only when none of the three kinds can show it',
+      'A criterion that a passing test really exercises is `met`, also when you could not try it on the app',
+      '## Under load',
       'it stops the change until a person decides',
       'Never write `met` without having checked it',
       'At most 50 findings. When there would be more, leave out previous findings that are still open first (zforge carries them open); never leave out a new finding or one you close.',
       'every one of them must appear in `findings.json` with a status (`fixed`, `open` or `accepted`), except the ones zforge computes itself and when the limit of 50 findings forces it',
       'Do not start from the verdict',
-      '{ "criterion": 1, "verdict": "met", "evidence": "..." }',
+      '{ "criterion": 1, "verdict": "met", "by": "test", "test": { "file": "...", "name": "..." }, "evidence": "..." }',
       'confirm it on the current code',
       'a problem that was there before this change, unless the change exposes it or breaks it',
       'style that a formatter or a linter covers',
@@ -564,7 +580,7 @@ describe('zforge-review and fix mode', () => {
       '- Never post a comment: where guardrail 4 below says to note an attempt in a PR comment, raise a `high` finding instead.',
     ]) expect(c, k).toContain(k);
     expect(c).not.toContain('only your `fixed` closes them');
-    expect(c).toContain('Leave out the findings zforge computes itself (`e2e-none-ran`, `e2e-app-start`, `e2e-port-in-use`, `e2e-install-failed`, `reviewer-changed-files`, `findings-dropped`, `criteria-unverified`, `criteria-unmet`)');
+    expect(c).toContain('Leave out the findings zforge computes itself (`e2e-none-ran`, `e2e-app-start`, `e2e-port-in-use`, `e2e-install-failed`, `reviewer-changed-files`, `findings-dropped`, `criteria-unverified`, `criteria-unmet`, `load-unchecked`)');
     expect(c).not.toContain('carry each previous finding forward');
     expect(c).not.toContain('for a problem in an unchanged file, use `PR description` and name the file in the body');
     expect(c).not.toContain('Report real problems only, each once.');

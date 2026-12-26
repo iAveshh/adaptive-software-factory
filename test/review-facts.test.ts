@@ -107,6 +107,17 @@ describe('open questions in the facts', () => {
     expect(t('# Spec\n\n## Problem\nx\n')).toBe('');
     expect(t(undefined)).toBe('');
   });
+  it('W9: an entry that says only None, No open questions or N/A is no question', () => {
+    for (const oq of ['- None.', '* **None**', 'None.', '_No open questions._', '- None.\n- No open questions.\n- N/A', '1. N/A!', '- [ ] none', '> None.']) expect(t(SPEC(oq)), JSON.stringify(oq)).toBe('');
+  });
+  it('W9: anything more than a bare None is a question, with or without a question mark', () => {
+    for (const oq of [
+      'None, but the owner must choose the retention time', 'None for the build. If the requester wants more, they can say so.', 'None for the requester to decide.\nThe limit is assumed.',
+      '- None, assumed 30 days for now.', '1. N/A: nothing to ask', 'No open questions remain.', 'None, except: should the limit be 10?', '- None.\n  Or should X?',
+      'None.\n\nThe retention time is not chosen.', 'None of the retention rules are decided.', 'None?',
+    ]) expect(t(SPEC(oq)), JSON.stringify(oq)).toContain('The spec lists 1 open question;');
+    expect(t(SPEC('- None.\n- Which units?'))).toContain('The spec lists 1 open question;');
+  });
   it('does not count questions inside a code fence or another section', () => {
     expect(t('# Spec\n\n## Design\n- a\n- b\n\n## Open questions\nNone\n')).toBe('');
   });
@@ -227,11 +238,13 @@ describe('zforge review facts', () => {
 });
 
 describe('acceptance criteria in the facts', () => {
+  const PROOF = ' Each met needs by (live, test or code) with proof zforge checks; a criterion a passing test really exercises is met by test, also when you could not try it live.'
+    + ' findings.json also needs a load object saying whether the change can fail under many requests at once and how that was checked (review burst, or reading the code with why).';
   const AC = (body: string): string => `# Spec\n\n## Acceptance criteria\n${body}\n\n## Open questions\nNone\n`;
   const facts = (spec?: string): string => reviewFactsText({ e2e: undefined, appStarted: true, previous: null, spec });
   it('says how many criteria the spec lists and that each needs a verdict', () => {
-    expect(facts(AC('- a\n- b\n- c'))).toBe('Review facts: The spec lists 3 acceptance criteria; findings.json needs a criteria list with one entry for each number 1 to 3, with a verdict (met, not-met or unverified) and its evidence, or the round is not green. An unverified criterion keeps the round from green until a person decides, so use unverified only for a criterion you truly cannot check.');
-    expect(facts(AC('1. a'))).toBe('Review facts: The spec lists 1 acceptance criterion; findings.json needs a criteria list with one entry for number 1, with a verdict (met, not-met or unverified) and its evidence, or the round is not green. An unverified criterion keeps the round from green until a person decides, so use unverified only for a criterion you truly cannot check.');
+    expect(facts(AC('- a\n- b\n- c'))).toBe('Review facts: The spec lists 3 acceptance criteria; findings.json needs a criteria list with one entry for each number 1 to 3, with a verdict (met, not-met or unverified) and its evidence, or the round is not green. An unverified criterion keeps the round from green until a person decides, so use unverified only for a criterion you truly cannot check.' + PROOF);
+    expect(facts(AC('1. a'))).toBe('Review facts: The spec lists 1 acceptance criterion; findings.json needs a criteria list with one entry for number 1, with a verdict (met, not-met or unverified) and its evidence, or the round is not green. An unverified criterion keeps the round from green until a person decides, so use unverified only for a criterion you truly cannot check.' + PROOF);
   });
   it('says nothing for prose criteria, a missing section or no spec; comes before the open questions; no quote, dollar, backtick or backslash', () => {
     expect(facts(AC('It works.'))).toBe('');

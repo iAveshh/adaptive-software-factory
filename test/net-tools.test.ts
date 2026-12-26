@@ -484,3 +484,81 @@ describe('net_lock_tools: empty and relative PATH entries', () => {
     expect(rel.out).toContain('is not absolute: bin');
   });
 });
+
+describe('net_lock_tools: the three looks', () => {
+  const LOOKS = ['root', 'zforge-code', 'zforge-agent'];
+  // A sudo in front of the fake one: it knows the three looks by their arguments and runs the test's shell for them.
+  const looks = (b: ReturnType<typeof box>, shell: string): string => {
+    const hook = join(b.dir, 'hook');
+    mkdirSync(hook);
+    writeFileSync(join(hook, 'sudo'), `#!/bin/bash
+who=""
+if [[ " $* " == *" -print "* && " $* " != *" -exec "* ]]; then who=root; [ "$2" != -u ] || who="$3"; fi
+if [ -n "$who" ]; then
+${shell}
+fi
+exec "${join(b.dir, 'fakes', 'sudo')}" "$@"
+`, { mode: 0o755 });
+    return `PATH="${hook}:$PATH"`;
+  };
+
+  it.each(LOOKS)('refuses when only the look as %s gives no output, though it ends well', (who) => {
+    const b = box();
+    b.dirs('opt');
+    const r = b.run({}, looks(b, `[ "$who" != ${who} ] || exit 0`));
+    expect(r.status, r.out.slice(-3000)).not.toBe(0);
+    expect(r.out).not.toContain('LOCKED');
+  });
+
+  it.each(LOOKS)('refuses when only the look as %s ends badly, though it said FXDONE', (who) => {
+    const b = box();
+    b.dirs('opt');
+    const r = b.run({}, looks(b, `[ "$who" != ${who} ] || { echo FXDONE; exit 1; }`));
+    expect(r.status, r.out.slice(-3000)).not.toBe(0);
+    expect(r.out).not.toContain('LOCKED');
+  });
+
+  it.each(LOOKS)('refuses, naming the path, when only the look as %s finds something', (who) => {
+    const b = box();
+    b.dirs('opt');
+    const r = b.run({}, looks(b, `[ "$who" != ${who} ] || { echo /opt/found-by-one; echo FXDONE; exit 0; }`));
+    expect(r.status, r.out.slice(-3000)).not.toBe(0);
+    expect(r.out).toContain('/opt/found-by-one');
+    expect(r.out).not.toContain('LOCKED');
+  });
+
+  it('runs the three looks at the same time, into a folder only the runner user can open', () => {
+    const b = box();
+    b.dirs('opt');
+    const seen = join(b.dir, 'seen');
+    mkdirSync(seen);
+    // Each look waits for the other two to have started: one after the other, the first one gives up.
+    const r = b.run({}, looks(b, `: > "${seen}/$who"
+for n in $(seq 1 100); do [ "$(ls "${seen}" | grep -cv mode)" = 3 ] && break; sleep 0.1; done
+[ "$(ls "${seen}" | grep -cv mode)" = 3 ] || exit 1
+[ "$who" != root ] || stat -c '%a %u' "$RUNNER_TEMP"/look.* > "${seen}/mode"`));
+    expect(r.status, r.out.slice(-3000)).toBe(0);
+    expect(readFileSync(join(seen, 'mode'), 'utf8').trim()).toBe(`700 ${process.getuid!()}`);
+    expect(spawnSync('ls', [b.rt], { encoding: 'utf8' }).stdout).not.toContain('look.');
+  });
+
+  it.each(LOOKS)('waits for every look before it ends, when the look as %s fails at once', (who) => {
+    const b = box();
+    b.dirs('opt');
+    const seen = join(b.dir, 'seen');
+    mkdirSync(seen);
+    const r = b.run({}, `${looks(b, `[ "$who" != ${who} ] || exit 1
+sleep 1; : > "${seen}/$who"`)}
+trap 'echo "ENDED: $(ls "${seen}" | wc -l)"' EXIT`);
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain('ENDED: 2');
+  });
+
+  it('prints the seconds each part took', () => {
+    const b = box();
+    b.dirs('opt');
+    const r = b.run();
+    expect(r.status, r.out.slice(-3000)).toBe(0);
+    expect(r.out).toMatch(/network limit, seconds per part: tool folders \d+, default ACLs \d+, repair \d+, the three looks together \d+\n/);
+  });
+});

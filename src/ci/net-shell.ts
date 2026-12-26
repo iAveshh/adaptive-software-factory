@@ -627,7 +627,7 @@ net_acl_tools() {
 }
 net_lock_tools() {
   local -A mount=()
-  local list d r mp type opts me a out n NET_UNDER NET_BAD NET_OPEN
+  local list d r mp type opts me a out n rc i look bad pids t0=$SECONDS t1 t2 t3 NET_UNDER NET_BAD NET_OPEN
   local -A seen=() NET_TO=()
   local skip=("\${NET_LOCK_SKIP[@]}" "$RUNNER_TEMP/home-zforge-agent" "$RUNNER_TEMP/home-zforge-code" "$WORKTREE")
   local roots=("\${NET_LOCK_ROOTS[@]}") prune=() at=() dirs=()
@@ -666,18 +666,38 @@ net_lock_tools() {
   for d in "\${skip[@]}"; do prune+=(-path "$d" -o); done
   NET_UNDER="$(printf '%s\\n' "\${roots[@]}")"
   at=("\${roots[@]}" -xdev -ignore_readdir_race \\( "\${prune[@]}" -false \\) -prune -o ! -type l ! -type s ! -type b ! -type c)
+  t1=$SECONDS
   net_lock_acls "\${at[@]}" -type d || return 1
+  t2=$SECONDS
   me="$(id -un)"
   # Its exit status says nothing that the three looks below do not.
   sudo -n find -P "\${at[@]}" -perm -o=w \\( -user "$NET_LOCK_FROM" -exec chown -h -- "$me" {} + -o -true \\) -exec chmod o-w -- {} + || true
+  t3=$SECONDS
+  # The three looks only read, so they run at the same time. Their output goes to a folder of the runner's user alone (700).
+  # Each is waited for by its pid, also after one failed; its status and its whole output must be good.
+  look="$(mktemp -d "$RUNNER_TEMP/look.XXXXXX")" || return 1
   # As root: also what an account can reach by name in a folder it cannot list.
-  out="$(sudo -n bash -c "$NET_RUN" sh "$NET_GONE" 5 "$NET_UNDER" find -P "\${at[@]}" -perm -o=w -print)" || return 1
-  [ "$out" = FXDONE ] || { echo "::error::still writable by every account: $(tr '\\n' ' ' <<< "$out")"; return 1; }
+  sudo -n bash -c "$NET_RUN" sh "$NET_GONE" 5 "$NET_UNDER" find -P "\${at[@]}" -perm -o=w -print > "$look/root" &
+  pids=("$!")
   # As each account (-writable asks access(2), so ACLs count), after a check that it is in no other group.
   for a in zforge-code zforge-agent; do
-    out="$(sudo -n -u "$a" -- bash -c 'g="$(id -Gn)"; [ "$g" = "$1" ] || { echo "groups: $g"; exit 0; }; shift; exec bash -c "$@"' sh "$a" "$NET_RUN" sh "$NET_GONE|Permission denied" 5 "$NET_UNDER" find -P "\${at[@]}" -writable -print)" || return 1
-    [ "$out" = FXDONE ] || { echo "::error::the account $a is in another group or can still write: $(tr '\\n' ' ' <<< "$out")"; return 1; }
+    sudo -n -u "$a" -- bash -c 'g="$(id -Gn)"; [ "$g" = "$1" ] || { echo "groups: $g"; exit 0; }; shift; exec bash -c "$@"' sh "$a" "$NET_RUN" sh "$NET_GONE|Permission denied" 5 "$NET_UNDER" find -P "\${at[@]}" -writable -print > "$look/$a" &
+    pids+=("$!")
   done
+  bad="" i=0
+  for a in root zforge-code zforge-agent; do
+    rc=0
+    wait "\${pids[i]}" || rc=$?
+    i=$((i + 1))
+    out="$(cat -- "$look/$a")" || rc=1
+    if [ "$rc" -eq 0 ] && [ "$out" = FXDONE ]; then continue; fi
+    bad=1
+    if [ "$a" = root ]; then echo "::error::still writable by every account: $(tr '\\n' ' ' <<< "$out")"
+    else echo "::error::the account $a is in another group or can still write: $(tr '\\n' ' ' <<< "$out")"; fi
+  done
+  rm -rf -- "$look"
+  echo "network limit, seconds per part: tool folders $((t1 - t0)), default ACLs $((t2 - t1)), repair $((t3 - t2)), the three looks together $((SECONDS - t3))"
+  [ -z "$bad" ]
 }
 net_setup_run() {
   local m="$1" u h hosts

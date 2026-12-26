@@ -88,6 +88,8 @@ export async function readDismissals(gh: Pick<ReviewClient, 'issueComments' | 'p
     if (role === null || !APPROVER_ROLES.has(role)) { out('ignored'); continue; }
     if (c.updatedAt === undefined || Date.parse(c.updatedAt) !== Date.parse(c.at)) { out('edited'); continue; }
     const parsed = parseDismiss(c.body);
+    // `/dismiss stop` overrules a checkpoint's STOP (src/checkpoints/overrule.ts), not a finding.
+    if (parsed?.ok === true && parsed.id === 'stop') { out('ignored'); continue; }
     if (parsed === null) { out('usage'); continue; }
     if (!parsed.ok) { out(parsed.why); continue; }
     const reason = clean(parsed.reason, DISMISS_REASON_CAP, secrets);

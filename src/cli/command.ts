@@ -9,12 +9,15 @@
  *   messages (the trusted shell reads them, scoped to the change, M1).
  * - `done --repo R --pr n --kind <kind> --comment <id> (--commit <sha> --changed yes|no|lost | --changed failed)
  *   [--threads <file>]`: after the run, the replies in the threads passed on (fix) or the "unchanged" comment (revise);
+ *   `--credited "<ids>"` (with earlier): the comments whose points that earlier try may answer "fixed";
  *   `failed`: the one "comment it again" comment of a claimed command whose run failed (B1).
  * - `pending ... --local [--mention "a b"]`: a zforge:local change; only the one note that the member's run answers it.
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { classifyComment, commandDone, pendingCommand } from '../github/command.js';
+import { ANSWERS_MAX, answerLines, classifyComment, commandDone, judgeFix, pendingCommand, peopleFor, type FixJudged } from '../github/command.js';
+import { secretValuesFrom } from '../evidence/secrets.js';
+import { idsNote } from '../local/prompt.js';
 import { GhCliClient } from '../github/client.js';
 import { voiceFromEnv } from '../github/voice.js';
 import { STAGES, type Stage } from '../gates/gates.js';
@@ -40,6 +43,16 @@ const commentId = (s: string): number => {
 function trusted(v: Record<string, unknown>): Record<string, unknown> {
   const temp = process.env['RUNNER_TEMP'];
   return typeof v['config'] === 'string' || temp === undefined ? v : { ...v, config: join(temp, 'zforge.yaml') };
+}
+
+/** The workflow's copy of the agent's answers file: a regular file within the cap, else none. */
+function copied(path: string): string | null {
+  try {
+    const st = lstatSync(path);
+    return st.isFile() && st.size <= ANSWERS_MAX ? readFileSync(path, 'utf8') : null;
+  } catch {
+    return null;
+  }
 }
 
 /** A config that cannot be read says on: then nothing is answered here. */
@@ -81,21 +94,39 @@ export async function commandPending(argv: string[]): Promise<number> {
   const r = await pendingCommand(gh, { pr, issue: issueNo, changeId, stage, facts, log, who: identityFrom(trusted(v)), ...(local === undefined ? {} : { local }), ...(blocked === undefined ? {} : { blocked }) });
   if (r.feedback !== undefined) writeFileSync(join(out, 'feedback.md'), r.feedback, { mode: 0o600 });
   if (r.findings !== undefined) writeFileSync(join(out, 'human-findings.json'), r.findings, { mode: 0o600 });
+  if (r.ids !== undefined) writeFileSync(join(out, 'ids'), idsNote(r.ids), { mode: 0o600 });
   if (r.threads !== undefined) writeFileSync(join(out, 'threads.json'), JSON.stringify(r.threads), { mode: 0o600 });
+  if (r.also !== undefined) writeFileSync(join(out, 'also'), r.also.map((l) => `${l}\n`).join(''), { mode: 0o600 });
   process.stdout.write(`${r.line}\n`);
+  return 0;
+}
+
+/**
+ * `zforge command people --repo R --pr n --stage <stage> --facts <json> --out <file>`: writes zforge-work/people.md's
+ * text to --out when people with write access said something this stage is to know (peopleFor); else writes nothing.
+ */
+export async function commandPeople(argv: string[]): Promise<number> {
+  const v = parse(argv, { repo: { type: 'string' }, pr: { type: 'string' }, stage: { type: 'string' }, facts: { type: 'string' }, out: { type: 'string' } });
+  const stage = required(v, 'stage') as Stage;
+  if (!(STAGES as readonly string[]).includes(stage)) throw new UsageError('--stage must be a stage name');
+  const facts = parseFacts(required(v, 'facts'));
+  const out = required(v, 'out');
+  const text = await peopleFor(client(required(v, 'repo')), { pr: parsePr(required(v, 'pr')), stage, planAt: facts.planUpdatedAt });
+  if (text !== null) writeFileSync(out, text, { mode: 0o600 });
+  process.stdout.write(text === null ? 'people: nothing said\n' : 'people: written\n');
   return 0;
 }
 
 export async function commandDoneCmd(argv: string[]): Promise<number> {
   const v = parse(argv, {
     repo: { type: 'string' }, pr: { type: 'string' }, kind: { type: 'string' }, comment: { type: 'string' }, commit: { type: 'string' }, changed: { type: 'string' },
-    threads: { type: 'string' },
+    threads: { type: 'string' }, findings: { type: 'string' }, answers: { type: 'string' }, 'given-back': { type: 'string' }, credited: { type: 'string' },
   });
   const gh = client(required(v, 'repo'));
   const kind = required(v, 'kind');
   if (kind !== 'revise-spec' && kind !== 'revise-plan' && kind !== 'fix') throw new UsageError('--kind must be revise-spec, revise-plan or fix');
   const changed = required(v, 'changed');
-  if (changed !== 'yes' && changed !== 'no' && changed !== 'lost' && changed !== 'failed') throw new UsageError('--changed must be yes, no, lost or failed');
+  if (changed !== 'yes' && changed !== 'no' && changed !== 'lost' && changed !== 'failed' && !(changed === 'earlier' && kind === 'fix')) throw new UsageError('--changed must be yes, no, lost or failed (a fix also: earlier)');
   // failed (B1): the claimed command's run failed; no commit is needed.
   const commit = changed === 'failed' ? '0'.repeat(40) : required(v, 'commit');
   if (!/^[0-9a-f]{40}$/.test(commit)) throw new UsageError('--commit must be a full commit id');
@@ -108,7 +139,16 @@ export async function commandDoneCmd(argv: string[]): Promise<number> {
       /* no threads file: nothing to reply to */
     }
   }
-  const n = await commandDone(gh, { pr: parsePr(required(v, 'pr')), kind, id: commentId(required(v, 'comment')), commit, changed: changed === 'yes', lost: changed === 'lost', threads, failed: changed === 'failed' });
+  // A fix that ran is judged first, and the verdict printed before anything is posted: it holds when posting fails.
+  let judged: FixJudged | undefined;
+  if (kind === 'fix' && changed !== 'failed') {
+    const given = required(v, 'given-back');
+    if (!/^[0-9]{1,4}$/.test(given)) throw new UsageError('--given-back must be a number');
+    judged = judgeFix({ findings: readFileSync(required(v, 'findings'), 'utf8'), answers: copied(required(v, 'answers')), changed: changed === 'yes', credited: changed === 'earlier' && typeof v['credited'] === 'string' ? v['credited'].split(' ').map(Number) : [], givenBack: Number(given), secrets: secretValuesFrom() });
+    // After the verdict: what the workflow's commit that gives the command back records.
+    process.stdout.write(`${[judged.verdict, ...(judged.verdict === 'retry' ? answerLines(commentId(required(v, 'comment')), judged) : [])].join('\n')}\n`);
+  }
+  const n = await commandDone(gh, { pr: parsePr(required(v, 'pr')), kind, id: commentId(required(v, 'comment')), commit, changed: changed === 'yes' || changed === 'earlier', earlier: changed === 'earlier', lost: changed === 'lost', threads, failed: changed === 'failed', ...(judged === undefined ? {} : { judged }) });
   process.stdout.write(`${kind}: ${n} posted\n`);
   return 0;
 }

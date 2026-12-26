@@ -85,7 +85,7 @@ describe('headless', () => {
   it('builds args', () => {
     const r = adapter.headless(prompt, { cwd: '/x', advisorEnabled: true, model: 'sonnet', allowedBashPrefixes: ['npm test'] });
     expect(r.command).toBe('claude');
-    expect(r.args.slice(0, 6)).toEqual(['-p', prompt, '--output-format', 'json', '--permission-mode', 'dontAsk']);
+    expect(r.args.slice(0, 7)).toEqual(['-p', prompt, '--output-format', 'stream-json', '--verbose', '--permission-mode', 'dontAsk']);
     expect(r.args).not.toContain('--bare');
     const allowed = r.args[r.args.indexOf('--allowedTools') + 1]!;
     for (const t of ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash(git status *)', 'Bash(git commit *)', 'Bash(git push origin HEAD)', 'Bash(gh pr view *)', 'Bash(node .zforge/zforge.mjs evidence write *)', 'Bash(node .zforge/zforge.mjs checkpoint check *)', 'Bash(npm test *)']) {

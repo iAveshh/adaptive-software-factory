@@ -38,6 +38,27 @@ describe('deploy approval by label (deploy.approval: label)', { timeout: 600_000
     expect(sh(p.dir, `git --git-dir="${p.origin}" log --format=%s refs/heads/zforge/issue-1`)).toContain('zforge: evidence for issue-1 (deploy)');
     expect(JSON.parse(readFileSync(join(p.dir, 'deployed.json'), 'utf8'))).toEqual({ hasToken: true, gh: null, sawEvidence: false });
   });
+  it('W30: /zforge before the review of a high-risk change says who is awaited, once', () => {
+    const p = pipeline('dep-asked', { deployApproval: 'label' });
+    const awaited = (): string[] => (p.gh()['comments'] as string[]).filter((c) => c.includes('<!-- zforge:review-awaited '));
+    expect(toVerified(p, { AGENT_FILE: 'src/auth/login.js' }).out).toContain('stage await-review');
+    expect(awaited()).toHaveLength(0);
+    // A label run is no command: it says nothing more.
+    p.job('run', LABELED);
+    expect(awaited()).toHaveLength(0);
+    for (let k = 0; k < 2; k++) expect(p.job('run', COMMENT).out).toContain('stage await-review');
+    expect(awaited()).toHaveLength(1);
+  });
+  it('W17, W7: the run that hands over to the deploy job says where the approval is and what it holds', () => {
+    const p = pipeline('dep-wait', { deployApproval: 'label' });
+    awaiting(toVerified(p));
+    p.approve('deploy');
+    expect(p.job('run', LABELED).stage).toBe('deploy');
+    expect(p.job('run', COMMENT).stage).toBe('deploy');
+    const said = (p.gh()['comments'] as string[]).filter((c) => c.includes('<!-- zforge:deploy-wait '));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(/\/o\/r\/actions\/runs\/[0-9]+/);
+  });
   it('a label added before verification does not count', () => {
     const p = pipeline('dep-early', { deployApproval: 'label' });
     expect(p.job('run', ISSUE).out).toContain('stage await-spec-approval');
@@ -301,5 +322,25 @@ describe('an unfetchable pre-run tip', { timeout: 600_000 }, () => {
     expect(j3.stage, j3.out).toBe('');
     expect(j3.out).not.toContain('stage=deploy');
     expect(j3.out).toContain('stage await-spec-approval');
+  });
+});
+
+describe('a held deploy (F12): "Request changes" while the deploy waits for its environment approval', { timeout: 600_000 }, () => {
+  it('the deploy job refuses and says so once, the next run waits without a second comment, and a dismissal lets it deploy', () => {
+    const p = pipeline('dep-held');
+    const j = toVerified(p);
+    expect(j.stage, j.out).toBe('deploy');
+    p.setGh((s) => { s.reviews.push({ id: 71, author: { login: 'rev1' }, state: 'CHANGES_REQUESTED', body: 'not yet', submittedAt: new Date().toISOString(), commit_id: null }); });
+    const held = (): string[] => (p.gh()['comments'] as string[]).filter((c) => c.includes('Zforge holds the deploy: `rev1` requests changes.'));
+    refusedDeploy(p, p.job('deploy', LABELED));
+    expect(held()).toHaveLength(1);
+    refusedDeploy(p, p.job('deploy', LABELED));
+    const again = p.job('run', COMMENT);
+    expect(again.out).toContain('stage await-review');
+    expect(held()).toHaveLength(1);
+    p.setGh((s) => { s.reviews[0].state = 'DISMISSED'; });
+    expect(p.job('run', COMMENT).stage).toBe('deploy');
+    const d = p.job('deploy', LABELED);
+    expect(d.rc, d.out).toBe(0);
   });
 });

@@ -6,6 +6,7 @@ import { signed, unsigned } from '../github/signature.js';
 import { withoutPostId } from '../github/voice.js';
 import { GhError, APPROVER_ROLES, isBotLogin, unedited, type IssueComment, type ReviewClient, type ReviewComment, type ReviewThread } from '../github/client.js';
 import type { CriterionVerdict } from './criteria.js';
+import type { LoadSaid } from './load.js';
 import { clean, counts, fingerprint, oneLine, PR_DESCRIPTION, visibleCode, type Finding, type Severity } from './findings.js';
 import { CHANGED_FILES_ID } from './zforge-findings.js';
 import { TRUSTED_FINDING_IDS } from './prompt-facts.js';
@@ -204,13 +205,23 @@ export function criteriaTable(criteria: CriterionVerdict[]): { full: string; cut
   const rank = (c: CriterionVerdict): number => (c.verdict === 'met' ? 1 : 0);
   const taken = criteria.map((c, i) => ({ c, i })).sort((a, b) => rank(a.c) - rank(b.c) || a.i - b.i).slice(0, MAX_ROWS)
     .sort((a, b) => a.i - b.i).map((x) => x.c);
-  const rows = taken.map((c) => `| ${c.criterion} | ${VERDICT_TEXT[c.verdict]} | ${evidenceCell(c.evidence)} |`);
+  const by = (c: CriterionVerdict): string => (c.by === undefined ? '' : ` (${c.by}${c.answered === undefined ? '' : `, answered ${c.answered.join(', ')}`})`);
+  const why = (c: CriterionVerdict): string => (c.why === undefined ? '' : ` · Why nothing can run it: ${evidenceCell(c.why)}`);
+  const rows = taken.map((c) => `| ${c.criterion} | ${VERDICT_TEXT[c.verdict]}${by(c)} | ${evidenceCell(c.evidence)}${why(c)} |`);
   const more = criteria.length - taken.length;
   const table = ['| # | Result | What the reviewer saw |', '|---:|---|---|', ...rows, ...(more > 0 ? ['', `(${more} more in the review record ai-review.json)`] : [])].join('\n');
   return {
     full: met === criteria.length ? fold(`<b>What the ticket asked</b> (${count})`, table) : `**What the ticket asked** (${count})\n\n${table}`,
     cut: `**What the ticket asked:** ${count}`,
   };
+}
+
+/** What the reviewer said it did about load, for a person to question; its texts are cleaned again. */
+function loadLine(load: LoadSaid): string {
+  const text = (s: string | undefined): string => oneLine(clean(s ?? '', CRITERION_EVIDENCE_CAP, []));
+  if (!load.needed) return `Under load: no check needed, because ${text(load.why)}`;
+  const why = load.why === undefined ? '' : ` (${text(load.why)})`;
+  return `Under load: needed${why}. ${load.by === 'burst' ? 'Checked by a burst' : 'Checked by reading only, no burst was sent'}: ${text(load.evidence)}`;
 }
 
 /** A body with CRLF line endings made LF (as GitHub may give a body back). */
@@ -355,6 +366,7 @@ export function reviewPayload(rec: ReviewRecord, headSha: string, posted: Readon
   const prev = rec.history.length >= 2 ? new Set(rec.history[rec.history.length - 2]!.open) : undefined;
   const entries: { full: string; cut: string }[] = [];
   if (rec.criteria !== undefined && rec.criteria.length > 0) entries.push(criteriaTable(rec.criteria));
+  if (rec.load !== undefined) entries.push({ full: loadLine(rec.load), cut: 'Under load: see the review record ai-review.json' });
   const gone = notConfirmedList(rec);
   if (gone !== null) entries.push(gone);
   for (const f of inline ? rec.bodyOnly : [...rec.bodyOnly, ...toPost]) {
@@ -1036,8 +1048,10 @@ const pausedCodeMarker = (code: string): string => `<!-- zforge:ai-review-paused
  * already cleaned) and the builder's replies to them. `code` is the tip's CODE SIG. It stays under BODY_CAP: replies are cut from the last one back,
  * then finding lines left out, with a note.
  */
-export function pausedComment(rec: ReviewRecord, replies: Replies, code: string): string {
-  const open = all(rec).filter((f) => f.status === 'open');
+export function pausedComment(rec: ReviewRecord, replies: Replies, code: string, decisions: Decisions = {}): string {
+  // W18: a question a person answered is not open any more, though the record still says so until the next round.
+  const answeredNow = answeredDecisions(rec, decisions);
+  const open = all(rec).filter((f) => f.status === 'open' && !(f.severity === 'decision' && answeredNow.has(f.id)));
   const noop = rec.fixNoop?.codeSig === code;
   // Only the reviewer's own omissions open: the stage never asks the builder, and /zforge runs the reviewer again.
   const owed = reviewerOwed(rec);
@@ -1046,8 +1060,8 @@ export function pausedComment(rec: ReviewRecord, replies: Replies, code: string)
   const why = !noop ? 'The same findings stayed open without progress'
     : rec.fixNoop?.lost === true ? 'The last fix run committed changes that did not reach the branch (the push was refused or did not happen)' : 'The last fix run changed no code and replied to nothing';
   // Criteria the reviewer said it could not check (an explicit unverified with evidence): quoted, and a person decides.
-  const couldNot = open.some((f) => f.id === 'criteria-unverified') ? (rec.criteria ?? []).filter((c) => c.verdict === 'unverified' && c.evidence !== '') : [];
-  const incomplete = open.some((f) => f.id === 'findings-dropped') || (rec.criteria ?? []).some((c) => c.verdict === 'unverified' && c.evidence === '');
+  const couldNot = open.some((f) => f.id === 'criteria-unverified') ? (rec.criteria ?? []).filter((c) => c.verdict === 'unverified' && c.evidence !== '' && c.proofFailed !== true) : [];
+  const incomplete = open.some((f) => f.id === 'findings-dropped') || (rec.criteria ?? []).some((c) => c.verdict === 'unverified' && (c.evidence === '' || c.proofFailed === true));
   // zforge's sentence names at most PAUSED_QUOTED criteria; the reasons follow on their own lines, each in double
   // quotes with any double quote inside turned single, so a reason can neither close its quote nor read as zforge.
   const shown = couldNot.slice(0, PAUSED_QUOTED);
@@ -1077,11 +1091,14 @@ export function pausedComment(rec: ReviewRecord, replies: Replies, code: string)
     '- Push a fix to this branch.',
     `- Comment \`/zforge\` to ${owed || untried ? 'run the reviewer again' : 'have the open findings fixed once more'}.`,
     '- Add the label `zforge:ai-review-override` to accept the change as it is. It counts for the current code only, and the pull request\'s history shows who added it.',
-    '- Close one finding with `/dismiss <id> <reason>`. The id is shown under each finding in the review.',
+    // `/dismiss` closes neither zforge's own findings nor a decision (dismissable): say what does.
+    ...(open.some((f) => f.severity !== 'decision' && !TRUSTED_FINDING_IDS.includes(f.id)) ? ['- Close one finding with `/dismiss <id> <reason>`. The id is shown under each finding in the review.'] : []),
     '',
     'You need write access.',
   ].join('\n');
-  const head = [stopText({ why: `the AI review is paused after round ${rec.round}`, todo }), '', `**Why:** ${because}`, ...reasons, '', '**Open findings:**'];
+  const own = open.filter((f) => TRUSTED_FINDING_IDS.includes(f.id)).map((f) => `\`${f.id}\``);
+  const cannotDismiss = own.length === 0 ? [] : ['', `\`/dismiss\` cannot close zforge's own findings (${own.join(', ')}): only the label \`zforge:ai-review-override\` covers them.`];
+  const head = [stopText({ why: `the AI review is paused after round ${rec.round}`, todo }), ...cannotDismiss, '', `**Why:** ${because}`, ...reasons, '', '**Open findings:**'];
   const entries: { full: string; cut: string }[] = open.map((f) => {
     const line = `- ${TAG[f.severity]} · ${shownPath(f.file)}${f.line === undefined ? '' : `:${f.line}`} · ${titleOf(f)}`;
     return { full: line, cut: line };
@@ -1101,10 +1118,16 @@ export function pausedComment(rec: ReviewRecord, replies: Replies, code: string)
  * `mention`: the requester's logins (item 2), each matched against the login pattern here again; at most 5 are mentioned
  * after zforge's text (the only @mentions in the comment).
  */
-export async function postPaused(gh: ReviewClient, pr: number, rec: ReviewRecord, replies: Replies, code: string, log: PostedLog = new PostedLog({}), mention: string[] = []): Promise<boolean> {
+export async function postPaused(gh: ReviewClient, pr: number, rec: ReviewRecord, replies: Replies, code: string, log: PostedLog = new PostedLog({}), mention: string[] = [], decisions: Decisions = {}): Promise<boolean> {
   const m = pausedCodeMarker(code);
-  if ((await gh.issueComments(pr)).some((c) => c.body.includes(PAUSED_MARKER) && c.body.includes(m) && log.isIssueComment(c))) return false;
-  const body = signed(`${pausedComment(rec, replies, code)}${ccLine(mention)}`);
+  // One pause: this round, and the fix run that changed nothing, when there was one.
+  const at = `<!-- zforge:ai-review-paused-at ${rec.round} ${rec.fixNoop?.codeSig === code ? createHash('sha256').update(rec.fixNoop.at).digest('hex').slice(0, 16) : '-'} -->`;
+  const mine = (await gh.issueComments(pr)).filter((c) => c.body.includes(PAUSED_MARKER) && c.body.includes(m) && log.isIssueComment(c));
+  if (mine.some((c) => c.body.includes(at))) return false;
+  // W18: paused again for the same code: one sentence, not the whole list again.
+  const text = mine.length === 0 ? pausedComment(rec, replies, code, decisions)
+    : [stopText({ why: `the AI review paused again after round ${rec.round}, on the same code`, todo: 'choose one of the ways in the comment above.' }), '', PAUSED_MARKER, m].join('\n');
+  const body = signed(`${text}\n${at}${ccLine(mention)}`);
   log.issueComment(await gh.postComment(pr, body), body);
   return true;
 }

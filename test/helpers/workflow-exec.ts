@@ -67,6 +67,8 @@ else if (a[0] === 'agent-model') console.log('model=');
 // A turn of the merge line: what line wanted answers, and the changes merged in.
 else if (a[0] === 'line' && a[1] === 'wanted') console.log(process.env.LINE_WANTED ?? '');
 else if (a[0] === 'update' && a[1] === 'merged-note' && process.env.MERGED_NOTE) console.log(process.env.MERGED_NOTE);
+// CMD_VERDICT: what command done says about a person's fix (default: every point has an answer).
+else if (a[0] === 'command' && a[1] === 'done' && a.includes('--answers')) console.log(process.env.CMD_VERDICT ?? 'answered');
 else if (a[0] === 'command' && a[1] === 'classify') console.log(process.env.CLASSIFY ?? 'resume');
 else if (a[0] === 'command' && a[1] === 'pending' && process.env.CMD_PENDING && !a.includes('--local')
   && !readFileSync(flag('--log'), 'utf8').includes('Zforge-Command-Handled: ' + process.env.CMD_PENDING)) {
@@ -108,7 +110,7 @@ else if (a[0] === 'facts') {
   // FACTS_FAIL=n: facts fails once next-stage has answered n times.
   const c = process.env.RUNNER_TEMP + '/count';
   if (process.env.FACTS_FAIL && existsSync(c) && Number(readFileSync(c, 'utf8')) >= Number(process.env.FACTS_FAIL)) process.exit(1);
-  console.log('{}');
+  console.log(process.env.FACTS_JSON ?? '{}');
 }
 else if (a[0] === 'next-stage') {
   const stages = process.env.STAGES.split(',');
@@ -123,6 +125,7 @@ else if (a[0] === 'next-stage') {
   // COST_WRITES: as the real CLI, it writes cost.json into the evidence folder (inside the work tree).
   if (process.env.COST_WRITES) { const dir = 'zforge-evidence/' + flag('--change'); mkdirSync(dir, { recursive: true }); writeFileSync(dir + '/cost.json', JSON.stringify({ costUsd: 1, from: flag('--from').split('/').pop() })); }
 }
+else if (a[0] === 'command' && a[1] === 'people' && process.env.PEOPLE) writeFileSync(flag('--out'), process.env.PEOPLE);
 else if (a[0] === 'review' && a[1] === 'post' && process.env.DECIDE) writeFileSync('zforge-evidence/' + flag('--change') + '/ai-review-decisions.json', process.env.DECIDE);
 else if (a[0] === 'review' && a[1] === 'answers' && process.env.DISMISS) writeFileSync('zforge-evidence/' + flag('--change') + '/ai-review.json', process.env.DISMISS);
 else if (a[0] === 'review' && a[1] === 'answers' && process.env.ANSWERS) writeFileSync('zforge-evidence/' + flag('--change') + '/ai-review-decisions.json', process.env.ANSWERS);
@@ -211,11 +214,12 @@ case "$*" in
   "api repos/"*"/reviews"*) echo '[[]]' ;;
   "api repos/"*"/events"*) echo '[[]]' ;;
   "api repos/"*"/comments"*) echo "\${COMMENTS_JSON:-[[]]}" ;;
+  "api -X GET repos/o/r/activity "*) cat "$LOG.activity" 2> /dev/null || exit 1 ;;
   "api repos/"*"/permission") if [ "\${PERM:-}" = fail ]; then exit 1; fi; echo '{"permission":"'"\${PERM:-write}"'"}' ;;
   *".head.repo.full_name"*) if [ -n "\${GATE_FAIL:-}" ]; then exit 1; fi; echo "\${GATE_INFO-o/r zforge/issue-1}" ;;
   "api repos/"*"/pulls?state=all"*) echo "\${JIRA_PRS:-0}" ;;
+  "api repos/"*"/pulls/"*"/files"*) ;;
   "api repos/"*/pulls/[0-9]*) echo '{"user":{"login":"'"\${PR_AUTHOR:-someone}"'"}}' ;;
-  "pr diff"*) echo "" ;;
   *"--json comments"*) echo "\${COMMENTS_N:-Title: t}" ;;
   *"--json author"*) echo "\${PR_AUTHOR:-someone}" ;;
   "issue view"*|"pr view"*) echo "Title: t" ;;

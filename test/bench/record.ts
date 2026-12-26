@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { integrityCounts, testIntegrity, type IntegrityCounts } from '../../src/evidence/test-integrity.js';
 import { scrubSecrets } from '../../src/evidence/scrub.js';
+import { readRunResult } from './budget.js';
 import type { GradeResult } from './grade.js';
 import type { TrialEnd, TrialRun } from './trial.js';
 
@@ -31,10 +32,11 @@ export interface TrialJson {
 }
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+// One JSON object or stream-json lines.
 const readResult = (f: string): { cost: number | null; turns: number } => {
   try {
-    const j = JSON.parse(readFileSync(f, 'utf8')) as { total_cost_usd?: unknown; num_turns?: unknown };
-    return { cost: num(j.total_cost_usd), turns: num(j.num_turns) ?? 0 };
+    const r = readRunResult(readFileSync(f, 'utf8'));
+    return { cost: r.cost, turns: num(r.turns) ?? 0 };
   } catch {
     return { cost: null, turns: 0 };
   }

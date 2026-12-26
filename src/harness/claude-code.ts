@@ -118,14 +118,14 @@ export const REVIEW_REQUEST_FILE = 'data/request.json';
  * The zforge CLI subcommands the AI REVIEWER may call: its only access to the app zforge started. They pin every
  * request to the `aiReview.e2e.ready` origin. Not part of AGENT_CLI_SUBCOMMANDS: the builder's allowance does not change.
  */
-export const REVIEWER_CLI_SUBCOMMANDS = ['review http', 'review screenshot'] as const;
+export const REVIEWER_CLI_SUBCOMMANDS = ['review http', 'review screenshot', 'review burst'] as const;
 
 /** Commands the reviewer never runs: raw HTTP and browser tools could reach any host, with the credential in the env. */
 export const REVIEWER_DENIED_COMMANDS = ['curl', 'wget', 'nc', 'ncat', 'ssh', 'scp', 'rsync', 'npx', 'playwright', 'npm', 'python', 'python3'];
 
 /**
  * The AI reviewer's allowance (stage ai-review): read tools, writes to its output files, `zforge-work/review/data/`
- * (request bodies) and E2E_DIR only, and the two reviewer CLI wrappers (no raw curl or browser: a prefix rule cannot
+ * (request bodies) and E2E_DIR only, and the reviewer CLI wrappers (no raw curl or browser: a prefix rule cannot
  * hold them to one host). No git at all: `git diff*` would also match `git difftool -x <cmd>` (any command) and
  * `git diff --no-index` reads any file; zforge writes the diff to `zforge-work/review/diff.patch` instead.
  * `dontAsk` refuses everything else; the deny list repeats the dangerous parts in case of a broader rule. The builder's
@@ -161,6 +161,7 @@ export const claudeCodeAdapter: HarnessAdapter = {
   advisor: 'native',
   minVersion: MIN_VERSION,
   costReporting: true,
+  showsToolCalls: true,
   ciSetup: [`npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}`, versionCheckLine(MIN_VERSION)],
 
   ciAuth(entry) {
@@ -193,10 +194,12 @@ export const claudeCodeAdapter: HarnessAdapter = {
       denied = opts.local ? [...DENIED, 'Bash(git push*)', 'Bash(gh *)'] : DENIED;
       allowed = [...base, ...(opts.allowedBashPrefixes ?? []).map((p) => `Bash(${validatePrefix(p)} *)`)];
     }
+    // The builder's run is streamed: it shows the tool calls, which `checkpoint confirm` reads. The CI reviewer's is not.
+    const stream = opts.local === true || !opts.reviewer;
     const args = [
       '-p', prompt,
-      '--output-format', opts.local ? 'stream-json' : 'json',
-      ...(opts.local ? ['--verbose'] : []),
+      '--output-format', stream ? 'stream-json' : 'json',
+      ...(stream ? ['--verbose'] : []),
       '--permission-mode', 'dontAsk',
       '--allowedTools', allowed.join(','),
       '--disallowedTools', denied.join(','),
@@ -237,7 +240,7 @@ export const claudeCodeAdapter: HarnessAdapter = {
     try {
       json = JSON.parse(stdout);
     } catch {
-      // A local run streams one JSON object per line; the last `result` line is the run's outcome.
+      // A streamed run prints one JSON object per line; the last `result` line is the run's outcome.
       json = lastResultLine(stdout);
       if (json === undefined) return { costUsd: null, tokens: null, billing, raw: stdout, isError: true };
     }
@@ -341,7 +344,7 @@ function billingOf(stdout: string, env: NodeJS.ProcessEnv): Billing | null {
 }
 
 /** The last stdout line that is a JSON object of `type` `result`, or undefined. */
-function lastResultLine(stdout: string): unknown {
+export function lastResultLine(stdout: string): unknown {
   const lines = stdout.split('\n');
   for (let i = lines.length - 1; i >= 0; i--) {
     try {

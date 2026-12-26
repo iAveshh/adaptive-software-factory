@@ -69,6 +69,27 @@ export function parseHeader(h: string): [string, string] {
 
 export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: Uint8Array; redirect: 'manual'; signal: AbortSignal }) => Promise<Response>;
 
+/** The body of `res` as text, at most BODY_CAP bytes of it. */
+export async function readCapped(res: Response): Promise<{ body: string; cut: boolean }> {
+  if (res.body === null) return { body: '', cut: false };
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let n = 0;
+  let cut = false;
+  for (;;) {
+    const r = await reader.read();
+    if (r.done) break;
+    chunks.push(r.value);
+    n += r.value.byteLength;
+    if (n > BODY_CAP) {
+      cut = true;
+      await reader.cancel();
+      break;
+    }
+  }
+  return { body: Buffer.concat(chunks).subarray(0, BODY_CAP).toString('utf8'), cut };
+}
+
 /**
  * Sends one request and returns the response as text: the status line, the headers (set-cookie values hidden), a blank
  * line and up to BODY_CAP bytes of body, scrubbed of `secrets`. Redirects are never followed (the Location is shown).
@@ -88,25 +109,7 @@ export async function httpRequest(o: {
   res.headers.forEach((value, name) => {
     lines.push(`${name}: ${name.toLowerCase() === 'set-cookie' ? '[value hidden]' : value}`);
   });
-  let body = '';
-  let cut = false;
-  if (o.method !== 'HEAD' && res.body !== null) {
-    const reader = res.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let n = 0;
-    for (;;) {
-      const r = await reader.read();
-      if (r.done) break;
-      chunks.push(r.value);
-      n += r.value.byteLength;
-      if (n > BODY_CAP) {
-        cut = true;
-        await reader.cancel();
-        break;
-      }
-    }
-    body = Buffer.concat(chunks).subarray(0, BODY_CAP).toString('utf8');
-  }
+  const { body, cut } = o.method === 'HEAD' ? { body: '', cut: false } : await readCapped(res);
   const text = `${lines.join('\n')}\n\n${body}${cut ? `\n[body cut at ${BODY_CAP} bytes]` : ''}\n`;
   return scrubSecrets(text, o.secrets);
 }

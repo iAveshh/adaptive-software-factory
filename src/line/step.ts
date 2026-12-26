@@ -9,7 +9,7 @@ import { unsigned } from '../github/signature.js';
 import type { RunGit } from '../git/branch-update.js';
 import { isGateRecord } from '../github/identity.js';
 import { APPROVER_ROLES, isBotLogin, type BranchPull, type BranchPush, type IssueComment, type MergeMethod } from '../github/client.js';
-import { parseCommand } from '../github/command.js';
+import { newestCommand, openFixes, parseCommand } from '../github/command.js';
 import { LOGIN_RE } from '../github/ticket.js';
 import { earlyComment, failedMergeComment, gaveUpComment, lostTurnComment, mergingComment, movedComment, notFinishedComment, outComment, placeComment, refusedMergeComment, reviewComment, scopeComment } from './comments.js';
 import { issueNumberOf } from '../change-id.js';
@@ -164,6 +164,20 @@ export async function readRequest(d: { gh: LineClient; git: RunGit }, change: st
     const offs = marked('off');
     const before = Math.max(request.offAt ?? 0, ...offs.filter((o) => o < id));
     request = offs.some((o) => o > id) ? { counts: false, why: 'none' } : { ...request, ...(before === 0 ? {} : { offAt: before }) };
+  }
+  if (request.counts) {
+    const id = request.id;
+    // A person's fix whose points have no answer yet (given back, not superseded by a newer command) is not merged over.
+    // A merge comment answered so stays answered: it is written again once the points are dealt with.
+    const open = async (): Promise<RequestState> => {
+      if (marked('fix-open').includes(id)) return { counts: false, why: 'none' };
+      const log = await d.git(['log', '--format=%B', '-E', '--grep=^Zforge-(Command-Handled|Usage-Limit|Fix-Unanswered): ', tip]);
+      if (log.code !== 0) return { counts: false, why: 'unreadable', id };
+      const fixes = openFixes(log.stdout);
+      const newest = fixes.size === 0 ? null : await newestCommand(comments, isPerson);
+      return newest !== null && fixes.has(newest.id) ? { counts: false, why: 'fix-open', id } : request;
+    };
+    request = await open().catch((): RequestState => ({ counts: false, why: 'unreadable', id }));
   }
   return { request, tip, comments };
 }

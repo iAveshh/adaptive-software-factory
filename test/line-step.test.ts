@@ -1457,3 +1457,56 @@ describe('zforge line', () => {
     await expect(lineStepCmd([...base, '--config', cfg(), '--change', '../x', '--outcome', 'success'], gh)).rejects.toThrow(/--change/);
   });
 });
+
+describe('a /zforge fix that is still open (W37)', () => {
+  /** A trailer-only commit by the bot on issue-1, as the claim and the give-back are. */
+  function trailer(line: string): void {
+    run(['fetch', '-q', 'origin']);
+    run(['switch', '-q', '-C', 'zforge/issue-1', 'origin/zforge/issue-1']);
+    const before = run(['rev-parse', 'HEAD']);
+    commit({}, `zforge\n\n${line}`);
+    run(['push', '-q', 'origin', 'zforge/issue-1']);
+    hub.moved('zforge/issue-1', before);
+  }
+  /** A fix command claimed and then given back with `line`, and after it the merge command. */
+  function open(line = 'Zforge-Fix-Unanswered'): number {
+    change('issue-1', 1, { 'a.txt': 'a\n' });
+    const fix = ask(1, '/zforge fix the page');
+    trailer(`Zforge-Command-Handled: fix ${fix}`);
+    trailer(`${line}: command ${fix}`);
+    return fix;
+  }
+
+  it.each(['Zforge-Fix-Unanswered', 'Zforge-Usage-Limit'])('is not merged while the command is given back (%s); the merge is asked again afterwards', async (line) => {
+    const fix = open(line);
+    const id = ask(1);
+    await step(ended('issue-1', { command: id }));
+    expect(hub.merges).toEqual([]);
+    expect(store.state.entries).toEqual({});
+    expect(hub.told(1).join('\n')).toContain('a `/zforge fix` still has points without an answer');
+    // Claimed again and answered: the old comment stays answered, a new one counts.
+    trailer(`Zforge-Command-Handled: fix ${fix}`);
+    await step(ended('issue-1'));
+    expect(hub.merges).toEqual([]);
+    ask(1);
+    await step(ended('issue-1'));
+    expect(hub.merges).toHaveLength(1);
+  });
+
+  it('a newer command replaces it, and a used up one no longer counts', async () => {
+    open();
+    const next = ask(1, '/zforge fix again');
+    trailer(`Zforge-Command-Handled: fix ${next}`);
+    ask(1);
+    await step(ended('issue-1'));
+    expect(hub.merges).toHaveLength(1);
+  });
+
+  it('claimed a third time, it is used up', async () => {
+    const fix = open();
+    trailer(`Zforge-Command-Handled: fix ${fix}`);
+    ask(1);
+    await step(ended('issue-1'));
+    expect(hub.merges).toHaveLength(1);
+  });
+});

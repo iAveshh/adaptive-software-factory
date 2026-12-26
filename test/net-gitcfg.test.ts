@@ -276,6 +276,13 @@ describe('network limits: a nested repository is never looked into by a trusted 
     expect(args('').endsWith(' diff-files --quiet')).toBe(true);
   });
 
+  // A background gc after one fetch rewrites `shallow` while the next fetch reads it, and a finished run was rewound.
+  it('git of the fresh repo starts no background maintenance', () => {
+    const fn = /^fgit_once\(\) \{\n[\s\S]*?\n\}\n/m.exec(PRELUDE_CORE)![0];
+    const r = spawnSync('bash', ['-euc', `git() { echo "$@"; }\nFR=/x\nexport ZFORGE_GH=gh\n${fn}fgit_once fetch -q o x`], { encoding: 'utf8' });
+    expect(r.stdout).toContain(' -c gc.auto=0 -c maintenance.auto=false ');
+  });
+
   it.each([['a .git folder', false], ['a .git file into .git/modules', true]] as const)('a gitlink only in .git/index, %s: gone after the install, nothing runs', (_n, gitFile) => {
     const b = box('sub-index');
     b.setup();

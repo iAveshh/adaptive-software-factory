@@ -213,6 +213,12 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     // The person's command takes the place of the AI fix stage; it runs once per job although the fake CLI keeps naming it.
     expect(log.split('\n').filter((l) => l.startsWith('prompt: ')).length).toBe(1);
   });
+  it('(W37) a person\'s fix whose answers cannot be checked stops the run (fails closed)', () => {
+    const fix = `${SHOW_INPUT}cat "$FIXTURE"`;
+    const s = scenario('w37-closed', 'fake', fix, { STUB_PR: '42', STAGES: 'done', CMD_PENDING: 'fix 78', CMD_VERDICT: '' }, { setup: WITH_SPEC('', true) });
+    expect(s.run('run')).not.toBe(0);
+    expect(logOf(s)).toContain('could not be checked');
+  });
   it('(WGB7) B1: two runs, one command: the run that loses the claim runs no agent; a later job sees the claim and runs nothing', () => {
     const fix = `${SHOW_INPUT}cat "$FIXTURE"`;
     const s = scenario('wgb-claim', 'fake', fix, { STUB_PR: '42', STAGES: 'done', CMD_PENDING: 'fix 78' }, { setup: WITH_SPEC('', true) });
@@ -244,6 +250,8 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
       expect(s.run('run'), k).toBe(0);
       expect(logOf(s), k).toContain('cli command classify --repo o/r --pr 42 --comment 91');
       expect(readFileSync(join(s.dir, 'ghenv'), 'utf8').includes('ZFORGE_SKIP=1'), k).toBe(skip);
+      // W30: only a plain /zforge is owed an answer when nothing moves.
+      expect(readFileSync(join(s.dir, 'ghenv'), 'utf8').includes('ZFORGE_ASKED=1'), k).toBe(k === 'resume');
     }
   });
   it('(WGC1) item 8 and M1: before a build the default branch is merged in by zforge-bot; another change\'s persist commits never move this change\'s spec and plan times', () => {
@@ -310,7 +318,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     const run = (name: string, id: number, mutate: (s: string) => string): { s: ReturnType<typeof scenario>; before: string } => {
       const s = scenario(name, 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'done', CMD_PENDING: `update ${id}`, REAL_CLI: bundle, ZFORGE_TICKET_SIG: '' }, { preBranch: true });
       const before = remoteRef(s);
-      expect(s.run('run', {}, mutate)).toBe(0);
+      expect(s.run('run', {}, mutate) === 0).toBe(name !== 'w39-later');
       return { s, before };
     };
     const tipMessage = (s: ReturnType<typeof scenario>): string => sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%B zforge/issue-1`);
@@ -323,6 +331,10 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     expect(logOf(prot.s)).not.toContain('already has everything');
     expect(remoteRef(prot.s)).toBe(prot.before);
     expect(logOf(prot.s)).toContain('<!-- zforge:update-later 94 -->');
+    // F11: that note is no reason for a stop, so a later failure of the run still gets its own comment.
+    const later = run('w39-later', 96, (script) => landed('AGENTS.md')(script).replace('    case "$UPD" in\n      merged) continue ;;', () => '    false\n    case "$UPD" in\n      merged) continue ;;'));
+    expect(logOf(later.s)).toContain('<!-- zforge:update-later 96 -->');
+    expect(logOf(later.s)).toContain('Zforge run failed; see workflow logs.');
     // The default branch cannot be read: not claimed either.
     const unread = run('w39-unread', 95, (script) => {
       const at = 'refs/heads/$DEFAULT_BRANCH:refs/remotes/now';
@@ -483,6 +495,14 @@ exec "${real}" "$@"
       expect(Date.now() - t).toBeLessThan(55_000);
       expect(s.out()).toContain('could not reach GitHub (try 1); trying again');
       expect(remoteShow(s, 'spec.md').trim()).toBe('spec');
+    }, 120_000);
+
+    it('a read that meets a shallow file changed under it is tried again', () => {
+      const s = net('net-shallow', { read: '[ -n "${GIT_DIR:-}" ] && [ ! -e "$D/hit" ] && touch "$D/hit"', message: 'fatal: shallow file has changed since we read it' });
+      expect(s.run('run', {}, quick), s.out()).toBe(0);
+      expect(s.out()).toContain('shallow file has changed since we read it');
+      expect(s.out()).toContain('could not reach GitHub (try 1); trying again');
+      expect(logOf(s)).not.toContain('rewound');
     }, 120_000);
 
     it('a refusal is no network failure: it is not tried again', () => {

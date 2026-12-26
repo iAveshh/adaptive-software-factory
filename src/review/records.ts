@@ -1,8 +1,12 @@
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { CRITERIA_UNVERIFIED_ID, type CriterionVerdict } from './criteria.js';
-import { counts, DROPPED_ID, fingerprint, isGreen, PR_DESCRIPTION, type Finding, type validateFindings } from './findings.js';
+import type { LoadSaid } from './load.js';
+import { LOAD_UNCHECKED_ID } from './load.js';
+import { sliceSafe } from '../cli/pr-body.js';
+import { CAPS, clean, counts, DROPPED_ID, fingerprint, isGreen, oneLine, PR_DESCRIPTION, type Finding, type validateFindings } from './findings.js';
 import { CHANGED_FILES_ID, START_IDS } from './zforge-findings.js';
 import { TRUSTED_FINDING_IDS } from './prompt-facts.js';
 import { modelId } from '../config/schema.js';
@@ -49,10 +53,14 @@ export interface ReviewRecord {
   dropped?: number;
   /** The checked verdict per acceptance criterion of this round (computed by trusted code). */
   criteria?: CriterionVerdict[];
+  /** What the reviewer said it did about load; absent when it did not show it (then load-unchecked says why). */
+  load?: LoadSaid;
   /** The highest id of a `/dismiss` comment already handled (set by trusted code). */
   dismissReadTo?: number;
   /** The highest issue-comment and review-comment id already answered with a `/decide` note (set by trusted code). */
   decideReadTo?: { issue?: number; review?: number };
+  /** sha256 of the pr.md this round reviewed (set by trusted code; absent when there was none). */
+  prSha?: string | undefined;
   /** What the second look did in this round; written only when aiReview.secondLook is on. */
   secondLook?: SecondLookSummary | undefined;
 }
@@ -67,6 +75,7 @@ const findingSchema = z.object({
   file: z.string(),
   line: z.number().int().positive().optional(),
   criterion: z.number().int().positive().optional(),
+  dependsOn: z.string().optional(),
   title: z.string(),
   body: z.string(),
   suggestion: z.string().optional(),
@@ -108,7 +117,11 @@ const recordSchema = z.object({
   dropped: z.number().int().nonnegative().optional(),
   criteria: z.array(z.object({
     criterion: z.number().int().positive(), verdict: z.enum(['met', 'not-met', 'unverified']), evidence: z.string(),
+    by: z.enum(['live', 'test', 'code']).optional(), proofFailed: z.literal(true).optional(),
+    answered: z.array(z.number().int()).optional(), why: z.string().optional(),
   })).optional(),
+  prSha: z.string().optional(),
+  load: z.object({ needed: z.boolean(), why: z.string().optional(), by: z.enum(['burst', 'code']).optional(), evidence: z.string().optional() }).optional(),
   dismissReadTo: z.number().int().positive().optional(),
   decideReadTo: z.object({ issue: z.number().int().positive().optional(), review: z.number().int().positive().optional() }).optional(),
   secondLook: z.object({
@@ -206,6 +219,15 @@ export function answeredIds(decisions: Decisions, current: Finding[]): Set<strin
 }
 
 /**
+ * The findings that wait for a person's answer: not a decision, naming in `dependsOn` a decision of `current` that is
+ * open and not answered. The builder cannot fix them yet, so they start no fix and count toward no pause.
+ */
+export function waitingFindings(current: Finding[], answered: ReadonlySet<string>): Set<Finding> {
+  const asked = new Set(current.filter((f) => f.severity === 'decision' && f.status === 'open' && !answered.has(f.id)).map((f) => f.id));
+  return new Set(current.filter((f) => f.severity !== 'decision' && f.dependsOn !== undefined && asked.has(f.dependsOn)));
+}
+
+/**
  * A low that is open and has a builder reply (a text that is not blank) is closed by the reply: `accepted`, closed in
  * this record's round by `reply`; green is computed again with no decision answered. Only a recorded low counts, and
  * never a zforge-computed finding. A reply counts only when it was written after the record (`reply.at` parses and is
@@ -233,7 +255,26 @@ export function closeRepliedLows(rec: ReviewRecord, replies: Replies, now?: stri
  * zforge's findings that only another reviewer round clears: the reviewer's own omissions, and a round spoiled by
  * files that changed during the review run. The start findings are not here: the builder can fix a failed start.
  */
-export const REVIEWER_OWED_IDS: readonly string[] = [DROPPED_ID, CRITERIA_UNVERIFIED_ID, CHANGED_FILES_ID];
+export const REVIEWER_OWED_IDS: readonly string[] = [DROPPED_ID, CRITERIA_UNVERIFIED_ID, CHANGED_FILES_ID, LOAD_UNCHECKED_ID];
+
+/** sha256 of the pull request description (pr.md) in the evidence folder `root`; undefined when there is none. */
+export function prSha(root: string): string | undefined {
+  try {
+    return createHash('sha256').update(readFileSync(join(root, 'pr.md'))).digest('hex');
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A finding about the description itself is open and pr.md is not the one the round reviewed (W29): no code changed,
+ * yet there is something new to review. A finding moved there from a file outside the change is about code: not this.
+ */
+export function descriptionRepaired(root: string, rec: ReviewRecord): boolean {
+  const now = prSha(root);
+  return rec.prSha !== undefined && now !== undefined && now !== rec.prSha
+    && blockingFindings(rec).some((f) => f.file === PR_DESCRIPTION && f.outside !== true && !TRUSTED_FINDING_IDS.includes(f.id));
+}
 
 /** The findings that block green, decisions aside, as in isGreen: a low that is open, a high or medium not fixed. */
 export const blockingFindings = (rec: ReviewRecord): Finding[] =>
@@ -258,12 +299,21 @@ export function reviewerOwed(rec: ReviewRecord): boolean {
 }
 
 /**
- * A previous finding the new round left out, checked against the current change: a file the change no longer touches
- * makes it fixed; a line outside the file's current hunks moves it to the review body without its line.
+ * A previous finding the new round left out, checked against the current change: a line outside the file's current hunks
+ * moves it to the review body without its line. A file that is no longer among the changed files closes a low or a
+ * decision only. A file this change added and then renamed leaves that list too, and the list cannot tell that from a
+ * removed one, so an open high or medium stays open on the PR description until the reviewer says it is fixed.
  */
 function recheck(f: Finding, current: { changedFiles: ReadonlySet<string>; hunks: Record<string, [number, number][]> }): { f: Finding; inline: boolean } {
   const { line, ...rest } = f;
-  const out: Finding = f.file !== PR_DESCRIPTION && !current.changedFiles.has(f.file) ? { ...rest, status: 'fixed' } : { ...rest };
+  let out: Finding = { ...rest };
+  if (f.file !== PR_DESCRIPTION && !current.changedFiles.has(f.file)) {
+    if ((f.severity === 'high' || f.severity === 'medium') && f.status === 'open') {
+      const header = `On ${clean(oneLine(f.file), 300, [])} (no longer among the changed files; the reviewer has not said it is fixed):\n\n`;
+      // `outside`: the reviewer's "fixed" still counts only once the code changed, as for a finding about a file.
+      out = { ...rest, file: PR_DESCRIPTION, outside: true, body: sliceSafe(header + f.body, CAPS.body) };
+    } else out = { ...rest, status: 'fixed' };
+  }
   const hunks = Object.hasOwn(current.hunks, f.file) ? current.hunks[f.file] : undefined;
   if (line !== undefined && Array.isArray(hunks) && hunks.some(([a, b]) => line >= a && line <= b)) return { f: { ...out, line }, inline: true };
   return { f: out, inline: false };
@@ -296,7 +346,7 @@ export function nextRecord(prev: ReviewRecord | null, input: {
   codeSig: string; at: string; depth: Depth; level?: ReviewLevel | undefined; model?: string | undefined; validated: ReturnType<typeof validateFindings>;
   current: { changedFiles: string[]; hunks: Record<string, [number, number][]> };
   e2e: { passed: number; failed: number }; answered: ReadonlySet<string>;
-  dropped?: number | undefined; criteria?: CriterionVerdict[] | undefined; secondLook?: SecondLookSummary | undefined;
+  dropped?: number | undefined; criteria?: CriterionVerdict[] | undefined; load?: LoadSaid | undefined; secondLook?: SecondLookSummary | undefined; prSha?: string | undefined;
 }): ReviewRecord {
   const round = (prev?.round ?? 0) + 1;
   const rf = roundFindings(prev, input.validated, input.current);
@@ -322,10 +372,14 @@ export function nextRecord(prev: ReviewRecord | null, input: {
     out.closedBy = TRUSTED_FINDING_IDS.includes(f.id) ? 'trusted' : f.status === 'accepted' ? 'reply' : !validatedIds.has(f.id) ? 'left-change' : 'fix';
     return out;
   };
-  const findings = rf.findings.map(stamp);
-  const bodyOnly = rf.bodyOnly.map(stamp);
-  const all = [...findings, ...bodyOnly];
-  const open = all.filter((f) => f.status === 'open' && f.severity !== 'decision');
+  const stamped = [...rf.findings, ...rf.bodyOnly].map(stamp);
+  // dependsOn stays only where it names an open, unanswered decision of this round.
+  const waiting = waitingFindings(stamped, input.answered);
+  for (const f of stamped) if (!waiting.has(f)) delete f.dependsOn;
+  const findings = stamped.slice(0, rf.findings.length);
+  const bodyOnly = stamped.slice(rf.findings.length);
+  const all = stamped;
+  const open = all.filter((f) => f.status === 'open' && f.severity !== 'decision' && !waiting.has(f));
   const entry: ReviewRound = {
     round,
     codeSig: input.codeSig,
@@ -349,8 +403,10 @@ export function nextRecord(prev: ReviewRecord | null, input: {
     history: [...(prev?.history ?? []), entry],
     ...(input.dropped !== undefined && input.dropped > 0 ? { dropped: input.dropped } : {}),
     ...(input.criteria !== undefined ? { criteria: input.criteria } : {}),
+    ...(input.load !== undefined ? { load: input.load } : {}),
     ...(prev?.dismissReadTo !== undefined ? { dismissReadTo: prev.dismissReadTo } : {}),
     ...(prev?.decideReadTo !== undefined ? { decideReadTo: prev.decideReadTo } : {}),
     ...(input.secondLook !== undefined ? { secondLook: input.secondLook } : {}),
+    ...(input.prSha !== undefined ? { prSha: input.prSha } : {}),
   };
 }

@@ -576,19 +576,33 @@ _No longer applies: OpenCode support removed (2026-12-16); the open steps below 
 
 T8 and T9 of `acceptance/team-trial.md` are repaired on a branch (plan `2026-12-24-missed-questions-and-second-deploy.md`) and were seen working on real GitHub on 2026-12-24 (runs in the same file).
 
-## Stress test: learn first, then repair (owner, 2026-12-24)
+## Stress test: learnings and repairs (owner, 2026-12-24 and 25)
 
 The owner's ruling: "lets complete all the waves record learnings and then will think about this". What each wave of the stress test teaches stands in `acceptance/stress-test.md`.
+
+On 2026-12-25 the owner changed this for bugs: the serious ones are repaired now, before the next release, and so are other bugs that are found on the way. New features (which model builds, an effort setting, learning between tickets) still wait until after the last wave.
+
+- [x] Work is not lost at the time limit or after a failed git read (W6, W19, W34): merged, PR 76.
+- [x] A person's `/zforge fix` stays open until every point has an answer (W37, W22): merged, PR 77.
+- [x] The merge line respects "Request changes" and never stops silently (also W39): merged, PRs 78 and 83.
+- [x] The AI review asks for proof and looks at load (W31, W38, part of W33): merged, PR 79.
+- [x] An advisor or reviewer answer counts only when zforge saw it, and a STOP is kept (W3, W4): merged, PR 81.
+- [x] The risk tier sees both names of a renamed file, and changes with more than 300 files work: merged, PR 82.
+- [ ] zforge goes on after an answer or a dismissal, and agents read what people wrote: PR 84.
+- [ ] The faults of the merge line (repaired in PRs 78 and 83) and the smaller gaps seen in wave 3: PR 85 holds the waits without a word and part of the slow start. The State column of `acceptance/stress-test.md` says what is still open.
+- [ ] Waves 4 and 5 run with the repairs and show whether they hold on real GitHub.
+
+The waves:
 
 - [x] Wave 1 (10 small tickets): learnings W1 to W18 recorded.
 - [x] Wave 2 (24 connected tickets): learnings W19 to W39 recorded.
 - [x] Wave 3 (20 tickets that collide on purpose): learnings W40 to W67 recorded.
 - [ ] Wave 4: record its learnings.
 - [ ] Wave 5: record its learnings.
-- [ ] After the last wave, with the owner: go through all open learnings together and decide what is repaired, in which order, and what stays as it is.
+- [ ] After the last wave, with the owner: go through the learnings that are still open and decide on the new features among them.
 - [ ] In the same talk: should zforge learn from its own runs? That is Phase 2 and the parked branch `lessons` (one lesson per change, read by later agents). It was parked because ticket text could influence later agents, and because no need was shown.
 
-Changed on 2026-12-25: the owner wants the serious bugs repaired at once ("fix these"); the first pull requests (76 to 79) are open. They are to go into the test repository between waves 3 and 4. From wave 4 on Sonnet 5.6 builds and Opus 5.6 reviews; the ceiling of the whole test is 300 USD at API prices, on the owner's licence.
+Changed on 2026-12-25: the owner wants the serious bugs repaired at once ("fix these"); pull requests 76 to 79 and 81 to 83 are merged (2026-12-26). They go into the test repository between waves 3 and 4. None of them has been seen on real GitHub yet; wave 4 is that test. From wave 4 on Sonnet 5.6 builds and Opus 5.6 reviews; the ceiling of the whole test is 300 USD at API prices, on the owner's licence.
 
 Three learnings of wave 3 wait for the talk after the last wave: the step that solves conflicts may touch only the files with a conflict (W43), the override of the review counts for one state of the code (W58), and nobody in zforge may renumber a migration (W59).
 

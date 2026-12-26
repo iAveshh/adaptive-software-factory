@@ -218,7 +218,7 @@ describe('sign-in (agents[0] through adapter.ciAuth)', () => {
     },
     {
       name: 'copilot / openai-compatible', agent: { harness: 'copilot', auth: 'openai-compatible', model: 'gpt-x', baseUrl: 'https://llm.example.com/v1', secret: 'LLM_API_KEY' },
-      env: { COPILOT_PROVIDER_BASE_URL: 'https://llm.example.com/v1', COPILOT_PROVIDER_API_KEY: S('LLM_API_KEY'), COPILOT_MODEL: 'gpt-x', COPILOT_AUTO_UPDATE: 'false' },
+      env: { COPILOT_PROVIDER_BASE_URL: 'https://llm.example.com/v1', COPILOT_PROVIDER_API_KEY: S('LLM_API_KEY'), COPILOT_MODEL: 'gpt-x', COPILOT_AUTO_UPDATE: 'false', ZFORGE_CREDENTIAL_OWN: '1' },
       secret: 'LLM_API_KEY', perms: {},
     },
   ];
@@ -561,9 +561,9 @@ describe('the inline output check', () => {
   };
   const RETRY = '{"type":"retry","attempt":2,"error":{"type":"provider.internal","message":"mock error 500","status":500}}';
   const OK = '{"type":"step_start","part":{}}\n{"type":"text","part":{"text":"done"}}\n{"type":"step_finish","part":{"reason":"stop"}}\n';
-  /** The strict inline output check, byte for byte (OpenCode's retry exemption, commit d00965d, went with OpenCode). */
-  const STRICT_CHECK = "if ! node -e 'const t=require(\"fs\").readFileSync(process.argv[1],\"utf8\");let o;try{o=[JSON.parse(t)]}catch{o=t.split(\"\\n\").map((l)=>{try{return JSON.parse(l)}catch{return null}})}o=o.filter((x)=>x&&typeof x===\"object\"&&!Array.isArray(x));if(o.length===0||o.some((x)=>x.is_error===true||x.type===\"error\"||x.level===\"error\"||x.status===\"error\"||(typeof x.error===\"string\"&&x.error!==\"\")||(typeof x.error===\"object\"&&x.error!==null)))process.exit(1)' \"$result\" 2> /dev/null; then bad=1; fi";
-  it('Claude Code and Copilot render the strict inline check byte for byte as before', () => {
+  /** The strict inline output check, byte for byte (OpenCode's retry exemption, commit d00965d, went with OpenCode). A stream's result line decides. */
+  const STRICT_CHECK = "if ! node -e 'const t=require(\"fs\").readFileSync(process.argv[1],\"utf8\");let o;try{o=[JSON.parse(t)]}catch{o=t.split(\"\\n\").map((l)=>{try{return JSON.parse(l)}catch{return null}})}o=o.filter((x)=>x&&typeof x===\"object\"&&!Array.isArray(x));const r=o.filter((x)=>x.type===\"result\"&&typeof x.subtype===\"string\").slice(-1);if(r.length)o=r;if(o.length===0||o.some((x)=>x.is_error===true||x.type===\"error\"||x.level===\"error\"||x.status===\"error\"||(typeof x.error===\"string\"&&x.error!==\"\")||(typeof x.error===\"object\"&&x.error!==null)))process.exit(1)' \"$result\" 2> /dev/null; then bad=1; fi";
+  it('Claude Code and Copilot render the strict inline check byte for byte', () => {
     expect(harnessStep('run')['run']).toContain(STRICT_CHECK);
     expect(harnessStep('deploy')['run']).toContain(STRICT_CHECK);
     const cp = render(mk({ harness: 'copilot', harnessVersion: '1.2.3' }), getAdapter('copilot'));
@@ -1443,7 +1443,7 @@ describe('trusted format step (stack.formatCommand)', () => {
     expect(assign('deploy')).toBe("FORMAT_NOTE=''");
     expect((harnessStep('run')['run'] as string).split('\n')).toContain("FORMAT_NOTE=''");
     const prompt = (harnessStep('run')['run'] as string).split('\n').find((l) => l.trim().startsWith('ZFORGE_PROMPT='))!;
-    expect(prompt).toContain('such as another package script or tool.$FORMAT_NOTE${CMD_NOTE:-}"');
+    expect(prompt).toContain('such as another package script or tool.$FORMAT_NOTE${CMD_NOTE:-}${RUN_NOTE:-}"');
     for (const job of ['run', 'deploy']) expect((w['jobs'][job].steps as Obj[]).find((s) => s['id'] === 'config')!['env']['ZFORGE_COMMANDS']).toBe(commandsFingerprint(withFormat()));
   });
 });
@@ -1515,8 +1515,9 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (review fixes of T8 and T9): deploy-check passes the default branch (and, in the AI renders,
     // `review waiting` takes --local); render diff checked.
     // Re-pinned 2026-12-24 (failure comment, third round): three lines of the failure comment in each copy; render diff checked.
-    // Re-pinned 2026-12-25 (the workflow's stop texts in the approved layout): only the texts of comments, the deploy job's
-    // deployed comment (merge box, spend fold) and RUN_URL; render diff checked.
+    // Re-pinned 2026-12-25 (a person's /zforge fix needs an answer for every point, W37): answers_take, give_back (limit_free uses it),
+    // fix_input, fix_done, the longer fix note, the run's stop, and the refused Zforge-Fix-Unanswered line (render diff checked).
+  // The same day: the recorded answers (Zforge-Fix-Answer) in fix_done and in the refused trailers (render diff checked).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' }, mergeLine: { enabled: false } };
     // Re-pinned 2026-12-24 (main PRs 67, 70 and 71 merged into the merge line branch): with the prelude's sha256 masked, these renders
     // are byte for byte main's (checked for these six configs and one with the second look, ci and the network limits).
@@ -1536,6 +1537,10 @@ describe('AI review in the workflow', () => {
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
 
+  // Re-pinned 2026-12-25 (a person's /zforge fix needs an answer for every point, W37): answers_take, give_back (limit_free uses it),
+  // fix_input, fix_done, the longer fix note, the run's stop, and the refused Zforge-Fix-Unanswered line (render diff checked).
+  // The same day: the recorded answers (Zforge-Fix-Answer) in fix_done and in the refused trailers (render diff checked).
+  // Re-pinned 2026-12-26 (a retried /zforge fix is compared with the code before its first try): earlier_fix and cmd_done.
   it('off: equals the workflow rendered before the AI reviewer, byte for byte', () => {
     // Re-pinned 2026-12-25 (W39: branch_update reads the default branch again for /zforge update; only that block differs, render diff checked).
     // Re-pinned 2026-12-21: the Claude Code pin moved to 2.1.354 (the claude-code values only).
@@ -1729,7 +1734,7 @@ describe('AI review in the workflow', () => {
   it('on: with a CI agent a /dismiss run records the dismissals and ends before any stage; in local mode the loop goes on (S1)', () => {
     const run = runOf(on, 'run', 'harness');
     expect(run).toContain('if [ "${ZFORGE_DISMISS_RUN:-}" = true ]; then DISMISS_RUN=1; fi');
-    expect(run).toMatch(/if \[ "\$i" = 1 \] && \[ -n "\$DISMISS_RUN" \] && \[ -z "\$LOCAL_MODE" \]; then\s+if \[ -n "\$PR" \]; then ai_answers \|\| \{ FAILED=1; break; \}; fi\s+echo "::notice::a \/dismiss run reads and records dismissals only"\s+DONE=1\s+break\s+fi\s[\s\S]*?if \[ "\$i" = 1 \] && \[ -n "\$ANSWER_RUN" \]; then\s+compute_facts/);
+    expect(run).toMatch(/if \[ "\$i" = 1 \] && \[ -n "\$DISMISS_RUN" \] && \[ -z "\$LOCAL_MODE" \]; then\s+GOES_ON=""\s+if \[ -n "\$PR" \]; then\s+before="\$\(ai_record_sig\)"\s+ai_answers \|\| \{ FAILED=1; break; \}[\s\S]*?echo "::notice::this \/dismiss run recorded the dismissals; nothing else for it to do"\s+DONE=1\s+break\s+fi\s[\s\S]*?if \[ "\$i" = 1 \] && \[ -n "\$ANSWER_RUN" \]; then\s+compute_facts/);
     const local = render(ai({ harness: undefined, agents: [], localHarnesses: ['claude-code'] }));
     expect(runOf(local, 'run', 'harness')).toContain('[ -n "$DISMISS_RUN" ] && [ -z "$LOCAL_MODE" ]');
   });
@@ -1753,8 +1758,8 @@ describe('AI review in the workflow', () => {
     expect((local['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'harness')!['env']['ZFORGE_ANSWER_RUN']).toBeDefined();
     const run = runOf(on, 'run', 'harness');
     expect(run).toContain('if [ "${ZFORGE_ANSWER_RUN:-}" = true ]; then ANSWER_RUN=1; fi');
-    // The stage is computed first; at any stage but a wait the run ends before it reads or pushes anything.
-    expect(run).toMatch(/if \[ "\$i" = 1 \] && \[ -n "\$ANSWER_RUN" \]; then\s+compute_facts\s+compute_stage\s+case "\$STAGE" in\s+await-decision \| await-ai-review-help\) ;;[\s\S]*?DONE=1\s+break[\s\S]*?esac\s+fi\s+if \[ -n "\$PR" \]; then ai_answers/);
+    // The stage is computed first; where nothing is left to do with the answers the run ends before it reads or pushes anything.
+    expect(run).toMatch(/if \[ "\$i" = 1 \] && \[ -n "\$ANSWER_RUN" \]; then\s+compute_facts\s+compute_stage\s+GOES_ON=""\s+case "\$STAGE" in\s+await-decision \| await-ai-review-help\) GOES_ON=1 ;;\s+ai-review\) if ai_fact unreviewed; then GOES_ON=1; fi ;;\s+esac\s+if \[ -z "\$GOES_ON" \]; then/);
   });
 
   it('on: a dispatched run of a change without an open pull request stops before anything runs', () => {
@@ -2729,7 +2734,8 @@ describe('network limits in the workflow (Phase 3, Tasks 11 and 12)', () => {
     expect(run.indexOf('net')).toBeLessThan(run.indexOf('deps'));
     expect(run.indexOf('net')).toBeLessThan(run.indexOf('harness'));
     const s = stepOf(o, 'run', 'net')!;
-    expect(s['if']).toBe("env.ZFORGE_SKIP != '1'");
+    // The merge line is on by default: not for a /zforge merge run.
+    expect(s['if']).toBe("env.ZFORGE_SKIP != '1' && env.ZFORGE_MERGE_RUN != '1'");
     // Lists and mode are literals of the render (the fingerprint covers them); the default registry is added to deps.
     const want = { ZFORGE_NET_MODE: mode, ZFORGE_NET_DEPS: 'registry.npmjs.org registry.example', ZFORGE_NET_TESTS: 'tests.example' };
     expect(s['env']).toMatchObject(want);
@@ -3127,6 +3133,19 @@ describe('the merge line in the workflow', () => {
     }
   });
 
+  it('with the network limit, only the run job leaves the set-up and the install out of a /zforge merge run', () => {
+    const stack = { language: 'ts', testCommand: 'npm test', installCommand: 'npm ci' };
+    const net = { stack, network: { mode: 'enforce' as const, deps: [], tests: [] } };
+    const merge = "env.ZFORGE_SKIP != '1' && env.ZFORGE_MERGE_RUN != '1'";
+    const w = render(mk(net));
+    expect(stepOf(w, 'run', 'net')['if']).toBe(merge);
+    expect(stepOf(w, 'run', 'deps')['if']).toBe(merge);
+    expect(stepOf(w, 'deploy', 'deps')['if']).toBe("env.ZFORGE_SKIP != '1'");
+    expect(stepOf(render(mk({ ...net, ...off })), 'run', 'deps')['if']).toBe("env.ZFORGE_SKIP != '1'");
+    // Without the limit the install stays as it was.
+    expect(stepOf(render(mk({ stack })), 'run', 'deps')['if']).toBe("env.ZFORGE_SKIP != '1'");
+  });
+
   it('on: in a turn verify and the AI review hear what was merged in, and only the run loop knows the stage resolve', () => {
     const run = stepOf(onAi, 'run', 'harness')['run'] as string;
     expect(run).toContain('{ [ "$stage" = verify ] || [ "$stage" = ai-review ]; }; then ZFORGE_PROMPT="$ZFORGE_PROMPT${TURN_NOTE:-}"');
@@ -3290,5 +3309,13 @@ describe('no second deploy request for the same code (T9)', () => {
     expect(ask('echo ask=yes')).toBe('ask=yes\n');
     expect(ask('echo ask=no; return 1')).toBe('ask=yes\n');
     expect(ask('return 1')).toBe('ask=yes\n');
+  });
+});
+
+describe('backticks in the text of a comment', () => {
+  it('are escaped: a backtick in a double-quoted shell string would run as a command', () => {
+    const texts = [renderWorkflow(mk({}), adapter), PRELUDE_CORE].join('\n');
+    const bad = texts.split('\n').filter((l) => !/^\s*#/.test(l) && /(?:comment |SAVED_NOTE=)"(?:[^"\\]|\\.)*(?<!\\)`/.test(l));
+    expect(bad).toEqual([]);
   });
 });

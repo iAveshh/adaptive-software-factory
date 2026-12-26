@@ -37,7 +37,9 @@ export function bareGit(gitDir: string, identity?: { name: string; email: string
     ...(author === undefined ? {} : { GIT_AUTHOR_NAME: author.name, GIT_AUTHOR_EMAIL: author.email }),
     ...(identity === undefined ? {} : { GIT_COMMITTER_NAME: identity.name, GIT_COMMITTER_EMAIL: identity.email }),
   });
-  return spawnGit(env, undefined);
+  const git = spawnGit(env, undefined);
+  // As the workflow's fgit: no automatic maintenance, which would rewrite files while the next fetch reads them.
+  return (args) => git(['-c', 'gc.auto=0', '-c', 'maintenance.auto=false', ...args]);
 }
 
 /** git with `env` in `cwd` (HARDENED options first). */

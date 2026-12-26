@@ -19,7 +19,7 @@ function rules(h: string, args: string[]): { allowed: string[]; denied: string[]
 }
 
 const WRAPPERS: Record<string, string[]> = {
-  'claude-code': ['Bash(node .zforge/zforge.mjs review http *)', 'Bash(node .zforge/zforge.mjs review screenshot *)'],
+  'claude-code': ['Bash(node .zforge/zforge.mjs review http *)', 'Bash(node .zforge/zforge.mjs review screenshot *)', 'Bash(node .zforge/zforge.mjs review burst *)'],
   copilot: ['shell(node .zforge/zforge.mjs review http:*)', 'shell(node .zforge/zforge.mjs review screenshot:*)'],
 };
 const RAW = ['curl', 'wget', 'nc', 'npx', 'playwright'];

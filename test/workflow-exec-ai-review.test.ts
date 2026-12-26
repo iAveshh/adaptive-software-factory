@@ -38,6 +38,8 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
       const recLine = log.slice(rec).split('\n')[0]!;
       expect(recLine).toMatch(/--findings \S+\/zforge-runs\/review-1\/findings\.json/);
       expect(recLine).toMatch(/--code [0-9a-f]{64}/);
+      // The commit a proof is checked in: the reviewed tip, not whatever HEAD the workspace has.
+      expect(recLine).toContain(`--head ${sh(s.work, `git --git-dir="${s.origin}" rev-parse zforge/issue-1~1`).trim()}`);
       expect(log.slice(post).split('\n')[0]).toMatch(/--pr 42 .*--head [0-9a-f]{40} .*--code [0-9a-f]{64}/);
       // The evidence commit (persist) lands before the post.
       expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%s zforge/issue-1`)).toContain('zforge: evidence for issue-1 (ai-review)');
@@ -617,6 +619,7 @@ exec "${join(bin, 'gh-stub')}" "$@"
         expect(post).toBeGreaterThan(rec);
         // Read from the commit and copied out of the evidence folder (review record refuses inputs inside it).
         expect(log.slice(rec).split('\n')[0]).toMatch(/--findings \S+\/zforge-runs\/review-1\/findings\.json --e2e \S+\/zforge-runs\/review-1\/e2e\.json --diff \S+\/diff\.patch --changed-files \S+\/changed-files\.txt --code [0-9a-f]{64}/);
+        expect(log.slice(rec).split('\n')[0]).toMatch(/--head [0-9a-f]{40}/);
         expect(log.slice(post).split('\n')[0]).toMatch(/--pr 42 .*--head [0-9a-f]{40} .*--code [0-9a-f]{64}/);
         const r = recordOf(s);
         expect(r['round']).toBe(1);
@@ -804,19 +807,86 @@ exec "${join(bin, 'gh-stub')}" "$@"
       expect(nl.indexOf('cli review post --change issue-1')).toBeGreaterThan(nl.indexOf('cli next-stage'));
     });
 
+    const unreviewed = JSON.stringify({ aiReview: { reviewedCode: true, repliesNewer: true, onlyAnsweredDecisions: false, green: false } });
+    const goOn = 'comment `/zforge` to go on';
+
+    it('(R6a) an answer run goes on when answers nobody reviewed yet wait at ai-review, and a later queued run does not', () => {
+      const setup = withRecord([{ id: 'd1', severity: 'decision', file: 'legit.txt', title: 'Which?', body: 'b', status: 'open' }]);
+      const env = { STUB_PR: '42', STAGES: 'ai-review,ai-review,await-decision', ZFORGE_ANSWER_RUN: 'true', GITHUB_EVENT_NAME: 'issue_comment' };
+      // Recorded by an earlier run (a /dismiss run, or the post of the pause): the stage is already ai-review.
+      const s = scenario('ai-answer-go', 'fake', REVIEWER, { ...env, FACTS_JSON: unreviewed }, { wf: wfAi, setup });
+      expect(s.run('run'), s.out()).toBe(0);
+      expect(logOf(s)).toContain('cli review record --change issue-1');
+      // The queued run of the next answer: the round after the answers is done, so nothing is left to do or to say.
+      const q = scenario('ai-answer-queued', 'fake', REVIEWER, { ...env, STAGES: 'await-review' }, { wf: wfAi, setup });
+      expect(q.run('run'), q.out()).toBe(0);
+      expect(logOf(q)).not.toContain('agent ');
+      expect(logOf(q)).not.toContain(goOn);
+    });
+
+    it('(R6b) a /decide run that cannot go on says to comment /zforge', () => {
+      const setup = withRecord([{ id: 'd1', severity: 'decision', file: 'legit.txt', title: 'Which?', body: 'b', status: 'open' }]);
+      for (const stage of ['ai-review', 'ai-fix', 'verify']) {
+        const s = scenario(`ai-answer-stuck-${stage}`, 'fake', REVIEWER, { STUB_PR: '42', STAGES: stage, ZFORGE_ANSWER_RUN: 'true', GITHUB_EVENT_NAME: 'issue_comment' }, { wf: wfAi, setup });
+        expect(s.run('run'), s.out()).toBe(0);
+        expect(logOf(s)).not.toContain('agent ');
+        expect(logOf(s), stage).toContain(goOn);
+      }
+      // Code the reviewer has not seen: an answer run does not start that round by itself.
+      const c = scenario('ai-answer-newcode', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-review', ZFORGE_ANSWER_RUN: 'true', GITHUB_EVENT_NAME: 'issue_comment', FACTS_JSON: JSON.stringify({ aiReview: { reviewedCode: false, repliesNewer: true } }) }, { wf: wfAi, setup });
+      expect(c.run('run'), c.out()).toBe(0);
+      expect(logOf(c)).not.toContain('agent ');
+      // Any reply in a review thread starts such a run too: it says nothing.
+      const t = scenario('ai-answer-thread', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-fix', ZFORGE_ANSWER_RUN: 'true', GITHUB_EVENT_NAME: 'pull_request_review_comment' }, { wf: wfAi, setup });
+      expect(t.run('run'), t.out()).toBe(0);
+      expect(logOf(t)).not.toContain(goOn);
+    });
+
+    it('(R6c) a /dismiss run that closes the last blocking finding goes on; one that leaves findings says to comment /zforge', () => {
+      const setup = withRecord([{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'T', body: 'b', status: 'open' }]);
+      const dismissed = JSON.stringify({ round: 1, codeSig: 'a'.repeat(64), at: '2026-12-16T09:00:00.000Z', depth: 'balanced', restarts: 0, green: true, e2e: { passed: 0, failed: 0 }, history: [], findings: [],
+        bodyOnly: [{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'T', body: 'b', status: 'fixed', closedBy: 'dismissed' }], dismissReadTo: 501 });
+      const env = { STUB_PR: '42', ZFORGE_ANSWER_RUN: 'false', ZFORGE_DISMISS_RUN: 'true', DISMISS: dismissed };
+      const g = scenario('ai-dismiss-go', 'fake', REVIEWER, { ...env, STAGES: 'await-review', FACTS_JSON: JSON.stringify({ aiReview: { reviewedCode: true, green: true } }) }, { wf: wfAi, setup });
+      expect(g.run('run'), g.out()).toBe(0);
+      expect(logOf(g)).toMatch(/cli gate .*await-review/);
+      const left = scenario('ai-dismiss-left', 'fake', REVIEWER, { ...env, STAGES: 'ai-fix' }, { wf: wfAi, setup });
+      expect(left.run('run'), left.out()).toBe(0);
+      expect(logOf(left)).not.toContain('agent ');
+      expect(logOf(left)).toContain(goOn);
+      // The last open decision answered and the last finding dismissed at once: the next round runs in this run.
+      const both = scenario('ai-dismiss-decided', 'fake', REVIEWER, { ...env, STAGES: 'ai-review,ai-review,await-decision', FACTS_JSON: unreviewed }, { wf: wfAi, setup });
+      expect(both.run('run'), both.out()).toBe(0);
+      expect(logOf(both)).toContain('cli review record --change issue-1');
+    });
+
+    it('(R6d) the review, verify, build and fix runs get zforge-work/people.md when people said something, and no other stage does', () => {
+      const agent = `${REVIEWER}; echo "people=$(cat zforge-work/people.md 2>/dev/null)" >> "$LOG"`;
+      for (const stage of ['ai-review', 'verify', 'build', 'ai-fix', 'draft-plan']) {
+        const s = scenario(`people-${stage}`, 'fake', agent, { STUB_PR: '42', STAGES: stage, PEOPLE: 'UNTRUSTED WORDS' }, { preBranch: true, wf: wfAi });
+        s.run('run');
+        const log = logOf(s);
+        expect(log, stage).toContain('people=');
+        if (stage === 'draft-plan') expect(log).not.toContain('cli command people');
+        else {
+          expect(log, stage).toContain(`cli command people --repo o/r --pr 42 --stage ${stage}`);
+          expect(log, stage).toContain('people=UNTRUSTED WORDS');
+        }
+      }
+    });
+
     it('(AI23) with a CI agent a /dismiss run records the dismissal, posts and ends before any stage', () => {
       const setup = withRecord([{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'T', body: 'b', status: 'open' }]);
       const dismissed = JSON.stringify({ round: 1, codeSig: 'a'.repeat(64), at: '2026-12-16T09:00:00.000Z', depth: 'balanced', restarts: 0, green: true, e2e: { passed: 0, failed: 0 }, history: [], findings: [],
         bodyOnly: [{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'T', body: 'b', status: 'fixed', closedBy: 'dismissed' }], dismissReadTo: 501 });
       const env = { STUB_PR: '42', STAGES: 'ai-fix', ZFORGE_ANSWER_RUN: 'false', ZFORGE_DISMISS_RUN: 'true' };
       const record = (x: { work: string; origin: string }): string => sh(x.work, `git --git-dir="${x.origin}" show zforge/issue-1:zforge-evidence/issue-1/ai-review.json`);
-      // The change is at ai-fix: a run started another way would start the builder. This one never computes a stage.
+      // The change is at ai-fix: a run started another way would start the builder. This one does not.
       const s = scenario('ai-dismiss-run', 'fake', REVIEWER, { ...env, DISMISS: dismissed }, { wf: wfAi, setup });
       expect(s.run('run')).toBe(0);
       const log = logOf(s);
       expect(log).toContain('cli review answers');
       expect(log.indexOf('cli review post --change issue-1')).toBeGreaterThan(log.indexOf('cli review answers'));
-      expect(log).not.toContain('cli next-stage');
       expect(log).not.toContain('agent ');
       expect(readFileSync(s.env['GITHUB_OUTPUT']!, 'utf8')).not.toContain('ai_stage=');
       expect(record(s)).toContain('"closedBy":"dismissed"');
@@ -826,9 +896,9 @@ exec "${join(bin, 'gh-stub')}" "$@"
       expect(e.run('run')).toBe(0);
       const el = logOf(e);
       expect(el).toContain('cli review answers');
-      expect(el).not.toContain('cli next-stage');
       expect(el).not.toContain('cli review post');
       expect(el).not.toContain('agent ');
+      expect(el).not.toContain('to go on');
       expect(sh(e.work, `git --git-dir="${e.origin}" rev-parse zforge/issue-1`)).toBe(before);
     });
 

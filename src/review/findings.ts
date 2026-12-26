@@ -9,6 +9,8 @@ export interface Finding {
   file: string;
   line?: number;
   criterion?: number;
+  /** The id of an open decision this finding cannot be fixed without (checked by trusted code when the round is recorded). */
+  dependsOn?: string;
   title: string;
   body: string;
   suggestion?: string;
@@ -48,14 +50,14 @@ export interface Dismissal { login: string; at: string; reason: string; comment:
 /** The `file` of a finding about the pull request's description rather than a changed file. */
 export const PR_DESCRIPTION = 'PR description';
 
-const CAPS = { title: 120, body: 2000, suggestion: 4000, evidence: 1000 } as const;
+export const CAPS = { title: 120, body: 2000, suggestion: 4000, evidence: 1000 } as const;
 /** The most findings one round takes from the reviewer. */
 export const MAX_FINDINGS = 50;
 
 /** The id of the finding trusted code adds when entries from the reviewer could not be read. */
 export const DROPPED_ID = 'findings-dropped';
 /** Ids only trusted code writes: an entry from the reviewer with one of them is put aside, not counted as dropped. */
-export const RESERVED_IDS: readonly string[] = ['findings-dropped', 'criteria-unverified', 'criteria-unmet',
+export const RESERVED_IDS: readonly string[] = ['findings-dropped', 'criteria-unverified', 'criteria-unmet', 'load-unchecked',
   'e2e-app-start', 'e2e-port-in-use', 'e2e-install-failed', 'reviewer-changed-files'];
 
 // Ids are quoted back in replies and decision answers: plain tokens only.
@@ -66,7 +68,7 @@ const STATUSES: readonly Finding['status'][] = ['open', 'fixed', 'accepted'];
 /** One entry as read from the reviewer's file, before it is checked against the change. */
 interface RawFinding {
   id: string; severity: Severity; file: string; line?: number; criterion?: number; title: string; body: string;
-  suggestion?: string; evidence?: string; status: Finding['status'];
+  suggestion?: string; evidence?: string; status: Finding['status']; dependsOn?: string;
   /** True when the entry named no file (read as `PR description`). */
   noFile?: boolean;
 }
@@ -109,6 +111,7 @@ function readEntry(item: unknown): RawFinding | null {
   if (suggestion !== undefined) r.suggestion = suggestion;
   const evidence = text(o.evidence);
   if (evidence !== undefined) r.evidence = evidence;
+  if (typeof o.dependsOn === 'string' && ID_RE.test(o.dependsOn)) r.dependsOn = o.dependsOn;
   return r;
 }
 
@@ -326,6 +329,7 @@ export function validateFindings(
       status: trustedStatus({ id: r.id, severity, status: r.status }, was, replies, codeChanged),
     };
     if (was !== undefined ? was.outside === true : outside) f.outside = true;
+    if (r.dependsOn !== undefined) f.dependsOn = r.dependsOn;
     // A reopened finding (closed before, open now) drops the stale rejected mark; it is no candidate again because its id is in `previous`.
     if (was?.secondLook !== undefined && !(was.secondLook.verdict === 'rejected' && f.status === 'open')) f.secondLook = was.secondLook;
     if (r.criterion !== undefined) f.criterion = r.criterion;

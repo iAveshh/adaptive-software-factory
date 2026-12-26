@@ -6,8 +6,9 @@ import { folderDocStandard, type EvidenceFolder } from '../evidence/folder.js';
 import { verifyEvidence } from '../evidence/verify.js';
 import { readCi } from '../checks/read.js';
 import type { CiCommit } from '../checks/state.js';
-import { approverCheck, reviewApproved, type ChecksClient, type GithubClient, type LabelEvent, type Review } from '../github/client.js';
-import { answeredIds, readDecisions, readReplies, readReviewRecord, reviewerOwed, startBlocked, type Decisions, type Replies, type ReviewRecord } from '../review/records.js';
+import { approverCheck, reviewApproved, type ChecksClient, type GithubClient, type LabelEvent, type Review, type ReviewClient } from '../github/client.js';
+import { changeRequesters } from '../line/reviews.js';
+import { answeredIds, descriptionRepaired, readDecisions, readReplies, readReviewRecord, reviewerOwed, startBlocked, waitingFindings, REVIEWER_OWED_IDS, type Decisions, type Replies, type ReviewRecord } from '../review/records.js';
 import { fingerprint, noProgress } from '../review/findings.js';
 import { requiredGates, type AiReviewFacts, type CiFacts, type RunFacts } from './gates.js';
 
@@ -107,9 +108,13 @@ async function latestResume(comments: { login: string; at: string }[], isPerson:
 }
 
 /** The AI reviewer's facts from its records, bound to the tip's CODE SIG (`code`; none: nothing counts as reviewed); `rec` is the latest record. */
-function aiReviewFacts(root: string, rec: ReviewRecord | null, code: string | undefined, resumeAt?: string, resumeBefore?: string): AiReviewFacts {
+export function aiReviewFacts(root: string, rec: ReviewRecord | null, code: string | undefined, resumeAt?: string, resumeBefore?: string): AiReviewFacts {
   // A corrupt replies or decisions record reads as empty: green comes only from the record, so this never makes it green.
-  return rec === null ? aiReviewFactsOf(null, {}, {}, code) : aiReviewFactsOf(rec, readReplies(root) ?? {}, readDecisions(root) ?? {}, code, resumeAt, resumeBefore);
+  if (rec === null) return aiReviewFactsOf(null, {}, {}, code);
+  const out = aiReviewFactsOf(rec, readReplies(root) ?? {}, readDecisions(root) ?? {}, code, resumeAt, resumeBefore);
+  // A repaired description is as new as a reply: the next round reviews it, on the same code (W29).
+  if (descriptionRepaired(root, rec)) out.repliesNewer = true;
+  return out;
 }
 
 /**
@@ -144,7 +149,10 @@ export function aiReviewFactsOf(rec: ReviewRecord | null, replies: Replies, deci
   out.repliesNewer = answers.some((t) => t > ms(rec.at));
   const all = [...rec.findings, ...rec.bodyOnly];
   const answered = answeredIds(decisions, all);
-  const restDone = all.every((f) => f.severity === 'decision' || (f.severity === 'low' ? f.status !== 'open' : f.status === 'fixed'));
+  // What waits for an answer is not the builder's yet; beside it, nor are the findings only the reviewer can clear.
+  const waiting = waitingFindings(all, answered);
+  const restDone = all.every((f) => f.severity === 'decision' || (f.severity === 'low' ? f.status !== 'open' : f.status === 'fixed')
+    || waiting.has(f) || (waiting.size > 0 && REVIEWER_OWED_IDS.includes(f.id)));
   out.onlyDecisionsOpen = restDone && all.some((f) => f.severity === 'decision' && !answered.has(f.id));
   const asked = all.filter((f) => f.severity === 'decision');
   out.onlyAnsweredDecisions = reviewedCode && !rec.green && restDone && asked.length > 0 && asked.every((f) => answered.has(f.id));
@@ -181,8 +189,9 @@ export async function deriveFacts(o: FactsInput): Promise<RunFacts> {
     built: nonBlank(p('test-output.txt')),
     // codeVerified (workflow, trusted): the newest Zforge-Verified-Code trailer on the remote branch equals the
     // CODE SIG of its tip, i.e. this exact code passed a trusted verify-stage test run. Evidence files alone never
-    // suffice: without the flag, verified is false (fail closed).
-    verified: verifyEvidence(o.folder, o.tier, requiredGates(o.config, o.tier), { exclude: ['deploy.json'], jiraKey, jiraTickets: o.config.jira?.tickets === true }).complete && o.codeVerified,
+    // suffice: without the flag, verified is false (fail closed). A STOP does not undo the verification (verifying the
+    // same code again changes nothing): `checkpoint stops` holds back what follows it.
+    verified: verifyEvidence(o.folder, o.tier, requiredGates(o.config, o.tier), { exclude: ['deploy.json'], jiraKey, jiraTickets: o.config.jira?.tickets === true, stopsAnswer: true }).complete && o.codeVerified,
     deployed,
   };
   if (o.specUpdatedAt !== undefined) facts.specUpdatedAt = o.specUpdatedAt;
@@ -215,6 +224,10 @@ export async function deriveFacts(o: FactsInput): Promise<RunFacts> {
   if (o.review !== undefined) {
     const { gh, pr, currentCommits } = o.review;
     let reviews = o.review.reviews ?? (await gh.reviews(pr));
+    // F12: read before approvals are filtered by time, so a later approval still replaces the person's own request.
+    const strict = (gh as Partial<Pick<ReviewClient, 'permissionStrict'>>).permissionStrict;
+    const asking = await changeRequesters(reviews, (l) => (strict === undefined ? gh.permission(l) : strict.call(gh, l)));
+    if (asking.length > 0) facts.changesRequested = asking;
     // With the AI reviewer on (not overridden), an approval counts only when submitted after the green record.
     if (ai !== undefined && !ai.overridden) {
       const greenAt = ms(ai.greenAt);

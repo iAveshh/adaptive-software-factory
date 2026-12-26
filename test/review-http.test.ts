@@ -338,6 +338,31 @@ describe('zforge review http / screenshot CLI', () => {
     expect(typeof lines[0]!.time).toBe('string');
   });
 
+  it('--query (repeatable) is encoded and joined by the CLI, after any query of the path (R6)', async () => {
+    quiet();
+    useConfig({ start: 'x', ready: 'http://localhost:1/', use: ['api'] });
+    const urls: string[] = [];
+    const fetchImpl = vi.fn(async (u: string) => {
+      urls.push(u);
+      return new Response('ok');
+    });
+    const logFile = join(pwDir, 'query-log.jsonl');
+    const http = (...a: string[]) => reviewHttp(a, { fetchImpl: fetchImpl as never }).catch((e: Error) => (e.name === 'UsageError' ? 2 : 1));
+    process.env['ZFORGE_REVIEW_LOG'] = logFile;
+    try {
+      expect(await http('GET', '/links', '--query', 'url=http://a.test/x?y=1', '--query', 'q=two words', '--query', 'p=100%')).toBe(0);
+      expect(await http('GET', '/links?a=1', '--query', 'b=', '--query', 'b=2=3')).toBe(0);
+    } finally {
+      delete process.env['ZFORGE_REVIEW_LOG'];
+    }
+    expect(urls[0]).toBe('http://localhost:1/links?url=http%3A%2F%2Fa.test%2Fx%3Fy%3D1&q=two%20words&p=100%25');
+    expect(urls[1]).toBe('http://localhost:1/links?a=1&b=&b=2%3D3');
+    expect(readFileSync(logFile, 'utf8')).toContain('"path":"/links?a=1&b=&b=2%3D3"');
+    for (const bad of ['novalue', '=x', `k=${SEEDED}`, `${SEEDED}=1`, 'k=\ud800']) expect(await http('GET', '/links', '--query', bad), bad).toBe(2);
+    expect(await http('GET', '/links#frag', '--query', 'a=1')).toBe(2);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
   it('refuses every request while the port-in-use marker next to the trusted log exists (nothing sent)', async () => {
     quiet();
     useConfig({ start: 'x', ready: 'http://localhost:1/', use: ['api', 'browser'] });
@@ -354,6 +379,19 @@ describe('zforge review http / screenshot CLI', () => {
     } finally {
       delete process.env['ZFORGE_REVIEW_LOG'];
     }
+  });
+
+  it('logs a screenshot with its number, so a criterion can name it', async () => {
+    quiet();
+    useConfig({ start: 'x', ready: 'http://localhost:1/', use: ['browser'] });
+    const logFile = join(pwDir, 'shot-log.jsonl');
+    process.env['ZFORGE_REVIEW_LOG'] = logFile;
+    try {
+      expect(await reviewScreenshot(['/page', '4', '--playwright', pwDir], { spawnImpl: () => stubChild(0) })).toBe(0);
+    } finally {
+      delete process.env['ZFORGE_REVIEW_LOG'];
+    }
+    expect(JSON.parse(readFileSync(logFile, 'utf8').trim())).toMatchObject({ kind: 'screenshot', path: '/page', n: 4 });
   });
 
   it('--form-file naming a directory or a missing file is a usage error; the built body is capped at 1 MiB', async () => {

@@ -10,7 +10,7 @@ import { RESERVED_RESOURCE_NAMES, RESERVED_VARIABLES } from '../env/names.js';
 import { stackEnv } from '../stack/env.js';
 import { removeTree } from '../stack/remove-tree.js';
 import { projectShell } from '../stack/shell.js';
-import { killTree, releaseChild } from '../stack/win-processes.js';
+import { killTree, OUTPUT_GRACE_MS, releaseChild } from '../stack/win-processes.js';
 import { Blocked, COMMON_OPTS, UsageError, config, folderFor, parse, requireInitialised } from './context.js';
 
 export const MAX_OUTPUT = 256 * 1024;
@@ -113,10 +113,12 @@ export function runOne(command: string, env: Record<string, string>, secrets: st
     let settled = false;
     const out = streamCapture(MAX_OUTPUT);
     const err = streamCapture(MAX_OUTPUT);
+    let grace: NodeJS.Timeout | undefined;
     const finish = (exitCode: number | null, extra = ''): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearTimeout(grace);
       const o = out.end(secrets);
       const e = err.end(secrets);
       const joined = joinStreams(o.text, e.text, MAX_OUTPUT);
@@ -144,6 +146,23 @@ export function runOne(command: string, env: Record<string, string>, secrets: st
         /* group already gone */
       }
       finish(code, timedOut ? '\ntimed out' : '');
+    });
+    // The command has exited. A process it left in the background may hold its output, and `close` then never comes.
+    child.on('exit', (code) => {
+      if (settled) return;
+      clearTimeout(timer);
+      grace = setTimeout(() => {
+        if (as !== undefined) spawnSync('sudo', ['-n', 'pkill', '-KILL', '-u', as.account], { stdio: 'ignore', env: { PATH: sudoPath() }, timeout: 10_000 });
+        try {
+          killTree(child, 'SIGKILL');
+        } catch {
+          /* group already gone */
+        }
+        // A process that left the group may still hold the output: let go of it.
+        child.stdout.destroy();
+        child.stderr.destroy();
+        finish(code);
+      }, OUTPUT_GRACE_MS);
     });
     const timer = setTimeout(() => {
       timedOut = true;

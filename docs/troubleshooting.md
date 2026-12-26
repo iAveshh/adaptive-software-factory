@@ -47,8 +47,10 @@ A comment about a stop starts `zforge stopped: ...` and says in a box what to do
 | `zforge stopped: protected files ... differ from ...` | comment `/zforge update`; if workflow files changed, run `gh pr update-branch <number>` |
 | `zforge stopped: the last step made no progress ...` | read the run log, correct the ticket or spec, comment `/zforge` |
 | `zforge stopped: this run used all its rounds ...` | comment `/zforge` |
+| `zforge stopped: ... points of /zforge fix have no answer` | the fix run did not answer every point of your `/zforge fix`: read the list, then comment `/zforge` to try again (at most twice), or write a new `/zforge fix` that says it more clearly |
+| `This change was taken out of the merge line:` a `/zforge fix` still has points without an answer | as in the row above, then comment `/zforge merge` again |
 | `zforge stopped: the run failed ...`, with a link to the run | open the linked run, then comment `/zforge` (before the pull request exists: remove the label `zforge` from the issue and add it again; a failed `/zforge revise` or `/zforge fix`: comment that command again; a failed CI fix round: comment `/zforge fix <what to do>`) |
-| `... the agent reached its limit of steps before it finished` | try the stage again, as in the failed-run row |
+| `... the agent reached its limit of steps before it finished` | comment `/zforge`. For a build or fix, the comment says whether the unfinished work is on the branch; the next run goes on from it. When it says the work was not saved, it names the reason. A stopped `/zforge fix` with work on the branch is given back: `/zforge` runs it again with all its points |
 | `... the agent was stopped after 20 minutes, before it finished` | try the stage again, as in the failed-run row |
 | `zforge stopped: the Claude licence reached its ... limit` | your change is not at fault. Wait for the reset time in the comment, then comment `/zforge` (before the pull request exists: remove the label `zforge` from the issue and add it again) |
 | `Not marked as verified yet.` | follow the reason given; often failing tests or a new push |
@@ -64,7 +66,7 @@ The comment says `zforge stopped: the agent changed protected files or git's own
 3. If it was, make it on your default branch through a reviewed pull request. Then comment `/zforge`, or add the label `zforge` again.
 4. If it was not, fix the ticket that led the agent there. Delete any stray branch and start again.
 
-If the comment says `putting the branch back FAILED`, treat the branch as untrusted and check it by hand. Earlier approvals no longer count, so approve again. If it says other refs changed protected paths, a person or the agent pushed them. zforge did not touch them; check them yourself.
+If the comment says `putting the branch back FAILED`, treat the branch as untrusted and check it by hand. Earlier approvals no longer count, so approve again. If it says other refs changed protected paths, the agent may have pushed them, or zforge could not tell who did (a tag, a merge, or a sign-in that hands the agent a person's token, `openai-compatible` included). zforge did not touch them; check them yourself. A branch that only person accounts pushed during the run is a notice in the job log and does not stop it.
 
 ## `/zforge merge` did not merge
 
