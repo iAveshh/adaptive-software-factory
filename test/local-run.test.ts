@@ -1037,7 +1037,7 @@ else touch "$DIR/tried"; ${change}; printf %s '{"h1":{"result":"not-fixed","text
     }
   }, 120_000);
 
-  it('a newer /zforge fix passes the older one on: "fixed" counts for code a try of the older one pushed', async () => {
+  it('a newer /zforge fix passes the older one on: a try of the older one counts for its point, not for the newer comment', async () => {
     const answer = `if [ -f "$DIR/tried" ]; then printf %s '{"h1":{"result":"fixed","text":"a"},"h2":{"result":"fixed","text":"b"}}' > zforge-work/review/answers.json
 else touch "$DIR/tried"; echo fixed >> app.txt && git add app.txt && git commit -qm fix; printf %s '{}' > zforge-work/review/answers.json; fi`;
     const s = scenario('fix-earlier-passed', answer);
@@ -1049,8 +1049,17 @@ else touch "$DIR/tried"; echo fixed >> app.txt && git add app.txt && git commit 
     const two = fakeGh({ pr: 7, events: approved, prComments: [comment(601, '/zforge fix a'), comment(602, '/zforge fix b')] });
     const again = await run(s, {}, two);
     const all = two.bodies.find((b) => b.startsWith('<!-- zforge:fix-answers 602 -->'));
-    expect(again.code, again.out + '|' + again.err).toBe(0);
-    expect(all, again.out + '|' + again.err + two.bodies.join('\n')).toContain(`an earlier try of this command did (commit ${pushed})`);
+    expect(again.code, again.out + '|' + again.err).toBe(1);
+    expect(all).toBeUndefined();
+    const open = two.bodies.find((b) => b.startsWith('<!-- zforge:fix-unanswered 602 '))?.replace(/\u200b/g, '');
+    expect(open, again.out + '|' + again.err + two.bodies.join('\n')).toContain('left 1 of 2 points without an answer');
+    expect(open).toContain('- h2, The /zforge fix comment of alice: the agent said fixed, but the run changed no code');
+    expect(open).toContain('- h1, The /zforge fix comment of alice: fixed. The agent says: a');
+    expect(open).toContain(`an earlier try of this command did (commit ${pushed})`);
+    // The try that claimed the newer comment changed no code: a further retry credits it with nothing.
+    sh(s.work, `for w in $(git worktree list --porcelain | sed -n 's/^worktree //p' | tail -n +2); do git worktree remove --force "$w"; done; git branch -q -D ${BR} || true`);
+    const third = await run(s, {}, two);
+    expect(third.err).toContain('points without an answer (h2)');
   }, 120_000);
 
   it('an agent commit with a Zforge-Fix-Answer line is refused', async () => {

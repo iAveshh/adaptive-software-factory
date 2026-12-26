@@ -54,20 +54,22 @@ const EARLIER_MAX = 10;
 
 /**
  * N3: the commands of `cmd`'s kind by people with write access written before it that no run has seen: after the last
- * handled command of that kind, neither handled nor refused. Oldest first, the newest EARLIER_MAX of them.
+ * handled command of that kind, neither handled nor refused. Oldest first, the newest EARLIER_MAX of them; `over`: how
+ * many more there are.
  */
-async function earlierCommands(comments: IssueComment[], isPerson: IsPerson, cmd: CommandComment, handled: { id: number; kind: HandledKind }[], refused: ReadonlySet<number>): Promise<CommandComment[]> {
+async function earlierCommands(comments: IssueComment[], isPerson: IsPerson, cmd: CommandComment, handled: { id: number; kind: HandledKind }[], refused: ReadonlySet<number>): Promise<{ before: CommandComment[]; over: number }> {
   const same = (k: HandledKind): boolean => (cmd.kind === 'fix' ? k === 'fix' : k.startsWith('revise-'));
   const last = Math.max(0, ...handled.filter((h) => same(h.kind)).map((h) => h.id));
   const found: CommandComment[] = [];
+  let over = 0;
   for (const c of [...comments].sort((a, b) => (b.id ?? 0) - (a.id ?? 0))) {
-    if (found.length >= EARLIER_MAX) break;
     if (typeof c.id !== 'number' || c.id >= cmd.id || c.id <= last || c.bot || isBotLogin(c.login)) continue;
     const p = parseCommand(c.body);
     if (p?.kind !== cmd.kind || handled.some((h) => h.id === c.id) || refused.has(c.id) || !(await isPerson(c.login))) continue;
-    found.unshift({ id: c.id, login: c.login, at: c.at, kind: cmd.kind, text: p.text, edited: !unedited(c) });
+    if (found.length >= EARLIER_MAX) over++;
+    else found.unshift({ id: c.id, login: c.login, at: c.at, kind: cmd.kind, text: p.text, edited: !unedited(c) });
   }
-  return found;
+  return { before: found, over };
 }
 
 /** True for a bare `/zforge` (the only form that resumes a paused AI review, M4). */
@@ -482,11 +484,13 @@ export interface HumanFinding {
   status: 'open';
   /** The same over tries while the point says the same: what an earlier try's answer is found by. */
   key: string;
+  /** The `/zforge fix` comments of this run the point belongs to: its own, or (a thread, a change request) each one written after it. */
+  comments: number[];
 }
-type Found = Omit<HumanFinding, 'id' | 'severity' | 'status' | 'key'>;
+type Found = Omit<HumanFinding, 'id' | 'severity' | 'status' | 'key' | 'comments'>;
 
 const pointKey = (source: string, f: Found): string => createHash('sha256').update(JSON.stringify([source, f.title, f.body])).digest('hex').slice(0, 32);
-const asFinding = (n: number, source: string, f: Found): HumanFinding => ({ id: `h${n}`, severity: 'medium', ...f, status: 'open', key: pointKey(source, f) });
+const asFinding = (n: number, source: string, f: Found, comments: number[]): HumanFinding => ({ id: `h${n}`, severity: 'medium', ...f, status: 'open', key: pointKey(source, f), comments });
 
 /** The findings of the command's own text: one per point. */
 function commandFindings(login: string, text: string): { context: string; findings: Found[] } {
@@ -520,8 +524,8 @@ export async function humanFindings(o: {
   const threads: { finding: string; comment: number }[] = [];
   let left = 0;
   let context = '';
-  const add = (source: string, f: Found, comment?: number): boolean => {
-    const next = asFinding(findings.length + 1, source, f);
+  const add = (source: string, f: Found, of: number[], comment?: number): boolean => {
+    const next = asFinding(findings.length + 1, source, f, of);
     if (Buffer.byteLength(JSON.stringify({ context, findings: [...findings, next] }), 'utf8') > FIX_CAP - 512) return false;
     findings.push(next);
     if (comment !== undefined) threads.push({ finding: next.id, comment });
@@ -529,11 +533,17 @@ export async function humanFindings(o: {
   };
   // Several /zforge fix comments may be passed on together (N3), oldest first; each gets its share of the file.
   const asked = [...(o.earlier ?? []), o.cmd].filter((c) => c.text !== '');
+  // A thread or change request is held to be given to a comment's tries only when it was there, as it is now, when that
+  // comment was written; else (or with no time) no earlier try is credited with it.
+  const after = (ats: (string | undefined)[]): number[] => {
+    const newest = Math.max(...ats.map((a) => Date.parse(a ?? '')));
+    return [...(o.earlier ?? []), o.cmd].filter((c) => newest <= Date.parse(c.at)).map((c) => c.id);
+  };
   // The size is that of the findings the text becomes, so that all of its points fit and none is left out.
   const own = asked.map((c) => {
     const size = (t: string): number => {
       const x = commandFindings(c.login, t);
-      return Buffer.byteLength(JSON.stringify({ context: x.context, findings: x.findings.map((f, i) => asFinding(i + 1, `command ${c.id}`, f)) }), 'utf8');
+      return Buffer.byteLength(JSON.stringify({ context: x.context, findings: x.findings.map((f, i) => asFinding(i + 1, `command ${c.id}`, f, [c.id])) }), 'utf8');
     };
     const t = commandText(c.text, size, Math.floor((FIX_CAP - 4 * 1024) / asked.length));
     return { c, cut: t.cut, ...commandFindings(c.login, t.text) };
@@ -544,7 +554,7 @@ export async function humanFindings(o: {
     if (s.length > FIX_TEXT_CAP) texts++;
     return cut(s, FIX_TEXT_CAP, `[cut at ${FIX_TEXT_CAP} characters]`);
   };
-  for (const x of own) for (const f of x.findings) if (!add(`command ${x.c.id}`, f)) left++;
+  for (const x of own) for (const f of x.findings) if (!add(`command ${x.c.id}`, f, [x.c.id])) left++;
   const unresolved = o.threads.filter((t) => !t.isResolved);
   let taken = 0;
   for (const t of unresolved) {
@@ -556,9 +566,11 @@ export async function humanFindings(o: {
       continue;
     }
     const parts: string[] = [];
+    const ats: string[] = [];
     for (const c of cs) {
       if (c.body.trim() === '' || zforgeText(c.body) || isBotLogin(c.login) || !(await o.isPerson(c.login))) continue;
       parts.push(`${c.login} (${c.at}): ${lf(c.body)}`);
+      ats.push(c.updatedAt ?? c.at);
     }
     const f: Found = {
       file: root.path === '' ? 'pull request' : root.path,
@@ -566,14 +578,14 @@ export async function humanFindings(o: {
       body: trim(parts.join('\n\n')),
     };
     if (root.line !== undefined) f.line = root.line;
-    if (add(`thread ${root.id}`, f, root.id)) taken++;
+    if (add(`thread ${root.id}`, f, after(ats), root.id)) taken++;
     else left++;
   }
   // The latest decisive review of each person: its body when it requests changes (a dismissed one reads DISMISSED).
   const latest = latestDecisive([...o.reviews].sort((a, b) => a.id - b.id), (r) => r.at);
   for (const r of latest.values()) {
     if ((r.state ?? '').toUpperCase() !== 'CHANGES_REQUESTED' || r.body.trim() === '' || zforgeText(r.body) || isBotLogin(r.login) || !(await o.isPerson(r.login))) continue;
-    if (!add(`review ${r.id}`, { file: 'pull request review', title: `Changes requested by ${r.login}`, body: trim(lf(r.body)) })) left++;
+    if (!add(`review ${r.id}`, { file: 'pull request review', title: `Changes requested by ${r.login}`, body: trim(lf(r.body)) }, after([r.at]))) left++;
   }
   // An answer recorded under any of the commands passed on now still counts.
   const answered = new Map([...(o.earlier ?? []), o.cmd].flatMap((c) => [...answersFromLog(o.log ?? '', c.id)]));
@@ -676,12 +688,12 @@ export async function pendingCommand(gh: CommandClient, o: { pr: number; issue: 
   }
   if (v.action === 'none') return { line: 'none' };
   const [reviewComments, reviews] = [await gh.listReviewComments(o.pr), await gh.reviewBodies(o.pr)];
-  const before = await earlierCommands(comments, isPerson, cmd, handled, await refusedIds(comments, isPerson, o.who));
+  const { before, over } = await earlierCommands(comments, isPerson, cmd, handled, await refusedIds(comments, isPerson, o.who));
   const earlier = before.filter((c) => !c.edited);
   const also = before.length === 0 ? {} : { also: before.map((c) => `with-${cmd.id} ${c.id}`) };
   const some = (n: number): string => `${n} earlier \`/zforge ${cmd.kind}\` comment${n === 1 ? '' : 's'}`;
   const edited = before.length - earlier.length;
-  const earlierNote = `${earlier.length > 0 ? ` It also passes on ${some(earlier.length)}.` : ''}${edited > 0 ? ` ${some(edited)} ${edited === 1 ? 'was edited and is not used: write it' : 'were edited and are not used: write them'} again.` : ''}`;
+  const earlierNote = `${earlier.length > 0 ? ` It also passes on ${some(earlier.length)}.` : ''}${edited > 0 ? ` ${some(edited)} ${edited === 1 ? 'was edited and is not used: write it' : 'were edited and are not used: write them'} again.` : ''}${over > 0 ? ` ${over} older \`/zforge ${cmd.kind}\` comment${over === 1 ? ' was' : 's were'} left out: write ${over === 1 ? 'it' : 'them'} again.` : ''}`;
   if (v.action === 'revise') {
     const since = v.doc === 'spec' ? o.facts.specUpdatedAt : o.facts.planUpdatedAt;
     let issueComments: IssueComment[] = [];
@@ -725,13 +737,13 @@ export interface FixJudged {
 
 /**
  * The agent's answers (`answers`: the text of answers.json, null when there is no file that may be read) against the
- * findings the run was given. Every id needs a result and a text; "fixed" counts only when `changed`: this try, or an
- * earlier one of the same command, changed code.
+ * findings the run was given. Every id needs a result and a text; "fixed" counts only when `changed` (this try changed
+ * code) or for a point of one of the comments `credited` (claimed by an earlier try whose code is still there).
  * Unknown ids are ignored. The answers of earlier tries come with the findings (`answeredEarlier`, from zforge's own
  * record, read before the agent ran), never from the agent's file. Throws when the findings cannot be read (nothing is counted as answered then).
  */
-export function judgeFix(o: { findings: string; answers: string | null; changed: boolean; givenBack: number; secrets: string[] }): FixJudged {
-  const given = JSON.parse(o.findings) as { findings?: { id?: unknown; title?: unknown; key?: unknown }[]; answeredEarlier?: ({ id: string; title: string } & Answer)[] };
+export function judgeFix(o: { findings: string; answers: string | null; changed: boolean; credited?: number[]; givenBack: number; secrets: string[] }): FixJudged {
+  const given = JSON.parse(o.findings) as { findings?: { id?: unknown; title?: unknown; key?: unknown; comments?: unknown }[]; answeredEarlier?: ({ id: string; title: string } & Answer)[] };
   const list = given.findings;
   if (!Array.isArray(list) || list.length === 0) throw new Error('the findings of the fix run cannot be read');
   let answers: Record<string, unknown> = {};
@@ -749,7 +761,8 @@ export function judgeFix(o: { findings: string; answers: string | null; changed:
     if (a === null || typeof a !== 'object' || (a.result !== 'fixed' && a.result !== 'not-fixed') || typeof a.text !== 'string') return p;
     const text = line(a.text, ANSWER_CAP);
     if (text === '') return p;
-    if (a.result === 'fixed' && !o.changed) return { ...p, unchanged: true };
+    const tried = Array.isArray(f.comments) && f.comments.some((c) => o.credited?.includes(c as number));
+    if (a.result === 'fixed' && !o.changed && !tried) return { ...p, unchanged: true };
     return { ...p, result: a.result, text };
   });
   points.push(...(given.answeredEarlier ?? []).map((a): FixPoint => ({ id: a.id, title: line(a.title, TITLE_CAP), result: a.result, text: line(a.text, ANSWER_CAP), earlier: true })));

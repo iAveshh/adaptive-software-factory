@@ -4022,7 +4022,7 @@ fix_done() {
   local v="" f="$RUNS/findings-$ITER.json" posted=yes rec nl=$'\\n'
   if [[ "$PERSISTED" =~ ^[0-9a-f]{40}$ ]]; then
     printf '%s\\n' "$CMD_FINDINGS" > "$f"
-    v="$(tcli command done --repo "$GITHUB_REPOSITORY" --pr "$PR" --kind fix --comment "\${CMD#* }" --commit "$1" --changed "$2" --threads "$CMD_IN/threads.json" --findings "$f" --answers "$RUNS/answers-$ITER.json" --given-back "$CMD_GIVEN")" || posted=""
+    v="$(tcli command done --repo "$GITHUB_REPOSITORY" --pr "$PR" --kind fix --comment "\${CMD#* }" --commit "$1" --changed "$2" --threads "$CMD_IN/threads.json" --findings "$f" --answers "$RUNS/answers-$ITER.json" --given-back "$CMD_GIVEN" --credited "$3")" || posted=""
     [ -n "$posted" ] || echo "::warning::the answer to the /zforge command could not be posted"
   fi
   case "\${v%%$'\\n'*}" in
@@ -4040,10 +4040,10 @@ fix_done() {
 }
 # A person's /zforge fix that was given back is judged against the code from before its first try: the newest commit of an
 # earlier try of the comments $2... (this run's and the earlier ones passed on with it: between a claim and the line that
-# gave it back) that changed code, when the code of $1 is not the code before the first claim. What changed between tries (main merged, a person's push) is no try. Nothing:
-# none, or it cannot be read.
+# gave it back) that changed code, when the code of $1 is not the code before the first claim. What changed between tries (main merged, a person's push) is no try. After
+# the commit: the comments claimed by the tries that changed code. Nothing: none, or it cannot be read.
 earlier_fix() {
-  local c b d from="" first="" hit="" was now tip="$1" ids
+  local c b d from="" first="" hit="" was now tip="$1" ids cur="" got=""
   shift
   ids="$(IFS='|'; printf '%s' "$*")"
   for c in $(fgit log --topo-order --reverse --format=%H -E --grep="^Zforge-(Command-Handled: fix|Usage-Limit: command|Fix-Unanswered: command) ($ids)\$" "$tip" --not "$BASE_SHA"); do
@@ -4051,18 +4051,20 @@ earlier_fix() {
     if grep -qxE "Zforge-Command-Handled: fix ($ids)" <<< "$b"; then
       from="$c"
       first="\${first:-$c}"
+      cur="$(sed -En 's/^Zforge-Command-Handled: (fix|with-[1-9][0-9]{0,18}) ([1-9][0-9]{0,18})$/\\2/p' <<< "$b" | tr '\\n' ' ')"
     elif [ -n "$from" ]; then
       d="$(fgit log -1 --format=%H "$from..$c" --not "$BASE_SHA" -- . ':(exclude)zforge-evidence')" || return 0
       hit="\${d:-$hit}"
+      [ -z "$d" ] || got="$got $cur"
       from=""
     fi
   done
   [ -n "$hit" ] || return 0
   was="$(code_sig "$first^")" && now="$(code_sig "$tip")" || return 0
-  [ "$was" = "$now" ] || printf '%s' "$hit"
+  [ "$was" = "$now" ] || printf '%s%s' "$hit" "$got"
 }
 cmd_done() {
-  local changed=yes at="$PERSISTED" c ok=0
+  local changed=yes at="$PERSISTED" c ok=0 credited=""
   if [ "$HUMAN_FIX" = 1 ]; then
     [ "\${PERSIST_CODE:-}" != "$TIP_CODE" ] || changed=no
     [ -z "\${FIX_LOST:-}" ] || changed=lost
@@ -4070,16 +4072,16 @@ cmd_done() {
     if [ "$changed" != lost ]; then
       # With the history (the persist's repository may be shallow, where its oldest commit seems to change every file).
       c="$(FR=""; trap - EXIT; { fresh_repo && fgit fetch -q --no-tags "$ORIGIN_URL" "$PERSISTED" && base_full; } > /dev/null 2>&1 && { if [ "$changed" = yes ]; then fgit log -1 --format=%H "$PERSISTED" --not "$BASE_SHA" -- . ':(exclude)zforge-evidence'; else earlier_fix "$PERSISTED" "\${CMD#* }" $(sed -En 's/^with-[1-9][0-9]{0,18} ([1-9][0-9]{0,18})$/\\1/p' "$CMD_IN/also"); fi; } 2> /dev/null || true; rm -rf -- "\${FR:-/nonexistent}")"
-      if [[ "$c" =~ ^[0-9a-f]{40}$ ]]; then
-        at="$c"
-        [ "$changed" = yes ] || changed=earlier
+      if [[ "$c" =~ ^[0-9a-f]{40}( |$) ]]; then
+        at="\${c%% *}"
+        [ "$changed" = yes ] || { changed=earlier; credited="\${c#* }"; }
       fi
     fi
   elif [ "$(sha256sum < "$EV/\${STAGE#draft-}.md" 2> /dev/null || true)" = "$CMD_SUM" ]; then changed=no; fi
   # m1: a person's fix that changed nothing is not a repeat of the stage it replaced.
   LAST=""
   if [ "$HUMAN_FIX" = 1 ]; then
-    fix_done "$at" "$changed" || ok=1
+    fix_done "$at" "$changed" "$credited" || ok=1
   elif [[ "$PERSISTED" =~ ^[0-9a-f]{40}$ ]]; then
     tcli command done --repo "$GITHUB_REPOSITORY" --pr "$PR" --kind "\${CMD%% *}" --comment "\${CMD#* }" --commit "$at" --changed "$changed" --threads "$CMD_IN/threads.json" || echo "::warning::the answer to the /zforge command could not be posted"
   fi

@@ -9,6 +9,7 @@
  *   messages (the trusted shell reads them, scoped to the change, M1).
  * - `done --repo R --pr n --kind <kind> --comment <id> (--commit <sha> --changed yes|no|lost | --changed failed)
  *   [--threads <file>]`: after the run, the replies in the threads passed on (fix) or the "unchanged" comment (revise);
+ *   `--credited "<ids>"` (with earlier): the comments whose points that earlier try may answer "fixed";
  *   `failed`: the one "comment it again" comment of a claimed command whose run failed (B1).
  * - `pending ... --local [--mention "a b"]`: a zforge:local change; only the one note that the member's run answers it.
  */
@@ -119,7 +120,7 @@ export async function commandPeople(argv: string[]): Promise<number> {
 export async function commandDoneCmd(argv: string[]): Promise<number> {
   const v = parse(argv, {
     repo: { type: 'string' }, pr: { type: 'string' }, kind: { type: 'string' }, comment: { type: 'string' }, commit: { type: 'string' }, changed: { type: 'string' },
-    threads: { type: 'string' }, findings: { type: 'string' }, answers: { type: 'string' }, 'given-back': { type: 'string' },
+    threads: { type: 'string' }, findings: { type: 'string' }, answers: { type: 'string' }, 'given-back': { type: 'string' }, credited: { type: 'string' },
   });
   const gh = client(required(v, 'repo'));
   const kind = required(v, 'kind');
@@ -143,7 +144,7 @@ export async function commandDoneCmd(argv: string[]): Promise<number> {
   if (kind === 'fix' && changed !== 'failed') {
     const given = required(v, 'given-back');
     if (!/^[0-9]{1,4}$/.test(given)) throw new UsageError('--given-back must be a number');
-    judged = judgeFix({ findings: readFileSync(required(v, 'findings'), 'utf8'), answers: copied(required(v, 'answers')), changed: changed === 'yes' || changed === 'earlier', givenBack: Number(given), secrets: secretValuesFrom() });
+    judged = judgeFix({ findings: readFileSync(required(v, 'findings'), 'utf8'), answers: copied(required(v, 'answers')), changed: changed === 'yes', credited: changed === 'earlier' && typeof v['credited'] === 'string' ? v['credited'].split(' ').map(Number) : [], givenBack: Number(given), secrets: secretValuesFrom() });
     // After the verdict: what the workflow's commit that gives the command back records.
     process.stdout.write(`${[judged.verdict, ...(judged.verdict === 'retry' ? answerLines(commentId(required(v, 'comment')), judged) : [])].join('\n')}\n`);
   }

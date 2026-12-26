@@ -157,6 +157,24 @@ describe('several /zforge fix comments and their points together (N3, W37)', () 
     expect(newer.ids).toEqual(['h2', 'h4', 'h5', 'h6']);
   });
 
+  it('a run that changed no code: an earlier try counts only for the points of the comments it claimed', async () => {
+    const day = (h: number): string => `2026-12-17T0${h}:00:00Z`;
+    const comment = (id: number, body: string, h: number): IssueComment => ({ id, login: 'alice', body: `/zforge fix ${body}`, at: day(h), updatedAt: day(h) });
+    const thread = (id: number, h: number, more: Partial<ReviewComment> = {}): ReviewComment => ({ id, login: 'alice', body: `thread ${id}`, path: 'a.ts', at: day(h), ...more });
+    const g = client([comment(10, 'old', 2), comment(14, 'new', 4)], [thread(30, 1), thread(31, 3), thread(32, 1, { updatedAt: day(5) })]);
+    g.gh.listReviewThreads = async () => [30, 31, 32].map((rootCommentId) => ({ id: `t${rootCommentId}`, rootCommentId, isResolved: false }));
+    g.gh.reviewBodies = async () => [{ id: 70, login: 'alice', body: 'no time', state: 'CHANGES_REQUESTED' }];
+    const r = await pendingCommand(g.gh, { ...base, log: verified });
+    const all = Object.fromEntries(['h1', 'h2', 'h3', 'h4', 'h5', 'h6'].map((id) => [id, both.h1]));
+    const open = (credited?: number[]): string[] => judgeFix({ findings: r.findings!, answers: file(all), changed: false, ...(credited === undefined ? {} : { credited }), givenBack: 0, secrets: [] })
+      .points.filter((p) => p.result === undefined).map((p) => p.id);
+    // h1: comment 10; h2: comment 14; h3: a thread older than both; h4: between them; h5: edited after both; h6: no time.
+    expect(open()).toEqual(['h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
+    expect(open([10])).toEqual(['h2', 'h4', 'h5', 'h6']);
+    expect(open([14])).toEqual(['h1', 'h5', 'h6']);
+    expect(open([14, 10])).toEqual(['h5', 'h6']);
+  });
+
   describe('a "with" claim holds only while the command that made it does', () => {
     const H = 'Zforge-Command-Handled: ';
     const U = 'Zforge-Fix-Unanswered: command ';

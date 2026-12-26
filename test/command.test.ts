@@ -533,6 +533,19 @@ describe('several /zforge commands before a run (R6, N3)', () => {
     expect(gh.posted[0]).toContain('1 earlier `/zforge fix` comment was edited and is not used: write it again.');
   });
 
+  it('fix: says how many older comments are over the limit of 10 passed on', async () => {
+    const many = (n: number) => Array.from({ length: n }, (_, i) => ic(i + 1, 'alice', `/zforge fix point ${i + 1}`, t(i + 1)));
+    const two = client({ comments: many(13) });
+    expect((await pendingCommand(two, built)).also).toHaveLength(10);
+    expect(two.posted[0]).toContain('2 older `/zforge fix` comments were left out: write them again.');
+    const one = client({ comments: many(12) });
+    await pendingCommand(one, built);
+    expect(one.posted[0]).toContain('1 older `/zforge fix` comment was left out: write it again.');
+    const none = client({ comments: many(11) });
+    await pendingCommand(none, built);
+    expect(none.posted[0]).not.toContain('left out');
+  });
+
   it('once claimed together none runs again; a fix given back brings its texts back', async () => {
     const claim = 'zforge: command for issue-1\n\nZforge-Command-Handled: fix 5\nZforge-Command-Handled: with-5 1\nZforge-Command-Handled: with-5 2\nZforge-Command-Handled: with-5 3';
     expect((await pendingCommand(client({ comments: fixes }), { ...built, log: claim })).line).toBe('none');
