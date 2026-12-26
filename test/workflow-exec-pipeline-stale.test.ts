@@ -105,6 +105,32 @@ describe('the step stale', { timeout: 600_000 }, () => {
     expect(removals(p)[0]).not.toContain('spec.md');
   });
 
+  it('laptop: an earlier document put back under an old date takes the approval off; a later push of code does not', () => {
+    const p = pipeline('st-back');
+    labelLocal(p);
+    expect(localPush(p, 'draft-spec').rc).toBe(0);
+    const a = laptopPush(p, 'spec');
+    expect(p.job('run', LABELED).rc).toBe(0);
+    p.approve('spec');
+    wait();
+    // Code only, after the approval: the queued run of the first push keeps the label.
+    const h = join(p.dir, 'back');
+    sh(p.dir, `git clone -q -b zforge/issue-1 "${p.origin}" "${h}"`);
+    sh(h, 'git config user.email m@m && git config user.name member && echo code > code.txt && git add code.txt && git commit -qm code && PUSHER=alice git push -q origin HEAD');
+    const jk = queued(p, a);
+    expect(labelOn(p, 'spec'), jk.out).toBe(true);
+    // The second text: its run waits too, so nothing has stamped it when a person approves it.
+    const b = laptopPush(p, 'spec');
+    wait();
+    approveNow(p);
+    wait();
+    // The text of the first push again, dated before the approval: the branch now holds what that run pushed.
+    sh(h, `git pull -q && git checkout -q ${a.after} -- ${EV}/spec.md && GIT_AUTHOR_DATE='2001-01-01T00:00:00Z' GIT_COMMITTER_DATE='2001-01-01T00:00:00Z' git commit -qm 'zforge: evidence for issue-1 (draft-spec)' && PUSHER=alice git push -q origin HEAD`);
+    expect(b.after).not.toBe(a.after);
+    const ja = queued(p, a);
+    expect(labelOn(p, 'spec'), ja.out).toBe(false);
+  });
+
   it("a person's push: the approval after it stays; one before it goes, whatever date the commit carries; unreadable events remove", () => {
     const p = pipeline('st-person');
     expect(p.job('run', ISSUE).rc).toBe(0);

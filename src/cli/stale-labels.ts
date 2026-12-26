@@ -4,7 +4,8 @@
  * when nothing about it is in doubt: it was set after GitHub got the push (the event's updated_at, never a commit date,
  * which a pusher writes) and after the document's commit date, the branch still holds the pushed document, and on a
  * local change CI had already stamped that document before the label (otherwise CI stamps it now and next-stage calls
- * the approval stale). For each label it takes off it posts one comment (once per pushed commit).
+ * the approval stale). GitHub's activity log of the branch must also show that document on it at the label and at every
+ * push after it (unchangedSince): an earlier text put back under an old date looks untouched otherwise. For each label it takes off it posts one comment (once per pushed commit).
  * env: GITHUB_REPOSITORY, ZFORGE_PR, ZFORGE_CHANGE_ID, AFTER_SHA, GITHUB_EVENT_PATH.
  */
 import { isGateRecord } from '../github/identity.js';
@@ -12,12 +13,16 @@ import { approvalsFromEvents, GhCliClient, type CommandRunner, type IssueComment
 import { readFileSync } from 'node:fs';
 import { parseChangeId, required, UsageError } from './context.js';
 import { voiceFromEnv } from '../github/voice.js';
+import { readAgain } from '../line/step.js';
 import { spawnRunner } from './runner.js';
 
 const DOCS = ['spec', 'plan'] as const;
 type Doc = (typeof DOCS)[number];
+/** More pushes than this after the label are not looked through: the label goes. */
+const LATER_PUSHES = 20;
 
-export async function staleLabelsCmd(argv: string[], run: CommandRunner = spawnRunner, env: NodeJS.ProcessEnv = process.env): Promise<number> {
+export async function staleLabelsCmd(argv: string[], run: CommandRunner = spawnRunner, env: NodeJS.ProcessEnv = process.env,
+  sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))): Promise<number> {
   const repo = env['GITHUB_REPOSITORY'] ?? '';
   const pr = Number(env['ZFORGE_PR']);
   const after = env['AFTER_SHA'] ?? '';
@@ -47,6 +52,31 @@ export async function staleLabelsCmd(argv: string[], run: CommandRunner = spawnR
     const list = (await api(`commits?sha=${after}&path=zforge-evidence/${id}/${doc}.md&per_page=1`)) as { commit?: { committer?: { date?: unknown } } }[];
     return Date.parse(String(list[0]?.commit?.committer?.date));
   };
+  const seen = new Map<string, Promise<string>>();
+  const blobAt = (doc: Doc, commit: string): Promise<string> => {
+    const key = `${doc} ${commit}`;
+    if (!seen.has(key)) seen.set(key, blob(doc, commit));
+    return seen.get(key)!;
+  };
+  /** The branch's log shows `sha` as the document at the time `at` and at every push since then. */
+  const unchangedSince = async (doc: Doc, sha: string, at: number): Promise<boolean> => {
+    // The log can lag behind a push: read it again while its newest entry is not the branch's tip.
+    const { tip, pushes } = await readAgain(sleep, async () => {
+      const ref = (await api(`git/ref/heads/zforge/${id}`)) as { object?: { sha?: unknown } };
+      return { tip: ref.object?.sha, pushes: await gh.branchActivity(`zforge/${id}`) };
+    }, (x) => x.pushes[0]?.after !== x.tip);
+    const times = pushes.map((p) => Date.parse(p.at));
+    if (pushes[0]?.after !== tip || times.some(Number.isNaN) || !times.some((t) => t <= at)) return false;
+    // The same second as the label counts as later. These must be the newest entries, each following on the one before.
+    const later = times.filter((t) => t >= at).length;
+    if (later > LATER_PUSHES || times.slice(0, later).some((t) => t < at)) return false;
+    for (let i = 0; i < later; i++) {
+      const p = pushes[i]!;
+      if (i + 1 < pushes.length && p.before !== pushes[i + 1]!.after) return false;
+      if ((await blobAt(doc, p.before)) !== sha || (await blobAt(doc, p.after)) !== sha) return false;
+    }
+    return true;
+  };
   let events: LabelEvent[] | null = null;
   let comments: IssueComment[] = [];
   let local = true;
@@ -65,8 +95,8 @@ export async function staleLabelsCmd(argv: string[], run: CommandRunner = spawnR
     try {
       const at = Date.parse(approval?.at ?? '');
       if (at > pushed && at > (await committed(doc))) {
-        const sha = await blob(doc, after);
-        keep = sha === (await blob(doc, `zforge/${id}`)) && (!local || stampedBefore(comments, doc, sha, at));
+        const sha = await blobAt(doc, after);
+        keep = sha === (await blob(doc, `zforge/${id}`)) && (!local || stampedBefore(comments, doc, sha, at)) && (await unchangedSince(doc, sha, at));
       }
     } catch (e) {
       process.stderr.write(`::warning::the approval of ${doc}.md could not be checked: ${(e as Error).message.split('\n', 1)[0]}\n`);
