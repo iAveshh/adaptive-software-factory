@@ -77,12 +77,12 @@ export function openQuestionCount(text: string): number {
 }
 
 /**
- * An entry that begins with None, No open questions or N/A (after bullet, case and punctuation) and holds no question
- * mark asks nothing (W9: "None for the build. If ..."). "None of ..." stays a question: it may well be one.
+ * An entry that says only None, No open questions or N/A (beside its bullet, case and punctuation; no question mark)
+ * asks nothing (W9). Anything more is a question: "None, but the owner must choose the time" asks for a choice.
  */
 const saysNone = (entry: string): boolean => {
-  const t = entry.trim().replace(/^(?:[-*+]|\d+[.)])\s+/, '').replace(/^[^\p{L}\p{N}]+/u, '');
-  return !entry.includes('?') && /^(?:none(?!\s+of\b)|no open questions|n\/a)(?![\p{L}\p{N}])/iu.test(t);
+  const t = entry.trim().replace(/^(?:[-*+]|\d+[.)])\s+/, '').replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+  return !entry.includes('?') && /^(?:none|no open questions|n\/a)$/i.test(t);
 };
 
 /** A top-level list item (as `openQuestionCount` counts them); `- [ ] x` is one too. */
