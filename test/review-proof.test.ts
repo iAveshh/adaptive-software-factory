@@ -257,6 +257,19 @@ describe('a test proof names a test that runs', () => {
     ['skipped with skip', 'still to be written', 'skipped with xit', 'skipped on CI', 'expected to fail', 'skipped by an option', 'skipped from inside', 'inside a skipped group']
       .map((n): [string, RegExp] => [n, SKIPPED]));
   });
+  it('a regular expression with a quote or a backtick does not hide the rest of a JavaScript file', async () => {
+    await each('src/re.test.ts', [
+      "const code = l.matchAll(/`([^`]+)`/g);",
+      "const quotes = /['\"]/;",
+      "const slash = a.split(/\\/*/);",
+      "if (x) return /don't/.test(y);",
+      "const half = total / 2; // it's a division",
+      "const two = (a + b) / 2 / c;",
+      "it('found after the expressions', () => {});",
+      "it.skip('skipped after the expressions', () => {});",
+    ].join('\n'), ['found after the expressions'], [['skipped after the expressions', SKIPPED]]);
+    await each('src/view.test.tsx', "render(<p>a</p>);\nconst v = <A x={y} />; it('after the JSX tags', () => {});\n", ['after the JSX tags'], []);
+  });
   it('in Python it is a test function that is not skipped', async () => {
     await each('tests/test_a.py', [
       'import pytest',

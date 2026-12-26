@@ -28,6 +28,19 @@ const squash = (s: string): string => s.replace(/\s+/g, ' ').trim();
 const escaped = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const blank = (s: string): string => s.replace(/[^\n]/g, ' ');
 
+/** Before a `/`, these mean a regular expression starts there and not a division (not `<` or `}`: JSX). */
+const REGEX_BEFORE = /(?:^|[(,=:[!&|?{;+\-*%~^]|=>|(?<![\w$.])(?:return|typeof|case|do|else|in|of|delete|void|instanceof|new|yield|await|throw))\s*$/;
+/** The regular expression literal at `i`, on one line; its end, or 0 when there is none. */
+function regexEnd(text: string, i: number): number {
+  for (let j = i + 1, set = false; j < text.length && text[j] !== '\n'; j++) {
+    if (text[j] === '\\') j++;
+    else if (text[j] === '[') set = true;
+    else if (text[j] === ']') set = false;
+    else if (text[j] === '/' && !set) return j + 1;
+  }
+  return 0;
+}
+
 /** `code`: comments blanked. `bare`: the text of strings blanked too. Both as long as the text. */
 function lex(text: string, family: Family): { code: string; bare: string } {
   if (family === 'other') {
@@ -50,13 +63,18 @@ function lex(text: string, family: Family): { code: string; bare: string } {
     const at = text.indexOf(mark, from);
     return at < 0 ? text.length : at;
   };
+  let end = 0;
   while (i < text.length) {
     const c = text[i]!;
     const two = text.slice(i, i + 2);
     if (slashes && two === '/*') comment(Math.min(text.length, until('*/', i + 2) + 2));
     else if ((slashes && two === '//') || (hash && c === '#') || (family === 'php' && c === '#' && two !== '#[')) comment(until('\n', i));
     else if (family === 'ruby' && /^=begin\b/.test(text.slice(i, i + 7)) && (i === 0 || text[i - 1] === '\n')) comment(until('\n=end', i) + 5);
-    else if (c === '\\') {
+    else if (family === 'js' && c === '/' && REGEX_BEFORE.test(bare.slice(Math.max(0, bare.length - 40))) && (end = regexEnd(text, i)) > 0) {
+      code += text.slice(i, end);
+      bare += `/${blank(text.slice(i + 1, end - 1))}/`;
+      i = end;
+    } else if (c === '\\') {
       code += two;
       bare += two;
       i += 2;
