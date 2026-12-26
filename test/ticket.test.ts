@@ -363,14 +363,14 @@ describe('gate comments (zforge gate)', async () => {
     expect(await postGate(f.gh, { ...g, lost })).toBe('skipped');
     expect(f.posted[1]).toContain('The approval of `rev1` no longer counts: the review was dismissed.');
     expect(f.posted[1]).toContain('approves this pull request again, then comment `/zforge`');
-    expect(f.posted[1]).toContain('after a push by a person comment `/zforge merge` again');
+    expect(f.posted[1]).toContain('After a push by a person, comment `/zforge merge` again');
     await postGate(f.gh, { ...g, mergeLine: false, lost: { ...lost, at: '2026-12-24T11:00:00Z', dismissed: false } });
     expect(f.posted[2]).toContain('it was given on other code');
     expect(f.posted[2]).not.toContain('/zforge merge');
     // Also the first time the change waits.
     const h = fake();
     await postGate(h.gh, { ...g, lost });
-    expect(h.posted[0]).toContain('High-risk change verified');
+    expect(h.posted[0]).toContain('### Ready for review: high-risk change');
     expect(h.posted[0]).toContain('no longer counts');
   });
 

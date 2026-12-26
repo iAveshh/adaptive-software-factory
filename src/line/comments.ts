@@ -130,14 +130,15 @@ export function failedMergeComment(o: { id: number; tip: string; changeId: strin
 
 /** `token`: from the line's state, which an agent can write: only one that zforge makes is shown. */
 export function lostTurnComment(o: { token: string; changeId: string }): string {
-  return `${marker('lost', /^[0-9a-f]{32}$/.test(o.token) ? o.token : 'turn')}\nZforge: the turn of zforge/${o.changeId} in the merge line was lost (its run did not report back). It keeps its place, and zforge gives it a turn again.`;
+  return say(marker('lost', /^[0-9a-f]{32}$/.test(o.token) ? o.token : 'turn'), `**The turn of \`zforge/${o.changeId}\` in the merge line was lost:** its run did not report back. Nothing is needed from you.`, null,
+    'It keeps its place, and zforge gives it a turn again.');
 }
 
 export function reviewComment(o: { id: number; tip: string; changeId: string; objection: { why: 'changes'; logins: string[] } | { why: 'approval' } }): string {
-  const text = o.objection.why === 'changes'
-    ? `${o.objection.logins.map((l) => `\`${l}\``).join(', ')} requested changes, and that is still open. Resolve it with them (they approve or dismiss their review), then ${AGAIN}.`
-    : `this change needs the approval of a named reviewer, and there is none for its code (it may have been dismissed). When a reviewer has approved it, ${AGAIN}.`;
-  return `${marker('review', `${o.tip} ${o.id}`)}\nZforge: zforge/${o.changeId} was not merged: ${text}`;
+  const [why, todo] = o.objection.why === 'changes'
+    ? [`${o.objection.logins.map((l) => `\`${l}\``).join(', ')} requested changes, and that is still open`, `resolve it with them (they approve or dismiss their review), then ${AGAIN}.**`]
+    : ['this change needs the approval of a named reviewer, and there is none for its code (it may have been dismissed)', `when a reviewer has approved it, ${AGAIN}.**`];
+  return say(marker('review', `${o.tip} ${o.id}`), `**\`zforge/${o.changeId}\` was not merged:** ${why}.`, todo);
 }
 
 export function movedComment(o: { merge: string; defaultBranch: string; base: string }): string {

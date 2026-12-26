@@ -3866,7 +3866,11 @@ branch_update() {
     if [ "$now" != "$BASE_SHA" ]; then
       if [ "$(prot_sig "$now")" != "$BASE_LS" ]; then
         comment "<!-- zforge:update-later $cmd -->
-Zforge: $DEFAULT_BRANCH changed zforge's protected files while this run was working, so zforge/$ID was not updated. The \\\`/zforge update\\\` is not used up: the next run answers it (comment \\\`/zforge\\\` to start one)."
+**\\\`zforge/$ID\\\` was not updated:** $DEFAULT_BRANCH changed zforge's protected files while this run was working.
+
+${box('IMPORTANT', '**Your turn: comment \\`/zforge\\`.**')}
+
+That starts a run that answers your \\\`/zforge update\\\`. The command is not used up."
         return 0
       fi
       BASE_SHA="$now"
@@ -4415,7 +4419,13 @@ MARK="<!-- zforge:line-failed $GITHUB_RUN_ID -->"
 SEEN="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate --jq '.[] | select(.user.login == "github-actions[bot]") | .body' || true)"
 [[ "$SEEN" != *"$MARK"* ]] || exit 0
 gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "$MARK
-Zforge: merging could not be finished (see the workflow logs). Nothing is known to be lost: comment \\\`/zforge merge\\\` again."
+${SIGNATURE}
+
+**The merge line's job failed: merging could not be finished** (see the workflow logs).
+
+${box('IMPORTANT', '**Your turn: comment \\`/zforge merge\\` again.**')}
+
+Nothing is known to be lost."
 `;
 
 /**

@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { GithubReadError, type ReadClient } from '../../src/status-app/github.js';
 import { costOf, costRecordOf, readChange, readChangeAndText, readConfig, spendOf, type PullSummary } from '../../src/status-app/change.js';
 import { limitComment } from '../../src/harness/usage-limit.js';
+import { signed } from '../../src/github/signature.js';
+import { lostTurnComment, reviewComment } from '../../src/line/comments.js';
 import { ConfigError } from '../../src/config/load.js';
 import { factsFromCommits, parseCommits, verifiedCodeOf } from '../../src/status-app/trailers.js';
 import type { ZforgeConfig } from '../../src/config/schema.js';
@@ -368,6 +370,22 @@ describe('readChange', () => {
       const v = await read('21:34', day('21:40'), said('21:35'), bot('<!-- zforge:plan-ready x -->\ntext', '21:36'));
       expect(v).toMatchObject(normal);
       expect('limit' in v).toBe(false);
+    });
+    it('is not turned into a failure by the merge line or update-later comments, as main and as now word them', async () => {
+      const token = 'a'.repeat(32);
+      for (const body of [
+        lostTurnComment({ token, changeId: 'issue-1' }),
+        reviewComment({ id: 1, tip: 'b'.repeat(40), changeId: 'issue-1', objection: { why: 'approval' } }),
+        `<!-- zforge:line-lost ${token} -->\nZforge: the turn of zforge/issue-1 in the merge line was lost (its run did not report back).`,
+        '<!-- zforge:line-review b 1 -->\nZforge: zforge/issue-1 was not merged: this change needs the approval of a named reviewer.',
+        '<!-- zforge:line-failed 9 -->\nZforge: merging could not be finished (see the workflow logs).',
+        signed('<!-- zforge:line-failed 9 -->\n**The merge line\'s job failed: merging could not be finished** (see the workflow logs).'),
+        '<!-- zforge:update-later 7 -->\nZforge: main changed the protected files, so zforge/issue-1 was not updated.',
+        signed('<!-- zforge:update-later 7 -->\n**`zforge/issue-1` was not updated:** main changed the protected files.'),
+      ]) {
+        const v = await read('21:34', day('21:40'), { ...bot(body, '21:36'), id: 2 });
+        expect(v, body).toMatchObject({ status: 'limited' });
+      }
     });
     it('is still paused after the command-failed comment of the same run, with its reset time', async () => {
       const failed = bot('<!-- zforge:command-failed 7 -->\nZforge: the run for the `/zforge fix` (comment 7) failed (see the workflow logs).', '21:34');

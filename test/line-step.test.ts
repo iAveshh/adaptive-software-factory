@@ -560,7 +560,7 @@ describe('lineStep', () => {
     await step(ended('issue-1', { command: again, stage: 'verify' }));
     expect(store.state.entries).toEqual({});
     expect(hub.told(1)).toHaveLength(1);
-    expect(hub.told(1)[0]).toContain('not finished yet (stage verify)');
+    expect(hub.told(1)[0]).toContain("not finished yet** (zforge's current step: `verify`)");
     expect(hub.told(1)[0]).toContain('comment `/zforge`');
     // The run that `/zforge` started ends finished.
     await step(ended('issue-1'));
@@ -575,16 +575,16 @@ describe('lineStep', () => {
     ['build', 'comment `/zforge`'],
     ['ai-review', 'comment `/zforge`'],
     ['deploy', 'comment `/zforge`'],
-    ['await-spec-approval', 'label zforge:spec-approved'],
-    ['await-plan-approval', 'label zforge:plan-approved'],
+    ['await-spec-approval', 'label `zforge:spec-approved`'],
+    ['await-plan-approval', 'label `zforge:plan-approved`'],
     ['await-decision', '`/decide`'],
     ['await-review', 'a named reviewer approves this pull request, then comment `/zforge`'],
-    ['await-deploy-approval', 'label zforge:deploy-approved'],
+    ['await-deploy-approval', 'label `zforge:deploy-approved`'],
     ['await-conflict-help', 'solve the conflicts and push, then comment `/zforge`'],
     ['await-ai-review-help', "zforge's last comment"],
   ])('"not finished" at %s names the next step', (stage, next) => {
     const text = notFinishedComment({ id: 1, stage });
-    expect(text).toContain(`(stage ${stage})`);
+    expect(text).toContain(`(zforge's current step: \`${stage}\`)`);
     expect(text).toContain(next);
     expect(text).toContain('comment `/zforge merge` again');
   });
