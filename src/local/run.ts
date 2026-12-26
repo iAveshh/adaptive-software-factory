@@ -860,7 +860,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     }
     let st!: Awaited<ReturnType<typeof localStage>>;
     let stage!: Stage;
-    let command: { kind: CommandNoteKind; id: number; result: PendingResult; givenBack: number } | null = null;
+    let command: { kind: CommandNoteKind; id: number; ids: number[]; result: PendingResult; givenBack: number; triedBefore: boolean } | null = null;
     // Item 8: at most one automatic update per run; a /zforge update merges too, and the stage is computed again after.
     let updated = false;
     // I2, as CI's claim: an answer without an agent run (a refusal, a /zforge update without a merge) is recorded by a
@@ -904,7 +904,11 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         if (u !== null) update = Number(u[1]);
         const m = /^(revise-spec|revise-plan|fix) ([1-9][0-9]{0,18})$/.exec(r.line);
         if (m !== null) {
-          command = { kind: m[1] as CommandNoteKind, id: Number(m[2]), result: r, givenBack: (log ?? '').split('\n').filter((l) => l === `Zforge-Fix-Unanswered: command ${m[2]}`).length };
+          const lines = (log ?? '').split('\n');
+          // The comments of this run: the command's and the earlier ones passed on with it.
+          const ids = [Number(m[2]), ...(r.also ?? []).map((l) => Number(l.split(' ')[1]))];
+          command = { kind: m[1] as CommandNoteKind, id: ids[0]!, ids, result: r, givenBack: lines.filter((l) => l === `Zforge-Fix-Unanswered: command ${m[2]}`).length,
+            triedBefore: ids.some((i) => lines.includes(`Zforge-Fix-Unanswered: command ${i}`)) };
           stage = command.kind === 'fix' ? 'ai-fix' : command.kind === 'revise-spec' ? 'draft-spec' : 'draft-plan';
         }
       }
@@ -940,7 +944,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     }
     const pending = await pendingLocalRun(wt, start, baseSha, id, identityOf(config));
     // A fix that is given back runs again: CI records nothing for a person's fix that it could wait for.
-    if (pending !== null && pending === stage && !(command !== null && command.givenBack > 0)) throw new Stop(`${WAITING[pending]} ${id}.`, 0, true);
+    if (pending !== null && pending === stage && !(command !== null && command.triedBefore)) throw new Stop(`${WAITING[pending]} ${id}.`, 0, true);
     // As CI: with jira.projectKey, a ticket without an id of that project gets no first spec run.
     const key = config.jira?.projectKey;
     if (key !== undefined && issueNumber !== null && stage === 'draft-spec' && command === null && !hasJiraId(ticketWords, key)) {
@@ -1468,7 +1472,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         : (await hw(['rev-parse', '-q', '--verify', `${start}:${doc}`]).catch(() => '')).trim() !== (await hw(['rev-parse', '-q', '--verify', `HEAD:${doc}`]).catch(() => '')).trim();
       // The replies name the commit that changed the code, not the evidence commit on top of it (as CI's cmd_done).
       const fixCommit = humanFix && changed ? (await hw(['log', '-1', '--format=%H', `${start}..HEAD`, '--', '.', ':(exclude)zforge-evidence']).catch(() => '')).trim() : '';
-      const earlier = humanFix && !changed ? await earlierFix(hw, baseSha, command.id, id) : '';
+      const earlier = humanFix && !changed ? await earlierFix(hw, baseSha, command.ids, id) : '';
       const judged = humanFix ? judge(changed || earlier !== '') : undefined;
       await commandDone(d.gh, { pr, kind: command.kind, id: command.id, commit: earlier || (/^[0-9a-f]{40}$/.test(fixCommit) ? fixCommit : pushed), changed: changed || earlier !== '', earlier: earlier !== '', threads: command.result.threads ?? [], ...(judged === undefined ? {} : { judged }) })
         .catch((e: unknown) => err(`warning: the answer to the /zforge command could not be posted: ${firstLine(e)}`));

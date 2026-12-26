@@ -207,6 +207,16 @@ describe('a person\'s /zforge fix', { timeout: 900_000 }, () => {
     expect(marked(p, 'fix-answers')[0]).toContain(`it changed no code itself; an earlier try of this command did (commit ${saved})`);
   });
 
+  it('a newer command passes the older one on: "fixed" counts for code a try of the older one pushed', () => {
+    const p = ready('fix-earlier-passed');
+    run(p, '/zforge fix do not deadlock', { AGENT_FIX_CODE: '1', AGENT_ANSWERS: answers({ h1: ['fixed', 'a'] }) });
+    const pushed = git(p, `log -1 --format=%H ${BR} -- src`);
+    const again = run(p, '/zforge fix and name it well', { AGENT_ANSWERS: answers({ h2: ['fixed', 'b'], h3: ['fixed', 'c'] }) });
+    expect(again.rc, again.out).toBe(0);
+    expect(marked(p, 'fix-unanswered')).toHaveLength(1);
+    expect(marked(p, 'fix-answers')[0]).toContain(`an earlier try of this command did (commit ${pushed})`);
+  });
+
   it.each([
     ['only a person changed code between the tries', 'true', 'echo "// person" >> src/one.js'],
     ['the saved work was taken back', HALF, 'git rm -q src/feature.js'],

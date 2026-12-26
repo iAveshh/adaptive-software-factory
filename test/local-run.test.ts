@@ -1037,6 +1037,22 @@ else touch "$DIR/tried"; ${change}; printf %s '{"h1":{"result":"not-fixed","text
     }
   }, 120_000);
 
+  it('a newer /zforge fix passes the older one on: "fixed" counts for code a try of the older one pushed', async () => {
+    const answer = `if [ -f "$DIR/tried" ]; then printf %s '{"h1":{"result":"fixed","text":"a"},"h2":{"result":"fixed","text":"b"}}' > zforge-work/review/answers.json
+else touch "$DIR/tried"; echo fixed >> app.txt && git add app.txt && git commit -qm fix; printf %s '{}' > zforge-work/review/answers.json; fi`;
+    const s = scenario('fix-earlier-passed', answer);
+    sh(s.work, `git switch -q -c ${BR} && echo code > app.txt && git add app.txt && git commit -qm code && mkdir -p zforge-evidence/${ID} && echo '{"zforgeVersion":"0","harness":null,"auth":null,"tier":"medium","gates":["spec","plan","deploy"]}' > zforge-evidence/${ID}/meta.json && echo '# Spec' > zforge-evidence/${ID}/spec.md && echo '# Plan' > zforge-evidence/${ID}/plan.md && echo ok > zforge-evidence/${ID}/test-output.txt && git add -A && git commit -qm 'zforge: evidence for issue-1 (verify)' -m 'Zforge-Verified-Code: ${'a'.repeat(64)}' && git push -q origin ${BR} && git switch -q main && git branch -q -D ${BR}`);
+    const comment = (id: number, body: string) => ({ id, login: 'alice', at: `2099-01-02T00:0${id - 601}:00Z`, updatedAt: `2099-01-02T00:0${id - 601}:00Z`, body });
+    const gh = fakeGh({ pr: 7, events: approved, prComments: [comment(601, '/zforge fix a')] });
+    await run(s, {}, gh);
+    const pushed = sh(s.dir, `git --git-dir="${s.origin}" log -1 --format=%H "refs/heads/${BR}" -- app.txt`);
+    const two = fakeGh({ pr: 7, events: approved, prComments: [comment(601, '/zforge fix a'), comment(602, '/zforge fix b')] });
+    const again = await run(s, {}, two);
+    const all = two.bodies.find((b) => b.startsWith('<!-- zforge:fix-answers 602 -->'));
+    expect(again.code, again.out + '|' + again.err).toBe(0);
+    expect(all, again.out + '|' + again.err + two.bodies.join('\n')).toContain(`an earlier try of this command did (commit ${pushed})`);
+  }, 120_000);
+
   it('an agent commit with a Zforge-Fix-Answer line is refused', async () => {
     const s = scenario('u-answer-forged', `${DRAFT_SPEC}
 git commit -q --allow-empty -m 'note' -m 'Zforge-Fix-Answer: 5 0123456789abcdef0123456789abcdef e30='`);

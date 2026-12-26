@@ -217,20 +217,20 @@ export const FIX_EMPTY = 'review-fix-empty.json';
 export const REPLIES_INPUT = 'review-replies-input.json';
 
 /**
- * As the workflow's earlier_fix: the newest commit of an earlier try of `/zforge fix` comment `id` (between its claim and
- * the line that gave it back) that changed code, when the code at HEAD is not the code before the first claim. '' when
+ * As the workflow's earlier_fix: the newest commit of an earlier try of the `/zforge fix` comments `ids` (this run's and
+ * the earlier ones passed on with it; between a claim and the line that gave it back) that changed code, when the code at HEAD is not the code before the first claim. '' when
  * there is none or it cannot be read.
  */
-export async function earlierFix(git: Git, base: string, id: number, changeId: string): Promise<string> {
-  const claim = `Zforge-Command-Handled: fix ${id}`;
-  const given = [`Zforge-Usage-Limit: command ${id}`, `Zforge-Fix-Unanswered: command ${id}`];
+export async function earlierFix(git: Git, base: string, ids: number[], changeId: string): Promise<string> {
+  const claims = ids.map((id) => `Zforge-Command-Handled: fix ${id}`);
+  const given = ids.flatMap((id) => [`Zforge-Usage-Limit: command ${id}`, `Zforge-Fix-Unanswered: command ${id}`]);
   try {
     let from = '';
     let first = '';
     let hit = '';
     for (const c of (await git(['log', '--topo-order', '--reverse', '--format=%H', 'HEAD', '--not', base])).split('\n').filter(Boolean)) {
       const lines = (await git(['log', '-1', '--format=%B', c])).split('\n');
-      if (lines.includes(claim)) {
+      if (claims.some((c) => lines.includes(c))) {
         from = c;
         first ||= c;
       } else if (from !== '' && given.some((g) => lines.includes(g))) {

@@ -4039,14 +4039,16 @@ fix_done() {
   return 1
 }
 # A person's /zforge fix that was given back is judged against the code from before its first try: the newest commit of an
-# earlier try of comment $1 (between its claim and the line that gave it back) that changed code, when the code of $2 is
-# not the code before the first claim. What changed between tries (main merged, a person's push) is no try. Nothing:
+# earlier try of the comments $2... (this run's and the earlier ones passed on with it: between a claim and the line that
+# gave it back) that changed code, when the code of $1 is not the code before the first claim. What changed between tries (main merged, a person's push) is no try. Nothing:
 # none, or it cannot be read.
 earlier_fix() {
-  local c b d from="" first="" hit="" was now
-  for c in $(fgit log --topo-order --reverse --format=%H -E --grep="^Zforge-(Command-Handled: fix|Usage-Limit: command|Fix-Unanswered: command) $1\$" "$2" --not "$BASE_SHA"); do
+  local c b d from="" first="" hit="" was now tip="$1" ids
+  shift
+  ids="$(IFS='|'; printf '%s' "$*")"
+  for c in $(fgit log --topo-order --reverse --format=%H -E --grep="^Zforge-(Command-Handled: fix|Usage-Limit: command|Fix-Unanswered: command) ($ids)\$" "$tip" --not "$BASE_SHA"); do
     b="$(fgit log -1 --format=%B "$c")" || return 0
-    if grep -qxF "Zforge-Command-Handled: fix $1" <<< "$b"; then
+    if grep -qxE "Zforge-Command-Handled: fix ($ids)" <<< "$b"; then
       from="$c"
       first="\${first:-$c}"
     elif [ -n "$from" ]; then
@@ -4056,7 +4058,7 @@ earlier_fix() {
     fi
   done
   [ -n "$hit" ] || return 0
-  was="$(code_sig "$first^")" && now="$(code_sig "$2")" || return 0
+  was="$(code_sig "$first^")" && now="$(code_sig "$tip")" || return 0
   [ "$was" = "$now" ] || printf '%s' "$hit"
 }
 cmd_done() {
@@ -4067,7 +4069,7 @@ cmd_done() {
     # The replies name the commit that changed the code, not the evidence commit on top of it.
     if [ "$changed" != lost ]; then
       # With the history (the persist's repository may be shallow, where its oldest commit seems to change every file).
-      c="$(FR=""; trap - EXIT; { fresh_repo && fgit fetch -q --no-tags "$ORIGIN_URL" "$PERSISTED" && base_full; } > /dev/null 2>&1 && { if [ "$changed" = yes ]; then fgit log -1 --format=%H "$PERSISTED" --not "$BASE_SHA" -- . ':(exclude)zforge-evidence'; else earlier_fix "\${CMD#* }" "$PERSISTED"; fi; } 2> /dev/null || true; rm -rf -- "\${FR:-/nonexistent}")"
+      c="$(FR=""; trap - EXIT; { fresh_repo && fgit fetch -q --no-tags "$ORIGIN_URL" "$PERSISTED" && base_full; } > /dev/null 2>&1 && { if [ "$changed" = yes ]; then fgit log -1 --format=%H "$PERSISTED" --not "$BASE_SHA" -- . ':(exclude)zforge-evidence'; else earlier_fix "$PERSISTED" "\${CMD#* }" $(sed -En 's/^with-[1-9][0-9]{0,18} ([1-9][0-9]{0,18})$/\\1/p' "$CMD_IN/also"); fi; } 2> /dev/null || true; rm -rf -- "\${FR:-/nonexistent}")"
       if [[ "$c" =~ ^[0-9a-f]{40}$ ]]; then
         at="$c"
         [ "$changed" = yes ] || changed=earlier
