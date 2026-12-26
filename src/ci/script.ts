@@ -1224,6 +1224,42 @@ const lastIteration = (ai: AiReviewRender | null, ci = true): number => MAX_ITER
 
 const trustedRecords = (ai: boolean, net = false): string => `TRUSTED_RECORDS=(ticket.md baseline.json cost.json${ai ? ' ai-review.json ai-review-replies.json ai-review-decisions.json ai-review-posted.json' : ''}${net ? ' network.json' : ''})
 `;
+/** The checkpoint checks; in the prelude, so that no step carries them. */
+const CKPT_FUNCTIONS = `# A reviewer's STOP in checkpoints.json (checkpoint stops) holds back the step $1 (plan, build or done): returns 0 then,
+# its comment posted once; 1 when none holds. A person's /dismiss stop read here is persisted. A failed check holds back.
+ckpt_blocked() {
+  local was note tip rc=0
+  grep -q '"stop"' "$EV/checkpoints.json" 2> /dev/null || return 1
+  was="$(sha256sum < "$EV/checkpoints.json")"
+  note="$(mktemp "$RUNNER_TEMP/stop.XXXXXX")" || return 0
+  tcli checkpoint stops --change "$ID" --code "\${TIP_CODE:-unknown}" --before "$1" --note-out "$note" \${PR:+--pr "$PR" --repo "$GITHUB_REPOSITORY"} --config "$ZFORGE_CONFIG" >&2 || rc=$?
+  if [ "$was" != "$(sha256sum < "$EV/checkpoints.json")" ]; then
+    TESTS_RAN=""
+    if tip="$(own_sha)" && persist_evidence await-decision "$tip"; then evidence_times; else echo "::warning::the STOP records could not be persisted"; fi
+  fi
+  case "$rc" in
+    0) return 1 ;;
+    3) [ ! -s "$note" ] || comment "$(cat -- "$note")" ;;
+    *) comment "Zforge stopped: the STOP records of zforge/$ID could not be checked (see the workflow logs). Comment /zforge to try again." ;;
+  esac
+}
+# Trusted: what the checkpoint records of this run are worth, judged by its output (checkpoint confirm). Sets CKPT (ok,
+# stop, unconfirmed) and writes CKPT_NOTE, the comment about records that do not count.
+ckpt_confirm() {
+  local code=unknown before="$RUNS/ckpt-$ITER-before.json"
+  if fetch_tip; then
+    code="$(code_sig "$RTIP" || echo unknown)"
+    # A checkpoints.json the agent pushed and did not keep would stay on the branch: it is judged like any other.
+    if [ ! -e "$EV/checkpoints.json" ] && fgit cat-file -e "$RTIP:$EV/checkpoints.json" 2> /dev/null; then echo '[]' > "$EV/checkpoints.json" || :; fi
+  fi
+  if CKPT="$(tcli checkpoint confirm --change "$ID" --from "$result" --before "$before" --stage "$stage" --code "$code" --note-out "$CKPT_NOTE" --config "$ZFORGE_CONFIG")"; then return 0; fi
+  CKPT=ok
+  echo "::error::the checkpoint records of this run could not be checked; the records from before the run are kept"
+  rm -rf -- "$EV/checkpoints.json"
+  if [ -f "$before" ]; then cp -- "$before" "$EV/checkpoints.json" || :; else echo '[]' > "$EV/checkpoints.json" || :; fi
+  return 1
+}
+`;
 const RECORD_FUNCTIONS = `REC_HOLD=""
 records_save() {
   local n
@@ -1521,7 +1557,7 @@ export GH_REPO="$GITHUB_REPOSITORY"
 gh auth setup-git
 ID="$ZFORGE_CHANGE_ID"
 PR="\${ZFORGE_PR:-}"
-${TRAP}${RUNNER_FILES}${GIT_ROOTS}${PRELUDE_TGIT}${NET_TRY}${FGIT}${TCLI}${KEEP_UNFINISHED}EV="zforge-evidence/$ID"
+${TRAP}${RUNNER_FILES}${GIT_ROOTS}${PRELUDE_TGIT}${NET_TRY}${FGIT}${TCLI}${KEEP_UNFINISHED}${CKPT_FUNCTIONS}EV="zforge-evidence/$ID"
 RUNS="$RUNNER_TEMP/zforge-runs"
 mkdir -p "$RUNS"
 # The network limit: the accounts that run repository code must not list or read the run's files (row N21).
@@ -2066,24 +2102,6 @@ persist_landed() {
   tgit fetch -q --no-tags "$FR" "$1" || return 1
   tgit update-ref "refs/remotes/origin/zforge/$ID" "$1" || return 1
   tgit reset -q --mixed "$1" || return 1
-}
-# A reviewer's STOP in checkpoints.json (checkpoint stops) holds back the step $1 (plan, build or done): returns 0 then,
-# its comment posted once; 1 when none holds. A person's /dismiss stop read here is persisted. A failed check holds back.
-ckpt_blocked() {
-  local was note tip rc=0
-  grep -q '"stop"' "$EV/checkpoints.json" 2> /dev/null || return 1
-  was="$(sha256sum < "$EV/checkpoints.json")"
-  note="$(mktemp "$RUNNER_TEMP/stop.XXXXXX")" || return 0
-  tcli checkpoint stops --change "$ID" --code "\${TIP_CODE:-unknown}" --before "$1" --note-out "$note" \${PR:+--pr "$PR" --repo "$GITHUB_REPOSITORY"} --config "$ZFORGE_CONFIG" >&2 || rc=$?
-  if [ "$was" != "$(sha256sum < "$EV/checkpoints.json")" ]; then
-    TESTS_RAN=""
-    if tip="$(own_sha)" && persist_evidence await-decision "$tip"; then evidence_times; else echo "::warning::the STOP records could not be persisted"; fi
-  fi
-  case "$rc" in
-    0) return 1 ;;
-    3) [ ! -s "$note" ] || comment "$(cat -- "$note")" ;;
-    *) comment "Zforge stopped: the STOP records of zforge/$ID could not be checked (see the workflow logs). Comment /zforge to try again." ;;
-  esac
 }
 # The work tree's code (everything outside zforge-evidence/) equals commit $1 (in $FR): every tracked file re-hashed
 # with a fresh index and no untracked, non-ignored file. Ignored files (dependencies, build output) are not compared.
@@ -2915,23 +2933,7 @@ limit_free() {
   give_back "usage limit" "Zforge-Usage-Limit: $line" || return 1
   LIMIT_FREED=1
 }
-${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv, appNet, net)}${KEEP_UNPUSHED}# Trusted: what the checkpoint records of this run are worth, judged by its output (checkpoint confirm). Sets CKPT (ok,
-# stop, unconfirmed) and writes CKPT_NOTE, the comment about records that do not count.
-ckpt_confirm() {
-  local code=unknown before="$RUNS/ckpt-$ITER-before.json"
-  if fetch_tip; then
-    code="$(code_sig "$RTIP" || echo unknown)"
-    # A checkpoints.json the agent pushed and did not keep would stay on the branch: it is judged like any other.
-    if [ ! -e "$EV/checkpoints.json" ] && fgit cat-file -e "$RTIP:$EV/checkpoints.json" 2> /dev/null; then echo '[]' > "$EV/checkpoints.json" || :; fi
-  fi
-  if CKPT="$(tcli checkpoint confirm --change "$ID" --from "$result" --before "$before" --stage "$stage" --code "$code" --note-out "$CKPT_NOTE" --config "$ZFORGE_CONFIG")"; then return 0; fi
-  CKPT=ok
-  echo "::error::the checkpoint records of this run could not be checked; the records from before the run are kept"
-  rm -rf -- "$EV/checkpoints.json"
-  if [ -f "$before" ]; then cp -- "$before" "$EV/checkpoints.json" || :; else echo '[]' > "$EV/checkpoints.json" || :; fi
-  return 1
-}
-run_harness() {
+${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv, appNet, net)}${KEEP_UNPUSHED}run_harness() {
   local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid pok attempt why built raced tell again began ran
   FIX_LOST=""
   FIX_TOLD=""
