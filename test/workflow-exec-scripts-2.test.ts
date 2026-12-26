@@ -251,6 +251,8 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
       expect(s.run('run'), k).toBe(0);
       expect(logOf(s), k).toContain('cli command classify --repo o/r --pr 42 --comment 91');
       expect(readFileSync(join(s.dir, 'ghenv'), 'utf8').includes('ZFORGE_SKIP=1'), k).toBe(skip);
+      // W30: only a plain /zforge is owed an answer when nothing moves.
+      expect(readFileSync(join(s.dir, 'ghenv'), 'utf8').includes('ZFORGE_ASKED=1'), k).toBe(k === 'resume');
     }
   });
   it('(WGC1) item 8 and M1: before a build the default branch is merged in by zforge-bot; another change\'s persist commits never move this change\'s spec and plan times', () => {

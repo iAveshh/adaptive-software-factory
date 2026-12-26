@@ -1526,10 +1526,11 @@ describe('AI review in the workflow', () => {
     // sha256 masked, the six renders without the line are byte for byte d4cef26's.
     // Re-pinned 2026-12-25 (review proofs): the reviewer's renders gained REVIEW_HEAD and `review record --head` only (checked by
     // taking those lines out of the new renders, which gives the old hashes).
+    // Re-pinned 2026-12-26 (the network set-up's three looks at once): only the prelude's sha256 changed in these renders.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '8704e6b8825e74c3101510c78cebee4f946e766a71cb745f2cc23968a2a65aba'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'be8b91db50aa68ac7dbf8667e93b1510445ed592267afcaee6214283d623c74a'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'd9cc1b72147709d48adefb61d66e6179a947301f591861cf0466564c57be755f'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'a198affc851b0dbeeae8e2307be291d181501e93e4e8bb6ed3d41d34d246eb40'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '69cc66387128680b518f51f5049d38dc4f3e6f8b4a2dd2571107e085f97610c2'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '5d861c04d3b5b94dc02d3a9f183970345b4d424fb9aa24df918f61310355b7c9'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1666,10 +1667,11 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (merge line, fourth review: remote_check's RESOLVING exception in the shared prelude, evidence_times' NEEDS_VERIFY): with the prelude's sha256 masked, the six renders without the line are byte for byte cfa22c9's (checked by diff).
     // Re-pinned 2026-12-24 (merge line, fifth review: remote_check compares the protected files with git diff): with the prelude's
     // sha256 masked, the six renders without the line are byte for byte d4cef26's.
+    // Re-pinned 2026-12-26 (the network set-up's three looks at once): only the prelude's sha256 changed in these renders.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '8071e66e9eac3e624c7210987a65d834d163ef8c3e5ed394dc72323e658759f7'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '6734726dfd5cf1c14f185812f2b1cb8d6ba85a182355c0d8c484c52a23fb496d'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'e1b5684b5205462045e458c2f7b586f7826c9add52d754f346f2f5f0b9bc21b2'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '09d955be3962729136015c1644ec48c2cca9f1070753b8d64d102736b43e3420'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'ede9a787054e65b1b5c9fedcb8d8414b66f512b9e24caba31b16bbdfc76e30a2'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '4ebdd256f3888271da8d7c5a8f92ad54f4fcf02ff05c5ceb3252a5d5af74f47c'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2184,10 +2186,10 @@ describe('off render pin (Batch B, network limits)', () => {
   // Re-pinned 2026-12-25 (review proofs): the reviewer's renders gained REVIEW_HEAD and `review record --head` only (checked by
   // taking those lines out of the new renders, which gives the old hashes).
   const PINNED: Record<string, string> = {
-    'anthropic-key': '9aea633d23820d86b1ece5f538cd630f20c5a0cadf05898fdd7a5c6d14a9cdee',
-    'claude-licence': 'd3f015da4f647cc302a16885c45185da45e872415a903ab5bf1edaa92395a781',
-    'openrouter-key': 'd2f806b7ac72271584e62d4cfa0b7dfc3aa9bac791ca1709a7ae9b94f720a710',
-    'copilot-licence': '8ad81ebc645aabfce230def01a100623fafd959ab94ce7252d3575a7c09ee388',
+    'anthropic-key': '61c85d43ac294b608e527dd81edf5bc1335dfb127b1cffa6ee03513b0379a231',
+    'claude-licence': 'ffaac282e068be6085a1a97e7dcaaa7fe66eeb388bd3e6a564e51d59d7b12685',
+    'openrouter-key': 'eca5b10779013a51329edc7999f487e3608db95efdd9072d0a56bcff745ae840',
+    'copilot-licence': '6f7275231555e9ea5b4c40cd12da99de51e304acfeb934164453f30c74c4b5a7',
   };
   // Re-pinned 2026-12-24 (the builder's runs get 120 steps), here and above: only `--max-turns 60` became 120 on the builder's
   // command line in the claude-code renders (render diff against the commit before checked). copilot-licence did not move.
@@ -2717,7 +2719,8 @@ describe('network limits in the workflow (Phase 3, Tasks 11 and 12)', () => {
     expect(run.indexOf('net')).toBeLessThan(run.indexOf('deps'));
     expect(run.indexOf('net')).toBeLessThan(run.indexOf('harness'));
     const s = stepOf(o, 'run', 'net')!;
-    expect(s['if']).toBe("env.ZFORGE_SKIP != '1'");
+    // The merge line is on by default: not for a /zforge merge run.
+    expect(s['if']).toBe("env.ZFORGE_SKIP != '1' && env.ZFORGE_MERGE_RUN != '1'");
     // Lists and mode are literals of the render (the fingerprint covers them); the default registry is added to deps.
     const want = { ZFORGE_NET_MODE: mode, ZFORGE_NET_DEPS: 'registry.npmjs.org registry.example', ZFORGE_NET_TESTS: 'tests.example' };
     expect(s['env']).toMatchObject(want);
@@ -3115,6 +3118,19 @@ describe('the merge line in the workflow', () => {
     }
   });
 
+  it('with the network limit, only the run job leaves the set-up and the install out of a /zforge merge run', () => {
+    const stack = { language: 'ts', testCommand: 'npm test', installCommand: 'npm ci' };
+    const net = { stack, network: { mode: 'enforce' as const, deps: [], tests: [] } };
+    const merge = "env.ZFORGE_SKIP != '1' && env.ZFORGE_MERGE_RUN != '1'";
+    const w = render(mk(net));
+    expect(stepOf(w, 'run', 'net')['if']).toBe(merge);
+    expect(stepOf(w, 'run', 'deps')['if']).toBe(merge);
+    expect(stepOf(w, 'deploy', 'deps')['if']).toBe("env.ZFORGE_SKIP != '1'");
+    expect(stepOf(render(mk({ ...net, ...off })), 'run', 'deps')['if']).toBe("env.ZFORGE_SKIP != '1'");
+    // Without the limit the install stays as it was.
+    expect(stepOf(render(mk({ stack })), 'run', 'deps')['if']).toBe("env.ZFORGE_SKIP != '1'");
+  });
+
   it('on: in a turn verify and the AI review hear what was merged in, and only the run loop knows the stage resolve', () => {
     const run = stepOf(onAi, 'run', 'harness')['run'] as string;
     expect(run).toContain('{ [ "$stage" = verify ] || [ "$stage" = ai-review ]; }; then ZFORGE_PROMPT="$ZFORGE_PROMPT${TURN_NOTE:-}"');
@@ -3209,7 +3225,7 @@ esac
     // Re-pinned 2026-12-25 (the job line says on the pull request when it ends badly: one new step; render diff checked).
     // Re-pinned 2026-12-25 (the line runs daily: a second cron, and the health job takes only Monday's; render diff checked).
     const text = renderWorkflow(zforgeConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } }), adapter);
-    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('bf50e99feb5fda5641d09891c37d33506460db161697fe6b3bec68cec7103034');
+    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('7c409e12241a965aa4cafaa8684348b0584b42236e29d0b3f4c28ed4b3e79edf');
   });
 
   it('on: every script parses, and the widest render stays under 460,000 bytes', () => {
