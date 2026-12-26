@@ -2565,6 +2565,15 @@ env > "$DIR/agent-env"`;
     expect(p.ran()).toBe(false);
   }, 120_000);
 
+  it('a key whose pull request was merged or closed, with none open, stops before any agent', async () => {
+    const s = scenario('jira-closed', DRAFT_JIRA, { yaml: JIRA_YAML });
+    const gh = Object.assign(fakeGh(), { pullsByHead: async () => [{ number: 12, state: 'closed', merged: true, headRepo: 'o/r' }] });
+    const r = await run(s, { changeId: KEY, env: { ...s.env, JIRA_EMAIL: 'me@acme.example', JIRA_API_TOKEN: 't' } }, gh, jiraDeps());
+    expect(r.code).not.toBe(0);
+    expect(r.err).toContain('pull request #12 of zforge/ABC-12 is merged or closed');
+    expect(s.ran()).toBe(false);
+  }, 60_000);
+
   it('a ticket without the zforge label stops before any agent', async () => {
     const s = scenario('jira-unmarked', DRAFT_JIRA, { yaml: JIRA_YAML });
     const r = await run(s, { changeId: KEY, env: { ...s.env, JIRA_EMAIL: 'me@acme.example', JIRA_API_TOKEN: 't' } }, fakeGh(), jiraDeps(['other']));

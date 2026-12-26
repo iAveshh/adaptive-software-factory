@@ -69,7 +69,11 @@ else if (a[0] === 'line' && a[1] === 'wanted') console.log(process.env.LINE_WANT
 else if (a[0] === 'update' && a[1] === 'merged-note' && process.env.MERGED_NOTE) console.log(process.env.MERGED_NOTE);
 // CMD_VERDICT: what command done says about a person's fix (default: every point has an answer).
 else if (a[0] === 'command' && a[1] === 'done' && a.includes('--answers')) console.log(process.env.CMD_VERDICT ?? 'answered');
-else if (a[0] === 'command' && a[1] === 'classify') console.log(process.env.CLASSIFY ?? 'resume');
+else if (a[0] === 'command' && a[1] === 'classify' && process.env.CLASSIFY === 'real') {
+  const { spawnSync } = await import('node:child_process');
+  process.exit(spawnSync(process.execPath, [process.env.REAL_CLI, ...a], { stdio: 'inherit' }).status ?? 1);
+}
+else if (a[0] === 'command' && a[1] === 'classify') console.log(process.env.CLASSIFY ?? (a.includes('--event') && flag('--event') !== 'issue_comment' ? (process.env.PR_GONE && existsSync(process.env.RUNNER_TEMP + '/merged') ? 'closed' : 'other') : 'resume'));
 else if (a[0] === 'command' && a[1] === 'pending' && process.env.CMD_PENDING && !a.includes('--local')
   && !readFileSync(flag('--log'), 'utf8').includes('Zforge-Command-Handled: ' + process.env.CMD_PENDING)) {
   const d = flag('--out');

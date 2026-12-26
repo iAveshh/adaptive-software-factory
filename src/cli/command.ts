@@ -1,8 +1,11 @@
 /**
  * `zforge command ...` (trusted, workflow only; a local run calls the same functions in src/github/command.ts):
- * - `classify --repo R --pr n --comment <id>`: the comment that started the run, read by id through the API (never
- *   through the workflow's expressions): prints resume, revise, fix, update, other (no /zforge command: a /decide
- *   answer), unknown (one comment, then the run ends) or denied (no write access; the run ends).
+ * - `classify --repo R --pr n --comment <id> --event <event>`: what the run of a pull request is (runKind): the comment
+ *   that started a comment run, read by id through the API (never through the workflow's expressions): resume, revise,
+ *   fix, update, other (no /zforge command: a /decide answer; also every other event), unknown (one comment, then the run
+ *   ends) or denied (no write access; the run ends); closed (the pull request is closed or merged) and newer (a newer
+ *   comment's run reads this answer too) end the run. undeployed: the deploy job (GITHUB_JOB) of a closed one; it
+ *   fails, with one comment.
  * - `pending --repo R --pr n --change <id> --stage <stage> --facts <json> --log <file> --out <dir>`: prints none or
  *   `<revise-spec|revise-plan|fix|update> <comment id>` (a pending update first); a redraft gets <dir>/feedback.md, a fix <dir>/human-findings.json and
  *   <dir>/threads.json. A refused command gets its comment here and prints none. `--log`: this change's own commit
@@ -15,7 +18,7 @@
  */
 import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ANSWERS_MAX, answerLines, classifyComment, commandDone, judgeFix, pendingCommand, peopleFor, type FixJudged } from '../github/command.js';
+import { ANSWERS_MAX, answerLines, commandDone, judgeFix, pendingCommand, peopleFor, runKind, type FixJudged } from '../github/command.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { idsNote } from '../local/prompt.js';
 import { GhCliClient } from '../github/client.js';
@@ -65,11 +68,11 @@ function mergeLineOn(v: Record<string, unknown>): boolean {
 }
 
 export async function commandClassify(argv: string[]): Promise<number> {
-  const v = parse(argv, { repo: { type: 'string' }, pr: { type: 'string' }, comment: { type: 'string' } });
+  const v = parse(argv, { repo: { type: 'string' }, pr: { type: 'string' }, comment: { type: 'string' }, event: { type: 'string' } });
   const gh = client(required(v, 'repo'));
   const pr = parsePr(required(v, 'pr'));
-  const c = await gh.issueComment(commentId(required(v, 'comment')));
-  process.stdout.write(`${await classifyComment(gh, { pr, ...c }, { line: mergeLineOn(v) })}\n`);
+  const event = typeof v['event'] === 'string' ? v['event'] : 'issue_comment';
+  process.stdout.write(`${await runKind(gh, { pr, event, comment: () => commentId(required(v, 'comment')), line: () => mergeLineOn(v), deploy: process.env['GITHUB_JOB'] === 'deploy' })}\n`);
   return 0;
 }
 

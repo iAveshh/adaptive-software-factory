@@ -477,12 +477,13 @@ if [ "$ID" != "\${GATE_CHANGE:-}" ]; then
   exit 1
 fi
 BR="zforge/$ID"
-# A comment run (M4): the comment is read by its id through the API and parsed by the CLI. An unknown command (one
-# comment listing the commands), or a command of someone without write access, ends the run here; /zforge, revise,
-# fix, update and a /decide answer go on. A read that fails goes on (the loop acts only on authorised commands).
-if [ "$EVENT_NAME" = issue_comment ]; then
-  K="$(${CLI} command classify --repo "$GITHUB_REPOSITORY" --pr "$PR" --comment "\${COMMENT_ID:-0}")" || K=failed
-  case "$K" in resume | revise | fix | update${line ? ' | merge | merge-off' : ''} | other | failed) ;; *) skip "the comment starts no zforge run ($K)" ;; esac
+# A run of a pull request (M4): the CLI reads the pull request's state now (the event is older than the run) and, for a
+# comment run, the comment by its id. An unknown command (one comment listing the commands), a command of someone
+# without write access, a closed or merged pull request (a command gets one answer there) or an answer that a newer
+# comment's run reads too (newer) ends the run here. A read that fails goes on (the loop acts only on authorised commands).
+if [ -n "$PR" ]; then
+  K="$(${CLI} command classify --repo "$GITHUB_REPOSITORY" --pr "$PR" --comment "\${COMMENT_ID:-0}" --event "$EVENT_NAME")" || K=failed
+  case "$K" in resume | revise | fix | update${line ? ' | merge | merge-off' : ''} | other | failed) ;; undeployed) COMMENTED=1; exit 1 ;; *) skip "no zforge run ($K)" ;; esac
   # A plain /zforge that would change nothing is still answered (gate --asked).
   if [ "$K" = resume ]; then echo "ZFORGE_ASKED=1" >> "$GITHUB_ENV"; fi
 ${line ? `  # A merge command acts only on a finished change: the loop ends such a run before any agent, update or push.
@@ -1491,6 +1492,7 @@ second_look() {
   export GH_CONFIG_DIR="$(mktemp -d "$RUNNER_TEMP/gh.XXXXXX")"
   extract_trusted || return 1
   if [ -L zforge-work ] || [ -L "$w" ] || [ ! -d "$w" ] || [ ! -f "$RD/findings.json" ]; then return 0; fi
+  ! pr_gone || return 0
   n="$(tcli review second-look --change "$ID" --findings "$RD/findings.json" --diff "$RD/diff.patch" --changed-files "$RD/changed-files.txt" --out "$RD/second-look-input.json" --config "$ZFORGE_CONFIG")" || { echo "::warning::the second look was not run: its list of findings could not be made"; return 0; }
   [[ "$n" =~ ^[1-9][0-9]?$ ]] || return 0
   rm -rf -- "$w/data" "$w/second-look-input.json" || return 1
@@ -3702,6 +3704,7 @@ ai_persist_posts() {
 ai_post() {
   local head before rc=0
   [ -n "$PR" ] || { echo "::error::no pull request to post the AI review on"; return 1; }
+  ! pr_gone || return 0
   head="$(remote_tip)" || return 1
   [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::cannot read the remote tip of zforge/$ID"; return 1; }
   before="$(ai_post_sig)"
@@ -3824,6 +3827,8 @@ review_gate() {
     gate "$1" --code "$TIP_CODE" --stage "$STAGE" --facts "$FACTS" \${old:+--deployed "$old"}${line ? ' \${TURN_ON:+--in-turn}' : ''}
   fi
 }
+# A pull request closed or merged while this run works gets no further paid run or post (a failed read goes on).
+pr_gone() { [ -n "$PR" ] && [ "$(tcli command classify --repo "$GITHUB_REPOSITORY" --pr "$PR" --event run)" = closed ]; }
 # A comment of zforge text, then the requester's mentions.
 notify() {
   if [ -n "$REQUESTERS" ]; then comment "$1
@@ -4305,6 +4310,7 @@ ${line ? LINE_LOCAL_TURN : ''}  if [ -z "$LOCAL_MODE" ] && [ -n "$PR" ] && { [ "
     case "$UPD" in
       merged) continue ;;${line ? `
       resolve)
+        pr_gone && DONE=1 && break
         resolve_turn || { FAILED=1; break; }
         [ -z "$RESOLVE_FAILED" ] || { STAGE=await-conflict-help; DONE=1; break; }
         continue
@@ -4328,6 +4334,7 @@ ${line ? LINE_LOCAL_TURN : ''}  if [ -z "$LOCAL_MODE" ] && [ -n "$PR" ] && { [ "
     ai-fix) SKILL=zforge-build ;;
 ${ai === null ? '' : `    ai-review) SKILL=zforge-review ;;
     await-decision | await-ai-review-help)
+      pr_gone && DONE=1 && break
       ai_wait || { FAILED=1; break; }
       if [ -n "$AI_AGAIN" ]; then continue; fi
       DONE=1
@@ -4439,6 +4446,7 @@ ${jiraId ? `  # jira.projectKey: a spec needs the ticket's Jira id, so a ticket 
     FAILED=1
     break
   fi
+  pr_gone && DONE=1 && break
   if [ -n "$CMD" ]; then CMD_SEEN="$CMD_SEEN \${CMD#* }"; fi
   if [ -n "$CMD" ] && ! cmd_claim; then
     echo "::notice::the /zforge command was answered by another run (or could not be claimed); this run reads the branch again"
