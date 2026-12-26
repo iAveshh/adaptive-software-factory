@@ -52,6 +52,14 @@ describe('the merge line in the workflow (2)', { timeout: 900_000 }, () => {
     expect(git(p, 'show main:zforge-evidence/issue-2/cost.json')).toContain('"resolve"');
   });
 
+  it('a pull request found closed or merged gets no builder for its conflict', () => {
+    const p = conflicting('line-resolve-gone');
+    const t = turnWith(p, (r) => r.replace("pr_gone() {", () => "pr_gone() { return 0; }\nunused_pr_gone() {"), {});
+    ok(t.run);
+    expect(t.run.out).not.toContain('stage resolve');
+    expect(resolveRuns(p)).toBe(0);
+  });
+
   it('a builder that fails without a push leaves the branch as it was, and the spend is recorded', () => {
     const p = conflicting('line-resolve-fails');
     const code = git(p, `rev-parse ${branchOf(2)}:src/page.js`);

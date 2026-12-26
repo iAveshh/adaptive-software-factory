@@ -110,6 +110,9 @@ export interface TicketClient {
 
 /** A pull request review comment (REST `/pulls/{n}/comments`); `inReplyTo` is the root comment of its thread. */
 export interface ReviewComment {
+  /** REST author_association, and whether the author is a bot. */
+  association?: string;
+  bot?: boolean;
   id: number;
   /** The review the comment belongs to (REST pull_request_review_id). */
   reviewId?: number;
@@ -701,7 +704,7 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
   async listReviewComments(pr: number): Promise<ReviewComment[]> {
     const out = await this.gh(['api', `repos/${this.repo}/pulls/${pr}/comments`, '--paginate', '--slurp']);
     const raw = (JSON.parse(out) as unknown[]).flat() as Array<{
-      id?: unknown; pull_request_review_id?: unknown; in_reply_to_id?: unknown; user?: { login?: string; id?: unknown } | null; created_at?: unknown; updated_at?: unknown; body?: unknown; path?: unknown; line?: unknown;
+      id?: unknown; pull_request_review_id?: unknown; in_reply_to_id?: unknown; author_association?: unknown; user?: { login?: string; id?: unknown; type?: unknown } | null; created_at?: unknown; updated_at?: unknown; body?: unknown; path?: unknown; line?: unknown;
     }>;
     const out2: ReviewComment[] = [];
     for (const c of raw) {
@@ -710,6 +713,8 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
       if (typeof c.updated_at === 'string') v.updatedAt = c.updated_at;
       if (typeof c.pull_request_review_id === 'number') v.reviewId = c.pull_request_review_id;
       if (typeof c.in_reply_to_id === 'number') v.inReplyTo = c.in_reply_to_id;
+      if (typeof c.author_association === 'string') v.association = c.author_association;
+      if (c.user?.type === 'Bot') v.bot = true;
       if (typeof c.line === 'number') v.line = c.line;
       out2.push(v);
     }

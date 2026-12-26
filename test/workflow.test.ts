@@ -1527,10 +1527,12 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-25 (review proofs): the reviewer's renders gained REVIEW_HEAD and `review record --head` only (checked by
     // taking those lines out of the new renders, which gives the old hashes).
     // Re-pinned 2026-12-26 (the network set-up's three looks at once): only the prelude's sha256 changed in these renders.
+    // Re-pinned 2026-12-26 (closed pull requests and newer answers). Render diff read for the claude-code default and AI-off
+    // renders: only the resolve step's classify call and the pull request checks before paid runs and posts changed.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'a198affc851b0dbeeae8e2307be291d181501e93e4e8bb6ed3d41d34d246eb40'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '69cc66387128680b518f51f5049d38dc4f3e6f8b4a2dd2571107e085f97610c2'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '5d861c04d3b5b94dc02d3a9f183970345b4d424fb9aa24df918f61310355b7c9'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '4fff9e6ae099ca7d6b9d8aabb19cdda11a2b67451a09ebfe0dc64e5a71c1c9cc'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'c461a37e8b0e9d9699af05c503818207bb270571899e62ff195fea9d0fbe6fe0'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '9f82b365face713dda31477e6c9884114a070b9dfbcdded15ceddfea5e8a7e80'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1668,10 +1670,12 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (merge line, fifth review: remote_check compares the protected files with git diff): with the prelude's
     // sha256 masked, the six renders without the line are byte for byte d4cef26's.
     // Re-pinned 2026-12-26 (the network set-up's three looks at once): only the prelude's sha256 changed in these renders.
+    // Re-pinned 2026-12-26 (closed pull requests and newer answers). Render diff read for the claude-code default and AI-off
+    // renders: only the resolve step's classify call and the pull request checks before paid runs and posts changed.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '09d955be3962729136015c1644ec48c2cca9f1070753b8d64d102736b43e3420'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'ede9a787054e65b1b5c9fedcb8d8414b66f512b9e24caba31b16bbdfc76e30a2'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '4ebdd256f3888271da8d7c5a8f92ad54f4fcf02ff05c5ceb3252a5d5af74f47c'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'f5810eb79e0b6aafa37af4bcb1bcc17aac6e9ef23bbfb92e3bf08d8e741d6a83'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '923ea459a82eeb4654ea0a90b69d6c5d76950fb0baae8f7978cca530a673b13f'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '2623098f81523bf200d45458def9c0dbdea2af5bd9c5167caa9943f1bf63565c'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2185,11 +2189,13 @@ describe('off render pin (Batch B, network limits)', () => {
   // Re-pinned 2026-12-24 (failure comment, third round): three lines of the failure comment in each copy; render diff checked.
   // Re-pinned 2026-12-25 (review proofs): the reviewer's renders gained REVIEW_HEAD and `review record --head` only (checked by
   // taking those lines out of the new renders, which gives the old hashes).
+  // Re-pinned 2026-12-26 (closed pull requests and newer answers). Render diff read for the claude-code default and AI-off
+  // renders: only the resolve step's classify call and the pull request checks before paid runs and posts changed.
   const PINNED: Record<string, string> = {
-    'anthropic-key': '61c85d43ac294b608e527dd81edf5bc1335dfb127b1cffa6ee03513b0379a231',
-    'claude-licence': 'ffaac282e068be6085a1a97e7dcaaa7fe66eeb388bd3e6a564e51d59d7b12685',
-    'openrouter-key': 'eca5b10779013a51329edc7999f487e3608db95efdd9072d0a56bcff745ae840',
-    'copilot-licence': '6f7275231555e9ea5b4c40cd12da99de51e304acfeb934164453f30c74c4b5a7',
+    'anthropic-key': '44d1c9846bef7becd4241151a00d28403c8097a7c3dd38b5d3361a12c3bea130',
+    'claude-licence': '3f5583a555fe616f72194e8d788e11de798b596feda7a0e83405118a45778ef1',
+    'openrouter-key': '3be209a76271c67f1064fed8284079c98ef99add796517e2c60fb798646ee99c',
+    'copilot-licence': 'fdc23659d50a5a43e73e26f62e1d5fd2fb968c658e10693beefe191fed83ad2c',
   };
   // Re-pinned 2026-12-24 (the builder's runs get 120 steps), here and above: only `--max-turns 60` became 120 on the builder's
   // command line in the claude-code renders (render diff against the commit before checked). copilot-licence did not move.
@@ -3224,8 +3230,10 @@ esac
     // Re-pinned 2026-12-24 (merge line, fifth review: line_verified only from this job's own tests, always written; render diff checked).
     // Re-pinned 2026-12-25 (the job line says on the pull request when it ends badly: one new step; render diff checked).
     // Re-pinned 2026-12-25 (the line runs daily: a second cron, and the health job takes only Monday's; render diff checked).
+    // Re-pinned 2026-12-26 (closed pull requests and newer answers). Render diff read for the claude-code default and AI-off
+    // renders: only the resolve step's classify call and the pull request checks before paid runs and posts changed.
     const text = renderWorkflow(zforgeConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } }), adapter);
-    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('7c409e12241a965aa4cafaa8684348b0584b42236e29d0b3f4c28ed4b3e79edf');
+    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('5ccb06037011c3cc1511e7aa9d1be853f2dc033453a3c2b2095f02ee812e1931');
   });
 
   it('on: every script parses, and the widest render stays under 460,000 bytes', () => {

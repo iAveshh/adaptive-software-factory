@@ -4,6 +4,7 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 ## Unreleased
 
+- Fixed: a run of a pull request that was closed or merged still did paid work. It now ends before the install, a `/zforge` command there gets one short answer, a run that is working stops before its next agent, and `zforge run` refuses a key whose pull request is closed. Of several `/decide` (or several `/dismiss`) comments written close together, only the newest run now works, and it records them all. **Needs your attention:** a pull request merged before its deploy ran is no longer deployed, and run `zforge update` to get the new workflow.
 - With the network limit on, "Set up the network limit" runs its three checks of the runner's disk at the same time (how much time that saves on a runner is not measured yet) and logs the seconds of each part. A `/zforge merge` run skips it and the install.
 - Fixed: zforge waited without a word in some places. When it hands over to the deploy it now says where to approve it and that newer pushes wait behind that request. A plain `/zforge` on a high-risk change that still waits for a review is answered once, naming who is awaited. The merge line's comments now say to comment `/zforge` after a push, and what a merge by hand costs the change that has its turn.
 - Fixed: the AI review could take as proof a JavaScript test that never runs: one without a body, one under `describe(..., { skip: true })`, or a `describe` with no running test. `test<Type>(...)` and `Deno.test(...)` are now read.
