@@ -2,7 +2,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { CRITERIA_UNVERIFIED_ID, type CriterionVerdict } from './criteria.js';
-import { counts, DROPPED_ID, fingerprint, isGreen, PR_DESCRIPTION, type Finding, type validateFindings } from './findings.js';
+import { sliceSafe } from '../cli/pr-body.js';
+import { CAPS, clean, counts, DROPPED_ID, fingerprint, isGreen, oneLine, PR_DESCRIPTION, type Finding, type validateFindings } from './findings.js';
 import { CHANGED_FILES_ID, START_IDS } from './zforge-findings.js';
 import { TRUSTED_FINDING_IDS } from './prompt-facts.js';
 import { modelId } from '../config/schema.js';
@@ -258,12 +259,21 @@ export function reviewerOwed(rec: ReviewRecord): boolean {
 }
 
 /**
- * A previous finding the new round left out, checked against the current change: a file the change no longer touches
- * makes it fixed; a line outside the file's current hunks moves it to the review body without its line.
+ * A previous finding the new round left out, checked against the current change: a line outside the file's current hunks
+ * moves it to the review body without its line. A file that is no longer among the changed files closes a low or a
+ * decision only. A file this change added and then renamed leaves that list too, and the list cannot tell that from a
+ * removed one, so an open high or medium stays open on the PR description until the reviewer says it is fixed.
  */
 function recheck(f: Finding, current: { changedFiles: ReadonlySet<string>; hunks: Record<string, [number, number][]> }): { f: Finding; inline: boolean } {
   const { line, ...rest } = f;
-  const out: Finding = f.file !== PR_DESCRIPTION && !current.changedFiles.has(f.file) ? { ...rest, status: 'fixed' } : { ...rest };
+  let out: Finding = { ...rest };
+  if (f.file !== PR_DESCRIPTION && !current.changedFiles.has(f.file)) {
+    if ((f.severity === 'high' || f.severity === 'medium') && f.status === 'open') {
+      const header = `On ${clean(oneLine(f.file), 300, [])} (no longer among the changed files; the reviewer has not said it is fixed):\n\n`;
+      // `outside`: the reviewer's "fixed" still counts only once the code changed, as for a finding about a file.
+      out = { ...rest, file: PR_DESCRIPTION, outside: true, body: sliceSafe(header + f.body, CAPS.body) };
+    } else out = { ...rest, status: 'fixed' };
+  }
   const hunks = Object.hasOwn(current.hunks, f.file) ? current.hunks[f.file] : undefined;
   if (line !== undefined && Array.isArray(hunks) && hunks.some(([a, b]) => line >= a && line <= b)) return { f: { ...out, line }, inline: true };
   return { f: out, inline: false };
