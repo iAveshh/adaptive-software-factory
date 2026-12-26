@@ -129,7 +129,11 @@ else if (a[0] === 'next-stage') {
   // COST_WRITES: as the real CLI, it writes cost.json into the evidence folder (inside the work tree).
   if (process.env.COST_WRITES) { const dir = 'zforge-evidence/' + flag('--change'); mkdirSync(dir, { recursive: true }); writeFileSync(dir + '/cost.json', JSON.stringify({ costUsd: 1, from: flag('--from').split('/').pop() })); }
 }
-else if (a[0] === 'command' && a[1] === 'people' && process.env.PEOPLE) writeFileSync(flag('--out'), process.env.PEOPLE);
+else if (a[0] === 'command' && a[1] === 'people') {
+  if (process.env.PEOPLE) writeFileSync(flag('--out'), process.env.PEOPLE);
+  // What the real command prints for the prompt (W70), at build and verify.
+  if (process.env.PLAN_NOTE && ['build', 'verify'].includes(flag('--stage'))) console.log(process.env.PLAN_NOTE);
+}
 else if (a[0] === 'review' && a[1] === 'post' && process.env.DECIDE) writeFileSync('zforge-evidence/' + flag('--change') + '/ai-review-decisions.json', process.env.DECIDE);
 else if (a[0] === 'review' && a[1] === 'answers' && process.env.DISMISS) writeFileSync('zforge-evidence/' + flag('--change') + '/ai-review.json', process.env.DISMISS);
 else if (a[0] === 'review' && a[1] === 'answers' && process.env.ANSWERS) writeFileSync('zforge-evidence/' + flag('--change') + '/ai-review-decisions.json', process.env.ANSWERS);

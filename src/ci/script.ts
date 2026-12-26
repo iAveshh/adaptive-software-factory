@@ -2963,7 +2963,7 @@ ${command.includes(MODEL_ARGS) ? READ_MODEL : ''}  # Verify runs for code that i
   if grep -q '"stop"' "$EV/checkpoints.json" 2> /dev/null; then
     tcli checkpoint stops --change "$ID" --code "\${TIP_CODE:-unknown}" --config "$ZFORGE_CONFIG" > /dev/null || echo "::warning::the STOP records could not be refreshed"
   fi
-  CKPT=ok
+  CKPT=ok PNOTE=""
   CKPT_NOTE="$RUNS/ckpt-$ITER-note"
   rm -f -- "$CKPT_NOTE" "$RUNS/ckpt-$ITER-before.json"
   if [ -f "$EV/checkpoints.json" ] && [ ! -L "$EV/checkpoints.json" ]; then cp -- "$EV/checkpoints.json" "$RUNS/ckpt-$ITER-before.json" || return 1; fi
@@ -2975,12 +2975,13 @@ ${line ? '  if [ "$stage" = resolve ]; then cp -- "$CONFLICTS" zforge-work/confl
   if [ -n "\${CMD_IN:-}" ]; then
     { [ ! -f "$CMD_IN/feedback.md" ] || cp -- "$CMD_IN/feedback.md" zforge-work/; } && { [ ! -f "$CMD_IN/human-findings.json" ] || { mkdir -p zforge-work/review && cp -- "$CMD_IN/human-findings.json" zforge-work/review/; }; }${ci ? ' && { [ ! -f "$CMD_IN/ci-results.md" ] || cp -- "$CMD_IN/ci-results.md" zforge-work/; }' : ''} || return 1
   fi
-  # What people with write access said (W24, W36), for the agents that would otherwise ask it again or undo it.
+  # What people with write access said (W24, W36), for the agents that would otherwise ask it again or undo it. At build
+  # and verify the command also prints PNOTE, the sentence about files changed since the plan was drafted (W70).
   case "$stage" in
     build | verify | ai-review | ai-fix)
       if [ -n "$PR" ]; then
         rm -f -- "$RUNS/people-$ITER.md"
-        tcli command people --repo "$GITHUB_REPOSITORY" --pr "$PR" --stage "$stage" --facts "$FACTS" --out "$RUNS/people-$ITER.md" || echo "::warning::what people wrote on the pull request could not be read; the agent runs without it"
+        PNOTE="$(tcli command people --repo "$GITHUB_REPOSITORY" --pr "$PR" --stage "$stage" --facts "$FACTS" --out "$RUNS/people-$ITER.md")" || echo "::warning::what people wrote could not be read"
         [ ! -f "$RUNS/people-$ITER.md" ] || cp -- "$RUNS/people-$ITER.md" zforge-work/people.md || return 1
       fi
       ;;
@@ -2989,7 +2990,7 @@ ${line ? '  if [ "$stage" = resolve ]; then cp -- "$CONFLICTS" zforge-work/confl
   RUN_NOTE=""
   case "$stage" in build | ai-fix | resolve) RUN_NOTE="${timeNote('$((HARNESS_TIMEOUT / 60))')}" ;; esac
   if [ "$stage" = build ] && fetch_tip && branch_has_code; then RUN_NOTE="$RUN_NOTE${EARLIER_NOTE}"; fi
-  ZFORGE_PROMPT="${SHELL_PROMPT}"
+  ZFORGE_PROMPT="${SHELL_PROMPT}$PNOTE"
   if [ "$stage" = verify ]; then ZFORGE_PROMPT="$ZFORGE_PROMPT${TEST_RESULTS_NOTE}"; fi
 ${line ? `  # A turn of the merge line: verify and the AI review hear which changes were merged in.
   if [ -n "\${TURN_ON:-}" ] && { [ "$stage" = verify ] || [ "$stage" = ai-review ]; }; then ZFORGE_PROMPT="$ZFORGE_PROMPT\${TURN_NOTE:-}"; fi

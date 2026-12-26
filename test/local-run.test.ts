@@ -1450,6 +1450,20 @@ printf '[%s]' "$RUN_NOTE"`).slice(1, -1);
     { label: 'zforge:spec-approved', actor: 'alice', action: 'labeled', createdAt: '2099-01-01T00:00:00Z' },
     { label: 'zforge:plan-approved', actor: 'alice', action: 'labeled', createdAt: '2099-01-01T00:00:00Z' },
   ];
+  // W70: main changed a file the plan names after the plan was drafted.
+  it('the build prompt and one comment name the plan\'s files that the default branch changed since the plan', async () => {
+    const s = scenario('plan-moved', 'true');
+    sh(s.work, `git switch -q -c ${BR} && mkdir -p zforge-evidence/${ID} && echo ${META} > zforge-evidence/${ID}/meta.json && echo '# Spec' > zforge-evidence/${ID}/spec.md && echo 'Change src/moved.txt and src/same.txt.' > zforge-evidence/${ID}/plan.md && git add -A && git commit -qm plan && git push -q origin ${BR} && git switch -q main && mkdir -p src && echo new > src/moved.txt && echo new > src/unnamed.txt && git add src && git commit -qm landed && git push -q origin main`);
+    const gh = fakeGh({ pr: 7, events: approved });
+    const comments: string[] = [];
+    gh.comment = async (_n, b) => void comments.push(b);
+    const r = await run(s, {}, gh);
+    const args = readFileSync(join(s.dir, 'args'), 'utf8');
+    expect(args, r.err).toContain('Stage: build.');
+    expect(args).toContain('main changed files that the plan names (file names, data): src/moved.txt. Read them');
+    expect(comments.filter((c) => c.startsWith('<!-- zforge:plan-moved '))).toHaveLength(1);
+  }, 60_000);
+
   const planned = (s: Scn, more: string): void => {
     sh(s.work, `git switch -q -c ${BR} && mkdir -p zforge-evidence/${ID} && echo ${META} > zforge-evidence/${ID}/meta.json && echo '# Spec' > zforge-evidence/${ID}/spec.md && echo '# Plan' > zforge-evidence/${ID}/plan.md && git add -A && git commit -qm plan
 ${more}
