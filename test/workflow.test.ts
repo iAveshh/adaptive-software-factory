@@ -1531,9 +1531,9 @@ describe('AI review in the workflow', () => {
     // renders: only the resolve step's classify call and the pull request checks before paid runs and posts changed.
     // Re-pinned 2026-12-26 (W73, W81, W70): the deploy-check job's right and step name, branch_update's fresh read and PNOTE in run_harness.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'eae3eaf8fcaf0d1964afc460eb07e9d48470ec76cb587bc3eb20d15763edbaf8'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'a5be11a6e8f5fe71f10a9b9136fabcfb8989fbd7a36057eeb7c7fd4da801f8c1'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '6dea3588857ed67a0ec6fa551e99329de97cc0720641fc83796ff5868870aad2'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '44d61eaea002f9591a8737b2271c251e06c438976f2787474930d53807364082'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '89250cbf128440fc4e40a2ca99c8665a8f7ad67882515bd99f0ace1f0615443f'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'ce3d911b9ddb073a3faf3be0a910da6ebd278e68f65e274202ef62bf4a875da7'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1675,9 +1675,9 @@ describe('AI review in the workflow', () => {
     // renders: only the resolve step's classify call and the pull request checks before paid runs and posts changed.
     // Re-pinned 2026-12-26 (W73, W81, W70): the deploy-check job's right and step name, branch_update's fresh read and PNOTE in run_harness.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '12ede37271583987185e18dc2e9efb9321e821f3cea5dd288e07ebf57b117f25'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'ff500c189d892ccd2cb42d0a55abb37f3aa23f9e5ddd31bf1db9f646f4aa4297'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '181604f920abbdc22a70b1f1a321673874b00a3e92ab93a9cae41db0e8cda37d'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'ca9855143a091300189043f4ee5de1a97ea241eedbc1002f2d534be50d32fc53'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '99cd23590e70f392379b56e3bd9bfe8a6f8db8cb46b32bad1c0d3b8043050cdc'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '69cd0e7f0e2c5d23a5af09c28a41ef73e59a9bd008f7c77cce58dd737811ae51'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);

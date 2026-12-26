@@ -308,6 +308,8 @@ if (a[0] === 'api' && /\\/collaborators\\/[^/]+\\/permission$/.test(a[1])) {
   out({ permission: S.perms[login] === 'maintain' ? 'write' : S.perms[login], role_name: S.perms[login] });
 }
 if (a[0] === 'pr' && a[1] === 'comment') {
+  // GH_FAIL_COMMENT: a comment that holds this text cannot be posted.
+  if (process.env.GH_FAIL_COMMENT && flag('--body').includes(process.env.GH_FAIL_COMMENT)) { process.stderr.write('HTTP 502'); process.exit(1); }
   S.comments.push(flag('--body'));
   (S.commentLog = S.commentLog || []).push({ id: S.comments.length, body: flag('--body'), user: { login: 'github-actions[bot]' }, created_at: new Date().toISOString() });
   save(); process.exit(0);

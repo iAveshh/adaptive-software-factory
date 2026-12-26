@@ -2389,7 +2389,7 @@ comment() {
   local m="\${1//[$'\\r\\n']/ }"
   m="\${m//::/ }"
   printf 'zforge: %s\\n' "\${m//##\\[/ }"
-  post_why "$1" || echo "::warning::could not post the comment"
+  post_why "$1" || { SAID=""; echo "::warning::could not post the comment"; }
 }
 # $1: the stage whose evidence went on top of a concurrent push.
 raced_note() {

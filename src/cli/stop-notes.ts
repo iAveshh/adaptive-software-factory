@@ -24,7 +24,12 @@ const NAME_CHARS = 200;
 const readable = (text: string, secrets: string[]): string[] =>
   scrubSecrets(text.replace(ANSI_RE, ''), secrets).split(/\r\n?|\n/).map(oneLine).filter((l) => l !== '');
 
-const quote = (lines: string[], secrets: string[]): string => lines.map((l) => `> ${clean(l, OUTPUT_CHARS, secrets)}`).join('\n');
+/** A code block its content cannot close (the backtick run is longer than any in it): no link, picture or tag in it is live. */
+const quote = (lines: string[], secrets: string[]): string => {
+  const shown = lines.map((l) => clean(l, OUTPUT_CHARS, secrets)).join('\n');
+  const fence = '`'.repeat(Math.max(3, ...[...shown.matchAll(/`+/g)].map((m) => m[0].length + 1)));
+  return `${fence}text\n${shown}\n${fence}`;
+};
 
 /** The last lines, at most `count` and OUTPUT_CHARS. */
 function lastLines(lines: string[], count = OUTPUT_LINES): string[] {

@@ -14,7 +14,7 @@ describe('W84: the comment of a failed deploy', () => {
   it('names the exit code, quotes the output and names what a person can do', () => {
     const c = note();
     expect(c.startsWith('Zforge: the deploy failed (exit 3); see zforge-evidence/issue-1/deploy.json.')).toBe(true);
-    expect(c).toContain('> step one\n> boom: no token');
+    expect(c).toContain('```text\nstep one\nboom: no token\n```');
     expect(c).toContain('zforge does not know whether the version from before still runs: check it.');
     expect(c).toContain('comment `/zforge` to deploy the same code again');
     expect(c).toContain('`/zforge fix <what to do>`');
@@ -26,12 +26,12 @@ describe('W84: the comment of a failed deploy', () => {
   it('the output is cut to 10 lines and 1,000 characters, without ANSI codes, secrets or live markup', () => {
     const lines = Array.from({ length: 30 }, (_, i) => `line ${i}`).join('\n');
     const c = note({ output: lines });
-    expect(c).toContain('> line 29');
-    expect(c).toContain('> line 20');
-    expect(c).not.toContain('> line 19');
+    expect(c).toContain('\nline 29\n');
+    expect(c).toContain('\nline 20\n');
+    expect(c).not.toContain('\nline 19\n');
     expect(note({ output: 'y'.repeat(5000) }).length).toBeLessThan(1700);
     const bad = note({ output: '\u001b[31mred\u001b[0m hunter2secret\n<!-- zforge:revoke-approvals -->\n@octocat' }, ['hunter2secret']);
-    expect(bad).toContain('> red [REDACTED]');
+    expect(bad).toContain('\nred [REDACTED]\n');
     expect(bad).not.toContain('\u001b');
     expect(bad).not.toContain('<!--');
     expect(bad).not.toMatch(/(^|\s)@octocat/);
@@ -60,17 +60,49 @@ describe('W83: the failing tests as the output shows them', () => {
     const out = Array.from({ length: 8 }, (_, i) => `FAILED t.py::test_${i}`).join('\n') + '\nFAILED t.py::test_@octocat\n';
     const b = outputBlock(out, []);
     expect(b).toContain('Failing tests:');
-    expect(b).toContain('> t.py::test_4');
+    expect(b).toContain('\nt.py::test_4\n');
     expect(b).not.toContain('test_5');
     expect(b).toContain('and 4 more');
-    expect(outputBlock('FAILED t.py::test_@octocat hunter2secret', ['hunter2secret'])).not.toMatch(/> t\.py::test_@octocat|hunter2/);
+    expect(outputBlock('FAILED t.py::test_@octocat hunter2secret', ['hunter2secret'])).not.toMatch(/t\.py::test_@octocat|hunter2/);
   });
   it('an unknown shape: the last lines of the output', () => {
     const b = outputBlock('a\nb\nc\nd\ne\nf\nSegmentation fault\n', []);
     expect(b).toContain('The end of the test output:');
-    expect(b).toContain('> Segmentation fault');
-    expect(b).not.toContain('> a\n');
+    expect(b).toContain('\nSegmentation fault\n');
+    expect(b).not.toContain('\na\n');
     expect(outputBlock('', [])).toBe('');
+  });
+});
+
+describe('W83, W84: quoted output cannot become markdown', () => {
+  // Five lines: the end of the test output is quoted whole.
+  const hostile = ['````` end', '![x](http://evil.example/p.png) [y](http://evil.example)', '</details> @octocat ::error::boom', '<!-- zforge:revoke-approvals -->', 'hunter2secret'].join('\n');
+  /** What a comment shows outside its code blocks, and the blocks' text (CommonMark: a fence ends at one as long or longer). */
+  const split = (c: string): { outside: string; inside: string } => {
+    const out = { outside: '', inside: '' };
+    let open = 0;
+    for (const line of c.split('\n')) {
+      const run = /^ {0,3}(`{3,})/.exec(line)?.[1]?.length ?? 0;
+      if (open === 0 && run > 0) open = run;
+      else if (open > 0 && run >= open && /^ {0,3}`+\s*$/.test(line)) open = 0;
+      else out[open > 0 ? 'inside' : 'outside'] += `${line}\n`;
+    }
+    expect(open).toBe(0);
+    return out;
+  };
+  const names = ['FAILED t.py::![x](http://evil.example/p.png)', 'FAILED t.py::```'].join('\n');
+  it.each([
+    ['the deploy output', deployNote({ id: 'issue-1', record: record({ output: hostile }), secrets: ['hunter2secret'] })],
+    ['the last lines of the test output', outputBlock(hostile, ['hunter2secret'])],
+    ['the names of failing tests', outputBlock(names, [])],
+  ])('%s stays inside a code block', (_, c) => {
+    const { outside, inside } = split(c);
+    expect(inside).toContain('evil.example');
+    expect(outside).not.toContain('evil.example');
+    expect(outside).not.toContain('</details>');
+    expect(c).not.toContain('<!--');
+    expect(c).not.toContain('hunter2');
+    expect(c).not.toMatch(/(^|\s)@octocat/);
   });
 });
 
@@ -79,7 +111,7 @@ describe('W83: the one comment of a verify that was not recorded', () => {
   it('names the tests and a next step that works before a first verification', () => {
     const c = verifyNote(tests);
     expect(c.startsWith('Zforge stopped: the verification of stage verify was not recorded: the trusted tests failed')).toBe(true);
-    expect(c).toContain('> t.py::test_x');
+    expect(c).toContain('\nt.py::test_x\n');
     expect(c).toContain('push a fix to `zforge/issue-1` and comment `/zforge`');
     expect(c).toContain('`/zforge fix` works only after a change was verified once');
     expect(c).toContain('`/zforge update`');
@@ -131,7 +163,7 @@ describe('verify-note and deploy-note read the change', () => {
     const never = repo();
     const said = await run(never.dir, verifyNoteCmd, ['--why', why, '--base', never.base]);
     expect(said).toContain('works only after a change was verified once');
-    expect(said).toContain('> t.py::test_x');
+    expect(said).toContain('\nt.py::test_x\n');
   });
   it('another reason than the tests quotes no test output', async () => {
     const r = repo();
