@@ -4122,8 +4122,9 @@ branch_update() {
     fi
     if [ "$now" != "$BASE_SHA" ]; then
       if [ "$(prot_sig "$now")" != "$BASE_LS" ]; then
-        comment "<!-- zforge:update-later $cmd -->
-Zforge: $DEFAULT_BRANCH changed zforge's protected files while this run was working, so zforge/$ID was not updated. The \\\`/zforge update\\\` is not used up: the next run answers it (comment \\\`/zforge\\\` to start one)."
+        # post_why, not comment (F11): no reason for a stop, so a later failure still gets its own comment.
+        post_why "<!-- zforge:update-later $cmd -->
+Zforge: $DEFAULT_BRANCH changed zforge's protected files while this run was working, so zforge/$ID was not updated. The \\\`/zforge update\\\` is not used up: the next run answers it (comment \\\`/zforge\\\` to start one)." || echo "::warning::could not post the comment"
         return 0
       fi
       BASE_SHA="$now"

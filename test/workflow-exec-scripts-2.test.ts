@@ -317,7 +317,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     const run = (name: string, id: number, mutate: (s: string) => string): { s: ReturnType<typeof scenario>; before: string } => {
       const s = scenario(name, 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'done', CMD_PENDING: `update ${id}`, REAL_CLI: bundle, ZFORGE_TICKET_SIG: '' }, { preBranch: true });
       const before = remoteRef(s);
-      expect(s.run('run', {}, mutate)).toBe(0);
+      expect(s.run('run', {}, mutate) === 0).toBe(name !== 'w39-later');
       return { s, before };
     };
     const tipMessage = (s: ReturnType<typeof scenario>): string => sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%B zforge/issue-1`);
@@ -330,6 +330,10 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     expect(logOf(prot.s)).not.toContain('already has everything');
     expect(remoteRef(prot.s)).toBe(prot.before);
     expect(logOf(prot.s)).toContain('<!-- zforge:update-later 94 -->');
+    // F11: that note is no reason for a stop, so a later failure of the run still gets its own comment.
+    const later = run('w39-later', 96, (script) => landed('AGENTS.md')(script).replace('    case "$UPD" in\n      merged) continue ;;', () => '    false\n    case "$UPD" in\n      merged) continue ;;'));
+    expect(logOf(later.s)).toContain('<!-- zforge:update-later 96 -->');
+    expect(logOf(later.s)).toContain('Zforge run failed; see workflow logs.');
     // The default branch cannot be read: not claimed either.
     const unread = run('w39-unread', 95, (script) => {
       const at = 'refs/heads/$DEFAULT_BRANCH:refs/remotes/now';
