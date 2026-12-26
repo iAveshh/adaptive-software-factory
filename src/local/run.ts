@@ -474,6 +474,38 @@ async function remoteTip(git: Git, branch: string): Promise<string | null> {
   return line ? line.split('\t')[0]! : null;
 }
 
+/** Who moved the branch from `from` to `to`: zforge's own commit when all of them are, else "a push". */
+async function movedBy(git: Git, branch: string, id: string, from: string, to: string | null): Promise<string> {
+  try {
+    await git(['fetch', '--quiet', '--no-tags', '--no-recurse-submodules', 'origin', `refs/heads/${branch}`]);
+    const subjects = (await git(['log', '--format=%s', `${from}..${String(to)}`])).split('\n').filter(Boolean);
+    // The whole subject must be zforge's form: it is printed.
+    const head = `zforge: evidence for ${id} `;
+    const own = (s: string): boolean => (s.startsWith(head) && /^\([a-z0-9-]+\)$/.test(s.slice(head.length))) || s === `zforge: stamp for ${id}`;
+    return subjects.length > 0 && subjects.every(own) ? `zforge's own commit "${subjects[0]}"` : 'a push';
+  } catch {
+    return 'a push';
+  }
+}
+
+/**
+ * The commands that save the commits of the local zforge branch under another name and free the branch, so that the next
+ * run starts. A folder that has the branch checked out is only detached: it keeps every file.
+ */
+async function saveSteps(git: Git, branch: string, id: string): Promise<string> {
+  const tip = (await git(['rev-parse', '--short', `refs/heads/${branch}`])).trim();
+  const holder = (await git(['worktree', 'list', '--porcelain']).catch(() => ''))
+    .split('\n\n')
+    .find((b) => b.split('\n').includes(`branch refs/heads/${branch}`));
+  const path = holder?.split('\n')[0]!.slice('worktree '.length);
+  const steps = [
+    `git branch kept/${id}-${tip} ${branch}`,
+    ...(path === undefined ? [] : [existsSync(path) ? `git -C "${path}" switch --detach` : 'git worktree prune']),
+    `git branch -D ${branch}`,
+  ];
+  return `To save the commits and go on, run these in your checkout, then run again (the next run does the stage again; the saved branch keeps the commits${path === undefined ? '' : ', the folder keeps its files'}):\n${steps.map((c) => `  ${c}`).join('\n')}`;
+}
+
 /**
  * The branch moved on GitHub during the run. When all that was added since `from` is the baseline commit CI makes before
  * a build (its push of this command's own update merge starts that run), the run's commits are made again on top of it
@@ -761,7 +793,10 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     }
     if (localTip !== '' && localTip !== start) {
       const behind = await g(['merge-base', '--is-ancestor', localTip, start]).then(() => true, () => false);
-      if (!behind) throw new Stop(`your local branch ${branch} has commits not on GitHub; push or delete it first`);
+      if (!behind) {
+        const list = (await g(['log', '-n', '10', '--format=%h %s', `${start}..${localTip}`])).split('\n').map((l) => cleanLine(l)).filter((l) => l !== null);
+        throw new Stop(`your local branch ${branch} has commits not on GitHub: ${list.join(', ')}\n${await saveSteps(g, branch, id)}`);
+      }
     }
     const tmp = (d.tmpdir ?? osTmpdir)();
     runTmp = tmp;
@@ -1465,7 +1500,8 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       startRemote = nowRemote;
     }
     if (nowRemote !== startRemote) {
-      throw new Stop(`the branch ${branch} changed on GitHub during the run (an agent push or another member); nothing more was pushed; check it on GitHub; ${kept}`);
+      const who = await movedBy(hw, branch, id, startRemote ?? baseSha, nowRemote);
+      throw new Stop(`the branch ${branch} changed on GitHub during the run (${who}); nothing more was pushed; check it on GitHub; ${kept}\n${await saveSteps(hw, branch, id)}`);
     }
     try {
       await hw(['push', '--quiet', '--no-verify', 'origin', `refs/heads/${branch}:refs/heads/${branch}`]);
@@ -1474,7 +1510,10 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       const mine = (await hw(['rev-parse', `refs/heads/${branch}`]).catch(() => '')).trim();
       if (mine === '' || (await remoteTip(hw, branch).catch(() => null)) !== mine) {
         const m = String((e as Error).message);
-        if (/rejected|non-fast-forward|fetch first|stale info/.test(m)) throw new Stop(`Someone else pushed to ${branch} while this ran; nothing was overwritten. Run again.`);
+        if (/rejected|non-fast-forward|fetch first|stale info/.test(m)) {
+          const who = await movedBy(hw, branch, id, startRemote ?? baseSha, await remoteTip(hw, branch).catch(() => null));
+          throw new Stop(`Someone else pushed to ${branch} while this ran (${who}); nothing was overwritten; ${kept}\n${await saveSteps(hw, branch, id)}`);
+        }
         throw new Stop(`git push failed: ${firstLine(e)}; ${kept}`);
       }
       err(`warning: git push reported an error (${firstLine(e)}), but ${branch} on GitHub has this run's commit; going on`);
