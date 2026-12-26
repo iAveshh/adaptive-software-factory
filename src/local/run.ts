@@ -28,7 +28,7 @@ import { pendingSpend } from './spend.js';
 import { projectCommandsText, stagePrompt, type CommandNoteKind } from './prompt.js';
 import { blockingStops, dropCheckpoint, loadCheckpoints, requiredCheckpointsBefore, saveCheckpoints, stopsInForce } from '../checkpoints/checkpoints.js';
 import { confirmRecords, refreshStops } from '../checkpoints/confirm.js';
-import { commandDone, pendingCommand, type PendingResult } from '../github/command.js';
+import { ANSWERS_MAX, answerLines, commandDone, judgeFix, pendingCommand, UNANSWERED_RETRIES, type FixJudged, type PendingResult } from '../github/command.js';
 import { changedConfig, changedHooks, disposeSnapshot, replaceRefs, snapshotGitConfig, snapshotHooks, type GitSnapshot } from './hardened-git.js';
 import { buildPrText, PR_SOURCES, READ_MAX } from '../cli/pr-body.js';
 import { integrityCounts, testIntegrity } from '../evidence/test-integrity.js';
@@ -41,10 +41,10 @@ import { PROTECTED_PATHS } from '../install/install.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { readCi } from '../checks/read.js';
 import { writeCiResults } from '../checks/results.js';
-import { codeSig, ciCommits, localStage, ticketSnap, verifiedAt, type Git } from './trusted-facts.js';
+import { codeSig, ciCommits, localStage, ownSubject, ticketSnap, verifiedAt, type Git } from './trusted-facts.js';
 import {
   CI_OWNED, clearReviewOutputs, commitEvidence, makeReadOnly, prepareEvidence, protectedSig, protectedViolations, recordRun, REPLIES_INPUT, FIX_EMPTY, writeFixEmpty,
-  readSecondLook, restoreOutsideWork, restoreReviewOutputs, snapshotReviewOutputs, takeReplies, treeOutsideWork, writeReviewEvidence, writeReviewInputs, writeWorkFiles, agentSaid } from './run-steps.js';
+  readSecondLook, restoreOutsideWork, restoreReviewOutputs, snapshotReviewOutputs, takeReplies, treeOutsideWork, writeReviewEvidence, writeReviewInputs, writeWorkFiles, agentSaid, fixAnswers, earlierFix } from './run-steps.js';
 import { reviewerCommand } from '../cli/harness-args.js';
 import { loadProfile } from '../env/profile.js';
 import { resolveEnvironments } from '../env/resolve.js';
@@ -592,6 +592,22 @@ export async function pendingLocalRun(git: Git, start: string, baseSha: string, 
   }
 }
 
+/** The run ended at its limit of steps (the workflow's step_limit check). */
+function stepLimit(stdout: string): boolean {
+  const read = (t: string): unknown => {
+    try {
+      return JSON.parse(t);
+    } catch {
+      return null;
+    }
+  };
+  const all = read(stdout);
+  return (all === null ? stdout.split('\n').map(read) : [all]).some((x) => {
+    const r = x as { type?: unknown; subtype?: unknown } | null;
+    return r?.type === 'result' && r.subtype === 'error_max_turns';
+  });
+}
+
 export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
   const env = o.env ?? process.env;
   const gitIn = d.git ?? ((cwd: string, e: NodeJS.ProcessEnv = env) => gitRunner(cwd, e));
@@ -810,7 +826,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       pr = await openPr(d.gh, branch, defaultBranch, id, await prText(wt, path, baseSha, start, id, config, env, { relations, runGit: rg }), o.repo);
     }
     // The ticket against its snapshot on this change (item 1), as CI's loop does before any agent.
-    const snapSig = await ticketSnap(wt, start, baseSha);
+    const snapSig = await ticketSnap(wt, start, baseSha, id);
     if (issueNumber !== null && snapSig !== null && snapshot === null) {
       throw new Stop(`the ticket #${issueNumber} could not be read, so it cannot be checked against the ticket the spec was approved for; nothing was run`);
     }
@@ -844,7 +860,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     }
     let st!: Awaited<ReturnType<typeof localStage>>;
     let stage!: Stage;
-    let command: { kind: CommandNoteKind; id: number; result: PendingResult } | null = null;
+    let command: { kind: CommandNoteKind; id: number; result: PendingResult; givenBack: number } | null = null;
     // Item 8: at most one automatic update per run; a /zforge update merges too, and the stage is computed again after.
     let updated = false;
     // I2, as CI's claim: an answer without an agent run (a refusal, a /zforge update without a merge) is recorded by a
@@ -871,7 +887,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       command = null;
       let update: number | null = null;
       if (pr !== null) {
-        const log = await wt(['log', '--format=%B', start, '--not', baseSha]).catch(() => null);
+        const log = await wt(['log', '-E', `--grep=${ownSubject(id)}`, '--format=%B', start, '--not', baseSha]).catch(() => null);
         let r: PendingResult = { line: 'none' };
         if (log !== null) {
           try {
@@ -888,7 +904,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         if (u !== null) update = Number(u[1]);
         const m = /^(revise-spec|revise-plan|fix) ([1-9][0-9]{0,18})$/.exec(r.line);
         if (m !== null) {
-          command = { kind: m[1] as CommandNoteKind, id: Number(m[2]), result: r };
+          command = { kind: m[1] as CommandNoteKind, id: Number(m[2]), result: r, givenBack: (log ?? '').split('\n').filter((l) => l === `Zforge-Fix-Unanswered: command ${m[2]}`).length };
           stage = command.kind === 'fix' ? 'ai-fix' : command.kind === 'revise-spec' ? 'draft-spec' : 'draft-plan';
         }
       }
@@ -919,7 +935,8 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       throw new Stop(`Waiting for CI to record the replies of ${id}.`, 0, true);
     }
     const pending = await pendingLocalRun(wt, start, baseSha, id, identityOf(config));
-    if (pending !== null && pending === stage) throw new Stop(`${WAITING[pending]} ${id}.`, 0, true);
+    // A fix that is given back runs again: CI records nothing for a person's fix that it could wait for.
+    if (pending !== null && pending === stage && !(command !== null && command.givenBack > 0)) throw new Stop(`${WAITING[pending]} ${id}.`, 0, true);
     // As CI: with jira.projectKey, a ticket without an id of that project gets no first spec run.
     const key = config.jira?.projectKey;
     if (key !== undefined && issueNumber !== null && stage === 'draft-spec' && command === null && !hasJiraId(ticketWords, key)) {
@@ -1045,7 +1062,9 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
 
     // 9. The agent.
     const prefixes = stackCommandPrefixes(config);
-    const prompt = stagePrompt({ skill, changeId: id, stage: stage, pr, tier: st.tier, facts: st.facts, projectCommands: projectCommandsText(prefixes), local: true, format: config.stack.formatCommand !== undefined, envNames: localEnvNames(config, path), ...(command === null ? {} : { command: command.kind }), ...(ciResults ? { ciResults } : {}) });
+    // Code already on the branch before a build: an earlier run, or a person's push.
+    const earlier = stage === 'build' && (await wt(['diff', '--name-only', `${baseSha}...${start}`, '--', '.', ':(exclude)zforge-evidence'])).trim() !== '';
+    const prompt = stagePrompt({ minutes: o.timeoutMinutes ?? 30, earlier, skill, changeId: id, stage: stage, pr, tier: st.tier, facts: st.facts, projectCommands: projectCommandsText(prefixes), local: true, format: config.stack.formatCommand !== undefined, envNames: localEnvNames(config, path), ...(command === null ? {} : { command: command.kind }), ...(command?.result.ids === undefined ? {} : { findingIds: command.result.ids }), ...(ciResults ? { ciResults } : {}) });
     // The reviewer's command comes from the same builder as CI's (harness-args), never from the builder's allowance.
     const buildCommand = (p: string, second = false): ReturnType<typeof adapter.headless> => reviewing
       ? reviewerCommand(config, adapter.id, { prompt: p, cwd: path, local: true, tier: st.tier, browser: playwright !== null && e2e?.use.includes('browser') === true, ...(second ? { secondLook: true } : {}), ...(second ? (secondModel === undefined ? {} : { model: secondModel }) : (model === undefined ? {} : { model })) })
@@ -1224,6 +1243,31 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       unlock?.();
     }
     const kept = `the worktree is kept at ${path}`;
+    // A stopped run that is to be run again: what to do with the worktree first (it holds the branch).
+    const keptForRerun = async (): Promise<string> => {
+      const committed = (await hw(['rev-parse', 'HEAD'])).trim() !== (await hw(['rev-parse', `${start}^{commit}`])).trim();
+      const work = committed || stateBefore === null || await workState().then((s) => s !== stateBefore, () => true);
+      keepWorktree = o.keep || work;
+      // Copy first: the commands that follow delete the work. The path is quoted: it may hold a space.
+      const copy = work ? ' The worktree holds work that was not pushed: copy what you want to keep first. Then' : ' First';
+      return !keepWorktree ? '' : `${copy} remove the kept worktree (git worktree remove --force "${path}")${committed ? ` and your local branch (git branch -D ${branch})` : ''}.`;
+    };
+    // A person's /zforge fix stopped at the time or step limit is given back (at most twice, as an unanswered one), so
+    // that the same command runs it again. Null: not given back.
+    const fixGivenBack = async (): Promise<string | null> => {
+      if (!humanFix || claim === null || command!.givenBack >= UNANSWERED_RETRIES) return null;
+      // Nothing is pushed after a run that touched git's configuration or hooks.
+      if (changedConfig(snap!).length > 0 || replaceRefs(commonDir!).length > 0 || changedHooks(commonDir!, hooksBefore).length > 0) return null;
+      try {
+        const back = (await hw(['commit-tree', `${start}^{tree}`, '-p', start, '-m', `zforge: stopped fix for ${id}`, '-m', `Zforge-Fix-Unanswered: command ${claim.id}`])).trim();
+        await hw(['push', '--quiet', '--no-verify', 'origin', `${back}:refs/heads/${branch}`]);
+      } catch (e) {
+        err(`warning: the /zforge command could not be given back: ${firstLine(e)}; comment it again`);
+        return null;
+      }
+      claimDone = true;
+      return `The /zforge fix is not used up: run the same command again to run it with all its points.${await keptForRerun()}`;
+    };
     // After Ctrl-C or SIGTERM nothing is committed or pushed, however the agent ended.
     const signalled = result.signalled === true || secondSignalled;
     if (signalled || result.timedOut) {
@@ -1231,7 +1275,8 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       const hooks = changedHooks(commonDir!, hooksBefore);
       if (hooks.length > 0) out(`The agent changed the hooks or info files of your git directory (${hooks.join(', ')}); inspect them before your next git command.`);
       if (signalled) throw new Stop('the run was interrupted (Ctrl-C or SIGTERM); nothing was pushed', 130);
-      throw new Stop(`the agent did not finish within ${minutes} minutes; nothing was pushed`);
+      const again = await fixGivenBack();
+      throw new Stop(`the agent did not finish within ${minutes} minutes; nothing was pushed${again === null ? '' : `. ${again}`}`);
     }
 
     // 10. The branch and the protected paths after the run.
@@ -1293,14 +1338,11 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         // As after every failed run, work is never deleted: a commit, or anything the agent left uncommitted outside
         // zforge-work/ (ignored files do not count; a state that cannot be read counts). Only an unchanged worktree goes:
         // it holds the branch, so a kept one blocks the next run.
-        const committed = (await hw(['rev-parse', 'HEAD'])).trim() !== (await hw(['rev-parse', `${start}^{commit}`])).trim();
-        const work = committed || stateBefore === null || await workState().then((s) => s !== stateBefore, () => true);
-        keepWorktree = o.keep || work;
-        // Copy first: the commands that follow delete the work. The path is quoted: it may hold a space.
-        const copy = work ? ' The worktree holds work that was not pushed: copy what you want to keep first. Then' : ' First';
-        const clear = !keepWorktree ? '' : `${copy} remove the kept worktree (git worktree remove --force "${path}")${committed ? ` and your local branch (git branch -D ${branch})` : ''}.`;
+        const clear = await keptForRerun();
         throw new Stop(`the ${stage} run stopped: ${limitLine({ limit, licence: run.billing === 'licence' })}. Nothing was pushed. Run the same command again after the reset.${clear}`);
       }
+      const again = stepLimit(result.stdout) ? await fixGivenBack() : null;
+      if (again !== null) throw new Stop(`the ${stage} agent run reached its limit of steps before it finished; nothing was pushed. ${again}`);
       const raw = adapter.runFailure?.(result.stdout) ?? null;
       const why = raw === null ? null : cleanLine(raw);
       if (why !== null) out(`The agent's result: ${why}`);
@@ -1339,6 +1381,22 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       throw new Stop(`${firstLine(e)}; nothing was pushed; ${kept}`);
     }
     // A spec drafted for the ticket as read before the run: its snapshot and signature go with it (item 1).
+    // A person's fix: the agent's answers, read before commitEvidence removes zforge-work/.
+    const answers = humanFix ? fixAnswers(path, ANSWERS_MAX) : null;
+    const judge = (changed: boolean): FixJudged => judgeFix({ findings: command!.result.findings!, answers, changed, givenBack: command!.givenBack, secrets: secretValuesFrom(env) });
+    // Points without an answer: the command is given back by a commit of its own on `tip` (its tree), at most twice.
+    const unanswered = async (j: FixJudged, tip: string): Promise<string> => {
+      const n = j.points.filter((p) => p.result === undefined).map((p) => p.id).join(', ');
+      if (j.verdict === 'final') return `The /zforge fix left points without an answer (${n}); the command is used up, so they stay open. Run again to go on without them, or comment /zforge fix again.`;
+      try {
+        const back = (await hw(['commit-tree', `${tip}^{tree}`, '-p', tip, '-m', `zforge: unanswered fix for ${id}`, '-m', `Zforge-Fix-Unanswered: command ${command!.id}`, ...answerLines(command!.id, j).flatMap((l) => ['-m', l])])).trim();
+        await hw(['push', '--quiet', '--no-verify', 'origin', `${back}:refs/heads/${branch}`]);
+      } catch (e) {
+        err(`warning: the /zforge command could not be given back: ${firstLine(e)}`);
+        return `The /zforge fix left points without an answer (${n}); comment /zforge fix again.`;
+      }
+      return `The /zforge fix left points without an answer (${n}), so it is not handled. Run the same command again to try them again.`;
+    };
     const snapCommit = stage === 'draft-spec' && snapshot !== null ? { record: snapshotRecord(snapshot), sig: snapshot.sig } : null;
     const committed = await commitEvidence(hw, path, id, stage, `${adapter.id} ${version.found}`, start, snapCommit);
     if (committed.problem !== null) throw new Stop(`${committed.problem}; nothing was pushed; ${kept}`);
@@ -1346,9 +1404,11 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     if (!committed.anything && claim !== null) {
       // A claimed command whose run changed nothing is answered as such (a redraft left the document as it was).
       keepWorktree = false;
-      await commandDone(d.gh, { pr: claim.pr, kind: claim.kind, id: claim.id, commit: start, changed: false, threads: command?.result.threads ?? [] })
+      const judged = humanFix ? judge(false) : undefined;
+      await commandDone(d.gh, { pr: claim.pr, kind: claim.kind, id: claim.id, commit: start, changed: false, threads: command?.result.threads ?? [], ...(judged === undefined ? {} : { judged }) })
         .catch((e: unknown) => err(`warning: the answer to the /zforge command could not be posted: ${firstLine(e)}`));
       claimDone = true;
+      if (judged !== undefined && judged.verdict !== 'answered') throw new Stop(await unanswered(judged, start));
       throw new Stop(`The ${stage} run changed nothing; the command is answered and nothing more was pushed.`);
     }
     if (!committed.anything) {
@@ -1386,6 +1446,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     // The runs are on the branch now.
     spend.settle();
     // After a command: the replies in the threads a fix was given, or the note that a redraft changed nothing (CI's cmd_done).
+    let stopped: string | null = null;
     if (command !== null && pr !== null) {
       const pushed = (await hw(['rev-parse', 'HEAD'])).trim();
       const doc = `zforge-evidence/${id}/${stage === 'draft-plan' ? 'plan' : 'spec'}.md`;
@@ -1394,8 +1455,11 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         : (await hw(['rev-parse', '-q', '--verify', `${start}:${doc}`]).catch(() => '')).trim() !== (await hw(['rev-parse', '-q', '--verify', `HEAD:${doc}`]).catch(() => '')).trim();
       // The replies name the commit that changed the code, not the evidence commit on top of it (as CI's cmd_done).
       const fixCommit = humanFix && changed ? (await hw(['log', '-1', '--format=%H', `${start}..HEAD`, '--', '.', ':(exclude)zforge-evidence']).catch(() => '')).trim() : '';
-      await commandDone(d.gh, { pr, kind: command.kind, id: command.id, commit: /^[0-9a-f]{40}$/.test(fixCommit) ? fixCommit : pushed, changed, threads: command.result.threads ?? [] })
+      const earlier = humanFix && !changed ? await earlierFix(hw, baseSha, command.id, id) : '';
+      const judged = humanFix ? judge(changed || earlier !== '') : undefined;
+      await commandDone(d.gh, { pr, kind: command.kind, id: command.id, commit: earlier || (/^[0-9a-f]{40}$/.test(fixCommit) ? fixCommit : pushed), changed: changed || earlier !== '', earlier: earlier !== '', threads: command.result.threads ?? [], ...(judged === undefined ? {} : { judged }) })
         .catch((e: unknown) => err(`warning: the answer to the /zforge command could not be posted: ${firstLine(e)}`));
+      if (judged !== undefined && judged.verdict !== 'answered') stopped = await unanswered(judged, pushed);
     }
     claimDone = true;
     keepWorktree = o.keep;
@@ -1415,6 +1479,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     }
 
     // 14.
+    if (stopped !== null) throw new Stop(stopped);
     out(`Pushed ${stage} for ${id}. CI now checks it; the next step is ${nextStep(stage, config, st.tier)}.`);
     if (o.keep) out(`The worktree is kept at ${path}.`);
     return 0;

@@ -1,12 +1,13 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { runHarnessScript } from '../src/ci/script.js';
 import { loadConfig } from '../src/config/load.js';
 import type { GithubClient, LabelEvent, Review } from '../src/github/client.js';
-import { ciCommits, codeSig, isZforgeMessage, localStage, pathTime, RECORD_NAMES, RECORD_PATTERNS, verifiedAt, type Git } from '../src/local/trusted-facts.js';
+import { handledFromLog } from '../src/github/command.js';
+import { ciCommits, codeSig, isZforgeMessage, localStage, ownSubject, pathTime, ticketSnap, RECORD_NAMES, RECORD_PATTERNS, verifiedAt, type Git } from '../src/local/trusted-facts.js';
 
 const ID = 'issue-1';
 const EV = `zforge-evidence/${ID}`;
@@ -65,7 +66,7 @@ function shell(command: string, tip?: string): string {
     `ID='${ID}'`,
     'EV="zforge-evidence/$ID"',
     rec![0].trim(),
-    ...['code_sig', 'verified_trailer', 'verified_since', 'path_time', 'spec_plan_ok'].map((n) => fragment(script, n)),
+    ...['code_sig', 'own_re', 'own_log', 'verified_trailer', 'verified_since', 'path_time', 'ticket_snap', 'ci_rounds', 'spec_plan_ok'].map((n) => fragment(script, n)),
     command,
   ].join('\n');
   // As the workflow's $(...): trailing newlines stripped.
@@ -198,9 +199,9 @@ describe('pathTime', () => {
     commit('code', { 'src/a.ts': 'b' });
     const t1 = run(['rev-parse', 'HEAD']).trim();
     expect(await pathTime(git, t1, ID, 'spec.md')).toBe(iso(tSpec));
-    commit('persist\n\nZforge-Evidence-Changed: plan.md spec.md');
+    commit(`zforge: evidence for ${ID} (draft-plan)\n\nZforge-Evidence-Changed: plan.md spec.md`);
     const tTrailer = clock;
-    commit('persist\n\nZforge-Evidence-Changed: spec.md.bak');
+    commit(`zforge: evidence for ${ID} (draft-spec)\n\nZforge-Evidence-Changed: spec.md.bak`);
     commit('code2', { 'src/a.ts': 'c' });
     const tip = run(['rev-parse', 'HEAD']).trim();
     for (const f of ['spec.md', 'plan.md'] as const) {
@@ -247,7 +248,7 @@ describe('M1: commits merged in from the default branch never count for this cha
     expect(await pathTime(git, merged, ID, 'spec.md', main)).toBe(iso(tSpec));
     expect(await pathTime(git, merged, ID, 'plan.md', main)).toBe(iso(tPlan));
     // Unscoped (as before M1) the other change's commits would have moved both.
-    expect(await pathTime(git, merged, ID, 'spec.md')).not.toBe(iso(tSpec));
+    expect(await pathTime(git, merged, ID, 'spec.md')).toBe(iso(tSpec));
     // The verification goes (new code arrived), and another change's verified-code line never stands for this change.
     expect(await verifiedAt(git, merged, ID, main)).toEqual({ verified: false, at: null });
     expect(shell(`verified_trailer ${merged}`, merged).length).toBeGreaterThan(0);
@@ -313,6 +314,23 @@ describe('localStage', () => {
     })).stage;
     expect(await stageFor('dev')).toBe('await-spec-approval');
     expect(await stageFor('alice')).toBe('draft-plan');
+  });
+
+  it('localStage: without a PR a file renamed out of a high-risk folder still counts', async () => {
+    const b = commit('base', { 'src/payments/x.ts': 'export const x = 1;\nexport const y = 2;\n' });
+    mkdirSync(join(dir, 'src/util'), { recursive: true });
+    run(['mv', 'src/payments/x.ts', 'src/util/x.ts']);
+    const tip = commit('move', { [`${EV}/spec.md`]: 's', [`${EV}/meta.json`]: '{"tier":"low"}' });
+    const c = { ...cfg(), tiers: { ...cfg().tiers, default: 'low' as const } };
+    expect((await localStage({ git, gh: fakeGh(), tip, base: b, changeId: ID, pr: null, config: c, evidenceDir: join(dir, 'zforge-evidence') })).tier).toBe('high');
+  });
+
+  it('localStage: with a PR whose files cannot all be read the tier is high', async () => {
+    const b = base();
+    const tip = commit('spec', { [`${EV}/spec.md`]: 's', [`${EV}/meta.json`]: '{"tier":"low"}' });
+    const gh = { ...fakeGh(), changedPaths: async () => null };
+    const c = { ...cfg(), tiers: { ...cfg().tiers, default: 'low' as const } };
+    expect((await localStage({ git, gh, tip, base: b, changeId: ID, pr: 3, config: c, evidenceDir: join(dir, 'zforge-evidence') })).tier).toBe('high');
   });
 
   it('localStage: tier floor from meta.json and raised by the changed paths', async () => {
@@ -462,5 +480,101 @@ describe('localStage', () => {
     expect(isZforgeMessage('format: files')).toBe(true);
     expect(isZforgeMessage('fix the zforge: thing')).toBe(false);
     expect(isZforgeMessage('retry CI')).toBe(false);
+  });
+});
+
+describe('deploy_tree_ok: only evidence files may change after verification', () => {
+  it('a code file renamed into the evidence folder is refused (rename detection would list the new name only)', () => {
+    const verified = commit('verified', { 'src/a.ts': 'export const a = 1;\nexport const b = 2;\n', [`${EV}/meta.json`]: '{}' });
+    run(['mv', 'src/a.ts', `${EV}/a.ts`]);
+    const tip = commit('move');
+    const script = runHarnessScript('cmd');
+    const body = [
+      'set -euo pipefail',
+      'fgit() { git "$@"; }',
+      `fetch_tip() { RTIP=${tip}; }`,
+      // Reached only when the rename got past the check.
+      'protected_as_default() { echo past-the-outside-check; return 1; }',
+      'comment() { :; }',
+      `ID='${ID}'; ZFORGE_VERIFIED_TIP=${verified}; ZFORGE_VERIFIED_CODE=${'a'.repeat(64)}; MERGE_DEFAULT=x`,
+      fragment(script, 'deploy_tree_ok'),
+      'deploy_tree_ok || true',
+    ].join('\n');
+    const out = execFileSync('bash', ['-c', body], { cwd: dir, env: env(), encoding: 'utf8' });
+    expect(out).toContain('outside the evidence folder');
+  });
+});
+
+describe('another open change merged into this branch (its commits are not on the default branch)', () => {
+  const sigA = 'a'.repeat(64);
+  const sigB = 'b'.repeat(64);
+  /** This change (issue-1) with its own records, then a person merges the open change issue-10, whose records are newer. */
+  function mergedOtherChange(): { base: string; tip: string; tOwn: number } {
+    const base = commit('base', { 'src/a.ts': 'a' });
+    run(['switch', '-q', '-c', 'zforge/issue-1']);
+    commit(`zforge: evidence for ${ID} (ticket)\n\nZforge-Evidence-Changed: spec.md ticket.md\nZforge-Ticket-Sig: ${sigA}`);
+    const tOwn = clock;
+    commit(`zforge: command for ${ID}\n\nZforge-Command-Handled: revise-spec 11`);
+    commit(`zforge: ci fix for ${ID}\n\nZforge-Ci-Fix: ${sigA}`);
+    run(['switch', '-q', '-c', 'zforge/issue-10', base]);
+    commit('zforge: evidence for issue-10 (ticket)\n\nZforge-Evidence-Changed: spec.md ticket.md\nZforge-Ticket-Sig: ' + sigB);
+    commit('zforge: command for issue-10\n\nZforge-Command-Handled: revise-spec 22');
+    const claim = commit('zforge: ci fix for issue-10\n\nZforge-Ci-Fix: ' + sigB, { 'src/b.ts': 'b' });
+    // Its round stopped at a usage limit: that line must not give back a round of this change.
+    commit(`zforge: usage limit for issue-10\n\nZforge-Usage-Limit: ci-fix ${claim}`);
+    commit('zforge: stamp for issue-10\n\nZforge-Evidence-Changed: spec.md ticket.md');
+    run(['switch', '-q', 'zforge/issue-1']);
+    clock += 100;
+    run(['merge', '-q', '--no-ff', '-m', 'Merge zforge/issue-10', 'zforge/issue-10']);
+    const tip = run(['rev-parse', 'HEAD']).trim();
+    run(['update-ref', 'refs/remotes/tip', tip]);
+    return { base, tip, tOwn };
+  }
+  const inShell = (command: string, tip: string, base: string): string => shell(`BASE_SHA=${base}; TIP_CODE=; LOCAL_MODE=; ${command}`, tip);
+
+  it('the ticket record is this change\'s own', async () => {
+    const { base, tip } = mergedOtherChange();
+    expect(await ticketSnap(git, tip, base, ID)).toBe(sigA);
+    expect(inShell('ticket_snap', tip, base)).toBe(sigA);
+  });
+
+  it('the times of spec.md and ticket.md are not moved by the other change\'s trailers', async () => {
+    const { base, tip, tOwn } = mergedOtherChange();
+    for (const f of ['spec.md', 'ticket.md'] as const) {
+      expect(await pathTime(git, tip, ID, f, base)).toBe(iso(tOwn));
+      expect(inShell(`path_time ${f} --not "$BASE_SHA"`, tip, base)).toBe(iso(tOwn));
+    }
+  });
+
+  it('the CI fix rounds are this change\'s own claims', () => {
+    const { base, tip } = mergedOtherChange();
+    expect(inShell('ci_rounds; echo "$CI_ROUNDS"', tip, base)).toBe('1');
+  });
+
+  it('the handled commands are read from this change\'s own commits, in CI and locally', async () => {
+    const { base, tip } = mergedOtherChange();
+    for (const log of [inShell('own_log "$BASE_SHA..refs/remotes/tip"', tip, base), await git(['log', '-E', `--grep=${ownSubject(ID)}`, '--format=%B', tip, '--not', base])]) {
+      expect(handledFromLog(log)).toEqual([{ kind: 'revise-spec', id: 11 }]);
+    }
+  });
+
+  it('every subject zforge gives a change\'s commit counts, also one a later version adds', async () => {
+    const sources = ['src/ci/script.ts', 'src/local/run.ts', 'src/local/run-steps.ts'].map((f) => readFileSync(join(import.meta.dirname, '..', f), 'utf8')).join('\n');
+    const written = [...sources.matchAll(/["'`]zforge: ([a-z][a-z ]* for) (?=%s|\$)/g)].map((m) => m[1]!);
+    expect(written).toEqual(expect.arrayContaining(['command for', 'evidence for', 'stamp for', 'usage limit for', 'ci fix for']));
+    const kinds = [...new Set([...written, 'unanswered fix for', 'stopped fix for'])];
+    commit('base', { 'src/a.ts': 'a' });
+    const base = run(['rev-parse', 'HEAD']).trim();
+    const subjects = [...kinds.map((k) => `zforge: ${k} ${ID}`), `zforge: update zforge/${ID} from main`];
+    for (const [n, subject] of subjects.entries()) {
+      commit(`${subject}\n\nMark: ${n}`);
+      commit(`${subject.replace(ID, `${ID}0`)}\n\nMark: other`);
+    }
+    const tip = run(['rev-parse', 'HEAD']).trim();
+    run(['update-ref', 'refs/remotes/tip', tip]);
+    const marks = subjects.map((_, n) => `Mark: ${n}`).reverse();
+    for (const log of [inShell('own_log "$BASE_SHA..refs/remotes/tip"', tip, base), await git(['log', '-E', `--grep=${ownSubject(ID)}`, '--format=%B', tip, '--not', base])]) {
+      expect(log.split('\n').filter((l) => l.startsWith('Mark: '))).toEqual(marks);
+    }
   });
 });

@@ -36,6 +36,7 @@ export const SUBCOMMANDS = [
   'review e2e',
   'review http',
   'review screenshot',
+  'review burst',
   'review paused',
   'review waiting',
   'review restart',

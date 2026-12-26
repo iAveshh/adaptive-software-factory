@@ -7,7 +7,7 @@ import { joinStreams, streamCapture } from '../evidence/capture.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { projectShell } from '../stack/shell.js';
-import { killTree, releaseChild } from '../stack/win-processes.js';
+import { killTree, OUTPUT_GRACE_MS, releaseChild } from '../stack/win-processes.js';
 import type { DeployAdapter, DeployRecord } from './adapter.js';
 
 const MAX_OUTPUT = 64 * 1024;
@@ -48,11 +48,13 @@ export class CommandDeployAdapter implements DeployAdapter {
       let timedOut = false;
       let settled = false;
       let timer: NodeJS.Timeout | undefined;
+      let grace: NodeJS.Timeout | undefined;
 
       const finish = (exitCode: number | null, extra = '') => {
         if (settled) return;
         settled = true;
         if (timer) clearTimeout(timer);
+        clearTimeout(grace);
         cleanup();
         // Each stream is scrubbed whole before anything is cut, so no token fragment survives a cut.
         const last = scrubSecrets(extra, secrets);
@@ -84,9 +86,26 @@ export class CommandDeployAdapter implements DeployAdapter {
       child.stdout.on('data', out.push);
       child.stderr.on('data', err.push);
       child.on('error', (e) => finish(null, `spawn failed: ${e.message}`));
-      // 'exit' may fire while grandchildren still hold the pipes; resolve on close,
-      // but the timeout path force-resolves after killing the group.
-      child.on('close', (code, signal) => finish(code, signal ? `\nkilled by ${signal}` : ''));
+      const killed = (signal: NodeJS.Signals | null): string => (signal ? `\nkilled by ${signal}` : '');
+      child.on('close', (code, signal) => finish(code, killed(signal)));
+      // The command has exited. A process it left in the background may hold its output, and `close` then never comes.
+      child.on('exit', (code, signal) => {
+        if (settled) return;
+        clearTimeout(timer);
+        grace = setTimeout(() => {
+          try {
+            killTree(child, 'SIGKILL');
+          } catch {
+            /* group already gone */
+          }
+          // A process that left the group may still hold the output: let go of it.
+          child.stdout.destroy();
+          child.stderr.destroy();
+          // Windows: taskkill cannot find the processes of a shell that has ended.
+          const ended = process.platform === 'win32' ? 'they may still be running' : 'zforge ended its process group';
+          finish(code, `${killed(signal)}\nProcesses the command left running held its output open for ${OUTPUT_GRACE_MS / 1000} s after it ended: ${ended}`);
+        }, OUTPUT_GRACE_MS);
+      });
 
       timer = setTimeout(() => {
         timedOut = true;

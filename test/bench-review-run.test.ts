@@ -90,7 +90,7 @@ aiReview:
 const A_BEFORE = 'export function add(a: number, b: number): number {\n  return a + b;\n}\n';
 const A_AFTER = 'export function add(a: number, b: number): number {\n  return a + b;\n}\n\nexport function sum(xs: number[]): number {\n  let t = 0;\n  for (const x of xs) t += x;\n  return t + xs.length;\n}\n';
 
-const FINDINGS = { findings: [{ id: 'f1', severity: 'high', file: 'src/a.ts', line: 3, title: 'Wrong sum', body: 'adds twice', status: 'open' }], criteria: [{ criterion: 1, verdict: 'met', evidence: 'read src/a.ts' }, { criterion: 2, verdict: 'met', evidence: 'read test/a.test.ts' }] };
+const FINDINGS = { findings: [{ id: 'f1', severity: 'high', file: 'src/a.ts', line: 3, title: 'Wrong sum', body: 'adds twice', status: 'open' }], criteria: [{ criterion: 1, verdict: 'met', evidence: 'read src/a.ts', by: 'code', file: 'src/a.ts', line: 1, why: 'fixture' }, { criterion: 2, verdict: 'met', evidence: 'read test/a.test.ts', by: 'code', file: 'src/a.ts', line: 2, why: 'fixture' }], load: { needed: false, why: 'fixture' } };
 const fake = (o: Record<string, unknown>): NodeJS.ProcessEnv => { const p = join(tmp, `fake-${n++}.json`); writeFileSync(p, JSON.stringify(o)); return { FAKE_REVIEW: p, FAKE_LOG: log }; };
 const CELL: Cell = { name: 'default', level: 'balanced' };
 const run = (cell: Cell, env: NodeJS.ProcessEnv) => runCase({ c, appDir, cell, root, cli: bundle, agentDir, env });

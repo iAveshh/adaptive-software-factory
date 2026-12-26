@@ -121,6 +121,9 @@ export function releaseChild(child: { stdout?: { destroy(): unknown } | null; st
   child.unref();
 }
 
+/** How long a command's output may stay open after it has exited: a process it left running can hold it for ever. */
+export const OUTPUT_GRACE_MS = 5000;
+
 export interface AppContext {
   /** The folder the app was started in. Processes are matched by folder only when it is a `zforge run` folder. */
   cwd?: string;

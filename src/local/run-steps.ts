@@ -14,7 +14,7 @@ import { requiredGates } from '../gates/gates.js';
 import { PROTECTED_PATHS } from '../install/install.js';
 import { raiseOnly } from '../risk/tier.js';
 import { ZFORGE_VERSION } from '../version.js';
-import type { Git } from './trusted-facts.js';
+import { codeSig, type Git } from './trusted-facts.js';
 import { plain } from '../cli/settings.js';
 
 const FLAT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
@@ -174,8 +174,8 @@ export async function commitEvidence(
   } catch (e) {
     return none(`could not remove zforge-work/: ${(e as Error).message}`);
   }
-  const forged = (await git(['log', '--format=%B', `${start}..HEAD`])).split('\n').some((l) => /^Zforge-(Verified-Code|Local-Run|Ticket-Sig|Command-Handled|Usage-Limit):/.test(l));
-  if (forged) return none('an agent commit carries a Zforge-Verified-Code, Zforge-Local-Run, Zforge-Ticket-Sig, Zforge-Command-Handled or Zforge-Usage-Limit line');
+  const forged = (await git(['log', '--format=%B', `${start}..HEAD`])).split('\n').some((l) => /^Zforge-(Verified-Code|Local-Run|Ticket-Sig|Command-Handled|Usage-Limit|Fix-Unanswered|Fix-Answer):/.test(l));
+  if (forged) return none('an agent commit carries a Zforge-Verified-Code, Zforge-Local-Run, Zforge-Ticket-Sig, Zforge-Command-Handled, Zforge-Usage-Limit, Zforge-Fix-Unanswered or Zforge-Fix-Answer line');
   const evRel = `zforge-evidence/${changeId}`;
   const ev = join(worktree, evRel);
   if (isLink(join(worktree, 'zforge-evidence')) || isLink(ev)) return none('the evidence folder is a symlink');
@@ -216,6 +216,34 @@ export const FIX_EMPTY = 'review-fix-empty.json';
 /** The builder's replies a local ai-fix run commits; CI passes them to `review replies` and removes them. */
 export const REPLIES_INPUT = 'review-replies-input.json';
 
+/**
+ * As the workflow's earlier_fix: the newest commit of an earlier try of `/zforge fix` comment `id` (between its claim and
+ * the line that gave it back) that changed code, when the code at HEAD is not the code before the first claim. '' when
+ * there is none or it cannot be read.
+ */
+export async function earlierFix(git: Git, base: string, id: number, changeId: string): Promise<string> {
+  const claim = `Zforge-Command-Handled: fix ${id}`;
+  const given = [`Zforge-Usage-Limit: command ${id}`, `Zforge-Fix-Unanswered: command ${id}`];
+  try {
+    let from = '';
+    let first = '';
+    let hit = '';
+    for (const c of (await git(['log', '--topo-order', '--reverse', '--format=%H', 'HEAD', '--not', base])).split('\n').filter(Boolean)) {
+      const lines = (await git(['log', '-1', '--format=%B', c])).split('\n');
+      if (lines.includes(claim)) {
+        from = c;
+        first ||= c;
+      } else if (from !== '' && given.some((g) => lines.includes(g))) {
+        hit = (await git(['log', '-1', '--format=%H', `${from}..${c}`, '--not', base, '--', '.', ':(exclude)zforge-evidence'])).trim() || hit;
+        from = '';
+      }
+    }
+    return hit !== '' && (await codeSig(git, `${first}^`, changeId)) !== (await codeSig(git, 'HEAD', changeId)) ? hit : '';
+  } catch {
+    return '';
+  }
+}
+
 /** A regular file (never a link) of at most `max` bytes, else null. */
 function regularFile(path: string, max = MAX_EVIDENCE): Buffer | null {
   try {
@@ -223,6 +251,26 @@ function regularFile(path: string, max = MAX_EVIDENCE): Buffer | null {
     return st.isFile() && st.size <= max ? readFileSync(path) : null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * The answers of a person's /zforge fix in a local run, read before zforge-work/ is removed, as the workflow's
+ * answers_take: a regular file with one link, at most `max` bytes, in real folders; else null.
+ */
+export function fixAnswers(worktree: string, max: number): string | null {
+  const review = join(worktree, 'zforge-work', 'review');
+  const file = join(review, 'answers.json');
+  let fd: number | undefined;
+  try {
+    if (isLink(join(worktree, 'zforge-work')) || isLink(review) || !lstatSync(file).isFile()) return null;
+    fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    const st = fstatSync(fd);
+    return st.isFile() && st.nlink === 1 && st.size <= max ? readFileSync(fd, 'utf8') : null;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
 }
 
@@ -369,12 +417,14 @@ export function writeReviewEvidence(worktree: string, folder: EvidenceFolder, o:
   clearReviewOutputs(folder);
   // The trusted e2e log (kept outside the worktree, where the reviewer cannot write): CI reads what ran from it.
   if (o.e2eLog !== undefined) {
-    const log = regularFile(o.e2eLog, 64 * 1024);
+    // Room for the lines of many bursts: a log too large to copy would leave every live proof unshown.
+    const log = regularFile(o.e2eLog, 1024 * 1024);
     if (log !== null) writeEvidence(folder, 'review-e2e-log.jsonl', log.toString('utf8'), o.secrets);
   }
   let list: unknown[];
-  // The reviewer's criteria list, copied as it is (the trusted record step validates it); never after tampering.
+  // The reviewer's criteria list and load object, copied as they are (the trusted record step validates them); never after tampering.
   let criteria: unknown[] | undefined;
+  let load: unknown;
   if (o.tampered) {
     list = [];
     writeEvidence(folder, 'review-e2e.json', '{"passed":0,"failed":0}\n');
@@ -392,6 +442,7 @@ export function writeReviewEvidence(worktree: string, folder: EvidenceFolder, o:
     list = l;
     const c = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>).criteria : undefined;
     if (Array.isArray(c)) criteria = c;
+    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) load = (parsed as Record<string, unknown>).load;
     const e2e = regularFile(join(work, 'review', 'e2e.json'), 64 * 1024);
     if (e2e !== null) writeEvidence(folder, 'review-e2e.json', e2e.toString('utf8'), o.secrets);
     const md = regularFile(join(work, 'review', 'e2e.md'));
@@ -407,7 +458,7 @@ export function writeReviewEvidence(worktree: string, folder: EvidenceFolder, o:
   }
   // The second look's verdicts travel next to the findings (never the reviewer's own `verdicts` key; never after tampering).
   const verdicts = o.tampered ? undefined : o.verdicts;
-  writeEvidence(folder, 'review-findings.json', JSON.stringify({ findings: list, ...(criteria === undefined ? {} : { criteria }), ...(verdicts === undefined ? {} : { verdicts }), zforge: { reviewerChangedFiles: o.tampered, startFinding: o.startFinding } }, null, 2), o.secrets);
+  writeEvidence(folder, 'review-findings.json', JSON.stringify({ findings: list, ...(criteria === undefined ? {} : { criteria }), ...(load === undefined ? {} : { load }), ...(verdicts === undefined ? {} : { verdicts }), zforge: { reviewerChangedFiles: o.tampered, startFinding: o.startFinding } }, null, 2), o.secrets);
   return null;
 }
 

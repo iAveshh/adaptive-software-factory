@@ -262,8 +262,11 @@ describe('renderWorkflow with the copilot adapter', () => {
       expect(h['run']).not.toContain('--trust-folder');
       // The run names the variable only in the trusted empty-secret check at its top (skipped for zforge:local in the
       // run job) and, in the run job, in the local-mode credential check and the list removed from the trusted test run.
+      // The prelude's person_pushed also compares the NAME of the credential variable with it (never its value): the job
+      // token of this sign-in can be a person's, so a push then proves nothing.
       expect(h['run'].split('\n').filter((l: string) => l.includes('COPILOT_GITHUB_TOKEN'))).toEqual([
         (job === 'run' ? '[ "${ZFORGE_LOCAL:-0}" = 1 ] || ' : '') + '[ -n "${COPILOT_GITHUB_TOKEN:-}" ] || { echo "::error::secret COPILOT_GITHUB_TOKEN is empty: set it under Settings > Secrets and variables > Actions"; exit 1; }',
+        '  [ -n "${RUN_SINCE:-}" ] && [ "${ZFORGE_CREDENTIAL_ENV:-}" != COPILOT_GITHUB_TOKEN ] && [ -z "${ZFORGE_CREDENTIAL_OWN:-}" ] || return 1',
         ...(job === 'run' ? ['if [ -n "$LOCAL_MODE" ] && [ -n "${COPILOT_GITHUB_TOKEN:-}" ]; then', 'UNSET_FOR_TESTS="COPILOT_GITHUB_TOKEN"'] : []),
       ]);
     }

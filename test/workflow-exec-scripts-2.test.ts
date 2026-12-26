@@ -214,6 +214,12 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     // The person's command takes the place of the AI fix stage; it runs once per job although the fake CLI keeps naming it.
     expect(log.split('\n').filter((l) => l.startsWith('prompt: ')).length).toBe(1);
   });
+  it('(W37) a person\'s fix whose answers cannot be checked stops the run (fails closed)', () => {
+    const fix = `${SHOW_INPUT}cat "$FIXTURE"`;
+    const s = scenario('w37-closed', 'fake', fix, { STUB_PR: '42', STAGES: 'done', CMD_PENDING: 'fix 78', CMD_VERDICT: '' }, { setup: WITH_SPEC('', true) });
+    expect(s.run('run')).not.toBe(0);
+    expect(logOf(s)).toContain('could not be checked');
+  });
   it('(WGB7) B1: two runs, one command: the run that loses the claim runs no agent; a later job sees the claim and runs nothing', () => {
     const fix = `${SHOW_INPUT}cat "$FIXTURE"`;
     const s = scenario('wgb-claim', 'fake', fix, { STUB_PR: '42', STAGES: 'done', CMD_PENDING: 'fix 78' }, { setup: WITH_SPEC('', true) });
@@ -484,6 +490,14 @@ exec "${real}" "$@"
       expect(Date.now() - t).toBeLessThan(55_000);
       expect(s.out()).toContain('could not reach GitHub (try 1); trying again');
       expect(remoteShow(s, 'spec.md').trim()).toBe('spec');
+    }, 120_000);
+
+    it('a read that meets a shallow file changed under it is tried again', () => {
+      const s = net('net-shallow', { read: '[ -n "${GIT_DIR:-}" ] && [ ! -e "$D/hit" ] && touch "$D/hit"', message: 'fatal: shallow file has changed since we read it' });
+      expect(s.run('run', {}, quick), s.out()).toBe(0);
+      expect(s.out()).toContain('shallow file has changed since we read it');
+      expect(s.out()).toContain('could not reach GitHub (try 1); trying again');
+      expect(logOf(s)).not.toContain('rewound');
     }, 120_000);
 
     it('a refusal is no network failure: it is not tried again', () => {
