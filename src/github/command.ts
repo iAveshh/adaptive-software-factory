@@ -409,7 +409,7 @@ export async function peopleFor(gh: Pick<CommandClient, 'issueComments' | 'listR
 }
 
 const FENCE_RE = /^[ \t]*(`{3,}(?=[^`]*$)|~{3,})(.*)$/;
-const ITEM_RE = /^( {0,3})(?:[-*]|[0-9]{1,9}[.)])[ \t]+(?=\S)/;
+const ITEM_RE = /^( {0,3})(?:[-*+]|[0-9]{1,9}[.)])[ \t]+(?=\S)/;
 const RULE_RE = /^ {0,3}([-*])(?:[ \t]*\1){2,}[ \t]*$/;
 
 /**

@@ -45,6 +45,8 @@ describe('a /zforge fix with a list: every item is a point of its own', () => {
     expect(r.findings[2]!.title).toBe('Point 3 of the /zforge fix comment of alice: no paging');
     expect((JSON.parse(r.text) as { context: string }).context).toBe('The admin page:');
     expect(await bodies('- a\n* b')).toEqual(['- a', '* b']);
+    expect(await bodies('+ a\n+ b')).toEqual(['+ a', '+ b']);
+    expect((await points('+ a\n+ b')).findings[0]!.title).toBe('Point 1 of the /zforge fix comment of alice: a');
     expect(await bodies(parsed('/zforge fix - a\n- b'))).toEqual(['- a', '- b']);
     expect(await bodies(parsed('/zforge fix\n\n  - a\n  - b'))).toEqual(['  - a', '  - b']);
   });
