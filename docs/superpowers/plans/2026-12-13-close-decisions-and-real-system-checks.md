@@ -588,8 +588,8 @@ On 2026-12-25 the owner changed this for bugs: the serious ones are repaired now
 - [x] The AI review asks for proof and looks at load (W31, W38, part of W33): merged, PR 79.
 - [x] An advisor or reviewer answer counts only when zforge saw it, and a STOP is kept (W3, W4): merged, PR 81.
 - [x] The risk tier sees both names of a renamed file, and changes with more than 300 files work: merged, PR 82.
-- [ ] zforge goes on after an answer or a dismissal, and agents read what people wrote: PR 84.
-- [ ] The faults of the merge line (repaired in PRs 78 and 83) and the smaller gaps seen in wave 3: PR 85 holds the waits without a word and part of the slow start. The State column of `acceptance/stress-test.md` says what is still open.
+- [x] zforge goes on after an answer or a dismissal, and agents read what people wrote: merged, PR 84.
+- [x] The faults of the merge line (repaired in PRs 78 and 83) and the smaller gaps seen in wave 3: merged, PRs 85 (waits without a word, part of the slow start) and 86 (no paid work for a closed change). The State column of `acceptance/stress-test.md` says what is still open.
 - [ ] Waves 4 and 5 run with the repairs and show whether they hold on real GitHub.
 
 The waves:
