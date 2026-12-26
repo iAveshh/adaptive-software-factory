@@ -833,6 +833,53 @@ ${base}`],
     }
   }, 120_000);
 
+  // Seen in the stress test: with network.mode on, CI's baseline commit holds network.json too, and the build was lost.
+  it('puts the run on top of a baseline commit that also holds the network record; anything else still stops it', async () => {
+    const dir = `zforge-evidence/${ID}`;
+    const ci = (cmd: string, subject = 'baseline'): string => `${DRAFT_SPEC}
+git clone -q "$(git remote get-url origin)" "$DIR/ci"
+cd "$DIR/ci" && git config user.name zforge-bot && git config user.email b@x && git switch -q ${BR}
+mkdir -p ${dir} && echo '{"measured":true}' > ${dir}/baseline.json
+${cmd}
+git add -A && git commit -qm 'zforge: evidence for ${ID} (${subject})' && git push -q origin ${BR}`;
+    const onGitHub = (s: ReturnType<typeof scenario>, record: boolean): void => {
+      sh(s.work, record
+        ? `git switch -q -c ${BR} && mkdir -p ${dir} && echo '{"runs":[1]}' > ${dir}/network.json && git add -A && git commit -qm deps && git push -q origin ${BR} && git switch -q main && git branch -q -D ${BR}`
+        : `git push -q origin main:refs/heads/${BR}`);
+    };
+    for (const record of [false, true]) {
+      const s = scenario(`ci-network-${record}`, ci(`echo '{"runs":[2]}' > ${dir}/network.json`));
+      onGitHub(s, record);
+      const r = await run(s, { keep: true });
+      expect(r.err).not.toContain('changed on GitHub');
+      expect(r.code).toBe(0);
+      const git = (c: string): string => sh(s.work, `git fetch -q origin && git ${c}`);
+      expect(git(`show origin/${BR}:${dir}/baseline.json`)).toBe('{"measured":true}');
+      expect(git(`show origin/${BR}:${dir}/network.json`)).toBe('{"runs":[2]}');
+      expect(git(`diff --name-only origin/${BR}~1 origin/${BR}`)).not.toMatch(/baseline\.json|network\.json/);
+      // The kept folder follows: both records are CI's, and nothing shows as changed.
+      const kept = join(s.tmp, s.worktrees()[0]!);
+      expect(sh(kept, `git status --porcelain -- ${dir}`)).toBe('');
+      expect(readFileSync(join(kept, dir, 'network.json'), 'utf8').trim()).toBe('{"runs":[2]}');
+    }
+    const cases: [string, string, boolean][] = [
+      ['third-file', ci(`echo 1 > ${dir}/network.json && echo 1 > ${dir}/cost.json`), false],
+      ['record-deleted', ci(`git rm -q ${dir}/network.json`), true],
+      ['record-executable', ci(`echo 1 > ${dir}/network.json && chmod +x ${dir}/network.json`), false],
+      ['record-link', ci(`ln -s ../../lib.txt ${dir}/network.json`), false],
+      ['record-alone', ci(`echo 1 > ${dir}/network.json && rm ${dir}/baseline.json`), false],
+      ['other-change', ci('mkdir -p zforge-evidence/issue-999 && echo 1 > zforge-evidence/issue-999/network.json'), false],
+    ];
+    for (const [name, body, record] of cases) {
+      const q = scenario(`moved-${name}`, body);
+      onGitHub(q, record);
+      const rq = await run(q);
+      expect(rq.code, name).toBe(1);
+      expect(rq.err, name).toContain(`the branch ${BR} changed on GitHub during the run`);
+      expect(sh(q.work, `git fetch -q origin && git log --format=%s origin/${BR}`), name).not.toContain('(draft-spec)');
+    }
+  }, 120_000);
+
   it('a rejected push overwrites nothing and says to run again', async () => {
     const s = scenario('rejected', DRAFT_SPEC);
     let first = true;

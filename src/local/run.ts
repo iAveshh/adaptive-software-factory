@@ -475,32 +475,44 @@ async function remoteTip(git: Git, branch: string): Promise<string | null> {
 }
 
 /**
- * The branch moved on GitHub during the run. When all that was added since `from` is the baseline record CI makes before
+ * The branch moved on GitHub during the run. When all that was added since `from` is the baseline commit CI makes before
  * a build (its push of this command's own update merge starts that run), the run's commits are made again on top of it
  * and true is returned: the branch can be pushed. Anything else: false, with the branch as it was. No rebase: each
- * commit keeps the files the checks before the push saw, plus CI's record (a replay could drop a merge, and with it what
+ * commit keeps the files the checks before the push saw, plus CI's records (a replay could drop a merge, and with it what
  * the merge hid). `gitWith(env)` is the run's hardened git with more environment.
  */
 async function onTopOfBaseline(gitWith: (extra: NodeJS.ProcessEnv) => Git, tmp: string, branch: string, id: string, from: string, to: string): Promise<boolean> {
   const git = gitWith({});
+  // What CI's baseline persist can hold: the baseline, and with network.mode on the network record (net_report writes it
+  // for the install and the test run). persist_evidence stages every evidence file that differs, but before a build no
+  // other step writes one (cost.json is written only by agent runs).
   const record = `zforge-evidence/${id}/baseline.json`;
+  const records = [record, `zforge-evidence/${id}/network.json`];
+  const touched = new Set<string>();
   const lines = async (args: string[]): Promise<string[]> => (await git(args)).split('\n').filter(Boolean);
   const dir = mkdtempSync(join(tmp, 'zforge-idx-'));
   try {
     await git(['fetch', '--quiet', '--no-tags', '--no-recurse-submodules', 'origin', `refs/heads/${branch}`]);
     if ((await git(['rev-parse', 'FETCH_HEAD'])).trim() !== to) return false;
-    // CI's side: a straight line of baseline commits, each with that one file (a commit without files is another push).
+    // CI's side: a straight line of baseline commits, each with the baseline and at most the network record, both regular
+    // files (a deleted one, any other file, or a commit without files is another push).
     const theirs = await lines(['rev-list', '--reverse', '--topo-order', `${from}..${to}`]);
     let parent = from;
     for (const c of theirs) {
       const [parents, subject] = (await git(['log', '-1', '--format=%P%n%s', c])).split('\n');
       const files = (await git(['diff-tree', '--no-commit-id', '--name-only', '-r', '--no-renames', '-z', c])).split('\0').filter(Boolean);
-      if (parents !== parent || subject !== `zforge: evidence for ${id} (baseline)` || files.length !== 1 || files[0] !== record) return false;
+      if (parents !== parent || subject !== `zforge: evidence for ${id} (baseline)` || !files.includes(record)) return false;
+      if (!files.every((f) => records.includes(f))) return false;
+      for (const f of files) touched.add(f);
       parent = c;
     }
     if (theirs.length === 0 || parent !== to) return false;
-    const blob = /^100644 blob ([0-9a-f]{40,64})\t/.exec(await git(['ls-tree', to, '--', record]))?.[1];
-    if (blob === undefined) return false;
+    const blobs: string[] = [];
+    for (const f of touched) {
+      const blob = /^100644 blob ([0-9a-f]{40,64})\t/.exec(await git(['ls-tree', to, '--', f]))?.[1];
+      if (blob === undefined) return false;
+      blobs.push('--cacheinfo', `100644,${blob},${f}`);
+    }
     // The run's side: a straight line too.
     const head = (await git(['rev-parse', `refs/heads/${branch}`])).trim();
     const ours = await lines(['rev-list', '--reverse', '--topo-order', `${from}..${head}`]);
@@ -512,7 +524,7 @@ async function onTopOfBaseline(gitWith: (extra: NodeJS.ProcessEnv) => Git, tmp: 
       parent = c;
       const g = gitWith({ GIT_INDEX_FILE: join(dir, 'index'), GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_AUTHOR_DATE: date });
       await g(['read-tree', c]);
-      await g(['update-index', '--add', '--cacheinfo', `100644,${blob},${record}`]);
+      await g(['update-index', '--add', ...blobs]);
       const tree = (await g(['write-tree'])).trim();
       tip = (await g(['commit-tree', tree, '-p', tip, '-m', (await git(['log', '-1', '--format=%B', c])).replace(/\n+$/, '')])).trim();
     }
@@ -523,8 +535,8 @@ async function onTopOfBaseline(gitWith: (extra: NodeJS.ProcessEnv) => Git, tmp: 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-  // Only for a worktree that is kept: its index and the record follow the new commit.
-  await git(['reset', '-q']).then(() => git(['checkout', '-q', 'HEAD', '--', record])).catch(() => '');
+  // Only for a worktree that is kept: its index and CI's records follow the new commit.
+  await git(['reset', '-q']).then(() => git(['checkout', '-q', 'HEAD', '--', ...touched])).catch(() => '');
   return true;
 }
 
