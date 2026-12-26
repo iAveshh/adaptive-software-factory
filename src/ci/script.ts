@@ -10,7 +10,7 @@ import { box, fold, stopText } from '../github/layout.js';
 import { mergeHow } from '../cli/pr-state.js';
 import { dq, RUN_LOG, RUN_URL, stopCall, STOP_FUNCTIONS, stopWord, TRY } from './stop-shell.js';
 import { CI_RESULTS_NOTE, COMMAND_NOTES, EARLIER_NOTE, envNote, FORMAT_NOTE, projectCommandsText, timeNote, promptText, RESOLVE_NOTE, TEST_RESULTS_NOTE } from '../local/prompt.js';
-import { PR_SOURCES } from '../cli/pr-body.js';
+import { PR_SOURCES } from '../cli/pr-sources.js';
 import { UNANSWERED_RETRIES } from '../github/command.js';
 import { SECOND_LOOK_NOTE } from '../review/second-look.js';
 import { BOT_EMAIL, BOT_NAME } from '../bot.js';

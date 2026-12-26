@@ -151,7 +151,7 @@ export function confirmRecords(o: ConfirmInput): Confirmed {
   if (lost.length === 0) return { status: 'ok', note: '' };
   const halt = o.stage === 'verify' && missingCheckpoints(o.folder, requiredCheckpointsBefore('done', o.tier)).length > 0;
   const named = lost.map((r) => `\`${r.id}\` (${r.source === 'advisor' ? 'advisor' : 'reviewer'})`).join(', ');
-  const why = `${NO_ANSWER} behind the record of checkpoint ${named}, so it does not count. The work of stage ${o.stage} is kept.`;
+  const why = `${NO_ANSWER} behind the record of checkpoint ${named}, so it does not count. The work of the step \`${o.stage}\` is kept.`;
   // A person acts only where this run ends for it: an unsaved verification, or a deploy that does not happen.
   const note = halt || o.stage === 'deploy'
     ? stopText({

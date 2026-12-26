@@ -9,6 +9,7 @@ import { closeSync, existsSync, openSync, readSync, writeFileSync } from 'node:f
 import { join } from 'node:path';
 import type { ZforgeConfig } from '../config/schema.js';
 import { checkDocument, criteriaTexts, sectionsOf, specTitle, verifiedPoints } from '../evidence/document.js';
+import { PR_SOURCES } from './pr-sources.js';
 import { stateBox, type PrState, type StateFacts } from './pr-state.js';
 import { codeSig } from '../local/trusted-facts.js';
 import { answeredIds, blockingFindings, decisionEntry, parseIdMap, parseReviewRecord, type ReviewRecord } from '../review/records.js';
@@ -163,8 +164,7 @@ export const defang = (s: string): string =>
     .replace(/(?:\[|&(?:#x0*5b|lbrack|lsqb);)(?=\s*(?:\\?!|&(?:#x0*21|excl);))/gi, '$&\u200b')
     .replace(MEASURED, (m) => `${m.slice(0, 15)}\u200b${m.slice(15)}`);
 
-/** The evidence files the pull request is built from (plan.md, review.md and test-output.txt: to link them). */
-export const PR_SOURCES = ['pr.md', 'spec.md', 'meta.json', 'test-result.json', 'baseline.json', 'cost.json', 'ai-review.json', 'ai-review-decisions.json', 'deploy.json', 'plan.md', 'review.md', 'test-output.txt'] as const;
+export { PR_SOURCES };
 
 /** The longest criterion or check named in a table cell. */
 const POINT_MAX = 300;
