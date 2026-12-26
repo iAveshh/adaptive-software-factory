@@ -303,12 +303,12 @@ describe('a test proof names a test that runs', () => {
 describe('a live proof reads the logged status', () => {
   const ask = (status: number, ...more: number[]) => lines(...[status, ...more].map((s) => ({ kind: 'http', method: 'GET', path: '/admin', status: s })));
   const live = (evidence = 'seen') => ({ ...met({ by: 'live', request: 'GET /admin' }), evidence });
-  it('refuses when every answer was 5xx, 401 or 403, unless the evidence names the status', async () => {
-    for (const s of [500, 503, 401, 403]) await refused(live(), new RegExp(`answered only ${s}`), { log: ask(s) });
+  it('refuses when every answer was 5xx, 401, 403 or 404, unless the evidence names the status', async () => {
+    await held(live('an unknown id gets 404'), { log: ask(404) });
+    for (const s of [500, 503, 401, 403, 404]) await refused(live(), new RegExp(`answered only ${s}`), { log: ask(s) });
     await refused(live(), /answered only 401, 500/, { log: ask(401, 500) });
     await held(live('a signed-out visitor gets 401'), { log: ask(401) });
     await held(live(), { log: ask(401, 200) });
-    await held(live(), { log: ask(404) });
   });
   it('a burst logs every status a path answered with, so one success among refusals is seen', async () => {
     const answer = (status: number) => ({ method: 'GET' as const, path: '/admin', status, timedOut: false, ms: 1, body: '' });
