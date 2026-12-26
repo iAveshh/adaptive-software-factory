@@ -1530,9 +1530,9 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-26 (closed pull requests and newer answers). Render diff read for the claude-code default and AI-off
     // renders: only the resolve step's classify call and the pull request checks before paid runs and posts changed.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '26304ce9ac64d22d650595be9320861dcdbf946d47d819312de1ea48bb2d1571'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '37d8b91fb9504f7bf48515eb88edbccad60f3f11554d281d109ea2bd19dec926'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'ad5220d86fca3b1aa9d53311a24017bf4115ff0fd5a48af75333ca5b04f169f2'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '15bd2a2d74b7b1db278e843d7fd99418f4d5b7dd88696356b6281c171ef5199f'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'd1528f838b245b15fd21499449c339a1a7611794d8e115e57e93a27dade363c9'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'd13450860652697b50b14ba0ad45d790dd9376ed1e28dfb65ca86ccb105a0191'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1673,9 +1673,9 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-26 (closed pull requests and newer answers). Render diff read for the claude-code default and AI-off
     // renders: only the resolve step's classify call and the pull request checks before paid runs and posts changed.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'b310ab1865ac734993f1909a4ed2fdef921a4c9ccc2ffe3542fa3c13e3ec392a'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'c4e63459323a53cd34a9b81751e0f9eebf824cf35e1b14ca539eb072a1533ece'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'cbab225a36e2a6c173a6809b569d38e4b8ece38a70ef66ea1a8cbd6851b8fa7c'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'dbd1fbe6a5fcf5600aea896b2dabede81bcc4fba531e0cd3ff0c1b3d80ac1903'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '4cc92a6063c6dc906bc0b86cd7d2d4815fc5ddc09d277ba8f30292abcfd5b8bc'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '74bba26e7cd61b36ec54fa7932303c2109ceb6d855acedf2d181a65946298bdf'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2192,10 +2192,10 @@ describe('off render pin (Batch B, network limits)', () => {
   // Re-pinned 2026-12-26 (closed pull requests and newer answers). Render diff read for the claude-code default and AI-off
   // renders: only the resolve step's classify call and the pull request checks before paid runs and posts changed.
   const PINNED: Record<string, string> = {
-    'anthropic-key': '0134f8e87c61b2d6138826436b2d02d0cf5634f46fe87c8f3ecc758bf5b85463',
-    'claude-licence': '1172d21c5a11bfb0c78df9e2d211e8cd4e45d73f00b1c7a2f7b35eb691a34370',
-    'openrouter-key': '1a21bb4b6421b335463c44f8f41a7a9cf3c43797a55f3afa44fafcdfe5967a76',
-    'copilot-licence': '7d1252dcfc7be5e0e2171cd211dd92d99ae9acff3e44ae0942b22ca873d6799c',
+    'anthropic-key': '2e85aa24d422903a909b5d92a65da843ec12e6971937ab56e3d067e391c7dbef',
+    'claude-licence': 'c824d5b2cbfa61967f4d3cccf08d4dfaf18ae2c81327b58f40a2ef617e0e9303',
+    'openrouter-key': '449a45bb6641aa0f689cf7d3d2030efb5f2b304601b13c310cca6ccfbc04e20d',
+    'copilot-licence': '605068692b44f99b77bd2565014620e0d1a52af64eddb5165210f9d9de6de99a',
   };
   // Re-pinned 2026-12-24 (the builder's runs get 120 steps), here and above: only `--max-turns 60` became 120 on the builder's
   // command line in the claude-code renders (render diff against the commit before checked). copilot-licence did not move.
@@ -2238,6 +2238,8 @@ describe('off render pin (Batch B, network limits)', () => {
   // before checked: only those lines, and the prelude's ci_rounds).
     // Re-pinned 2026-12-24 (GitHub identity B2): the zforge line at the end of each shell comment, and say_take and say_post.
 // Re-pinned 2026-12-25 (W39: branch_update reads the default branch again for /zforge update; only that block differs, render diff checked).
+// Re-pinned 2026-12-26 (W83, W84): the verify and deploy stop comments come from the CLI (verify-note, deploy-note), and the
+// concurrent-push note moved into the prelude (raced_note) to keep the size limit.
 it('off render, prelude hash aside, is the render before Batch B', () => {
     for (const [name, c, h] of kinds) expect(pinOf(c, h), name).toBe(PINNED[name]);
   });
@@ -3233,7 +3235,7 @@ esac
     // Re-pinned 2026-12-26 (closed pull requests and newer answers). Render diff read for the claude-code default and AI-off
     // renders: only the resolve step's classify call and the pull request checks before paid runs and posts changed.
     const text = renderWorkflow(zforgeConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } }), adapter);
-    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('de18c880d642da6c1ae4e8d2909ee876fe955be2cc0df6e96cb5262e4ccc8912');
+    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('9cf1eca8df18fd5038d2881603dabc74cf7c50db3c572834f25401ce396d6c91');
   });
 
   it('on: every script parses, and the widest render stays under 460,000 bytes', () => {

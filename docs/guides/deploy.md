@@ -72,7 +72,7 @@ The command reads them as environment variables. They go only to the deploy job'
 
 ## After the deploy
 
-zforge comments on the pull request and records the result in `zforge-evidence/<id>/deploy.json`. If it failed, fix the cause and comment `/zforge` to try again.
+zforge comments on the pull request and records the result in `zforge-evidence/<id>/deploy.json`. If it failed, the comment quotes the end of the command's output. zforge does not know whether the version from before still runs, so check it. Then comment `/zforge` to deploy the same code again, or `/zforge fix <what to do>` to change the code first.
 
 A change deploys once. A fix made after a deploy is verified, but not deployed. The deploy adds a commit, so if your branch rule dismisses old approvals, approve once more before you merge.
 
