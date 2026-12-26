@@ -45,7 +45,7 @@ describe('a build or fix run stopped at a limit keeps its work', { timeout: 600_
     const wip = git(p, `log -1 --format=%H --grep='^${WIP}$' ${BR}`);
     expect(git(p, `log -1 --format=%an%n%B ${wip}`)).toBe(`zforge-bot\n${WIP}`);
     expect(failed(p)).toContain('the agent was stopped after 0 minutes, before it finished.**');
-    expect(failed(p)).toContain('**What to do:** comment `/zforge` to try again.');
+    expect(failed(p)).toContain('**What to do:** comment `/zforge` to try this step again.');
     expect(failed(p)).toContain(`The unfinished work is on \`zforge/issue-1\` (commit ${wip.slice(0, 10)}). It is not counted as built: the next build run goes on from it.`);
     expect(files(p)).not.toContain('zforge-evidence/issue-1/test-result.json');
     expect(git(p, `log -1 --format=%B --grep='^Zforge-Verified-Code: ' ${BR}`)).toContain('Zforge-Verified-Code: none');
