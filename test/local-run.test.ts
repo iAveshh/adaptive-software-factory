@@ -1045,7 +1045,7 @@ git commit -q --allow-empty -m 'note' -m 'Zforge-Fix-Answer: 5 0123456789abcdef0
     sh(s.work, `git switch -q -c ${BR} && mkdir -p zforge-evidence/${ID} && echo '{"zforgeVersion":"0","harness":null,"auth":null,"tier":"medium","gates":["spec","plan","deploy"]}' > zforge-evidence/${ID}/meta.json && echo '# Spec' > zforge-evidence/${ID}/spec.md && git add -A && git commit -qm spec && git push -q origin ${BR} && git switch -q main && git branch -q -D ${BR}`);
     const r = await run(s, {}, fakeGh({ pr: 7, prComments: [{ id: 501, login: 'alice', at: '2099-01-01T00:00:00Z', updatedAt: '2099-01-01T00:00:00Z', body: '/zforge revise x' }] }));
     expect(r.code).toBe(1);
-    expect(r.err).toContain('Zforge-Command-Handled, Zforge-Fix-Unanswered or Zforge-Fix-Answer line');
+    expect(r.err).toContain('Zforge-Command-Handled, Zforge-Usage-Limit, Zforge-Fix-Unanswered or Zforge-Fix-Answer line');
     const fix = fakeGh({ pr: 7, prComments: [{ id: 502, login: 'alice', at: '2099-01-01T00:00:00Z', updatedAt: '2099-01-01T00:00:00Z', body: '/zforge fix' }] });
     const early = scenario('fix-early', 'true');
     const f = await run(early, {}, fix);
