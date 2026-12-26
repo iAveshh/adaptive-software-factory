@@ -2,6 +2,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { CRITERIA_UNVERIFIED_ID, type CriterionVerdict } from './criteria.js';
+import type { LoadSaid } from './load.js';
+import { LOAD_UNCHECKED_ID } from './load.js';
 import { sliceSafe } from '../cli/pr-body.js';
 import { CAPS, clean, counts, DROPPED_ID, fingerprint, isGreen, oneLine, PR_DESCRIPTION, type Finding, type validateFindings } from './findings.js';
 import { CHANGED_FILES_ID, START_IDS } from './zforge-findings.js';
@@ -50,6 +52,8 @@ export interface ReviewRecord {
   dropped?: number;
   /** The checked verdict per acceptance criterion of this round (computed by trusted code). */
   criteria?: CriterionVerdict[];
+  /** What the reviewer said it did about load; absent when it did not show it (then load-unchecked says why). */
+  load?: LoadSaid;
   /** The highest id of a `/dismiss` comment already handled (set by trusted code). */
   dismissReadTo?: number;
   /** The highest issue-comment and review-comment id already answered with a `/decide` note (set by trusted code). */
@@ -109,7 +113,10 @@ const recordSchema = z.object({
   dropped: z.number().int().nonnegative().optional(),
   criteria: z.array(z.object({
     criterion: z.number().int().positive(), verdict: z.enum(['met', 'not-met', 'unverified']), evidence: z.string(),
+    by: z.enum(['live', 'test', 'code']).optional(), proofFailed: z.literal(true).optional(),
+    answered: z.array(z.number().int()).optional(), why: z.string().optional(),
   })).optional(),
+  load: z.object({ needed: z.boolean(), why: z.string().optional(), by: z.enum(['burst', 'code']).optional(), evidence: z.string().optional() }).optional(),
   dismissReadTo: z.number().int().positive().optional(),
   decideReadTo: z.object({ issue: z.number().int().positive().optional(), review: z.number().int().positive().optional() }).optional(),
   secondLook: z.object({
@@ -234,7 +241,7 @@ export function closeRepliedLows(rec: ReviewRecord, replies: Replies, now?: stri
  * zforge's findings that only another reviewer round clears: the reviewer's own omissions, and a round spoiled by
  * files that changed during the review run. The start findings are not here: the builder can fix a failed start.
  */
-export const REVIEWER_OWED_IDS: readonly string[] = [DROPPED_ID, CRITERIA_UNVERIFIED_ID, CHANGED_FILES_ID];
+export const REVIEWER_OWED_IDS: readonly string[] = [DROPPED_ID, CRITERIA_UNVERIFIED_ID, CHANGED_FILES_ID, LOAD_UNCHECKED_ID];
 
 /** The findings that block green, decisions aside, as in isGreen: a low that is open, a high or medium not fixed. */
 const blockingFindings = (rec: ReviewRecord): Finding[] =>
@@ -306,7 +313,7 @@ export function nextRecord(prev: ReviewRecord | null, input: {
   codeSig: string; at: string; depth: Depth; level?: ReviewLevel | undefined; model?: string | undefined; validated: ReturnType<typeof validateFindings>;
   current: { changedFiles: string[]; hunks: Record<string, [number, number][]> };
   e2e: { passed: number; failed: number }; answered: ReadonlySet<string>;
-  dropped?: number | undefined; criteria?: CriterionVerdict[] | undefined; secondLook?: SecondLookSummary | undefined;
+  dropped?: number | undefined; criteria?: CriterionVerdict[] | undefined; load?: LoadSaid | undefined; secondLook?: SecondLookSummary | undefined;
 }): ReviewRecord {
   const round = (prev?.round ?? 0) + 1;
   const rf = roundFindings(prev, input.validated, input.current);
@@ -359,6 +366,7 @@ export function nextRecord(prev: ReviewRecord | null, input: {
     history: [...(prev?.history ?? []), entry],
     ...(input.dropped !== undefined && input.dropped > 0 ? { dropped: input.dropped } : {}),
     ...(input.criteria !== undefined ? { criteria: input.criteria } : {}),
+    ...(input.load !== undefined ? { load: input.load } : {}),
     ...(prev?.dismissReadTo !== undefined ? { dismissReadTo: prev.dismissReadTo } : {}),
     ...(prev?.decideReadTo !== undefined ? { decideReadTo: prev.decideReadTo } : {}),
     ...(input.secondLook !== undefined ? { secondLook: input.secondLook } : {}),

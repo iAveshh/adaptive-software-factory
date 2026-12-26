@@ -2049,6 +2049,10 @@ exit \${SL_EXIT:-0} ;; esac
       const folder = { root: evDir, changeId: ID };
       expect(writeReviewEvidence(wt, folder, { tampered: false, startFinding: null, secrets: [], e2eLog: log })).toBeNull();
       expect(readFileSync(join(evDir, 'review-e2e-log.jsonl'), 'utf8')).toContain('"status":200');
+      // The lines of many bursts still reach CI.
+      writeFileSync(log, '{"kind":"burst","sent":100}\n'.repeat(5000));
+      expect(writeReviewEvidence(wt, folder, { tampered: false, startFinding: null, secrets: [], e2eLog: log })).toBeNull();
+      expect(existsSync(join(evDir, 'review-e2e-log.jsonl'))).toBe(true);
       expect(writeReviewEvidence(wt, folder, { tampered: false, startFinding: null, secrets: [] })).toBeNull();
       expect(existsSync(join(evDir, 'review-e2e-log.jsonl'))).toBe(false);
     });
@@ -2071,6 +2075,10 @@ exit \${SL_EXIT:-0} ;; esac
       put('[]');
       expect(writeReviewEvidence(wt, folder, { tampered: false, startFinding: null, secrets: [] })).toBeNull();
       expect(written()).toEqual({ findings: [], zforge: { reviewerChangedFiles: false, startFinding: null } });
+      const load = { needed: false, why: 'wording' };
+      put(JSON.stringify({ findings: [], load }));
+      expect(writeReviewEvidence(wt, folder, { tampered: false, startFinding: null, secrets: [] })).toBeNull();
+      expect(written()).toEqual({ findings: [], load, zforge: { reviewerChangedFiles: false, startFinding: null } });
       put('{"findings":[],"criteria":"x"}');
       expect(writeReviewEvidence(wt, folder, { tampered: false, startFinding: null, secrets: [] })).toBeNull();
       expect(written()).toEqual({ findings: [], zforge: { reviewerChangedFiles: false, startFinding: null } });

@@ -38,6 +38,8 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
       const recLine = log.slice(rec).split('\n')[0]!;
       expect(recLine).toMatch(/--findings \S+\/zforge-runs\/review-1\/findings\.json/);
       expect(recLine).toMatch(/--code [0-9a-f]{64}/);
+      // The commit a proof is checked in: the reviewed tip, not whatever HEAD the workspace has.
+      expect(recLine).toContain(`--head ${sh(s.work, `git --git-dir="${s.origin}" rev-parse zforge/issue-1~1`).trim()}`);
       expect(log.slice(post).split('\n')[0]).toMatch(/--pr 42 .*--head [0-9a-f]{40} .*--code [0-9a-f]{64}/);
       // The evidence commit (persist) lands before the post.
       expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%s zforge/issue-1`)).toContain('zforge: evidence for issue-1 (ai-review)');
@@ -617,6 +619,7 @@ exec "${join(bin, 'gh-stub')}" "$@"
         expect(post).toBeGreaterThan(rec);
         // Read from the commit and copied out of the evidence folder (review record refuses inputs inside it).
         expect(log.slice(rec).split('\n')[0]).toMatch(/--findings \S+\/zforge-runs\/review-1\/findings\.json --e2e \S+\/zforge-runs\/review-1\/e2e\.json --diff \S+\/diff\.patch --changed-files \S+\/changed-files\.txt --code [0-9a-f]{64}/);
+        expect(log.slice(rec).split('\n')[0]).toMatch(/--head [0-9a-f]{40}/);
         expect(log.slice(post).split('\n')[0]).toMatch(/--pr 42 .*--head [0-9a-f]{40} .*--code [0-9a-f]{64}/);
         const r = recordOf(s);
         expect(r['round']).toBe(1);

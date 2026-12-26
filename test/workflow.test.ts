@@ -1521,10 +1521,12 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (merge line, fourth review: remote_check's RESOLVING exception in the shared prelude, evidence_times' NEEDS_VERIFY): with the prelude's sha256 masked, the six renders without the line are byte for byte cfa22c9's (checked by diff).
     // Re-pinned 2026-12-24 (merge line, fifth review: remote_check compares the protected files with git diff): with the prelude's
     // sha256 masked, the six renders without the line are byte for byte d4cef26's.
+    // Re-pinned 2026-12-25 (review proofs): the reviewer's renders gained REVIEW_HEAD and `review record --head` only (checked by
+    // taking those lines out of the new renders, which gives the old hashes).
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '0d8f83ede79e078ffdba9d8d3656a700de8f002316911f00b4e87fe3cb0741a3'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '1f89c5be8975257d7c0157bececd681f502b776731150b629d341ed60e7b29b3'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'a4d2e068f01f0c99baba45f1a409261fc2d02b5b7ae5b5a583d098a5b9b8341c'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '89a7b26a5014f2d57b0f94ad1557ad1207851f56da11f20fae6c46efe16d34d7'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '377897f71ee1807e37be2aacc1667e1a61f50991a6aa394bb5781fdb862e66ff'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '3536a9afe92ca87b51f2328bcb50b5c867a223969c81d6685324ffe8ef5ca96a'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -2172,10 +2174,12 @@ describe('off render pin (Batch B, network limits)', () => {
   // Re-pinned 2026-12-24 (review fixes of T8 and T9): deploy-check passes the default branch (and, in the AI renders,
   // `review waiting` takes --local); render diff checked.
   // Re-pinned 2026-12-24 (failure comment, third round): three lines of the failure comment in each copy; render diff checked.
+  // Re-pinned 2026-12-25 (review proofs): the reviewer's renders gained REVIEW_HEAD and `review record --head` only (checked by
+  // taking those lines out of the new renders, which gives the old hashes).
   const PINNED: Record<string, string> = {
-    'anthropic-key': 'ed01c22132e816077d446d7ff27175e004f8b225e883c69136ae32c7672fbe29',
-    'claude-licence': '32405b1eb0a01e3882d58c89b962f81292a075680c4a1bff4e113977409ef6b3',
-    'openrouter-key': 'f3a3417a41fb9174ec3c5b9716b213e17583a3a0bc91b7b2c0af1481c937132a',
+    'anthropic-key': '8502135290ba635c0c1b9676d12b1038550dfc52887e2b67c25886fc48695430',
+    'claude-licence': '168f13a782b67fc7364fde92f6ea45a9b2e5a9fd400aedc5909bc9a7fc71cf91',
+    'openrouter-key': '74a6a10b582cd5133baf2510ccbb6456abcc1bc37f9ad06688a85879773f4898',
     'copilot-licence': 'c59b998664fcdbc7d99a6888266e33538da5ebc127db2e2ca5dc47f1022cff56',
   };
   // Re-pinned 2026-12-24 (the builder's runs get 120 steps), here and above: only `--max-turns 60` became 120 on the builder's
@@ -3198,7 +3202,7 @@ esac
     // Re-pinned 2026-12-25 (the job line says on the pull request when it ends badly: one new step; render diff checked).
     // Re-pinned 2026-12-25 (the line runs daily: a second cron, and the health job takes only Monday's; render diff checked).
     const text = renderWorkflow(zforgeConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } }), adapter);
-    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('789c66bd3e82eaef4d25221f98c04132cc1aa6cba81a3f37d9d44ad8e86b0c6f');
+    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('3c46ea08c562df3d7b62d5888ce2fd7a239521fc26dffaa0e1bb60c0f57387fa');
   });
 
   it('on: every script parses, and the widest render stays under 460,000 bytes', () => {

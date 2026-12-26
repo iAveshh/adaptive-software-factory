@@ -1130,6 +1130,7 @@ REVIEW_TAMPER=""
 REVIEW_SUM=""
 FIX_CODE=""
 FIX_REPLIES=""
+REVIEW_HEAD=""
 REVIEW_CMD=()
 ${ai.secondLook === true ? `# The reviewer's outputs are already taken; the second look's verdict file for review record; its result file, for its cost.
 SL_FROZEN=""
@@ -1164,6 +1165,8 @@ tree_restore() {
 review_diff() {
   local mb
   tgit fetch -q --no-tags "$FR" "$RTIP" || return 1
+  # The reviewed commit: review record checks the reviewer's proofs in its files.
+  REVIEW_HEAD="$RTIP"
   if ! mb="$(tgit merge-base "$BASE_SHA" "$RTIP")" || ! [[ "$mb" =~ ^[0-9a-f]{40}$ ]]; then return 2; fi
   { fgit cat-file -e "$mb^{commit}" 2> /dev/null || fgit fetch -q --no-tags "$ORIGIN_URL" "$mb"; } || return 1
   # Paths as they are (no octal quoting of non-ASCII names), so a finding's file matches the changed path.
@@ -1340,7 +1343,7 @@ ${ai.secondLook === true ? '    SL_OUT=""\n' : ''}    printf '%s\\n' '{"findings
   if [ "\${1:-}" = local ]; then facts=(--local-facts); else facts=(--reviewer-changed-files "$changed" --app-started "$REVIEW_APP_STARTED" --start-findings "$RD/start-findings.json"); rm -f -- "$RD/start-findings.json"; if [ "$REVIEW_APP_STARTED" = no ] && [ -n "$REVIEW_START_FINDING" ]; then printf '%s\\n' "$REVIEW_START_FINDING" > "$RD/start-findings.json" || return 1; fi; fi
   [[ "$TIP_CODE" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::no CODE SIG of the reviewed code"; return 1; }
   # The e2e that ran, from the trusted log (a local run's, taken from its commit; none when absent): never the agent's counts.
-  tcli review record --change "$ID" --findings "$f" --e2e "$RD/e2e.json" --diff "$RD/diff.patch" --changed-files "$RD/changed-files.txt" --code "$TIP_CODE" --config "$ZFORGE_CONFIG"${tier} --e2e-log "$RD/review-log.jsonl" "\${facts[@]}"${ai.secondLook === true ? ' \${SL_OUT:+--second-look "$SL_OUT"}' : ''}
+  tcli review record --change "$ID" --findings "$f" --e2e "$RD/e2e.json" --diff "$RD/diff.patch" --changed-files "$RD/changed-files.txt" --code "$TIP_CODE" --config "$ZFORGE_CONFIG"${tier} --e2e-log "$RD/review-log.jsonl" "\${facts[@]}" --head "$REVIEW_HEAD"${ai.secondLook === true ? ' \${SL_OUT:+--second-look "$SL_OUT"}' : ''}
 }
 # An ai-fix run that left the pushed code as it was ($1: the CODE SIG before the run) and recorded no replies ($2: the
 # replies record before it) is marked with review fix-noop: the next stage is await-ai-review-help, never another ai-fix.
