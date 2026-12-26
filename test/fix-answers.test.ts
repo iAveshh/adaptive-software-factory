@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { fixAnswers } from '../src/local/run-steps.js';
-import { answerLines, commandDone, FEEDBACK_CAP, feedbackFile, FIX_CAP, FIX_COMMAND_CAP, FIX_POINTS_MAX, handledFromLog, humanFindings, judgeFix, parseCommand, pendingCommand, type CommandClient } from '../src/github/command.js';
+import { answerLines, commandDone, FEEDBACK_CAP, feedbackFile, FIX_CAP, FIX_COMMAND_CAP, FIX_POINTS_MAX, handledFromLog, humanFindings, judgeFix, openFixes, parseCommand, pendingCommand, type CommandClient } from '../src/github/command.js';
 import type { IssueComment, ReviewComment } from '../src/github/client.js';
 
 const perms: Record<string, string> = { alice: 'write' };
@@ -155,6 +155,30 @@ describe('several /zforge fix comments and their points together (N3, W37)', () 
     const newer = await pendingCommand(client([...two, said(16, '- e\n- f')]).gh, { ...base, log });
     expect(newer.also).toEqual(['with-16 10', 'with-16 14']);
     expect(newer.ids).toEqual(['h2', 'h4', 'h5', 'h6']);
+  });
+
+  describe('a "with" claim holds only while the command that made it does', () => {
+    const H = 'Zforge-Command-Handled: ';
+    const U = 'Zforge-Fix-Unanswered: command ';
+    const L = 'Zforge-Usage-Limit: command ';
+    const ids = (l: string[]): number[] => [...new Set(handledFromLog(l.join('\n')).map((h) => h.id))].sort((a, b) => a - b);
+    it('a given-back command does not use up the points of an earlier one, which also was given back once', async () => {
+      const log = [H + 'fix 10', U + '10', H + 'fix 30', H + 'with-30 10', U + '30'];
+      expect(ids(log)).toEqual([]);
+      expect([...openFixes(log.join('\n'))].sort()).toEqual([10, 30]);
+      const r = await pendingCommand(client([said(10, '- a\n- b'), said(30, '- c')]).gh, { ...base, log: [verified, ...log].join('\n') });
+      expect(r.also).toEqual(['with-30 10']);
+      expect(given(r).findings.map((f) => f.body)).toEqual(['- a', '- b', '- c']);
+    });
+    it('holds while that command is handled, whatever the earlier one gave back before', () => {
+      expect(ids([H + 'fix 10', U + '10', H + 'fix 30', H + 'with-30 10'])).toEqual([10, 30]);
+      expect([...openFixes([H + 'fix 10', U + '10', H + 'fix 30', H + 'with-30 10'].join('\n'))]).toEqual([]);
+    });
+    it('a chain of three, given back at a usage limit, leaves all three open; a redraft too', () => {
+      expect(ids([H + 'fix 10', L + '10', H + 'fix 20', H + 'with-20 10', L + '20', H + 'fix 30', H + 'with-30 10', H + 'with-30 20', L + '30'])).toEqual([]);
+      expect(ids([H + 'revise-spec 10', L + '10', H + 'revise-spec 30', H + 'with-30 10', L + '30'])).toEqual([]);
+      expect(ids([H + 'fix 20', H + 'with-20 10', L + '20', H + 'fix 30', H + 'with-30 10', H + 'with-30 20'])).toEqual([10, 20, 30]);
+    });
   });
 });
 

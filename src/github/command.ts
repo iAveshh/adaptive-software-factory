@@ -131,15 +131,16 @@ const trailerLines = (log: string, re: RegExp): RegExpExecArray[] => log.split('
 /**
  * The kinds of handled commands this change's commits name (`log`: their messages, scoped to the change, M1). A run that
  * stopped at a usage limit, or a fix that left points without an answer, gives its command back (a Zforge-Usage-Limit or
- * Zforge-Fix-Unanswered line): the command is open again while there are at least as many of those lines as claims of it
- * (it can happen more than once).
+ * Zforge-Fix-Unanswered line): the command is open again while there are at least as many of those lines as claims of its
+ * own (it can happen more than once). `with-<id>`: an earlier command passed on with command <id> (N3). It is no claim of
+ * the earlier command's own: it holds only while command <id> does.
  */
 export function handledFromLog(log: string): { id: number; kind: HandledKind }[] {
   const all = trailerLines(log, HANDLED_RE).map((m) => ({ kind: m[1] as HandledKind, id: Number(m[2]) }));
   const given = trailerLines(log, GIVEN_RE).map((m) => Number(m[1]));
-  const open = all.filter((h) => given.filter((id) => id === h.id).length < all.filter((o) => o.id === h.id).length);
-  // `with-<id>`: an earlier command passed on with command <id> (N3): handled as long as that one is.
-  return open.filter((h) => !h.kind.startsWith('with-') || open.some((o) => !o.kind.startsWith('with-') && o.id === Number(h.kind.slice(5))));
+  const own = all.filter((h) => !h.kind.startsWith('with-'));
+  const held = new Set(own.map((h) => h.id).filter((id) => given.filter((g) => g === id).length < own.filter((o) => o.id === id).length));
+  return all.filter((h) => held.has(h.kind.startsWith('with-') ? Number(h.kind.slice(5)) : h.id));
 }
 
 /** The fix commands that were given back and not claimed again: their points still wait for an answer. */
