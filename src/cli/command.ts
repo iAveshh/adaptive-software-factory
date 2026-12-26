@@ -25,7 +25,7 @@ import { GhCliClient } from '../github/client.js';
 import { voiceFromEnv } from '../github/voice.js';
 import { STAGES, type Stage } from '../gates/gates.js';
 import { config, identityFrom, parse, parseChangeId, parsePr, required, UsageError } from './context.js';
-import { isGateRecord } from '../github/identity.js';
+import { isZforge } from '../github/identity.js';
 import { planMoved, planMovedComment, planNote } from '../github/plan-moved.js';
 import { postOnce } from '../github/relations.js';
 import { parseFacts } from './stage.js';
@@ -117,7 +117,9 @@ async function planMovedSay(run: typeof spawnRunner, gh: GhCliClient, repo: stri
     const moved = await planMoved(run, { repo, change: parseChangeId(change), defaultBranch });
     if (moved === null) return;
     process.stdout.write(`${planNote(moved, defaultBranch)}\n`);
-    await postOnce({ issueComments: async (n) => (await gh.issueComments(n)).filter(isGateRecord), comment: (n, b) => gh.comment(n, b) }, pr, planMovedComment(moved, change, defaultBranch));
+    // Its own earlier comment: by the workflow's bot, or by zforge's App when that posts (gh.comment with github.app).
+    const who = identityFrom(trusted({}));
+    await postOnce({ issueComments: async (n) => (await gh.issueComments(n)).filter((c) => isZforge(c, who)), comment: (n, b) => gh.comment(n, b) }, pr, planMovedComment(moved, change, defaultBranch));
   } catch (e) {
     warn(e);
   }

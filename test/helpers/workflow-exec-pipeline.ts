@@ -298,6 +298,8 @@ if (a[0] === 'api' && /^repos\\/o\\/r\\/pulls\\?head=/.test(a[1])) out([[]]);
 if (a[0] === 'api' && a[1] === 'graphql' && k.includes('reviewThreads(')) out([{ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } } } } }]);
 if (a[0] === 'api' && a[1] === 'graphql' && k.includes('parent { number title body')) out({ data: { repository: { issue: { parent: (S.relations || {}).parent ?? null } } } });
 if (a[0] === 'api' && a[1] === 'graphql' && k.includes('blockedBy(first: 50)')) out({ data: { repository: { issue: { subIssues: { nodes: [] }, blockedBy: { nodes: (S.relations || {}).blockers ?? [] }, parent: null } } } });
+// zforge command people (W70) asks for the commit that wrote plan.md: the default branch does not move here, so none.
+if (a[0] === 'api' && /^repos\\/o\\/r\\/commits\\?sha=[^&]+&path=zforge-evidence[^&]+plan\\.md&per_page=1$/.test(a[1])) out([]);
 // The deploy environment's protection rules; envRules null: the API call fails.
 if (a.length === 2 && a[0] === 'api' && /^repos\\/o\\/r\\/environments\\/[^/]+$/.test(a[1])) { if (S.envRules === null) process.exit(1); out({ name: 'staging', protection_rules: S.envRules }); }
 if (a[0] === 'api' && /\\/collaborators\\/[^/]+\\/permission$/.test(a[1])) {
