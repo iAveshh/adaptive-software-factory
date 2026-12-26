@@ -4,6 +4,7 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 ## Unreleased
 
+- Fixed: a reviewer's STOP given in a build or fix run that then hit the time or step limit was dropped when zforge saved the unfinished work. It now holds the saved code.
 - Fixed: on a low or medium change the deploy ignored a "Request changes" review of a person with write access. The deploy now waits, one comment says why, and `/zforge` goes on after the review is dismissed or replaced by an approval.
 - Fixed: after the note that a `/zforge update` waits for the next run, a later failure of the same run got no comment.
 - The AI reviewer can now check an address with several query parameters: `review http --query name=value`, repeatable.

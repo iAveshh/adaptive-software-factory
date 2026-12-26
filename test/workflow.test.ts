@@ -1527,9 +1527,9 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-25 (review proofs): the reviewer's renders gained REVIEW_HEAD and `review record --head` only (checked by
     // taking those lines out of the new renders, which gives the old hashes).
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '81e83a81b900385e7daa28b3c3b15dccc171c9515ba40e9391f82883ca134063'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '9f44e5daa324786cdf6bb5d70a7e349e648115d78c3051c1519af46a35a5cb6d'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '2e127b28f3e716ee66d3e641feb7f6d375e5994389a956dd1e9956d261f7cc2c'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'e339ef67ef22552ef386d0440a3a22c1f7667a7eeb84c49da12475ffa467fd9a'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '05869abae0c24b150f2e0fe7778a693f6753745411729ba3c4608298be74431e'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '49dd5f6e3f0d766a6f334dddf901fea18f00882e61307f8be0a73bc0cb57850d'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(zforgeConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1667,9 +1667,9 @@ describe('AI review in the workflow', () => {
     // Re-pinned 2026-12-24 (merge line, fifth review: remote_check compares the protected files with git diff): with the prelude's
     // sha256 masked, the six renders without the line are byte for byte d4cef26's.
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'ee0b5d25c29b5a689b7689934a58a3a727aeb94116565e9937629e7967f9363a'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'd2f6e530a66f55400ffb33dd8d3d0b1b53f71a7d665d806d5002bf6137bc3552'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'c9afe8007fd568eea7d6d37b1ab9ee8984435bc4c5096510a3b6550672ab114c'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'a0adada66ac8b32235dff9372660d18c0ebd7f82d3538f5a45ab4f5ceea87533'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '576194a8369b09e4478a3502d4aadef5fa606d8598af2c62aa649deb5c14909c'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '11a61bf96eb1d32e298e978ced6256281d484c23ce27b7ab365b8848ba3c8f36'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2184,10 +2184,10 @@ describe('off render pin (Batch B, network limits)', () => {
   // Re-pinned 2026-12-25 (review proofs): the reviewer's renders gained REVIEW_HEAD and `review record --head` only (checked by
   // taking those lines out of the new renders, which gives the old hashes).
   const PINNED: Record<string, string> = {
-    'anthropic-key': 'c451b356b4bab959d3786083bedf60e7db738cfe09042a124b0157c940659899',
-    'claude-licence': '62bd72846c4ce75f19bd1cc21dbc6fc5cc5cf5b4c1ee9c961a8bdb57a6fabeb6',
-    'openrouter-key': '67829b06e834c391b558cb34d4d74aba086ef8f0db860d0c1248c757234d4d52',
-    'copilot-licence': '1db8a19c8ad7dca384ddf32ed389e4de1a3694672caaa43378c63c3f8bd01f88',
+    'anthropic-key': 'c384b0d62fb63bd69105a724c5ba97bb093f6de8db243cfaca8cf0faba36baf3',
+    'claude-licence': 'c679922fbb6613b68e3d2fdb25591beaa35b235924ae2f3cf93e323a120e8b50',
+    'openrouter-key': 'aee702ae37208d45399a1d07b4b23a774b8aac7ab4a02f84f17d0758d7247eae',
+    'copilot-licence': '8e65e4495446f39ad8a010da77fe138a0f4333f055321f2c8ed47a70385bdce6',
   };
   // Re-pinned 2026-12-24 (the builder's runs get 120 steps), here and above: only `--max-turns 60` became 120 on the builder's
   // command line in the claude-code renders (render diff against the commit before checked). copilot-licence did not move.
@@ -3209,7 +3209,7 @@ esac
     // Re-pinned 2026-12-25 (the job line says on the pull request when it ends badly: one new step; render diff checked).
     // Re-pinned 2026-12-25 (the line runs daily: a second cron, and the health job takes only Monday's; render diff checked).
     const text = renderWorkflow(zforgeConfigSchema.parse({ client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } }), adapter);
-    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('c36ffbd02a695f1c82bba7c754edf4f923115b4109e65dd933a1a1ee9287dfa6');
+    expect(createHash('sha256').update(text.split(PRELUDE_SHA256).join('PRELUDE')).digest('hex')).toBe('547909be12131d1e9a02375461d71a77091db937297b7811daf28285757625c5');
   });
 
   it('on: every script parses, and the widest render stays under 460,000 bytes', () => {

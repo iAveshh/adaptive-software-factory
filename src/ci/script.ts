@@ -3045,9 +3045,7 @@ ${line ? `  # What the builder pushed for the conflicts is checked before anythi
     # Not contained: that is what the comment has to say, not the limit.
     [ "$viol" -eq 0 ] || LIMIT_TEXT=""
   fi
-` : ''}  # An advisor or reviewer answer counts only when the run shows it, and a reviewer's STOP is kept.
-  if [ "$stage" != ai-review ] && [ "$viol" -eq 0 ] && [ -n "$TDIR" ]; then ckpt_confirm || bad=1; fi
-  # A CI fix round and a person's /zforge fix both run as ai-fix: cost.json lists them under their own names.
+` : ''}  # A CI fix round and a person's /zforge fix both run as ai-fix: cost.json lists them under their own names.
   local agent=""
   if [ "$stage" = ai-fix ] && [ -n "\${CI_FIX_RUN:-}" ]; then agent=ci-fix; elif [ "$stage" = ai-fix ] && [ -n "\${HUMAN_FIX:-}" ]; then agent=human-fix; fi
   if [ -n "$TDIR" ] && ! tcli cost record --change "$ID" --from "$result" --config "$ZFORGE_CONFIG" --stage "$stage"${costTier} \${agent:+--agent "$agent"}; then
@@ -3075,6 +3073,9 @@ ${rv === null || rv.secondLook !== true ? '' : '  if [ -n "$SL_RESULT" ] && [ -n
   if [ -n "$stopped" ] && { [ "$stage" = build ] || [ "$stage" = ai-fix ]; }; then keep_unfinished "$stage"
     SAVED_NOTE="$SAVED_NOTE$LEFT_OUT"
   elif [ "$stage" = ai-fix ]; then keep_unpushed "$bad"; fi
+  # An advisor or reviewer answer counts only when the run shows it, and a reviewer's STOP is kept. After the save
+  # above: a STOP is bound to the code on the branch, so one given in a stopped run holds its saved work.
+  if [ "$stage" != ai-review ] && [ "$viol" -eq 0 ] && [ -n "$TDIR" ]; then ckpt_confirm || bad=1; fi
 ${rv === null ? '' : `  # The reviewer's findings (or the builder's replies) become trusted records before the persist below.
   if [ "$stage" = ai-review ] && [ "$bad" -eq 0 ] && [ -z "$REVIEW_TAMPER" ]; then review_evidence || bad=1; fi
   REVIEW_SUM=""

@@ -62,6 +62,17 @@ describe('a build or fix run stopped at a limit keeps its work', { timeout: 600_
     expect(p.remoteFile('zforge-evidence/issue-1/baseline.json')).toBe(baseline);
   });
 
+  it('a reviewer STOP of the stopped run holds the saved work: a build that adds nothing is not deployed', () => {
+    const said = 'node "$FAKE_STREAM" none none "$FIXTURE"';
+    const { p, j } = stopped('kept-stop', stop(`${COMMIT} && ${LEFT} && ${said}`, { AGENT_STOP: 'build' }));
+    expect(subjects(p), j.out).toContain(WIP);
+    const next = p.job('run', COMMENT, { AGENT_IDLE_AT: 'build' });
+    expect(next.rc, next.out).toBe(0);
+    expect(next.out).not.toContain('stage deploy');
+    expect(next.stage, next.out).toBe('');
+    expect(all(p).filter((c) => c.includes('The migration drops the accounts table.')), next.out).toHaveLength(1);
+  });
+
   it('step limit with nothing committed: the files are saved', () => {
     const { p, j } = stopped('kept-steps', stop(`mkdir -p src && ${LEFT} && git init -q nested && git -C nested -c user.name=a -c user.email=a@b commit -q --allow-empty -m n`, STEPS));
     expect(subjects(p), j.out).toContain(WIP);
