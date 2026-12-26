@@ -7,7 +7,7 @@ import { resolve } from 'node:path';
 import { getAdapter } from '../harness/index.js';
 import { limitComment, limitLine } from '../harness/usage-limit.js';
 import { COMMON_OPTS, config, parse, parsePr, required, UsageError } from './context.js';
-import { readFromFile } from './input.js';
+import { MAX_RUN_OUTPUT, readFromFile } from './input.js';
 
 export async function usageLimitCmd(argv: string[]): Promise<number> {
   const v = parse(argv, {
@@ -24,7 +24,7 @@ export async function usageLimitCmd(argv: string[]): Promise<number> {
   if (!/^(https?|file):\/\/[^\s()<>]+$/.test(runUrl)) throw new UsageError('--run-url must be a URL');
   const cfg = config(v);
   const runnerTemp = process.env['RUNNER_TEMP'];
-  const limit = getAdapter(cfg.harness).usageLimit?.(readFromFile(from, resolve('zforge-evidence'), runnerTemp ? [runnerTemp] : [])) ?? null;
+  const limit = getAdapter(cfg.harness).usageLimit?.(readFromFile(from, resolve('zforge-evidence'), runnerTemp ? [runnerTemp] : [], MAX_RUN_OUTPUT)) ?? null;
   if (limit === null) return 0;
   // As cost record: who is billed is the sign-in the agent has in zforge.yaml.
   const licence = cfg.agents.find((a) => a.harness === cfg.harness)?.auth === 'claude-licence';

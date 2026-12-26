@@ -59,6 +59,8 @@ export interface HarnessAdapter {
   ciAuth(entry: AgentEntry): CiAuth;
   /** False when the harness reports no USD cost; `cost record` then stores `{costUsd:0,reported:false}`. */
   costReporting: boolean;
+  /** True when a builder run's output shows its tool calls, so checkpoint records can be confirmed against it. */
+  showsToolCalls?: boolean;
   /** Shell lines the CI workflow runs before the harness step (install, version check); may depend on the config. */
   ciSetup?: string[] | ((config: ZforgeConfig) => string[]);
   headless(prompt: string, opts: HeadlessOpts): { command: string; args: string[]; env: Record<string, string> };

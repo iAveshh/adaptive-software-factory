@@ -4,7 +4,7 @@ import type { Gate, Tier } from '../config/schema.js';
 import { docStandardOf, type EvidenceFolder } from './folder.js';
 import { parseCost } from './cost.js';
 import { checkDocument, docOpts, missingCriteria } from './document.js';
-import { missingCheckpoints, requiredCheckpointsBefore } from '../checkpoints/checkpoints.js';
+import { missingCheckpoints, requiredCheckpointsBefore, unaskedCheckpoints } from '../checkpoints/checkpoints.js';
 import type { DeployRecord } from '../deploy/adapter.js';
 
 const RANK: Record<Tier, number> = { low: 0, medium: 1, high: 2 };
@@ -42,7 +42,7 @@ export function verifyEvidence(
   folder: EvidenceFolder,
   tier: Tier,
   gates: Gate[],
-  opts?: { exclude?: string[]; jiraKey?: string | undefined; jiraTickets?: boolean },
+  opts?: { exclude?: string[]; jiraKey?: string | undefined; jiraTickets?: boolean; /** A STOP counts as answered (the gate facts; `checkpoint stops` holds it back). */ stopsAnswer?: boolean },
 ): { complete: boolean; missing: string[] } {
   const exclude = new Set(opts?.exclude ?? []);
   for (const n of exclude) {
@@ -137,7 +137,8 @@ export function verifyEvidence(
 
   if (!exclude.has('checkpoints.json') && readNonEmpty(folder, 'checkpoints.json') !== undefined) {
     try {
-      for (const id of missingCheckpoints(folder, requiredCheckpointsBefore('done', tier))) {
+      const lacking = opts?.stopsAnswer === true ? unaskedCheckpoints : missingCheckpoints;
+      for (const id of lacking(folder, requiredCheckpointsBefore('done', tier))) {
         missing.add(`checkpoint:${id}`);
       }
     } catch {

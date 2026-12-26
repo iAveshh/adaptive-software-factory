@@ -9,6 +9,8 @@ export const SUBCOMMANDS = [
   'checkpoint record',
   'checkpoint check',
   'checkpoint drop',
+  'checkpoint confirm',
+  'checkpoint stops',
   'deploy',
   'hook stop',
   'hook pre-deploy',

@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runHarnessScript } from '../src/ci/script.js';
 import type { ChecksClient, IssueComment, LabelEvent, LocalGithubClient, ReviewComment, ReviewThread } from '../src/github/client.js';
@@ -53,8 +53,11 @@ if [ "$1" = "--help" ]; then printf '%s\\n' "\${CLAUDE_HELP:-  --setting-sources
   --strict-mcp-config  Only MCP servers from --mcp-config}"; exit 0; fi
 touch "$RAN"
 printf '%s\\n' "$@" > "$DIR/args"
+ck="zforge-evidence/$ZFORGE_CHANGE_ID/checkpoints.json"
+cp "$ck" "$DIR/ckpt-before" 2> /dev/null || echo '[]' > "$DIR/ckpt-before"
+echo '{"type":"result","subtype":"success","is_error":false,"result":"ok","num_turns":1,"total_cost_usd":0.25}' > "$DIR/result.json"
 ${body}
-echo '{"type":"result","subtype":"success","is_error":false,"result":"ok","num_turns":1,"total_cost_usd":0.25}'
+node "${resolve('test/helpers/fake-stream.mjs')}" "$DIR/ckpt-before" "$ck" "$DIR/result.json"
 `;
 
 const DRAFT_SPEC = `node .zforge/zforge.mjs evidence write --change ${ID} --name spec.md <<'SPEC' > /dev/null
@@ -1379,6 +1382,19 @@ printf '%s' "$ZFORGE_PROMPT"`);
       expect(withCmd, kind).toContain(kind === 'fix' ? 'human-findings.json' : 'zforge-work/feedback.md');
       expect(stagePrompt({ ...o, pr: 12, local: false, command: kind }), kind).toBe(withCmd);
     }
+    // A verify run is told that the test results on disk are from before it (both paths).
+    const added = /\n {2}(if \[ "\$stage" = verify \]; then ZFORGE_PROMPT=.*; fi)\n/.exec(script)?.[1] ?? '';
+    const verify = sh(root, `PROJECT_COMMANDS=${cmds}
+skill=zforge-verify; ID=issue-1; stage=verify; PR='12'; TIER=high; FACTS='${JSON.stringify(facts)}'
+${prompt}
+${added}
+printf '%s' "$ZFORGE_PROMPT"`);
+    const asVerify = { ...o, skill: 'zforge-verify', stage: 'verify' as const };
+    expect(verify).toContain('are from before this run');
+    expect(verify).toContain('holds the change when they fail');
+    expect(stagePrompt({ ...asVerify, pr: 12, local: false })).toBe(verify);
+    expect(stagePrompt({ ...asVerify, pr: 12, local: true })).toBe(`${verify} Local run: never push; zforge pushes for you.`);
+    expect(shellText('12')).not.toContain('are from before this run');
   });
 
   it('the builder stages name the time limit, a build with code on the branch names the earlier work, as in CI', () => {
@@ -2364,6 +2380,30 @@ exit \${SL_EXIT:-0} ;; esac
     expect(resolveRepo(null, 'https://github.com/o/r')).toBe('o/r');
     expect(() => resolveRepo(null, '/tmp/origin.git')).toThrow('origin is not a GitHub repository');
   });
+});
+
+describe('zforge run: an answer counts only when zforge saw it, and a STOP holds (W3, W4)', () => {
+  it('a record with no answer behind it is marked and said', async () => {
+    const s = scenario('ck-local', `export AGENT_NO_ANSWER=draft-spec\n${DRAFT_SPEC}`);
+    const r = await run(s);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain('zforge saw no answer behind the record of checkpoint `pre-design`');
+    expect(s.remoteFile(BR, `zforge-evidence/${ID}/checkpoints.json`)).toContain('"unconfirmed": "zforge saw no answer"');
+  }, 60_000);
+
+  it('a STOP from the reviewer is recorded, and the next step is not started', async () => {
+    const s = scenario('ck-local-stop', `export AGENT_STOP=draft-spec\n${DRAFT_SPEC}`);
+    const r = await run(s);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain('A reviewer said STOP');
+    expect(s.remoteFile(BR, `zforge-evidence/${ID}/checkpoints.json`)).toContain('"verdict": "stop"');
+    rmSync(join(s.dir, 'ran'), { force: true });
+    const approved: LabelEvent[] = [{ label: 'zforge:spec-approved', actor: 'alice', action: 'labeled', createdAt: '2099-01-01T00:00:00Z' }];
+    const next = await run(s, {}, fakeGh({ pr: 7, events: approved }));
+    expect(next.code).not.toBe(0);
+    expect(next.err).toContain('a reviewer said STOP at pre-design');
+    expect(s.ran()).toBe(false);
+  }, 60_000);
 });
 
 describe('waiting texts', () => {

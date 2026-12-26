@@ -52,6 +52,7 @@ Write the command on the first line of a new comment. You need write, maintain o
 | `/zforge merge off` | takes it out again |
 | `/decide <id> <answer>` | answers a question of the AI reviewer |
 | `/dismiss <id> <reason>` | closes one finding of the AI reviewer that is a false alarm |
+| `/dismiss stop <reason>`, then `/zforge` | overrules a reviewer's STOP (write access). [How it works](how-it-works.md) |
 
 Details that matter:
 

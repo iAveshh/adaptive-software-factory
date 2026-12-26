@@ -8,7 +8,7 @@
 import { DOCS } from '../docs-url.js';
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir as osTmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { parse as parseYaml } from 'yaml';
@@ -26,7 +26,8 @@ import type { HarnessAdapter } from '../harness/types.js';
 import { cleanLine, createProgressWriter, pruneProgress } from './progress.js';
 import { pendingSpend } from './spend.js';
 import { projectCommandsText, stagePrompt, type CommandNoteKind } from './prompt.js';
-import { dropCheckpoint } from '../checkpoints/checkpoints.js';
+import { blockingStops, dropCheckpoint, loadCheckpoints, requiredCheckpointsBefore, saveCheckpoints, stopsInForce } from '../checkpoints/checkpoints.js';
+import { confirmRecords, refreshStops } from '../checkpoints/confirm.js';
 import { ANSWERS_MAX, answerLines, commandDone, judgeFix, pendingCommand, UNANSWERED_RETRIES, type FixJudged, type PendingResult } from '../github/command.js';
 import { changedConfig, changedHooks, disposeSnapshot, replaceRefs, snapshotGitConfig, snapshotHooks, type GitSnapshot } from './hardened-git.js';
 import { buildPrText, PR_SOURCES, READ_MAX } from '../cli/pr-body.js';
@@ -986,13 +987,26 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
 
     // 7. The trusted meta.json (as the workflow's effective_tier), and the work files.
     const evidence = prepareEvidence(path, id, config, st.tier);
-    // As CI before a verify run: an earlier pre-deploy record was about other code.
-    if (stage === 'verify') {
-      try {
-        dropCheckpoint(evidence.folder, 'pre-deploy');
-      } catch (e) {
-        throw new Stop(`zforge-evidence/${id}/checkpoints.json cannot be read (${firstLine(e)}); restore it from an earlier commit of ${branch}, or delete it, and run again`);
+    // As CI before a verify run: an earlier pre-deploy record was about other code. As CI before every run: a STOP holds
+    // only for what it was given for, and no plan or build starts while one holds.
+    let ckptBefore: string | null = null;
+    try {
+      if (stage === 'verify') dropCheckpoint(evidence.folder, 'pre-deploy');
+      const records = loadCheckpoints(evidence.folder);
+      if (stopsInForce(evidence.folder, records).length > 0) {
+        refreshStops(evidence.folder, records, await codeSig(wt, 'HEAD', id));
+        saveCheckpoints(evidence.folder, records);
       }
+      const step = stage === 'draft-plan' ? 'plan' : stage === 'build' ? 'build' : null;
+      const held = step === null ? [] : blockingStops(evidence.folder, requiredCheckpointsBefore(step, st.tier), records);
+      if (held.length > 0) {
+        throw new Stop(`a reviewer said STOP at ${held.map((r) => r.id).join(', ')}; nothing was run. Change what it is about, or comment /dismiss stop <reason> and /zforge on the pull request.`);
+      }
+      const file = join(evidence.folder.root, 'checkpoints.json');
+      if (existsSync(file)) ckptBefore = readFileSync(file, 'utf8');
+    } catch (e) {
+      if (e instanceof Stop) throw e;
+      throw new Stop(`zforge-evidence/${id}/checkpoints.json cannot be read (${firstLine(e)}); restore it from an earlier commit of ${branch}, or delete it, and run again`);
     }
     await writeWorkFiles(wt, path, baseSha, ticketText);
     // Item 5: a part of a feature gets the feature's context, as CI's work_open.
@@ -1333,6 +1347,16 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       const why = raw === null ? null : cleanLine(raw);
       if (why !== null) out(`The agent's result: ${why}`);
       throw new Stop(`the ${stage} agent run failed (exit status ${result.exitCode}${why === null ? '' : `, ${why}`}); nothing was pushed; ${kept}`);
+    }
+
+    // As CI after a run: an advisor or reviewer answer counts only when the run shows it, and a reviewer's STOP is kept.
+    if (!reviewing) {
+      const ck = confirmRecords({
+        folder: evidence.folder, before: ckptBefore, output: result.stdout, confirmable: adapter.showsToolCalls === true, stage, tier: st.tier,
+        code: await codeSig(hw, 'HEAD', id), now: now(), secrets: secretValuesFrom(env),
+      });
+      if (ck.note !== '') out(ck.note);
+      if (ck.status === 'stop') out(`A reviewer said STOP (zforge-evidence/${id}/checkpoints.json): nothing is deployed until the code or document changes, or a person comments /dismiss stop <reason>.`);
     }
 
     // 11. The evidence commit. A review's outputs (CI records them), a fix's replies (CI passes them to review replies).
