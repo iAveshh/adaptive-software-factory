@@ -218,6 +218,10 @@ describe('core skills content versus the library', () => {
     expect(skill('zforge-plan')).toContain('must not rely on any other project command');
   });
 
+  it('zforge-build resolve mode: a merged spec\'s statement about its own time is no contradiction', () => {
+    expect(skill('zforge-build')).toContain('A statement in the spec of a merged change about its own time ("existing tests pass unchanged", "no other file changes") is not a promise about later changes and is no contradiction.');
+  });
+
   it('zforge-build runs the configured build command before finishing, and says why', () => {
     const c = skill('zforge-build');
     expect(c).toContain('stack.buildCommand');

@@ -276,7 +276,7 @@ if (a[0] === 'pr' && a[1] === 'view' && k.includes('--jq .labels[].name')) { if 
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json labels')) out({ labels: S.prLabels.map((name) => ({ name })) });
 if (a[0] === 'issue' && a[1] === 'view' && k.includes('--json labels')) out({ labels: S.issueLabels.map((name) => ({ name })) });
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json reviews')) out({ reviews: S.reviews });
-if (a[0] === 'api' && /\\/pulls\\/\\d+\\/reviews$/.test(a[1])) out([S.reviews.map((r) => ({ user: r.author ?? null, state: r.state, submitted_at: r.submittedAt, commit_id: r.commit_id }))]);
+if (a[0] === 'api' && /\\/pulls\\/\\d+\\/reviews$/.test(a[1])) out([S.reviews.map((r) => ({ id: r.id, user: r.author ?? null, state: r.state, submitted_at: r.submittedAt, commit_id: r.commit_id }))]);
 // The --jq filter's contains("...") strings: a comment counts when it contains all of them.
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json comments')) { const need = [...k.matchAll(/contains\\("([^"]*)"\\)/g)].map((m) => m[1]); out(String(S.comments.filter((c) => need.length > 0 && need.every((x) => c.includes(x))).length) + '\\n'); }
 if (a[0] === 'issue' && a[1] === 'view' && k.includes('--json comments')) { const need = [...k.matchAll(/contains\\("([^"]*)"\\)/g)].map((m) => m[1]); out(String((S.issueComments || []).filter((c) => need.length > 0 && need.every((x) => c.includes(x))).length) + '\\n'); }

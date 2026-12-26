@@ -372,7 +372,7 @@ async function attempt(d: LineDeps, o: StepInput, log: (m: string) => void): Pro
       if (!(await contains(d.git, r.tip, base)) || v.tip !== r.tip || v.pull.head !== r.tip) return moved();
       await ensure(d.git, request.codeAt);
       const scope = await turnScope(d.git, { codeAt: request.codeAt, base, tip: r.tip, changeId: change, protectedPaths: o.protectedPaths });
-      if (!scope.ok) return await hold(scopeComment({ ...key, files: scope.extra, ...(scope.marked === undefined ? {} : { marked: scope.marked }), defaultBranch: o.defaultBranch }));
+      if (!scope.ok) return await hold(scopeComment({ ...key, files: scope.extra, ...(scope.marked === undefined ? {} : { marked: scope.marked }), ...(scope.guarded === undefined ? {} : { guarded: scope.guarded }), defaultBranch: o.defaultBranch }));
       // Code that came after the request lands only when the run that reports it verified it: a record on the branch
       // alone could be forged by an agent whose run was then killed.
       if (!r.verified && !(await codeAsAsked(d.git, { codeAt: request.codeAt, tip: r.tip, change }))) {
