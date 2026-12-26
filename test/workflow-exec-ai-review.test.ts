@@ -822,6 +822,8 @@ exec "${join(bin, 'gh-stub')}" "$@"
       expect(q.run('run'), q.out()).toBe(0);
       expect(logOf(q)).not.toContain('agent ');
       expect(logOf(q)).not.toContain(goOn);
+      // I2: it ends before it reads or pushes anything, so the description stays.
+      expect(logOf(q)).not.toContain('cli pr-body');
     });
 
     it('(R6b) a /decide run that cannot go on says to comment /zforge', () => {
@@ -890,6 +892,8 @@ exec "${join(bin, 'gh-stub')}" "$@"
       expect(log).not.toContain('agent ');
       expect(readFileSync(s.env['GITHUB_OUTPUT']!, 'utf8')).not.toContain('ai_stage=');
       expect(record(s)).toContain('"closedBy":"dismissed"');
+      // I2: recorded, and nothing runs now: the description claims no working agent.
+      expect(log).toMatch(/cli pr-body .*--stage none/);
       // No new /dismiss to read: nothing is pushed or posted, and still no stage and no agent.
       const e = scenario('ai-dismiss-run-none', 'fake', REVIEWER, env, { wf: wfAi, setup });
       const before = sh(e.work, `git --git-dir="${e.origin}" rev-parse zforge/issue-1`);
@@ -899,6 +903,8 @@ exec "${join(bin, 'gh-stub')}" "$@"
       expect(el).not.toContain('cli review post');
       expect(el).not.toContain('agent ');
       expect(el).not.toContain('to go on');
+      // I2: nothing changed, so the description is left as it is.
+      expect(el).not.toContain('cli pr-body');
       expect(sh(e.work, `git --git-dir="${e.origin}" rev-parse zforge/issue-1`)).toBe(before);
     });
 

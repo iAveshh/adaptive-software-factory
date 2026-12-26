@@ -195,6 +195,9 @@ function evidenceCell(evidence: string): string {
   return cell([...one].length > CELL_CAP ? `${[...one].slice(0, CELL_CAP).join('')}…` : one);
 }
 
+/** How a met criterion was shown, in the table's words. */
+const SHOWN = { live: 'shown live', test: 'shown by a test', code: 'shown in the code' } as const;
+
 /**
  * The acceptance criteria as a table (`full`: folded when all are met, open when one is not), or one line (`cut`). At
  * most MAX_ROWS rows: those not met first, then the met ones, shown in number order; a last line counts the rows left out.
@@ -205,7 +208,7 @@ export function criteriaTable(criteria: CriterionVerdict[]): { full: string; cut
   const rank = (c: CriterionVerdict): number => (c.verdict === 'met' ? 1 : 0);
   const taken = criteria.map((c, i) => ({ c, i })).sort((a, b) => rank(a.c) - rank(b.c) || a.i - b.i).slice(0, MAX_ROWS)
     .sort((a, b) => a.i - b.i).map((x) => x.c);
-  const by = (c: CriterionVerdict): string => (c.by === undefined ? '' : ` (${c.by}${c.answered === undefined ? '' : `, answered ${c.answered.join(', ')}`})`);
+  const by = (c: CriterionVerdict): string => (c.by === undefined ? '' : ` (${SHOWN[c.by]}${c.answered === undefined ? '' : `, answered ${c.answered.join(', ')}`})`);
   const why = (c: CriterionVerdict): string => (c.why === undefined ? '' : ` · Why nothing can run it: ${evidenceCell(c.why)}`);
   const rows = taken.map((c) => `| ${c.criterion} | ${VERDICT_TEXT[c.verdict]}${by(c)} | ${evidenceCell(c.evidence)}${why(c)} |`);
   const more = criteria.length - taken.length;

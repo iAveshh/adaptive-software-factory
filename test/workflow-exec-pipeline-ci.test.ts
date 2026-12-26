@@ -19,7 +19,7 @@ const claimCommits = (p: Pipe): string[] => git(p, "log --format=%H main..refs/h
 const ciComments = (p: Pipe): string[] => [...(p.gh()['comments'] as string[]), ...((p.gh()['issueComments'] ?? []) as string[])].filter((c) => c.includes('<!-- zforge:await-ci '));
 const caseOf = (c: string): string => /<!-- zforge:await-ci [0-9a-f]{64} ([a-z0-9-]+) -->/.exec(c)![1]!;
 /** The description after a run that ends at the client's CI: it must not say that an agent works. */
-const waitsForChecks = (p: Pipe): void => expect(p.gh()['prBody']).toContain('**zforge waits for your own checks.**');
+const waitsForChecks = (p: Pipe): void => expect(p.gh()['prBody']).toContain('**Your turn: comment `/zforge` when your own checks have finished.**');
 const fixRuns = (p: Pipe): number => readdirSync(p.dir).filter((f) => f.startsWith('log.aifix-')).length;
 const deployed = (p: Pipe): boolean => existsSync(join(p.dir, 'deployed.json'));
 const setChecks = (p: Pipe, checks: Obj, more: Obj = {}): void => p.setGh((s) => { s.checks = checks; Object.assign(s, more); });

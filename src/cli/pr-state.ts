@@ -23,6 +23,8 @@ export interface StateFacts {
   tested: boolean;
   /** The AI review of exactly this code is green. */
   reviewed: boolean;
+  /** A low or medium risk change: it waits for a review only while one requests changes. */
+  lowerRisk?: boolean;
   /** `yes`: exactly this code was deployed; `older`: other code was. */
   deployed: 'yes' | 'older' | 'no';
   /** A plan exists, and code is built: neither is written again. */
@@ -79,15 +81,16 @@ export function stateBox(state: PrState, config: ZforgeConfig, facts: StateFacts
       return stopText({ why: 'the AI review is paused', todo: `comment \`/zforge\` to try again, close one finding with \`/dismiss <id> <reason>\`, or add the label \`zforge:ai-review-override\`. ${NEWEST} says why it paused.` });
     case 'await-ci':
       // Also while they run or have not started: only the comment knows which.
-      return you(`**zforge waits for your own checks.** ${NEWEST} says what to do.`);
+      return you(`**Your turn: comment \`/zforge\` when your own checks have finished.** zforge waits for them. If ${NEWEST.toLowerCase()} says something else, do that.`);
     case 'ci':
       return `**zforge is waiting for your own checks${short === null ? '' : ` on commit \`${short}\``}.** Nothing is needed from you yet.`;
     case 'await-review':
+      if (facts.lowerRisk === true) return you(`**Your turn: when the requested changes are dealt with, comment \`/zforge\`.** zforge holds the deploy until the review that requests changes is dismissed or replaced by an approval. ${NEWEST} says who asks for them.${done()}`);
       return you(`**Your turn: review this high-risk change.** A configured reviewer approves the pull request. Then comment \`/zforge\`.${done()} ${NEWEST} lists the steps.`);
     case 'await-deploy-approval':
       return you(`**Your turn: approve the deploy.** Add the label \`zforge:deploy-approved\`.${done()}\nA label added before the code was last tested does not count: remove it and add it again.`);
     case 'deploy':
-      // With a protected environment GitHub holds the deploy job until a person approves it; no comment asks for that.
+      // With a protected environment GitHub holds the deploy job until a person approves it, so the description asks for that.
       return config.deploy.approval === 'environment'
         ? you(`**Your turn: approve the deploy.** Open the waiting workflow run in the Actions tab, choose "Review deployments" and approve \`${config.deploy.environment}\`.${done()}\nA comment says when the deploy is done. Then you can merge. ${STOPPED}`)
         : `**The deploy comes next.** Nothing is needed from you now.${done()} A comment says when the deploy is done. Then you can merge. ${STOPPED}`;

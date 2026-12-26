@@ -1325,7 +1325,7 @@ ckpt_blocked() {
   case "$rc" in
     0) return 1 ;;
     3) [ ! -s "$note" ] || comment "$(cat -- "$note")" ;;
-    *) comment "Zforge stopped: the STOP records of zforge/$ID could not be checked (see the workflow logs). Comment /zforge to try again." ;;
+    *) ${stopCall('the STOP records of zforge/$ID could not be checked', 'comment `/zforge` to try again.', `The ${RUN_LOG} says why.`)} ;;
   esac
 }
 # Trusted: what the checkpoint records of this run are worth, judged by its output (checkpoint confirm). Sets CKPT (ok,
@@ -3816,7 +3816,7 @@ ai_fact() {
   node -e 'const a = JSON.parse(process.argv[1]).aiReview || {}; process.exit((process.argv[2] === "green" ? a.green : a.reviewedCode && (a.repliesNewer || a.onlyAnsweredDecisions)) === true ? 0 : 1)' "$FACTS" "$1"
 }
 ai_stuck() {
-  comment "Zforge: recorded, but this run does not go on with the change (stage $STAGE). If no other run starts, comment \\\`/zforge\\\` to go on."
+  comment "zforge recorded it, but this run does not go on with the change. What is left is $(step_words "$STAGE"). If no other run starts, comment \\\`/zforge\\\` to go on."
 }
 ai_wait() {
   local before after posts rc=0
@@ -4125,11 +4125,11 @@ fix_done() {
     retry)
       # The answers this try did give are recorded with it: the next try asks only for the open points.
       rec="$(grep -E "^Zforge-Fix-Answer: \${CMD#* } [0-9a-f]{32} [A-Za-z0-9+/]+={0,2}\$" <<< "$v" || true)"
-      if ! give_back "unanswered fix" "Zforge-Fix-Unanswered: command \${CMD#* }\${rec:+$nl$rec}"; then comment "Zforge stopped: points of /zforge fix (comment \${CMD#* }) have no answer, and the command could not be given back. Write \\\`/zforge fix\\\` again."
-      elif [ -z "$posted" ]; then comment "Zforge stopped: points of /zforge fix (comment \${CMD#* }) have no answer. Comment \\\`/zforge\\\` to try them again."; fi
+      if ! give_back "unanswered fix" "Zforge-Fix-Unanswered: command \${CMD#* }\${rec:+$nl$rec}"; then ${stopCall('points of `/zforge fix` have no answer', 'write `/zforge fix` again.', 'The command (comment ${CMD#* }) could not be given back.')}
+      elif [ -z "$posted" ]; then ${stopCall('points of `/zforge fix` have no answer', 'comment `/zforge` to try them again.', 'This is about comment ${CMD#* }.')}; fi
       ;;
-    final) [ -n "$posted" ] || comment "Zforge stopped: points of /zforge fix (comment \${CMD#* }) have no answer and the command is used up. Comment \\\`/zforge\\\` to go on without them." ;;
-    *) comment "Zforge stopped: the answers to /zforge fix (comment \${CMD#* }) could not be checked. If its points are still open, write \\\`/zforge fix\\\` again." ;;
+    final) [ -n "$posted" ] || ${stopCall('points of `/zforge fix` have no answer', 'comment `/zforge` to go on without them.', 'The command (comment ${CMD#* }) is used up.')} ;;
+    *) ${stopCall('the answers to `/zforge fix` could not be checked', 'if its points are still open, write `/zforge fix` again.', 'This is about comment ${CMD#* }.')} ;;
   esac
   return 1
 }
@@ -4275,8 +4275,9 @@ ${line ? `    "resolve "*)
 ${line ? LINE_FUNCTIONS : ''}${ci ? ciFunctions(ai) : ''}${ai === null ? (dispatch === null ? '' : noPrGuard(dispatch.jiraStart)) : aiLoopFunctions(ai.jiraStart === true, line)}FAILED=0
 DONE=0
 LAST=""
-# PR_QUIET: the run started no stage. PR_SAID: the description already says that an agent is working.
+# PR_QUIET: the run leaves the description as it is. PR_AT: the stage the description takes, where not STAGE. PR_SAID: the description already says that an agent is working.
 PR_QUIET=""
+PR_AT=""
 PR_SAID=""
 CKPT=ok
 CKPT_NOTE=""
@@ -4318,6 +4319,11 @@ ${line ? LINE_HEAD : ''}${ai === null ? '' : `  # A member's replies to low find
     fi
     if [ -z "$GOES_ON" ]; then
       echo "::notice::this /dismiss run recorded the dismissals; nothing else for it to do"
+      # The description: left alone when nothing was recorded; else it claims no agent, as none starts.
+      if [ -n "$PR" ]; then
+        if [ "$before" = "$(ai_record_sig)" ]; then PR_QUIET=1
+        else case "$STAGE" in await-* | ci | deploy | done) ;; *) PR_AT=none ;; esac; fi
+      fi
       DONE=1
       break
     fi
@@ -4339,6 +4345,7 @@ ${line ? LINE_HEAD : ''}${ai === null ? '' : `  # A member's replies to low find
       case "$STAGE" in
         ai-review | ai-fix | verify) if [ "\${GITHUB_EVENT_NAME:-}" = issue_comment ]; then ai_stuck; fi ;;
       esac
+      PR_QUIET=1
       DONE=1
       break
     fi
@@ -4602,18 +4609,17 @@ ${ai === null ? `  echo "::error::iteration cap reached"
   fi
 `}fi
 # The pull request's title and body follow what is on the branch now (idempotent; a failure is only a warning).
-# No stage where its text would be untrue: a run that only read answers (a /dismiss run computed none at all), a ticket that runs no agent, or a deploy that
+# No stage where its text would be untrue: a ticket that runs no agent, or a deploy that
 # cannot start. A wait for conflicts ends the loop with the stage it had.
-PR_STAGE="\${STAGE:-}"
+PR_STAGE="\${PR_AT:-\${STAGE:-}}"
 [ "\${UPD:-}" != wait ] || PR_STAGE=await-conflict-help
-if [ -n "$PR_QUIET" ]; then PR_STAGE=""; fi
 if [[ "\${ZFORGE_TICKET_STOP:-}" =~ ^(blocked|parts)$ ]]; then PR_STAGE=none; fi
 if [ "$PR_STAGE" = deploy ] && ! protected_as_default refs/remotes/tip; then PR_STAGE=none; fi
 PR_FLAGS=()
 [ "$FAILED" -eq 0 ] || PR_FLAGS+=(--failed)
 ${ci ? `# The run ended at the client's CI with no fix round running: its comment says what to do (line_stage keeps the stage).
 [ -z "$CI_END" ] || PR_STAGE=await-ci
-` : ''}${line ? '# A /zforge merge run starts no agent: an unfinished change keeps its description.\n[[ -z "$MERGE_RUN" || "$PR_STAGE" == done || "$PR_STAGE" == await-* ]] || PR_QUIET=merge\n' : ''}[ -z "$PR" ] || [ "$PR_QUIET" = merge ] || pr_edit "$PR_STAGE" "\${PR_FLAGS[@]}" \${LOCAL_MODE:+--local}${line ? ' \${TURN_ON:+--in-turn}' : ''}
+` : ''}${line ? '# A /zforge merge run starts no agent: an unfinished change keeps its description.\n[[ -z "$MERGE_RUN" || "$PR_STAGE" == done || "$PR_STAGE" == await-* ]] || PR_QUIET=merge\n' : ''}[ -z "$PR" ] || [ -n "$PR_QUIET" ] || pr_edit "$PR_STAGE" "\${PR_FLAGS[@]}" \${LOCAL_MODE:+--local}${line ? ' \${TURN_ON:+--in-turn}' : ''}
 ${line ? 'line_out\n' : ''}exit "$FAILED"
 `;
 }

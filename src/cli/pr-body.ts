@@ -274,6 +274,7 @@ export function buildPrText(o: {
   const deploy = json(read('deploy.json'));
   const facts: StateFacts = {
     id: o.id,
+    lowerRisk: tier === 'low' || tier === 'medium',
     tested: exit === 0 && current,
     planned: (read('plan.md') ?? '').trim() !== '',
     built: (read('test-output.txt') ?? '').trim() !== '',

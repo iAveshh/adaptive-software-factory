@@ -687,7 +687,11 @@ describe('the pull request description, layout A', () => {
     }
     expect(at('await-decision')).toContain('`/decide <id> <answer>`');
     for (const s of ['await-ai-review-help', 'await-conflict-help']) expect(at(s), s).toMatch(/^\*\*zforge stopped: .+\*\*\n\n> \[!WARNING\]\n> \*\*What to do:\*\* /);
-    expect(at('await-review')).toContain('**Your turn: review this high-risk change.**');
+    expect(at('await-review', {}, { 'meta.json': JSON.stringify({ tier: 'high' }) })).toContain('**Your turn: review this high-risk change.**');
+    // A low or medium change waits here only when a review requests changes.
+    const held = at('await-review', {}, { 'meta.json': JSON.stringify({ tier: 'low' }) });
+    expect(held).toContain('**Your turn: when the requested changes are dealt with, comment `/zforge`.**');
+    expect(held).not.toContain('high-risk');
     expect(at('await-deploy-approval')).toContain('`zforge:deploy-approved`');
     expect(at('deploy')).toContain('**Your turn: approve the deploy.**');
     const stopped = 'If a newer comment below says zforge stopped, follow that comment first.';
@@ -700,7 +704,7 @@ describe('the pull request description, layout A', () => {
     expect(at('build', { state: { stage: 'build', failed: false, local: true } })).toContain('node .zforge/zforge.mjs run issue-19');
     expect(at('done', {}, {}, true)).toContain('**zforge stopped: the last run did not finish.**\n\n> [!WARNING]\n> **What to do:**');
     // Also while the checks run or have not started: it claims neither.
-    expect(at('await-ci')).toBe('> [!IMPORTANT]\n> **zforge waits for your own checks.** The newest zforge comment below says what to do.');
+    expect(at('await-ci')).toBe('> [!IMPORTANT]\n> **Your turn: comment `/zforge` when your own checks have finished.** zforge waits for them. If the newest zforge comment below says something else, do that.');
     expect(at('')).toBe('');
     expect(at('none')).toBe('The newest zforge comment below says where this change stands.');
     expect(at('nonsense')).toBe('');
