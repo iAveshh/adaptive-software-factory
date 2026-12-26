@@ -927,7 +927,11 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     if (command !== null) out(`Answering /zforge ${command.kind === 'fix' ? 'fix' : 'revise'} (comment ${command.id}) on #${pr}: stage ${stage}.`);
     const humanFix = command?.kind === 'fix';
     const skill = SKILLS[stage];
-    if (skill === undefined) throw new Stop(`Nothing to run: ${id} is at ${stage}. ${waitsOn(stage, config) ?? ''}`.trim(), 0, true);
+    if (skill === undefined) {
+      const asking = stage === 'await-review' ? st.facts.changesRequested ?? [] : [];
+      const why = asking.length === 0 ? waitsOn(stage, config) ?? '' : `The deploy is held: ${asking.join(', ')} requests changes. When that review is dismissed or replaced by an approval, comment /zforge.`;
+      throw new Stop(`Nothing to run: ${id} is at ${stage}. ${why}`.trim(), 0, true);
+    }
     // CI's local_stage accepts only a local commit of the stage it computes itself (the same as stage).
     // A member's replies CI has not recorded yet: they change the facts (and so the stage), and CI consumes them in its
     // next run whatever stage it computes.

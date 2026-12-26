@@ -4,6 +4,7 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 ## Unreleased
 
+- Fixed: on a low or medium change the deploy ignored a "Request changes" review of a person with write access. The deploy now waits, one comment says why, and `/zforge` goes on after the review is dismissed or replaced by an approval.
 - Fixed: after the note that a `/zforge update` waits for the next run, a later failure of the same run got no comment.
 - The AI reviewer can now check an address with several query parameters: `review http --query name=value`, repeatable.
 - Fixed: of two `/zforge fix` (or `revise`) comments written before a run started, only the newest was used and the first was lost. The earlier ones are now passed on too, oldest first, and zforge says how many. An edited one is not used, and zforge says so.

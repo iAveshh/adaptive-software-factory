@@ -355,6 +355,12 @@ export async function gateCmd(argv: string[]): Promise<number> {
     g.deployApproval = cfg.deploy.approval;
     g.mergeLine = cfg.mergeLine.enabled;
     try {
+      const asking = (JSON.parse(str('facts') ?? '{}') as { changesRequested?: unknown }).changesRequested;
+      if (Array.isArray(asking)) g.changes = asking.map(String);
+    } catch {
+      warn('the facts could not be read');
+    }
+    try {
       const lost = lostApproval(await gh.reviews(pr), cfg.reviewers);
       if (lost !== undefined) g.lost = lost;
     } catch (e) {

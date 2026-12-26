@@ -6,7 +6,7 @@ import { issueNumberOf } from '../change-id.js';
 import type { ZforgeConfig } from '../config/schema.js';
 import { humanReviewerRequired } from '../gates/gates.js';
 import type { RunGit } from '../git/branch-update.js';
-import { APPROVER_ROLES, isBotLogin, latestDecisive, reviewApproved, type GithubClient, type ReviewClient } from '../github/client.js';
+import { APPROVER_ROLES, isBotLogin, latestDecisive, reviewApproved, type GithubClient, type Review, type ReviewClient } from '../github/client.js';
 import { LOGIN_RE } from '../github/ticket.js';
 import { codeSig, effectiveTier, metaTier, reviewCommits, type Git } from '../local/trusted-facts.js';
 
@@ -15,18 +15,24 @@ export type ReviewClientOfLine = Pick<GithubClient, 'reviews' | 'changedPaths' |
 /** `changes`: who requests changes and may approve. `approval`: a named reviewer's approval is needed and there is none. */
 export type Objection = { why: 'changes'; logins: string[] } | { why: 'approval' };
 
+/** The people with write access whose latest decisive review requests changes, sorted. `role` rejects when it cannot tell. */
+export async function changeRequesters(reviews: readonly Review[], role: (login: string) => Promise<string | null>): Promise<string[]> {
+  const logins: string[] = [];
+  for (const r of latestDecisive(reviews, (x) => x.submittedAt).values()) {
+    if (r.state.toUpperCase() !== 'CHANGES_REQUESTED' || !LOGIN_RE.test(r.login) || isBotLogin(r.login)) continue;
+    const of = await role(r.login);
+    if (of !== null && APPROVER_ROLES.has(of)) logins.push(r.login);
+  }
+  return logins.sort();
+}
+
 /** `tip`: the change's branch, fetched. */
 export async function objection(
   d: { gh: ReviewClientOfLine; git: RunGit },
   o: { pr: number; change: string; tip: string; config: ZforgeConfig },
 ): Promise<Objection | null> {
   const reviews = await d.gh.reviews(o.pr);
-  const logins: string[] = [];
-  for (const r of latestDecisive(reviews, (x) => x.submittedAt).values()) {
-    if (r.state.toUpperCase() !== 'CHANGES_REQUESTED' || !LOGIN_RE.test(r.login) || isBotLogin(r.login)) continue;
-    const role = await d.gh.permissionStrict(r.login);
-    if (role !== null && APPROVER_ROLES.has(role)) logins.push(r.login);
-  }
+  const logins = await changeRequesters(reviews, (l) => d.gh.permissionStrict(l));
   if (logins.length > 0) return { why: 'changes', logins: logins.sort() };
 
   const git: Git = async (args) => {

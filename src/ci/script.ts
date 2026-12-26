@@ -4327,7 +4327,7 @@ ${ai === null ? '' : `    ai-review) SKILL=zforge-review ;;
       break
       ;;
 `}${ci ? ciArms(ai) : ''}    await-review)
-      gate await-review --code "\${TIP_CODE:-unknown}"
+      gate await-review --code "\${TIP_CODE:-unknown}" --facts "$FACTS"
       DONE=1
       break
       ;;

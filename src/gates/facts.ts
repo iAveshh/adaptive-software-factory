@@ -6,7 +6,8 @@ import { folderDocStandard, type EvidenceFolder } from '../evidence/folder.js';
 import { verifyEvidence } from '../evidence/verify.js';
 import { readCi } from '../checks/read.js';
 import type { CiCommit } from '../checks/state.js';
-import { approverCheck, reviewApproved, type ChecksClient, type GithubClient, type LabelEvent, type Review } from '../github/client.js';
+import { approverCheck, reviewApproved, type ChecksClient, type GithubClient, type LabelEvent, type Review, type ReviewClient } from '../github/client.js';
+import { changeRequesters } from '../line/reviews.js';
 import { answeredIds, descriptionRepaired, readDecisions, readReplies, readReviewRecord, reviewerOwed, startBlocked, waitingFindings, REVIEWER_OWED_IDS, type Decisions, type Replies, type ReviewRecord } from '../review/records.js';
 import { fingerprint, noProgress } from '../review/findings.js';
 import { requiredGates, type AiReviewFacts, type CiFacts, type RunFacts } from './gates.js';
@@ -223,6 +224,10 @@ export async function deriveFacts(o: FactsInput): Promise<RunFacts> {
   if (o.review !== undefined) {
     const { gh, pr, currentCommits } = o.review;
     let reviews = o.review.reviews ?? (await gh.reviews(pr));
+    // F12: read before approvals are filtered by time, so a later approval still replaces the person's own request.
+    const strict = (gh as Partial<Pick<ReviewClient, 'permissionStrict'>>).permissionStrict;
+    const asking = await changeRequesters(reviews, (l) => (strict === undefined ? gh.permission(l) : strict.call(gh, l)));
+    if (asking.length > 0) facts.changesRequested = asking;
     // With the AI reviewer on (not overridden), an approval counts only when submitted after the green record.
     if (ai !== undefined && !ai.overridden) {
       const greenAt = ms(ai.greenAt);
